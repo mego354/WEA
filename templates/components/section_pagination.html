@@ -1,0 +1,51 @@
+{% load erp_tags %}
+{% if page_obj and page_obj.paginator.num_pages > 1 %}
+<div class="px-3 py-2.5 bg-slate-50/70 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div class="text-[11px] font-bold text-slate-500">
+        عرض <span class="font-mono text-slate-800">{{ page_obj.start_index }}–{{ page_obj.end_index }}</span>
+        من <span class="font-mono text-slate-800">{{ page_obj.paginator.count }}</span>
+        <span class="text-slate-300 mx-1">•</span>
+        صفحة <span class="font-mono text-slate-800">{{ page_obj.number }}</span> من <span class="font-mono text-slate-800">{{ page_obj.paginator.num_pages }}</span>
+    </div>
+
+    <div class="flex items-center gap-1">
+        {% if page_obj.has_previous %}
+        <a href="{% url_set_param page_param page_obj.previous_page_number %}"
+           class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-[#27bebe] text-slate-700 font-bold inline-flex items-center gap-0.5 min-h-[32px]">
+            <span class="material-symbols-outlined text-sm">chevron_right</span>
+            <span>السابق</span>
+        </a>
+        {% else %}
+        <span class="px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200/60 text-slate-400 font-bold inline-flex items-center gap-0.5 min-h-[32px] cursor-not-allowed">
+            <span class="material-symbols-outlined text-sm">chevron_right</span>
+            <span>السابق</span>
+        </span>
+        {% endif %}
+
+        {% smart_page_range page_obj.paginator page_obj.number 1 1 as page_nums %}
+        {% for p in page_nums %}
+            {% if p == '...' %}
+            <span class="px-1.5 text-slate-400 font-bold">…</span>
+            {% elif p == page_obj.number %}
+            <span class="min-w-[30px] h-[32px] px-2 rounded-lg bg-[#27bebe] text-white font-mono font-black inline-flex items-center justify-center">{{ p }}</span>
+            {% else %}
+            <a href="{% url_set_param page_param p %}"
+               class="min-w-[30px] h-[32px] px-2 rounded-lg bg-white border border-slate-200 hover:border-[#27bebe] text-slate-700 font-mono font-bold inline-flex items-center justify-center">{{ p }}</a>
+            {% endif %}
+        {% endfor %}
+
+        {% if page_obj.has_next %}
+        <a href="{% url_set_param page_param page_obj.next_page_number %}"
+           class="px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-[#27bebe] text-slate-700 font-bold inline-flex items-center gap-0.5 min-h-[32px]">
+            <span>التالي</span>
+            <span class="material-symbols-outlined text-sm">chevron_left</span>
+        </a>
+        {% else %}
+        <span class="px-2.5 py-1.5 rounded-lg bg-slate-100 border border-slate-200/60 text-slate-400 font-bold inline-flex items-center gap-0.5 min-h-[32px] cursor-not-allowed">
+            <span>التالي</span>
+            <span class="material-symbols-outlined text-sm">chevron_left</span>
+        </span>
+        {% endif %}
+    </div>
+</div>
+{% endif %}

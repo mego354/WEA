@@ -51,6 +51,7 @@ This document outlines the user interface specifications, front-end architecture
 1. **Desktop**: Fixed right sidebar with collapsible sections, top breadcrumbs, and user menu.
    - **Deterministic Active Navigation (`resolve_active_nav` + `initSidebarActiveState`)**: Server-side URL resolution in `master_data/templatetags/erp_tags.py` (`resolve_active_nav` mapping URL names across aliases plus ordered longest-prefix fallback) stamps `data-erp-active-link="1"` strictly on the matching route inside `#sidebar-nav-scroll` (preventing substring collisions such as `/settings/agreements/` vs `/agreements/` or `/settings/visits/templates/` vs `/visits/`). Client-side `initSidebarActiveState()` collapses all unrelated sections, highlights the active item (`bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]`), expands ancestor submenus recursively (`rotate-180`), highlights parent category buttons, and centers the active link inside `#sidebar-nav-scroll` via `scrollSidebarActiveToCenter`.
    - **Accordion Focus**: Opening a menu section collapses unrelated sibling sections so the sidebar stays compact and focused.
+   - **Six Logical Settings Hubs (`#submenu-settings` + `templates/components/settings_hub_tabs.html`)**: Settings navigation is consolidated into 6 permission-aware hubs: (1) Users & Permissions (`users_list`, `roles_list`, `users_settings`), (2) Visits & Field Operations (`visit_templates_list`, `location_settings`, `agreements_settings`), (3) Areas & Bricks (`areas_settings`), (4) Company & Operations (`branding_settings`, `sales_settings`, `purchase_settings`, `inventory_settings`), (5) Report Groups (`report_groups_settings`), and (6) System & Audit (`audit_logs_list`, `r2_storage_settings`). Each hub entry link resolves dynamically to the first sub-page the current user is permitted to access, and grouped hubs render a mobile-first scrollable RTL tab bar (`min-h-[40px]` touch targets). Retired dead settings pages (`/settings/expenses/`, `/settings/tickets/`, `/settings/requests/`) are excluded from navigation and redirect safely.
 2. **Mobile**:
    - Slide-over drawer for secondary links and settings (re-runs `initSidebarActiveState()` and auto-centers the active item in `#sidebar-nav-scroll` on open).
    - Fixed bottom navigation bar for high-frequency actions (Home, Visits, Orders, Clients, Profile) aligned with `active_nav`.
@@ -137,3 +138,18 @@ This document outlines the user interface specifications, front-end architecture
   - Uses the unified white `ملخص الإجماليات` breakdown card, responsive desktop-table / mobile-card item rows with `md:hidden` mobile cost fields, generous column widths (`min-w-[260px]` product, `min-w-[145px]` expiry date), and read-only stock-cost display for outward memos.
 - **Configurable PDF Invoices & Account Statements (`templates/components/pdf_export_modal.html`, `master_data/pdf_service.py`)**:
   - A4 RTL ReportLab PDFs with Arabic reshaping/BiDi, `CompanyProfile` branding, page numbers (`صفحة X من Y`), section toggles for orders/returns, and opening/running/closing balance statements.
+
+
+## Reports Hub, Consolidated Sidebar & Standalone Report UX (Phase 2.4)
+
+- **Consolidated Sidebar (`templates/layouts/base.html`)**: Replaced 13 nested performance/report submenu items (`#submenu-performance`, `#submenu-reports`) with 2 top-level permission-aware links: `الأداء الميداني` (`performance_hub`) and `التقارير` (`reports_hub`).
+- **Shared Performance Hub Tabs (`templates/components/performance_hub_tabs.html`)**: Reused across all 4 performance views (`overview`, `analysis`, `daily`, `detailed`) with permission gating and active tab highlighting.
+- **Categorized Searchable Reports Hub (`templates/reports/reports_hub.html`)**: Organizes all 8 standalone reports, Customer Statement PDFs, and Field Performance into 5 Arabic categories with instant client-side Arabic-normalized search and accurate `Excel`/`طباعة`/`PDF` capability badges.
+- **Standalone Report UX (`templates/reports/report_*.html`)**: All 8 reports include server-side pagination (`components/pagination.html`), compact search + reset controls, query-preserving Excel/Print toolbar links, and permission-gated Customer Statement PDF deep links (`sales:statements/pdf`) on AR Aging, Trial Balance, and Customer 360.
+
+
+## Redesigned Reports Hub, Runner, Overview Export & Settings UI
+
+- **Navigation**: Sidebar contains 2 top-level links (`الأداء الميداني` → `/performance/overview/`, `التقارير` → `/reports/`), and Hub 5 in Settings links to the 2-tab Reports Settings Hub (`تعريفات التقارير` `/settings/reports/` | `مجموعات أنواع الحسابات` `/settings/report-groups/`).
+- **Performance Overview Export Sheet**: Desktop modal / mobile bottom sheet (`rounded-t-3xl`, sticky footer) with `Excel` / `PDF` toggle, section checkboxes, Coverage List subset selector (`الكل` / `المزارة فقط` / `غير المزارة`), and tappable Account Group checkboxes with live counts + Select All / Deselect All.
+- **Dynamic Report Runner (`templates/reports/report_runner.html`)**: Collapsible mobile filter card showing only configured filters, clear required-input prompt, one-click PDF/Excel exports forwarding active filters, and responsive section cards.

@@ -33,7 +33,7 @@ class PurchaseOrder(models.Model):
     delivery_address = models.ForeignKey(ContactAddress, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="عنوان التوصيل / الاستلام")
     target_warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="purchase_orders", verbose_name="مخزن الاستلام")
     
-    order_date = models.DateField(default=timezone.now, verbose_name="تاريخ الطلب")
+    order_date = models.DateField(default=timezone.now, db_index=True, verbose_name="تاريخ الطلب")
     expected_delivery_date = models.DateField(null=True, blank=True, verbose_name="تاريخ الاستلام المتوقع")
     due_date = models.DateField(null=True, blank=True, db_index=True, verbose_name="تاريخ الاستحقاق")
     
@@ -309,7 +309,7 @@ class PurchaseReturnOrder(models.Model):
     supplier = models.ForeignKey(Contact, on_delete=models.PROTECT, related_name="purchase_return_orders", verbose_name="المورد")
     warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="purchase_return_orders", verbose_name="مخزن الإرجاع")
 
-    order_date = models.DateField(default=timezone.now, verbose_name="تاريخ الإرجاع")
+    order_date = models.DateField(default=timezone.now, db_index=True, verbose_name="تاريخ الإرجاع")
     delivery_agent = models.CharField(max_length=150, blank=True, verbose_name="مسئول الاستلام / الشحن")
     delivery_time = models.CharField(max_length=100, blank=True, verbose_name="وقت الاستلام")
 

@@ -35,6 +35,7 @@ class Command(BaseCommand):
             'performance': _get_ct('activities', 'visit'),
             'reports': _get_ct('reports', 'salestarget'),
             'settings': _get_ct('master_data', 'companyprofile'),
+            'notifications': _get_ct('notifications', 'notification'),
         }
 
         registered = get_all_registered_permissions()
@@ -171,9 +172,7 @@ class Command(BaseCommand):
             'purchases:returns/list', 'purchases:returns/view', 'purchases:returns/create', 'purchases:returns/approve', 'purchases:returns/manage', 'purchases:returns/export',
             'module:treasury', 'treasury:payments/requests', 'treasury:payment_requests/approve', 'treasury:payment_requests/export',
             'module:performance', 'performance:overview/view', 'performance:overview/export',
-            'performance:analysis/view', 'performance:daily/view', 'performance:detailed/view',
-            'performance:analysis/export', 'performance:daily/export', 'performance:detailed/export',
-            'module:reports', 'reports:hub/view', 'reports:financial/view', 'reports:financial/export', 'reports:sales/view', 'reports:sales/export', 'reports:inventory/view', 'reports:inventory/export', 'reports:activities/view', 'reports:activities/export',
+            'module:reports', 'reports:hub/view', 'reports:hub/export',
         ]
         manager_role.permissions.set([perm_map[c] for c in manager_codenames if c in perm_map])
 
@@ -213,7 +212,7 @@ class Command(BaseCommand):
             'module:contacts', 'contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/export',
             'module:inventory', 'inventory:stocks/view', 'inventory:stocks/export', 'inventory:memos/manage',
             'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/approve', 'inventory:transfers/execute',
-            'module:reports', 'reports:hub/view', 'reports:financial/view', 'reports:financial/export', 'reports:sales/view', 'reports:sales/export', 'reports:inventory/view', 'reports:inventory/export',
+            'module:reports', 'reports:hub/view', 'reports:hub/export',
         ]
         accountant.permissions.set([perm_map[c] for c in acc_codenames if c in perm_map])
 
@@ -257,8 +256,8 @@ class Command(BaseCommand):
             'sales:customers/transactions', 'sales:customers/transactions_export',
             'module:catalog', 'catalog:products/list', 'catalog:products/view',
             'module:inventory', 'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/create',
-            'module:performance', 'performance:overview/view', 'performance:daily/view',
-            'module:reports', 'reports:hub/view', 'reports:activities/view', 'reports:sales/view',
+            'module:performance', 'performance:overview/view',
+            'module:reports', 'reports:hub/view',
         ]
         rep_role.permissions.set([perm_map[c] for c in rep_codenames if c in perm_map])
 

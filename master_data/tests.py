@@ -108,9 +108,6 @@ class SettingsViewsTests(TestCase):
             ('branding_settings', 'settings/branding_settings.html'),
             ('location_settings', 'settings/location_settings.html'),
             ('areas_settings', 'settings/areas_settings.html'),
-            ('expenses_settings', 'settings/expenses_settings.html'),
-            ('tickets_settings', 'settings/tickets_settings.html'),
-            ('requests_settings', 'settings/requests_settings.html'),
             ('agreements_settings', 'settings/agreements_settings.html'),
             ('sales_settings', 'settings/sales_settings.html'),
             ('purchase_settings', 'settings/purchase_settings.html'),
@@ -120,6 +117,11 @@ class SettingsViewsTests(TestCase):
             response = self.client.get(reverse(ep))
             self.assertEqual(response.status_code, 200, f"Failed status for {ep}")
             self.assertTemplateUsed(response, tpl, f"Failed template for {ep}")
+
+        # Retired dead settings pages redirect safely without 500
+        for retired_ep in ('expenses_settings', 'tickets_settings', 'requests_settings'):
+            response = self.client.get(reverse(retired_ep))
+            self.assertEqual(response.status_code, 302, f"Expected safe redirect for retired {retired_ep}")
 
     def test_branding_settings_update(self):
         self.client.login(username='admin@example.com', password='AdminPassword123!')
@@ -190,55 +192,22 @@ class SettingsViewsTests(TestCase):
         self.client.post(reverse('area_delete', args=[gov.pk]))
         self.assertFalse(Area.objects.filter(pk=gov.pk).exists())
 
-    def test_expenses_crud(self):
+    def test_retired_settings_endpoints_redirect_safely(self):
+        """Retired expenses, tickets, and requests settings redirect cleanly without mutating DB."""
         self.client.login(username='admin@example.com', password='AdminPassword123!')
-        # Create
-        data = {'name': 'فواتير هاتف', 'name_en': 'Phone bills', 'category': 'general', 'unit': 'فاتورة'}
-        response = self.client.post(reverse('expense_create'), data)
-        self.assertEqual(response.status_code, 302)
-        exp = ExpenseType.objects.get(name='فواتير هاتف')
-        self.assertEqual(exp.category, 'general')
+        for url_name in ('expenses_settings', 'tickets_settings', 'requests_settings'):
+            res = self.client.get(reverse(url_name))
+            self.assertEqual(res.status_code, 302)
+            self.assertEqual(res['Location'], reverse('branding_settings'))
 
-        # Edit
-        response = self.client.post(reverse('expense_edit', args=[exp.pk]), {
-            'name': 'فواتير هاتف ومحمول',
-            'name_en': 'Phone and mobile bills',
-            'unit': 'فاتورة'
-        })
-        self.assertEqual(response.status_code, 302)
-        exp.refresh_from_db()
-        self.assertEqual(exp.name, 'فواتير هاتف ومحمول')
+        self.assertEqual(self.client.post(reverse('expense_create'), {'name': 'فواتير هاتف'}).status_code, 302)
+        self.assertFalse(ExpenseType.objects.filter(name='فواتير هاتف').exists())
 
-        # Delete
-        response = self.client.post(reverse('expense_delete', args=[exp.pk]))
-        self.assertEqual(response.status_code, 302)
-        self.assertFalse(ExpenseType.objects.filter(pk=exp.pk).exists())
+        self.assertEqual(self.client.post(reverse('ticket_create'), {'name': 'صيانة أجهزة'}).status_code, 302)
+        self.assertFalse(TicketType.objects.filter(name='صيانة أجهزة').exists())
 
-    def test_ticket_types_and_default_safeguard(self):
-        self.client.login(username='admin@example.com', password='AdminPassword123!')
-        default_ticket = TicketType.objects.create(name='مهمة عامة', is_default=True)
-        custom_ticket = TicketType.objects.create(name='صيانة أجهزة', is_default=False)
-
-        # Cannot delete default
-        self.client.post(reverse('ticket_delete', args=[default_ticket.pk]))
-        self.assertTrue(TicketType.objects.filter(pk=default_ticket.pk).exists())
-
-        # Can delete custom
-        self.client.post(reverse('ticket_delete', args=[custom_ticket.pk]))
-        self.assertFalse(TicketType.objects.filter(pk=custom_ticket.pk).exists())
-
-    def test_requests_types_and_default_safeguard(self):
-        self.client.login(username='admin@example.com', password='AdminPassword123!')
-        default_req = ApprovalRequestType.objects.create(name='طلب إجازة', is_default=True)
-        custom_req = ApprovalRequestType.objects.create(name='طلب سلفة مؤقتة', is_default=False)
-
-        # Cannot delete default
-        self.client.post(reverse('request_type_delete', args=[default_req.pk]))
-        self.assertTrue(ApprovalRequestType.objects.filter(pk=default_req.pk).exists())
-
-        # Can delete custom
-        self.client.post(reverse('request_type_delete', args=[custom_req.pk]))
-        self.assertFalse(ApprovalRequestType.objects.filter(pk=custom_req.pk).exists())
+        self.assertEqual(self.client.post(reverse('request_type_create'), {'name': 'طلب سلفة'}).status_code, 302)
+        self.assertFalse(ApprovalRequestType.objects.filter(name='طلب سلفة').exists())
 
     def test_agreements_crud(self):
         from activities.models import AgreementType as ActivitiesAgreementType
@@ -1418,28 +1387,26 @@ class StandardizedFilteringUtilitiesTests(TestCase):
         self.assertIn('status=active', out)
         self.assertIn('page=1', out)
 
-    def test_ar_aging_export_respects_area_and_rep_filters(self):
-        from sales.models import CustomerAccount
+    def test_account_status_report_export_respects_area_filter(self):
         cairo = Area.objects.create(name='القاهرة', code='AR-CAI', area_type='governorate')
         giza = Area.objects.create(name='الجيزة', code='AR-GIZ', area_type='governorate')
-        c1 = Contact.objects.create(name='عميل القاهرة', code='C-AR-1', is_customer=True, area=cairo, status='customer')
-        c2 = Contact.objects.create(name='عميل الجيزة', code='C-AR-2', is_customer=True, area=giza, status='customer')
-        CustomerAccount.objects.update_or_create(customer=c1, defaults={'current_balance': Decimal('1000.00'), 'overdue_balance': Decimal('500.00')})
-        CustomerAccount.objects.update_or_create(customer=c2, defaults={'current_balance': Decimal('2000.00'), 'overdue_balance': Decimal('0.00')})
+        Contact.objects.create(name='عميل القاهرة', code='C-AR-1', is_customer=True, area=cairo, status='customer')
+        Contact.objects.create(name='عميل الجيزة', code='C-AR-2', is_customer=True, area=giza, status='customer')
 
         admin = User.objects.create_superuser(username='sa_ar_flt', email='sa_ar@wea.com', password='Password123!')
         self.client.force_login(admin)
-        resp_html = self.client.get(reverse('report_ar_aging'), {'area': cairo.id})
+        resp_html = self.client.get(reverse('report_detail', args=['account-status']), {'area': cairo.id, 'account_status': 'customer'})
         self.assertEqual(resp_html.status_code, 200)
-        self.assertEqual(len(resp_html.context['rows']), 1)
+        self.assertContains(resp_html, 'عميل القاهرة')
+        self.assertNotContains(resp_html, 'عميل الجيزة')
 
-        resp_exp = self.client.get(reverse('report_ar_aging_export'), {'area': cairo.id})
+        resp_exp = self.client.get(reverse('report_export', args=['account-status']), {'area': cairo.id, 'account_status': 'customer', 'export_format': 'excel'})
         self.assertEqual(resp_exp.status_code, 200)
         self.assertIn('spreadsheetml', resp_exp['Content-Type'])
-        resp_prt = self.client.get(reverse('report_ar_aging_print'), {'area': cairo.id})
-        self.assertEqual(resp_prt.status_code, 200)
-        self.assertContains(resp_prt, 'عميل القاهرة')
-        self.assertNotContains(resp_prt, 'عميل الجيزة')
+
+        resp_pdf = self.client.get(reverse('report_export', args=['account-status']), {'area': cairo.id, 'account_status': 'customer', 'export_format': 'pdf'})
+        self.assertEqual(resp_pdf.status_code, 200)
+        self.assertTrue(resp_pdf.content.startswith(b'%PDF-1.'))
 
     def test_dashboard_permission_gating_and_scoped_area_brick_apis(self):
         """Phase 2 (#7): Dashboard hides unauthorized module data from backend/charts_json and scopes geo APIs."""
@@ -1520,9 +1487,9 @@ class SidebarActiveNavigationTests(TestCase):
             (f'/visits/{visit.pk}/', 'submenu-activities', 'visits'),
             ('/planned-visits/', 'submenu-activities', 'planned_visits'),
             ('/agreements/', 'submenu-activities', 'agreements'),
-            ('/settings/agreements/', 'submenu-settings', 'agreements_settings'),
-            ('/settings/visits/templates/', 'submenu-settings', 'visit_templates'),
-            ('/reports/agreements-roi/', 'submenu-reports', 'report_agreements_roi'),
+            ('/settings/agreements/', 'submenu-settings', 'settings_field_hub'),
+            ('/settings/visits/templates/', 'submenu-settings', 'settings_field_hub'),
+            ('/reports/account-status/', '', 'reports_hub'),
             ('/accounting/customers/', 'submenu-sales', 'accounting_customers'),
             ('/accounting/vendors/', 'submenu-purchases', 'accounting_vendors'),
         ]
@@ -1538,10 +1505,10 @@ class SidebarActiveNavigationTests(TestCase):
         self.client.force_login(self.superadmin)
         for path, exp_section, exp_item in [
             ('/visits/', 'submenu-activities', 'visits'),
-            ('/settings/visits/templates/', 'submenu-settings', 'visit_templates'),
+            ('/settings/visits/templates/', 'submenu-settings', 'settings_field_hub'),
             ('/agreements/', 'submenu-activities', 'agreements'),
-            ('/settings/agreements/', 'submenu-settings', 'agreements_settings'),
-            ('/reports/agreements-roi/', 'submenu-reports', 'report_agreements_roi'),
+            ('/settings/agreements/', 'submenu-settings', 'settings_field_hub'),
+            ('/reports/account-status/', '', 'reports_hub'),
         ]:
             res = self.client.get(path)
             self.assertEqual(res.status_code, 200, f"GET {path} returned {res.status_code}")
@@ -1550,7 +1517,7 @@ class SidebarActiveNavigationTests(TestCase):
             self.assertIn(f'data-erp-nav-item="{exp_item}" data-erp-active-link="1"', sidebar_html, f"Active link missing on {path}")
             self.assertEqual(sidebar_html.count('data-erp-active-link="1"'), 1, f"Multiple active links on {path}")
             # Confirm other submenus have 'hidden' while exp_section does not
-            for sub in ('submenu-catalog', 'submenu-activities', 'submenu-sales', 'submenu-purchases', 'submenu-inventory', 'submenu-treasury', 'submenu-performance', 'submenu-reports', 'submenu-settings'):
+            for sub in ('submenu-catalog', 'submenu-activities', 'submenu-sales', 'submenu-purchases', 'submenu-inventory', 'submenu-treasury', 'submenu-settings'):
                 marker = f'id="{sub}" class="'
                 idx = sidebar_html.find(marker)
                 self.assertNotEqual(idx, -1, f"Missing {sub} on {path}")

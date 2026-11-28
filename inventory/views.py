@@ -571,8 +571,12 @@ def inventory_memos_export(request):
     )
 
 
-@login_required
+@require_permission('inventory:memos/manage')
 def inventory_memo_create(request):
+    import uuid
+    from django.db import transaction as db_transaction
+    from master_data.filter_utils import parse_single_int
+
     memo_type = (
         request.POST.get('memo_type') if request.method == 'POST' else None
     ) or request.GET.get('memo_type', 'inward')
@@ -592,6 +596,14 @@ def inventory_memo_create(request):
     from master_data.models import CompanyProfile
     profile = CompanyProfile.get_settings()
 
+    def _issue_token():
+        tok = uuid.uuid4().hex
+        tokens = list(request.session.get('inventory_memo_tokens', []))[-10:]
+        tokens.append(tok)
+        request.session['inventory_memo_tokens'] = tokens
+        request.session.modified = True
+        return tok
+
     def render_memo_form_error(err_text, status_code=400):
         messages.error(request, err_text)
         sub_items = []
@@ -610,6 +622,7 @@ def inventory_memo_create(request):
             'warehouses': scoped_warehouses,
             'products': products,
             'profile': profile,
+            'idempotency_token': _issue_token(),
             'form_data': {
                 'warehouse': warehouse_id,
                 'statement': statement,
@@ -624,6 +637,8 @@ def inventory_memo_create(request):
         statement = request.POST.get('statement', '').strip()
         notes = request.POST.get('notes', '').strip()
         memo_type = request.POST.get('memo_type', memo_type)
+        if memo_type not in ['inward', 'outward']:
+            memo_type = 'inward'
 
         product_ids = request.POST.getlist('product_id[]')
         quantities = request.POST.getlist('quantity[]')
@@ -631,10 +646,21 @@ def inventory_memo_create(request):
         batches = request.POST.getlist('batch_number[]')
         expiries = request.POST.getlist('expiry_date[]')
 
-        if not warehouse_id:
+        # Duplicate-submission guard: if an idempotency token was provided and already
+        # consumed in this session, prevent double stock mutation.
+        submitted_token = (request.POST.get('idempotency_token') or '').strip()
+        if submitted_token:
+            consumed_map = request.session.get('inventory_memo_consumed', {})
+            if submitted_token in consumed_map:
+                existing_memo_id = consumed_map[submitted_token]
+                messages.info(request, "تم تنفيذ هذا الإذن المخزني مسبقاً — تم منع تكرار الحركة لحماية أرصدة المخزون.")
+                return redirect('inventory_memo_detail', pk=existing_memo_id)
+
+        parsed_wh_id = parse_single_int(request.POST, 'warehouse')
+        if not parsed_wh_id:
             return render_memo_form_error("يرجى اختيار المخزن.")
 
-        warehouse = get_object_or_404(Warehouse, id=warehouse_id)
+        warehouse = get_object_or_404(Warehouse, id=parsed_wh_id)
 
         if not can_user_access_object(request.user, warehouse, 'operate'):
             return render_forbidden_response(request, "غير مصرح لك بإجراء حركة على هذا المخزن.")
@@ -663,24 +689,35 @@ def inventory_memo_create(request):
                     'batch_number': batch_val,
                     'expiry_date': expiry_val or None,
                 })
-        except ValidationError as e:
+        except (ValidationError, ValueError, TypeError) as e:
             return render_memo_form_error(str(e.message if hasattr(e, 'message') else e))
 
         if not items_data:
             return render_memo_form_error("يرجى إضافة صنف واحد على الأقل.")
 
         try:
-            memo = InventoryMemoService.create_memo(
-                warehouse=warehouse,
-                memo_type=memo_type,
-                statement=statement,
-                items_data=items_data,
-                user=request.user,
-                notes=notes
-            )
-            if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(memo, request)
+            with db_transaction.atomic():
+                memo = InventoryMemoService.create_memo(
+                    warehouse=warehouse,
+                    memo_type=memo_type,
+                    statement=statement,
+                    items_data=items_data,
+                    user=request.user,
+                    notes=notes
+                )
+                if request.FILES.getlist('attachments'):
+                    from master_data.media_service import store_attachments_from_request
+                    store_attachments_from_request(memo, request)
+
+            if submitted_token:
+                consumed_map = dict(request.session.get('inventory_memo_consumed', {}))
+                if len(consumed_map) > 20:
+                    for old_k in list(consumed_map.keys())[:-15]:
+                        consumed_map.pop(old_k, None)
+                consumed_map[submitted_token] = memo.pk
+                request.session['inventory_memo_consumed'] = consumed_map
+                request.session.modified = True
+
             type_label = "إذن الإضافة" if memo_type == 'inward' else "إذن الصرف"
             messages.success(request, f"تم إنشاء وتنفيذ {type_label} بنجاح برقم {memo.memo_number}.")
             return redirect('inventory_memo_detail', pk=memo.pk)
@@ -692,6 +729,7 @@ def inventory_memo_create(request):
         'warehouses': scoped_warehouses,
         'products': products,
         'profile': profile,
+        'idempotency_token': _issue_token(),
     }
     return render(request, 'inventory/memo_create.html', context)
 

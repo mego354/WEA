@@ -453,6 +453,12 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('settings:reportGroups/manage', 'إدارة وتكوين مجموعات أنواع الحسابات في تقارير الأداء والزيارات', 'admin'),
                 ]
+            },
+            'reports_config': {
+                'name_ar': 'إعدادات وتعريفات التقارير العامة',
+                'actions': [
+                    ('settings:reports/manage', 'إنشاء وتعديل وتعطيل تعريفات التقارير وتخصيص أقسامها وفلاترها', 'admin'),
+                ]
             }
         }
     },
@@ -464,74 +470,26 @@ ERP_PERMISSIONS_CATALOG = {
         'root_perm': 'module:performance',
         'pages': {
             'overview': {
-                'name_ar': 'النظرة العامة والمؤشرات القيادية',
+                'name_ar': 'النظرة العامة ومؤشرات الأداء الميداني',
                 'actions': [
-                    ('performance:overview/view', 'عرض لوحة النظرة العامة ومؤشرات الأداء', 'read'),
-                    ('performance:overview/export', 'تصدير نظرة عامة على الأداء وتقارير الزيارات إلى Excel', 'export'),
-                ]
-            },
-            'analysis': {
-                'name_ar': 'التحليلات المقارنة والرسوم البيانية',
-                'actions': [
-                    ('performance:analysis/view', 'عرض التحليلات المقارنة والرسوم البيانية', 'read'),
-                    ('performance:analysis/export', 'تصدير تحليلات الأداء إلى Excel', 'export'),
-                ]
-            },
-            'daily': {
-                'name_ar': 'متابعة النشاط الميداني اليومي',
-                'actions': [
-                    ('performance:daily/view', 'متابعة النشاط اليومي للمناديب والتبويبات الفرعية', 'read'),
-                    ('performance:daily/export', 'تصدير كشف النشاط اليومي إلى Excel', 'export'),
-                ]
-            },
-            'detailed': {
-                'name_ar': 'مصفوفة الأداء الكبرى وتقييمات الكوتشينج',
-                'actions': [
-                    ('performance:detailed/view', 'عرض مصفوفة الأداء الكبرى وجلسات الكوتشينج', 'read'),
-                    ('performance:detailed/export', 'تصدير مصفوفة الأداء إلى Excel', 'export'),
+                    ('performance:overview/view', 'عرض لوحة النظرة العامة ومؤشرات الأداء وقائمة التغطية', 'read'),
+                    ('performance:overview/export', 'تصدير نظرة عامة على الأداء وقائمة التغطية (Excel / PDF)', 'export'),
                 ]
             }
         }
     },
     'reports': {
         'code': 'reports',
-        'name_ar': 'التقارير وسجلات الأعمال الشاملة',
-        'name_en': 'Business & Financial Reports',
+        'name_ar': 'التقارير وسجلات الأعمال',
+        'name_en': 'Business & Field Reports',
         'icon': 'bar_chart',
         'root_perm': 'module:reports',
         'pages': {
             'hub': {
-                'name_ar': 'بوابة التقارير الرئيسية',
+                'name_ar': 'بوابة التقارير وتوليد التقارير',
                 'actions': [
-                    ('reports:hub/view', 'عرض بوابة وقائمة التقارير المتاحة', 'read'),
-                ]
-            },
-            'financial': {
-                'name_ar': 'التقارير المالية والديون والمراجعة',
-                'actions': [
-                    ('reports:financial/view', 'عرض تقارير أعمار الديون وميزان المراجعة وتحقيق الأهداف', 'read'),
-                    ('reports:financial/export', 'تصدير التقارير المالية إلى Excel والطباعة', 'export'),
-                ]
-            },
-            'sales': {
-                'name_ar': 'تقارير المبيعات والربحية والعملاء',
-                'actions': [
-                    ('reports:sales/view', 'عرض تقارير صافي المبيعات والربحية وملخص العملاء 360 وأداء العروض', 'read'),
-                    ('reports:sales/export', 'تصدير تقارير المبيعات إلى Excel', 'export'),
-                ]
-            },
-            'inventory': {
-                'name_ar': 'تقارير التوريد واللوجستيات والمخزون',
-                'actions': [
-                    ('reports:inventory/view', 'عرض تقارير تسليمات الطلبات وتوفر المخزون ومشتريات الأصناف', 'read'),
-                    ('reports:inventory/export', 'تصدير تقارير المخازن والتوريد إلى Excel', 'export'),
-                ]
-            },
-            'activities': {
-                'name_ar': 'تقارير الأنشطة والاتفاقيات والعينات',
-                'actions': [
-                    ('reports:activities/view', 'عرض تقارير تحقيق الاتفاقيات والمكالمات وتتبع العينات الطبية', 'read'),
-                    ('reports:activities/export', 'تصدير تقارير الأنشطة والعينات إلى Excel', 'export'),
+                    ('reports:hub/view', 'عرض بوابة التقارير وتشغيل التقارير ضمن نطاق الصلاحيات', 'read'),
+                    ('reports:hub/export', 'تصدير التقارير بصيغتي PDF و Excel', 'export'),
                 ]
             }
         }

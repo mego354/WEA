@@ -162,8 +162,8 @@ class UserManagementViewTests(TestCase):
 
     def test_cannot_deactivate_only_active_superuser(self):
         self.client.login(username='admin@example.com', password='AdminPassword123!')
-        # Try to deactivate sole admin user via user_toggle_status
-        response = self.client.get(reverse('user_toggle_status', args=[self.admin_user.pk]))
+        # Try to deactivate sole admin user via user_toggle_status (POST-only)
+        response = self.client.post(reverse('user_toggle_status', args=[self.admin_user.pk]))
         self.assertEqual(response.status_code, 302)
         self.admin_user.refresh_from_db()
         self.assertTrue(self.admin_user.is_active) # Must remain active
@@ -242,7 +242,7 @@ class RoleManagementViewTests(TestCase):
 
     def test_role_duplicate_view(self):
         self.client.login(username='admin@example.com', password='AdminPassword123!')
-        response = self.client.get(reverse('role_duplicate', args=[self.test_role.pk]))
+        response = self.client.post(reverse('role_duplicate', args=[self.test_role.pk]))
         self.assertEqual(response.status_code, 302)
         clones = Role.objects.filter(name__startswith='accountant_copy')
         self.assertTrue(clones.exists())
@@ -259,7 +259,7 @@ class RoleManagementViewTests(TestCase):
             password='Pass!',
             role=self.test_role
         )
-        response = self.client.get(reverse('role_delete', args=[self.test_role.pk]))
+        response = self.client.post(reverse('role_delete', args=[self.test_role.pk]))
         self.assertEqual(response.status_code, 302)
         self.assertTrue(Role.objects.filter(pk=self.test_role.pk).exists())
 
@@ -406,8 +406,8 @@ class ERPAuthorizationSecurityTests(TestCase):
         """System strictly prevents deactivating or deleting the last active superadmin."""
         self.client.login(username='root@example.com', password='RootPassword123!')
         
-        # Attempt to toggle status of only active superadmin
-        res = self.client.get(reverse('user_toggle_status', args=[self.super_user.pk]))
+        # Attempt to toggle status of only active superadmin (POST-only)
+        res = self.client.post(reverse('user_toggle_status', args=[self.super_user.pk]))
         self.assertEqual(res.status_code, 302)
         self.super_user.refresh_from_db()
         self.assertTrue(self.super_user.is_active)

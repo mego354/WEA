@@ -37,6 +37,7 @@
     <form method="POST" id="memoForm" enctype="multipart/form-data" class="space-y-6">
         {% csrf_token %}
         <input type="hidden" name="memo_type" value="{{ memo_type }}">
+        <input type="hidden" name="idempotency_token" value="{{ idempotency_token }}">
 
         <!-- Master Details Card -->
         <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-6 space-y-5">

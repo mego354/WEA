@@ -2,6 +2,7 @@ import csv
 from decimal import Decimal
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from django.contrib import messages
 from django.db.models import Q, ProtectedError
 from django.http import JsonResponse, HttpResponse
@@ -1374,6 +1375,7 @@ def contact_create_todo(request, pk):
     return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=todos")
 
 
+@require_POST
 @require_permission('contacts:contacts/edit')
 def contact_toggle_todo(request, pk, todo_id):
     contact = get_object_or_404(Contact, pk=pk)

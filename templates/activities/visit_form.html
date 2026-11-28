@@ -1378,11 +1378,12 @@
             let controlHtml = '';
             const qType = q.question_type || 'text';
             if (qType === 'suggested_products') {
+                const qPool = Array.isArray(q.allowed_products) ? q.allowed_products : suggestedPool;
                 const selectedSet = new Set(Array.isArray(savedVal) ? savedVal.map(String) : (savedVal ? [String(savedVal)] : []));
-                if (!suggestedPool.length) {
-                    controlHtml = '<p class="text-[11px] text-slate-400">لا توجد منتجات مقترحة متاحة في هذا القالب.</p>';
+                if (!qPool.length) {
+                    controlHtml = '<p class="text-[11px] text-slate-400">لا توجد منتجات مقترحة متاحة لهذا السؤال.</p>';
                 } else {
-                    controlHtml = '<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">' + suggestedPool.map(p => {
+                    controlHtml = '<div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">' + qPool.map(p => {
                         const checked = selectedSet.has(String(p.id)) ? 'checked' : '';
                         return `<label class="flex items-center gap-2 text-xs text-slate-700 cursor-pointer p-1.5 rounded-lg border border-slate-100 hover:bg-slate-50"><input type="checkbox" name="${fname}" value="${esc(p.id)}" ${checked} class="rounded text-[#27bebe]"><span>${esc(p.name)}</span></label>`;
                     }).join('') + '</div>';

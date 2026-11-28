@@ -224,9 +224,11 @@ Unauthorized requests return HTTP 401 Unauthorized or HTTP 403 Forbidden with `{
   - Permission: `@require_permission('activities:agreements/delete')`, `can_user_access_object(request.user, agreement, 'view'/'delete')`, and `agreement.status in ('new', 'disapproved')`.
   - Removes linked `ERPAttachment` rows atomically and writes `AGREEMENT_DELETED` to `SecurityAuditLog`. Returns `{ "success": true, "redirect_url": "/agreements/" }` for AJAX callers (or HTTP 400 JSON if status is finalized).
 
-### 3.8 Visits Templates API & Creator-Edit Filter
+### 3.8 Visits Templates API, Question Product Search & Creator-Edit Filter
 - **Templates API (`visit_templates_api`)**: `GET /activities/api/templates/?contact_id=...`
-  - Includes active questions (with `'suggested_products'`) and `suggested_products: [{id, name, sku_code}]` pool resolved via `VisitTemplate.get_suggested_products_pool()`.
+  - Includes active questions (with `'suggested_products'`) and `suggested_products: [{id, name, sku_code}]` pool resolved via `VisitTemplate.get_suggested_products_pool()`. Each `suggested_products` question also includes `restrict_products` and its independent `allowed_products: [{id, name, sku_code}]` list.
+- **Template Question Product Search API (`visit_template_products_search_api`)**: `GET /settings/visits/templates/api/products-search/?q=...&page=1&limit=25`
+  - Permission-gated (`settings:visitsTemplates/manage`), paginated search over active+sellable products (`Product.get_eligible_for_visits()`) used by the Visit Template Question Builder modal for per-question product restrictions.
 - **Visits List & Export Creator-Edit Filter**: `GET /visits/` and `GET /visits/export/`
   - Query parameter `edited_by_creator=yes|no` filters by `Visit.edited_by_creator` within `ScopeResolutionService` and combines cleanly with search, status, approval, date, area/brick, and pagination parameters.
 
@@ -281,7 +283,7 @@ Unauthorized requests return HTTP 401 Unauthorized or HTTP 403 Forbidden with `{
   - Permission: `@require_permission('sales:returns/delete')` and `can_user_access_object(request.user, return_order, 'delete')`.
   - Atomically deducts restocked inventory, reverts customer credit, deletes memo and transaction, and logs `SALES_RETURN_DELETED`.
 - **Eligible Delivered Orders API**: `GET /sales/api/eligible-orders/`
-  - **Permission**: `@login_required`, scoped via `get_scoped_queryset(..., 'salesorder')`.
+  - **Permission**: `@require_permission(['sales:returns/create', 'sales:orders/view', 'sales:orders/list'])`, scoped via `get_scoped_queryset(..., 'salesorder')`.
   - **Query Parameters**:
     - `customer_id` (integer, optional): Filter orders by customer ID.
     - `q` (string, optional): Search query (order number, customer name).
@@ -304,7 +306,7 @@ Unauthorized requests return HTTP 401 Unauthorized or HTTP 403 Forbidden with `{
     ```
 - **Order Details for Return API**:
   - **URLs**: `GET /sales/api/orders/<int:order_id>/return-details/` and `GET /sales/api/order-details/<int:order_id>/`
-  - **Permission**: `@login_required`, validates object-level access (`can_user_access_object(..., 'view')`).
+  - **Permission**: `@require_permission(['sales:returns/create', 'sales:orders/view', 'sales:orders/list'])`, validates object-level access (`can_user_access_object(..., 'view')`).
   - **Response Format**:
     ```json
     {
@@ -477,7 +479,7 @@ All performance and reporting views provide standard OpenXML Excel downloads (`.
 - **Trial Balance Export & Print**: `GET /reports/trial-balance/export/` & `GET /reports/trial-balance/print/`
   - Permission: `reports:financial/export`
 - **Net Sales & Profitability Export**: `GET /reports/net-sales/export/`
-  - Permission: `reports:sales/export`
+  - Permission: `reports:financial/export` (and `/reports/net-sales/` requires `reports:financial/view`)
 - **Customer 360 Export**: `GET /reports/customer-360/export/`
   - Permission: `reports:sales/export`
 - **Item Sales by Customer Export**: `GET /reports/item-sales-by-customer/export/`
@@ -591,3 +593,13 @@ Base paths: `/api/v1/notifications/` (versioned mobile/Capacitor API) and `/noti
 - `GET /notifications/<int:pk>/open/` — Canonical web & Capacitor deep-link gatekeeper (marks read, enforces RBAC + DataScope + target existence, redirects safely to destination or `/notifications/`).
 - **Authentication Errors:** All `/api/v1/notifications/*` endpoints return `HTTP 401` JSON (`{"status": "error", "code": "authentication_required", "message": "...", "login_url": "/auth/login/"}`) when unauthenticated or session-expired.
 
+
+
+## Redesigned Reports & Unified PDF/Excel Endpoints
+
+- `GET /reports/` (`reports_hub`, perm `reports:hub/view`) — Active global report shortcuts.
+- `GET /reports/contacts-search/?q=...` (`reports_contacts_search_api`, perm `reports:hub/view`) — Scoped live contact search JSON (`{results: [...]}`).
+- `GET /reports/<slug>/` (`report_detail`, perm `reports:hub/view`) — Run active report with scoped query parameters (`period`, `start_date`, `end_date`, `rep`, `contact_id`, `account_status`, `area`, `brick`, `coverage_tab`, `export_groups`). Returns 404 if disabled.
+- `GET /reports/<slug>/export/?export_format=pdf|excel&download=0|1` (`report_export`, perm `reports:hub/export`) — Unified PDF/Excel export with `MAX_EXPORT_RANGE_DAYS=732` guardrail and `REPORT_EXPORTED` audit log.
+- `GET /performance/overview/export/?export_format=excel|pdf&sections=...&coverage_tab=all|visited|unvisited&export_groups=...` (`performance_overview_export`, perm `performance:overview/export`) — Upgraded selective Excel & PDF export with Account Group selection.
+- `/settings/reports/` (`reports_settings_list`, `create`, `edit`, `toggle`, `delete`, perm `settings:reports/manage`) — Global report definition management.

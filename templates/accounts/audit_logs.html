@@ -13,6 +13,7 @@
 
 {% block content %}
 <div class="space-y-4">
+    {% include 'components/settings_hub_tabs.html' with hub='system' active_tab='audit_logs' %}
 
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">

@@ -66,10 +66,13 @@ stateDiagram-v2
   - Editing is restricted strictly to date, template, and double-visit flag while unended (`status not in ('finished', 'cancelled')`).
   - All permitted edits trigger re-approval (`approval_status='pending'`, `waiting_for_reapproval=True`).
   - **Creator Edit Tracking**: Whenever the original visit creator (`visit.created_by_id == user.id`) applies an actual field change (or edits questionnaire answers post-end via `visit_update_answers`), `visit.edited_by_creator` is marked `True` along with `last_edited_by` and `last_edited_at`. Non-creator (e.g. manager) edits record `last_edited_by`/`last_edited_at` without setting `edited_by_creator=True`, and no-op submissions leave `edited_by_creator` untouched. Filterable on `visits/` and `visits/export/` via `?edited_by_creator=yes|no` within `ScopeResolutionService`.
-- **Suggested Products Questionnaire Question (`question_type='suggested_products'`)**:
+- **Suggested Products Questionnaire Question (`question_type='suggested_products'`) & Per-Question Product Restrictions**:
   - `VisitTemplateQuestion` supports `'suggested_products'` as a first-class question type managed in the Question Builder (`options` cleared to `[]`) and exposed across `visit_templates_api`, template preview, visit completion, visit dossier, `visits_list` (`Answers` modal via batch preloading `preload_visit_qa_product_map`), `visits_export`, and post-end Answer Editing.
-  - Product pool resolves dynamically via `VisitTemplate.get_suggested_products_pool()` (`template.get_eligible_suggested_products()`, else global `LocationSettings.get_eligible_suggested_products()`, else `Product.get_eligible_for_visits()`).
-  - Submissions store validated lists of product IDs in `visit.questionnaire_answers[str(q.id)]` and sync `visit.detailed_products` when detailing is supported. Server validation enforces `is_required`, rejects invalid/inactive/non-sellable product IDs, yet preserves previously stored historical products so historical edits can keep or remove prior selections without failing validation.
+  - **Independent Per-Question Restrictions (`restrict_products` + `allowed_products` M2M)**: Each `suggested_products` question resolves its pool via `VisitTemplateQuestion.get_effective_products_pool()`:
+    - When `restrict_products=True` (or explicit `allowed_products` are configured), ONLY that question's active+sellable `allowed_products` are offered and accepted (isolated from sibling questions and template-level defaults).
+    - When `restrict_products=False` and `allowed_products` is empty (default for all existing templates), the question is **unrestricted** and falls back to `VisitTemplate.get_suggested_products_pool()` (`template.get_eligible_suggested_products()`, else global `LocationSettings.get_eligible_suggested_products()`, else `Product.get_eligible_for_visits()`).
+    - Non-`suggested_products` question types always force `restrict_products=False` and clear `allowed_products`.
+  - Submissions store validated lists of product IDs in `visit.questionnaire_answers[str(q.id)]` and sync `visit.detailed_products` when detailing is supported. Server validation (`get_question_product_choices`, `parse_suggested_products_submission`, `validate_submitted_question_ids`) enforces `is_required`, rejects products outside the specific question's allowed pool, rejects cross-template/manipulated question IDs and invalid/inactive/non-sellable product IDs, yet preserves previously stored historical products so historical edits can keep or remove prior selections without failing validation.
 - **Post-End Questionnaire Answer Editing (`visit_update_answers` / `POST /activities/visits/<pk>/update-answers/`)**:
   - Allowed **only after the visit has finished** (`status == 'finished'`) by the visit owner/creator (or SuperAdmin) with `activities:visits/edit_answers` or `activities:visits/edit`.
   - Supports all question types including `suggested_products`, plus legacy `detailed_products` (`detailed_products_present=1`) on templates without a `suggested_products` question.
@@ -453,3 +456,42 @@ All visit execution and account-coverage metrics are calculated centrally by `re
 
 
 
+
+
+---
+
+## 17. Standalone Reports Financial Rules, Pagination & Unified Exports (Phase 2.4)
+
+All 8 standalone operational/financial reports (`reports/services.py`, `reports/views_reports.py`) follow these authoritative rules:
+
+- **AR Aging (`get_ar_aging_report_data`)**:
+  - Excludes reversed debit transactions (`is_reversed=True`) before FIFO aging bucket allocation (`1-30`, `31-60`, `61-90`, `91-120`, `>120`).
+  - Uses constant-query batch loading (`select_related('customer__created_by').prefetch_related('customer__assigned_team')` + single `.values('account_id', 'debit', 'due_date')` query — 4 queries total regardless of account count).
+- **Net Sales Profitability & Item Sales by Customer (`allocate_invoice_custom_discounts`)**:
+  - Pro-rates `SalesOrder.custom_discount_amount` across order lines using each line's post-line-discount net amount as the allocation basis, with deterministic `ROUND_HALF_UP` + residual penny distribution (`sum(allocated) == min(custom_discount_amount, sum(line_net))`).
+  - Quantity-weighted COGS per product across positive-stock warehouses only (`SUM(qty_on_hand * product_cost) / SUM(qty_on_hand)` for `qty_on_hand > 0`), falling back to `Product.default_purchase_cost` when total positive stock is 0.
+- **Item Purchases (`get_item_purchases_report_data`)**:
+  - Unions purchased AND returned `(product_id, supplier_id)` keys so return-only items appear accurately with negative net quantity and negative net spend (never silently dropped or clamped to 0).
+- **Agreements ROI (`get_agreements_roi_report_data`)**:
+  - Deterministic non-double-counting attribution: each qualifying `SalesOrder` (`delivered`/`invoiced`) is attributed to at most one agreement — the latest active agreement for that customer with `agreement.date <= order.order_date` (tie-broken by highest `agreement.id`).
+- **Customer 360 (`get_customer_360_report_data`)**:
+  - Realized net sales = `delivered`/`invoiced` orders (`subtotal - items_discount_total - custom_discount_amount`) minus `delivered`/`settled` returns (`pending`/`cancelled` orders excluded).
+- **Scope Validation, Pagination & Unified Exports**:
+  - Tampered `area`, `brick`, `rep`, or `warehouse_id` outside the user's `ScopeResolutionService` fails closed (empty result on screen, export, and print).
+  - Silent `[:500]` / `[:300]` dataset caps are removed. Screen views paginate via `paginate_queryset` (`default_per_page=25`, `max_per_page=100`) while summary KPIs and Excel exports reflect the full filtered dataset.
+  - All 8 Excel exports route through `master_data.excel_utils.export_multisheet_excel_response` (branded RTL, bold `summary_row`, formula-injection sanitization, numeric Excel percentages `'0.0%'`, `MAX_EXPORT_RANGE_DAYS=732` guardrail) and record `SecurityAuditLog(action_type='REPORT_EXPORTED')`.
+  - Additive reversible DB indexes added on report date columns in `sales/migrations/0009_report_date_indexes.py` and `purchases/migrations/0008_report_date_indexes.py`.
+
+
+---
+
+## 18. Redesigned Reports System, Separated Customer Reports & Global Report Definitions
+
+- Replaced the 8 legacy standalone reports and `performance/{analysis,daily,detailed}/` with a unified, global, database-driven reporting system (`reports.ReportDefinition`, `reports/engine.py`, `reports/filter_registry.py`, `reports/section_registry.py`) reusing `VisitAnalyticsService` and `ScopeResolutionService`.
+- **Strict Separation of Customer Reports**:
+  - **Customer Field Activity Report (`customer-field-activity`)**: Customer profile, visit KPIs, planned vs. unplanned, visit history, top detailed products (zero financial sections).
+  - **Customer Financial Report (`customer-financial`)**: Customer profile, account balance, credit info, sales & returns, collections (each financial section independently permission-gated).
+- **Coverage List Export (Performance Overview & Reports)**:
+  - **Excel**: Single `قائمة التغطية` worksheet with `المجموعة` column, sorted by Account Group, top group-summary table, and formula-injection protection.
+  - **PDF**: Visually separated group banners with account counts, repeated headers (`repeatRows=1`), and `صفحة X من Y` footer.
+- **Global Configuration**: All `ReportDefinition` changes in `/settings/reports/` apply globally to all authorized users (`created_by`/`updated_by` are audit-only). Built-in reports can be renamed, customized, reordered, or disabled, but never permanently deleted.

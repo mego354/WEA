@@ -264,6 +264,8 @@ def verify_visit_location(visit, user, contact, visit_lat=None, visit_lng=None, 
 
     # Check if verification is active for this stage
     stage_verify_enabled = settings.verify_visits
+    if stage == 'start' and not getattr(visit, 'is_planned', True) and not settings.verify_unplanned_visit_distance:
+        stage_verify_enabled = False
     if stage == 'end' and not settings.verify_end_visit_distance:
         stage_verify_enabled = False
 
@@ -346,21 +348,35 @@ def get_question_product_choices(template, visit=None, question=None):
     """
     Returns (combined_products_qs, historical_ids_set, suggested_ids_set) for a
     `suggested_products` template question or legacy `detailed_products` picker.
-    Always includes eligible active+sellable products plus any historically saved
-    IDs on the visit so historical non-sellable/inactive products remain intact.
+
+    Per-question restriction precedence:
+    - When `question` is a `suggested_products` question with explicit restrictions
+      (`question.is_product_restricted`), ONLY that question's active+sellable
+      `allowed_products` are eligible (independent of other questions and template defaults).
+    - Otherwise (unrestricted question or legacy `detailed_products`), falls back to
+      `template.get_suggested_products_pool()` -> `Product.get_eligible_for_visits()`.
+    - Always includes any historically saved IDs on `visit` for that specific question
+      so historical non-sellable/inactive/removed products remain intact.
     """
     from django.db.models import Case, When, Value, IntegerField
     from catalog.models import Product
 
-    eligible_qs = template.get_suggested_products_pool() if template else Product.get_eligible_for_visits()
+    is_q_sp = question is not None and getattr(question, 'question_type', None) == 'suggested_products'
+    if is_q_sp:
+        eligible_qs = question.get_effective_products_pool()
+    else:
+        eligible_qs = template.get_suggested_products_pool() if template else Product.get_eligible_for_visits()
     eligible_ids = set(eligible_qs.values_list('id', flat=True))
 
     suggested_ids = set()
-    if template:
-        suggested_ids.update(template.get_eligible_suggested_products().values_list('id', flat=True))
-    loc_settings = LocationSettings.get_settings()
-    if getattr(loc_settings, 'enable_product_suggestions', False):
-        suggested_ids.update(loc_settings.get_eligible_suggested_products().values_list('id', flat=True))
+    if is_q_sp and question.is_product_restricted:
+        suggested_ids.update(eligible_ids)
+    else:
+        if template:
+            suggested_ids.update(template.get_eligible_suggested_products().values_list('id', flat=True))
+        loc_settings = LocationSettings.get_settings()
+        if getattr(loc_settings, 'enable_product_suggestions', False):
+            suggested_ids.update(loc_settings.get_eligible_suggested_products().values_list('id', flat=True))
 
     historical_ids = set()
     if visit and getattr(visit, 'pk', None):
@@ -390,6 +406,32 @@ def get_question_product_choices(template, visit=None, question=None):
     else:
         combined_qs = combined_qs.order_by('name')
     return combined_qs, historical_ids, suggested_ids
+
+
+def validate_submitted_question_ids(template, submitted_keys, existing_answers=None, prefixed=False):
+    """
+    Validates that every submitted question ID belongs to `template.get_active_questions()`
+    (or already existed in `existing_answers` as a historical answer).
+    Prevents manipulated question IDs or cross-template question injection.
+    """
+    if not template:
+        return
+    valid_q_ids = {str(q.id) for q in template.get_active_questions()}
+    if existing_answers:
+        valid_q_ids.update(str(k) for k in existing_answers.keys())
+
+    for key in submitted_keys:
+        key_str = str(key)
+        if prefixed:
+            if not key_str.startswith('question_'):
+                continue
+            raw_qid = key_str[len('question_'):]
+            if raw_qid.endswith('_present'):
+                raw_qid = raw_qid[:-len('_present')]
+        else:
+            raw_qid = key_str
+        if not raw_qid.isdigit() or raw_qid not in valid_q_ids:
+            raise ValidationError("تم إرسال معرف سؤال غير صالح أو لا ينتمي لهذا القالب.")
 
 
 def parse_suggested_products_submission(post_data, field_name, allowed_ids, strict=True):
@@ -669,6 +711,13 @@ def start_visit(visit, user, request=None, lat=None, lng=None, accuracy=None, ph
         # Validate check-in questions (stage == 'start_only')
         saved_answers = dict(visit.questionnaire_answers or {})
         if checkin_answers:
+            if visit.template:
+                validate_submitted_question_ids(
+                    visit.template,
+                    checkin_answers.keys(),
+                    existing_answers=visit.questionnaire_answers,
+                    prefixed=False,
+                )
             for k, v in checkin_answers.items():
                 if v is not None and v != '':
                     saved_answers[str(k)] = v
@@ -1072,6 +1121,12 @@ def end_visit(visit, user, request=None, answers=None, detailed_product_ids=None
         if answers is not None:
             normalized_answers = dict(answers)
             if visit.template:
+                validate_submitted_question_ids(
+                    visit.template,
+                    normalized_answers.keys(),
+                    existing_answers=visit.questionnaire_answers,
+                    prefixed=False,
+                )
                 for q in visit.template.get_active_questions():
                     if q.question_type == 'suggested_products' and str(q.id) in normalized_answers:
                         eligible_qs, hist_ids, _ = get_question_product_choices(visit.template, visit=visit, question=q)
@@ -1716,6 +1771,13 @@ def update_visit_questionnaire_answers(visit, user, post_data, request=None):
         parent_answers = {}
 
         # First pass: collect parent answers for conditional visibility
+        validate_submitted_question_ids(
+            template,
+            post_data.keys() if hasattr(post_data, 'keys') else [],
+            existing_answers=old_answers,
+            prefixed=True,
+        )
+
         for q in questions:
             field_name = f'question_{q.id}'
             if hasattr(post_data, 'getlist') and q.question_type in ('multiple_choice', 'suggested_products'):

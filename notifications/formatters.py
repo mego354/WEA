@@ -139,7 +139,7 @@ DESTINATION_ROUTES: Dict[str, Tuple[str, bool, Optional[str], Optional[Dict[str,
     'settings.storage': ('r2_storage_settings', False, None, None),
     'settings.branding': ('branding_settings', False, None, None),
     'performance.overview': ('performance_overview', False, None, None),
-    'performance.detailed': ('performance_detailed', False, None, None),
+    'performance.detailed': ('performance_overview', False, None, None),
     'notifications.inbox': ('notifications_inbox', False, None, None),
 }
 

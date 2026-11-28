@@ -1,23 +1,12 @@
 import io
-import os
 import re
 from decimal import Decimal
 
-import arabic_reshaper
-from bidi.algorithm import get_display
-from django.core.files.storage import default_storage
 from django.db.models import Sum
-from django.utils import timezone
 from reportlab.lib import colors
-from reportlab.lib.enums import TA_CENTER, TA_LEFT, TA_RIGHT
 from reportlab.lib.pagesizes import A4
-from reportlab.lib.styles import ParagraphStyle
 from reportlab.lib.units import mm
-from reportlab.pdfbase import pdfmetrics
-from reportlab.pdfbase.ttfonts import TTFont
-from reportlab.pdfgen import canvas
 from reportlab.platypus import (
-    Image,
     Paragraph,
     SimpleDocTemplate,
     Spacer,
@@ -25,242 +14,28 @@ from reportlab.platypus import (
     TableStyle,
 )
 
-
-TEAL_BRAND = colors.HexColor("#27bebe")
-TEAL_DARK = colors.HexColor("#178c8c")
-SLATE_900 = colors.HexColor("#0f172a")
-SLATE_700 = colors.HexColor("#334155")
-SLATE_500 = colors.HexColor("#64748b")
-SLATE_200 = colors.HexColor("#e2e8f0")
-SLATE_50 = colors.HexColor("#f8fafc")
-EMERALD_700 = colors.HexColor("#047857")
-ROSE_700 = colors.HexColor("#be123c")
-
-_FONTS_REGISTERED = False
-FONT_REGULAR = "Helvetica"
-FONT_BOLD = "Helvetica-Bold"
-
-
-def _ensure_arabic_fonts():
-    global _FONTS_REGISTERED, FONT_REGULAR, FONT_BOLD
-    if _FONTS_REGISTERED:
-        return FONT_REGULAR, FONT_BOLD
-
-    candidates = [
-        (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\arialbd.ttf"),
-        (r"C:\Windows\Fonts\tahoma.ttf", r"C:\Windows\Fonts\tahomabd.ttf"),
-        ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
-        ("/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf", "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf"),
-        ("/usr/share/fonts/truetype/freefont/FreeSans.ttf", "/usr/share/fonts/truetype/freefont/FreeSansBold.ttf"),
-    ]
-    for reg_path, bold_path in candidates:
-        if os.path.exists(reg_path):
-            try:
-                pdfmetrics.registerFont(TTFont("ERPArabic", reg_path))
-                FONT_REGULAR = "ERPArabic"
-                if os.path.exists(bold_path):
-                    pdfmetrics.registerFont(TTFont("ERPArabic-Bold", bold_path))
-                    FONT_BOLD = "ERPArabic-Bold"
-                else:
-                    FONT_BOLD = "ERPArabic"
-                break
-            except Exception:
-                continue
-
-    _FONTS_REGISTERED = True
-    return FONT_REGULAR, FONT_BOLD
-
-
-def _xml_escape(text):
-    from xml.sax.saxutils import escape as xml_escape
-    if text is None:
-        return ""
-    return xml_escape(str(text))
-
-
-def ar(text, escape_xml=True):
-    """Reshape and apply BiDi algorithm for Arabic RTL rendering in ReportLab."""
-    if text is None:
-        return ""
-    s = str(text)
-    if not s.strip():
-        return _xml_escape(s) if escape_xml else s
-    # Only reshape if text contains Arabic characters
-    if not any("\u0600" <= ch <= "\u06FF" or "\u0750" <= ch <= "\u077F" or "\uFB50" <= ch <= "\uFDFF" or "\uFE70" <= ch <= "\uFEFF" for ch in s):
-        return _xml_escape(s) if escape_xml else s
-    reshaped = arabic_reshaper.reshape(s)
-    result = get_display(reshaped)
-    return _xml_escape(result) if escape_xml else result
-
-
-def fmt_money(val):
-    try:
-        d = Decimal(str(val or "0.00"))
-    except Exception:
-        d = Decimal("0.00")
-    return f"{d:,.2f}"
-
-
-def fmt_qty(val):
-    try:
-        d = Decimal(str(val or "0"))
-        if d == d.to_integral_value():
-            return f"{int(d):,}"
-        return f"{d:,.2f}"
-    except Exception:
-        return str(val or "0")
-
-
-class NumberedCanvas(canvas.Canvas):
-    """Canvas adding consistent RTL footer with page numbers (صفحة X من Y) and print timestamp."""
-
-    def __init__(self, *args, footer_user="", **kwargs):
-        super().__init__(*args, **kwargs)
-        self._saved_page_states = []
-        self._footer_user = footer_user
-
-    def showPage(self):
-        self._saved_page_states.append(dict(self.__dict__))
-        self._startPage()
-
-    def save(self):
-        num_pages = len(self._saved_page_states)
-        for state in self._saved_page_states:
-            self.__dict__.update(state)
-            self._draw_footer(num_pages)
-            super().showPage()
-        super().save()
-
-    def _draw_footer(self, page_count):
-        reg_font, _ = _ensure_arabic_fonts()
-        self.saveState()
-        self.setStrokeColor(SLATE_200)
-        self.setLineWidth(0.5)
-        self.line(14 * mm, 13 * mm, A4[0] - 14 * mm, 13 * mm)
-
-        self.setFont(reg_font, 8)
-        self.setFillColor(SLATE_500)
-        page_label = ar(f"صفحة {self._pageNumber} من {page_count}", escape_xml=False)
-        self.drawRightString(A4[0] - 14 * mm, 8.5 * mm, page_label)
-
-        now_str = timezone.localtime(timezone.now()).strftime("%Y-%m-%d %H:%M")
-        meta = f"{now_str}"
-        if self._footer_user:
-            meta = f"{ar('بواسطة: ' + self._footer_user, escape_xml=False)}  |  {now_str}"
-        self.drawString(14 * mm, 8.5 * mm, meta)
-        self.restoreState()
-
-
-def _get_styles():
-    reg, bold = _ensure_arabic_fonts()
-    return {
-        "title": ParagraphStyle("ERPTitle", fontName=bold, fontSize=14, leading=19, alignment=TA_RIGHT, textColor=SLATE_900),
-        "subtitle": ParagraphStyle("ERPSub", fontName=reg, fontSize=9, leading=13, alignment=TA_RIGHT, textColor=SLATE_500),
-        "h2": ParagraphStyle("ERPH2", fontName=bold, fontSize=10.5, leading=15, alignment=TA_RIGHT, textColor=SLATE_900),
-        "body": ParagraphStyle("ERPBody", fontName=reg, fontSize=8.5, leading=13, alignment=TA_RIGHT, textColor=SLATE_700),
-        "body_bold": ParagraphStyle("ERPBodyBold", fontName=bold, fontSize=8.5, leading=13, alignment=TA_RIGHT, textColor=SLATE_900),
-        "th": ParagraphStyle("ERPTH", fontName=bold, fontSize=8.5, leading=12, alignment=TA_CENTER, textColor=colors.white),
-        "td_r": ParagraphStyle("ERPTDR", fontName=reg, fontSize=8, leading=11, alignment=TA_RIGHT, textColor=SLATE_700),
-        "td_c": ParagraphStyle("ERPTDC", fontName=reg, fontSize=8, leading=11, alignment=TA_CENTER, textColor=SLATE_700),
-        "td_l": ParagraphStyle("ERPTDL", fontName=reg, fontSize=8, leading=11, alignment=TA_LEFT, textColor=SLATE_700),
-        "td_bold_c": ParagraphStyle("ERPTDBC", fontName=bold, fontSize=8, leading=11, alignment=TA_CENTER, textColor=SLATE_900),
-        "small_muted": ParagraphStyle("ERPMuted", fontName=reg, fontSize=7.5, leading=11, alignment=TA_RIGHT, textColor=SLATE_500),
-    }
-
-
-def _load_logo_flowable(company):
-    if not company or not company.logo:
-        return None
-    try:
-        with default_storage.open(company.logo.name, "rb") as f:
-            img_bytes = io.BytesIO(f.read())
-        img = Image(img_bytes, width=22 * mm, height=22 * mm, kind="proportional")
-        return img
-    except Exception:
-        return None
-
-
-def _build_header(story, styles, doc_title, doc_number, doc_date_str, include_company_info=True, extra_meta=None):
-    from master_data.models import CompanyProfile
-
-    company = CompanyProfile.get_settings()
-    logo_img = _load_logo_flowable(company) if include_company_info else None
-
-    left_lines = [
-        Paragraph(ar(doc_title), styles["title"]),
-        Paragraph(f"<b>{ar('الرقم:')}</b> {_xml_escape(doc_number)}", styles["body"]),
-        Paragraph(f"<b>{ar('التاريخ:')}</b> {_xml_escape(doc_date_str)}", styles["body"]),
-    ]
-    for k, v in (extra_meta or []):
-        left_lines.append(Paragraph(f"<b>{ar(k)}:</b> {ar(v)}", styles["body"]))
-
-    if include_company_info and company:
-        comp_lines = [
-            Paragraph(ar(company.company_name), styles["h2"]),
-        ]
-        if company.address:
-            comp_lines.append(Paragraph(ar(company.address), styles["small_muted"]))
-        contact_parts = [p for p in [company.phone, company.email] if p]
-        if contact_parts:
-            comp_lines.append(Paragraph(ar(" | ".join(contact_parts)), styles["small_muted"]))
-        reg_parts = [p for p in [company.commercial_registry, company.tax_id] if p]
-        if reg_parts:
-            comp_lines.append(Paragraph(ar(" | ".join(reg_parts)), styles["small_muted"]))
-
-        if logo_img:
-            right_cell = Table([[comp_lines, logo_img]], colWidths=[68 * mm, 24 * mm])
-            right_cell.setStyle(TableStyle([
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("LEFTPADDING", (0, 0), (-1, -1), 0),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 0),
-                ("TOPPADDING", (0, 0), (-1, -1), 0),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 0),
-            ]))
-        else:
-            right_cell = comp_lines
-    else:
-        right_cell = [Paragraph("", styles["body"])]
-
-    header_table = Table([[left_lines, right_cell]], colWidths=[88 * mm, 94 * mm])
-    header_table.setStyle(TableStyle([
-        ("VALIGN", (0, 0), (-1, -1), "TOP"),
-        ("BACKGROUND", (0, 0), (-1, -1), SLATE_50),
-        ("BOX", (0, 0), (-1, -1), 0.75, SLATE_200),
-        ("LINEABOVE", (0, 0), (-1, 0), 3, TEAL_BRAND),
-        ("TOPPADDING", (0, 0), (-1, -1), 8),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
-        ("LEFTPADDING", (0, 0), (-1, -1), 8),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-    ]))
-    story.append(header_table)
-    story.append(Spacer(1, 5 * mm))
-
-
-def _rtl_table(headers, rows, col_widths, styles, repeat_rows=1):
-    """Build an RTL-ordered table by reversing columns so column 0 appears on the right."""
-    rtl_headers = [Paragraph(ar(h), styles["th"]) for h in reversed(headers)]
-    data = [rtl_headers]
-    for row in rows:
-        data.append(list(reversed(row)))
-
-    tbl = Table(data, colWidths=list(reversed(col_widths)), repeatRows=repeat_rows)
-    tbl.setStyle(TableStyle([
-        ("BACKGROUND", (0, 0), (-1, 0), SLATE_900),
-        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-        ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, SLATE_50]),
-        ("GRID", (0, 0), (-1, -1), 0.4, SLATE_200),
-        ("TOPPADDING", (0, 0), (-1, -1), 5),
-        ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-        ("LEFTPADDING", (0, 0), (-1, -1), 5),
-        ("RIGHTPADDING", (0, 0), (-1, -1), 5),
-    ]))
-    return tbl
-
-
-def _build_section_title(story, styles, title):
-    story.append(Paragraph(ar(title), styles["h2"]))
-    story.append(Spacer(1, 2 * mm))
+from master_data.pdf_core import (
+    EMERALD_700,
+    ROSE_700,
+    SLATE_50,
+    SLATE_200,
+    SLATE_500,
+    SLATE_700,
+    SLATE_900,
+    TEAL_BRAND,
+    TEAL_DARK,
+    NumberedCanvas,
+    _build_header,
+    _build_section_title,
+    _ensure_arabic_fonts,
+    _get_styles,
+    _load_logo_flowable,
+    _rtl_table,
+    _xml_escape,
+    ar,
+    fmt_money,
+    fmt_qty,
+)
 
 
 def generate_order_pdf(doc_type, order, options=None, user=None):
@@ -556,13 +331,13 @@ def generate_account_statement_pdf(
     footer_user = (user.get_full_name() or user.username) if user else ""
 
     if party_type == "customer":
-        from accounts.permissions import get_scoped_queryset
         from sales.models import CustomerTransaction, SalesOrder, SalesReturnOrder
 
         doc_title = "كشف حساب عميل"
+        # Caller has already verified CustomerAccount/Contact access; never filter
+        # ledger lines by created_by=user on 'own' scope or accountant/manager
+        # entries would be omitted and corrupt Opening/Running/Closing balances.
         base_qs = CustomerTransaction.objects.filter(account__customer=contact)
-        if user is not None:
-            base_qs = get_scoped_queryset(base_qs, user, "customertransaction")
         before_agg = base_qs.filter(transaction_date__lt=start_date).aggregate(
             d=Sum("debit"), c=Sum("credit")
         )
@@ -604,10 +379,10 @@ def generate_account_statement_pdf(
                 for m in re.findall(r"SRO-[A-Za-z0-9-]+", tx.description or ""):
                     ret_nums.add(m)
             if order_nums:
-                for o in SalesOrder.objects.filter(order_number__in=order_nums).prefetch_related("items__product"):
+                for o in SalesOrder.objects.filter(customer=contact, order_number__in=order_nums).prefetch_related("items__product"):
                     items_by_ref[o.order_number] = list(o.items.all())
             if ret_nums:
-                for r in SalesReturnOrder.objects.filter(order_number__in=ret_nums).prefetch_related("items__product"):
+                for r in SalesReturnOrder.objects.filter(customer=contact, order_number__in=ret_nums).prefetch_related("items__product"):
                     items_by_ref[r.order_number] = list(r.items.all())
 
     elif party_type == "vendor":
@@ -652,7 +427,7 @@ def generate_account_statement_pdf(
         if include_line_details and enriched:
             po_ids = [tx.purchase_order_id for tx, _ in enriched if tx.purchase_order_id]
             if po_ids:
-                for po in PurchaseOrder.objects.filter(id__in=po_ids).prefetch_related("items__product"):
+                for po in PurchaseOrder.objects.filter(supplier=contact, id__in=po_ids).prefetch_related("items__product"):
                     items_by_ref[po.id] = list(po.items.all())
     else:
         raise ValueError(f"Unsupported statement party type: {party_type}")

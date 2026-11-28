@@ -308,7 +308,7 @@
                     <span class="material-symbols-outlined text-brand-600">quiz</span>
                     <h2 class="text-base font-bold text-slate-900">أسئلة واستبيان الزيارة</h2>
                     <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-teal-50 text-brand-700 border border-teal-200">
-                        {{ questions.count }} أسئلة
+                        {{ questions_count|default:questions|length }} أسئلة
                     </span>
                 </div>
                 <p class="text-xs text-slate-500 mt-0.5">
@@ -366,6 +366,20 @@
                                 مشروط: يظهر عند اختيار "{{ q.conditional_trigger_value }}"
                             </span>
                             {% endif %}
+
+                            {% if q.question_type == 'suggested_products' %}
+                                {% if q.is_product_restricted %}
+                                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-teal-50 text-teal-800 border border-teal-200 inline-flex items-center gap-1">
+                                    <span class="material-symbols-outlined text-[12px]">inventory_2</span>
+                                    <span>مقيّد بـ {{ q.eligible_allowed_products_list|length }} منتج</span>
+                                </span>
+                                {% else %}
+                                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 text-slate-600 border border-slate-200 inline-flex items-center gap-1">
+                                    <span class="material-symbols-outlined text-[12px]">all_inclusive</span>
+                                    <span>غير مقيّد (افتراضي القالب)</span>
+                                </span>
+                                {% endif %}
+                            {% endif %}
                         </div>
 
                         <!-- Options preview if choices -->
@@ -379,12 +393,33 @@
                             {% endfor %}
                         </div>
                         {% endif %}
+
+                        <!-- Allowed products preview for restricted suggested_products questions -->
+                        {% if q.question_type == 'suggested_products' and q.is_product_restricted %}
+                        <div class="flex flex-wrap items-center gap-1 pt-1.5">
+                            <span class="text-[10px] text-slate-400 font-bold">المنتجات المسموحة:</span>
+                            {% for p in q.eligible_allowed_products_list|slice:":8" %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-teal-50 text-teal-800 border border-teal-100">
+                                {{ p.name }}
+                            </span>
+                            {% endfor %}
+                            {% if q.eligible_allowed_products_list|length > 8 %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-600">
+                                +{{ q.eligible_allowed_products_list|length|add:"-8" }} أخرى
+                            </span>
+                            {% endif %}
+                        </div>
+                        {% endif %}
                     </div>
                 </div>
 
                 <!-- Actions -->
                 <div class="flex items-center gap-1 shrink-0 self-end sm:self-center">
-                    <button type="button" onclick="openEditQuestionModal('{{ q.id }}', '{{ q.text_ar|escapejs }}', '{{ q.text_en|escapejs }}', '{{ q.question_type }}', '{{ q.stage }}', {{ q.is_required|yesno:'true,false' }}, {{ q.is_conditional|yesno:'true,false' }}, '{{ q.conditional_parent_id|default:'' }}', '{{ q.conditional_trigger_value|escapejs }}', {{ q.options|safe|default:'[]' }})" class="p-1.5 rounded-lg text-teal-600 hover:bg-teal-50 transition-colors min-w-[36px] min-h-[36px] flex items-center justify-center" title="تعديل السؤال">
+                    <button type="button"
+                            data-restrict-products="{{ q.is_product_restricted|yesno:'1,0' }}"
+                            data-allowed-products="{{ q.allowed_products_json }}"
+                            onclick="openEditQuestionModal(this, '{{ q.id }}', '{{ q.text_ar|escapejs }}', '{{ q.text_en|escapejs }}', '{{ q.question_type }}', '{{ q.stage }}', {{ q.is_required|yesno:'true,false' }}, {{ q.is_conditional|yesno:'true,false' }}, '{{ q.conditional_parent_id|default:'' }}', '{{ q.conditional_trigger_value|escapejs }}', {{ q.options|safe|default:'[]' }})"
+                            class="p-1.5 rounded-lg text-teal-600 hover:bg-teal-50 transition-colors min-w-[36px] min-h-[36px] flex items-center justify-center" title="تعديل السؤال">
                         <span class="material-symbols-outlined text-lg">edit</span>
                     </button>
 
@@ -425,6 +460,11 @@
         <form id="questionModalForm" method="POST" action="{% if not is_create %}{% url 'template_question_add' template.pk %}{% endif %}" class="space-y-4">
             {% csrf_token %}
             <input type="hidden" id="modal_options_json" name="options_json" value="[]">
+
+            <div id="questionModalError" class="hidden p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-bold text-rose-700 flex items-center gap-2">
+                <span class="material-symbols-outlined text-base shrink-0">error</span>
+                <span id="questionModalErrorText"></span>
+            </div>
 
             <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">نص السؤال بالعربية *</label>
@@ -495,10 +535,55 @@
                 </div>
             </div>
 
-            <!-- Suggested Products Hint -->
-            <div id="suggestedProductsHint" class="hidden p-3 rounded-xl bg-teal-50/70 border border-teal-200 text-xs text-teal-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-base text-[#27bebe]">inventory_2</span>
-                <span>يعرض هذا السؤال المنتجات المقترحة المحددة في إعدادات القالب (أو كافة المنتجات الصالحة للبيع إن لم تُحدد).</span>
+            <!-- Per-Question Product Restriction Picker (only for suggested_products) -->
+            <div id="questionProductRestrictionBox" class="hidden space-y-3 pt-2 border-t border-slate-100">
+                <div class="flex items-center justify-between gap-2">
+                    <label class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                        <span class="material-symbols-outlined text-base text-[#27bebe]">inventory_2</span>
+                        <span>تقييد المنتجات لهذا السؤال</span>
+                    </label>
+                    <span id="qRestrictedCountBadge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">
+                        غير مقيّد
+                    </span>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-slate-50 cursor-pointer min-h-[42px]">
+                        <input type="radio" name="restrict_products" id="modal_restrict_products_0" value="0" checked onchange="onQuestionRestrictModeChanged(false)" class="text-[#27bebe] focus:ring-[#27bebe]">
+                        <div class="min-w-0">
+                            <span class="block text-xs font-bold text-slate-800">غير مقيّد</span>
+                            <span class="block text-[10px] text-slate-500">يستخدم افتراضي القالب</span>
+                        </div>
+                    </label>
+                    <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-slate-50 cursor-pointer min-h-[42px]">
+                        <input type="radio" name="restrict_products" id="modal_restrict_products_1" value="1" onchange="onQuestionRestrictModeChanged(true)" class="text-[#27bebe] focus:ring-[#27bebe]">
+                        <div class="min-w-0">
+                            <span class="block text-xs font-bold text-slate-800">مقيّد بمنتجات محددة</span>
+                            <span class="block text-[10px] text-slate-500">يقتصر على المختار أدناه فقط</span>
+                        </div>
+                    </label>
+                </div>
+
+                <!-- Product Search & Selection Box (visible only when restricted) -->
+                <div id="qAllowedProductsPicker" class="hidden space-y-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200">
+                    <!-- Selected chips -->
+                    <div id="qSelectedProductsChips" class="flex flex-wrap gap-1.5 min-h-[24px]"></div>
+                    <div id="qAllowedProductsHiddenInputs"></div>
+
+                    <!-- AJAX search bar -->
+                    <div class="relative">
+                        <span class="material-symbols-outlined text-slate-400 text-base absolute right-2.5 top-2 pointer-events-none">search</span>
+                        <input type="search" id="qProductSearchInput" oninput="debouncedSearchQuestionProducts()"
+                               placeholder="ابحث بالاسم أو الكود لإضافة منتجات..."
+                               class="w-full pr-8 pl-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 placeholder-slate-400 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] min-h-[38px]">
+                    </div>
+
+                    <!-- Paginated search results -->
+                    <div id="qProductSearchResults" class="space-y-1 max-h-44 overflow-y-auto pr-0.5"></div>
+                    <button type="button" id="qProductLoadMoreBtn" onclick="loadMoreQuestionProducts()" class="hidden w-full py-1.5 rounded-lg text-[11px] font-bold text-[#27bebe] bg-white border border-teal-200 hover:bg-teal-50 transition-colors min-h-[36px]">
+                        تحميل المزيد من المنتجات
+                    </button>
+                </div>
             </div>
 
             <!-- Choices Builder (for single_choice & multiple_choice) -->
@@ -541,12 +626,188 @@ function toggleAccordion(id) {
     }
 }
 
+// =============================================================================
+// Per-Question Product Restriction Picker (AJAX Search + Multi-Select)
+// =============================================================================
+const Q_PRODUCT_SEARCH_URL = "{% url 'visit_template_products_search_api' %}";
+const qSelectedProductsMap = new Map(); // id (string) -> {id, name, sku_code}
+let qProductSearchTimer = null;
+let qProductSearchPage = 1;
+let qProductSearchQuery = '';
+let qProductSearchAbort = null;
+
+function showQuestionModalError(msg) {
+    const box = document.getElementById('questionModalError');
+    const txt = document.getElementById('questionModalErrorText');
+    if (!box || !txt) return;
+    if (msg) {
+        txt.textContent = msg;
+        box.classList.remove('hidden');
+    } else {
+        txt.textContent = '';
+        box.classList.add('hidden');
+    }
+}
+
+function renderQuestionSelectedProducts() {
+    const chipsEl = document.getElementById('qSelectedProductsChips');
+    const hiddenEl = document.getElementById('qAllowedProductsHiddenInputs');
+    const badgeEl = document.getElementById('qRestrictedCountBadge');
+    const isRestricted = document.getElementById('modal_restrict_products_1')?.checked;
+    if (!chipsEl || !hiddenEl || !badgeEl) return;
+
+    const esc = window.erpEscapeHtml || (s => String(s ?? ''));
+    chipsEl.innerHTML = '';
+    hiddenEl.innerHTML = '';
+
+    if (!isRestricted) {
+        badgeEl.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600';
+        badgeEl.textContent = 'غير مقيّد';
+        return;
+    }
+
+    const count = qSelectedProductsMap.size;
+    if (count === 0) {
+        badgeEl.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-800 border border-amber-200';
+        badgeEl.textContent = 'اختر منتجاً واحداً على الأقل';
+        chipsEl.innerHTML = '<span class="text-[11px] text-slate-400">لم يتم اختيار أي منتج بعد.</span>';
+        return;
+    }
+
+    badgeEl.className = 'px-2 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200';
+    badgeEl.textContent = `مقيّد بـ (${count}) منتج`;
+
+    qSelectedProductsMap.forEach((prod, idStr) => {
+        const inp = document.createElement('input');
+        inp.type = 'hidden';
+        inp.name = 'allowed_products';
+        inp.value = idStr;
+        hiddenEl.appendChild(inp);
+
+        const chip = document.createElement('span');
+        chip.className = 'inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200 max-w-full';
+        chip.innerHTML = `<span class="truncate max-w-[180px]">${esc(prod.name)}</span><button type="button" class="text-teal-600 hover:text-rose-600 font-black leading-none px-0.5" title="إزالة">&times;</button>`;
+        chip.querySelector('button').addEventListener('click', () => {
+            qSelectedProductsMap.delete(idStr);
+            renderQuestionSelectedProducts();
+            syncQuestionSearchResultCheckboxes();
+        });
+        chipsEl.appendChild(chip);
+    });
+}
+
+function syncQuestionSearchResultCheckboxes() {
+    const container = document.getElementById('qProductSearchResults');
+    if (!container) return;
+    container.querySelectorAll('input[type="checkbox"][data-qprod-id]').forEach(cb => {
+        cb.checked = qSelectedProductsMap.has(cb.dataset.qprodId);
+    });
+}
+
+function onQuestionRestrictModeChanged(isRestricted) {
+    const picker = document.getElementById('qAllowedProductsPicker');
+    showQuestionModalError('');
+    if (picker) {
+        if (isRestricted) {
+            picker.classList.remove('hidden');
+            fetchQuestionProducts(true);
+        } else {
+            picker.classList.add('hidden');
+        }
+    }
+    renderQuestionSelectedProducts();
+}
+
+function debouncedSearchQuestionProducts() {
+    clearTimeout(qProductSearchTimer);
+    qProductSearchTimer = setTimeout(() => {
+        fetchQuestionProducts(true);
+    }, 220);
+}
+
+function loadMoreQuestionProducts() {
+    qProductSearchPage += 1;
+    fetchQuestionProducts(false);
+}
+
+async function fetchQuestionProducts(reset) {
+    const resultsEl = document.getElementById('qProductSearchResults');
+    const moreBtn = document.getElementById('qProductLoadMoreBtn');
+    const searchInput = document.getElementById('qProductSearchInput');
+    if (!resultsEl) return;
+
+    if (reset) {
+        qProductSearchPage = 1;
+        qProductSearchQuery = (searchInput ? searchInput.value : '').trim();
+        resultsEl.innerHTML = '<div class="text-[11px] text-slate-400 py-2 text-center">جاري البحث...</div>';
+    }
+    if (qProductSearchAbort) qProductSearchAbort.abort();
+    qProductSearchAbort = new AbortController();
+
+    const params = new URLSearchParams({
+        q: qProductSearchQuery,
+        page: String(qProductSearchPage),
+        limit: '25',
+    });
+
+    try {
+        const res = await fetch(`${Q_PRODUCT_SEARCH_URL}?${params.toString()}`, {
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Skip-Global-Loader': '1' },
+            signal: qProductSearchAbort.signal,
+        });
+        if (!res.ok) throw new Error('Search failed');
+        const data = await res.json();
+        const items = Array.isArray(data.results) ? data.results : [];
+        if (reset) resultsEl.innerHTML = '';
+
+        if (reset && items.length === 0) {
+            resultsEl.innerHTML = '<div class="text-[11px] text-slate-400 py-3 text-center">لا توجد منتجات مطابقة.</div>';
+        } else {
+            const esc = window.erpEscapeHtml || (s => String(s ?? ''));
+            items.forEach(p => {
+                const idStr = String(p.id);
+                const checked = qSelectedProductsMap.has(idStr) ? 'checked' : '';
+                const row = document.createElement('label');
+                row.className = 'flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-slate-200 bg-white hover:border-teal-300 hover:bg-teal-50/30 cursor-pointer text-xs min-h-[42px]';
+                row.innerHTML = `
+                    <div class="flex items-center gap-2 min-w-0 flex-1">
+                        <input type="checkbox" data-qprod-id="${esc(idStr)}" ${checked} class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe] shrink-0">
+                        <span class="font-bold text-slate-800 truncate">${esc(p.name)}</span>
+                    </div>
+                    ${p.sku_code ? `<span class="text-[10px] font-mono text-slate-400 shrink-0">${esc(p.sku_code)}</span>` : ''}
+                `;
+                row.querySelector('input').addEventListener('change', (e) => {
+                    if (e.target.checked) {
+                        qSelectedProductsMap.set(idStr, { id: p.id, name: p.name, sku_code: p.sku_code || '' });
+                    } else {
+                        qSelectedProductsMap.delete(idStr);
+                    }
+                    showQuestionModalError('');
+                    renderQuestionSelectedProducts();
+                });
+                resultsEl.appendChild(row);
+            });
+        }
+        if (moreBtn) {
+            moreBtn.classList.toggle('hidden', !data.has_more);
+        }
+    } catch (err) {
+        if (err.name === 'AbortError') return;
+        resultsEl.innerHTML = '<div class="text-[11px] text-rose-500 py-2 text-center">تعذر تحميل المنتجات.</div>';
+    }
+}
+
 function onQuestionTypeChanged(type) {
     const choicesBox = document.getElementById('choicesBox');
-    const spHint = document.getElementById('suggestedProductsHint');
-    if (spHint) {
-        if (type === 'suggested_products') spHint.classList.remove('hidden');
-        else spHint.classList.add('hidden');
+    const spBox = document.getElementById('questionProductRestrictionBox');
+    showQuestionModalError('');
+    if (spBox) {
+        if (type === 'suggested_products') {
+            spBox.classList.remove('hidden');
+            renderQuestionSelectedProducts();
+        } else {
+            spBox.classList.add('hidden');
+        }
     }
     if (type === 'single_choice' || type === 'multiple_choice') {
         choicesBox.classList.remove('hidden');
@@ -589,6 +850,7 @@ function openAddQuestionModal() {
     const form = document.getElementById('questionModalForm');
     document.getElementById('questionModalTitle').innerText = 'إضافة سؤال جديد';
     form.action = "{% if not is_create %}{% url 'template_question_add' template.pk %}{% endif %}";
+    showQuestionModalError('');
 
     document.getElementById('modal_text_ar').value = '';
     document.getElementById('modal_text_en').value = '';
@@ -598,6 +860,15 @@ function openAddQuestionModal() {
     document.getElementById('modal_is_conditional').checked = false;
     document.getElementById('modal_conditional_parent').value = '';
     document.getElementById('modal_conditional_trigger_value').value = '';
+
+    qSelectedProductsMap.clear();
+    const r0 = document.getElementById('modal_restrict_products_0');
+    const r1 = document.getElementById('modal_restrict_products_1');
+    if (r0) r0.checked = true;
+    if (r1) r1.checked = false;
+    const searchInput = document.getElementById('qProductSearchInput');
+    if (searchInput) searchInput.value = '';
+    onQuestionRestrictModeChanged(false);
 
     const container = document.getElementById('choicesList');
     container.innerHTML = '';
@@ -609,11 +880,12 @@ function openAddQuestionModal() {
     modal.classList.remove('hidden');
 }
 
-function openEditQuestionModal(id, textAr, textEn, type, stage, isRequired, isConditional, parentId, triggerVal, options) {
+function openEditQuestionModal(btnEl, id, textAr, textEn, type, stage, isRequired, isConditional, parentId, triggerVal, options) {
     const modal = document.getElementById('questionModal');
     const form = document.getElementById('questionModalForm');
     document.getElementById('questionModalTitle').innerText = 'تعديل السؤال';
     form.action = `/settings/visits/templates/questions/${id}/edit/`;
+    showQuestionModalError('');
 
     document.getElementById('modal_text_ar').value = textAr;
     document.getElementById('modal_text_en').value = textEn;
@@ -624,6 +896,26 @@ function openEditQuestionModal(id, textAr, textEn, type, stage, isRequired, isCo
     document.getElementById('modal_conditional_parent').value = parentId;
     document.getElementById('modal_conditional_trigger_value').value = triggerVal;
 
+    // Hydrate per-question product restrictions
+    qSelectedProductsMap.clear();
+    const isRestricted = btnEl && btnEl.dataset.restrictProducts === '1';
+    if (btnEl && btnEl.dataset.allowedProducts) {
+        try {
+            const parsedProds = JSON.parse(btnEl.dataset.allowedProducts);
+            if (Array.isArray(parsedProds)) {
+                parsedProds.forEach(p => {
+                    qSelectedProductsMap.set(String(p.id), { id: p.id, name: p.name, sku_code: p.sku_code || '' });
+                });
+            }
+        } catch (e) {}
+    }
+    const r0 = document.getElementById('modal_restrict_products_0');
+    const r1 = document.getElementById('modal_restrict_products_1');
+    if (r0) r0.checked = !isRestricted;
+    if (r1) r1.checked = isRestricted;
+    const searchInput = document.getElementById('qProductSearchInput');
+    if (searchInput) searchInput.value = '';
+
     const container = document.getElementById('choicesList');
     container.innerHTML = '';
     if (options && options.length > 0) {
@@ -633,10 +925,44 @@ function openEditQuestionModal(id, textAr, textEn, type, stage, isRequired, isCo
     }
 
     onQuestionTypeChanged(type);
+    if (type === 'suggested_products') {
+        onQuestionRestrictModeChanged(isRestricted);
+    }
     toggleConditionalFields(isConditional);
 
     modal.classList.remove('hidden');
 }
+
+document.addEventListener('DOMContentLoaded', () => {
+    const qForm = document.getElementById('questionModalForm');
+    if (!qForm) return;
+    qForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        showQuestionModalError('');
+        const qType = document.getElementById('modal_question_type')?.value;
+        const isRestricted = document.getElementById('modal_restrict_products_1')?.checked;
+        if (qType === 'suggested_products' && isRestricted && qSelectedProductsMap.size === 0) {
+            showQuestionModalError('عند تفعيل تقييد المنتجات، يجب اختيار منتج واحد على الأقل.');
+            return;
+        }
+        try {
+            const formData = new FormData(qForm);
+            const res = await fetch(qForm.action, {
+                method: 'POST',
+                body: formData,
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.success) {
+                window.location.reload();
+            } else {
+                showQuestionModalError(data.message || 'تعذر حفظ السؤال. يرجى مراجعة البيانات المدخلة.');
+            }
+        } catch (err) {
+            showQuestionModalError('حدث خطأ أثناء الاتصال بالخادم. يرجى المحاولة مرة أخرى.');
+        }
+    });
+});
 
 function closeQuestionModal() {
     document.getElementById('questionModal').classList.add('hidden');

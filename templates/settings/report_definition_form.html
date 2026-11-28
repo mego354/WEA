@@ -1,0 +1,155 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}{% if is_edit %}تعديل تقرير: {{ report_def.name }}{% else %}إنشاء تقرير مخصص{% endif %}{% endblock %}
+
+{% block breadcrumb %}
+<a href="{% url 'home' %}" class="hover:text-[#27bebe] transition-colors">الرئيسية</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<a href="{% url 'reports_settings_list' %}" class="hover:text-[#27bebe] transition-colors">إعدادات التقارير</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<span class="font-bold text-[#27bebe]">{% if is_edit %}تعديل{% else %}تقرير جديد{% endif %}</span>
+{% endblock %}
+
+{% block content %}
+<form method="POST" id="reportDefForm" onsubmit="syncSectionOrder()" class="max-w-4xl mx-auto space-y-5">
+    {% csrf_token %}
+    <input type="hidden" name="sections_order" id="sectionsOrderInput" value="">
+
+    <div class="flex items-center justify-between border-b border-slate-200 pb-4">
+        <div>
+            <h1 class="text-lg sm:text-xl font-black text-slate-900">
+                {% if is_edit %}تعديل إعدادات التقرير: {{ report_def.name }}{% else %}إنشاء تقرير مخصص جديد{% endif %}
+            </h1>
+            <p class="text-xs text-slate-500">تُطبق التغييرات على مستوى النظام لجميع المستخدمين المصرح لهم.</p>
+        </div>
+        <a href="{% url 'reports_settings_list' %}" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl">رجوع</a>
+    </div>
+
+    <!-- Basic Info -->
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3.5 text-xs">
+        <h2 class="text-xs font-black text-slate-800 border-b border-slate-100 pb-2">البيانات الأساسية</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+                <label class="block font-bold text-slate-700 mb-1">اسم التقرير <span class="text-rose-500">*</span></label>
+                <input type="text" name="name" required value="{{ report_def.name|default:'' }}" placeholder="مثال: تقرير متابعة الصيدليات"
+                       class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+            </div>
+            <div>
+                <label class="block font-bold text-slate-700 mb-1">الأيقونة</label>
+                <select name="icon" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                    {% for ic_val, ic_lbl in icon_choices %}
+                    <option value="{{ ic_val }}" {% if report_def.icon == ic_val %}selected{% endif %}>{{ ic_lbl }} ({{ ic_val }})</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="sm:col-span-2">
+                <label class="block font-bold text-slate-700 mb-1">وصف مختصر</label>
+                <input type="text" name="description" value="{{ report_def.description|default:'' }}" placeholder="وصف موجز يظهر في بطاقة التقرير..."
+                       class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+            </div>
+            <div>
+                <label class="block font-bold text-slate-700 mb-1">صيغة التصدير الافتراضية</label>
+                <select name="default_export_format" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 min-h-[40px]">
+                    <option value="pdf" {% if not report_def or report_def.default_export_format == 'pdf' %}selected{% endif %}>PDF</option>
+                    <option value="excel" {% if report_def.default_export_format == 'excel' %}selected{% endif %}>Excel</option>
+                </select>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">ترتيب العرض</label>
+                    <input type="number" name="display_order" min="1" max="999" value="{{ report_def.display_order|default:10 }}"
+                           class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-800 min-h-[40px]">
+                </div>
+                <div class="flex items-end pb-2">
+                    <label class="inline-flex items-center gap-2 cursor-pointer font-bold text-slate-700">
+                        <input type="checkbox" name="is_active" value="1" {% if not report_def or report_def.is_active %}checked{% endif %}
+                               class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                        <span>مفعل</span>
+                    </label>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Filters Configuration -->
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3 text-xs">
+        <h2 class="text-xs font-black text-slate-800 border-b border-slate-100 pb-2">الفلاتر والمدخلات المصرح بها</h2>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            {% for f in filter_registry %}
+            <div class="p-2.5 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-2">
+                <label class="flex items-center gap-2 cursor-pointer min-w-0">
+                    <input type="checkbox" name="enabled_filters" value="{{ f.key }}"
+                           {% if f.key in enabled_filter_keys %}checked{% endif %}
+                           class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe] shrink-0">
+                    <span class="font-bold text-slate-800 truncate">{{ f.label }}</span>
+                </label>
+                <label class="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 cursor-pointer shrink-0">
+                    <input type="checkbox" name="required_filters" value="{{ f.key }}"
+                           {% if f.key in required_filter_keys %}checked{% endif %}
+                           class="w-3.5 h-3.5 rounded border-slate-300 text-rose-600 focus:ring-rose-500">
+                    <span>إلزامي</span>
+                </label>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <!-- Sections Configuration (Ordered) -->
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-4 space-y-3 text-xs">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+            <h2 class="text-xs font-black text-slate-800">أقسام التقرير وترتيبها</h2>
+            <span class="text-[11px] text-slate-500">تُفرض صلاحيات كل قسم مالياً وميدانياً تلقائياً عند التشغيل</span>
+        </div>
+        <div id="sectionsList" class="space-y-1.5">
+            {% for s in section_registry %}
+            <div class="sec-row p-2.5 rounded-xl border border-slate-200 bg-slate-50/60 flex items-center justify-between gap-2" data-sec-key="{{ s.key }}">
+                <label class="flex items-center gap-2.5 cursor-pointer min-w-0">
+                    <input type="checkbox" name="enabled_sections" value="{{ s.key }}"
+                           {% if s.key in selected_sections %}checked{% endif %}
+                           class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe] shrink-0">
+                    <span class="material-symbols-outlined text-base {% if s.category == 'financial' %}text-amber-600{% else %}text-[#27bebe]{% endif %}">{{ s.icon }}</span>
+                    <div class="min-w-0">
+                        <span class="font-bold text-slate-800 block truncate">{{ s.label }}</span>
+                        <span class="text-[10px] text-slate-400">{{ s.category_label }}</span>
+                    </div>
+                </label>
+                <div class="flex items-center gap-1 shrink-0">
+                    <button type="button" onclick="moveSec(this, -1)" class="p-1 rounded-lg bg-white border border-slate-200 hover:border-[#27bebe] text-slate-600" title="لأعلى">
+                        <span class="material-symbols-outlined text-sm">arrow_upward</span>
+                    </button>
+                    <button type="button" onclick="moveSec(this, 1)" class="p-1 rounded-lg bg-white border border-slate-200 hover:border-[#27bebe] text-slate-600" title="لأسفل">
+                        <span class="material-symbols-outlined text-sm">arrow_downward</span>
+                    </button>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+
+    <div class="flex items-center justify-end gap-2">
+        <a href="{% url 'reports_settings_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl">إلغاء</a>
+        <button type="submit" class="px-6 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-base">save</span>
+            <span>حفظ إعدادات التقرير</span>
+        </button>
+    </div>
+</form>
+
+<script>
+function moveSec(btn, dir) {
+    const row = btn.closest('.sec-row');
+    const list = document.getElementById('sectionsList');
+    if (!row || !list) return;
+    if (dir < 0 && row.previousElementSibling) {
+        list.insertBefore(row, row.previousElementSibling);
+    } else if (dir > 0 && row.nextElementSibling) {
+        list.insertBefore(row.nextElementSibling, row);
+    }
+}
+function syncSectionOrder() {
+    const keys = Array.from(document.querySelectorAll('#sectionsList .sec-row')).map(el => el.getAttribute('data-sec-key'));
+    document.getElementById('sectionsOrderInput').value = keys.join(',');
+}
+</script>
+{% endblock %}

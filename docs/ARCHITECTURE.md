@@ -261,3 +261,25 @@ The `reports` app provides real-time field performance tracking, analytical comp
     7. Item Purchases & Vendors (`/reports/item-purchases/` + `/export/`): Purchase order volumes, vendor spend, and average purchase unit cost.
     8. Agreements ROI (`/reports/agreements-roi/` + `/export/`): Budget vs actual sales and ROI % (batched `O(1)` aggregation).
 - **Data Scoping**: Every report, KPI, drill-down API, and export strictly enforces `ScopeResolutionService` (`get_scoped_queryset` and validated filter choices), ensuring complete data isolation across governorates, bricks, and representatives.
+
+
+---
+
+## Redesigned Reporting & Performance Architecture (Current Authoritative State)
+
+- **Removed Legacy System**: `performance/analysis/`, `performance/daily/`, `performance/detailed/`, and all 8 legacy standalone reports (`ar-aging`, `trial-balance`, `agreements-roi`, `customer-360`, `delivery-stock`, `net-sales`, `item-purchases`, `item-sales-by-customer`) along with their templates, views, services, and 14 obsolete permissions have been completely removed. Historical models (`SalesTarget`, `CustomerCall`, `CoachingEvaluation`) are preserved.
+- **Performance Overview (`/performance/overview/`)**: Sole performance workspace powered by `reports/visit_analytics.py` (`VisitAnalyticsService`, `get_grouped_coverage_accounts`). Supports selective **Excel** (single `قائمة التغطية` sheet with `المجموعة` column, sorted by group, top summary table) and **PDF** (visually grouped sections with headers & counts) export with server-validated Account Group multi-select.
+- **Composable Reports Engine (`reports/`)**:
+  - `reports.models.ReportDefinition`: Global, database-driven definitions shared across all authorized users (`is_builtin=True` protected against deletion; `is_builtin=False` full admin CRUD).
+  - `reports/filter_registry.py` (7 allowlisted filters) & `reports/section_registry.py` (12 allowlisted section handlers with independent module permission gates).
+  - `reports/engine.py` (`execute_report`): Single execution path producing one structured payload rendered identically to HTML (`report_runner.html`), PDF (`master_data/pdf_builder.py`), and Excel (`master_data/excel_utils.py:export_structured_report_excel`).
+  - **4 Seeded Built-in Reports**: `user-performance`, `customer-field-activity` (strictly non-financial), `customer-financial` (independently permission-gated financial sections), and `account-status`.
+- **Global Reports Settings (`/settings/reports/`)**: Admin UI (permission `settings:reports/manage`) + Django Admin (`ReportDefinitionAdmin`) for creating, renaming, customizing filters/sections, reordering, toggling, and deleting custom definitions.
+- **Unified Export Infrastructure**:
+  - `master_data/pdf_core.py`: Centralized ReportLab Arabic RTL primitives (`ar()`, fonts, `NumberedCanvas` for Portrait/Landscape, branding).
+  - `master_data/pdf_builder.py`: Declarative `ERPReportPDFBuilder` + `render_report_payload_to_pdf` + `pdf_http_response`.
+  - `master_data/pdf_service.py`: Specialized invoice/return/statement PDFs refactored to share `pdf_core.py`.
+  - `master_data/excel_utils.py`: Standardized RTL Excel engine including `export_structured_report_excel` and `top_summary_table` support.
+- **Extending the System**:
+  - *Add a section*: Register a new entry + handler in `reports/section_registry.py` (`SECTION_REGISTRY`) with explicit `required_any_perms` and scoped querysets.
+  - *Add a filter*: Register in `reports/filter_registry.py` (`FILTER_REGISTRY`), parse/validate in `resolve_performance_filters`, and wire in `reports/engine.py` & `templates/reports/report_runner.html`.

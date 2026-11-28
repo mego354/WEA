@@ -1,5 +1,5 @@
 {% extends 'layouts/base.html' %}
-{% load static %}
+{% load static erp_tags %}
 
 {% block title %}معاينة: {{ template.display_name_ar }}{% endblock %}
 
@@ -150,7 +150,7 @@
                             {% endif %}
                         </div>
 
-                        {% include 'activities/_questionnaire_field.html' with q=q mode='preview' product_choices=suggested_products_pool %}
+                        {% include 'activities/_questionnaire_field.html' with q=q mode='preview' product_choices=question_product_choices|get_item:q.id %}
                     </div>
                     {% endfor %}
                 </div>

@@ -29,6 +29,21 @@ def url_replace(context, **kwargs):
 
 
 @register.simple_tag(takes_context=True)
+def url_set_param(context, param_name, value):
+    """Safely set a dynamic query parameter name (e.g. per-section page param) while preserving all other GET params."""
+    request = context.get('request')
+    if not request:
+        return f"?{urlencode({param_name: value})}" if value not in (None, '') else "?"
+    dict_ = request.GET.copy()
+    if value is None or value == '':
+        dict_.pop(param_name, None)
+    else:
+        dict_[param_name] = str(value)
+    encoded = dict_.urlencode()
+    return f"?{encoded}" if encoded else "?"
+
+
+@register.simple_tag(takes_context=True)
 def url_remove_param(context, param_name, value=None, **kwargs):
     """
     Safely remove a dynamic parameter (or a single value from a multi-value parameter)
@@ -134,12 +149,13 @@ def has_permission_filter(user, perm_codename):
     """
     Template filter to check user permission:
     Usage: {% if request.user|has_permission:'purchases:orders/create' %}
+    Delegates to accounts.permissions.has_perm_or_admin so UI and backend
+    permission checks share a single authoritative source of truth.
     """
     if not user or not user.is_authenticated:
         return False
-    if hasattr(user, 'has_permission'):
-        return user.has_permission(perm_codename)
-    return False
+    from accounts.permissions import has_perm_or_admin
+    return has_perm_or_admin(user, perm_codename)
 
 
 @register.filter(name='can_access_module')
@@ -147,12 +163,12 @@ def can_access_module_filter(user, module_key):
     """
     Template filter to check top-level module access:
     Usage: {% if request.user|can_access_module:'purchases' %}
+    Delegates to accounts.permissions.can_user_access_module for UI/backend parity.
     """
     if not user or not user.is_authenticated:
         return False
-    if hasattr(user, 'has_permission'):
-        return user.has_permission(f"module:{module_key}")
-    return False
+    from accounts.permissions import can_user_access_module
+    return can_user_access_module(user, module_key)
 
 
 @register.filter(name='is_super_admin')
@@ -496,152 +512,117 @@ _NAV_URL_MAP = {
     'vault_deposit': ('submenu-treasury', 'vault_transactions'),
     'vault_withdraw': ('submenu-treasury', 'vault_transactions'),
 
-    # Performance
-    'performance_root': ('submenu-performance', 'performance_overview'),
-    'performance_overview': ('submenu-performance', 'performance_overview'),
-    'performance_overview_export': ('submenu-performance', 'performance_overview'),
-    'performance_overview_accounts_api': ('submenu-performance', 'performance_overview'),
-    'performance_analysis': ('submenu-performance', 'performance_analysis'),
-    'performance_analysis_export': ('submenu-performance', 'performance_analysis'),
-    'performance_daily': ('submenu-performance', 'performance_daily'),
-    'performance_daily_export': ('submenu-performance', 'performance_daily'),
-    'performance_detailed': ('submenu-performance', 'performance_detailed'),
-    'performance_detailed_export': ('submenu-performance', 'performance_detailed'),
+    # Performance (consolidated top-level hub)
+    'performance_root': ('', 'performance_hub'),
+    'performance_overview': ('', 'performance_hub'),
+    'performance_overview_export': ('', 'performance_hub'),
+    'performance_overview_accounts_api': ('', 'performance_hub'),
+    'performance_contacts_search_api': ('', 'performance_hub'),
 
-    # Reports
-    'reports_hub': ('submenu-reports', 'reports_hub'),
-    'report_ar_aging': ('submenu-reports', 'report_ar_aging'),
-    'report_ar_aging_export': ('submenu-reports', 'report_ar_aging'),
-    'report_ar_aging_print': ('submenu-reports', 'report_ar_aging'),
-    'report_trial_balance': ('submenu-reports', 'report_trial_balance'),
-    'report_trial_balance_export': ('submenu-reports', 'report_trial_balance'),
-    'report_trial_balance_print': ('submenu-reports', 'report_trial_balance'),
-    'report_net_sales': ('submenu-reports', 'report_net_sales'),
-    'report_net_sales_export': ('submenu-reports', 'report_net_sales'),
-    'report_customer_360': ('submenu-reports', 'report_customer_360'),
-    'report_customer_360_export': ('submenu-reports', 'report_customer_360'),
-    'report_item_sales_by_customer': ('submenu-reports', 'report_item_sales_by_customer'),
-    'report_item_sales_by_customer_export': ('submenu-reports', 'report_item_sales_by_customer'),
-    'report_delivery_stock': ('submenu-reports', 'report_delivery_stock'),
-    'report_delivery_stock_export': ('submenu-reports', 'report_delivery_stock'),
-    'report_item_purchases': ('submenu-reports', 'report_item_purchases'),
-    'report_item_purchases_export': ('submenu-reports', 'report_item_purchases'),
-    'report_agreements_roi': ('submenu-reports', 'report_agreements_roi'),
-    'report_agreements_roi_export': ('submenu-reports', 'report_agreements_roi'),
+    # Reports (consolidated top-level Reports Hub + Dynamic Report Runner)
+    'reports_hub': ('', 'reports_hub'),
+    'reports_contacts_search_api': ('', 'reports_hub'),
+    'report_detail': ('', 'reports_hub'),
+    'report_export': ('', 'reports_hub'),
 
-    # Settings
-    'users_list': ('submenu-settings', 'users'),
-    'users_list_root_alias': ('submenu-settings', 'users'),
-    'users_settings': ('submenu-settings', 'users'),
-    'user_create': ('submenu-settings', 'users'),
-    'user_create_root_alias': ('submenu-settings', 'users'),
-    'user_create_page': ('submenu-settings', 'users'),
-    'user_create_page_root_alias': ('submenu-settings', 'users'),
-    'user_detail': ('submenu-settings', 'users'),
-    'user_detail_root_alias': ('submenu-settings', 'users'),
-    'user_edit': ('submenu-settings', 'users'),
-    'user_edit_root_alias': ('submenu-settings', 'users'),
-    'user_reset_password': ('submenu-settings', 'users'),
-    'user_reset_password_root_alias': ('submenu-settings', 'users'),
-    'user_toggle_status': ('submenu-settings', 'users'),
-    'user_toggle_status_root_alias': ('submenu-settings', 'users'),
-    'user_delete': ('submenu-settings', 'users'),
-    'user_delete_root_alias': ('submenu-settings', 'users'),
-    'user_toggle_bypass_location': ('submenu-settings', 'users'),
-    'user_toggle_bypass_location_root_alias': ('submenu-settings', 'users'),
-    'users_export': ('submenu-settings', 'users'),
-    'roles_list': ('submenu-settings', 'roles'),
-    'roles_list_root_alias': ('submenu-settings', 'roles'),
-    'role_create': ('submenu-settings', 'roles'),
-    'role_edit': ('submenu-settings', 'roles'),
-    'role_duplicate': ('submenu-settings', 'roles'),
-    'role_delete': ('submenu-settings', 'roles'),
-    'audit_logs_list': ('submenu-settings', 'audit_logs'),
-    'audit_logs_export': ('submenu-settings', 'audit_logs'),
-    'audit_log_detail': ('submenu-settings', 'audit_logs'),
-    'visit_templates_list': ('submenu-settings', 'visit_templates'),
-    'visit_template_create': ('submenu-settings', 'visit_templates'),
-    'visit_template_edit': ('submenu-settings', 'visit_templates'),
-    'visit_template_preview': ('submenu-settings', 'visit_templates'),
-    'visit_template_delete': ('submenu-settings', 'visit_templates'),
-    'visit_template_toggle_status': ('submenu-settings', 'visit_templates'),
-    'template_question_add': ('submenu-settings', 'visit_templates'),
-    'template_question_edit': ('submenu-settings', 'visit_templates'),
-    'template_question_delete': ('submenu-settings', 'visit_templates'),
-    'template_questions_reorder': ('submenu-settings', 'visit_templates'),
-    'branding_settings': ('submenu-settings', 'branding_settings'),
-    'r2_storage_settings': ('submenu-settings', 'r2_storage_settings'),
-    'location_settings': ('submenu-settings', 'location_settings'),
+    # Settings (6 logical hubs)
+    # Hub 1: Users & Permissions
+    'users_list': ('submenu-settings', 'settings_users_hub'),
+    'users_list_root_alias': ('submenu-settings', 'settings_users_hub'),
+    'users_settings': ('submenu-settings', 'settings_users_hub'),
+    'user_create': ('submenu-settings', 'settings_users_hub'),
+    'user_create_root_alias': ('submenu-settings', 'settings_users_hub'),
+    'user_create_page': ('submenu-settings', 'settings_users_hub'),
+    'user_create_page_root_alias': ('submenu-settings', 'settings_users_hub'),
+    'user_detail': ('submenu-settings', 'settings_users_hub'),
+    'user_detail_root_alias': ('submenu-settings', 'settings_users_hub'),
+    'user_edit': ('submenu-settings', 'settings_users_hub'),
+    'user_edit_root_alias': ('submenu-settings', 'settings_users_hub'),
+    'user_reset_password': ('submenu-settings', 'settings_users_hub'),
+    'user_reset_password_root_alias': ('submenu-settings', 'settings_users_hub'),
+    'user_toggle_status': ('submenu-settings', 'settings_users_hub'),
+    'user_toggle_status_root_alias': ('submenu-settings', 'settings_users_hub'),
+    'user_delete': ('submenu-settings', 'settings_users_hub'),
+    'user_delete_root_alias': ('submenu-settings', 'settings_users_hub'),
+    'user_toggle_bypass_location': ('submenu-settings', 'settings_users_hub'),
+    'user_toggle_bypass_location_root_alias': ('submenu-settings', 'settings_users_hub'),
+    'users_export': ('submenu-settings', 'settings_users_hub'),
+    'roles_list': ('submenu-settings', 'settings_users_hub'),
+    'roles_list_root_alias': ('submenu-settings', 'settings_users_hub'),
+    'role_create': ('submenu-settings', 'settings_users_hub'),
+    'role_edit': ('submenu-settings', 'settings_users_hub'),
+    'role_duplicate': ('submenu-settings', 'settings_users_hub'),
+    'role_delete': ('submenu-settings', 'settings_users_hub'),
+    # Hub 2: Visits & Field Operations
+    'visit_templates_list': ('submenu-settings', 'settings_field_hub'),
+    'visit_template_create': ('submenu-settings', 'settings_field_hub'),
+    'visit_template_edit': ('submenu-settings', 'settings_field_hub'),
+    'visit_template_preview': ('submenu-settings', 'settings_field_hub'),
+    'visit_template_delete': ('submenu-settings', 'settings_field_hub'),
+    'visit_template_toggle_status': ('submenu-settings', 'settings_field_hub'),
+    'template_question_add': ('submenu-settings', 'settings_field_hub'),
+    'template_question_edit': ('submenu-settings', 'settings_field_hub'),
+    'template_question_delete': ('submenu-settings', 'settings_field_hub'),
+    'template_questions_reorder': ('submenu-settings', 'settings_field_hub'),
+    'location_settings': ('submenu-settings', 'settings_field_hub'),
+    'agreements_settings': ('submenu-settings', 'settings_field_hub'),
+    'agreement_type_create': ('submenu-settings', 'settings_field_hub'),
+    'agreement_type_edit': ('submenu-settings', 'settings_field_hub'),
+    'agreement_type_delete': ('submenu-settings', 'settings_field_hub'),
+    # Hub 3: Areas & Bricks
     'areas_settings': ('submenu-settings', 'areas_settings'),
     'area_create': ('submenu-settings', 'areas_settings'),
     'area_edit': ('submenu-settings', 'areas_settings'),
     'area_delete': ('submenu-settings', 'areas_settings'),
-    'agreements_settings': ('submenu-settings', 'agreements_settings'),
-    'agreement_type_create': ('submenu-settings', 'agreements_settings'),
-    'agreement_type_edit': ('submenu-settings', 'agreements_settings'),
-    'agreement_type_delete': ('submenu-settings', 'agreements_settings'),
-    'expenses_settings': ('submenu-settings', 'expenses_settings'),
-    'expense_create': ('submenu-settings', 'expenses_settings'),
-    'expense_edit': ('submenu-settings', 'expenses_settings'),
-    'expense_delete': ('submenu-settings', 'expenses_settings'),
-    'tickets_settings': ('submenu-settings', 'tickets_settings'),
-    'ticket_type_create': ('submenu-settings', 'tickets_settings'),
-    'ticket_type_edit': ('submenu-settings', 'tickets_settings'),
-    'ticket_type_delete': ('submenu-settings', 'tickets_settings'),
-    'requests_settings': ('submenu-settings', 'requests_settings'),
-    'request_type_create': ('submenu-settings', 'requests_settings'),
-    'request_type_edit': ('submenu-settings', 'requests_settings'),
-    'request_type_delete': ('submenu-settings', 'requests_settings'),
-    'sales_settings': ('submenu-settings', 'sales_settings'),
-    'purchase_settings': ('submenu-settings', 'purchase_settings'),
-    'inventory_settings': ('submenu-settings', 'inventory_settings'),
+    # Hub 4: Company & Operations (Branding, Sales, Purchases, Inventory)
+    'branding_settings': ('submenu-settings', 'settings_company_hub'),
+    'sales_settings': ('submenu-settings', 'settings_company_hub'),
+    'purchase_settings': ('submenu-settings', 'settings_company_hub'),
+    'inventory_settings': ('submenu-settings', 'settings_company_hub'),
+    # Hub 5: Reports & Report Groups
     'report_groups_settings': ('submenu-settings', 'report_groups_settings'),
     'report_group_create': ('submenu-settings', 'report_groups_settings'),
     'report_group_edit': ('submenu-settings', 'report_groups_settings'),
     'report_group_toggle': ('submenu-settings', 'report_groups_settings'),
     'report_group_reorder': ('submenu-settings', 'report_groups_settings'),
     'report_group_delete': ('submenu-settings', 'report_groups_settings'),
+    'reports_settings_list': ('submenu-settings', 'report_groups_settings'),
+    'reports_settings_create': ('submenu-settings', 'report_groups_settings'),
+    'reports_settings_edit': ('submenu-settings', 'report_groups_settings'),
+    'reports_settings_toggle': ('submenu-settings', 'report_groups_settings'),
+    'reports_settings_delete': ('submenu-settings', 'report_groups_settings'),
+    # Hub 6: System & Audit
+    'audit_logs_list': ('submenu-settings', 'settings_system_hub'),
+    'audit_logs_export': ('submenu-settings', 'settings_system_hub'),
+    'audit_log_detail': ('submenu-settings', 'settings_system_hub'),
+    'r2_storage_settings': ('submenu-settings', 'settings_system_hub'),
 }
 
 # Ordered longest-prefix-first fallback when resolver_match is absent (e.g. unit tests)
 _NAV_PATH_PREFIXES = [
-    ('/settings/visits/templates', ('submenu-settings', 'visit_templates')),
-    ('/activities/settings/visits/templates', ('submenu-settings', 'visit_templates')),
-    ('/settings/branding', ('submenu-settings', 'branding_settings')),
-    ('/settings/storage', ('submenu-settings', 'r2_storage_settings')),
-    ('/settings/location', ('submenu-settings', 'location_settings')),
+    ('/settings/visits/templates', ('submenu-settings', 'settings_field_hub')),
+    ('/activities/settings/visits/templates', ('submenu-settings', 'settings_field_hub')),
+    ('/settings/location', ('submenu-settings', 'settings_field_hub')),
+    ('/settings/agreements', ('submenu-settings', 'settings_field_hub')),
     ('/settings/areas', ('submenu-settings', 'areas_settings')),
-    ('/settings/agreements', ('submenu-settings', 'agreements_settings')),
-    ('/settings/expenses', ('submenu-settings', 'expenses_settings')),
-    ('/settings/tickets', ('submenu-settings', 'tickets_settings')),
-    ('/settings/requests', ('submenu-settings', 'requests_settings')),
-    ('/settings/sales', ('submenu-settings', 'sales_settings')),
-    ('/settings/purchase', ('submenu-settings', 'purchase_settings')),
-    ('/settings/inventory', ('submenu-settings', 'inventory_settings')),
+    ('/settings/branding', ('submenu-settings', 'settings_company_hub')),
+    ('/settings/sales', ('submenu-settings', 'settings_company_hub')),
+    ('/settings/purchase', ('submenu-settings', 'settings_company_hub')),
+    ('/settings/inventory', ('submenu-settings', 'settings_company_hub')),
     ('/settings/report-groups', ('submenu-settings', 'report_groups_settings')),
-    ('/settings/audit-logs', ('submenu-settings', 'audit_logs')),
-    ('/settings/roles', ('submenu-settings', 'roles')),
-    ('/settings/users', ('submenu-settings', 'users')),
-    ('/auth/audit-logs', ('submenu-settings', 'audit_logs')),
-    ('/auth/roles', ('submenu-settings', 'roles')),
-    ('/auth/users', ('submenu-settings', 'users')),
-    ('/audit-logs', ('submenu-settings', 'audit_logs')),
-    ('/roles', ('submenu-settings', 'roles')),
-    ('/users', ('submenu-settings', 'users')),
-    ('/reports/item-sales-by-customer', ('submenu-reports', 'report_item_sales_by_customer')),
-    ('/reports/agreements-roi', ('submenu-reports', 'report_agreements_roi')),
-    ('/reports/delivery-stock', ('submenu-reports', 'report_delivery_stock')),
-    ('/reports/item-purchases', ('submenu-reports', 'report_item_purchases')),
-    ('/reports/trial-balance', ('submenu-reports', 'report_trial_balance')),
-    ('/reports/customer-360', ('submenu-reports', 'report_customer_360')),
-    ('/reports/net-sales', ('submenu-reports', 'report_net_sales')),
-    ('/reports/ar-aging', ('submenu-reports', 'report_ar_aging')),
-    ('/reports', ('submenu-reports', 'reports_hub')),
-    ('/performance/analysis', ('submenu-performance', 'performance_analysis')),
-    ('/performance/detailed', ('submenu-performance', 'performance_detailed')),
-    ('/performance/overview', ('submenu-performance', 'performance_overview')),
-    ('/performance/daily', ('submenu-performance', 'performance_daily')),
-    ('/performance', ('submenu-performance', 'performance_overview')),
+    ('/settings/reports', ('submenu-settings', 'report_groups_settings')),
+    ('/settings/audit-logs', ('submenu-settings', 'settings_system_hub')),
+    ('/settings/storage', ('submenu-settings', 'settings_system_hub')),
+    ('/settings/roles', ('submenu-settings', 'settings_users_hub')),
+    ('/settings/users', ('submenu-settings', 'settings_users_hub')),
+    ('/auth/audit-logs', ('submenu-settings', 'settings_system_hub')),
+    ('/auth/roles', ('submenu-settings', 'settings_users_hub')),
+    ('/auth/users', ('submenu-settings', 'settings_users_hub')),
+    ('/audit-logs', ('submenu-settings', 'settings_system_hub')),
+    ('/roles', ('submenu-settings', 'settings_users_hub')),
+    ('/users', ('submenu-settings', 'settings_users_hub')),
+    ('/reports', ('', 'reports_hub')),
+    ('/performance', ('', 'performance_hub')),
     ('/activities/planned-visits', ('submenu-activities', 'planned_visits')),
     ('/planned-visits', ('submenu-activities', 'planned_visits')),
     ('/activities/agreements', ('submenu-activities', 'agreements')),

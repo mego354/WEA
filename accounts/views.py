@@ -4,6 +4,7 @@ from django.db import models
 from django.db.models import Q, Count
 from django.contrib.auth import authenticate, login, logout
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from django.views.decorators.cache import never_cache
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.conf import settings as django_settings
@@ -487,7 +488,7 @@ def user_create(request):
 
 
 @login_required
-@require_permission('users:users/list')
+@require_permission(['users:users/view', 'users:users/list'])
 def user_detail(request, pk):
     """
     Dedicated full HTML page for viewing a user profile, roles, assigned areas,
@@ -745,6 +746,7 @@ def user_reset_password(request, pk):
 
 
 @login_required
+@require_POST
 @require_permission('users:users/edit')
 def user_toggle_status(request, pk):
     """
@@ -1319,6 +1321,7 @@ def role_edit(request, pk):
 
 
 @login_required
+@require_POST
 @require_super_admin()
 def role_duplicate(request, pk):
     """
@@ -1390,6 +1393,7 @@ def role_duplicate(request, pk):
 
 
 @login_required
+@require_POST
 @require_super_admin()
 def role_delete(request, pk):
     """

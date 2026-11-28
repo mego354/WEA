@@ -31,32 +31,6 @@
         </div>
 
         <div class="flex flex-wrap items-center gap-2">
-            <!-- Sub-nav -->
-            <div class="inline-flex items-center p-1 bg-slate-100 rounded-xl text-xs font-bold overflow-x-auto max-w-full">
-                <a href="{% url 'performance_overview' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" class="px-3 py-1.5 rounded-lg bg-white text-[#27bebe] shadow-xs flex items-center gap-1 whitespace-nowrap">
-                    <span class="material-symbols-outlined text-sm">dashboard</span>
-                    <span>نظرة عامة</span>
-                </a>
-                {% if request.user|has_permission:'performance:analysis/view' %}
-                <a href="{% url 'performance_analysis' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" class="px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 flex items-center gap-1 whitespace-nowrap">
-                    <span class="material-symbols-outlined text-sm">insights</span>
-                    <span>تحليلي</span>
-                </a>
-                {% endif %}
-                {% if request.user|has_permission:'performance:daily/view' %}
-                <a href="{% url 'performance_daily' %}" class="px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 flex items-center gap-1 whitespace-nowrap">
-                    <span class="material-symbols-outlined text-sm">today</span>
-                    <span>يومي</span>
-                </a>
-                {% endif %}
-                {% if request.user|has_permission:'performance:detailed/view' %}
-                <a href="{% url 'performance_detailed' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" class="px-3 py-1.5 rounded-lg text-slate-600 hover:text-slate-900 flex items-center gap-1 whitespace-nowrap">
-                    <span class="material-symbols-outlined text-sm">grid_on</span>
-                    <span>مفصل</span>
-                </a>
-                {% endif %}
-            </div>
-
             <!-- Filter Drawer Button -->
             <button type="button" onclick="openPerfFilterDrawer()"
                     class="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[38px] transition-colors">
@@ -149,7 +123,7 @@
                 <span class="material-symbols-outlined text-base text-emerald-600">verified</span>
             </div>
             <div class="text-xl sm:text-2xl font-black text-slate-900 font-mono leading-tight">{{ analytics.total_completed_visits }}</div>
-            <div class="text-[10px] text-slate-500 font-semibold mt-1 truncate">مخطط {{ analytics.planned_completed }} | غير مخطط {{ analytics.unplanned_completed }}</div>
+            <div class="text-[10px] text-slate-500 font-semibold mt-1 truncate">مخطط {{ analytics.planned_completed }} ({{ analytics.planned_share_pct }}%) | غير مخطط {{ analytics.unplanned_completed }} ({{ analytics.unplanned_share_pct }}%)</div>
         </div>
 
         <!-- 3. Planned Visits -->
@@ -204,7 +178,9 @@
                 <span class="text-xl sm:text-2xl font-black text-slate-900 font-mono leading-tight">{{ analytics.accounts_summary.visited_accounts }}</span>
                 <span class="text-xs text-slate-400 font-mono">/ {{ analytics.accounts_summary.eligible_accounts }}</span>
             </div>
+            {% if not selected_contact %}
             <div class="text-[10px] text-rose-600 font-semibold mt-1 truncate">غير مزارة: {{ analytics.accounts_summary.unvisited_accounts }}</div>
+            {% endif %}
         </div>
     </div>
 
@@ -572,23 +548,24 @@
     </div>
 </aside>
 
-<!-- SELECTIVE EXPORT MODAL / MOBILE BOTTOM SHEET -->
+<!-- SELECTIVE EXPORT MODAL / MOBILE BOTTOM SHEET (EXCEL & PDF + COVERAGE GROUPS) -->
 {% if can_export_overview %}
 <div id="perfExportModal" onclick="if (event.target === this) closeExportModal()" class="fixed inset-0 bg-slate-900/45 backdrop-blur-xs z-[65] hidden flex items-end sm:items-center justify-center sm:p-4">
-    <div class="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-md w-full p-5 border border-slate-100 max-h-[88dvh] flex flex-col">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-lg w-full p-5 border border-slate-100 max-h-[90dvh] flex flex-col">
         <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
             <div class="flex items-center gap-2">
                 <span class="material-symbols-outlined text-[#27bebe] text-xl">file_download</span>
-                <h2 class="text-sm font-black text-slate-900">تصدير أقسام التقرير (Excel)</h2>
+                <h2 class="text-sm font-black text-slate-900">تصدير تقرير الأداء وقائمة التغطية</h2>
             </div>
             <button type="button" onclick="closeExportModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
                 <span class="material-symbols-outlined text-lg">close</span>
             </button>
         </div>
 
-        <form method="GET" action="{% url 'performance_overview_export' %}" id="perfExportForm" data-no-loader="1" onsubmit="return validateExportForm(event)" class="flex-1 overflow-y-auto pt-3 space-y-3">
+        <form method="GET" action="{% url 'performance_overview_export' %}" id="perfExportForm" data-no-loader="1" onsubmit="return validateExportForm(event)" class="flex-1 overflow-y-auto pt-3 space-y-4">
             <!-- Preserve all active filters in export -->
             <input type="hidden" name="selective" value="1">
+            <input type="hidden" name="groups_selective" id="groupsSelectiveInput" value="1">
             <input type="hidden" name="period" value="{{ period }}">
             <input type="hidden" name="start_date" value="{{ start_date }}">
             <input type="hidden" name="end_date" value="{{ end_date }}">
@@ -600,35 +577,102 @@
             <input type="hidden" name="account_status" value="{{ selected_account_status }}">
             {% if selected_contact %}<input type="hidden" name="contact_id" value="{{ selected_contact.id }}">{% endif %}
 
-            <div class="flex items-center justify-between text-[11px] font-bold">
-                <span class="text-slate-500">اختر أوراق العمل المطلوبة:</span>
-                <div class="flex items-center gap-2">
-                    <button type="button" onclick="toggleAllExportSections(true)" class="text-[#27bebe] hover:underline">تحديد الكل</button>
-                    <span class="text-slate-300">|</span>
-                    <button type="button" onclick="toggleAllExportSections(false)" class="text-slate-500 hover:text-rose-600">إلغاء الكل</button>
+            <!-- Format Selector -->
+            <div>
+                <span class="block text-[11px] font-bold text-slate-500 mb-1.5">صيغة الملف:</span>
+                <div class="grid grid-cols-2 gap-2">
+                    <label class="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 has-[:checked]:border-[#27bebe] has-[:checked]:bg-teal-50/70 has-[:checked]:text-[#178c8c] cursor-pointer text-xs font-bold text-slate-700 transition-colors">
+                        <input type="radio" name="export_format" value="excel" checked class="sr-only" onchange="updateExportSubmitLabel()">
+                        <span class="material-symbols-outlined text-base text-emerald-600">table_view</span>
+                        <span>Excel (.xlsx)</span>
+                    </label>
+                    <label class="flex items-center justify-center gap-1.5 px-3 py-2.5 rounded-xl border border-slate-200 has-[:checked]:border-[#27bebe] has-[:checked]:bg-teal-50/70 has-[:checked]:text-[#178c8c] cursor-pointer text-xs font-bold text-slate-700 transition-colors">
+                        <input type="radio" name="export_format" value="pdf" class="sr-only" onchange="updateExportSubmitLabel()">
+                        <span class="material-symbols-outlined text-base text-rose-600">picture_as_pdf</span>
+                        <span>PDF (طباعة / تحميل)</span>
+                    </label>
                 </div>
             </div>
 
-            <div class="space-y-1.5">
-                {% for sec_key, sec_label in export_section_choices %}
-                <label class="flex items-center gap-2.5 px-3 py-2.5 rounded-xl border border-slate-200/80 hover:border-[#27bebe] bg-slate-50/50 cursor-pointer text-xs font-bold text-slate-800">
-                    <input type="checkbox" name="sections" value="{{ sec_key }}"
-                           {% if sec_key in default_export_sections %}checked{% endif %}
-                           class="export-sec-cb w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
-                    <span>{{ sec_label }}</span>
-                </label>
-                {% endfor %}
+            <!-- Sections Checklist -->
+            <div class="space-y-2">
+                <div class="flex items-center justify-between text-[11px] font-bold">
+                    <span class="text-slate-500">الأقسام المشمولة:</span>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="toggleAllExportSections(true)" class="text-[#27bebe] hover:underline">تحديد الكل</button>
+                        <span class="text-slate-300">|</span>
+                        <button type="button" onclick="toggleAllExportSections(false)" class="text-slate-500 hover:text-rose-600">إلغاء الكل</button>
+                    </div>
+                </div>
+                <div class="space-y-1.5">
+                    {% for sec_key, sec_label in export_section_choices %}
+                    <label class="flex items-center gap-2.5 px-3 py-2 rounded-xl border border-slate-200/80 hover:border-[#27bebe] bg-slate-50/50 cursor-pointer text-xs font-bold text-slate-800">
+                        <input type="checkbox" name="sections" value="{{ sec_key }}"
+                               {% if sec_key in default_export_sections %}checked{% endif %}
+                               onchange="{% if sec_key == 'coverage_list' %}toggleCoverageGroupBox(this.checked){% endif %}"
+                               class="export-sec-cb w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                        <span>{{ sec_label }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <!-- Coverage List Group Selection -->
+            <div id="coverageExportGroupBox" class="p-3 rounded-2xl bg-teal-50/40 border border-teal-200/70 space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                    <span class="text-xs font-black text-slate-800 flex items-center gap-1">
+                        <span class="material-symbols-outlined text-sm text-[#27bebe]">workspaces</span>
+                        <span>تخصيص قائمة التغطية</span>
+                    </span>
+                    <div class="flex items-center gap-2 text-[11px] font-bold">
+                        <button type="button" onclick="toggleAllExportGroups(true)" class="text-[#27bebe] hover:underline">تحديد الكل</button>
+                        <span class="text-slate-300">|</span>
+                        <button type="button" onclick="toggleAllExportGroups(false)" class="text-slate-500 hover:text-rose-600">إلغاء الكل</button>
+                    </div>
+                </div>
+
+                <!-- Coverage Subset (Visited / Unvisited / All) -->
+                <div class="grid grid-cols-3 gap-1.5">
+                    <label class="text-center px-2 py-1.5 rounded-lg border border-slate-200 bg-white has-[:checked]:border-[#27bebe] has-[:checked]:bg-[#27bebe] has-[:checked]:text-white cursor-pointer text-[11px] font-bold text-slate-700">
+                        <input type="radio" name="coverage_tab" value="all" checked class="sr-only">
+                        <span>الكل</span>
+                    </label>
+                    <label class="text-center px-2 py-1.5 rounded-lg border border-slate-200 bg-white has-[:checked]:border-emerald-600 has-[:checked]:bg-emerald-600 has-[:checked]:text-white cursor-pointer text-[11px] font-bold text-slate-700">
+                        <input type="radio" name="coverage_tab" value="visited" class="sr-only">
+                        <span>المزارة فقط</span>
+                    </label>
+                    <label class="text-center px-2 py-1.5 rounded-lg border border-slate-200 bg-white has-[:checked]:border-rose-600 has-[:checked]:bg-rose-600 has-[:checked]:text-white cursor-pointer text-[11px] font-bold text-slate-700">
+                        <input type="radio" name="coverage_tab" value="unvisited" class="sr-only">
+                        <span>غير المزارة</span>
+                    </label>
+                </div>
+
+                <!-- Account Groups Pills -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                    {% for grp in export_group_choices %}
+                    <label class="flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl bg-white border border-slate-200 hover:border-[#27bebe] cursor-pointer text-xs">
+                        <span class="flex items-center gap-2 min-w-0">
+                            <input type="checkbox" name="export_groups" value="{{ grp.key }}" checked
+                                   class="export-grp-cb w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe] shrink-0">
+                            <span class="font-bold text-slate-800 truncate">{{ grp.name }}</span>
+                        </span>
+                        <span class="px-1.5 py-0.5 rounded-md bg-slate-100 text-slate-600 font-mono text-[10px] font-bold shrink-0">{{ grp.eligible }}</span>
+                    </label>
+                    {% empty %}
+                    <p class="col-span-2 text-[11px] text-slate-500 text-center py-1">لا توجد مجموعات حسابات نشطة.</p>
+                    {% endfor %}
+                </div>
             </div>
 
             <div id="exportValidationErr" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold">
                 يرجى تحديد قسم واحد على الأقل للتصدير.
             </div>
 
-            <div class="pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+            <div class="pt-3 border-t border-slate-100 flex items-center justify-end gap-2 sticky bottom-0 bg-white">
                 <button type="button" onclick="closeExportModal()" class="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 rounded-xl min-h-[40px]">إلغاء</button>
-                <button type="submit" class="px-5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px]">
+                <button type="submit" id="perfExportSubmitBtn" class="px-5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px]">
                     <span class="material-symbols-outlined text-base">download</span>
-                    <span>تحميل ملف Excel</span>
+                    <span id="perfExportSubmitLabel">تحميل ملف Excel</span>
                 </button>
             </div>
         </form>
@@ -889,24 +933,49 @@
         document.getElementById('perfClearContactBtn')?.classList.add('hidden');
     }
 
-    // 4. Selective Export Modal
+    // 4. Selective Export Modal (Excel & PDF + Coverage Groups)
     function openExportModal() {
         document.getElementById('exportValidationErr')?.classList.add('hidden');
         document.getElementById('perfExportModal')?.classList.remove('hidden');
+        updateExportSubmitLabel();
     }
     function closeExportModal() {
         document.getElementById('perfExportModal')?.classList.add('hidden');
     }
+    function updateExportSubmitLabel() {
+        const fmt = document.querySelector('#perfExportForm input[name="export_format"]:checked')?.value || 'excel';
+        const lbl = document.getElementById('perfExportSubmitLabel');
+        const form = document.getElementById('perfExportForm');
+        if (lbl) lbl.textContent = fmt === 'pdf' ? 'إنشاء ملف PDF' : 'تحميل ملف Excel';
+        if (form) form.target = fmt === 'pdf' ? '_blank' : '_self';
+    }
+    function toggleCoverageGroupBox(show) {
+        const box = document.getElementById('coverageExportGroupBox');
+        if (box) box.classList.toggle('hidden', !show);
+    }
     function toggleAllExportSections(checked) {
         document.querySelectorAll('#perfExportForm .export-sec-cb').forEach(cb => { cb.checked = checked; });
+        toggleCoverageGroupBox(checked);
+        document.getElementById('exportValidationErr')?.classList.add('hidden');
+    }
+    function toggleAllExportGroups(checked) {
+        document.querySelectorAll('#perfExportForm .export-grp-cb').forEach(cb => { cb.checked = checked; });
         document.getElementById('exportValidationErr')?.classList.add('hidden');
     }
     function validateExportForm(e) {
         const anyChecked = Array.from(document.querySelectorAll('#perfExportForm .export-sec-cb')).some(cb => cb.checked);
+        const covChecked = document.querySelector('#perfExportForm .export-sec-cb[value="coverage_list"]')?.checked;
+        const grpCbs = Array.from(document.querySelectorAll('#perfExportForm .export-grp-cb'));
+        const anyGrpChecked = !grpCbs.length || grpCbs.some(cb => cb.checked);
         const err = document.getElementById('exportValidationErr');
         if (!anyChecked) {
             e.preventDefault();
-            if (err) err.classList.remove('hidden');
+            if (err) { err.textContent = 'يرجى تحديد قسم واحد على الأقل للتصدير.'; err.classList.remove('hidden'); }
+            return false;
+        }
+        if (covChecked && !anyGrpChecked) {
+            e.preventDefault();
+            if (err) { err.textContent = 'يرجى تحديد مجموعة حسابات واحدة على الأقل لقائمة التغطية.'; err.classList.remove('hidden'); }
             return false;
         }
         if (err) err.classList.add('hidden');

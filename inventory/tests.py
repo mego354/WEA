@@ -190,10 +190,13 @@ class WarehouseOperationsAndPermissionsTests(TestCase):
         self.assertIn("غير كافٍ لصرف الكمية", str(ctx.exception))
 
     def test_role_permissions_via_settings(self):
-        """Settings configure which roles can perform Stock In / Out."""
+        """Role Settings (`inventory:memos/manage`) is the single source of truth for Stock In / Out."""
+        from django.contrib.auth.models import Permission
         items_data = [{'product': self.prod, 'quantity': Decimal('10.00'), 'unit_cost': Decimal('60.00')}]
 
-        self.profile.roles_can_stock_in.clear()
+        memo_perm = Permission.objects.get(codename='inventory:memos/manage')
+        self.rep_role.permissions.remove(memo_perm)
+        self.rep1.clear_perm_cache()
         with self.assertRaises(ValidationError):
             InventoryMemoService.create_memo(
                 warehouse=self.wh_rep1,
@@ -203,7 +206,8 @@ class WarehouseOperationsAndPermissionsTests(TestCase):
                 user=self.rep1
             )
 
-        self.profile.roles_can_stock_in.add(self.rep_role)
+        self.rep_role.permissions.add(memo_perm)
+        self.rep1.clear_perm_cache()
         memo = InventoryMemoService.create_memo(
             warehouse=self.wh_rep1,
             memo_type='inward',
@@ -261,13 +265,20 @@ class ProductTransferWorkflowTests(TestCase):
         self.alex_main = Area.objects.create(code='ALX', name='الإسكندرية', area_type='governorate', parent=None)
         self.smouha = Area.objects.create(code='ALX-SM', name='سموحة', area_type='subarea', parent=self.alex_main)
 
+        from django.contrib.auth.models import Permission
         self.rep_role, _ = Role.objects.get_or_create(name='MedicalRep', defaults={'display_name': 'مندوب دعاية', 'is_rep': True})
         self.rep_role.is_rep = True
         self.rep_role.save()
+        self.rep_role.permissions.add(*Permission.objects.filter(
+            codename__in=['module:inventory', 'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/create']
+        ))
 
         self.accountant_role, _ = Role.objects.get_or_create(name='Accountant', defaults={'display_name': 'محاسب', 'is_rep': False})
         self.accountant_role.is_rep = False
         self.accountant_role.save()
+        self.accountant_role.permissions.add(*Permission.objects.filter(
+            codename__in=['module:inventory', 'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/approve', 'inventory:transfers/execute']
+        ))
 
         self.rep_cairo1 = User.objects.create_user(username='rep_cairo1', role=self.rep_role)
         self.rep_cairo1.assigned_areas.add(self.nasr_city)

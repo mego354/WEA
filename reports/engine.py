@@ -1,0 +1,138 @@
+"""
+Centralized Report Execution Engine for WEA Pharma ERP.
+
+Executes any active `ReportDefinition` (built-in or admin-created) through:
+1. Report definition validation (active state, allowlisted filters & sections).
+2. Input resolution & DataScope validation via `resolve_performance_filters`.
+3. Required-filter validation (graceful prompt state on screen; 400 on export).
+4. Independent per-section permission checks via `section_registry.execute_section`.
+5. Unified structured payload reused verbatim by HTML, PDF, and Excel exports.
+"""
+
+from django.http import QueryDict
+
+from reports.filter_registry import FILTER_MAP
+from reports.section_registry import SECTION_MAP, execute_section
+from reports.visit_analytics import resolve_performance_filters
+
+
+def _build_effective_request(request, report_def):
+    """
+    Overlay `report_def.default_filters` ONLY for keys not explicitly provided
+    in `request.GET`, returning a lightweight proxy whose `.GET` and `.user`
+    can be passed cleanly into `resolve_performance_filters`.
+    """
+    defaults = report_def.default_filters or {}
+    merged = QueryDict('', mutable=True)
+    for k, v in defaults.items():
+        if k not in request.GET and v not in (None, ''):
+            merged[k] = str(v)
+    for k in request.GET.keys():
+        merged.setlist(k, request.GET.getlist(k))
+
+    class _ReqProxy:
+        def __init__(self, orig, get_qd):
+            self.user = orig.user
+            self.GET = get_qd
+            self.headers = orig.headers
+            self.META = orig.META
+
+    return _ReqProxy(request, merged)
+
+
+def execute_report(request, report_def):
+    """
+    Execute `report_def` for `request.user` and return a structured result dict:
+    - `ready`: True if all required inputs are satisfied (False -> show input prompt)
+    - `missing_filters`: list of Arabic labels for missing required filters
+    - `rf`: resolved scoped filter context
+    - `filter_specs`: enabled filter metadata for rendering the report form
+    - `payload`: structured report document (`title`, `subtitle`, `period_label`,
+                 `filter_summary`, `slug`, `sections`) consumable by HTML, PDF, and Excel.
+    """
+    eff_req = _build_effective_request(request, report_def)
+    default_period = (report_def.default_filters or {}).get('period') or 'this_month'
+    rf = resolve_performance_filters(eff_req, default_preset=default_period)
+
+    filter_specs = []
+    enabled_filter_keys = set()
+    missing_filters = []
+
+    for f_cfg in (report_def.filter_config or []):
+        fkey = f_cfg.get('key')
+        if fkey not in FILTER_MAP:
+            continue
+        is_req = bool(f_cfg.get('required', False))
+        enabled_filter_keys.add(fkey)
+        meta = dict(FILTER_MAP[fkey])
+        meta['required'] = is_req
+        filter_specs.append(meta)
+
+        if is_req:
+            if fkey == 'rep':
+                # Reps with OWN scope auto-default to themselves
+                if not rf['can_select_rep'] and not rf.get('rep_id'):
+                    rf['rep_id'] = request.user.pk
+                    rf['selected_rep'] = request.user
+                elif not rf.get('rep_id'):
+                    missing_filters.append(meta['label'])
+            elif fkey == 'customer' and not rf.get('contact_id'):
+                missing_filters.append(meta['label'])
+            elif fkey == 'area' and not rf.get('area_ids'):
+                missing_filters.append(meta['label'])
+            elif fkey == 'brick' and not rf.get('brick_ids'):
+                missing_filters.append(meta['label'])
+            elif fkey == 'account_status' and not rf.get('account_status'):
+                missing_filters.append(meta['label'])
+
+    # Coverage list tab & multi-group selection (for reports containing coverage_list)
+    coverage_tab = (request.GET.get('coverage_tab') or 'all').strip().lower()
+    if coverage_tab not in ('visited', 'unvisited', 'all'):
+        coverage_tab = 'all'
+
+    raw_groups = request.GET.getlist('export_groups')
+    selected_export_groups = None
+    if raw_groups or request.GET.get('groups_selective') in ('1', 'true', 'yes'):
+        expanded = []
+        for g in raw_groups:
+            for part in str(g).split(','):
+                part = part.strip()
+                if part:
+                    expanded.append(part)
+        selected_export_groups = expanded
+
+    sections_out = []
+    ready = len(missing_filters) == 0
+
+    if ready:
+        ctx = {
+            'coverage_tab': coverage_tab,
+            'selected_export_groups': selected_export_groups,
+        }
+        for sec_key in (report_def.enabled_sections or []):
+            if sec_key not in SECTION_MAP:
+                continue
+            sec_data = execute_section(sec_key, request.user, rf, ctx)
+            if sec_data is not None:
+                sections_out.append(sec_data)
+
+    payload = {
+        'slug': report_def.slug,
+        'filename_prefix': f"report_{report_def.slug}_{rf['start_date_str']}_to_{rf['end_date_str']}",
+        'title': report_def.name,
+        'subtitle': report_def.description or '',
+        'period_label': f"{rf['period_label']} ({rf['start_date_str']} → {rf['end_date_str']})",
+        'filter_summary': rf['filter_summary'],
+        'sections': sections_out,
+    }
+
+    return {
+        'ready': ready,
+        'missing_filters': missing_filters,
+        'rf': rf,
+        'filter_specs': filter_specs,
+        'enabled_filter_keys': enabled_filter_keys,
+        'coverage_tab': coverage_tab,
+        'selected_export_groups': selected_export_groups,
+        'payload': payload,
+    }

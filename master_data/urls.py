@@ -4,6 +4,7 @@ from . import views
 from . import attachment_views
 from . import list_search_api
 from . import excel_views
+from reports import views_reports as reports_settings_views
 
 urlpatterns = [
     path('', views.home_view, name='home'),
@@ -77,6 +78,13 @@ urlpatterns = [
     path('settings/report-groups/<int:pk>/toggle/', views.report_group_toggle, name='report_group_toggle'),
     path('settings/report-groups/<int:pk>/reorder/', views.report_group_reorder, name='report_group_reorder'),
     path('settings/report-groups/<int:pk>/delete/', views.report_group_delete, name='report_group_delete'),
+
+    # Global Report Definitions Configuration (/settings/reports/)
+    path('settings/reports/', reports_settings_views.reports_settings_list, name='reports_settings_list'),
+    path('settings/reports/add/', reports_settings_views.reports_settings_create, name='reports_settings_create'),
+    path('settings/reports/<int:pk>/edit/', reports_settings_views.reports_settings_edit, name='reports_settings_edit'),
+    path('settings/reports/<int:pk>/toggle/', reports_settings_views.reports_settings_toggle, name='reports_settings_toggle'),
+    path('settings/reports/<int:pk>/delete/', reports_settings_views.reports_settings_delete, name='reports_settings_delete'),
 
     # Geocoding & Map Proxy APIs
     path('api/geocoding/search/', views.geocoding_search_api, name='geocoding_search_api'),

@@ -4,6 +4,7 @@ import mimetypes
 from decimal import Decimal
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from django.contrib import messages
 from django.core.paginator import Paginator
 from master_data.pagination_utils import paginate_queryset
@@ -40,6 +41,7 @@ from .services import (
     can_edit_visit_answers, update_visit_questionnaire_answers,
     build_agreement_timeline, _agreement_snapshot, _diff_agreement_fields,
     get_question_product_choices, parse_suggested_products_submission,
+    validate_submitted_question_ids,
     preload_visit_qa_product_map, format_answer_for_display,
     can_edit_agreement, can_delete_agreement,
 )
@@ -1442,7 +1444,7 @@ def visit_templates_api(request):
 
     account_type = request.GET.get('account_type', '').strip().lower()
 
-    qs = VisitTemplate.objects.filter(active=True).prefetch_related('questions', 'restricted_roles', 'suggested_products')
+    qs = VisitTemplate.objects.filter(active=True).prefetch_related('questions__allowed_products', 'restricted_roles', 'suggested_products')
 
     results = []
     for tmpl in qs:
@@ -1460,9 +1462,15 @@ def visit_templates_api(request):
             is_eligible = True
 
         if is_eligible:
+            effective_tol = loc_settings.get_effective_tolerance(tmpl)
+            pool_qs = tmpl.get_suggested_products_pool()
+            pool_serialized = [
+                {'id': p.id, 'name': p.name, 'sku_code': p.sku_code}
+                for p in pool_qs
+            ]
             questions_data = []
             for q in tmpl.get_active_questions():
-                questions_data.append({
+                q_dict = {
                     'id': q.id,
                     'text_ar': q.text_ar,
                     'text_en': q.text_en,
@@ -1473,10 +1481,18 @@ def visit_templates_api(request):
                     'conditional_parent_id': q.conditional_parent_id,
                     'conditional_trigger_value': q.conditional_trigger_value,
                     'stage': q.stage,
-                    'order': q.order
-                })
-            effective_tol = loc_settings.get_effective_tolerance(tmpl)
-            pool_qs = tmpl.get_suggested_products_pool()
+                    'order': q.order,
+                }
+                if q.question_type == 'suggested_products':
+                    q_dict['restrict_products'] = q.is_product_restricted
+                    if q.is_product_restricted:
+                        q_dict['allowed_products'] = [
+                            {'id': p.id, 'name': p.name, 'sku_code': p.sku_code}
+                            for p in q.get_eligible_allowed_products()
+                        ]
+                    else:
+                        q_dict['allowed_products'] = pool_serialized
+                questions_data.append(q_dict)
             results.append({
                 'id': tmpl.id,
                 'name': tmpl.name,
@@ -1485,10 +1501,7 @@ def visit_templates_api(request):
                 'allow_unplanned': tmpl.allow_unplanned,
                 'enable_product_detailing': tmpl.enable_product_detailing,
                 'supports_product_detailing': tmpl.is_product_detailing_supported(),
-                'suggested_products': [
-                    {'id': p.id, 'name': p.name, 'sku_code': p.sku_code}
-                    for p in pool_qs
-                ],
+                'suggested_products': pool_serialized,
                 'restrict_account_types': tmpl.restrict_account_types or [],
                 'restricted_roles': [r.name for r in tmpl.restricted_roles.all()],
                 'has_special_location_settings': tmpl.has_special_location_settings,
@@ -2462,7 +2475,18 @@ def visit_detail(request, pk):
         validation_errors = []
 
         if template:
-            questions = template.get_active_questions()
+            try:
+                validate_submitted_question_ids(
+                    template,
+                    request.POST.keys(),
+                    existing_answers=answers,
+                    prefixed=True,
+                )
+            except ValidationError as ve:
+                err_msg = ve.message if hasattr(ve, 'message') else (ve.messages[0] if getattr(ve, 'messages', None) else str(ve))
+                validation_errors.append(err_msg)
+
+            questions = template.get_active_questions().prefetch_related('allowed_products')
             parent_answers = {}
 
             # First pass: collect parent answers (preserving any already-saved answers such as check-in)
@@ -2720,11 +2744,11 @@ def visit_detail(request, pk):
     answers = visit.questionnaire_answers or {}
 
     if visit.template:
-        active_qs = list(visit.template.get_active_questions())
+        active_qs = list(visit.template.get_active_questions().prefetch_related('allowed_products'))
         if visit.status == 'started':
             all_questions = active_qs
         else:
-            all_questions = list(visit.template.questions.all().order_by('order', 'id'))
+            all_questions = list(visit.template.questions.prefetch_related('allowed_products').order_by('order', 'id'))
         start_questions = [q for q in active_qs if q.stage == 'start_only']
         completion_questions = [q for q in active_qs if q.stage in ['all', 'end_only']]
 
@@ -3673,6 +3697,7 @@ def visit_update_answers(request, pk):
 
 
 @login_required
+@require_POST
 def plan_action(request, pk, action):
     """
     Plan-Level Approval Workflow (Requirement 4.B):
@@ -3796,6 +3821,7 @@ def plan_action(request, pk, action):
 
 
 @login_required
+@require_POST
 def visit_action(request, pk, action):
     """
     Approve, disapprove/reject, or resubmit visit.
@@ -3815,6 +3841,8 @@ def visit_action(request, pk, action):
         return redirect('visit_detail', pk=visit.pk)
 
     if action == 'start':
+        if not has_perm_or_admin(request.user, ['activities:visits/create', 'activities:visits/list']):
+            return render_forbidden_response(request, "ليس لديك صلاحية بدء الزيارات.")
         if visit.status == 'started':
             msg = f"الزيارة #{visit.serial_num} جارية بالفعل وقيد التوثيق."
             if is_ajax:
@@ -3867,6 +3895,8 @@ def visit_action(request, pk, action):
         return get_redirect()
 
     elif action == 'end':
+        if not has_perm_or_admin(request.user, ['activities:visits/create', 'activities:visits/list']):
+            return render_forbidden_response(request, "ليس لديك صلاحية إنهاء الزيارات.")
         from master_data.models import LocationSettings
         loc_settings = LocationSettings.get_settings()
         can_bypass_gps = loc_settings.can_user_bypass_without_approval(request.user, stage='end')
@@ -4261,7 +4291,7 @@ def visit_template_edit(request, pk):
         messages.error(request, "عذراً، لا تمتلك الصلاحية الكافية لتعديل قوالب الزيارات.")
         return redirect('visit_templates_list')
 
-    template = get_object_or_404(VisitTemplate.objects.prefetch_related('questions'), pk=pk)
+    template = get_object_or_404(VisitTemplate.objects.prefetch_related('questions__allowed_products'), pk=pk)
 
     if request.method == 'POST':
         form = VisitTemplateForm(request.POST, instance=template)
@@ -4274,13 +4304,22 @@ def visit_template_edit(request, pk):
     else:
         form = VisitTemplateForm(instance=template)
 
-    questions = template.questions.all().order_by('order', 'id')
+    questions = list(template.questions.prefetch_related('allowed_products').order_by('order', 'id'))
+    for q in questions:
+        eligible_prods = [
+            {'id': p.id, 'name': p.name, 'sku_code': p.sku_code or ''}
+            for p in q.allowed_products.all()
+            if p.is_active and p.sellable
+        ]
+        q.eligible_allowed_products_list = eligible_prods
+        q.allowed_products_json = json.dumps(eligible_prods, ensure_ascii=False)
     question_form = VisitTemplateQuestionForm(template=template)
 
     return render(request, 'activities/visit_template_form.html', {
         'form': form,
         'template': template,
         'questions': questions,
+        'questions_count': len(questions),
         'question_form': question_form,
         'is_create': False,
         'title': f'تعديل قالب: {template.display_name_ar}'
@@ -4290,10 +4329,15 @@ def visit_template_edit(request, pk):
 @require_permission('settings:visitsTemplates/manage')
 def visit_template_preview(request, pk):
     """Interactive questionnaire preview simulating representative mobile/tablet device screen."""
-    template = get_object_or_404(VisitTemplate.objects.prefetch_related('questions', 'suggested_products'), pk=pk)
-    questions = template.get_active_questions()
+    template = get_object_or_404(VisitTemplate.objects.prefetch_related('questions__allowed_products', 'suggested_products'), pk=pk)
+    questions = list(template.get_active_questions().prefetch_related('allowed_products'))
     suggested_products_pool = list(template.get_suggested_products_pool())
     products = suggested_products_pool[:10] if suggested_products_pool else list(Product.get_eligible_for_visits()[:10])
+    question_product_choices = {
+        q.id: list(q.get_effective_products_pool())
+        for q in questions
+        if q.question_type == 'suggested_products'
+    }
 
     start_questions = [q for q in questions if q.stage == 'start_only']
     completion_questions = [q for q in questions if q.stage in ['all', 'end_only']]
@@ -4305,11 +4349,13 @@ def visit_template_preview(request, pk):
         'completion_questions': completion_questions,
         'products': products,
         'suggested_products_pool': suggested_products_pool,
+        'question_product_choices': question_product_choices,
         'has_suggested_products_question': any(q.question_type == 'suggested_products' for q in questions),
         'title': f'معاينة استبيان: {template.display_name_ar}'
     })
 
 
+@require_POST
 @require_permission('settings:visitsTemplates/manage')
 def visit_template_delete(request, pk):
     """
@@ -4339,6 +4385,7 @@ def visit_template_delete(request, pk):
     return redirect('visit_templates_list')
 
 
+@require_POST
 @require_permission('settings:visitsTemplates/manage')
 def visit_template_toggle_status(request, pk):
     """Fast toggle active status of visit template."""
@@ -4362,21 +4409,110 @@ def visit_template_toggle_status(request, pk):
 # QUESTION BUILDER AJAX & FORM ENDPOINTS
 # -----------------------------------------------------------------------------
 
+@login_required
+@require_permission('settings:visitsTemplates/manage')
+def visit_template_products_search_api(request):
+    """Paginated search API for selecting active, sellable products on visit-template questions."""
+    if not can_manage_templates(request.user):
+        return JsonResponse({'success': False, 'message': 'غير مصرح.'}, status=403)
+
+    q = (request.GET.get('q') or '').strip()
+    ids_raw = (request.GET.get('ids') or '').strip()
+    try:
+        page = max(1, int(request.GET.get('page', 1)))
+    except (ValueError, TypeError):
+        page = 1
+    try:
+        limit = min(50, max(1, int(request.GET.get('limit', 25))))
+    except (ValueError, TypeError):
+        limit = 25
+
+    qs = Product.get_eligible_for_visits().only('id', 'name', 'sku_code')
+    if ids_raw:
+        valid_ids = [int(tok.strip()) for tok in ids_raw.split(',') if tok.strip().isdigit()]
+        qs = qs.filter(id__in=valid_ids)
+    elif q:
+        qs = qs.filter(Q(name__icontains=q) | Q(sku_code__icontains=q))
+
+    total = qs.count()
+    offset = (page - 1) * limit
+    items = list(qs[offset:offset + limit + 1])
+    has_more = len(items) > limit
+    items = items[:limit]
+
+    return JsonResponse({
+        'results': [
+            {'id': p.id, 'name': p.name, 'sku_code': p.sku_code or ''}
+            for p in items
+        ],
+        'has_more': has_more,
+        'page': page,
+        'total': total,
+    })
+
+
+def _parse_question_product_restrictions(request, question_type):
+    """
+    Parses and strictly validates per-question product restriction inputs from POST.
+    Returns (restrict_products: bool, valid_product_ids: list[int], error_message: str | None).
+    Non-`suggested_products` question types always return (False, [], None).
+    """
+    if question_type != 'suggested_products':
+        return False, [], None
+
+    restrict_products = request.POST.get('restrict_products') in ('1', 'true', 'on')
+    if not restrict_products:
+        return False, [], None
+
+    raw_vals = request.POST.getlist('allowed_products')
+    tokens = []
+    for v in raw_vals:
+        for part in str(v).split(','):
+            s = part.strip()
+            if s:
+                tokens.append(s)
+
+    if not tokens:
+        return True, [], "عند تفعيل تقييد المنتجات، يجب اختيار منتج واحد على الأقل."
+
+    parsed_ids = []
+    seen = set()
+    for tok in tokens:
+        if not tok.isdigit() or int(tok) <= 0:
+            return True, [], "تم إرسال معرف منتج غير صالح."
+        pid = int(tok)
+        if pid not in seen:
+            seen.add(pid)
+            parsed_ids.append(pid)
+
+    eligible_ids = set(
+        Product.get_eligible_for_visits().filter(id__in=parsed_ids).values_list('id', flat=True)
+    )
+    if len(eligible_ids) != len(parsed_ids):
+        return True, [], "بعض المنتجات المختارة غير صالحة أو غير نشطة/غير قابلة للبيع."
+
+    return True, parsed_ids, None
+
+
 @require_permission('settings:visitsTemplates/manage')
 def template_question_add(request, template_pk):
-    """Add a question to a template with options and conditional logic."""
+    """Add a question to a template with options, conditional logic, and per-question product restrictions."""
     if not can_manage_templates(request.user):
         return JsonResponse({'success': False, 'message': 'غير مصرح.'}, status=403)
 
     template = get_object_or_404(VisitTemplate, pk=template_pk)
 
     if request.method == 'POST':
+        is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
         text_ar = request.POST.get('text_ar', '').strip()
         text_en = request.POST.get('text_en', '').strip()
         question_type = request.POST.get('question_type', 'single_choice')
         valid_q_types = dict(VisitTemplateQuestion.QUESTION_TYPES)
         if question_type not in valid_q_types:
-            messages.error(request, "نوع السؤال المحدد غير صالح.")
+            err = "نوع السؤال المحدد غير صالح."
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': err}, status=400)
+            messages.error(request, err)
             return redirect('visit_template_edit', pk=template_pk)
         stage = 'end_only'
         is_required = request.POST.get('is_required') in ['true', '1', 'on']
@@ -4385,7 +4521,17 @@ def template_question_add(request, template_pk):
         conditional_trigger_value = request.POST.get('conditional_trigger_value', '').strip()
 
         if not text_ar:
-            messages.error(request, "يرجى كتابة نص السؤال بالعربية.")
+            err = "يرجى كتابة نص السؤال بالعربية."
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': err}, status=400)
+            messages.error(request, err)
+            return redirect('visit_template_edit', pk=template_pk)
+
+        restrict_products, allowed_product_ids, prod_err = _parse_question_product_restrictions(request, question_type)
+        if prod_err:
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': prod_err}, status=400)
+            messages.error(request, prod_err)
             return redirect('visit_template_edit', pk=template_pk)
 
         # Build options list from POST (not used for suggested_products)
@@ -4411,22 +4557,41 @@ def template_question_add(request, template_pk):
                             'value': val.strip()
                         })
 
-        max_order = template.questions.count() + 1
-        question = VisitTemplateQuestion.objects.create(
-            template=template,
-            text_ar=text_ar,
-            text_en=text_en,
-            question_type=question_type,
-            options=options,
-            stage=stage,
-            is_required=is_required,
-            is_conditional=is_conditional,
-            conditional_parent_id=conditional_parent_id,
-            conditional_trigger_value=conditional_trigger_value,
-            order=max_order
-        )
+        with transaction.atomic():
+            max_order = template.questions.count() + 1
+            question = VisitTemplateQuestion.objects.create(
+                template=template,
+                text_ar=text_ar,
+                text_en=text_en,
+                question_type=question_type,
+                options=options,
+                stage=stage,
+                is_required=is_required,
+                is_conditional=is_conditional,
+                conditional_parent_id=conditional_parent_id,
+                conditional_trigger_value=conditional_trigger_value,
+                restrict_products=restrict_products,
+                order=max_order
+            )
+            if restrict_products and allowed_product_ids:
+                question.allowed_products.set(allowed_product_ids)
 
-        is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+            AuditLogService.log(
+                action_type='SETTINGS_UPDATED',
+                module='settings',
+                actor=request.user,
+                record_id=question.id,
+                record_name=question.text_ar,
+                description=f"إضافة سؤال لقالب الزيارة '{template.display_name_ar}'",
+                new_values={
+                    'question_type': question.question_type,
+                    'restrict_products': question.restrict_products,
+                    'allowed_product_ids': allowed_product_ids,
+                },
+                status='SUCCESS',
+                request=request,
+            )
+
         if is_ajax:
             return JsonResponse({'success': True, 'question_id': question.id})
 
@@ -4436,7 +4601,7 @@ def template_question_add(request, template_pk):
 
 @require_permission('settings:visitsTemplates/manage')
 def template_question_edit(request, question_pk):
-    """Edit an existing template question."""
+    """Edit an existing template question including per-question product restrictions."""
     if not can_manage_templates(request.user):
         return JsonResponse({'success': False, 'message': 'غير مصرح.'}, status=403)
 
@@ -4444,21 +4609,42 @@ def template_question_edit(request, question_pk):
     template_pk = question.template_id
 
     if request.method == 'POST':
+        is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
         text_ar = request.POST.get('text_ar', '').strip()
         text_en = request.POST.get('text_en', '').strip()
         question_type = request.POST.get('question_type', question.question_type)
         valid_q_types = dict(VisitTemplateQuestion.QUESTION_TYPES)
         if question_type not in valid_q_types:
-            messages.error(request, "نوع السؤال المحدد غير صالح.")
+            err = "نوع السؤال المحدد غير صالح."
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': err}, status=400)
+            messages.error(request, err)
             return redirect('visit_template_edit', pk=template_pk)
+
+        if not text_ar:
+            err = "يرجى كتابة نص السؤال بالعربية."
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': err}, status=400)
+            messages.error(request, err)
+            return redirect('visit_template_edit', pk=template_pk)
+
+        restrict_products, allowed_product_ids, prod_err = _parse_question_product_restrictions(request, question_type)
+        if prod_err:
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': prod_err}, status=400)
+            messages.error(request, prod_err)
+            return redirect('visit_template_edit', pk=template_pk)
+
         stage = 'end_only'
         is_required = request.POST.get('is_required') in ['true', '1', 'on']
         is_conditional = request.POST.get('is_conditional') in ['true', '1', 'on']
         conditional_parent_id = request.POST.get('conditional_parent') or None
         conditional_trigger_value = request.POST.get('conditional_trigger_value', '').strip()
 
-        if text_ar:
-            question.text_ar = text_ar
+        prev_ids = list(question.allowed_products.values_list('id', flat=True))
+        prev_restrict = question.restrict_products
+
+        question.text_ar = text_ar
         question.text_en = text_en
         question.question_type = question_type
         question.stage = stage
@@ -4466,6 +4652,7 @@ def template_question_edit(request, question_pk):
         question.is_conditional = is_conditional
         question.conditional_parent_id = conditional_parent_id
         question.conditional_trigger_value = conditional_trigger_value
+        question.restrict_products = restrict_products
 
         # Build options list from POST
         if question_type == 'suggested_products':
@@ -4494,9 +4681,33 @@ def template_question_edit(request, question_pk):
                             })
                     question.options = opts
 
-        question.save()
+        with transaction.atomic():
+            question.save()
+            if question_type == 'suggested_products' and restrict_products:
+                question.allowed_products.set(allowed_product_ids)
+            else:
+                question.allowed_products.clear()
 
-        is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+            AuditLogService.log(
+                action_type='SETTINGS_UPDATED',
+                module='settings',
+                actor=request.user,
+                record_id=question.id,
+                record_name=question.text_ar,
+                description=f"تحديث سؤال في قالب الزيارة '{question.template.display_name_ar}'",
+                previous_values={
+                    'restrict_products': prev_restrict,
+                    'allowed_product_ids': prev_ids,
+                },
+                new_values={
+                    'question_type': question.question_type,
+                    'restrict_products': question.restrict_products,
+                    'allowed_product_ids': allowed_product_ids if restrict_products else [],
+                },
+                status='SUCCESS',
+                request=request,
+            )
+
         if is_ajax:
             return JsonResponse({'success': True})
 
@@ -4504,6 +4715,7 @@ def template_question_edit(request, question_pk):
         return redirect('visit_template_edit', pk=template_pk)
 
 
+@require_POST
 @require_permission('settings:visitsTemplates/manage')
 def template_question_delete(request, question_pk):
     """Delete a template question."""
@@ -4969,6 +5181,8 @@ def agenda_view(request):
 
 
 @login_required
+@require_POST
+@require_permission('activities:visits/list')
 def agenda_todo_add(request):
     """Add a new task/todo for the current user or managed representative."""
     if request.method != 'POST':
@@ -5012,6 +5226,8 @@ def agenda_todo_add(request):
 
 
 @login_required
+@require_POST
+@require_permission('activities:visits/list')
 def agenda_todo_toggle(request, pk):
     """Toggle completion status of a todo."""
     todo = get_object_or_404(AgendaTodo, pk=pk)
@@ -5037,6 +5253,8 @@ def agenda_todo_toggle(request, pk):
 
 
 @login_required
+@require_POST
+@require_permission('activities:visits/list')
 def agenda_todo_delete(request, pk):
     """Delete a todo."""
     todo = get_object_or_404(AgendaTodo, pk=pk)

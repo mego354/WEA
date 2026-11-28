@@ -157,3 +157,99 @@ class CoachingEvaluation(models.Model):
 
     def __str__(self):
         return f"تقييم {self.rep} بواسطة {self.manager} ({self.date})"
+
+
+
+class ReportDefinition(models.Model):
+    """
+    Global, database-driven report definition shared across the entire ERP.
+    Built-in reports (`is_builtin=True`) can be renamed, reordered, customized,
+    and enabled/disabled, but cannot be permanently deleted.
+    Custom reports (`is_builtin=False`) support full admin CRUD.
+
+    Security: `filter_config` and `enabled_sections` are strictly validated against
+    Python allowlists (`filter_registry`, `section_registry`) — never raw SQL or code.
+    `created_by` / `updated_by` are audit metadata only, never ownership filters.
+    """
+
+    EXPORT_FORMAT_CHOICES = [
+        ('pdf', 'PDF'),
+        ('excel', 'Excel'),
+    ]
+
+    slug = models.SlugField(max_length=80, unique=True, db_index=True, verbose_name="المعرّف البرمجي (Slug)")
+    name = models.CharField(max_length=160, verbose_name="اسم التقرير")
+    description = models.CharField(max_length=320, blank=True, default='', verbose_name="وصف مختصر")
+    icon = models.CharField(max_length=60, default='summarize', verbose_name="الأيقونة (Material Symbol)")
+    is_builtin = models.BooleanField(default=False, db_index=True, verbose_name="تقرير افتراضي بالنظام")
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name="مفعل")
+    display_order = models.PositiveSmallIntegerField(default=10, db_index=True, verbose_name="ترتيب العرض")
+
+    filter_config = models.JSONField(default=list, blank=True, verbose_name="الفلاتر والمدخلات المفعلة")
+    default_filters = models.JSONField(default=dict, blank=True, verbose_name="القيم الافتراضية للفلاتر")
+    enabled_sections = models.JSONField(default=list, blank=True, verbose_name="الأقسام المفعلة (مرتبة)")
+    default_export_format = models.CharField(
+        max_length=10,
+        choices=EXPORT_FORMAT_CHOICES,
+        default='pdf',
+        verbose_name="صيغة التصدير الافتراضية",
+    )
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='created_report_definitions',
+        verbose_name="أنشئ بواسطة (تدقيق)",
+    )
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='updated_report_definitions',
+        verbose_name="آخر تعديل بواسطة (تدقيق)",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "تعريف تقرير"
+        verbose_name_plural = "تعريفات التقارير (Global Report Definitions)"
+        ordering = ['display_order', 'id']
+
+    def __str__(self):
+        return self.name
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+        from reports.filter_registry import normalize_filter_config
+        from reports.section_registry import normalize_enabled_sections
+
+        try:
+            self.filter_config = normalize_filter_config(self.filter_config or [])
+        except ValueError as exc:
+            raise ValidationError({'filter_config': str(exc)})
+
+        try:
+            self.enabled_sections = normalize_enabled_sections(self.enabled_sections or [])
+        except ValueError as exc:
+            raise ValidationError({'enabled_sections': str(exc)})
+
+        if not self.enabled_sections:
+            raise ValidationError({'enabled_sections': 'يجب اختيار قسم واحد على الأقل للتقرير.'})
+
+        if not isinstance(self.default_filters, dict):
+            raise ValidationError({'default_filters': 'القيم الافتراضية للفلاتر يجب أن تكون كائن JSON.'})
+
+        allowed_defaults = {'period', 'account_status'}
+        unknown_defaults = set(self.default_filters.keys()) - allowed_defaults
+        if unknown_defaults:
+            raise ValidationError({'default_filters': f"مفاتيح افتراضية غير مسموحة: {', '.join(sorted(unknown_defaults))}"})
+
+    def delete(self, *args, **kwargs):
+        from django.core.exceptions import ValidationError
+        if self.is_builtin:
+            raise ValidationError("لا يمكن حذف التقارير الافتراضية بالنظام بشكل دائم؛ يمكنك تعطيلها بدلاً من ذلك.")
+        return super().delete(*args, **kwargs)

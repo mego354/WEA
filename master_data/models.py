@@ -192,25 +192,15 @@ class LocationSettings(models.Model):
     def can_user_bypass_without_approval(self, user, stage: str = 'end') -> bool:
         """
         Check if user is authorized to bypass distance validation without requiring manager approval.
-        Controlled strictly via Role Settings (`activities:visits/bypass_gps`), SuperAdmin status,
-        or stage-specific LocationSettings role selections (not legacy per-user toggles).
+        Controlled strictly via Role Settings (`activities:visits/bypass_gps`) and SuperAdmin status
+        per AGENTS.md Rule C.15 (single source of truth).
         """
         if not user or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', True):
             return False
         if getattr(user, 'is_superuser', False) or getattr(user, 'is_super_admin', False):
             return True
-        role = getattr(user, 'role', None)
         from accounts.permissions import has_perm_or_admin
-        if has_perm_or_admin(user, 'activities:visits/bypass_gps'):
-            return True
-        if role and role.is_active:
-            if stage in ('create', 'start'):
-                if self.roles_can_bypass_distance_creation.filter(pk=role.pk).exists():
-                    return True
-            else:
-                if self.roles_can_bypass_distance_ending.filter(pk=role.pk).exists():
-                    return True
-        return False
+        return has_perm_or_admin(user, 'activities:visits/bypass_gps')
 
     def can_user_request_distance_exception(self, user) -> bool:
         """

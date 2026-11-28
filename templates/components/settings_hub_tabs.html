@@ -1,0 +1,110 @@
+{% load erp_tags %}
+{# Reusable horizontal sub-tab navigation for grouped Settings hubs (mobile-first RTL) #}
+{% if hub == 'users' %}
+<nav aria-label="تبويبات المستخدمين والصلاحيات" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-1.5 overflow-x-auto no-scrollbar">
+    <div class="flex items-center gap-1 min-w-max">
+        {% if request.user|is_super_admin or request.user|has_permission:'users:users/list' %}
+        <a href="{% url 'users_list' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'users' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">group</span>
+            <span>المستخدمون</span>
+        </a>
+        {% endif %}
+        {% if request.user|is_super_admin %}
+        <a href="{% url 'roles_list' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'roles' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">shield_person</span>
+            <span>الأدوار والصلاحيات</span>
+        </a>
+        <a href="{% url 'users_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'users_settings' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">manage_accounts</span>
+            <span>موارد المندوبين</span>
+        </a>
+        {% endif %}
+    </div>
+</nav>
+{% elif hub == 'field' %}
+<nav aria-label="تبويبات الزيارات والعمليات الميدانية" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-1.5 overflow-x-auto no-scrollbar">
+    <div class="flex items-center gap-1 min-w-max">
+        {% if request.user|has_permission:'settings:visitsTemplates/manage' %}
+        <a href="{% url 'visit_templates_list' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'visit_templates' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">assignment</span>
+            <span>قوالب الزيارات</span>
+        </a>
+        {% endif %}
+        {% if request.user|has_permission:'settings:location/manage' %}
+        <a href="{% url 'location_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'location' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">gps_fixed</span>
+            <span>الموقع والتحقق GPS</span>
+        </a>
+        {% endif %}
+        {% if request.user|has_permission:'settings:agreements/manage' %}
+        <a href="{% url 'agreements_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'agreements' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">handshake</span>
+            <span>أنواع الاتفاقيات</span>
+        </a>
+        {% endif %}
+    </div>
+</nav>
+{% elif hub == 'company' %}
+<nav aria-label="تبويبات الشركة وقواعد العمل" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-1.5 overflow-x-auto no-scrollbar">
+    <div class="flex items-center gap-1 min-w-max">
+        {% if request.user|has_permission:'settings:branding/edit' %}
+        <a href="{% url 'branding_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'branding' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">domain</span>
+            <span>بيانات الشركة</span>
+        </a>
+        {% endif %}
+        {% if request.user|has_permission:'settings:sales/manage' %}
+        <a href="{% url 'sales_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'sales' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">point_of_sale</span>
+            <span>المبيعات</span>
+        </a>
+        {% endif %}
+        {% if request.user|has_permission:'settings:purchase/manage' %}
+        <a href="{% url 'purchase_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'purchase' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">shopping_basket</span>
+            <span>المشتريات</span>
+        </a>
+        {% endif %}
+        {% if request.user|has_permission:'settings:inventory/manage' %}
+        <a href="{% url 'inventory_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'inventory' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">inventory</span>
+            <span>المخازن</span>
+        </a>
+        {% endif %}
+    </div>
+</nav>
+{% elif hub == 'reports' %}
+<nav aria-label="تبويبات إعدادات التقارير" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-1.5 overflow-x-auto no-scrollbar">
+    <div class="flex items-center gap-1 min-w-max">
+        {% if request.user|has_permission:'settings:reports/manage' %}
+        <a href="{% url 'reports_settings_list' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'reports' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">tune</span>
+            <span>تعريفات التقارير</span>
+        </a>
+        {% endif %}
+        {% if request.user|has_permission:'settings:reportGroups/manage' %}
+        <a href="{% url 'report_groups_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'report_groups' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">workspaces</span>
+            <span>مجموعات أنواع الحسابات</span>
+        </a>
+        {% endif %}
+    </div>
+</nav>
+{% elif hub == 'system' %}
+<nav aria-label="تبويبات النظام والتدقيق" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-1.5 overflow-x-auto no-scrollbar">
+    <div class="flex items-center gap-1 min-w-max">
+        {% if request.user|is_super_admin or request.user|has_permission:'settings:auditLogs/view' %}
+        <a href="{% url 'audit_logs_list' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'audit_logs' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">history</span>
+            <span>سجل التدقيق الأمني</span>
+        </a>
+        {% endif %}
+        {% if request.user|has_permission:'settings:storage/manage' %}
+        <a href="{% url 'r2_storage_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'storage' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">cloud_upload</span>
+            <span>التخزين السحابي R2</span>
+        </a>
+        {% endif %}
+    </div>
+</nav>
+{% endif %}

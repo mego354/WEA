@@ -1,217 +1,153 @@
 {% extends 'layouts/base.html' %}
 {% load erp_tags %}
 
-{% block title %}بوابة التقارير وسجلات الأعمال{% endblock %}
+{% block title %}بوابة التقارير{% endblock %}
 
 {% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
+<a href="{% url 'home' %}" class="hover:text-[#27bebe] transition-colors">الرئيسية</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-brand-600">بوابة التقارير</span>
+<span class="font-bold text-[#27bebe]">التقارير</span>
 {% endblock %}
 
 {% block content %}
-<div class="space-y-6">
+<div class="space-y-5">
     <!-- Header -->
-    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-slate-200 pb-4">
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-4">
         <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+            <div class="w-10 h-10 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
                 <span class="material-symbols-outlined text-2xl">bar_chart</span>
             </div>
             <div>
-                <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">بوابة التقارير وسجلات الأعمال</h1>
-                <p class="text-xs sm:text-sm text-slate-500 font-medium mt-0.5">
-                    دليل التقارير المؤسسية الشاملة للعمليات المالية والبيعية والمخزنية والأنشطة الميدانية.
-                </p>
+                <h1 class="text-lg sm:text-xl font-black text-slate-900">التقارير</h1>
+                <p class="text-xs text-slate-500 font-medium">اختصارات سريعة لتقارير الأداء والعملاء وحالة الحسابات بصيغتي PDF و Excel</p>
             </div>
         </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+            {% if can_view_performance %}
+            <a href="{% url 'performance_overview' %}"
+               class="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[38px]">
+                <span class="material-symbols-outlined text-base text-[#27bebe]">speed</span>
+                <span>الأداء الميداني</span>
+            </a>
+            {% endif %}
+            {% if can_manage_reports %}
+            <a href="{% url 'reports_settings_list' %}"
+               class="px-3 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[38px] shadow-xs">
+                <span class="material-symbols-outlined text-base">tune</span>
+                <span>إعدادات التقارير</span>
+            </a>
+            {% endif %}
+        </div>
     </div>
 
-    {% if not request.user|has_permission:'reports:financial/view' and not request.user|has_permission:'reports:sales/view' and not request.user|has_permission:'reports:inventory/view' and not request.user|has_permission:'reports:activities/view' %}
-    <div class="bg-white rounded-2xl border border-slate-200 p-12 text-center text-slate-400">
-        <span class="material-symbols-outlined text-4xl text-slate-300 block mb-2">lock</span>
-        <p class="text-sm font-bold text-slate-600">لا توجد تقارير مصرح لك بعرضها حالياً.</p>
+    {% if total_reports > 4 %}
+    <!-- Instant Search -->
+    <div class="relative max-w-md">
+        <span class="material-symbols-outlined text-slate-400 text-lg absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">search</span>
+        <input type="text" id="reportsHubSearch" oninput="filterReportCards(this.value)" placeholder="ابحث عن تقرير..."
+               class="w-full pr-10 pl-3 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[42px]">
     </div>
     {% endif %}
 
-    <!-- 0. Field Visits & Performance Reports Shortcut -->
-    {% if request.user|has_permission:'performance:overview/view' %}
-    <div class="space-y-3">
-        <h2 class="text-sm font-bold text-slate-700 flex items-center gap-2">
-            <span class="material-symbols-outlined text-brand-600 text-lg">speed</span>
-            <span>تقارير الزيارات والأداء الميداني</span>
+    <!-- Built-in Report Shortcuts -->
+    {% if builtin_reports %}
+    <section class="space-y-3">
+        <h2 class="text-xs font-black text-slate-700 flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-[#27bebe] text-lg">bolt</span>
+            <span>التقارير الأساسية</span>
         </h2>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <a href="{% url 'performance_overview' %}" class="bg-white p-5 rounded-2xl border border-teal-200/80 shadow-xs hover:border-brand-500 hover:shadow-md transition-all group flex flex-col justify-between">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {% for rep in builtin_reports %}
+            <a href="{% url 'report_detail' rep.slug %}" data-report-card data-search="{{ rep.name }} {{ rep.description }}"
+               class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs hover:border-[#27bebe] hover:shadow-sm transition-all group flex flex-col justify-between gap-3">
                 <div>
-                    <div class="w-10 h-10 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
-                        <span class="material-symbols-outlined text-2xl">fact_check</span>
+                    <div class="flex items-center justify-between gap-2 mb-2.5">
+                        <div class="w-10 h-10 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+                            <span class="material-symbols-outlined text-xl">{{ rep.icon|default:'summarize' }}</span>
+                        </div>
+                        {% if can_export_reports %}
+                        <div class="flex items-center gap-1">
+                            <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">PDF</span>
+                            <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Excel</span>
+                        </div>
+                        {% endif %}
                     </div>
-                    <h3 class="text-base font-bold text-slate-900 group-hover:text-brand-600 transition-colors">تقرير الزيارات والأداء والتغطية</h3>
-                    <p class="text-xs text-slate-500 mt-1 leading-relaxed">أيام العمل، الزيارات المخططة وغير المخططة، مجموعات أنواع الحسابات، الحسابات المزارة وغير المزارة، وتصدير مخصص.</p>
+                    <h3 class="text-sm font-black text-slate-900 group-hover:text-[#27bebe] transition-colors">{{ rep.name }}</h3>
+                    {% if rep.description %}
+                    <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">{{ rep.description }}</p>
+                    {% endif %}
                 </div>
-                <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand-600">
+                <div class="flex items-center justify-between text-[11px] font-bold text-[#27bebe] pt-2 border-t border-slate-100">
                     <span>فتح التقرير</span>
-                    <span class="material-symbols-outlined text-sm">arrow_back</span>
+                    <span class="material-symbols-outlined text-sm group-hover:-translate-x-0.5 transition-transform">arrow_back</span>
                 </div>
             </a>
+            {% endfor %}
         </div>
-    </div>
+    </section>
     {% endif %}
 
-    <!-- 1. Financial & Accounting Reports -->
-    {% if request.user|has_permission:'reports:financial/view' %}
-    <div class="space-y-3">
-        <h2 class="text-sm font-bold text-slate-700 flex items-center gap-2">
-            <span class="material-symbols-outlined text-brand-600 text-lg">account_balance_wallet</span>
-            <span>التقارير المالية والديون والمراجعة</span>
+    <!-- Admin-Created Custom Reports -->
+    {% if custom_reports %}
+    <section class="space-y-3">
+        <h2 class="text-xs font-black text-slate-700 flex items-center gap-1.5">
+            <span class="material-symbols-outlined text-indigo-600 text-lg">auto_awesome</span>
+            <span>تقارير مخصصة</span>
         </h2>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <a href="{% url 'report_ar_aging' %}" class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-brand-500 hover:shadow-md transition-all group flex flex-col justify-between">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+            {% for rep in custom_reports %}
+            <a href="{% url 'report_detail' rep.slug %}" data-report-card data-search="{{ rep.name }} {{ rep.description }}"
+               class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs hover:border-indigo-400 hover:shadow-sm transition-all group flex flex-col justify-between gap-3">
                 <div>
-                    <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-600 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
-                        <span class="material-symbols-outlined text-2xl">pending_actions</span>
+                    <div class="flex items-center justify-between gap-2 mb-2.5">
+                        <div class="w-10 h-10 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center shrink-0">
+                            <span class="material-symbols-outlined text-xl">{{ rep.icon|default:'summarize' }}</span>
+                        </div>
+                        {% if can_export_reports %}
+                        <div class="flex items-center gap-1">
+                            <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">PDF</span>
+                            <span class="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">Excel</span>
+                        </div>
+                        {% endif %}
                     </div>
-                    <h3 class="text-base font-bold text-slate-900 group-hover:text-brand-600 transition-colors">أعمار الديون</h3>
-                    <p class="text-xs text-slate-500 mt-1 leading-relaxed">تحليل أعمار المديونيات غير المسددة مقسمة حسب فترات التأخير (1-30، 31-60، >120) ومؤشر فترة التحصيل.</p>
+                    <h3 class="text-sm font-black text-slate-900 group-hover:text-indigo-600 transition-colors">{{ rep.name }}</h3>
+                    {% if rep.description %}
+                    <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">{{ rep.description }}</p>
+                    {% endif %}
                 </div>
-                <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand-600">
+                <div class="flex items-center justify-between text-[11px] font-bold text-indigo-600 pt-2 border-t border-slate-100">
                     <span>فتح التقرير</span>
-                    <span class="material-symbols-outlined text-sm">arrow_back</span>
+                    <span class="material-symbols-outlined text-sm group-hover:-translate-x-0.5 transition-transform">arrow_back</span>
                 </div>
             </a>
-
-            <a href="{% url 'report_trial_balance' %}" class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-brand-500 hover:shadow-md transition-all group flex flex-col justify-between">
-                <div>
-                    <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-600 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
-                        <span class="material-symbols-outlined text-2xl">account_balance</span>
-                    </div>
-                    <h3 class="text-base font-bold text-slate-900 group-hover:text-brand-600 transition-colors">ميزان المراجعة للعملاء</h3>
-                    <p class="text-xs text-slate-500 mt-1 leading-relaxed">كشف ميزان المراجعة لحسابات العملاء يوضح الأرصدة الافتتاحية وحركات المدين والدائن ورصيد الإقفال.</p>
-                </div>
-                <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand-600">
-                    <span>فتح التقرير</span>
-                    <span class="material-symbols-outlined text-sm">arrow_back</span>
-                </div>
-            </a>
+            {% endfor %}
         </div>
-    </div>
+    </section>
     {% endif %}
 
-    <!-- 2. Sales & Commercial Reports -->
-    {% if request.user|has_permission:'reports:sales/view' %}
-    <div class="space-y-3 pt-2">
-        <h2 class="text-sm font-bold text-slate-700 flex items-center gap-2">
-            <span class="material-symbols-outlined text-brand-600 text-lg">storefront</span>
-            <span>تقارير المبيعات والربحية والعملاء</span>
-        </h2>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <a href="{% url 'report_net_sales' %}" class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-brand-500 hover:shadow-md transition-all group flex flex-col justify-between">
-                <div>
-                    <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-600 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
-                        <span class="material-symbols-outlined text-2xl">query_stats</span>
-                    </div>
-                    <h3 class="text-sm font-bold text-slate-900 group-hover:text-brand-600 transition-colors">صافي المبيعات وربحية الأصناف</h3>
-                    <p class="text-xs text-slate-500 mt-1 leading-relaxed">حساب تكلفة البضاعة المباعة ومجمل الربح وهامش الربحية % لجميع الأصناف.</p>
-                </div>
-                <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand-600">
-                    <span>فتح التقرير</span>
-                    <span class="material-symbols-outlined text-sm">arrow_back</span>
-                </div>
-            </a>
-
-            <a href="{% url 'report_customer_360' %}" class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-brand-500 hover:shadow-md transition-all group flex flex-col justify-between">
-                <div>
-                    <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-600 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
-                        <span class="material-symbols-outlined text-2xl">person_search</span>
-                    </div>
-                    <h3 class="text-sm font-bold text-slate-900 group-hover:text-brand-600 transition-colors">ملخص العملاء 360</h3>
-                    <p class="text-xs text-slate-500 mt-1 leading-relaxed">كشف مجمع من 18 عموداً يدمج الزيارات والمبيعات والخصومات والمرتجعات والمديونيات.</p>
-                </div>
-                <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand-600">
-                    <span>فتح التقرير</span>
-                    <span class="material-symbols-outlined text-sm">arrow_back</span>
-                </div>
-            </a>
-
-            <a href="{% url 'report_item_sales_by_customer' %}" class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-brand-500 hover:shadow-md transition-all group flex flex-col justify-between">
-                <div>
-                    <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-600 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
-                        <span class="material-symbols-outlined text-2xl">table_chart</span>
-                    </div>
-                    <h3 class="text-sm font-bold text-slate-900 group-hover:text-brand-600 transition-colors">مبيعات الأصناف حسب العملاء</h3>
-                    <p class="text-xs text-slate-500 mt-1 leading-relaxed">توزيع مبيعات المنتجات بالتفصيل لكل عميل والكميات المباعة وصافي القيمة.</p>
-                </div>
-                <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand-600">
-                    <span>فتح التقرير</span>
-                    <span class="material-symbols-outlined text-sm">arrow_back</span>
-                </div>
-            </a>
-        </div>
-    </div>
-    {% endif %}
-
-    <!-- 3. Logistics & Warehouses -->
-    {% if request.user|has_permission:'reports:inventory/view' %}
-    <div class="space-y-3 pt-2">
-        <h2 class="text-sm font-bold text-slate-700 flex items-center gap-2">
-            <span class="material-symbols-outlined text-brand-600 text-lg">warehouse</span>
-            <span>اللوجستيات والمخازن والتوريد</span>
-        </h2>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <a href="{% url 'report_delivery_stock' %}" class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-brand-500 hover:shadow-md transition-all group flex flex-col justify-between">
-                <div>
-                    <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-600 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
-                        <span class="material-symbols-outlined text-2xl">inventory_2</span>
-                    </div>
-                    <h3 class="text-sm font-bold text-slate-900 group-hover:text-brand-600 transition-colors">توفر المخزون والتسليمات</h3>
-                    <p class="text-xs text-slate-500 mt-1 leading-relaxed">مطابقة كميات الطلبيات المعلقة بالأرصدة الحرة في المخازن لتفادي أي عجز.</p>
-                </div>
-                <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand-600">
-                    <span>فتح التقرير</span>
-                    <span class="material-symbols-outlined text-sm">arrow_back</span>
-                </div>
-            </a>
-
-            <a href="{% url 'report_item_purchases' %}" class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-brand-500 hover:shadow-md transition-all group flex flex-col justify-between">
-                <div>
-                    <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-600 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
-                        <span class="material-symbols-outlined text-2xl">shopping_cart_checkout</span>
-                    </div>
-                    <h3 class="text-sm font-bold text-slate-900 group-hover:text-brand-600 transition-colors">مشتريات الأصناف والموردين</h3>
-                    <p class="text-xs text-slate-500 mt-1 leading-relaxed">تحليل المشتريات ومصروفات الشراء ومتوسط سعر التكلفة حسب الموردين.</p>
-                </div>
-                <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand-600">
-                    <span>فتح التقرير</span>
-                    <span class="material-symbols-outlined text-sm">arrow_back</span>
-                </div>
-            </a>
-        </div>
-    </div>
-    {% endif %}
-
-    <!-- 4. Activities & Promotions -->
-    {% if request.user|has_permission:'reports:activities/view' %}
-    <div class="space-y-3 pt-2">
-        <h2 class="text-sm font-bold text-slate-700 flex items-center gap-2">
-            <span class="material-symbols-outlined text-brand-600 text-lg">medical_services</span>
-            <span>الأنشطة الميدانية والترويجية</span>
-        </h2>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            <a href="{% url 'report_agreements_roi' %}" class="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs hover:border-brand-500 hover:shadow-md transition-all group flex flex-col justify-between">
-                <div>
-                    <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-600 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
-                        <span class="material-symbols-outlined text-2xl">handshake</span>
-                    </div>
-                    <h3 class="text-sm font-bold text-slate-900 group-hover:text-brand-600 transition-colors">تحقيق الاتفاقيات وعائد الاستثمار</h3>
-                    <p class="text-xs text-slate-500 mt-1 leading-relaxed">متابعة مبيعات الصيدليات والمراكز الطبية المرتبطة باتفاقيات تجارية ونسبة العائد على الاستثمار.</p>
-                </div>
-                <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-between text-xs font-bold text-brand-600">
-                    <span>فتح التقرير</span>
-                    <span class="material-symbols-outlined text-sm">arrow_back</span>
-                </div>
-            </a>
-        </div>
+    {% if not builtin_reports and not custom_reports %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center space-y-2">
+        <span class="material-symbols-outlined text-4xl text-slate-300">bar_chart</span>
+        <p class="text-sm font-bold text-slate-700">لا توجد تقارير مفعلة حالياً.</p>
+        {% if can_manage_reports %}
+        <a href="{% url 'reports_settings_list' %}" class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#27bebe] text-white text-xs font-bold rounded-xl mt-2">
+            <span class="material-symbols-outlined text-base">add</span>
+            <span>إدارة وإضافة التقارير</span>
+        </a>
+        {% endif %}
     </div>
     {% endif %}
 </div>
+
+<script>
+function filterReportCards(q) {
+    const norm = (s) => String(s || '').toLowerCase().replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+    const needle = norm(q.trim());
+    document.querySelectorAll('[data-report-card]').forEach(el => {
+        const hay = norm(el.getAttribute('data-search') || '');
+        el.classList.toggle('hidden', Boolean(needle) && !hay.includes(needle));
+    });
+}
+</script>
 {% endblock %}

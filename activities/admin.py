@@ -99,9 +99,10 @@ class VisitTemplateAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 @admin.register(VisitTemplateQuestion)
 class VisitTemplateQuestionAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
-    list_display = ('template', 'order', 'text_ar', 'question_type', 'stage', 'is_required', 'is_conditional', 'is_active')
-    list_filter = ('template', 'question_type', 'stage', 'is_required', 'is_active')
+    list_display = ('template', 'order', 'text_ar', 'question_type', 'stage', 'is_required', 'restrict_products', 'is_conditional', 'is_active')
+    list_filter = ('template', 'question_type', 'stage', 'is_required', 'restrict_products', 'is_active')
     search_fields = ('text_ar', 'text_en', 'template__name', 'template__display_name_ar')
+    filter_horizontal = ('allowed_products',)
     ordering = ('template', 'order')
 
 

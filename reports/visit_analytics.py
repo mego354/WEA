@@ -856,3 +856,115 @@ class VisitAnalyticsService:
             .select_related('contact', 'contact__area', 'contact__brick', 'owner', 'template')
             .order_by('-date', '-id')
         )
+
+
+    @classmethod
+    def get_grouped_coverage_accounts(cls, user, rf, tab='all', selected_group_keys=None):
+        """
+        Return scoped coverage-list accounts grouped by active `AccountTypeReportGroup`
+        (+ trailing `أنواع أخرى غير مصنفة`), validating `selected_group_keys` strictly
+        on the server against the active groups available to the user.
+
+        Reused identically by `performance_overview_export` and the new Reports Engine.
+        """
+        from django.urls import reverse
+
+        active_groups = rf.get('active_groups')
+        if active_groups is None:
+            active_groups = SettingsService.get_account_type_report_groups(active_only=True)
+
+        valid_keys = [str(g.id) for g in active_groups] + [UNCLASSIFIED_GROUP_CODE]
+        valid_key_set = set(valid_keys)
+
+        if selected_group_keys is not None:
+            cleaned = []
+            for k in selected_group_keys:
+                ks = str(k).strip()
+                if ks in valid_key_set and ks not in cleaned:
+                    cleaned.append(ks)
+            allowed_keys = set(cleaned)
+        else:
+            allowed_keys = set(valid_keys)
+
+        if not allowed_keys:
+            return {'groups': [], 'summary_rows': [], 'total_accounts': 0, 'selected_group_keys': []}
+
+        # Map lowercase account_type -> (group_key, group_name)
+        type_to_key = {}
+        key_to_name = {}
+        for g in active_groups:
+            gk = str(g.id)
+            key_to_name[gk] = g.name
+            for t in (g.account_types or []):
+                tl = (t or '').strip().lower()
+                if tl and tl not in type_to_key:
+                    type_to_key[tl] = gk
+        key_to_name[UNCLASSIFIED_GROUP_CODE] = UNCLASSIFIED_GROUP_NAME
+
+        qs = cls.get_accounts_drilldown_queryset(user, rf, tab=tab)
+
+        buckets = {k: [] for k in valid_keys if k in allowed_keys}
+        for c in qs.iterator(chunk_size=500):
+            at_norm = (c.account_type or '').strip().lower()
+            gk = type_to_key.get(at_norm, UNCLASSIFIED_GROUP_CODE)
+            if gk not in buckets:
+                continue
+            team_all = list(c.assigned_team.all())
+            rep = team_all[0] if team_all else c.created_by
+            rep_name = (rep.name or rep.username) if rep else '–'
+            area_name = c.area.name if c.area else (c.brick.parent.name if (c.brick and c.brick.parent) else '–')
+            brick_name = c.brick.name if c.brick else '–'
+            last_d = getattr(c, 'last_qualifying_visit_date', None)
+            status_ar = 'عميل فعلي' if c.status == 'customer' else ('عميل محتمل' if c.status == 'lead' else c.status_label)
+            completed_v = int(getattr(c, 'period_completed_visits', 0) or 0)
+            buckets[gk].append({
+                'id': c.id,
+                'code': c.code or f"#{c.serial_num}",
+                'name': c.name,
+                'detail_url': reverse('contact_detail', args=[c.pk]),
+                'group_name': key_to_name[gk],
+                'account_type': c.account_type or 'غير مصنف',
+                'status': c.status,
+                'status_ar': status_ar,
+                'area_name': area_name,
+                'brick_name': brick_name,
+                'rep_name': rep_name,
+                'completed_visits': completed_v,
+                'incomplete_planned': int(getattr(c, 'period_incomplete_planned', 0) or 0),
+                'last_visit_date': last_d.isoformat() if last_d else '—',
+                'visit_status_ar': 'مزار' if completed_v > 0 else 'غير مزار',
+            })
+
+        groups_out = []
+        summary_rows = []
+        total_accounts = 0
+        for gk in valid_keys:
+            if gk not in buckets:
+                continue
+            rows = buckets[gk]
+            if not rows:
+                continue
+            v_cnt = sum(1 for r in rows if r['completed_visits'] > 0)
+            uv_cnt = len(rows) - v_cnt
+            total_accounts += len(rows)
+            groups_out.append({
+                'key': gk,
+                'name': key_to_name[gk],
+                'subtitle': f"{len(rows)} حساب ({v_cnt} مزار | {uv_cnt} غير مزار)",
+                'rows': rows,
+                'visited_count': v_cnt,
+                'unvisited_count': uv_cnt,
+            })
+            summary_rows.append({
+                'group_name': key_to_name[gk],
+                'accounts_count': len(rows),
+                'visited_count': v_cnt,
+                'unvisited_count': uv_cnt,
+            })
+
+        return {
+            'groups': groups_out,
+            'summary_rows': summary_rows,
+            'total_accounts': total_accounts,
+            'selected_group_keys': [k for k in valid_keys if k in allowed_keys],
+        }

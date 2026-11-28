@@ -113,11 +113,7 @@ class AllImportExportEndToEndTests(TestCase):
             'customer_transactions_export', 'sales_return_orders_export',
             'vendor_payments_export', 'vendor_payment_requests_export', 'accounting_vendors_export',
             'vendor_transactions_export', 'vaults_export', 'vault_transactions_export',
-            'performance_overview_export', 'performance_analysis_export',
-            'performance_daily_export', 'performance_detailed_export',
-            'report_ar_aging_export', 'report_trial_balance_export', 'report_agreements_roi_export',
-            'report_customer_360_export', 'report_delivery_stock_export', 'report_net_sales_export',
-            'report_item_purchases_export', 'report_item_sales_by_customer_export',
+            'performance_overview_export',
         ]
         for name in export_names:
             with self.subTest(export_endpoint=name):

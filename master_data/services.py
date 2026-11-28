@@ -134,7 +134,10 @@ class SettingsService:
     @classmethod
     @transaction.atomic
     def update_company_profile(cls, user, data, files=None, request=None) -> CompanyProfile:
-        """Updates company branding and legal details with audit logging."""
+        """Updates company branding and legal details with server-side validation and audit logging."""
+        from django.core.exceptions import ValidationError
+        from django.core.validators import validate_email
+
         profile = cls.get_company_profile(force_refresh=True)
         old_values = {
             'company_name': profile.company_name,
@@ -146,12 +149,23 @@ class SettingsService:
             'currency': profile.currency,
         }
 
-        profile.company_name = data.get('company_name', profile.company_name).strip()
+        company_name = data.get('company_name', profile.company_name).strip()
+        if not company_name:
+            raise ValidationError("اسم الشركة حقل إلزامي.")
+
+        email_val = data.get('email', profile.email).strip()
+        if email_val:
+            try:
+                validate_email(email_val)
+            except ValidationError:
+                raise ValidationError("صيغة البريد الإلكتروني غير صحيحة. يرجى إدخال بريد إلكتروني صالح.")
+
+        profile.company_name = company_name
         profile.commercial_registry = data.get('commercial_registry', profile.commercial_registry).strip()
         profile.tax_id = data.get('tax_id', profile.tax_id).strip()
         profile.phone = data.get('phone', profile.phone).strip()
         profile.address = data.get('address', profile.address).strip()
-        profile.email = data.get('email', profile.email).strip()
+        profile.email = email_val
         profile.currency = data.get('currency', profile.currency).strip() or 'EGP'
 
         if files and 'logo' in files:
@@ -188,69 +202,61 @@ class SettingsService:
     @classmethod
     @transaction.atomic
     def update_location_settings(cls, user, data, request=None) -> LocationSettings:
-        """Updates location and distance governance settings with audit logging."""
+        """Updates location and distance governance settings with audit logging.
+
+        Role-level GPS bypass permissions are managed exclusively via Role Settings
+        (`activities:visits/bypass_gps`); legacy M2M fields are intentionally untouched.
+        """
         loc = cls.get_location_settings(force_refresh=True)
         old_values = {
             'tolerance': loc.tolerance,
-            'max_verified_accuracy': loc.max_verified_accuracy,
-            'max_verified_warn_accuracy': loc.max_verified_warn_accuracy,
             'verify_visits': loc.verify_visits,
-            'auto_start_location_tracking_service': loc.auto_start_location_tracking_service,
-            'auto_set_customer_location_in_visit': loc.auto_set_customer_location_in_visit,
             'allow_template_distance_override': loc.allow_template_distance_override,
             'verify_unplanned_visit_distance': loc.verify_unplanned_visit_distance,
             'verify_end_visit_distance': loc.verify_end_visit_distance,
             'bypass_reason_mandatory': loc.bypass_reason_mandatory,
-            'distance_bypass_requires_approval': loc.distance_bypass_requires_approval,
-            'require_manager_approval_for_visits': loc.require_manager_approval_for_visits,
             'require_manager_approval_for_agreements': loc.require_manager_approval_for_agreements,
         }
 
         try:
-            loc.tolerance = max(10, int(data.get('tolerance', loc.tolerance)))
-            loc.max_verified_accuracy = max(5, int(data.get('max_verified_accuracy', loc.max_verified_accuracy)))
-            loc.max_verified_warn_accuracy = max(10, int(data.get('max_verified_warn_accuracy', loc.max_verified_warn_accuracy)))
+            if 'tolerance' in data:
+                loc.tolerance = max(10, int(data.get('tolerance', loc.tolerance)))
+            if 'max_verified_accuracy' in data:
+                loc.max_verified_accuracy = max(5, int(data.get('max_verified_accuracy', loc.max_verified_accuracy)))
+            if 'max_verified_warn_accuracy' in data:
+                loc.max_verified_warn_accuracy = max(10, int(data.get('max_verified_warn_accuracy', loc.max_verified_warn_accuracy)))
         except (ValueError, TypeError):
             pass
 
-        loc.auto_start_location_tracking_service = data.get('auto_start_location_tracking_service') in ('on', '1', 'true', True)
-        loc.auto_set_customer_location_in_visit = data.get('auto_set_customer_location_in_visit') in ('on', '1', 'true', True)
+        # Active controls
         loc.verify_visits = data.get('verify_visits') in ('on', '1', 'true', True)
         loc.allow_template_distance_override = data.get('allow_template_distance_override') in ('on', '1', 'true', True)
         loc.verify_unplanned_visit_distance = data.get('verify_unplanned_visit_distance') in ('on', '1', 'true', True)
         loc.verify_end_visit_distance = data.get('verify_end_visit_distance') in ('on', '1', 'true', True)
         loc.bypass_reason_mandatory = data.get('bypass_reason_mandatory') in ('on', '1', 'true', True)
-        loc.distance_bypass_requires_approval = data.get('distance_bypass_requires_approval') in ('on', '1', 'true', True)
-
-        if 'require_manager_approval_for_visits' in data or 'distance_governance_submitted' in data:
-            loc.require_manager_approval_for_visits = data.get('require_manager_approval_for_visits') in ('on', '1', 'true', True)
         if 'require_manager_approval_for_agreements' in data or 'distance_governance_submitted' in data:
             loc.require_manager_approval_for_agreements = data.get('require_manager_approval_for_agreements') in ('on', '1', 'true', True)
 
+        # Preserve legacy fields unless explicitly supplied in request payload
+        for legacy_bool in (
+            'auto_start_location_tracking_service',
+            'auto_set_customer_location_in_visit',
+            'distance_bypass_requires_approval',
+            'require_manager_approval_for_visits',
+        ):
+            if legacy_bool in data:
+                setattr(loc, legacy_bool, data.get(legacy_bool) in ('on', '1', 'true', True))
+
         loc.save()
-
-        # Update M2M bypass roles if provided
-        if 'roles_can_bypass_distance_creation' in data or 'roles_can_bypass_distance_ending' in data or 'distance_governance_submitted' in data:
-            creation_roles = [int(r) for r in data.getlist('roles_can_bypass_distance_creation') if str(r).isdigit()] if hasattr(data, 'getlist') else []
-            ending_roles = [int(r) for r in data.getlist('roles_can_bypass_distance_ending') if str(r).isdigit()] if hasattr(data, 'getlist') else []
-            loc.roles_can_bypass_distance_creation.set(creation_roles)
-            loc.roles_can_bypass_distance_ending.set(ending_roles)
-
         cls.clear_cache('location_settings')
 
         new_values = {
             'tolerance': loc.tolerance,
-            'max_verified_accuracy': loc.max_verified_accuracy,
-            'max_verified_warn_accuracy': loc.max_verified_warn_accuracy,
             'verify_visits': loc.verify_visits,
-            'auto_start_location_tracking_service': loc.auto_start_location_tracking_service,
-            'auto_set_customer_location_in_visit': loc.auto_set_customer_location_in_visit,
             'allow_template_distance_override': loc.allow_template_distance_override,
             'verify_unplanned_visit_distance': loc.verify_unplanned_visit_distance,
             'verify_end_visit_distance': loc.verify_end_visit_distance,
             'bypass_reason_mandatory': loc.bypass_reason_mandatory,
-            'distance_bypass_requires_approval': loc.distance_bypass_requires_approval,
-            'require_manager_approval_for_visits': loc.require_manager_approval_for_visits,
             'require_manager_approval_for_agreements': loc.require_manager_approval_for_agreements,
         }
 
@@ -275,8 +281,6 @@ class SettingsService:
         sales = cls.get_sales_settings(force_refresh=True)
         old_values = {
             'require_manager_approval': sales.require_manager_approval,
-            'tax_mode': sales.tax_mode,
-            'default_packaging_unit': sales.default_packaging_unit,
         }
 
         # Active configuration fields
@@ -301,8 +305,6 @@ class SettingsService:
 
         new_values = {
             'require_manager_approval': sales.require_manager_approval,
-            'tax_mode': sales.tax_mode,
-            'default_packaging_unit': sales.default_packaging_unit,
         }
 
         AuditLogService.log(
@@ -326,8 +328,6 @@ class SettingsService:
         purch = cls.get_purchase_settings(force_refresh=True)
         old_values = {
             'require_manager_approval': purch.require_manager_approval,
-            'tax_mode': purch.tax_mode,
-            'default_packaging_unit': purch.default_packaging_unit,
         }
 
         # Active configuration fields
@@ -341,7 +341,7 @@ class SettingsService:
         for bool_field in [
             'auto_invoice_on_dispatch', 'auto_invoice_on_return', 'auto_close_cash_payment',
             'auto_link_accounting_on_payment', 'auto_close_payment_on_full_settlement',
-            'use_receipt_books', 'allow_all_users_to_create'
+            'allow_all_users_to_create'
         ]:
             if bool_field in data:
                 setattr(purch, bool_field, data.get(bool_field) in ('on', '1', 'true', True))
@@ -351,8 +351,6 @@ class SettingsService:
 
         new_values = {
             'require_manager_approval': purch.require_manager_approval,
-            'tax_mode': purch.tax_mode,
-            'default_packaging_unit': purch.default_packaging_unit,
         }
 
         AuditLogService.log(
@@ -372,42 +370,30 @@ class SettingsService:
     @classmethod
     @transaction.atomic
     def update_inventory_settings(cls, user, data, request=None) -> CompanyProfile:
-        """Updates inventory batch/expiry policies and warehouse operational roles."""
+        """Updates inventory batch/expiry policies with audit logging.
+
+        Warehouse operational permissions (`inventory:memos/manage`, `inventory:transfers/create`,
+        `inventory:transfers/approve`) are governed exclusively by Role Settings; legacy M2M
+        role fields on CompanyProfile are intentionally untouched.
+        """
         profile = cls.get_company_profile(force_refresh=True)
         old_values = {
-            'use_batch_number': profile.use_batch_number,
-            'use_expiry_date': profile.use_expiry_date,
             'is_batch_mandatory': profile.is_batch_mandatory,
             'is_expiry_mandatory': profile.is_expiry_mandatory,
-            'roles_can_stock_in': list(profile.roles_can_stock_in.values_list('id', flat=True)),
-            'roles_can_stock_out': list(profile.roles_can_stock_out.values_list('id', flat=True)),
-            'roles_can_transfer': list(profile.roles_can_transfer.values_list('id', flat=True)),
         }
 
-        profile.use_batch_number = data.get('use_batch_number') in ('on', '1', 'true', True)
-        profile.use_expiry_date = data.get('use_expiry_date') in ('on', '1', 'true', True)
+        if 'use_batch_number' in data:
+            profile.use_batch_number = data.get('use_batch_number') in ('on', '1', 'true', True)
+        if 'use_expiry_date' in data:
+            profile.use_expiry_date = data.get('use_expiry_date') in ('on', '1', 'true', True)
         profile.is_batch_mandatory = data.get('is_batch_mandatory') in ('on', '1', 'true', True)
         profile.is_expiry_mandatory = data.get('is_expiry_mandatory') in ('on', '1', 'true', True)
         profile.save()
-
-        if hasattr(data, 'getlist'):
-            roles_stock_in = [int(r) for r in data.getlist('roles_can_stock_in') if str(r).isdigit()]
-            roles_stock_out = [int(r) for r in data.getlist('roles_can_stock_out') if str(r).isdigit()]
-            roles_transfer = [int(r) for r in data.getlist('roles_can_transfer') if str(r).isdigit()]
-            profile.roles_can_stock_in.set(roles_stock_in)
-            profile.roles_can_stock_out.set(roles_stock_out)
-            profile.roles_can_transfer.set(roles_transfer)
-
         cls.clear_cache('company_profile')
 
         new_values = {
-            'use_batch_number': profile.use_batch_number,
-            'use_expiry_date': profile.use_expiry_date,
             'is_batch_mandatory': profile.is_batch_mandatory,
             'is_expiry_mandatory': profile.is_expiry_mandatory,
-            'roles_can_stock_in': list(profile.roles_can_stock_in.values_list('id', flat=True)),
-            'roles_can_stock_out': list(profile.roles_can_stock_out.values_list('id', flat=True)),
-            'roles_can_transfer': list(profile.roles_can_transfer.values_list('id', flat=True)),
         }
 
         AuditLogService.log(
@@ -416,7 +402,7 @@ class SettingsService:
             actor=user,
             record_id=profile.id,
             record_name="إعدادات وسياسات المخازن",
-            description="تحديث سياسات التشغيلات والصلاحيات وأذونات المخازن والتحويلات",
+            description="تحديث سياسات التشغيلات وتواريخ الصلاحية بالمخازن",
             previous_values=old_values,
             new_values=new_values,
             status='SUCCESS',

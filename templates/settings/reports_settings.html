@@ -1,0 +1,107 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}إعدادات التقارير{% endblock %}
+
+{% block breadcrumb %}
+<a href="{% url 'home' %}" class="hover:text-[#27bebe] transition-colors">الرئيسية</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<a href="{% url 'settings_root' %}" class="hover:text-[#27bebe] transition-colors">الإعدادات</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<span class="font-bold text-[#27bebe]">إعدادات التقارير</span>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-5">
+    {% include 'components/settings_hub_tabs.html' with hub='reports' active_tab='reports' %}
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-4">
+        <div class="flex items-center gap-3">
+            <div class="w-10 h-10 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-2xl">tune</span>
+            </div>
+            <div>
+                <h1 class="text-lg sm:text-xl font-black text-slate-900">إعدادات التقارير العامة</h1>
+                <p class="text-xs text-slate-500">تخصيص التقارير الافتراضية وإنشاء تقارير مخصصة على مستوى النظام بالكامل.</p>
+            </div>
+        </div>
+        <div class="flex items-center gap-2">
+            <a href="{% url 'reports_hub' %}" class="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[38px]">
+                <span class="material-symbols-outlined text-base">bar_chart</span>
+                <span>بوابة التقارير</span>
+            </a>
+            <a href="{% url 'reports_settings_create' %}" class="px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl inline-flex items-center gap-1.5 min-h-[38px] shadow-xs">
+                <span class="material-symbols-outlined text-base">add</span>
+                <span>تقرير مخصص جديد</span>
+            </a>
+        </div>
+    </div>
+
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        {% for d in definitions %}
+        <div class="bg-white rounded-2xl border {% if d.is_active %}border-slate-200/80{% else %}border-slate-200/60 opacity-70{% endif %} p-4 shadow-2xs flex flex-col justify-between gap-3">
+            <div class="space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                    <div class="flex items-center gap-2.5 min-w-0">
+                        <div class="w-9 h-9 rounded-xl {% if d.is_builtin %}bg-teal-50 text-[#27bebe]{% else %}bg-indigo-50 text-indigo-600{% endif %} flex items-center justify-center shrink-0">
+                            <span class="material-symbols-outlined text-xl">{{ d.icon|default:'summarize' }}</span>
+                        </div>
+                        <div class="min-w-0">
+                            <h2 class="text-sm font-black text-slate-900 truncate">{{ d.name }}</h2>
+                            <div class="flex flex-wrap items-center gap-1.5 mt-0.5">
+                                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold {% if d.is_builtin %}bg-teal-50 text-[#178c8c]{% else %}bg-indigo-50 text-indigo-700{% endif %}">
+                                    {% if d.is_builtin %}افتراضي بالنظام{% else %}مخصص{% endif %}
+                                </span>
+                                <span class="px-1.5 py-0.5 rounded text-[10px] font-bold {% if d.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">
+                                    {% if d.is_active %}مفعل{% else %}معطل{% endif %}
+                                </span>
+                                <span class="text-[10px] font-mono text-slate-400">ترتيب: {{ d.display_order }}</span>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+
+                {% if d.description %}
+                <p class="text-xs text-slate-500">{{ d.description }}</p>
+                {% endif %}
+
+                <div class="flex flex-wrap gap-1 pt-1">
+                    {% for lbl in d.section_labels %}
+                    <span class="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 text-[10px] font-bold">{{ lbl }}</span>
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div class="pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5">
+                    <a href="{% url 'reports_settings_edit' d.pk %}"
+                       class="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-800 text-xs font-bold rounded-lg inline-flex items-center gap-1">
+                        <span class="material-symbols-outlined text-sm">edit</span>
+                        <span>تعديل</span>
+                    </a>
+                    <form method="POST" action="{% url 'reports_settings_toggle' d.pk %}" class="inline">
+                        {% csrf_token %}
+                        <button type="submit" class="px-3 py-1.5 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold rounded-lg">
+                            {% if d.is_active %}تعطيل{% else %}تفعيل{% endif %}
+                        </button>
+                    </form>
+                </div>
+
+                {% if not d.is_builtin %}
+                <form method="POST" action="{% url 'reports_settings_delete' d.pk %}" onsubmit="return confirm('هل أنت متأكد من حذف هذا التقرير المخصص؟');">
+                    {% csrf_token %}
+                    <button type="submit" class="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-lg inline-flex items-center gap-1">
+                        <span class="material-symbols-outlined text-sm">delete</span>
+                        <span>حذف</span>
+                    </button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+        {% empty %}
+        <div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">
+            لا توجد تعريفات تقارير حالياً.
+        </div>
+        {% endfor %}
+    </div>
+</div>
+{% endblock %}

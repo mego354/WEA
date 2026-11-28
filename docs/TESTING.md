@@ -11,13 +11,16 @@ The test suite spans all 11 Django apps (`*/tests.py`, `activities/tests_phase2.
 ```text
 ERP/
 ├── accounts/tests.py              # RBAC, Scopes, Security Hardening, Audit, Provisioning, Safe Deletion
+├── accounts/tests_phase2_1_security.py # Phase 2.1 Security, POST-Only Mutations, Profitability & Scope Isolation, Stock Memo Atomicity
 ├── activities/tests.py            # Visits, Bulk Planning, Reapproval, GPS, Agreements, Templates
 ├── activities/tests_phase2.py     # Phase 2 Visits, Templates & Arabic QA Display
+├── activities/tests_phase2_3_question_products.py # Phase 2.3 Per-Question Product Restrictions, Search API, Validation & Historical Compatibility
 ├── activities/tests_erp_updates.py# Any-Stage Deletion, Customer Search, Statuses, Agenda Counts, GPS Bypass, Atomic Create+Start, Open Visit Constraint, Notifications
 ├── catalog/tests.py               # Products, Categories, Discounts, Packaging, Filtered Stats
 ├── contacts/tests.py              # Contacts, Edit Prepopulation, GPS Persistence, Multiselect APIs, sync_contact_statuses
 ├── inventory/tests.py             # Warehouses, Stock, Lots, Transfers, Memos, Filtered Stats
 ├── master_data/tests.py           # Areas, Dashboard Stats, Settings, Pagination, Filters, PDF/R2
+├── master_data/tests_phase2_2_settings.py # Phase 2.2: 6 Settings Hubs, Obsolete Role Control Removal, Branding Validation, Unplanned GPS Enforcement, Retired Pages
 ├── master_data/tests_excel.py     # Global Excel Import/Export Engine (10 importers + scoped exports)
 ├── notifications/tests.py         # Notification registry (61 events), Role rules, DataScope, FCM & deep links
 ├── purchases/tests.py             # Purchase Orders, Returns, Receiving, Supplier Payments
@@ -88,3 +91,17 @@ python manage.py test activities.tests.AgreementWorkflowTests.test_agreement_ant
 | `sales` | `SalesOrderModelTests`, `SalesOrderViewsTests`, `SalesOrderWorkflowTests`, `RepresentativeSalesScopingTests` | Sales orders, discounts, taxes, rep warehouse stock validation, delivery transactions, collections into cash vaults. |
 | `treasury` | `VaultModelTests`, `VaultViewsTests`, `TreasuryTransactionTests`, `TreasuryRbacAndStatsTests`, `VaultAuthorizationSecurityTests` | Cash vaults, deposits, withdrawals, internal transfers, balance locking (`select_for_update`), deposit/withdraw permissions. |
 
+
+
+## Phase 2.4 Reports Overhaul Test Suite
+
+- `reports/tests/test_phase2_4_overhaul.py` (13 tests): covers financial accuracy (AR Aging reversed-tx exclusion, quantity-weighted COGS + deterministic pro-rated custom invoice discounts, Item Purchases return-only negative items, Agreements ROI non-double-counting, Customer 360 realized net sales), fail-closed scope validation, `REPORT_EXPORTED` audit logs & numeric Excel percentages across all 8 exports, `MAX_EXPORT_RANGE_DAYS=732` export guardrail, full-dataset pagination & `>300` row export reconciliation, constant 4-query AR Aging N+1 regression guard, Reports Hub empty-state fix, consolidated sidebar, Performance Hub tabs, and permission-gated Customer Statement PDF links.
+- Run: `python manage.py test reports accounts.tests_phase2_1_security master_data.tests_phase2_2_settings master_data.tests.SidebarActiveNavigationTests activities.tests_phase2_3_question_products sales purchases inventory --verbosity=1`
+
+
+## Redesigned Reporting & Unified PDF/Excel Test Suites
+
+- `reports/tests/test_pdf_builder.py` (4 tests): Unified `ERPReportPDFBuilder` (Arabic/English/mixed, KPI grids, key-value, empty states, grouped tables, multi-page repeated headers, large-table cap, auto-landscape) + regression for existing order & statement PDFs.
+- `reports/tests/test_new_reports_system.py` (7 tests): Legacy 404 removal verification, Performance Overview Coverage List Excel (single sheet, `المجموعة` column, formula sanitization) & PDF export with group filtering and cross-area scope isolation, 4 built-in reports, Customer Field Activity vs. Customer Financial strict section-level permission separation, required-input validation, and `/settings/reports/` global CRUD + built-in delete protection + invalid filter/section rejection.
+- `reports/tests/test_visit_analytics_phase2.py` (9 tests): Visit analytics formulas, dynamic groups, constant query complexity, and scoped dashboard stats.
+- Run: `python manage.py test reports accounts.tests_phase2_1_security master_data.tests_excel master_data.tests_phase2_2_settings master_data.tests.SidebarActiveNavigationTests notifications sales purchases --verbosity=1`

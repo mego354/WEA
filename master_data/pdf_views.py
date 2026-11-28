@@ -176,8 +176,10 @@ def customer_statement_pdf(request, pk):
 
 @require_permission("purchases:statements/pdf")
 def vendor_statement_pdf(request, pk):
+    from accounts.scope_service import ScopeResolutionService
+
     contact = get_object_or_404(Contact.objects.select_related("area"), pk=pk)
-    if not can_user_access_object(request.user, contact):
+    if not ScopeResolutionService.can_user_access_supplier(request.user, contact):
         raise PermissionDenied("ليس لديك صلاحية للوصول إلى كشف حساب هذا المورد.")
     start_date, end_date = _resolve_statement_dates(request)
     category = (request.GET.get("category") or "all").strip()

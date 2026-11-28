@@ -616,104 +616,24 @@
             </div>
             {% endif %}
 
-            <!-- Performance (الأداء الميداني) -->
-            {% if request.user|can_access_module:'performance' %}
-            <div class="space-y-1 pt-1">
-                <button type="button" onclick="toggleSubmenu('submenu-performance')" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium {% if active_nav.section == 'submenu-performance' %}bg-brand-50 text-brand-700 font-bold{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %} transition-colors min-h-[44px]">
-                    <div class="flex items-center gap-3">
-                        <span class="material-symbols-outlined text-xl {% if active_nav.section == 'submenu-performance' %}text-brand-600 material-symbols-fill{% endif %}">speed</span>
-                        <span>الأداء الميداني</span>
-                    </div>
-                    <span id="arrow-performance" class="material-symbols-outlined text-base transition-transform {% if active_nav.section == 'submenu-performance' %}rotate-180{% endif %}">expand_more</span>
-                </button>
-                <div id="submenu-performance" class="pr-9 pl-2 space-y-1 {% if active_nav.section != 'submenu-performance' %}hidden{% endif %}">
-                    {% if request.user|has_permission:'performance:overview/view' %}
-                    <a href="{% url 'performance_overview' %}" data-erp-nav-item="performance_overview" {% if active_nav.item == 'performance_overview' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'performance_overview' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'performance_overview' %}text-[#27bebe] material-symbols-fill{% endif %}">dashboard</span>
-                        <span>نظرة عامة</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'performance:analysis/view' %}
-                    <a href="{% url 'performance_analysis' %}" data-erp-nav-item="performance_analysis" {% if active_nav.item == 'performance_analysis' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'performance_analysis' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'performance_analysis' %}text-[#27bebe] material-symbols-fill{% endif %}">insights</span>
-                        <span>تحليلي</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'performance:daily/view' %}
-                    <a href="{% url 'performance_daily' %}" data-erp-nav-item="performance_daily" {% if active_nav.item == 'performance_daily' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'performance_daily' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'performance_daily' %}text-[#27bebe] material-symbols-fill{% endif %}">today</span>
-                        <span>يومي</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'performance:detailed/view' %}
-                    <a href="{% url 'performance_detailed' %}" data-erp-nav-item="performance_detailed" {% if active_nav.item == 'performance_detailed' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'performance_detailed' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'performance_detailed' %}text-[#27bebe] material-symbols-fill{% endif %}">grid_on</span>
-                        <span>مفصل</span>
-                    </a>
-                    {% endif %}
-                </div>
-            </div>
+            <!-- Performance Hub (الأداء الميداني) -->
+            {% if request.user|has_permission:'performance:overview/view' %}
+            <a href="{% url 'performance_overview' %}"
+               data-erp-nav-item="performance_hub" {% if active_nav.item == 'performance_hub' %}data-erp-active-link="1"{% endif %}
+               class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium {% if active_nav.item == 'performance_hub' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %} transition-colors min-h-[44px]">
+                <span class="material-symbols-outlined text-xl {% if active_nav.item == 'performance_hub' %}text-[#27bebe] material-symbols-fill{% endif %}">speed</span>
+                <span>الأداء الميداني</span>
+            </a>
             {% endif %}
 
-            <!-- Reports (التقارير) -->
-            {% if request.user|can_access_module:'reports' %}
-            <div class="space-y-1 pt-1">
-                <button type="button" onclick="toggleSubmenu('submenu-reports')" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium {% if active_nav.section == 'submenu-reports' %}bg-brand-50 text-brand-700 font-bold{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %} transition-colors min-h-[44px]">
-                    <div class="flex items-center gap-3">
-                        <span class="material-symbols-outlined text-xl {% if active_nav.section == 'submenu-reports' %}text-brand-600 material-symbols-fill{% endif %}">bar_chart</span>
-                        <span>التقارير</span>
-                    </div>
-                    <span id="arrow-reports" class="material-symbols-outlined text-base transition-transform {% if active_nav.section == 'submenu-reports' %}rotate-180{% endif %}">expand_more</span>
-                </button>
-                <div id="submenu-reports" class="pr-9 pl-2 space-y-1 {% if active_nav.section != 'submenu-reports' %}hidden{% endif %}">
-                    {% if request.user|has_permission:'reports:hub/view' %}
-                    <a href="{% url 'reports_hub' %}" data-erp-nav-item="reports_hub" {% if active_nav.item == 'reports_hub' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'reports_hub' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'reports_hub' %}text-[#27bebe] material-symbols-fill{% endif %}">apps</span>
-                        <span>بوابة التقارير</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'reports:financial/view' %}
-                    <a href="{% url 'report_ar_aging' %}" data-erp-nav-item="report_ar_aging" {% if active_nav.item == 'report_ar_aging' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'report_ar_aging' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'report_ar_aging' %}text-[#27bebe] material-symbols-fill{% endif %}">pending_actions</span>
-                        <span>أعمار الديون</span>
-                    </a>
-                    <a href="{% url 'report_trial_balance' %}" data-erp-nav-item="report_trial_balance" {% if active_nav.item == 'report_trial_balance' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'report_trial_balance' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'report_trial_balance' %}text-[#27bebe] material-symbols-fill{% endif %}">account_balance</span>
-                        <span>ميزان المراجعة للعملاء</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'reports:sales/view' %}
-                    <a href="{% url 'report_net_sales' %}" data-erp-nav-item="report_net_sales" {% if active_nav.item == 'report_net_sales' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'report_net_sales' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'report_net_sales' %}text-[#27bebe] material-symbols-fill{% endif %}">query_stats</span>
-                        <span>صافي المبيعات والربحية</span>
-                    </a>
-                    <a href="{% url 'report_customer_360' %}" data-erp-nav-item="report_customer_360" {% if active_nav.item == 'report_customer_360' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'report_customer_360' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'report_customer_360' %}text-[#27bebe] material-symbols-fill{% endif %}">person_search</span>
-                        <span>ملخص العملاء 360</span>
-                    </a>
-                    <a href="{% url 'report_item_sales_by_customer' %}" data-erp-nav-item="report_item_sales_by_customer" {% if active_nav.item == 'report_item_sales_by_customer' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'report_item_sales_by_customer' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'report_item_sales_by_customer' %}text-[#27bebe] material-symbols-fill{% endif %}">table_chart</span>
-                        <span>مبيعات الأصناف حسب العملاء</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'reports:inventory/view' %}
-                    <a href="{% url 'report_delivery_stock' %}" data-erp-nav-item="report_delivery_stock" {% if active_nav.item == 'report_delivery_stock' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'report_delivery_stock' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'report_delivery_stock' %}text-[#27bebe] material-symbols-fill{% endif %}">inventory_2</span>
-                        <span>توفر المخزون والتسليمات</span>
-                    </a>
-                    <a href="{% url 'report_item_purchases' %}" data-erp-nav-item="report_item_purchases" {% if active_nav.item == 'report_item_purchases' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'report_item_purchases' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'report_item_purchases' %}text-[#27bebe] material-symbols-fill{% endif %}">shopping_cart_checkout</span>
-                        <span>مشتريات الأصناف والموردين</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'reports:activities/view' %}
-                    <a href="{% url 'report_agreements_roi' %}" data-erp-nav-item="report_agreements_roi" {% if active_nav.item == 'report_agreements_roi' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'report_agreements_roi' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'report_agreements_roi' %}text-[#27bebe] material-symbols-fill{% endif %}">handshake</span>
-                        <span>تحقيق الاتفاقيات وعائد الاستثمار</span>
-                    </a>
-                    {% endif %}
-                </div>
-            </div>
+            <!-- Reports Hub (التقارير) -->
+            {% if request.user|has_permission:'reports:hub/view' %}
+            <a href="{% url 'reports_hub' %}"
+               data-erp-nav-item="reports_hub" {% if active_nav.item == 'reports_hub' %}data-erp-active-link="1"{% endif %}
+               class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium {% if active_nav.item == 'reports_hub' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %} transition-colors min-h-[44px]">
+                <span class="material-symbols-outlined text-xl {% if active_nav.item == 'reports_hub' %}text-[#27bebe] material-symbols-fill{% endif %}">bar_chart</span>
+                <span>التقارير</span>
+            </a>
             {% endif %}
 
             <!-- Settings -->
@@ -727,100 +647,51 @@
                     <span id="arrow-settings" class="material-symbols-outlined text-base transition-transform {% if active_nav.section == 'submenu-settings' %}rotate-180{% endif %}">expand_more</span>
                 </button>
                 <div id="submenu-settings" class="pr-6 pl-2 space-y-0.5 {% if active_nav.section == 'submenu-settings' %}block{% else %}hidden{% endif %}">
+                    {# Hub 1: Users & Permissions (Users, Roles, Rep Resources) #}
                     {% if request.user|is_super_admin or request.user|has_permission:'users:users/list' %}
-                    <a href="{% url 'users_list' %}" data-erp-nav-item="users" {% if active_nav.item == 'users' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'users' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'users' %}text-[#27bebe] material-symbols-fill{% endif %}">group</span>
-                        <span>المستخدمون</span>
+                    <a href="{% url 'users_list' %}" data-erp-nav-item="settings_users_hub" {% if active_nav.item == 'settings_users_hub' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'settings_users_hub' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[36px]">
+                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'settings_users_hub' %}text-[#27bebe] material-symbols-fill{% endif %}">shield_person</span>
+                        <span>المستخدمون والصلاحيات</span>
                     </a>
                     {% endif %}
-                    {% if request.user|is_super_admin %}
-                    <a href="{% url 'roles_list' %}" data-erp-nav-item="roles" {% if active_nav.item == 'roles' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'roles' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'roles' %}text-[#27bebe] material-symbols-fill{% endif %}">shield_person</span>
-                        <span>الأدوار والصلاحيات</span>
+
+                    {# Hub 2: Visits & Field Operations (Templates, GPS/Location, Agreement Types) #}
+                    {% if request.user|has_permission:'settings:visitsTemplates/manage' or request.user|has_permission:'settings:location/manage' or request.user|has_permission:'settings:agreements/manage' %}
+                    <a href="{% if request.user|has_permission:'settings:visitsTemplates/manage' %}{% url 'visit_templates_list' %}{% elif request.user|has_permission:'settings:location/manage' %}{% url 'location_settings' %}{% else %}{% url 'agreements_settings' %}{% endif %}" data-erp-nav-item="settings_field_hub" {% if active_nav.item == 'settings_field_hub' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'settings_field_hub' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[36px]">
+                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'settings_field_hub' %}text-[#27bebe] material-symbols-fill{% endif %}">gps_fixed</span>
+                        <span>الزيارات والعمليات الميدانية</span>
                     </a>
                     {% endif %}
-                    {% if request.user|is_super_admin or request.user|has_permission:'settings:auditLogs/view' %}
-                    <a href="{% url 'audit_logs_list' %}" data-erp-nav-item="audit_logs" {% if active_nav.item == 'audit_logs' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'audit_logs' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'audit_logs' %}text-[#27bebe] material-symbols-fill{% endif %}">history</span>
-                        <span>سجل التدقيق الأمني</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'settings:visitsTemplates/manage' %}
-                    <a href="{% url 'visit_templates_list' %}" data-erp-nav-item="visit_templates" {% if active_nav.item == 'visit_templates' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'visit_templates' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'visit_templates' %}text-[#27bebe] material-symbols-fill{% endif %}">assignment</span>
-                        <span>قوالب الزيارات</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'settings:branding/edit' %}
-                    <a href="{% url 'branding_settings' %}" data-erp-nav-item="branding_settings" {% if active_nav.item == 'branding_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'branding_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'branding_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">domain</span>
-                        <span>بيانات الشركة والفاتورة</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'settings:storage/manage' %}
-                    <a href="{% url 'r2_storage_settings' %}" data-erp-nav-item="r2_storage_settings" {% if active_nav.item == 'r2_storage_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'r2_storage_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'r2_storage_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">cloud_upload</span>
-                        <span>التخزين السحابي وحاسبة R2</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'settings:location/manage' %}
-                    <a href="{% url 'location_settings' %}" data-erp-nav-item="location_settings" {% if active_nav.item == 'location_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'location_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'location_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">gps_fixed</span>
-                        <span>إعدادات الموقع</span>
-                    </a>
-                    {% endif %}
+
+                    {# Hub 3: Areas & Bricks #}
                     {% if request.user|has_permission:'settings:areas/manage' %}
-                    <a href="{% url 'areas_settings' %}" data-erp-nav-item="areas_settings" {% if active_nav.item == 'areas_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'areas_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
+                    <a href="{% url 'areas_settings' %}" data-erp-nav-item="areas_settings" {% if active_nav.item == 'areas_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'areas_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[36px]">
                         <span class="material-symbols-outlined text-base {% if active_nav.item == 'areas_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">map</span>
-                        <span>المناطق</span>
+                        <span>المناطق والخطوط</span>
                     </a>
                     {% endif %}
-                    {% if request.user|has_permission:'settings:agreements/manage' %}
-                    <a href="{% url 'agreements_settings' %}" data-erp-nav-item="agreements_settings" {% if active_nav.item == 'agreements_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'agreements_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'agreements_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">handshake</span>
-                        <span>أنواع الاتفاقيات</span>
+
+                    {# Hub 4: Company & Operations (Branding, Sales, Purchases, Inventory) #}
+                    {% if request.user|has_permission:'settings:branding/edit' or request.user|has_permission:'settings:sales/manage' or request.user|has_permission:'settings:purchase/manage' or request.user|has_permission:'settings:inventory/manage' %}
+                    <a href="{% if request.user|has_permission:'settings:branding/edit' %}{% url 'branding_settings' %}{% elif request.user|has_permission:'settings:sales/manage' %}{% url 'sales_settings' %}{% elif request.user|has_permission:'settings:purchase/manage' %}{% url 'purchase_settings' %}{% else %}{% url 'inventory_settings' %}{% endif %}" data-erp-nav-item="settings_company_hub" {% if active_nav.item == 'settings_company_hub' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'settings_company_hub' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[36px]">
+                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'settings_company_hub' %}text-[#27bebe] material-symbols-fill{% endif %}">domain</span>
+                        <span>الشركة وقواعد العمل</span>
                     </a>
                     {% endif %}
-                    {% if request.user|has_permission:'settings:expenses/manage' %}
-                    <a href="{% url 'expenses_settings' %}" data-erp-nav-item="expenses_settings" {% if active_nav.item == 'expenses_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'expenses_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'expenses_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">receipt_long</span>
-                        <span>أنواع المصروفات</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'settings:tickets/manage' %}
-                    <a href="{% url 'tickets_settings' %}" data-erp-nav-item="tickets_settings" {% if active_nav.item == 'tickets_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'tickets_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'tickets_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">task_alt</span>
-                        <span>أنواع المهام</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'settings:requests/manage' %}
-                    <a href="{% url 'requests_settings' %}" data-erp-nav-item="requests_settings" {% if active_nav.item == 'requests_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'requests_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'requests_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">approval</span>
-                        <span>أنواع الطلبات والموافقات</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'settings:sales/manage' %}
-                    <a href="{% url 'sales_settings' %}" data-erp-nav-item="sales_settings" {% if active_nav.item == 'sales_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'sales_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'sales_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">point_of_sale</span>
-                        <span>إعدادات المبيعات</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'settings:purchase/manage' %}
-                    <a href="{% url 'purchase_settings' %}" data-erp-nav-item="purchase_settings" {% if active_nav.item == 'purchase_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'purchase_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'purchase_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">shopping_basket</span>
-                        <span>إعدادات المشتريات</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'settings:inventory/manage' %}
-                    <a href="{% url 'inventory_settings' %}" data-erp-nav-item="inventory_settings" {% if active_nav.item == 'inventory_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'inventory_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'inventory_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">inventory</span>
-                        <span>إعدادات المخازن</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'settings:reportGroups/manage' %}
-                    <a href="{% url 'report_groups_settings' %}" data-erp-nav-item="report_groups_settings" {% if active_nav.item == 'report_groups_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'report_groups_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[34px]">
+
+                    {# Hub 5: Reports & Report Groups #}
+                    {% if request.user|has_permission:'settings:reports/manage' or request.user|has_permission:'settings:reportGroups/manage' %}
+                    <a href="{% if request.user|has_permission:'settings:reports/manage' %}{% url 'reports_settings_list' %}{% else %}{% url 'report_groups_settings' %}{% endif %}" data-erp-nav-item="report_groups_settings" {% if active_nav.item == 'report_groups_settings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'report_groups_settings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[36px]">
                         <span class="material-symbols-outlined text-base {% if active_nav.item == 'report_groups_settings' %}text-[#27bebe] material-symbols-fill{% endif %}">workspaces</span>
-                        <span>مجموعات تقارير الحسابات</span>
+                        <span>إعدادات التقارير</span>
+                    </a>
+                    {% endif %}
+
+                    {# Hub 6: System & Audit (Security Audit Logs, Cloudflare R2 Storage) #}
+                    {% if request.user|is_super_admin or request.user|has_permission:'settings:auditLogs/view' or request.user|has_permission:'settings:storage/manage' %}
+                    <a href="{% if request.user|is_super_admin or request.user|has_permission:'settings:auditLogs/view' %}{% url 'audit_logs_list' %}{% else %}{% url 'r2_storage_settings' %}{% endif %}" data-erp-nav-item="settings_system_hub" {% if active_nav.item == 'settings_system_hub' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'settings_system_hub' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-[#27bebe] hover:bg-slate-50{% endif %} min-h-[36px]">
+                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'settings_system_hub' %}text-[#27bebe] material-symbols-fill{% endif %}">tune</span>
+                        <span>النظام والتدقيق</span>
                     </a>
                     {% endif %}
                 </div>

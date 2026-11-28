@@ -342,8 +342,40 @@ def export_multisheet_excel_response(
         c3.alignment = Alignment(horizontal="right", vertical="center")
         ws.row_dimensions[3].height = 18
 
-        # Row 5: Table Header
+        # Optional top summary table (e.g., Account Group summary at top of Coverage List sheet)
         header_row_idx = 5
+        top_summary = spec.get('top_summary_table')
+        if top_summary and top_summary.get('columns'):
+            ts_cols = top_summary['columns']
+            ts_sub_fill = PatternFill(start_color="FF0F172A", end_color="FF0F172A", fill_type="solid")
+            ts_sub_font = Font(name="Cairo", size=10, bold=True, color="FFFFFFFF")
+            ts_row = header_row_idx
+            for c_i, col in enumerate(ts_cols, start=1):
+                c = ws.cell(row=ts_row, column=c_i, value=sanitize_excel_cell(col.get('header', '')))
+                c.fill = ts_sub_fill
+                c.font = ts_sub_font
+                c.alignment = header_alignment
+                c.border = cell_border
+            ws.row_dimensions[ts_row].height = 22
+            ts_row += 1
+            for s_item in (top_summary.get('rows') or []):
+                for c_i, col in enumerate(ts_cols, start=1):
+                    val = s_item.get(col.get('key'), '') if isinstance(s_item, dict) else ''
+                    if isinstance(val, Decimal):
+                        val = float(val)
+                    safe_v = sanitize_excel_cell(val)
+                    c = ws.cell(row=ts_row, column=c_i, value=safe_v)
+                    c.font = regular_font
+                    c.fill = alt_row_fill if (ts_row % 2 == 1) else white_row_fill
+                    c.border = cell_border
+                    c.alignment = Alignment(horizontal=col.get('align') or 'center', vertical="center")
+                    if col.get('format') and isinstance(safe_v, (int, float)):
+                        c.number_format = col['format']
+                ws.row_dimensions[ts_row].height = 20
+                ts_row += 1
+            header_row_idx = ts_row + 1
+
+        # Table Header
         for col_idx, col in enumerate(columns, start=1):
             cell = ws.cell(row=header_row_idx, column=col_idx, value=sanitize_excel_cell(col.get('header', '')))
             cell.fill = header_fill
@@ -396,6 +428,36 @@ def export_multisheet_excel_response(
                 elif isinstance(safe_val, float):
                     cell.number_format = '#,##0.00'
             ws.row_dimensions[row_idx].height = 21
+            row_idx += 1
+
+        # Optional bold summary row (supports dict keyed by column key OR positional list)
+        summary_row = spec.get('summary_row')
+        if summary_row:
+            summary_fill = PatternFill(start_color="FFE2E8F0", end_color="FFE2E8F0", fill_type="solid")
+            summary_font = Font(name="Cairo", size=10, bold=True, color="FF0F172A")
+            for col_idx, col in enumerate(columns, start=1):
+                if isinstance(summary_row, dict):
+                    val = summary_row.get(col.get('key'), "")
+                elif isinstance(summary_row, (list, tuple)) and (col_idx - 1) < len(summary_row):
+                    val = summary_row[col_idx - 1]
+                else:
+                    val = ""
+                if isinstance(val, Decimal):
+                    val = float(val)
+                elif val is None:
+                    val = ""
+                safe_val = sanitize_excel_cell(val)
+                cell = ws.cell(row=row_idx, column=col_idx, value=safe_val)
+                cell.font = summary_font
+                cell.fill = summary_fill
+                cell.border = cell_border
+                cell.alignment = Alignment(horizontal=col.get('align') or 'right', vertical="center")
+                num_fmt = col.get('format')
+                if num_fmt and isinstance(safe_val, (int, float)):
+                    cell.number_format = num_fmt
+                elif isinstance(safe_val, float):
+                    cell.number_format = '#,##0.00'
+            ws.row_dimensions[row_idx].height = 24
             row_idx += 1
 
         # Auto-size columns
@@ -628,3 +690,111 @@ def parse_boolean_safe(val, default=True):
     if s in ['لا', 'false', '0', 'no', 'خطأ', 'غير متاح', 'معطل']:
         return False
     return default
+
+
+
+def export_structured_report_excel(payload, filename=None, user=None):
+    """
+    Convert a structured report payload (identical to `ERPReportPDFBuilder` input)
+    into a branded multi-sheet RTL Excel workbook (`HttpResponse`).
+    Guarantees 100% calculation parity between HTML, PDF, and Excel exports.
+    """
+    sheets_spec = []
+    for sec in (payload.get('sections') or []):
+        kind = sec.get('kind')
+        title = sec.get('title') or 'قسم'
+        sheet_title = (sec.get('sheet_title') or title)[:31]
+
+        if kind == 'restricted':
+            continue
+        elif kind == 'kpi_grid':
+            rows = [
+                {
+                    'label': c.get('label', ''),
+                    'value': c.get('value', ''),
+                    'sub': c.get('sub', ''),
+                }
+                for c in (sec.get('cards') or [])
+            ]
+            sheets_spec.append({
+                'sheet_title': sheet_title,
+                'section_title': title,
+                'columns': [
+                    {'header': 'المؤشر', 'key': 'label', 'width': 32, 'align': 'right'},
+                    {'header': 'القيمة', 'key': 'value', 'width': 18, 'align': 'center'},
+                    {'header': 'التفاصيل', 'key': 'sub', 'width': 42, 'align': 'right'},
+                ],
+                'rows': rows,
+            })
+        elif kind == 'key_value':
+            rows = [
+                {'label': it.get('label', ''), 'value': it.get('value', '')}
+                for it in (sec.get('items') or [])
+            ]
+            sheets_spec.append({
+                'sheet_title': sheet_title,
+                'section_title': title,
+                'columns': [
+                    {'header': 'البيان', 'key': 'label', 'width': 28, 'align': 'right'},
+                    {'header': 'القيمة', 'key': 'value', 'width': 44, 'align': 'right'},
+                ],
+                'rows': rows,
+            })
+        elif kind == 'table':
+            sheets_spec.append({
+                'sheet_title': sheet_title,
+                'section_title': title,
+                'columns': sec.get('columns') or [],
+                'rows': sec.get('rows') or [],
+                'summary_row': sec.get('summary_row'),
+                'top_summary_table': sec.get('top_summary_table'),
+            })
+        elif kind == 'grouped_table':
+            # Decision 1: Single sheet sorted by Account Group with `المجموعة` column + top summary table
+            flat_rows = []
+            summary_rows = []
+            for grp in (sec.get('groups') or []):
+                g_name = grp.get('name') or 'مجموعة'
+                g_rows = list(grp.get('rows') or [])
+                summary_rows.append({
+                    'group_name': g_name,
+                    'accounts_count': len(g_rows),
+                    'visited_count': sum(1 for r in g_rows if (r.get('completed_visits') or 0) > 0),
+                    'unvisited_count': sum(1 for r in g_rows if (r.get('completed_visits') or 0) == 0),
+                })
+                for r in g_rows:
+                    r_copy = dict(r)
+                    r_copy['group_name'] = g_name
+                    flat_rows.append(r_copy)
+
+            base_cols = list(sec.get('columns') or [])
+            if not any(c.get('key') == 'group_name' for c in base_cols):
+                base_cols.insert(0, {'header': 'المجموعة', 'key': 'group_name', 'width': 22, 'align': 'right'})
+
+            top_summary = sec.get('top_summary_table') or {
+                'columns': [
+                    {'header': 'المجموعة', 'key': 'group_name', 'width': 24, 'align': 'right'},
+                    {'header': 'إجمالي الحسابات', 'key': 'accounts_count', 'width': 16, 'align': 'center'},
+                    {'header': 'المزارة', 'key': 'visited_count', 'width': 14, 'align': 'center'},
+                    {'header': 'غير المزارة', 'key': 'unvisited_count', 'width': 14, 'align': 'center'},
+                ],
+                'rows': summary_rows,
+            }
+            sheets_spec.append({
+                'sheet_title': sheet_title,
+                'section_title': title,
+                'columns': base_cols,
+                'rows': flat_rows,
+                'top_summary_table': top_summary if summary_rows else None,
+            })
+
+    slug = filename or payload.get('filename_prefix') or payload.get('slug') or 'report'
+    today_s = timezone.localdate().strftime('%Y%m%d')
+    out_name = slug if slug.endswith('.xlsx') else f"{slug}_{today_s}.xlsx"
+    return export_multisheet_excel_response(
+        sheets_spec=sheets_spec,
+        filename=out_name,
+        report_title=payload.get('title') or 'تقرير WEA Pharma ERP',
+        user=user,
+        filter_summary=payload.get('filter_summary') or '',
+    )

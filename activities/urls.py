@@ -57,6 +57,7 @@ urlpatterns = [
     path('settings/visits/templates/<int:pk>/toggle-status/', views.visit_template_toggle_status, name='visit_template_toggle_status'),
 
     # Question Builder endpoints
+    path('settings/visits/templates/api/products-search/', views.visit_template_products_search_api, name='visit_template_products_search_api'),
     path('settings/visits/templates/<int:template_pk>/questions/add/', views.template_question_add, name='template_question_add'),
     path('settings/visits/templates/questions/<int:question_pk>/edit/', views.template_question_edit, name='template_question_edit'),
     path('settings/visits/templates/questions/<int:question_pk>/delete/', views.template_question_delete, name='template_question_delete'),

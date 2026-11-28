@@ -175,22 +175,43 @@ if not can_user_access_object(request.user, visit, 'edit'):
 | Vault Creation & Editing | Yes (`treasury:vaults/manage`) | If granted (Assigned Main Area / Subareas) | If granted (`treasury:vaults/manage`) | No |
 | Vault Deletion | Yes (`treasury:vaults/delete`) | If granted (Blocked if balance != 0, transactions, or payments exist) | No | No |
 | User Profile Linked Assets Assignment | Yes (`accounts:users/edit`) | Subordinate Reps (Scoped warehouses & vaults) | No | No |
-| Inventory Stock In / Out (Memos) | Yes | If granted (`inventory:memos/manage`) | Yes (`inventory:memos/manage`) | Own Custody Warehouse (`inventory:memos/manage`) |
-| Transfer Request | Yes | Yes (`inventory:transfers/create`) | Yes (`inventory:transfers/create`) | Own Custody Warehouse (`inventory:transfers/create`) |
-| Transfer Approval & Execution | Yes | No | Yes (`inventory:transfers/approve`) | No |
+| Inventory Stock In / Out (Memos) | Yes | If granted (`inventory:memos/manage`) | Yes (`inventory:memos/manage` + `inventory` scope) | Own Custody Warehouse (`inventory:memos/manage`) |
+| Transfer Request | Yes | Yes (`inventory:transfers/create`) | Yes (`inventory:transfers/create` or `approve`) | Own Custody Warehouse (`inventory:transfers/create`) |
+| Transfer Approval & Execution | Yes | No | Yes (`inventory:transfers/approve`, `execute` — no hardcoded bypass) | No |
 | Vault Deposits & Withdrawals | Yes | Subordinates + Perm | Yes | Own Vault |
 | Performance Overview & Analysis | Yes | Assigned Main Area (`performance:overview/view`, `performance:analysis/view`) | If granted | Own Performance (`performance:overview/view`) |
 | Performance Overview Export (Selective Multi-Sheet) | Yes (`performance:overview/export`) | Assigned Main Area (`performance:overview/export`) | If granted | If granted (Own Scoped) |
 | Performance Daily & Detailed | Yes | Assigned Main Area (`performance:daily/view`, `performance:detailed/view`) | If granted | Own Daily Activity (`performance:daily/view`) |
 | Account-Type Report Groups Settings (`/settings/report-groups/`) | Yes (`settings:reportGroups/manage`) | If granted | If granted | No |
-| Reports Hub & Financial Reports | Yes | Assigned Main Area | All Financials (`reports:financial/view`, `reports:sales/view`) | No |
-| Sales & Inventory Reports | Yes | Assigned Main Area | All Supply Chain & Sales (`reports:inventory/view`, `reports:sales/view`) | Own Sales (`reports:sales/view`) |
-| Activities & Samples Reports | Yes | Assigned Main Area | If granted | Own Activities (`reports:activities/view`) |
+| Reports Hub & Financial / Profitability Reports (`ar-aging`, `trial-balance`, `net-sales`) | Yes | Assigned Main Area (`reports:financial/view`, `reports:financial/export`) | All Financials (`reports:financial/view`, `reports:financial/export`) | No (COGS/margin strictly restricted from reps) |
+| Sales & Inventory Reports (`customer-360`, `item-sales-by-customer`, `delivery-stock`, `item-purchases`) | Yes | Assigned Main Area | All Supply Chain & Sales (`reports:inventory/view`, `reports:sales/view`) | Own Sales (`reports:sales/view`) |
+| Activities & Agreements Reports | Yes | Assigned Main Area | If granted | Own Activities (`reports:activities/view`) |
 | Cloudflare R2 Storage Settings (`/settings/storage/`) | Yes (`settings:storage/manage`, SuperAdmin-gated) | No | No | No |
 | Transaction Attachments Upload / View / Delete | Yes | Scoped (`can_user_access_object`) | Scoped | Own / Scoped |
 | Order / Return PDF Export | Yes | Scoped (`sales:orders/pdf`, `sales:returns/pdf`, `purchases:orders/pdf`, `purchases:returns/pdf`) | Scoped | Own / Scoped |
-| Customer & Vendor Account Statement PDF | Yes | Scoped (`sales:statements/pdf`, `purchases:statements/pdf`) | Scoped | Own / Scoped |
+| Customer & Vendor Account Statement PDF | Yes | Scoped (`sales:statements/pdf`, `purchases:statements/pdf`; corporate suppliers via `can_user_access_supplier`) | Scoped | Own / Scoped (includes all account ledger entries for authorized customers) |
+
+### Phase 2.1 Security & RBAC Hardening Rules
+- **Single Authority (`Role Settings`)**: `erp_tags` (`has_permission`, `can_access_module`) delegates directly to `accounts.permissions.has_perm_or_admin` / `can_user_access_module`; warehouse stock memos and transfers enforce `inventory:memos/manage` and `inventory:transfers/*` strictly (no `CompanyProfile.roles_can_*` override or hardcoded `is_accountant` bypass); GPS bypass enforces `activities:visits/bypass_gps` strictly.
+- **POST-Only State Mutations**: All state-changing endpoints (`user_toggle_status`, `role_duplicate`, `role_delete`, `area_delete`, `expense_delete`, `ticket_delete`, `request_type_delete`, `agreement_delete`, `plan_action`, `visit_action`, `visit_template_delete`, `visit_template_toggle_status`, `template_question_delete`, `agenda_todo_add/toggle/delete`, `contact_toggle_todo`, `sales_order_action`, `purchase_order_action`) enforce `@require_POST` with CSRF protection.
+- **Stock Memo Integrity**: `inventory_memo_create` enforces `@require_permission('inventory:memos/manage')` (matching `inventory_memo_detail`), acquires row-level `select_for_update()` locks on warehouse & stock inside `@transaction.atomic` (including attachment storage), and enforces session-backed `idempotency_token` deduplication to prevent duplicate stock mutations.
 
 ### Performance & Dashboard DataScope Guarantees
 - **Filter Hardening (`resolve_performance_filters`)**: Submitted `rep`, `area`, `brick`, and `contact` query parameters on `/performance/*`, `/performance/overview/accounts-api/`, `/performance/overview/contacts-search/`, and `/performance/overview/export/` are strictly intersected against `ScopeResolutionService`-resolved querysets. Out-of-scope IDs cannot leak records or trigger errors; for `OWN`-scoped users, `rep` is pinned to the requesting user.
 - **Dashboard Multi-Module Union (`/home/`)**: Geographic filter dropdowns (`areas`, `bricks`) combine authorized scopes across all active modules the user can view (`sales`, `activities`, `contacts`, `purchases`, `inventory`, `treasury`) instead of falling back to a single module. Team rep selector, cross-rep charts, and Leads KPI card are gated by resolved `ScopeResolutionService` scopes and permissions — never hardcoded role names.
+
+
+---
+
+## Redesigned Reporting & Performance Permissions (Current Authoritative State)
+
+- **Performance Module (2 permissions)**:
+  - `performance:overview/view` — View Performance Overview & AJAX drill-down APIs.
+  - `performance:overview/export` — Export Performance Overview (Excel & PDF, including grouped Coverage List).
+- **Reports Module (2 permissions)**:
+  - `reports:hub/view` — Access `/reports/` Hub and run active reports within DataScope.
+  - `reports:hub/export` — Export active reports to PDF and Excel.
+- **Settings Module (Reports Configuration)**:
+  - `settings:reports/manage` — Manage global `ReportDefinition`s under `/settings/reports/`.
+  - `settings:reportGroups/manage` — Manage `AccountTypeReportGroup`s under `/settings/report-groups/`.
+- **Section-Level Defense-in-Depth**: Holding `reports:hub/view` or `reports:hub/export` NEVER grants access to financial data. Financial sections (`sales_and_returns`, `collections_summary`, `account_balance`, `credit_info`) independently enforce `sales:orders/list`, `sales:collections/list`, and `sales:customers/accounting` on HTML, PDF, and Excel; unauthorized sections render as `restricted` (HTML/PDF) and are omitted from Excel. Disabled reports (`is_active=False`) return HTTP 404 on direct URLs.

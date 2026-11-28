@@ -115,7 +115,7 @@ class SalesOrder(models.Model):
     delivery_address = models.ForeignKey(ContactAddress, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="عنوان التوصيل")
     source_warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="sales_orders", verbose_name="مخزن الصرف")
     
-    order_date = models.DateField(default=timezone.now, verbose_name="تاريخ الطلب")
+    order_date = models.DateField(default=timezone.now, db_index=True, verbose_name="تاريخ الطلب")
     delivery_date = models.DateField(null=True, blank=True, verbose_name="تاريخ التسليم")
     due_date = models.DateField(null=True, blank=True, db_index=True, verbose_name="تاريخ الاستحقاق")
     
@@ -333,7 +333,7 @@ class Collection(models.Model):
     customer = models.ForeignKey(Contact, on_delete=models.PROTECT, related_name="collections", verbose_name="العميل")
     vault = models.ForeignKey(Vault, on_delete=models.PROTECT, related_name="collections", verbose_name="الخزنة المودع بها")
     amount = models.DecimalField(max_digits=14, decimal_places=2, verbose_name="المبلغ المحصل (ج.م)")
-    collection_date = models.DateField(default=timezone.now, verbose_name="تاريخ التحصيل")
+    collection_date = models.DateField(default=timezone.now, db_index=True, verbose_name="تاريخ التحصيل")
     due_date = models.DateField(null=True, blank=True, verbose_name="تاريخ الاستحقاق")
     payment_method = models.CharField(max_length=20, default='cash', choices=[('cash', 'نقدي'), ('cheque', 'شيك'), ('bank_transfer', 'تحويل بنكي')])
     notes = models.TextField(blank=True, verbose_name="ملاحظات")
@@ -367,7 +367,7 @@ class SalesReturnOrder(models.Model):
     sales_order = models.ForeignKey(SalesOrder, on_delete=models.PROTECT, null=True, blank=True, related_name="return_orders", verbose_name="أمر البيع الأصلي")
     customer = models.ForeignKey(Contact, on_delete=models.PROTECT, related_name="sales_return_orders", verbose_name="العميل")
     target_warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, null=True, blank=True, related_name="sales_return_orders", verbose_name="مخزن الاستلام")
-    order_date = models.DateField(default=timezone.now, verbose_name="تاريخ المرتجع")
+    order_date = models.DateField(default=timezone.now, db_index=True, verbose_name="تاريخ المرتجع")
     status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='pending', db_index=True, verbose_name="الحالة")
     
     memo = models.OneToOneField(InventoryMemo, on_delete=models.SET_NULL, null=True, blank=True, related_name="sales_return_order", verbose_name="إذن إضافة المخزن")

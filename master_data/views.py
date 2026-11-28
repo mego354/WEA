@@ -5,8 +5,9 @@ import urllib.parse
 from decimal import Decimal
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from django.contrib import messages
-from django.db.models import Sum, Count, Q, Avg
+from django.db.models import Sum, Count, Q, Avg, ProtectedError
 from django.http import JsonResponse, HttpResponse
 from django.utils import timezone
 from purchases.models import PurchaseOrder
@@ -659,10 +660,24 @@ def branding_settings_view(request):
                 request=request
             )
             messages.success(request, "تم حفظ إعدادات بيانات الشركة بنجاح.")
+            return redirect('branding_settings')
         except ValidationError as e:
             msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
             messages.error(request, msg)
-        return redirect('branding_settings')
+            form_values = {
+                'company_name': request.POST.get('company_name', ''),
+                'commercial_registry': request.POST.get('commercial_registry', ''),
+                'tax_id': request.POST.get('tax_id', ''),
+                'phone': request.POST.get('phone', ''),
+                'address': request.POST.get('address', ''),
+                'email': request.POST.get('email', ''),
+            }
+            return render(
+                request,
+                'settings/branding_settings.html',
+                {'profile': profile, 'form_values': form_values},
+                status=400,
+            )
 
     return render(request, 'settings/branding_settings.html', {'profile': profile})
 
@@ -674,12 +689,8 @@ def branding_settings_view(request):
 @login_required
 @require_permission('settings:location/manage')
 def location_settings_view(request):
-    """
-    Location settings view matching https://weapharma.bricks-rep.com/settings/location
-    """
-    from accounts.models import Role
+    """Location and GPS verification settings (role bypasses managed via Role Settings)."""
     loc_settings = SettingsService.get_location_settings()
-    all_roles = Role.objects.filter(is_active=True).order_by('id')
 
     if request.method == 'POST':
         loc_settings = SettingsService.update_location_settings(
@@ -692,9 +703,6 @@ def location_settings_view(request):
 
     return render(request, 'settings/location_settings.html', {
         'settings': loc_settings,
-        'all_roles': all_roles,
-        'selected_creation_bypass_roles': list(loc_settings.roles_can_bypass_distance_creation.values_list('id', flat=True)),
-        'selected_ending_bypass_roles': list(loc_settings.roles_can_bypass_distance_ending.values_list('id', flat=True)),
     })
 
 
@@ -828,6 +836,7 @@ def area_edit(request, pk):
 
 
 @login_required
+@require_POST
 @require_permission('settings:areas/manage')
 def area_delete(request, pk):
     area = get_object_or_404(Area, pk=pk)
@@ -869,190 +878,90 @@ def area_delete(request, pk):
 
 
 # ==========================================
-# 4. EXPENSE TYPES (/settings/expenses)
+# 4-6. RETIRED LEGACY SETTINGS (Expenses, Tickets, Approval Request Types)
+# Kept as controlled redirects (zero DB/model deletion, zero broken bookmarks).
 # ==========================================
+
+def _retired_settings_redirect(request, label: str):
+    messages.info(request, f"شاشة إعدادات {label} غير مستخدمة حالياً وتمت إزالتها من قائمة الإعدادات.")
+    if request.user.has_permission('settings:branding/edit'):
+        return redirect('branding_settings')
+    return redirect('home')
+
 
 @login_required
 @require_permission('settings:expenses/manage')
 def expenses_settings_view(request):
-    active_tab = request.GET.get('tab', 'general')
-    expenses = ExpenseType.objects.filter(category=active_tab, is_active=True).order_by('id')
-    return render(request, 'settings/expenses_settings.html', {
-        'expenses': expenses,
-        'active_tab': active_tab,
-    })
+    return _retired_settings_redirect(request, 'أنواع المصروفات')
 
 
 @login_required
 @require_permission('settings:expenses/manage')
 def expense_create(request):
-    if request.method == 'POST':
-        name = request.POST.get('name', '').strip()
-        name_en = request.POST.get('name_en', '').strip()
-        category = request.POST.get('category', 'general')
-        unit = request.POST.get('unit', 'الوحدة').strip()
-
-        if not name:
-            messages.error(request, "اسم المصروف بالعربية حقل إلزامي.")
-            return redirect(f'/settings/expenses/?tab={category}')
-
-        ExpenseType.objects.create(name=name, name_en=name_en, category=category, unit=unit)
-        messages.success(request, f"تم إضافة نوع المصروف '{name}' بنجاح.")
-        return redirect(f'/settings/expenses/?tab={category}')
-
-    return redirect('expenses_settings')
+    return _retired_settings_redirect(request, 'أنواع المصروفات')
 
 
 @login_required
 @require_permission('settings:expenses/manage')
 def expense_edit(request, pk):
-    expense = get_object_or_404(ExpenseType, pk=pk)
-    if request.method == 'POST':
-        name = request.POST.get('name', '').strip()
-        name_en = request.POST.get('name_en', '').strip()
-        unit = request.POST.get('unit', 'الوحدة').strip()
-
-        if not name:
-            messages.error(request, "اسم المصروف بالعربية حقل إلزامي.")
-            return redirect(f'/settings/expenses/?tab={expense.category}')
-
-        expense.name = name
-        expense.name_en = name_en
-        expense.unit = unit
-        expense.save()
-        messages.success(request, f"تم تحديث بيانات نوع المصروف '{name}' بنجاح.")
-        return redirect(f'/settings/expenses/?tab={expense.category}')
-
-    return redirect('expenses_settings')
+    return _retired_settings_redirect(request, 'أنواع المصروفات')
 
 
 @login_required
+@require_POST
 @require_permission('settings:expenses/manage')
 def expense_delete(request, pk):
-    expense = get_object_or_404(ExpenseType, pk=pk)
-    cat = expense.category
-    name = expense.name
-    expense.delete()
-    messages.success(request, f"تم حذف نوع المصروف '{name}' بنجاح.")
-    return redirect(f'/settings/expenses/?tab={cat}')
+    return _retired_settings_redirect(request, 'أنواع المصروفات')
 
-
-# ==========================================
-# 5. TICKET TYPES (/settings/tickets)
-# ==========================================
 
 @login_required
 @require_permission('settings:tickets/manage')
 def tickets_settings_view(request):
-    tickets = TicketType.objects.filter(is_active=True).order_by('-is_default', 'id')
-    return render(request, 'settings/tickets_settings.html', {'tickets': tickets})
+    return _retired_settings_redirect(request, 'أنواع المهام')
 
 
 @login_required
 @require_permission('settings:tickets/manage')
 def ticket_create(request):
-    if request.method == 'POST':
-        name = request.POST.get('name', '').strip()
-        if not name:
-            messages.error(request, "نوع المهمة حقل إلزامي.")
-            return redirect('tickets_settings')
-
-        TicketType.objects.create(name=name, is_default=False)
-        messages.success(request, f"تم إضافة نوع المهمة '{name}' بنجاح.")
-        return redirect('tickets_settings')
-
-    return redirect('tickets_settings')
+    return _retired_settings_redirect(request, 'أنواع المهام')
 
 
 @login_required
 @require_permission('settings:tickets/manage')
 def ticket_edit(request, pk):
-    ticket = get_object_or_404(TicketType, pk=pk)
-    if request.method == 'POST':
-        name = request.POST.get('name', '').strip()
-        if not name:
-            messages.error(request, "نوع المهمة حقل إلزامي.")
-            return redirect('tickets_settings')
-
-        ticket.name = name
-        ticket.save()
-        messages.success(request, f"تم تحديث نوع المهمة '{name}' بنجاح.")
-        return redirect('tickets_settings')
-
-    return redirect('tickets_settings')
+    return _retired_settings_redirect(request, 'أنواع المهام')
 
 
 @login_required
+@require_POST
 @require_permission('settings:tickets/manage')
 def ticket_delete(request, pk):
-    ticket = get_object_or_404(TicketType, pk=pk)
-    if ticket.is_default:
-        messages.error(request, "لا يمكن حذف نوع المهمة الافتراضي للنظام.")
-        return redirect('tickets_settings')
+    return _retired_settings_redirect(request, 'أنواع المهام')
 
-    name = ticket.name
-    ticket.delete()
-    messages.success(request, f"تم حذف نوع المهمة '{name}' بنجاح.")
-    return redirect('tickets_settings')
-
-
-# ==========================================
-# 6. APPROVAL REQUEST TYPES (/settings/requests)
-# ==========================================
 
 @login_required
 @require_permission('settings:requests/manage')
 def requests_settings_view(request):
-    requests_list = ApprovalRequestType.objects.filter(is_active=True).order_by('-is_default', 'id')
-    return render(request, 'settings/requests_settings.html', {'requests_list': requests_list})
+    return _retired_settings_redirect(request, 'أنواع الطلبات والموافقات')
 
 
 @login_required
 @require_permission('settings:requests/manage')
 def request_type_create(request):
-    if request.method == 'POST':
-        name = request.POST.get('name', '').strip()
-        if not name:
-            messages.error(request, "نوع الموافقة حقل إلزامي.")
-            return redirect('requests_settings')
-
-        ApprovalRequestType.objects.create(name=name, is_default=False)
-        messages.success(request, f"تم إضافة نوع الموافقة '{name}' بنجاح.")
-        return redirect('requests_settings')
-
-    return redirect('requests_settings')
+    return _retired_settings_redirect(request, 'أنواع الطلبات والموافقات')
 
 
 @login_required
 @require_permission('settings:requests/manage')
 def request_type_edit(request, pk):
-    req_type = get_object_or_404(ApprovalRequestType, pk=pk)
-    if request.method == 'POST':
-        name = request.POST.get('name', '').strip()
-        if not name:
-            messages.error(request, "نوع الموافقة حقل إلزامي.")
-            return redirect('requests_settings')
-
-        req_type.name = name
-        req_type.save()
-        messages.success(request, f"تم تحديث نوع الموافقة '{name}' بنجاح.")
-        return redirect('requests_settings')
-
-    return redirect('requests_settings')
+    return _retired_settings_redirect(request, 'أنواع الطلبات والموافقات')
 
 
 @login_required
+@require_POST
 @require_permission('settings:requests/manage')
 def request_type_delete(request, pk):
-    req_type = get_object_or_404(ApprovalRequestType, pk=pk)
-    if req_type.is_default:
-        messages.error(request, "لا يمكن حذف نوع الموافقة الافتراضي للنظام.")
-        return redirect('requests_settings')
-
-    name = req_type.name
-    req_type.delete()
-    messages.success(request, f"تم حذف نوع الموافقة '{name}' بنجاح.")
-    return redirect('requests_settings')
+    return _retired_settings_redirect(request, 'أنواع الطلبات والموافقات')
 
 
 # ==========================================
@@ -1101,11 +1010,29 @@ def agreement_edit(request, pk):
 
 
 @login_required
+@require_POST
 @require_permission('settings:agreements/manage')
 def agreement_delete(request, pk):
     agreement = get_object_or_404(AgreementType, pk=pk)
     name = agreement.name
-    agreement.delete()
+    agr_id = agreement.id
+    try:
+        agreement.delete()
+    except ProtectedError:
+        messages.error(request, f"لا يمكن حذف نوع الاتفاقية '{name}' لارتباطه باتفاقيات قائمة.")
+        return redirect('agreements_settings')
+
+    from accounts.services import AuditLogService
+    AuditLogService.log(
+        action_type='SETTINGS_UPDATED',
+        module='settings',
+        actor=request.user,
+        record_id=agr_id,
+        record_name=name,
+        description=f"حذف نوع الاتفاقية: {name}",
+        status='SUCCESS',
+        request=request,
+    )
     messages.success(request, f"تم حذف نوع الاتفاقية '{name}' بنجاح.")
     return redirect('agreements_settings')
 
@@ -1115,7 +1042,7 @@ def agreement_delete(request, pk):
 # ==========================================
 
 @login_required
-@require_permission('settings:areas/manage')
+@require_permission(['settings:areas/export', 'settings:areas/manage'])
 def areas_export(request):
     from .excel_utils import export_to_excel_response
     qs = Area.objects.select_related('parent').order_by('parent__name', 'name')
@@ -1134,40 +1061,19 @@ def areas_export(request):
 @login_required
 @require_permission('settings:expenses/manage')
 def expenses_export(request):
-    from .excel_utils import export_to_excel_response
-    qs = ExpenseType.objects.all().order_by('id')
-    columns = [
-        {'header': 'المعرف', 'key': 'id', 'width': 10, 'align': 'center'},
-        {'header': 'نوع المصروف', 'key': 'name', 'width': 32, 'align': 'right'},
-        {'header': 'الحالة', 'key': lambda x: 'مفعل' if getattr(x, 'is_active', True) else 'معطل', 'width': 14, 'align': 'center'},
-    ]
-    return export_to_excel_response(qs, columns, filename='expense_types_export', sheet_title='أنواع المصروفات', report_title='دليل أنواع المصروفات', user=request.user)
+    return _retired_settings_redirect(request, 'أنواع المصروفات')
 
 
 @login_required
 @require_permission('settings:tickets/manage')
 def tickets_export(request):
-    from .excel_utils import export_to_excel_response
-    qs = TicketType.objects.all().order_by('id')
-    columns = [
-        {'header': 'المعرف', 'key': 'id', 'width': 10, 'align': 'center'},
-        {'header': 'نوع التذكرة', 'key': 'name', 'width': 32, 'align': 'right'},
-        {'header': 'الحالة', 'key': lambda x: 'مفعل' if getattr(x, 'is_active', True) else 'معطل', 'width': 14, 'align': 'center'},
-    ]
-    return export_to_excel_response(qs, columns, filename='ticket_types_export', sheet_title='أنواع التذاكر', report_title='دليل أنواع التذاكر', user=request.user)
+    return _retired_settings_redirect(request, 'أنواع المهام')
 
 
 @login_required
 @require_permission('settings:requests/manage')
 def requests_export(request):
-    from .excel_utils import export_to_excel_response
-    qs = ApprovalRequestType.objects.all().order_by('id')
-    columns = [
-        {'header': 'المعرف', 'key': 'id', 'width': 10, 'align': 'center'},
-        {'header': 'نوع الطلب', 'key': 'name', 'width': 32, 'align': 'right'},
-        {'header': 'الحالة', 'key': lambda x: 'مفعل' if getattr(x, 'is_active', True) else 'معطل', 'width': 14, 'align': 'center'},
-    ]
-    return export_to_excel_response(qs, columns, filename='request_types_export', sheet_title='أنواع الطلبات', report_title='دليل أنواع طلبات الموافقة', user=request.user)
+    return _retired_settings_redirect(request, 'أنواع الطلبات والموافقات')
 
 
 @login_required
@@ -1230,9 +1136,8 @@ def purchase_settings_view(request):
 @login_required
 @require_permission('settings:inventory/manage')
 def inventory_settings_view(request):
-    from accounts.models import Role
+    """Inventory batch & expiry policies (warehouse permissions managed via Role Settings)."""
     profile = SettingsService.get_company_profile()
-    roles = Role.objects.filter(is_active=True).order_by('name')
 
     if request.method == 'POST':
         profile = SettingsService.update_inventory_settings(
@@ -1240,19 +1145,11 @@ def inventory_settings_view(request):
             data=request.POST,
             request=request
         )
-        messages.success(request, "تم حفظ إعدادات وصلاحيات المخازن بنجاح.")
+        messages.success(request, "تم حفظ إعدادات المخازن بنجاح.")
         return redirect('inventory_settings')
-
-    selected_stock_in = set(profile.roles_can_stock_in.values_list('id', flat=True))
-    selected_stock_out = set(profile.roles_can_stock_out.values_list('id', flat=True))
-    selected_transfer = set(profile.roles_can_transfer.values_list('id', flat=True))
 
     return render(request, 'settings/inventory_settings.html', {
         'profile': profile,
-        'roles': roles,
-        'selected_stock_in': selected_stock_in,
-        'selected_stock_out': selected_stock_out,
-        'selected_transfer': selected_transfer,
     })
 
 

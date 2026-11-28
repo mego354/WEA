@@ -1,0 +1,535 @@
+"""
+Unified Declarative PDF Report Generator for WEA Pharma ERP.
+
+Built on ReportLab + Arabic RTL primitives from `master_data.pdf_core`.
+Accepts structured content blocks (KPI grids, key-value metadata, tables,
+grouped tables with sub-headers, callouts, empty states) and produces clean,
+colorful, print-friendly A4 Portrait/Landscape PDFs with repeated headers
+and `صفحة X من Y` pagination.
+"""
+
+import io
+from datetime import date, datetime
+from decimal import Decimal
+
+from django.http import HttpResponse
+from django.utils import timezone
+from reportlab.lib import colors
+from reportlab.lib.pagesizes import A4, landscape
+from reportlab.lib.units import mm
+from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+
+from master_data.pdf_core import (
+    AMBER_700,
+    AMBER_SOFT,
+    EMERALD_700,
+    EMERALD_SOFT,
+    INDIGO_700,
+    INDIGO_SOFT,
+    ROSE_700,
+    ROSE_SOFT,
+    SLATE_50,
+    SLATE_100,
+    SLATE_200,
+    SLATE_500,
+    SLATE_700,
+    SLATE_900,
+    TEAL_BRAND,
+    TEAL_DARK,
+    TEAL_SOFT,
+    NumberedCanvas,
+    _build_header,
+    _get_styles,
+    ar,
+)
+
+
+DEFAULT_MAX_PDF_ROWS = 2500
+
+TONE_STYLES = {
+    "teal": (TEAL_SOFT, TEAL_DARK),
+    "brand": (TEAL_SOFT, TEAL_DARK),
+    "emerald": (EMERALD_SOFT, EMERALD_700),
+    "rose": (ROSE_SOFT, ROSE_700),
+    "amber": (AMBER_SOFT, AMBER_700),
+    "indigo": (INDIGO_SOFT, INDIGO_700),
+    "slate": (SLATE_50, SLATE_900),
+}
+
+
+def _format_cell_value(val, fmt=None):
+    if val is None or val == "":
+        return "—"
+    if isinstance(val, (datetime, timezone.datetime)):
+        dt = timezone.localtime(val) if timezone.is_aware(val) else val
+        return dt.strftime("%Y-%m-%d %H:%M")
+    if isinstance(val, date):
+        return val.strftime("%Y-%m-%d")
+    if isinstance(val, bool):
+        return "نعم" if val else "لا"
+    if isinstance(val, (Decimal, float, int)):
+        if fmt == "percent":
+            return f"{float(val):.1f}%"
+        if fmt == "money":
+            return f"{Decimal(str(val)):,.2f}"
+        if fmt == "int":
+            return f"{int(val):,}"
+        if isinstance(val, (Decimal, float)):
+            return f"{float(val):,.2f}" if not float(val).is_integer() else f"{int(val):,}"
+        return f"{val:,}"
+    return str(val)
+
+
+def _extract_value(item, key):
+    if callable(key):
+        try:
+            return key(item)
+        except Exception:
+            return ""
+    if isinstance(item, dict):
+        return item.get(key, "")
+    if isinstance(item, (list, tuple)) and isinstance(key, int):
+        return item[key] if key < len(item) else ""
+    return getattr(item, str(key), "")
+
+
+class ERPReportPDFBuilder:
+    """
+    Reusable, structured PDF generator for all reports and analytical exports.
+    """
+
+    def __init__(
+        self,
+        title,
+        subtitle="",
+        period_label="",
+        filter_summary="",
+        user=None,
+        orientation="portrait",
+        include_company_info=True,
+        max_rows_per_table=DEFAULT_MAX_PDF_ROWS,
+    ):
+        self.title = title
+        self.subtitle = subtitle
+        self.period_label = period_label
+        self.filter_summary = filter_summary
+        self.user = user
+        self.orientation = "landscape" if orientation == "landscape" else "portrait"
+        self.include_company_info = include_company_info
+        self.max_rows_per_table = max_rows_per_table
+
+        self.pagesize = landscape(A4) if self.orientation == "landscape" else A4
+        self.margin_x = 12 * mm
+        self.margin_top = 12 * mm
+        self.margin_bottom = 17 * mm
+        self.content_width = self.pagesize[0] - (2 * self.margin_x)
+
+        self.styles = _get_styles()
+        self.story = []
+        self._init_header()
+
+    def _init_header(self):
+        extra_meta = []
+        if self.subtitle:
+            extra_meta.append(("الوصف", self.subtitle))
+        if self.filter_summary:
+            extra_meta.append(("الفلاتر", self.filter_summary))
+        _build_header(
+            self.story,
+            self.styles,
+            doc_title=self.title,
+            doc_number="",
+            doc_date_str=self.period_label or timezone.localdate().isoformat(),
+            include_company_info=self.include_company_info,
+            extra_meta=extra_meta,
+            content_width=self.content_width,
+        )
+
+    def _section_banner(self, title, badge_text=""):
+        title_p = Paragraph(ar(title), self.styles["h2"])
+        if badge_text:
+            badge_p = Paragraph(f"<b>{ar(badge_text)}</b>", self.styles["td_bold_c"])
+            t = Table([[badge_p, title_p]], colWidths=[36 * mm, self.content_width - 36 * mm])
+            t.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), SLATE_100),
+                ("BACKGROUND", (0, 0), (0, 0), TEAL_SOFT),
+                ("LINEAFTER", (1, 0), (1, 0), 3, TEAL_BRAND),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ]))
+        else:
+            t = Table([[title_p]], colWidths=[self.content_width])
+            t.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), SLATE_100),
+                ("LINEAFTER", (0, 0), (0, 0), 3, TEAL_BRAND),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ]))
+        return t
+
+    def add_callout(self, text, tone="slate"):
+        bg, fg = TONE_STYLES.get(tone, (SLATE_50, SLATE_700))
+        p = Paragraph(ar(text), self.styles["body"])
+        t = Table([[p]], colWidths=[self.content_width])
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), bg),
+            ("BOX", (0, 0), (-1, -1), 0.5, SLATE_200),
+            ("LINEAFTER", (0, 0), (0, 0), 2.5, fg),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ("LEFTPADDING", (0, 0), (-1, -1), 8),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+        ]))
+        self.story.append(t)
+        self.story.append(Spacer(1, 3.5 * mm))
+
+    def add_empty_state(self, message="لا توجد بيانات مطابقة للشروط المحددة."):
+        p = Paragraph(ar(message), self.styles["small_muted_c"])
+        t = Table([[p]], colWidths=[self.content_width])
+        t.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), SLATE_50),
+            ("BOX", (0, 0), (-1, -1), 0.5, SLATE_200),
+            ("TOPPADDING", (0, 0), (-1, -1), 10),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+        ]))
+        self.story.append(t)
+        self.story.append(Spacer(1, 4 * mm))
+
+    def add_kpi_grid(self, cards, title=None, cols=4):
+        """Render tinted metric cards in RTL order (cols per row)."""
+        if title:
+            self.story.append(self._section_banner(title))
+            self.story.append(Spacer(1, 2.5 * mm))
+        if not cards:
+            self.add_empty_state()
+            return
+
+        cols = max(1, min(cols, len(cards)))
+        col_w = self.content_width / cols
+
+        rows_data = []
+        style_cmds = [
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("GRID", (0, 0), (-1, -1), 0.5, SLATE_200),
+            ("TOPPADDING", (0, 0), (-1, -1), 6),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ("LEFTPADDING", (0, 0), (-1, -1), 6),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ]
+
+        for row_idx in range(0, len(cards), cols):
+            chunk = list(cards[row_idx:row_idx + cols])
+            while len(chunk) < cols:
+                chunk.append(None)
+            # Reverse for RTL visual order (first card on right)
+            rtl_chunk = list(reversed(chunk))
+            pdf_row = []
+            r_num = row_idx // cols
+            for c_idx, card in enumerate(rtl_chunk):
+                if card is None:
+                    pdf_row.append("")
+                    style_cmds.append(("BACKGROUND", (c_idx, r_num), (c_idx, r_num), colors.white))
+                    continue
+                bg, accent = TONE_STYLES.get(card.get("tone", "slate"), (SLATE_50, SLATE_900))
+                cell_parts = [
+                    Paragraph(ar(card.get("label", "")), self.styles["kpi_label"]),
+                    Paragraph(
+                        f'<font color="{accent.hexval()}">{ar(_format_cell_value(card.get("value"), card.get("format")))}</font>',
+                        self.styles["kpi_val"],
+                    ),
+                ]
+                if card.get("sub"):
+                    cell_parts.append(Paragraph(ar(card["sub"]), self.styles["kpi_sub"]))
+                pdf_row.append(cell_parts)
+                style_cmds.append(("BACKGROUND", (c_idx, r_num), (c_idx, r_num), bg))
+            rows_data.append(pdf_row)
+
+        tbl = Table(rows_data, colWidths=[col_w] * cols)
+        tbl.setStyle(TableStyle(style_cmds))
+        self.story.append(tbl)
+        self.story.append(Spacer(1, 4.5 * mm))
+
+    def add_key_value_grid(self, items, title=None, cols=2):
+        """Render key-value profile pairs cleanly in RTL grid."""
+        if title:
+            self.story.append(self._section_banner(title))
+            self.story.append(Spacer(1, 2 * mm))
+        if not items:
+            self.add_empty_state()
+            return
+
+        cols = max(1, min(cols, 3))
+        col_w = self.content_width / cols
+        rows_data = []
+        for idx in range(0, len(items), cols):
+            chunk = list(items[idx:idx + cols])
+            while len(chunk) < cols:
+                chunk.append(None)
+            rtl_chunk = list(reversed(chunk))
+            row = []
+            for item in rtl_chunk:
+                if not item:
+                    row.append("")
+                else:
+                    lbl = ar(item.get("label", ""))
+                    val = ar(_format_cell_value(item.get("value"), item.get("format")))
+                    row.append(Paragraph(f"<b>{lbl}:</b> {val}", self.styles["body"]))
+            rows_data.append(row)
+
+        tbl = Table(rows_data, colWidths=[col_w] * cols)
+        tbl.setStyle(TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), SLATE_50),
+            ("GRID", (0, 0), (-1, -1), 0.4, SLATE_200),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 7),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+        ]))
+        self.story.append(tbl)
+        self.story.append(Spacer(1, 4 * mm))
+
+    def _compute_col_widths(self, columns):
+        weights = [float(col.get("pdf_weight") or col.get("width") or 16) for col in columns]
+        total_w = sum(weights) or 1.0
+        return [(w / total_w) * self.content_width for w in weights]
+
+    def _build_data_table(self, columns, rows, summary_row=None):
+        col_widths = self._compute_col_widths(columns)
+        rtl_cols = list(reversed(columns))
+        rtl_widths = list(reversed(col_widths))
+
+        header_row = [Paragraph(ar(col.get("header", "")), self.styles["th"]) for col in rtl_cols]
+        table_data = [header_row]
+
+        truncated = False
+        row_count = 0
+        for item in rows:
+            if row_count >= self.max_rows_per_table:
+                truncated = True
+                break
+            pdf_row = []
+            for col in rtl_cols:
+                raw = _extract_value(item, col.get("key"))
+                txt = _format_cell_value(raw, col.get("pdf_format"))
+                align = col.get("align", "right")
+                st_key = "td_c" if align == "center" else ("td_l" if align == "left" else "td_r")
+                pdf_row.append(Paragraph(ar(txt), self.styles[st_key]))
+            table_data.append(pdf_row)
+            row_count += 1
+
+        has_summary = bool(summary_row)
+        if has_summary:
+            sum_cells = []
+            for col_idx, col in enumerate(rtl_cols):
+                orig_idx = len(columns) - 1 - col_idx
+                if isinstance(summary_row, dict):
+                    raw = summary_row.get(col.get("key"), "")
+                elif isinstance(summary_row, (list, tuple)) and orig_idx < len(summary_row):
+                    raw = summary_row[orig_idx]
+                else:
+                    raw = ""
+                txt = "" if raw in (None, "") else _format_cell_value(raw, col.get("pdf_format"))
+                align = col.get("align", "right")
+                st_key = "td_bold_c" if align == "center" else ("td_bold_l" if align == "left" else "td_bold_r")
+                sum_cells.append(Paragraph(ar(txt), self.styles[st_key]))
+            table_data.append(sum_cells)
+
+        tbl = Table(table_data, colWidths=rtl_widths, repeatRows=1)
+        style_cmds = [
+            ("BACKGROUND", (0, 0), (-1, 0), SLATE_900),
+            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("ROWBACKGROUNDS", (0, 1), (-1, -2 if has_summary else -1), [colors.white, SLATE_50]),
+            ("GRID", (0, 0), (-1, -1), 0.35, SLATE_200),
+            ("TOPPADDING", (0, 0), (-1, -1), 4.5),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
+            ("LEFTPADDING", (0, 0), (-1, -1), 4),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+        ]
+        if has_summary:
+            style_cmds.extend([
+                ("BACKGROUND", (0, -1), (-1, -1), TEAL_SOFT),
+                ("LINEABOVE", (0, -1), (-1, -1), 1.2, TEAL_DARK),
+            ])
+        tbl.setStyle(TableStyle(style_cmds))
+        return tbl, truncated
+
+    def add_table(self, title, columns, rows, summary_row=None, empty_message="لا توجد بيانات مطابقة.", badge_text=""):
+        rows_list = list(rows or [])
+        if title:
+            banner = self._section_banner(title, badge_text=badge_text or (f"{len(rows_list)} سجل" if rows_list else ""))
+            if not rows_list:
+                self.story.append(banner)
+                self.story.append(Spacer(1, 2 * mm))
+                self.add_empty_state(empty_message)
+                return
+            tbl, truncated = self._build_data_table(columns, rows_list, summary_row=summary_row)
+            self.story.append(banner)
+            self.story.append(Spacer(1, 2 * mm))
+            self.story.append(tbl)
+        else:
+            if not rows_list:
+                self.add_empty_state(empty_message)
+                return
+            tbl, truncated = self._build_data_table(columns, rows_list, summary_row=summary_row)
+            self.story.append(tbl)
+
+        if truncated:
+            self.story.append(Spacer(1, 2 * mm))
+            self.add_callout(
+                f"تم عرض أول {self.max_rows_per_table:,} سجل في ملف PDF للحفاظ على الأداء. لتصدير كافة السجلات، يرجى استخدام تصدير Excel.",
+                tone="amber",
+            )
+        else:
+            self.story.append(Spacer(1, 4.5 * mm))
+
+    def add_grouped_tables(self, title, groups, columns, empty_message="لا توجد بيانات مطابقة."):
+        """
+        Render visually separated account/item groups with colored group banners,
+        account counts, repeated table headers, and optional group summary rows.
+        """
+        if title:
+            total_rows = sum(len(g.get("rows") or []) for g in (groups or []))
+            self.story.append(self._section_banner(title, badge_text=f"{total_rows} سجل"))
+            self.story.append(Spacer(1, 2.5 * mm))
+
+        non_empty = [g for g in (groups or []) if g.get("rows")]
+        if not non_empty:
+            self.add_empty_state(empty_message)
+            return
+
+        for grp in non_empty:
+            grp_name = grp.get("name") or "مجموعة"
+            grp_rows = list(grp.get("rows") or [])
+            grp_sub = grp.get("subtitle") or f"{len(grp_rows)} حساب"
+
+            # Colored sub-banner per group
+            sub_p = Paragraph(f"<b>{ar(grp_sub)}</b>", self.styles["td_bold_c"])
+            name_p = Paragraph(ar(grp_name), self.styles["h3"])
+            grp_banner = Table([[sub_p, name_p]], colWidths=[38 * mm, self.content_width - 38 * mm])
+            grp_banner.setStyle(TableStyle([
+                ("BACKGROUND", (0, 0), (-1, -1), TEAL_SOFT),
+                ("BOX", (0, 0), (-1, -1), 0.5, TEAL_BRAND),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+                ("LEFTPADDING", (0, 0), (-1, -1), 6),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+            ]))
+
+            tbl, truncated = self._build_data_table(columns, grp_rows, summary_row=grp.get("summary_row"))
+            # Keep banner paired with start of table if small, otherwise render sequentially
+            if len(grp_rows) <= 12:
+                self.story.append(KeepTogether([grp_banner, Spacer(1, 1.5 * mm), tbl]))
+            else:
+                self.story.append(grp_banner)
+                self.story.append(Spacer(1, 1.5 * mm))
+                self.story.append(tbl)
+
+            if truncated:
+                self.story.append(Spacer(1, 1.5 * mm))
+                self.add_callout(
+                    f"تم اقتصار مجموعة ({grp_name}) على أول {self.max_rows_per_table:,} سجل في PDF. استخدم Excel للتصدير الكامل.",
+                    tone="amber",
+                )
+            self.story.append(Spacer(1, 4 * mm))
+
+    def add_section_from_spec(self, sec):
+        """Render a structured section dictionary produced by `reports.engine`."""
+        kind = sec.get("kind")
+        title = sec.get("title", "")
+        if kind == "restricted":
+            self.add_callout(sec.get("message") or f"القسم ({title}) مقيد بصلاحيات إضافية.", tone="amber")
+        elif kind == "kpi_grid":
+            self.add_kpi_grid(sec.get("cards") or [], title=title, cols=sec.get("cols", 4))
+        elif kind == "key_value":
+            self.add_key_value_grid(sec.get("items") or [], title=title, cols=sec.get("cols", 2))
+        elif kind == "table":
+            self.add_table(
+                title=title,
+                columns=sec.get("columns") or [],
+                rows=sec.get("rows") or [],
+                summary_row=sec.get("summary_row"),
+                empty_message=sec.get("empty_message") or "لا توجد بيانات مطابقة.",
+                badge_text=sec.get("badge_text", ""),
+            )
+        elif kind == "grouped_table":
+            self.add_grouped_tables(
+                title=title,
+                groups=sec.get("groups") or [],
+                columns=sec.get("columns") or [],
+                empty_message=sec.get("empty_message") or "لا توجد بيانات مطابقة.",
+            )
+        elif kind == "callout":
+            self.add_callout(sec.get("message") or "", tone=sec.get("tone", "slate"))
+
+    def build_bytes(self):
+        buf = io.BytesIO()
+        footer_user = ""
+        if self.user:
+            footer_user = getattr(self.user, "name", "") or self.user.get_full_name() or self.user.username
+
+        doc = SimpleDocTemplate(
+            buf,
+            pagesize=self.pagesize,
+            rightMargin=self.margin_x,
+            leftMargin=self.margin_x,
+            topMargin=self.margin_top,
+            bottomMargin=self.margin_bottom,
+            title=self.title,
+        )
+        doc.build(
+            self.story,
+            canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, footer_user=footer_user, **kwargs),
+        )
+        return buf.getvalue()
+
+
+def render_report_payload_to_pdf(payload, user=None, orientation="auto"):
+    """
+    Convert a structured report payload (from `reports.engine` or `performance_overview`)
+    into `(pdf_bytes, filename)`. Auto-selects Landscape when wide tables (>7 columns) exist.
+    """
+    sections = payload.get("sections") or []
+    resolved_orient = orientation
+    if orientation == "auto":
+        max_cols = 0
+        for sec in sections:
+            cols = sec.get("columns") or []
+            if len(cols) > max_cols:
+                max_cols = len(cols)
+        resolved_orient = "landscape" if max_cols > 7 else "portrait"
+
+    builder = ERPReportPDFBuilder(
+        title=payload.get("title") or "تقرير WEA Pharma ERP",
+        subtitle=payload.get("subtitle") or "",
+        period_label=payload.get("period_label") or "",
+        filter_summary=payload.get("filter_summary") or "",
+        user=user,
+        orientation=resolved_orient,
+    )
+    for sec in sections:
+        builder.add_section_from_spec(sec)
+
+    pdf_bytes = builder.build_bytes()
+    slug = payload.get("filename_prefix") or payload.get("slug") or "report"
+    today_s = timezone.localdate().strftime("%Y%m%d")
+    return pdf_bytes, f"{slug}_{today_s}.pdf"
+
+
+def pdf_http_response(request, pdf_bytes, filename):
+    """Consistent HTTP response for inline preview or attachment download (?download=1)."""
+    download = str(request.GET.get("download", "")).strip().lower() in ("1", "true", "yes", "on")
+    disposition = "attachment" if download else "inline"
+    clean_name = filename if filename.endswith(".pdf") else f"{filename}.pdf"
+    resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+    resp["Content-Disposition"] = f'{disposition}; filename="{clean_name}"'
+    resp["X-Content-Type-Options"] = "nosniff"
+    return resp

@@ -457,73 +457,53 @@ def can_user_access_object(user, obj, action: str = 'view') -> bool:
 
 
 def can_user_perform_stock_in(user, warehouse=None) -> bool:
-    """Checks if user has permission to create a Stock In memo for the given warehouse."""
+    """
+    Checks if user has permission to create a Stock In memo for the given warehouse.
+    Role Settings (`inventory:memos/manage`) + `ScopeResolutionService` is the single
+    authoritative source of truth (no conflicting CompanyProfile role overrides or
+    hardcoded role-name bypasses).
+    """
     if not user or not user.is_authenticated or not user.is_active:
         return False
     if getattr(user, 'is_super_admin', False) or user.is_superuser:
         return True
-    role = getattr(user, 'role', None)
-
-    from master_data.models import CompanyProfile
-    profile = CompanyProfile.get_settings()
-    configured_roles = profile.roles_can_stock_in.all()
-
-    if configured_roles.exists():
-        if not (role and role.is_active and (configured_roles.filter(id=role.id).exists() or is_accountant(user))):
-            return False
-    else:
-        if not (has_perm_or_admin(user, 'inventory:memos/manage') or is_accountant(user)):
-            return False
-
+    if not has_perm_or_admin(user, 'inventory:memos/manage'):
+        return False
     if warehouse:
         return can_user_access_object(user, warehouse, 'operate')
     return True
 
 
 def can_user_perform_stock_out(user, warehouse=None) -> bool:
-    """Checks if user has permission to create a Stock Out memo from the given warehouse."""
+    """
+    Checks if user has permission to create a Stock Out memo from the given warehouse.
+    Role Settings (`inventory:memos/manage`) + `ScopeResolutionService` is the single
+    authoritative source of truth.
+    """
     if not user or not user.is_authenticated or not user.is_active:
         return False
     if getattr(user, 'is_super_admin', False) or user.is_superuser:
         return True
-    role = getattr(user, 'role', None)
-
-    from master_data.models import CompanyProfile
-    profile = CompanyProfile.get_settings()
-    configured_roles = profile.roles_can_stock_out.all()
-
-    if configured_roles.exists():
-        if not (role and role.is_active and (configured_roles.filter(id=role.id).exists() or is_accountant(user))):
-            return False
-    else:
-        if not (has_perm_or_admin(user, 'inventory:memos/manage') or is_accountant(user)):
-            return False
-
+    if not has_perm_or_admin(user, 'inventory:memos/manage'):
+        return False
     if warehouse:
         return can_user_access_object(user, warehouse, 'operate')
     return True
 
 
 def can_user_perform_transfer(user, source_warehouse=None, dest_warehouse=None) -> bool:
-    """Checks if user has permission to request/execute warehouse transfers."""
+    """
+    Checks if user has permission to request/execute warehouse transfers.
+    Governed strictly by Role Settings (`inventory:transfers/create` or
+    `inventory:transfers/approve`) and `ScopeResolutionService`.
+    """
     if not user or not user.is_authenticated or not user.is_active:
         return False
     if getattr(user, 'is_super_admin', False) or user.is_superuser:
         return True
-    role = getattr(user, 'role', None)
-    if is_accountant(user):
-        return True
 
-    from master_data.models import CompanyProfile
-    profile = CompanyProfile.get_settings()
-    configured_roles = profile.roles_can_transfer.all()
-
-    if configured_roles.exists():
-        if not (role and role.is_active and configured_roles.filter(id=role.id).exists()):
-            return False
-    else:
-        if not (has_perm_or_admin(user, ['inventory:transfers/create', 'inventory:transfers/manage', 'inventory:transfers/approve']) or is_representative(user)):
-            return False
+    if not has_perm_or_admin(user, ['inventory:transfers/create', 'inventory:transfers/approve']):
+        return False
 
     if source_warehouse:
         if getattr(source_warehouse, 'is_main', False) or can_user_access_object(user, source_warehouse, 'view'):

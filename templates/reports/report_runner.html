@@ -1,0 +1,401 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}{{ report_def.name }}{% endblock %}
+
+{% block breadcrumb %}
+<a href="{% url 'home' %}" class="hover:text-[#27bebe] transition-colors">الرئيسية</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<a href="{% url 'reports_hub' %}" class="hover:text-[#27bebe] transition-colors">التقارير</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<span class="font-bold text-[#27bebe]">{{ report_def.name }}</span>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-5">
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-4">
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-2xl">{{ report_def.icon|default:'summarize' }}</span>
+            </div>
+            <div class="min-w-0">
+                <h1 class="text-lg sm:text-xl font-black text-slate-900 truncate">{{ report_def.name }}</h1>
+                <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 font-semibold">
+                    <span>{{ period_label }}</span>
+                    <span class="text-slate-300">•</span>
+                    <span class="font-mono" dir="ltr">{{ start_date }} → {{ end_date }}</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+            {% if can_export_reports and ready %}
+            <a href="{% url 'report_export' report_def.slug %}?export_format=pdf{% if request.GET.urlencode %}&{{ request.GET.urlencode }}{% endif %}"
+               target="_blank" rel="noopener noreferrer" data-no-loader="1"
+               class="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[38px]">
+                <span class="material-symbols-outlined text-base">picture_as_pdf</span>
+                <span>تصدير PDF</span>
+            </a>
+            <a href="{% url 'report_export' report_def.slug %}?export_format=excel{% if request.GET.urlencode %}&{{ request.GET.urlencode }}{% endif %}"
+               data-no-loader="1"
+               class="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[38px]">
+                <span class="material-symbols-outlined text-base">table_view</span>
+                <span>تصدير Excel</span>
+            </a>
+            {% endif %}
+            {% if can_manage_reports %}
+            <a href="{% url 'reports_settings_edit' report_def.pk %}" title="تخصيص أقسام التقرير"
+               class="p-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 hover:text-[#27bebe] rounded-xl min-w-[38px] min-h-[38px] inline-flex items-center justify-center">
+                <span class="material-symbols-outlined text-lg">settings</span>
+            </a>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Collapsible Mobile-Friendly Filters Card -->
+    <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+        <button type="button" onclick="document.getElementById('repFiltersBody').classList.toggle('hidden')"
+                class="w-full sm:hidden px-4 py-3 flex items-center justify-between text-xs font-black text-slate-800 bg-slate-50/70 border-b border-slate-100">
+            <span class="flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[#27bebe] text-base">tune</span>
+                <span>مدخلات وفلاتر التقرير</span>
+            </span>
+            <span class="material-symbols-outlined text-slate-400 text-base">expand_more</span>
+        </button>
+
+        <form method="GET" action="{% url 'report_detail' report_def.slug %}" id="repFiltersBody" class="{% if ready %}hidden sm:block{% endif %} p-4 space-y-3.5 text-xs">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 items-end">
+                {% if 'date_range' in enabled_filter_keys %}
+                <div class="sm:col-span-2 lg:col-span-1">
+                    {% include 'components/date_range_filter.html' with preset_name='period' from_name='start_date' to_name='end_date' active_preset=period|default:'this_month' date_from=start_date date_to=end_date allow_all_time=False include_quarter=True year_value='year' %}
+                </div>
+                {% endif %}
+
+                {% if 'rep' in enabled_filter_keys %}
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">
+                        المندوب / المستخدم
+                        {% for f in filter_specs %}{% if f.key == 'rep' and f.required %}<span class="text-rose-500">*</span>{% endif %}{% endfor %}
+                    </label>
+                    {% if rf.can_select_rep %}
+                    <select name="rep" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                        <option value="">اختر المستخدم...</option>
+                        {% for r in rf.reps_qs %}
+                        <option value="{{ r.id }}" {% if rf.rep_id == r.id %}selected{% endif %}>{{ r.name|default:r.username }}</option>
+                        {% endfor %}
+                    </select>
+                    {% else %}
+                    <input type="hidden" name="rep" value="{{ request.user.id }}">
+                    <div class="px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-600 min-h-[40px] flex items-center">
+                        {{ request.user.name|default:request.user.username }}
+                    </div>
+                    {% endif %}
+                </div>
+                {% endif %}
+
+                {% if 'customer' in enabled_filter_keys %}
+                <div class="relative">
+                    <label class="block font-bold text-slate-700 mb-1">
+                        العميل / الحساب
+                        {% for f in filter_specs %}{% if f.key == 'customer' and f.required %}<span class="text-rose-500">*</span>{% endif %}{% endfor %}
+                    </label>
+                    <input type="hidden" name="contact_id" id="repContactIdInput" value="{{ rf.selected_contact.id|default:'' }}">
+                    <div class="flex items-center gap-1.5">
+                        <input type="text" id="repContactSearchInput" autocomplete="off"
+                               value="{{ rf.selected_contact.name|default:'' }}"
+                               placeholder="ابحث بالاسم أو الكود..."
+                               oninput="searchReportContacts(this.value)"
+                               class="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                        <button type="button" id="repClearContactBtn" onclick="clearReportContact()"
+                                class="{% if not rf.selected_contact %}hidden {% endif %}p-2 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 min-w-[36px] min-h-[36px] flex items-center justify-center">
+                            <span class="material-symbols-outlined text-base">close</span>
+                        </button>
+                    </div>
+                    <div id="repContactResults" class="hidden absolute inset-x-0 top-full mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-48 overflow-y-auto z-30 divide-y divide-slate-100"></div>
+                </div>
+                {% endif %}
+
+                {% if 'account_status' in enabled_filter_keys %}
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">حالة الحساب</label>
+                    <select name="account_status" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                        <option value="all" {% if rf.account_status == 'all' %}selected{% endif %}>الكل (عملاء فعليون + محتملون)</option>
+                        <option value="customer" {% if rf.account_status == 'customer' %}selected{% endif %}>عميل فعلي فقط (Customer)</option>
+                        <option value="lead" {% if rf.account_status == 'lead' %}selected{% endif %}>عميل محتمل فقط (Lead)</option>
+                    </select>
+                </div>
+                {% endif %}
+
+                {% if 'area' in enabled_filter_keys %}
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">المحافظة / المنطقة</label>
+                    <select name="area" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                        <option value="">كافة المحافظات المصرح بها</option>
+                        {% for a in rf.areas_qs %}
+                        <option value="{{ a.id }}" {% if a.id in rf.area_ids %}selected{% endif %}>{{ a.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
+
+                {% if 'brick' in enabled_filter_keys %}
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">الخط الجغرافي (Brick)</label>
+                    <select name="brick" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                        <option value="">كافة الخطوط</option>
+                        {% for b in rf.bricks_qs %}
+                        <option value="{{ b.id }}" {% if b.id in rf.brick_ids %}selected{% endif %}>{{ b.name }}{% if b.parent %} ({{ b.parent.name }}){% endif %}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                {% endif %}
+
+                {% if has_coverage_section %}
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1">نطاق قائمة التغطية</label>
+                    <select name="coverage_tab" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                        <option value="all" {% if coverage_tab == 'all' %}selected{% endif %}>الكل (المزارة + غير المزارة)</option>
+                        <option value="visited" {% if coverage_tab == 'visited' %}selected{% endif %}>الحسابات المزارة فقط</option>
+                        <option value="unvisited" {% if coverage_tab == 'unvisited' %}selected{% endif %}>الحسابات غير المزارة فقط</option>
+                    </select>
+                </div>
+                {% endif %}
+            </div>
+
+            {% if 'account_groups' in enabled_filter_keys and group_choices %}
+            <div class="pt-2 border-t border-slate-100 space-y-2">
+                <input type="hidden" name="groups_selective" value="1">
+                <div class="flex items-center justify-between text-[11px] font-bold">
+                    <span class="text-slate-600">مجموعات أنواع الحسابات:</span>
+                    <div class="flex items-center gap-2">
+                        <button type="button" onclick="toggleRepGroups(true)" class="text-[#27bebe] hover:underline">تحديد الكل</button>
+                        <span class="text-slate-300">|</span>
+                        <button type="button" onclick="toggleRepGroups(false)" class="text-slate-500 hover:text-rose-600">إلغاء الكل</button>
+                    </div>
+                </div>
+                <div class="flex flex-wrap gap-2">
+                    {% for g in group_choices %}
+                    <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-[#27bebe] cursor-pointer text-xs font-bold text-slate-700">
+                        <input type="checkbox" name="export_groups" value="{{ g.key }}"
+                               {% if g.key in selected_group_keys %}checked{% endif %}
+                               class="rep-grp-cb w-3.5 h-3.5 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                        <span>{{ g.name }}</span>
+                    </label>
+                    {% endfor %}
+                </div>
+            </div>
+            {% endif %}
+
+            <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
+                <button type="submit" class="px-5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px]">
+                    <span class="material-symbols-outlined text-base">play_arrow</span>
+                    <span>إنشاء التقرير</span>
+                </button>
+                <a href="{% url 'report_detail' report_def.slug %}" class="px-3.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl min-h-[40px] inline-flex items-center">إعادة ضبط</a>
+            </div>
+        </form>
+    </div>
+
+    <!-- Required Filters Prompt -->
+    {% if not ready %}
+    <div class="bg-amber-50/70 border border-amber-200 rounded-2xl p-5 flex items-start gap-3">
+        <span class="material-symbols-outlined text-amber-600 text-2xl shrink-0">info</span>
+        <div class="space-y-1">
+            <h2 class="text-sm font-black text-amber-900">يرجى تحديد المدخلات المطلوبة لإنشاء التقرير</h2>
+            <p class="text-xs text-amber-800">الحقول المطلوبة: <strong>{{ missing_filters|join:"، " }}</strong></p>
+        </div>
+    </div>
+    {% else %}
+    <!-- Rendered Report Sections -->
+    <div class="space-y-5">
+        {% for sec in sections %}
+        <section class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+            <div class="px-4 py-3 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between gap-2">
+                <h2 class="text-xs sm:text-sm font-black text-slate-900">{{ sec.title }}</h2>
+                {% if sec.kind == 'grouped_table' %}
+                <span class="px-2 py-0.5 rounded-md bg-teal-50 text-[#178c8c] text-[11px] font-bold font-mono">{{ sec.total_accounts }} حساب</span>
+                {% elif sec.kind == 'table' %}
+                <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold font-mono">{{ sec.total_rows|default:sec.rows|length }} سجل</span>
+                {% endif %}
+            </div>
+
+            <div class="p-4">
+                {% if sec.kind == 'restricted' %}
+                <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-xs font-bold flex items-center gap-2">
+                    <span class="material-symbols-outlined text-base">lock</span>
+                    <span>{{ sec.message }}</span>
+                </div>
+
+                {% elif sec.kind == 'callout' %}
+                <div class="p-3 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 text-xs font-semibold">
+                    {{ sec.message }}
+                </div>
+
+                {% elif sec.kind == 'kpi_grid' %}
+                <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                    {% for c in sec.cards %}
+                    <div class="p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/50">
+                        <span class="block text-[11px] font-bold text-slate-500">{{ c.label }}</span>
+                        <span class="block text-lg sm:text-xl font-black text-slate-900 font-mono mt-1">
+                            {% if c.format == 'money' %}{{ c.value|floatformat:2 }}{% elif c.format == 'percent' %}{{ c.value }}%{% else %}{{ c.value }}{% endif %}
+                        </span>
+                        {% if c.sub %}<span class="block text-[10px] text-slate-500 mt-0.5">{{ c.sub }}</span>{% endif %}
+                    </div>
+                    {% endfor %}
+                </div>
+
+                {% elif sec.kind == 'key_value' %}
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                    {% for it in sec.items %}
+                    <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50/70 border border-slate-100">
+                        <span class="font-bold text-slate-500">{{ it.label }}</span>
+                        <span class="font-bold text-slate-900">
+                            {% if it.format == 'money' %}{{ it.value|floatformat:2 }} ج.م{% else %}{{ it.value }}{% endif %}
+                        </span>
+                    </div>
+                    {% endfor %}
+                </div>
+
+                {% elif sec.kind == 'table' %}
+                {% if sec.rows %}
+                <div class="overflow-x-auto -mx-4 px-4">
+                    <table class="w-full text-right text-xs whitespace-nowrap">
+                        <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                            <tr>
+                                {% for col in sec.columns %}
+                                <th class="py-2.5 px-3 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left{% endif %}">{{ col.header }}</th>
+                                {% endfor %}
+                            </tr>
+                        </thead>
+                        <tbody class="divide-y divide-slate-100">
+                            {% for row in sec.rows %}
+                            <tr class="hover:bg-slate-50">
+                                {% for col in sec.columns %}
+                                <td class="py-2.5 px-3 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left font-mono{% endif %}">
+                                    {% with v=row|get_item:col.key %}
+                                    {% if col.pdf_format == 'money' %}{{ v|floatformat:2 }}{% elif col.pdf_format == 'percent' %}{{ v }}%{% else %}{{ v }}{% endif %}
+                                    {% endwith %}
+                                </td>
+                                {% endfor %}
+                            </tr>
+                            {% endfor %}
+                        </tbody>
+                        {% if sec.summary_row %}
+                        <tfoot class="bg-teal-50/70 font-black border-t-2 border-[#27bebe]/40">
+                            <tr>
+                                {% for col in sec.columns %}
+                                <td class="py-2.5 px-3 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left font-mono{% endif %}">
+                                    {% with sv=sec.summary_row|get_item:col.key %}
+                                    {% if sv != '' and sv != None %}{% if col.pdf_format == 'money' %}{{ sv|floatformat:2 }}{% else %}{{ sv }}{% endif %}{% endif %}
+                                    {% endwith %}
+                                </td>
+                                {% endfor %}
+                            </tr>
+                        </tfoot>
+                        {% endif %}
+                    </table>
+                </div>
+                {% include 'components/section_pagination.html' with page_obj=sec.page_obj page_param=sec.page_param %}
+                {% else %}
+                <p class="text-center text-xs text-slate-400 py-6">{{ sec.empty_message|default:'لا توجد بيانات مطابقة.' }}</p>
+                {% endif %}
+
+                {% elif sec.kind == 'grouped_table' %}
+                {% if sec.groups %}
+                <div class="space-y-4">
+                    {% for grp in sec.groups %}
+                    <div class="border border-slate-200 rounded-xl overflow-hidden">
+                        <div class="px-3 py-2 bg-teal-50/70 border-b border-teal-200/70 flex items-center justify-between gap-2 text-xs">
+                            <span class="font-black text-[#178c8c]">{{ grp.name }}</span>
+                            <span class="font-bold text-slate-600">{{ grp.subtitle }}</span>
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-right text-xs whitespace-nowrap">
+                                <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                                    <tr>
+                                        {% for col in sec.columns %}
+                                        <th class="py-2 px-2.5 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left{% endif %}">{{ col.header }}</th>
+                                        {% endfor %}
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100">
+                                    {% for row in grp.rows %}
+                                    <tr class="hover:bg-slate-50">
+                                        {% for col in sec.columns %}
+                                        <td class="py-2 px-2.5 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left font-mono{% endif %}">
+                                            {% if col.key == 'name' and row.detail_url %}
+                                            <a href="{{ row.detail_url }}" class="font-bold text-slate-900 hover:text-[#27bebe]">{{ row.name }}</a>
+                                            {% else %}
+                                            {{ row|get_item:col.key }}
+                                            {% endif %}
+                                        </td>
+                                        {% endfor %}
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                        {% include 'components/section_pagination.html' with page_obj=grp.page_obj page_param=grp.page_param %}
+                    </div>
+                    {% endfor %}
+                </div>
+                {% else %}
+                <p class="text-center text-xs text-slate-400 py-6">{{ sec.empty_message|default:'لا توجد حسابات مطابقة.' }}</p>
+                {% endif %}
+                {% endif %}
+            </div>
+        </section>
+        {% endfor %}
+    </div>
+    {% endif %}
+</div>
+
+<script>
+const REP_CONTACTS_API = "{% url 'reports_contacts_search_api' %}";
+let _repSearchTimer = null;
+function _escHtml(s) {
+    return String(s == null ? '' : s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+function searchReportContacts(q) {
+    clearTimeout(_repSearchTimer);
+    const box = document.getElementById('repContactResults');
+    if (!q || q.trim().length < 1) { if (box) box.classList.add('hidden'); return; }
+    _repSearchTimer = setTimeout(() => {
+        fetch(`${REP_CONTACTS_API}?q=${encodeURIComponent(q.trim())}`, {
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Skip-Global-Loader': '1' }
+        })
+        .then(r => r.json())
+        .then(data => {
+            const items = data.results || [];
+            if (!items.length) {
+                box.innerHTML = '<div class="p-3 text-center text-[11px] text-slate-400">لا توجد نتائج</div>';
+            } else {
+                box.innerHTML = items.map(c =>
+                    `<button type="button" onclick="selectReportContact(${c.id}, '${_escHtml(c.name).replace(/'/g, "\\'")}')"
+                             class="w-full text-right px-3 py-2 hover:bg-teal-50 block">
+                        <div class="font-bold text-slate-800 text-xs">${_escHtml(c.name)}</div>
+                        <div class="text-[10px] text-slate-400">${_escHtml(c.code)} • ${_escHtml(c.account_type || '—')} • ${_escHtml(c.location || '—')}</div>
+                    </button>`
+                ).join('');
+            }
+            box.classList.remove('hidden');
+        }).catch(() => {});
+    }, 250);
+}
+function selectReportContact(id, name) {
+    document.getElementById('repContactIdInput').value = String(id);
+    document.getElementById('repContactSearchInput').value = name;
+    document.getElementById('repClearContactBtn')?.classList.remove('hidden');
+    document.getElementById('repContactResults')?.classList.add('hidden');
+}
+function clearReportContact() {
+    document.getElementById('repContactIdInput').value = '';
+    document.getElementById('repContactSearchInput').value = '';
+    document.getElementById('repClearContactBtn')?.classList.add('hidden');
+}
+function toggleRepGroups(checked) {
+    document.querySelectorAll('.rep-grp-cb').forEach(cb => { cb.checked = checked; });
+}
+</script>
+{% endblock %}

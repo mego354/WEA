@@ -1242,7 +1242,7 @@ def vendor_payment_request_detail(request, pk):
         return render_forbidden_response(request, "غير مصرح لك بعرض هذا الطلب خارج نطاقك الجغرافي.")
 
     can_approve = (
-        has_perm_or_admin(request.user, ['treasury:payment_requests/approve', 'treasury:payments/approve']) and
+        has_perm_or_admin(request.user, 'treasury:payment_requests/approve') and
         can_user_access_object(request.user, req_obj, 'approve') and
         req_obj.status == 'pending'
     )
@@ -1251,7 +1251,7 @@ def vendor_payment_request_detail(request, pk):
         req_obj.status == 'approved' and req_obj.vendor_payment is None
     )
     can_cancel = (
-        (has_perm_or_admin(request.user, 'treasury:payment_requests/delete') or req_obj.created_by_id == request.user.id) and
+        (has_perm_or_admin(request.user, 'treasury:payment_requests/approve') or req_obj.created_by_id == request.user.id) and
         req_obj.status in ['pending', 'approved']
     )
 
@@ -1279,7 +1279,7 @@ def vendor_payment_request_action(request, pk, action):
 
     try:
         if action == 'approve':
-            if not has_perm_or_admin(request.user, ['treasury:payment_requests/approve', 'treasury:payments/approve']):
+            if not has_perm_or_admin(request.user, 'treasury:payment_requests/approve'):
                 return render_forbidden_response(request, "ليس لديك صلاحية اعتماد طلبات الصرف للموردين.")
             if not can_user_access_object(request.user, req_obj, 'approve'):
                 messages.error(request, "لا يمكنك اعتماد طلب صرف قمت بإنشائه بنفسك أو يقع خارج نطاق إدارتك.")
@@ -1290,7 +1290,7 @@ def vendor_payment_request_action(request, pk, action):
             messages.success(request, f"تم اعتماد طلب الصرف {req_obj.request_number} بنجاح.")
 
         elif action == 'reject':
-            if not has_perm_or_admin(request.user, ['treasury:payment_requests/approve', 'treasury:payments/approve']):
+            if not has_perm_or_admin(request.user, 'treasury:payment_requests/approve'):
                 return render_forbidden_response(request, "ليس لديك صلاحية رفض طلبات الصرف للموردين.")
             if not can_user_access_object(request.user, req_obj, 'reject'):
                 messages.error(request, "لا يمكنك رفض طلب صرف قمت بإنشائه بنفسك أو يقع خارج نطاق إدارتك.")
@@ -1336,7 +1336,7 @@ def vendor_payment_request_action(request, pk, action):
         elif action == 'cancel':
             is_creator = (req_obj.created_by_id == request.user.id)
             can_cancel = is_creator or (
-                has_perm_or_admin(request.user, 'treasury:payment_requests/delete')
+                has_perm_or_admin(request.user, 'treasury:payment_requests/approve')
                 and can_user_access_object(request.user, req_obj, 'delete')
             )
             if not can_cancel:

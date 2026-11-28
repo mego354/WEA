@@ -20,9 +20,7 @@ from master_data.date_filter_utils import get_week_bounds_sat_to_fri, resolve_da
 from master_data.models import AccountTypeReportGroup, Area
 from master_data.services import SettingsService
 from reports.services import (
-    get_customer_360_report_data,
-    get_performance_analysis_data,
-    get_performance_detailed_matrix,
+    get_performance_overview_data,
 )
 from reports.visit_analytics import (
     UNCLASSIFIED_GROUP_CODE,
@@ -319,22 +317,12 @@ class Phase2VisitAnalyticsAndSettingsTests(TestCase):
         self.assertEqual(e_m, today.replace(day=calendar.monthrange(today.year, today.month)[1]))
 
     def test_multi_area_rep_does_not_leak_giza_data_to_cairo_manager(self):
-        # rep_multi operates in both Cairo and Giza; Cairo Manager must see 0 Giza visits in analysis & detailed
-        analysis = get_performance_analysis_data(self.cairo_mgr, self.d_start, self.d_end)
-        multi_row = next((r for r in analysis['rep_summary_table'] if r['rep_id'] == self.rep_multi.id), None)
-        if multi_row:
-            self.assertEqual(multi_row['total_visits'], 0)
-
-        detailed = get_performance_detailed_matrix(self.cairo_mgr, self.d_start, self.d_end)
-        multi_det = next((r for r in detailed['matrix_rows'] if r['rep_id'] == self.rep_multi.id), None)
-        if multi_det:
-            self.assertEqual(multi_det['total_visits'], 0)
-
-        # Customer 360 uses completed visits only (V7 cancelled & V8 disapproved excluded for c_hosp)
-        c360 = get_customer_360_report_data(self.cairo_mgr, self.d_start, self.d_end)
-        hosp_row = next((r for r in c360['rows'] if r['name'] == self.c_hosp.name), None)
-        self.assertIsNotNone(hosp_row)
-        self.assertEqual(hosp_row['visits_cnt'], 0)
+        # rep_multi operates in both Cairo and Giza; Cairo Manager must see 0 Giza visits in overview
+        ov = get_performance_overview_data(
+            self.cairo_mgr, self.d_start, self.d_end, self.d_start, self.d_end,
+            filters={'rep_id': self.rep_multi.id},
+        )
+        self.assertEqual(ov['analytics']['total_completed_visits'], 0)
 
     def test_security_tampered_and_malformed_query_params(self):
         # 1. Peer rep attempting to probe another rep or Giza area or Giza contact
@@ -355,9 +343,13 @@ class Phase2VisitAnalyticsAndSettingsTests(TestCase):
 
         # 2. Malformed non-numeric tokens must never cause HTTP 500 across performance & reports
         self.client.force_login(self.superadmin)
-        for url_name in ('performance_overview', 'performance_analysis', 'performance_detailed', 'report_trial_balance', 'report_customer_360'):
-            res = self.client.get(reverse(url_name), {'area': 'abc', 'rep': 'xyz', 'brick': 'bad', 'contact_id': 'nope'})
-            self.assertEqual(res.status_code, 200, f"Malformed query crashed {url_name}")
+        for url in (
+            reverse('performance_overview'),
+            reverse('reports_hub'),
+            reverse('report_detail', args=['account-status']),
+        ):
+            res = self.client.get(url, {'area': 'abc', 'rep': 'xyz', 'brick': 'bad', 'contact_id': 'nope'})
+            self.assertEqual(res.status_code, 200, f"Malformed query crashed {url}")
 
         # 3. Export permission enforced separately from view permission (rep has view, NOT export)
         self.client.force_login(self.rep_cai)
@@ -403,10 +395,10 @@ class Phase2VisitAnalyticsAndSettingsTests(TestCase):
 
         # Formula injection sanitized on '=SUM(1,2) صيدلية الشفاء'
         ws_vis = wb['الحسابات المزارة']
-        names_col = [ws_vis.cell(row=r, column=2).value for r in range(6, ws_vis.max_row + 1)]
-        self.assertTrue(any(str(v).startswith("'=SUM(1,2)") for v in names_col))
+        all_vis_vals = [str(cell.value or '') for row in ws_vis.iter_rows() for cell in row]
+        self.assertTrue(any(v.startswith("'=SUM(1,2)") for v in all_vis_vals))
         # Giza customer NOT in Cairo manager's export
-        self.assertFalse(any('الدقي' in str(v) for v in names_col))
+        self.assertFalse(any('الدقي' in v for v in all_vis_vals))
 
         # Audit log recorded
         self.assertTrue(
@@ -467,10 +459,9 @@ class Phase2VisitAnalyticsAndSettingsTests(TestCase):
         self.assertEqual(cards['visits_created_lead_stats'], '1')
 
     def test_query_complexity_is_constant_with_representative_count(self):
-        # Measure SQL query count with current reps
+        # Measure SQL query count for overview with current reps
         with CaptureQueriesContext(connection) as ctx_small:
-            get_performance_analysis_data(self.superadmin, self.d_start, self.d_end)
-            get_performance_detailed_matrix(self.superadmin, self.d_start, self.d_end)
+            get_performance_overview_data(self.superadmin, self.d_start, self.d_end, self.d_start, self.d_end)
 
         # Add 10 additional representatives
         for idx in range(10):
@@ -481,9 +472,8 @@ class Phase2VisitAnalyticsAndSettingsTests(TestCase):
             u.assigned_areas.add(self.nasr)
 
         with CaptureQueriesContext(connection) as ctx_large:
-            get_performance_analysis_data(self.superadmin, self.d_start, self.d_end)
-            get_performance_detailed_matrix(self.superadmin, self.d_start, self.d_end)
+            get_performance_overview_data(self.superadmin, self.d_start, self.d_end, self.d_start, self.d_end)
 
         # Query count must stay constant (O(1)), not grow by 10x reps!
         self.assertEqual(len(ctx_small), len(ctx_large))
-        self.assertLessEqual(len(ctx_large), 45)
+        self.assertLessEqual(len(ctx_large), 35)

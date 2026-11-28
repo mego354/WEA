@@ -923,15 +923,14 @@ class ScopeResolutionService:
         if m_name == 'warehouse':
             if action in ['edit', 'manage']:
                 from accounts.permissions import has_perm_or_admin
-                if not (has_perm_or_admin(user, 'inventory:warehouses/manage') or has_perm_or_admin(user, 'inventory:warehouses/edit')):
+                if not has_perm_or_admin(user, 'inventory:warehouses/manage'):
                     return False
             elif action == 'delete':
                 from accounts.permissions import has_perm_or_admin
                 if not (has_perm_or_admin(user, 'inventory:warehouses/manage') or has_perm_or_admin(user, 'inventory:warehouses/delete')):
                     return False
             elif action == 'operate':
-                from accounts.permissions import is_accountant
-                if is_accountant(user) or cls.get_user_scope(user, 'inventory', 'manage') == 'all':
+                if cls.get_user_scope(user, 'inventory', 'manage') == 'all':
                     return True
                 if obj.assigned_user_id == user.id:
                     return True
@@ -946,7 +945,7 @@ class ScopeResolutionService:
         elif m_name == 'vault':
             from accounts.permissions import has_perm_or_admin
             if action in ['edit', 'manage']:
-                if not (has_perm_or_admin(user, 'treasury:vaults/manage') or has_perm_or_admin(user, 'treasury:vaults/edit')):
+                if not has_perm_or_admin(user, 'treasury:vaults/manage'):
                     return False
             elif action == 'delete':
                 if not (has_perm_or_admin(user, 'treasury:vaults/manage') or has_perm_or_admin(user, 'treasury:vaults/delete')):

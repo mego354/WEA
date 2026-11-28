@@ -373,6 +373,18 @@ class VisitTemplateQuestion(models.Model):
     stage = models.CharField(max_length=50, choices=STAGES, default='end_only', verbose_name="مرحلة السؤال")
     order = models.PositiveIntegerField(default=1, verbose_name="الترتيب")
     is_active = models.BooleanField(default=True, verbose_name="نشط")
+    restrict_products = models.BooleanField(
+        default=False,
+        verbose_name="تقييد المنتجات لهذا السؤال",
+        help_text="عند التفعيل، يقتصر سؤال المنتجات المقترحة على المنتجات المحددة لهذا السؤال فقط.",
+    )
+    allowed_products = models.ManyToManyField(
+        'catalog.Product',
+        blank=True,
+        related_name='restricted_template_questions',
+        limit_choices_to={'is_active': True, 'sellable': True},
+        verbose_name="المنتجات المسموح بها لهذا السؤال",
+    )
 
     class Meta:
         verbose_name = "سؤال استبيان الزيارة"
@@ -381,6 +393,39 @@ class VisitTemplateQuestion(models.Model):
 
     def __str__(self):
         return f"{self.template.display_name_ar} - {self.text_ar}"
+
+    @property
+    def is_product_restricted(self):
+        """True when this suggested_products question explicitly restricts its allowed products."""
+        if self.question_type != 'suggested_products':
+            return False
+        if self.restrict_products:
+            return True
+        if not self.pk:
+            return False
+        prefetched = getattr(self, '_prefetched_objects_cache', {})
+        if 'allowed_products' in prefetched:
+            return len(prefetched['allowed_products']) > 0
+        return self.allowed_products.exists()
+
+    def get_eligible_allowed_products(self):
+        """Returns active, sellable products explicitly assigned to this question."""
+        return self.allowed_products.filter(is_active=True, sellable=True).order_by('name')
+
+    def get_effective_products_pool(self):
+        """
+        Authoritative active+sellable product pool for a `suggested_products` question:
+        1. If this question is restricted (`restrict_products=True` or has `allowed_products`),
+           return ONLY its eligible active+sellable `allowed_products`.
+        2. Otherwise (unrestricted), fall back to `template.get_suggested_products_pool()`
+           so existing templates preserve 100% of their legacy behavior.
+        """
+        if self.is_product_restricted:
+            return self.get_eligible_allowed_products()
+        if self.template_id:
+            return self.template.get_suggested_products_pool()
+        from catalog.models import Product
+        return Product.get_eligible_for_visits()
 
 
 class PlannedVisitDay(models.Model):

@@ -1,450 +1,494 @@
-import datetime
-from django.shortcuts import render
+"""
+Views for the redesigned WEA Pharma ERP Reports System & Global Reports Settings.
+
+- `/reports/` (`reports_hub`): Shortcut gallery of active global `ReportDefinition`s.
+- `/reports/<slug>/` (`report_detail`): Dynamic scoped report runner.
+- `/reports/<slug>/export/` (`report_export`): Unified PDF & Excel export with audit logging.
+- `/settings/reports/` (`reports_settings_*`): Global admin CRUD & configuration for report definitions.
+"""
+
+import re
+import uuid
+
+from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.utils import timezone
+from django.core.exceptions import ValidationError
+from django.core.paginator import Paginator
+from django.http import Http404, JsonResponse
+from django.shortcuts import get_object_or_404, redirect, render
+from django.utils.text import slugify
+from django.views.decorators.http import require_POST
 
-from accounts.permissions import require_permission, get_scoped_queryset
-from accounts.models import User
-from master_data.models import Area
-from .services import (
-    parse_date_range,
-    get_ar_aging_report_data,
-    get_trial_balance_report_data,
-    get_agreements_roi_report_data,
-    get_customer_360_report_data,
-    get_delivery_stock_availability_report_data,
-    get_net_sales_profitability_report_data,
-    get_item_purchases_report_data,
-    get_item_sales_by_customer_report_data,
-    export_to_excel_response,
-)
+from accounts.permissions import get_scoped_queryset, has_perm_or_admin, require_permission
+from accounts.services import AuditLogService
+from contacts.models import Contact
+from master_data.excel_utils import export_structured_report_excel
+from master_data.pdf_builder import pdf_http_response, render_report_payload_to_pdf
+from reports.engine import execute_report
+from reports.filter_registry import FILTER_REGISTRY, normalize_filter_config
+from reports.models import ReportDefinition
+from reports.section_registry import SECTION_MAP, SECTION_REGISTRY, normalize_enabled_sections
+from reports.visit_analytics import ACTIVE_ELIGIBLE_ACCOUNT_Q, UNCLASSIFIED_GROUP_CODE
 
 
-REPORTS_METADATA = [
-    {'code': 'ar_aging', 'title': 'أعمار الديون (AR Aging)', 'url_name': 'report_ar_aging', 'category': 'financial', 'perm': 'reports:financial/view'},
-    {'code': 'trial_balance', 'title': 'ميزان المراجعة للعملاء (Trial Balance)', 'url_name': 'report_trial_balance', 'category': 'financial', 'perm': 'reports:financial/view'},
-    {'code': 'net_sales', 'title': 'صافي مبيعات الأصناف وربحية المنتجات', 'url_name': 'report_net_sales', 'category': 'sales', 'perm': 'reports:sales/view'},
-    {'code': 'customer_360', 'title': 'ملخص العميل الشامل (Customer 360)', 'url_name': 'report_customer_360', 'category': 'sales', 'perm': 'reports:sales/view'},
-    {'code': 'item_sales_by_customer', 'title': 'مبيعات الأصناف حسب العملاء', 'url_name': 'report_item_sales_by_customer', 'category': 'sales', 'perm': 'reports:sales/view'},
-    {'code': 'delivery_stock', 'title': 'متابعة التسليمات وتوفر المخزون', 'url_name': 'report_delivery_stock', 'category': 'inventory', 'perm': 'reports:inventory/view'},
-    {'code': 'item_purchases', 'title': 'مشتريات الأصناف والموردين', 'url_name': 'report_item_purchases', 'category': 'inventory', 'perm': 'reports:inventory/view'},
-    {'code': 'agreements_roi', 'title': 'تحقيق الاتفاقيات وعائد الاستثمار (ROI)', 'url_name': 'report_agreements_roi', 'category': 'activities', 'perm': 'reports:activities/view'},
-]
+MAX_EXPORT_RANGE_DAYS = 732
 
+
+# ==============================================================================
+# 1. REPORTS HUB & DYNAMIC REPORT RUNNER
+# ==============================================================================
 
 @login_required
 @require_permission('reports:hub/view')
 def reports_hub(request):
     """
-    Main Reports Hub listing the 13 standalone business and financial reports grouped into:
-    - Financial & Accounting
-    - Sales & Commercial
-    - Supply Chain & Logistics
-    - Medical Activities & Promotions
+    Display active global report shortcuts (built-in + admin-created custom reports).
     """
-    return render(request, 'reports/reports_hub.html', {'reports': REPORTS_METADATA})
-
-
-# ==============================================================================
-# REPORT 1: AR AGING (أعمار الديون)
-# ==============================================================================
-
-def _parse_ar_aging_filters(request):
-    from accounts.scope_service import ScopeResolutionService
-    from master_data.filter_utils import parse_single_int
-    area_id = parse_single_int(request.GET, 'area', 'area_id')
-    brick_id = parse_single_int(request.GET, 'brick', 'brick_id')
-    rep_id = parse_single_int(request.GET, 'rep', 'rep_id')
-    overdue_only = request.GET.get('overdue_only') == '1'
-
-    if area_id and not ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'sales').filter(id=area_id).exists():
-        area_id = None
-    if brick_id and not ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'sales').filter(id=brick_id).exists():
-        brick_id = None
-    if rep_id and not get_scoped_queryset(User.objects.filter(is_active=True), request.user).filter(id=rep_id).exists():
-        rep_id = None
-
-    return {
-        'area_id': area_id,
-        'brick_id': brick_id,
-        'rep_id': rep_id,
-        'overdue_only': overdue_only,
-    }
-
-
-@login_required
-@require_permission('reports:financial/view')
-def report_ar_aging(request):
-    from accounts.scope_service import ScopeResolutionService
-    filters = _parse_ar_aging_filters(request)
-    data = get_ar_aging_report_data(request.user, filters)
-
-    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'sales')
-    reps = get_scoped_queryset(User.objects.filter(is_active=True), request.user).filter(role__is_sales_team=True)
+    active_defs = list(ReportDefinition.objects.filter(is_active=True).order_by('display_order', 'id'))
+    builtin_reports = [r for r in active_defs if r.is_builtin]
+    custom_reports = [r for r in active_defs if not r.is_builtin]
 
     context = {
-        'rows': data['rows'],
-        'summary': data['summary'],
-        'areas': areas,
-        'reps': reps,
-        'selected_area': filters['area_id'] or '',
-        'selected_brick': filters['brick_id'] or '',
-        'selected_rep': filters['rep_id'] or '',
-        'overdue_only': filters['overdue_only'],
+        'builtin_reports': builtin_reports,
+        'custom_reports': custom_reports,
+        'total_reports': len(active_defs),
+        'can_manage_reports': has_perm_or_admin(request.user, 'settings:reports/manage'),
+        'can_export_reports': has_perm_or_admin(request.user, 'reports:hub/export'),
+        'can_view_performance': has_perm_or_admin(request.user, 'performance:overview/view'),
     }
-    return render(request, 'reports/report_ar_aging.html', context)
+    return render(request, 'reports/reports_hub.html', context)
 
 
 @login_required
-@require_permission('reports:financial/export')
-def report_ar_aging_export(request):
-    data = get_ar_aging_report_data(request.user, _parse_ar_aging_filters(request))
-    headers = [
-        "كود العميل", "اسم العميل", "التصنيف", "المنطقة / المربع", "المندوب",
-        "الحد الائتماني", "إجمالي المديونية", "إجمالي المتأخرات", "متأخر (1-30 يوم)",
-        "متأخر (31-60 يوم)", "متأخر (61-90 يوم)", "متأخر (91-120 يوم)", "متأخر (>120 يوم)"
-    ]
-    rows = [
-        [
-            r['code'], r['customer_name'], r['category'], r['brick'], r['rep_name'],
-            r['credit_limit'], r['current_balance'], r['overdue_balance'],
-            r['bucket_1_30'], r['bucket_31_60'], r['bucket_61_90'], r['bucket_91_120'], r['bucket_over_120']
-        ]
-        for r in data['rows']
-    ]
-    summary_row = [
-        "الإجمالي", "", "", "", "", "",
-        data['summary']['total_receivables'], data['summary']['total_overdue'],
-        data['summary']['bucket_1_30'], data['summary']['bucket_31_60'],
-        data['summary']['bucket_61_90'], data['summary']['bucket_91_120'], data['summary']['bucket_over_120']
-    ]
-    return export_to_excel_response("AR_Aging_Report", "أعمار الديون", headers, rows, summary_row)
+@require_permission('reports:hub/view')
+def reports_contacts_search_api(request):
+    """
+    Strictly scoped live customer/lead search for report customer inputs.
+    Reuses the exact same `ACTIVE_ELIGIBLE_ACCOUNT_Q` + `get_scoped_queryset` rules.
+    """
+    q = (request.GET.get('q') or '').strip()
+    qs = get_scoped_queryset(
+        Contact.objects.filter(ACTIVE_ELIGIBLE_ACCOUNT_Q).select_related('area', 'brick'),
+        request.user,
+        'contact',
+    )
+    if q:
+        from master_data.search_utils import filter_by_arabic_search
+        qs = filter_by_arabic_search(
+            qs,
+            ['name', 'code', 'mobile', 'account_type'],
+            q,
+            raw_fields=['code', 'mobile'],
+            numeric_id_field='serial_num',
+        ).distinct()
+    results = []
+    for c in qs.order_by('name')[:30]:
+        loc = c.brick.name if c.brick else (c.area.name if c.area else '')
+        results.append({
+            'id': c.id,
+            'name': c.name,
+            'code': c.code or f"#{c.serial_num}",
+            'account_type': c.account_type or '',
+            'status': c.status,
+            'location': loc,
+        })
+    return JsonResponse({'results': results})
+
+
+def _paginate_report_sections_for_screen(request, sections, default_per_page=20, max_per_page=100):
+    """
+    Paginate all `table` and `grouped_table` sections for HTML display without
+    mutating summary totals or affecting PDF/Excel full-dataset exports.
+    Uses independent per-section page query params (`page_<key>`) so multiple
+    tables on the same report paginate cleanly without resetting each other.
+    """
+    try:
+        per_page = int(request.GET.get('per_page') or default_per_page)
+    except (TypeError, ValueError):
+        per_page = default_per_page
+    per_page = max(5, min(per_page, max_per_page))
+
+    for sec in sections:
+        kind = sec.get('kind')
+        sec_key = sec.get('key') or 'sec'
+        if kind == 'table':
+            all_rows = list(sec.get('rows') or [])
+            sec['total_rows'] = len(all_rows)
+            param_name = f"page_{sec_key}"
+            paginator = Paginator(all_rows, per_page)
+            page_obj = paginator.get_page(request.GET.get(param_name) or 1)
+            sec['rows'] = list(page_obj.object_list)
+            sec['page_obj'] = page_obj
+            sec['page_param'] = param_name
+        elif kind == 'grouped_table':
+            for grp in (sec.get('groups') or []):
+                g_rows = list(grp.get('rows') or [])
+                grp['total_rows'] = len(g_rows)
+                g_key = str(grp.get('key') or 'g')
+                param_name = f"page_{sec_key}_{g_key}"
+                paginator = Paginator(g_rows, per_page)
+                page_obj = paginator.get_page(request.GET.get(param_name) or 1)
+                grp['rows'] = list(page_obj.object_list)
+                grp['page_obj'] = page_obj
+                grp['page_param'] = param_name
+    return per_page
 
 
 @login_required
-@require_permission('reports:financial/view')
-def report_ar_aging_print(request):
-    data = get_ar_aging_report_data(request.user, _parse_ar_aging_filters(request))
-    return render(request, 'reports/report_ar_aging_print.html', {'rows': data['rows'], 'summary': data['summary']})
+@require_permission('reports:hub/view')
+def report_detail(request, slug):
+    """
+    Render a global `ReportDefinition` (built-in or custom) with scoped inputs,
+    paginated screen tables, and structured sections. Disabled definitions cannot be executed.
+    """
+    report_def = get_object_or_404(ReportDefinition, slug=slug, is_active=True)
+    result = execute_report(request, report_def)
+    rf = result['rf']
+    sections = result['payload']['sections']
+    per_page = _paginate_report_sections_for_screen(request, sections) if result['ready'] else 20
 
+    group_choices = [
+        {'key': str(g.id), 'name': g.name}
+        for g in (rf.get('active_groups') or [])
+    ] + [{'key': UNCLASSIFIED_GROUP_CODE, 'name': 'أنواع أخرى غير مصنفة'}]
 
-# ==============================================================================
-# REPORT 2: CUSTOMERS TRIAL BALANCE (ميزان المراجعة للعملاء)
-# ==============================================================================
-
-@login_required
-@require_permission('reports:financial/view')
-def report_trial_balance(request):
-    from master_data.filter_utils import parse_single_int
-    period = request.GET.get('period', 'this_month')
-    start_str = request.GET.get('start_date')
-    end_str = request.GET.get('end_date')
-    area_id = parse_single_int(request.GET, 'area', 'area_id')
-
-    start_date, end_date, _, _, period_label = parse_date_range(period, start_str, end_str)
-    data = get_trial_balance_report_data(request.user, start_date, end_date, {'area_id': area_id})
-
-    from accounts.scope_service import ScopeResolutionService
-    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'sales')
+    selected_group_keys = result['selected_export_groups']
+    if selected_group_keys is None:
+        selected_group_keys = [g['key'] for g in group_choices]
 
     context = {
-        'rows': data['rows'],
-        'summary': data['summary'],
-        'period': period,
-        'period_label': period_label,
-        'start_date': start_date.isoformat(),
-        'end_date': end_date.isoformat(),
-        'areas': areas,
-        'selected_area': area_id or '',
+        'report_def': report_def,
+        'ready': result['ready'],
+        'missing_filters': result['missing_filters'],
+        'rf': rf,
+        'period': rf['period'],
+        'period_label': rf['period_label'],
+        'start_date': rf['start_date_str'],
+        'end_date': rf['end_date_str'],
+        'filter_specs': result['filter_specs'],
+        'enabled_filter_keys': result['enabled_filter_keys'],
+        'coverage_tab': result['coverage_tab'],
+        'group_choices': group_choices,
+        'selected_group_keys': selected_group_keys,
+        'payload': result['payload'],
+        'sections': sections,
+        'per_page': per_page,
+        'has_coverage_section': 'coverage_list' in (report_def.enabled_sections or []),
+        'can_export_reports': has_perm_or_admin(request.user, 'reports:hub/export'),
+        'can_manage_reports': has_perm_or_admin(request.user, 'settings:reports/manage'),
     }
-    return render(request, 'reports/report_trial_balance.html', context)
+    return render(request, 'reports/report_runner.html', context)
 
 
 @login_required
-@require_permission('reports:financial/export')
-def report_trial_balance_export(request):
-    from master_data.filter_utils import parse_single_int
-    start_date, end_date, _, _, _ = parse_date_range(request.GET.get('period'), request.GET.get('start_date'), request.GET.get('end_date'))
-    tb_filters = {
-        'area_id': parse_single_int(request.GET, 'area', 'area_id'),
-        'search': request.GET.get('search', ''),
-    }
-    data = get_trial_balance_report_data(request.user, start_date, end_date, tb_filters)
+@require_permission('reports:hub/export')
+def report_export(request, slug):
+    """
+    Unified PDF & Excel export for any active `ReportDefinition`.
+    Reuses the exact `execute_report` payload so screen, PDF, and Excel never drift,
+    enforces all section permissions & DataScope, checks date span, and writes audit logs.
+    """
+    report_def = get_object_or_404(ReportDefinition, slug=slug, is_active=True)
+    export_format = (request.GET.get('export_format') or request.GET.get('format') or report_def.default_export_format or 'pdf').strip().lower()
+    if export_format not in ('pdf', 'excel'):
+        export_format = 'pdf'
 
-    headers = ["كود العميل", "اسم العميل", "التصنيف", "التخصص", "المنطقة", "الرصيد الافتتاحي (ج.م)", "إجمالي المدين / مبيعات (ج.م)", "إجمالي الدائن / تحصيلات (ج.م)", "رصيد الإقفال الحالي (ج.م)"]
-    rows = [
-        [r['code'], r['name'], r['category'], r['specialty'], r['brick'], r['opening_balance'], r['debit'], r['credit'], r['closing_balance']]
-        for r in data['rows']
-    ]
-    summary_row = [
-        "الإجمالي العام", "", "", "", "",
-        data['summary']['total_opening'], data['summary']['total_debit'], data['summary']['total_credit'], data['summary']['total_closing']
-    ]
-    return export_to_excel_response(f"Trial_Balance_{start_date}_{end_date}", "ميزان المراجعة للعملاء", headers, rows, summary_row)
+    result = execute_report(request, report_def)
+    rf = result['rf']
 
+    span_days = (rf['end_date'] - rf['start_date']).days + 1
+    if span_days > MAX_EXPORT_RANGE_DAYS:
+        msg = f"لا يمكن تصدير فترة تزيد عن {MAX_EXPORT_RANGE_DAYS} يوماً في ملف واحد."
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+            return JsonResponse({'success': False, 'message': msg}, status=400)
+        messages.error(request, msg)
+        return redirect('report_detail', slug=slug)
 
-@login_required
-@require_permission('reports:financial/view')
-def report_trial_balance_print(request):
-    from master_data.filter_utils import parse_single_int
-    start_date, end_date, _, _, _ = parse_date_range(request.GET.get('period'), request.GET.get('start_date'), request.GET.get('end_date'))
-    tb_filters = {
-        'area_id': parse_single_int(request.GET, 'area', 'area_id'),
-        'search': request.GET.get('search', ''),
-    }
-    data = get_trial_balance_report_data(request.user, start_date, end_date, tb_filters)
-    return render(request, 'reports/report_trial_balance_print.html', {'rows': data['rows'], 'summary': data['summary'], 'start_date': start_date, 'end_date': end_date})
+    if not result['ready']:
+        msg = "يرجى استكمال المدخلات المطلوبة قبل التصدير: " + "، ".join(result['missing_filters'])
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+            return JsonResponse({'success': False, 'message': msg}, status=400)
+        messages.error(request, msg)
+        return redirect('report_detail', slug=slug)
+
+    payload = result['payload']
+
+    AuditLogService.log(
+        action_type='REPORT_EXPORTED',
+        module='reports',
+        actor=request.user,
+        record_id=str(report_def.pk),
+        record_name=report_def.name,
+        new_values={
+            'slug': report_def.slug,
+            'format': export_format,
+            'start_date': rf['start_date_str'],
+            'end_date': rf['end_date_str'],
+            'sections_exported': [s.get('key') for s in payload['sections'] if s.get('kind') != 'restricted'],
+        },
+        description=f"تصدير تقرير «{report_def.name}» ({export_format.upper()})",
+        status='SUCCESS',
+        request=request,
+    )
+
+    if export_format == 'excel':
+        return export_structured_report_excel(payload, filename=payload['filename_prefix'], user=request.user)
+
+    pdf_bytes, pdf_name = render_report_payload_to_pdf(payload, user=request.user, orientation='auto')
+    return pdf_http_response(request, pdf_bytes, pdf_name)
 
 
 # ==============================================================================
-# REPORT 3: AGREEMENTS ACHIEVEMENT & ROI (تحقيق الاتفاقيات وعائد الاستثمار)
+# 2. GLOBAL REPORTS SETTINGS (/settings/reports/)
 # ==============================================================================
 
-@login_required
-@require_permission('reports:activities/view')
-def report_agreements_roi(request):
-    period = request.GET.get('period', 'year')
-    start_str = request.GET.get('start_date')
-    end_str = request.GET.get('end_date')
-
-    start_date, end_date, _, _, period_label = parse_date_range(period, start_str, end_str)
-    data = get_agreements_roi_report_data(request.user, start_date, end_date)
-
-    context = {
-        'rows': data['rows'],
-        'summary': data['summary'],
-        'period': period,
-        'period_label': period_label,
-        'start_date': start_date.isoformat(),
-        'end_date': end_date.isoformat(),
-    }
-    return render(request, 'reports/report_agreements_roi.html', context)
+ICON_CHOICES = [
+    ('summarize', 'تقرير عام'),
+    ('person_play', 'أداء مستخدم'),
+    ('clinical_notes', 'نشاط ميداني'),
+    ('account_balance_wallet', 'تقرير مالي'),
+    ('groups_2', 'حالة الحسابات'),
+    ('fact_check', 'تغطية وزيارات'),
+    ('insights', 'تحليلات'),
+    ('monitoring', 'مؤشرات أداء'),
+]
 
 
-@login_required
-@require_permission('reports:activities/export')
-def report_agreements_roi_export(request):
-    start_date, end_date, _, _, _ = parse_date_range(request.GET.get('period', 'year'), request.GET.get('start_date'), request.GET.get('end_date'))
-    data = get_agreements_roi_report_data(request.user, start_date, end_date)
+def _generate_unique_slug(name, fallback_prefix='custom-report'):
+    base = slugify(name or '', allow_unicode=False)
+    base = re.sub(r'[^a-z0-9\-]+', '-', base).strip('-')[:60]
+    if not base:
+        base = f"{fallback_prefix}-{uuid.uuid4().hex[:6]}"
+    candidate = base
+    idx = 2
+    while ReportDefinition.objects.filter(slug=candidate).exists():
+        candidate = f"{base[:54]}-{idx}"
+        idx += 1
+    return candidate
 
-    headers = ["رقم الاتفاقية", "العنوان", "العميل", "النوع", "المندوب", "تاريخ الاتفاقية", "الميزانية المعتمدة (ج.م)", "المبيعات المحققة (ج.م)", "نسبة التحقيق %", "عائد الاستثمار ROI %", "الحالة"]
-    rows = [
-        [r['serial_num'], r['title'], r['customer_name'], r['type_name'], r['rep_name'], r['date'], r['budget'], r['actual_sales'], f"{r['ach_pct']}%", f"{r['roi_pct']}%", r['status']]
-        for r in data['rows']
+
+def _parse_report_definition_post(request, instance=None):
+    name = (request.POST.get('name') or '').strip()
+    description = (request.POST.get('description') or '').strip()
+    icon = (request.POST.get('icon') or 'summarize').strip()[:60]
+    default_export_format = (request.POST.get('default_export_format') or 'pdf').strip().lower()
+    if default_export_format not in ('pdf', 'excel'):
+        default_export_format = 'pdf'
+    is_active = request.POST.get('is_active') in ('1', 'true', 'on', 'yes')
+
+    try:
+        display_order = max(1, int(request.POST.get('display_order') or 10))
+    except (TypeError, ValueError):
+        display_order = 10
+
+    # Filters: enabled checkboxes + required checkboxes
+    enabled_f_keys = request.POST.getlist('enabled_filters')
+    required_f_keys = set(request.POST.getlist('required_filters'))
+    raw_filters = [
+        {'key': fk, 'required': fk in required_f_keys}
+        for fk in enabled_f_keys
     ]
-    summary_row = ["الإجمالي", "", "", "", "", "", data['summary']['total_budget'], data['summary']['total_actual_sales'], f"{data['summary']['overall_ach_pct']}%", f"{data['summary']['overall_roi_pct']}%", ""]
-    return export_to_excel_response(f"Agreements_ROI_{start_date}_{end_date}", "تحقيق الاتفاقيات", headers, rows, summary_row)
+    filter_config = normalize_filter_config(raw_filters)
 
+    # Ordered sections: comma-separated `sections_order` OR checkbox list `enabled_sections`
+    order_raw = (request.POST.get('sections_order') or '').strip()
+    checked_secs = set(request.POST.getlist('enabled_sections'))
+    if order_raw:
+        ordered_keys = [k.strip() for k in order_raw.split(',') if k.strip() and k.strip() in checked_secs]
+        # Append any checked section not in order_raw
+        for k in request.POST.getlist('enabled_sections'):
+            if k not in ordered_keys:
+                ordered_keys.append(k)
+    else:
+        ordered_keys = list(request.POST.getlist('enabled_sections'))
+    enabled_sections = normalize_enabled_sections(ordered_keys)
 
-# ==============================================================================
-# REPORT 5: CUSTOMER 360 (ملخص العملاء 360)
-# ==============================================================================
+    default_filters = {}
+    def_period = (request.POST.get('default_period') or '').strip()
+    if def_period:
+        default_filters['period'] = def_period
+    def_status = (request.POST.get('default_account_status') or '').strip()
+    if def_status in ('all', 'customer', 'lead'):
+        default_filters['account_status'] = def_status
+
+    if not name:
+        raise ValueError("اسم التقرير مطلوب.")
+    if not enabled_sections:
+        raise ValueError("يجب اختيار قسم واحد على الأقل للتقرير.")
+
+    obj = instance or ReportDefinition(is_builtin=False)
+    if not obj.pk:
+        raw_slug = (request.POST.get('slug') or '').strip()
+        obj.slug = _generate_unique_slug(raw_slug or name)
+    obj.name = name
+    obj.description = description
+    obj.icon = icon
+    obj.default_export_format = default_export_format
+    obj.is_active = is_active
+    obj.display_order = display_order
+    obj.filter_config = filter_config
+    obj.enabled_sections = enabled_sections
+    obj.default_filters = default_filters
+    if not obj.pk:
+        obj.created_by = request.user
+    obj.updated_by = request.user
+    obj.full_clean()
+    return obj
+
 
 @login_required
-@require_permission('reports:sales/view')
-def report_customer_360(request):
-    from master_data.filter_utils import parse_single_int
-    period = request.GET.get('period', 'this_month')
-    start_date, end_date, _, _, period_label = parse_date_range(period, request.GET.get('start_date'), request.GET.get('end_date'))
-    area_id = parse_single_int(request.GET, 'area', 'area_id')
-
-    data = get_customer_360_report_data(request.user, start_date, end_date, {'area_id': area_id})
-    from accounts.scope_service import ScopeResolutionService
-    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'sales')
-
-    context = {
-        'rows': data['rows'],
-        'summary': data['summary'],
-        'period': period,
-        'period_label': period_label,
-        'start_date': start_date.isoformat(),
-        'end_date': end_date.isoformat(),
-        'areas': areas,
-        'selected_area': area_id or '',
-    }
-    return render(request, 'reports/report_customer_360.html', context)
-
-
-@login_required
-@require_permission('reports:sales/export')
-def report_customer_360_export(request):
-    start_date, end_date, _, _, _ = parse_date_range(request.GET.get('period'), request.GET.get('start_date'), request.GET.get('end_date'))
-    c360_filters = {
-        'area_id': request.GET.get('area') or request.GET.get('area_id'),
-        'search': request.GET.get('search', ''),
-    }
-    data = get_customer_360_report_data(request.user, start_date, end_date, c360_filters)
-
-    headers = [
-        "كود العميل", "الاسم", "نوع الحساب", "التصنيف", "التخصص", "المحافظة", "المربع",
-        "المندوب", "الزيارات", "أوامر البيع", "إجمالي المبيعات", "صافي المبيعات",
-        "المرتجعات", "التحصيلات", "الرصيد المدين", "الديون المتأخرة", "الحد الائتماني", "نسبة الاستهلاك %"
-    ]
-    rows = [
-        [
-            r['code'], r['name'], r['account_type'], r['category'], r['specialty'], r['governorate'], r['brick'],
-            r['rep_name'], r['visits_cnt'], r['orders_cnt'], r['gross_sales'], r['net_sales'],
-            r['returns_total'], r['collections_total'], r['balance'], r['overdue'], r['credit_limit'], f"{r['util_pct']}%"
-        ]
-        for r in data['rows']
-    ]
-    summary_row = [
-        "الإجمالي", "", "", "", "", "", "", "", "", "", "",
-        data['summary']['total_net_sales'], "", data['summary']['total_collections'], data['summary']['total_debt'], "", "", ""
-    ]
-    return export_to_excel_response(f"Customer_360_{start_date}_{end_date}", "ملخص العملاء 360", headers, rows, summary_row)
-
-
-# ==============================================================================
-# REPORT 6: BUNDLES & PROMOTIONS (أداء العروض والخصومات)
-# ==============================================================================
-
-@login_required
-@require_permission('reports:inventory/view')
-def report_delivery_stock(request):
-    from inventory.models import Warehouse
-    warehouse_id = request.GET.get('warehouse_id')
-    data = get_delivery_stock_availability_report_data(request.user, filters={'warehouse_id': warehouse_id})
-    warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse').order_by('name')
-    return render(request, 'reports/report_delivery_stock.html', {
-        'rows': data['rows'],
-        'summary': data['summary'],
-        'warehouses': warehouses,
-        'selected_warehouse': warehouse_id,
+@require_permission('settings:reports/manage')
+def reports_settings_list(request):
+    """Global Reports Configuration Hub under `/settings/reports/`."""
+    definitions = list(ReportDefinition.objects.all().order_by('display_order', 'id'))
+    for d in definitions:
+        d.section_labels = [SECTION_MAP[k]['label'] for k in (d.enabled_sections or []) if k in SECTION_MAP]
+    return render(request, 'settings/reports_settings.html', {
+        'definitions': definitions,
+        'section_registry': SECTION_REGISTRY,
     })
 
 
 @login_required
-@require_permission('reports:inventory/export')
-def report_delivery_stock_export(request):
-    warehouse_id = request.GET.get('warehouse_id')
-    data = get_delivery_stock_availability_report_data(request.user, filters={'warehouse_id': warehouse_id})
-    headers = ["كود الصنف", "اسم الصنف", "الكمية المطلوبة (طلبيات معلقة)", "المتاح بالمخزن (On-Hand)", "المحجوز", "الرصيد الحر المتاح", "حالة التوفر", "الطلبيات المتأثرة"]
-    rows = [
-        [r['code'], r['name'], r['ordered_qty'], r['on_hand'], r['reserved'], r['available'], r['status'], r['impacted_orders']]
-        for r in data['rows']
-    ]
-    return export_to_excel_response("Stock_Availability_Delivery", "توفر المخزون والتسليمات", headers, rows)
+@require_permission('settings:reports/manage')
+def reports_settings_create(request):
+    """Create a new global custom `ReportDefinition`."""
+    if request.method == 'POST':
+        try:
+            obj = _parse_report_definition_post(request)
+            obj.save()
+            AuditLogService.log(
+                action_type='REPORT_DEF_CREATED',
+                module='settings',
+                actor=request.user,
+                record_id=str(obj.pk),
+                record_name=obj.name,
+                new_values={'slug': obj.slug, 'sections': obj.enabled_sections, 'filters': obj.filter_config},
+                description=f"إنشاء تعريف تقرير جديد: {obj.name}",
+                status='SUCCESS',
+                request=request,
+            )
+            messages.success(request, f"تم إنشاء التقرير «{obj.name}» بنجاح.")
+            return redirect('reports_settings_list')
+        except (ValueError, ValidationError) as exc:
+            messages.error(request, str(exc))
 
-
-# ==============================================================================
-# REPORT 9: NET ITEM SALES & PROFITABILITY (صافي المبيعات وربحية الأصناف)
-# ==============================================================================
-
-@login_required
-@require_permission('reports:sales/view')
-def report_net_sales(request):
-    period = request.GET.get('period', 'this_month')
-    start_date, end_date, _, _, period_label = parse_date_range(period, request.GET.get('start_date'), request.GET.get('end_date'))
-    data = get_net_sales_profitability_report_data(request.user, start_date, end_date)
-
-    context = {
-        'rows': data['rows'],
-        'summary': data['summary'],
-        'period': period,
-        'period_label': period_label,
-        'start_date': start_date.isoformat(),
-        'end_date': end_date.isoformat(),
-    }
-    return render(request, 'reports/report_net_sales.html', context)
-
-
-@login_required
-@require_permission('reports:sales/export')
-def report_net_sales_export(request):
-    start_date, end_date, _, _, _ = parse_date_range(request.GET.get('period'), request.GET.get('start_date'), request.GET.get('end_date'))
-    data = get_net_sales_profitability_report_data(request.user, start_date, end_date)
-
-    headers = [
-        "كود الصنف", "اسم الصنف", "الكمية المسلمة", "المبيعات المسلمة", "كمية المرتجعات",
-        "قيمة المرتجعات", "صافي الكمية المباعة", "صافي قيمة المبيعات (ج.م)", "تكلفة الوحدة (ج.م)",
-        "إجمالي تكلفة المبيعات COGS", "مجمل الربح (ج.م)", "هامش الربح %", "السعر الرسمي للجمهور"
-    ]
-    rows = [
-        [
-            r['code'], r['name'], r['delivered_qty'], r['delivered_sales'], r['return_qty'],
-            r['return_val'], r['net_qty'], r['net_sales'], r['unit_cost'],
-            r['cogs'], r['gross_profit'], f"{r['margin_pct']}%", r['retail_price']
-        ]
-        for r in data['rows']
-    ]
-    summary_row = [
-        "الإجمالي العام", "", "", data['summary']['total_gross_sales'], "", "", "",
-        data['summary']['total_net_sales'], "", data['summary']['total_cogs'],
-        data['summary']['total_gross_profit'], f"{data['summary']['overall_margin_pct']}%", ""
-    ]
-    return export_to_excel_response(f"Net_Sales_Profitability_{start_date}_{end_date}", "صافي مبيعات الأصناف والربحية", headers, rows, summary_row)
-
-
-# ==============================================================================
-# REPORT 10: ITEM PURCHASES & VENDOR ANALYTICS (مشتريات الأصناف وتحليلات الموردين)
-# ==============================================================================
-
-@login_required
-@require_permission('reports:inventory/view')
-def report_item_purchases(request):
-    period = request.GET.get('period', 'this_month')
-    start_date, end_date, _, _, period_label = parse_date_range(period, request.GET.get('start_date'), request.GET.get('end_date'))
-    data = get_item_purchases_report_data(request.user, start_date, end_date)
-
-    context = {
-        'rows': data['rows'],
-        'summary': data['summary'],
-        'period': period,
-        'period_label': period_label,
-        'start_date': start_date.isoformat(),
-        'end_date': end_date.isoformat(),
-    }
-    return render(request, 'reports/report_item_purchases.html', context)
+    return render(request, 'settings/report_definition_form.html', {
+        'is_edit': False,
+        'report_def': None,
+        'filter_registry': FILTER_REGISTRY,
+        'section_registry': SECTION_REGISTRY,
+        'icon_choices': ICON_CHOICES,
+        'enabled_filter_keys': {'date_range'},
+        'required_filter_keys': {'date_range'},
+        'selected_sections': ['visit_kpis', 'coverage_list'],
+    })
 
 
 @login_required
-@require_permission('reports:inventory/export')
-def report_item_purchases_export(request):
-    start_date, end_date, _, _, _ = parse_date_range(request.GET.get('period'), request.GET.get('start_date'), request.GET.get('end_date'))
-    data = get_item_purchases_report_data(request.user, start_date, end_date)
+@require_permission('settings:reports/manage')
+def reports_settings_edit(request, pk):
+    """Edit any global `ReportDefinition` (built-in or custom)."""
+    report_def = get_object_or_404(ReportDefinition, pk=pk)
+    if request.method == 'POST':
+        try:
+            old_snap = {
+                'name': report_def.name,
+                'sections': report_def.enabled_sections,
+                'filters': report_def.filter_config,
+                'is_active': report_def.is_active,
+            }
+            obj = _parse_report_definition_post(request, instance=report_def)
+            obj.save()
+            AuditLogService.log(
+                action_type='REPORT_DEF_UPDATED',
+                module='settings',
+                actor=request.user,
+                record_id=str(obj.pk),
+                record_name=obj.name,
+                previous_values=old_snap,
+                new_values={
+                    'name': obj.name,
+                    'sections': obj.enabled_sections,
+                    'filters': obj.filter_config,
+                    'is_active': obj.is_active,
+                },
+                description=f"تحديث إعدادات التقرير: {obj.name}",
+                status='SUCCESS',
+                request=request,
+            )
+            messages.success(request, f"تم حفظ إعدادات التقرير «{obj.name}» وتطبيقها على مستوى النظام.")
+            return redirect('reports_settings_list')
+        except (ValueError, ValidationError) as exc:
+            messages.error(request, str(exc))
 
-    headers = ["كود الصنف", "اسم الصنف", "المورد", "الكمية المشتراة", "إجمالي المنصرف (ج.م)", "متوسط سعر الشراء للوحدة", "الرصيد الحالي بالمخزن"]
-    rows = [
-        [r['code'], r['name'], r['supplier_name'], r['quantity'], r['spend'], r['avg_cost'], r['current_stock']]
-        for r in data['rows']
+    enabled_f_keys = {f['key'] for f in (report_def.filter_config or []) if isinstance(f, dict)}
+    required_f_keys = {f['key'] for f in (report_def.filter_config or []) if isinstance(f, dict) and f.get('required')}
+    selected_sections = list(report_def.enabled_sections or [])
+
+    # Order sections so selected appear first in their saved order, followed by unselected
+    ordered_registry = [SECTION_MAP[k] for k in selected_sections if k in SECTION_MAP] + [
+        s for s in SECTION_REGISTRY if s['key'] not in selected_sections
     ]
-    summary_row = ["الإجمالي", "", "", "", data['summary']['total_spend'], "", ""]
-    return export_to_excel_response(f"Item_Purchases_{start_date}_{end_date}", "مشتريات الأصناف والموردين", headers, rows, summary_row)
 
+    return render(request, 'settings/report_definition_form.html', {
+        'is_edit': True,
+        'report_def': report_def,
+        'filter_registry': FILTER_REGISTRY,
+        'section_registry': ordered_registry,
+        'icon_choices': ICON_CHOICES,
+        'enabled_filter_keys': enabled_f_keys,
+        'required_filter_keys': required_f_keys,
+        'selected_sections': selected_sections,
+    })
 
-# ==============================================================================
-# REPORT 11: ITEM SALES BY CUSTOMER (مبيعات الأصناف حسب العملاء)
-# ==============================================================================
 
 @login_required
-@require_permission('reports:sales/view')
-def report_item_sales_by_customer(request):
-    period = request.GET.get('period', 'this_month')
-    start_date, end_date, _, _, period_label = parse_date_range(period, request.GET.get('start_date'), request.GET.get('end_date'))
-    data = get_item_sales_by_customer_report_data(request.user, start_date, end_date)
-
-    context = {
-        'rows': data['rows'],
-        'summary': data['summary'],
-        'period': period,
-        'period_label': period_label,
-        'start_date': start_date.isoformat(),
-        'end_date': end_date.isoformat(),
-    }
-    return render(request, 'reports/report_item_sales_by_customer.html', context)
+@require_POST
+@require_permission('settings:reports/manage')
+def reports_settings_toggle(request, pk):
+    """Enable or disable a global `ReportDefinition`."""
+    report_def = get_object_or_404(ReportDefinition, pk=pk)
+    report_def.is_active = not report_def.is_active
+    report_def.updated_by = request.user
+    report_def.save(update_fields=['is_active', 'updated_by', 'updated_at'])
+    AuditLogService.log(
+        action_type='REPORT_DEF_TOGGLED',
+        module='settings',
+        actor=request.user,
+        record_id=str(report_def.pk),
+        record_name=report_def.name,
+        new_values={'is_active': report_def.is_active},
+        description=f"{'تفعيل' if report_def.is_active else 'تعطيل'} التقرير: {report_def.name}",
+        status='SUCCESS',
+        request=request,
+    )
+    messages.success(request, f"تم {'تفعيل' if report_def.is_active else 'تعطيل'} التقرير «{report_def.name}».")
+    return redirect('reports_settings_list')
 
 
 @login_required
-@require_permission('reports:sales/export')
-def report_item_sales_by_customer_export(request):
-    start_date, end_date, _, _, _ = parse_date_range(request.GET.get('period'), request.GET.get('start_date'), request.GET.get('end_date'))
-    data = get_item_sales_by_customer_report_data(request.user, start_date, end_date)
-
-    headers = ["كود الصنف", "اسم الصنف", "اسم العميل", "المنطقة / المحافظة", "الكمية المباعة", "الصافي (ج.م)"]
-    rows = [
-        [r['product_code'], r['product_name'], r['customer_name'], r['area_name'], r['quantity'], r['net_amount']]
-        for r in data['rows']
-    ]
-    summary_row = ["الإجمالي", "", "", "", "", data['summary']['total_amount']]
-    return export_to_excel_response(f"Item_Sales_By_Customer_{start_date}_{end_date}", "مبيعات الأصناف حسب العملاء", headers, rows, summary_row)
+@require_POST
+@require_permission('settings:reports/manage')
+def reports_settings_delete(request, pk):
+    """Delete a custom `ReportDefinition`. Built-in reports are strictly protected."""
+    report_def = get_object_or_404(ReportDefinition, pk=pk)
+    if report_def.is_builtin:
+        messages.error(request, "لا يمكن حذف التقارير الافتراضية بالنظام بشكل دائم؛ يمكنك تعطيلها بدلاً من ذلك.")
+        return redirect('reports_settings_list')
+    name = report_def.name
+    slug = report_def.slug
+    report_def.delete()
+    AuditLogService.log(
+        action_type='REPORT_DEF_DELETED',
+        module='settings',
+        actor=request.user,
+        record_id=str(pk),
+        record_name=name,
+        previous_values={'slug': slug, 'name': name},
+        description=f"حذف التقرير المخصص: {name}",
+        status='SUCCESS',
+        request=request,
+    )
+    messages.success(request, f"تم حذف التقرير المخصص «{name}».")
+    return redirect('reports_settings_list')

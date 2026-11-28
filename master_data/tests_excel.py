@@ -153,9 +153,6 @@ class GlobalExcelImportExportTests(TestCase):
         export_names = [
             'roles_export',
             'areas_export',
-            'expenses_export',
-            'tickets_export',
-            'requests_export',
             'agreements_types_export',
             'visit_templates_export',
             'performance_overview_export',

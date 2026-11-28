@@ -1,6 +1,7 @@
 from decimal import Decimal
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
+from django.views.decorators.http import require_POST
 from django.contrib import messages
 from django.db.models import F, Q, Sum, Count
 from django.core.exceptions import ValidationError
@@ -576,6 +577,7 @@ def sales_order_detail(request, pk):
 
 
 @login_required
+@require_POST
 def sales_order_action(request, pk, action):
     action_perm_map = {
         'approve': 'sales:orders/approve',
@@ -1895,20 +1897,19 @@ def sales_return_order_detail(request, pk):
     if not can_user_access_object(request.user, return_order, 'view'):
         return render_forbidden_response(request, "غير مصرح لك بعرض هذا المرتجع خارج نطاقك الجغرافي.")
 
-    role_name = getattr(request.user.role, 'name', '') if hasattr(request.user, 'role') and request.user.role else ''
-
     can_approve = (
         has_perm_or_admin(request.user, 'sales:returns/approve') and
         can_user_access_object(request.user, return_order, 'approve') and
         return_order.status == 'pending'
     )
     can_deliver = (
-        has_perm_or_admin(request.user, 'inventory:transfers/approve') and
+        has_perm_or_admin(request.user, ['sales:returns/manage', 'inventory:transfers/approve']) and
         can_user_access_object(request.user, return_order, 'operate') and
         return_order.status == 'approved'
     )
     can_settle = (
-        (has_perm_or_admin(request.user, 'sales:orders/manage') or role_name in ['superadmin', 'accountant']) and
+        has_perm_or_admin(request.user, ['sales:returns/manage', 'sales:returns/approve']) and
+        can_user_access_object(request.user, return_order, 'manage') and
         return_order.status == 'delivered'
     )
     can_cancel = (
@@ -1969,16 +1970,16 @@ def sales_return_order_action(request, pk, action):
             messages.warning(request, f"تم رفض مرتجع المبيعات {return_order.order_number}.")
 
         elif action == 'deliver':
-            if not has_perm_or_admin(request.user, 'inventory:transfers/approve'):
-                return render_forbidden_response(request, "ليس لديك صلاحية استلام بضاعة المرتجع بالمخزن.", perm_codename='inventory:transfers/approve')
+            if not has_perm_or_admin(request.user, ['sales:returns/manage', 'inventory:transfers/approve']):
+                return render_forbidden_response(request, "ليس لديك صلاحية استلام بضاعة المرتجع بالمخزن.", perm_codename='sales:returns/manage')
             if not can_user_access_object(request.user, return_order, 'operate'):
                 return render_forbidden_response(request, "غير مصرح لك باستلام مرتجع خارج نطاقك.")
             SalesReturnOrderService.deliver_return_order(return_order, request.user)
             messages.success(request, f"تم استلام بضاعة المرتجع بالمخزن وتوليد إذن الإضافة المخزني بنجاح.")
 
         elif action == 'settle':
-            if not has_perm_or_admin(request.user, ['sales:orders/manage', 'sales:returns/approve']):
-                return render_forbidden_response(request, "ليس لديك صلاحية ترحيل إشعار دائن المرتجع بالحسابات.", perm_codename='sales:orders/manage')
+            if not has_perm_or_admin(request.user, ['sales:returns/manage', 'sales:returns/approve']):
+                return render_forbidden_response(request, "ليس لديك صلاحية ترحيل إشعار دائن المرتجع بالحسابات.", perm_codename='sales:returns/manage')
             if not can_user_access_object(request.user, return_order, 'manage'):
                 return render_forbidden_response(request, "غير مصرح لك بترحيل مرتجع خارج نطاقك.")
             SalesReturnOrderService.settle_return_order(return_order, request.user)
@@ -2005,7 +2006,6 @@ def sales_return_order_action(request, pk, action):
 
 
 @require_permission('sales:returns/export')
-@require_permission('sales:returns/view')
 def sales_return_orders_export(request):
     from master_data.date_filter_utils import resolve_date_range
 
@@ -2068,6 +2068,7 @@ def sales_return_order_print(request, pk):
 
 
 @login_required
+@require_permission(['sales:returns/create', 'sales:orders/view', 'sales:orders/list'])
 def sales_eligible_orders_api(request):
     search = request.GET.get('q', '').strip()
     customer_id = request.GET.get('customer_id')
@@ -2097,6 +2098,7 @@ def sales_eligible_orders_api(request):
 
 
 @login_required
+@require_permission(['sales:returns/create', 'sales:orders/view', 'sales:orders/list'])
 def sales_order_return_details_api(request, order_id):
     order = get_object_or_404(SalesOrder.objects.select_related('customer', 'source_warehouse'), id=order_id)
     if not can_user_access_object(request.user, order, 'view'):

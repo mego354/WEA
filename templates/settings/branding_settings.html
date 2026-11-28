@@ -12,6 +12,7 @@
 
 {% block content %}
 <div class="max-w-4xl mx-auto space-y-4">
+    {% include 'components/settings_hub_tabs.html' with hub='company' active_tab='branding' %}
 
     <div class="flex items-center gap-2.5 pb-2">
         <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
@@ -21,44 +22,53 @@
     </div>
 
     <!-- Main Settings Card -->
-    <div class="bg-white rounded-xl border border-slate-200/90 shadow-xs p-6 md:p-8">
+    <div class="bg-white rounded-xl border border-slate-200/90 shadow-xs p-5 sm:p-7">
         <form method="POST" action="{% url 'branding_settings' %}" enctype="multipart/form-data" class="space-y-6">
             {% csrf_token %}
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-                <!-- الاسم (Right) -->
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-5">
+                <!-- الاسم -->
                 <div>
-                    <label class="block text-xs font-bold text-slate-600 mb-1.5 text-right">الاسم</label>
-                    <input type="text" name="company_name" value="{{ profile.company_name }}" required
+                    <label for="id_company_name" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">اسم الشركة</label>
+                    <input id="id_company_name" type="text" name="company_name" value="{{ form_values.company_name|default:profile.company_name }}" required
                            class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
                 </div>
 
-                <!-- تليفون (Left) -->
+                <!-- تليفون -->
                 <div>
-                    <label class="block text-xs font-bold text-slate-600 mb-1.5 text-right">تليفون</label>
-                    <input type="text" name="phone" value="{{ profile.phone }}" dir="ltr"
+                    <label for="id_phone" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">الهاتف</label>
+                    <input id="id_phone" type="text" name="phone" value="{{ form_values.phone|default:profile.phone }}" dir="ltr"
                            class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
                 </div>
 
-                <!-- العنوان (Right) -->
+                <!-- السجل التجاري -->
                 <div>
-                    <label class="block text-xs font-bold text-slate-600 mb-1.5 text-right">العنوان</label>
-                    <input type="text" name="address" value="{{ profile.address }}"
-                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
+                    <label for="id_commercial_registry" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">السجل التجاري</label>
+                    <input id="id_commercial_registry" type="text" name="commercial_registry" value="{{ form_values.commercial_registry|default:profile.commercial_registry }}" dir="ltr"
+                           placeholder="مثال: 123456"
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
                 </div>
 
-                <!-- المعرف الضريبي (Left) -->
+                <!-- المعرف الضريبي -->
                 <div>
-                    <label class="block text-xs font-bold text-slate-600 mb-1.5 text-right">المعرف الضريبي</label>
-                    <input type="text" name="tax_id" value="{{ profile.tax_id }}"
-                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
+                    <label for="id_tax_id" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">الرقم الضريبي</label>
+                    <input id="id_tax_id" type="text" name="tax_id" value="{{ form_values.tax_id|default:profile.tax_id }}" dir="ltr"
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
                 </div>
 
-                <!-- معلومات الاتصال (Full Width) -->
-                <div class="md:col-span-2">
-                    <label class="block text-xs font-bold text-slate-600 mb-1.5 text-right">معلومات الاتصال</label>
-                    <textarea name="email" rows="4" dir="ltr"
-                              class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">{{ profile.email }}</textarea>
+                <!-- البريد الإلكتروني -->
+                <div>
+                    <label for="id_email" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">البريد الإلكتروني</label>
+                    <input id="id_email" type="email" name="email" value="{{ form_values.email|default:profile.email }}" dir="ltr"
+                           placeholder="info@company.com"
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
+                </div>
+
+                <!-- العنوان -->
+                <div>
+                    <label for="id_address" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">العنوان</label>
+                    <input id="id_address" type="text" name="address" value="{{ form_values.address|default:profile.address }}"
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
                 </div>
             </div>
 

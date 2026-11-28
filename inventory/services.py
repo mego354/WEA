@@ -46,13 +46,37 @@ class InventoryMemoService:
         if not items_data:
             raise ValidationError("يجب إضافة صنف واحد على الأقل في الإذن المخزني.")
 
+        # Acquire row-level lock on warehouse before generating sequential memo_number
+        # and mutating stock to prevent concurrent numbering collisions and race conditions.
+        warehouse = Warehouse.objects.select_for_update().get(pk=warehouse.pk)
+        if not warehouse.is_active:
+            raise ValidationError("المخزن المحدد غير صالح أو معطل حالياً.")
+
+        # Pre-validate all products before creating the memo header so invalid input
+        # never creates partial records.
+        resolved_items = []
+        for item_entry in items_data:
+            product = item_entry['product']
+            if isinstance(product, (int, str)):
+                try:
+                    product = Product.objects.get(id=int(product), is_active=True)
+                except (Product.DoesNotExist, ValueError, TypeError):
+                    raise ValidationError("أحد الأصناف المحددة غير موجود أو معطل.")
+            elif not getattr(product, 'is_active', True):
+                raise ValidationError(f"الصنف '{product.name}' معطل ولا يمكن تنفيذ حركة مخزنية عليه.")
+            resolved_items.append((product, item_entry))
+
         from master_data.models import CompanyProfile
         profile = CompanyProfile.get_settings()
         now = timezone.now()
 
         prefix = "MEMO-IN" if memo_type == 'inward' else "MEMO-OUT"
         max_id = InventoryMemo.objects.filter(memo_type=memo_type).aggregate(Max('id'))['id__max'] or 0
-        memo_number = f"{prefix}-{now.strftime('%y%m%d')}-{max_id + 1:04d}"
+        seq = max_id + 1
+        memo_number = f"{prefix}-{now.strftime('%y%m%d')}-{seq:04d}"
+        while InventoryMemo.objects.filter(memo_number=memo_number).exists():
+            seq += 1
+            memo_number = f"{prefix}-{now.strftime('%y%m%d')}-{seq:04d}"
 
         memo = InventoryMemo.objects.create(
             memo_number=memo_number,
@@ -65,10 +89,7 @@ class InventoryMemoService:
             created_by=user
         )
 
-        for item_entry in items_data:
-            product = item_entry['product']
-            if isinstance(product, (int, str)):
-                product = Product.objects.get(id=int(product))
+        for product, item_entry in resolved_items:
 
             qty = parse_positive_integer_quantity(
                 item_entry.get('quantity'),
@@ -279,7 +300,7 @@ class ProductTransferService:
     def approve_request(cls, transfer_request, user, approved_quantities=None, notes=''):
         transfer_request = ProductTransferRequest.objects.select_for_update().get(pk=transfer_request.pk)
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
-        can_approve = is_super or is_accountant(user) or has_perm_or_admin(user, 'inventory:transfers/approve')
+        can_approve = is_super or has_perm_or_admin(user, 'inventory:transfers/approve')
 
         if not can_approve:
             raise ValidationError("صلاحية اعتماد طلبات التحويل المخزني مقصورة حصرياً على مدراء النظام الأعلى (SuperAdmin) والمحاسبين المعتمدين.")
@@ -349,7 +370,7 @@ class ProductTransferService:
     def reject_request(cls, transfer_request, user, reason=''):
         transfer_request = ProductTransferRequest.objects.select_for_update().get(pk=transfer_request.pk)
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
-        can_reject = is_super or is_accountant(user) or has_perm_or_admin(user, 'inventory:transfers/approve')
+        can_reject = is_super or has_perm_or_admin(user, 'inventory:transfers/approve')
 
         if not can_reject:
             raise ValidationError("صلاحية رفض طلبات التحويل المخزني مقصورة على مدراء النظام الأعلى (SuperAdmin) والمحاسبين المعتمدين.")
@@ -419,7 +440,6 @@ class ProductTransferService:
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         can_execute = (
             is_super
-            or is_accountant(user)
             or has_perm_or_admin(user, ['inventory:transfers/execute', 'inventory:transfers/approve'])
         )
 

@@ -14,6 +14,7 @@
 
 {% block content %}
 <div class="space-y-6">
+    {% include 'components/settings_hub_tabs.html' with hub='users' active_tab='users_settings' %}
 
     <!-- Top Action Bar -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
