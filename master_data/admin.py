@@ -15,7 +15,7 @@ from .admin_mixins import (
 
 @admin.register(Area)
 class AreaAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
-    list_display = ('code', 'name', 'area_type_badge', 'parent', 'assigned_users_count', 'contacts_count', 'created_at')
+    list_display = ('code', 'name', 'area_type_badge', 'is_company_area', 'parent', 'assigned_users_count', 'contacts_count', 'created_at')
     list_filter = ('area_type',)
     search_fields = ('code', 'name')
     ordering = ('code',)
