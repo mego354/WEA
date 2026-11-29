@@ -306,6 +306,14 @@
                             {{ return_order.sales_order.order_number }}
                         </a>
                     </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-500">إجمالي أمر البيع:</span>
+                        <span class="font-mono font-bold text-slate-700">{{ return_order.sales_order.grand_total|floatformat:2 }} ج.م</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-500">المتبقي على أمر البيع:</span>
+                        <span class="font-mono font-bold text-[#1d9696]">{{ return_order.sales_order.outstanding_balance|floatformat:2 }} ج.م</span>
+                    </div>
                     {% endif %}
                     {% if return_order.memo %}
                     <div class="flex items-center justify-between">

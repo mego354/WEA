@@ -149,7 +149,9 @@
                         <td data-col="supplier" class="py-3.5 px-4 font-bold text-slate-900">
                             {{ r.supplier.name }}
                             {% if r.purchase_order %}
-                            <span class="text-[10px] text-slate-400 block font-normal">عائد على أمر الشراء {{ r.purchase_order.order_number }}</span>
+                            <span class="text-[10px] text-slate-400 block font-normal">
+                                عائد على أمر الشراء {{ r.purchase_order.order_number }} • متبقي الأمر: <span class="font-mono font-bold text-[#1d9696]">{{ r.purchase_order.outstanding_balance|floatformat:2 }} ج.م</span>
+                            </span>
                             {% endif %}
                         </td>
                         <td data-col="area" class="py-3.5 px-4 text-slate-600">

@@ -131,9 +131,10 @@
                         </td>
                         <td data-col="sales_order" class="py-3.5 px-4 font-mono text-slate-700">
                             {% if r.sales_order %}
-                            <a href="{% url 'sales_order_detail' r.sales_order.id %}" class="hover:text-brand-600 underline" onclick="event.stopPropagation()">
+                            <a href="{% url 'sales_order_detail' r.sales_order.id %}" class="hover:text-brand-600 underline font-bold" onclick="event.stopPropagation()">
                                 {{ r.sales_order.order_number }}
                             </a>
+                            <span class="block text-[10px] text-slate-400">متبقي الأمر: {{ r.sales_order.outstanding_balance|floatformat:2 }} ج.م</span>
                             {% else %}
                             —
                             {% endif %}

@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load humanize erp_tags %}
 
 {% block title %}أمر إرجاع مشتريات جديد{% endblock %}
 
@@ -7,7 +8,7 @@
 <span class="material-symbols-outlined text-xs">chevron_left</span>
 <a href="{% url 'purchase_return_orders_list' %}" class="hover:text-[#27bebe] transition-colors">مرتجعات المشتريات</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">أمر إرجاع جديد</span>
+<span class="font-bold text-slate-900">أمر إرجاع مشتريات جديد</span>
 {% endblock %}
 
 {% block content %}
@@ -17,7 +18,7 @@
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-6 sm:mb-8 pb-4 border-b border-slate-200">
         <div>
             <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">أمر إرجاع مشتريات جديد</h1>
-            <p class="text-xs text-slate-500 mt-1">إرجاع بضاعة تالفة أو منتهية الصلاحية إلى المورد وخصمها من المخزن والحسابات</p>
+            <p class="text-xs text-slate-500 mt-1">إنشاء إشعار إرجاع بضاعة إلى المورد مرتبط بأمر شراء سابق والتحقق من الكميات القابلة للإرجاع</p>
         </div>
 
         <div class="flex flex-wrap items-center gap-2 sm:gap-3">
@@ -27,34 +28,36 @@
         </div>
     </div>
 
-    <form id="return-form" method="POST" enctype="multipart/form-data" class="space-y-6">
+    <form id="purchase-return-form" method="POST" enctype="multipart/form-data" class="space-y-6">
         {% csrf_token %}
+        <input type="hidden" name="supplier" id="supplier_hidden" value="{% if selected_po %}{{ selected_po.supplier_id }}{% elif form_data.supplier %}{{ form_data.supplier }}{% endif %}">
 
-        <!-- Supplier & Origin Warehouse Details -->
+        <!-- Original Purchase Order & General Info Card -->
         <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-6 space-y-5">
             <h2 class="text-base font-bold text-slate-900 pb-3 border-b border-slate-100 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">contacts</span>
-                <span>بيانات المورد والمخزن المنصرف منه</span>
+                <span class="material-symbols-outlined text-[#27bebe]">shopping_bag</span>
+                <span>أمر الشراء الأصلي والمخزن المنصرف منه</span>
             </h2>
 
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
-                <!-- Supplier Select -->
+                <!-- Purchase Order Selector -->
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">
-                        المورد المستلم <span class="text-red-500">*</span>
+                        أمر الشراء الأصلي <span class="text-red-500">*</span>
                     </label>
-                    <select name="supplier" id="supplier_select" required
+                    <select name="purchase_order" id="purchase_order_select" required onchange="handlePOSelection(this.value)"
                             data-smart-select="true"
-                            data-search-url="{% url 'purchases_suppliers_search_api' %}"
-                            data-search-placeholder="ابحث باسم المورد، الكود، الرقم، أو المنطقة..."
+                            data-search-url="{% url 'purchases_orders_search_api' %}?for_return=1"
+                            data-search-placeholder="ابحث برقم أمر الشراء أو اسم المورد..."
                             class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
-                        <option value="">-- اختر المورد --</option>
-                        {% for s in suppliers %}
-                        <option value="{{ s.id }}" data-subtext="{{ s.formatted_number }}{% if s.area %} | {{ s.area.name }}{% endif %}" data-search="{{ s.serial_num }} {{ s.code }} {{ s.area.name|default:'' }}" {% if selected_po and selected_po.supplier_id == s.id or form_data.supplier|stringformat:"s" == s.id|stringformat:"s" %}selected{% endif %}>
-                            {{ s.name }} ({{ s.formatted_number }})
+                        <option value="">-- اختر أمر الشراء --</option>
+                        {% for o in eligible_orders %}
+                        <option value="{{ o.id }}" {% if selected_po and selected_po.id == o.id %}selected{% endif %}>
+                            {{ o.order_number }} — {{ o.supplier.name }} ({{ o.order_date|date:"Y-m-d" }})
                         </option>
                         {% endfor %}
                     </select>
+                    <p class="text-[11px] text-slate-400 mt-1">يقتصر على أوامر الشراء المستلمة بالمخزن أو المرحلة للحسابات فقط</p>
                 </div>
 
                 <!-- Origin Warehouse -->
@@ -82,19 +85,12 @@
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-mono text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
 
-                <!-- Linked PO -->
+                <!-- Supplier Display (Read-only, auto-filled from PO) -->
                 <div>
-                    <label class="block font-bold text-slate-700 mb-1.5">مرتبط بأمر شراء سابق (اختياري)</label>
-                    <select name="purchase_order" id="purchase_order_select" onchange="handlePOSelection(this.value)"
-                            data-smart-select="true"
-                            data-search-url="{% url 'purchases_orders_search_api' %}?for_return=1"
-                            data-search-placeholder="ابحث برقم أمر الشراء أو اسم المورد..."
-                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
-                        <option value="">-- اختياري (بدون ربط) --</option>
-                        {% if selected_po %}
-                        <option value="{{ selected_po.id }}" selected>{{ selected_po.order_number }} — {{ selected_po.supplier.name }} ({{ selected_po.order_date|date:"Y-m-d" }})</option>
-                        {% endif %}
-                    </select>
+                    <label class="block font-bold text-slate-700 mb-1.5">المورد المستلم</label>
+                    <input type="text" id="supplier_display" readonly
+                           value="{% if selected_po %}{{ selected_po.supplier.name }}{% else %}—{% endif %}"
+                           class="w-full px-3.5 py-2.5 bg-slate-100 border border-slate-200 rounded-lg text-slate-600 font-bold focus:outline-none cursor-not-allowed">
                 </div>
 
                 <!-- Delivery Agent -->
@@ -110,107 +106,99 @@
                     <input type="text" name="delivery_time" value="{{ form_data.delivery_time|default:'' }}" placeholder="مثال: 12:00 م"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
+
+                <!-- Notes / Reason -->
+                <div class="md:col-span-2">
+                    <label class="block font-bold text-slate-700 mb-1.5">أسباب الإرجاع وملاحظات إضافية</label>
+                    <textarea name="notes" rows="2" placeholder="اكتب سبب إرجاع الأصناف للمورد (مثال: انتهاء الصلاحية أو كسر في العبوات)..."
+                              class="w-full px-3.5 py-2 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">{{ form_data.notes|default:'' }}</textarea>
+                </div>
             </div>
         </div>
 
-        <!-- Line Items Card -->
-        <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-6 space-y-4">
-            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
-                <h2 class="text-base font-bold text-slate-900 flex items-center gap-2">
-                    <span class="material-symbols-outlined text-[#27bebe]">format_list_bulleted</span>
-                    <span>الأصناف المرتجعة</span>
-                </h2>
-                <button type="button" onclick="addReturnItemRow()"
-                        class="inline-flex items-center gap-1.5 px-3 py-1.5 border border-[#27bebe] text-[#27bebe] hover:bg-teal-50 text-xs font-bold rounded-lg transition-colors">
-                    <span class="material-symbols-outlined text-sm">add</span>
-                    <span>إضافة صنف</span>
-                </button>
+        <!-- Return Items Table (strictly items from the selected Purchase Order) -->
+        <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden">
+            <div class="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                    <h2 class="text-sm sm:text-base font-bold text-slate-900 flex items-center gap-2">
+                        <span class="material-symbols-outlined text-[#27bebe]">inventory_2</span>
+                        <span>أصناف أمر الشراء القابلة للإرجاع</span>
+                    </h2>
+                    <p class="text-[11px] text-slate-400 mt-0.5">حدد الكمية المرتجعة لكل صنف (بحد أقصى الكمية المتاحة للإرجاع من أمر الشراء)</p>
+                </div>
             </div>
 
-            <div class="overflow-x-auto">
+            <div class="overflow-x-auto scrollbar-thin">
                 <table class="w-full text-right text-xs">
-                    <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200 select-none">
+                    <thead class="bg-slate-50/80 text-slate-600 font-bold border-b border-slate-200 select-none">
                         <tr>
-                            <th class="py-2.5 px-3 min-w-[200px]">الصنف <span class="text-red-500">*</span></th>
-                            <th class="py-2.5 px-3 w-28">سعر القطعة (ج.م)</th>
-                            <th class="py-2.5 px-3 w-24">الكمية <span class="text-red-500">*</span></th>
-                            <th class="py-2.5 px-3 w-32">رقم التشغيل</th>
-                            <th class="py-2.5 px-3 w-32">تاريخ الصلاحية</th>
-                            <th class="py-2.5 px-3 w-32">الإجمالي (ج.م)</th>
-                            <th class="py-2.5 px-3 w-12 text-center">حذف</th>
+                            <th class="py-3 px-4">الصنف والتشغيلة</th>
+                            <th class="py-3 px-4 text-center">الكمية الأصلية</th>
+                            <th class="py-3 px-4 text-center">تم إرجاعه</th>
+                            <th class="py-3 px-4 text-center text-[#27bebe]">المتاح للإرجاع</th>
+                            <th class="py-3 px-4 text-center w-32">الكمية المرتجعة</th>
+                            <th class="py-3 px-4 text-left">سعر الوحدة</th>
+                            <th class="py-3 px-4 text-left">إجمالي البند</th>
                         </tr>
                     </thead>
-                    <tbody id="items-tbody" class="divide-y divide-slate-100">
-                        <!-- Default Row -->
-                        <tr class="item-row">
-                            <td class="py-2 px-3">
-                                <select name="product_id[]" required onchange="handleProductSelect(this)"
-                                        class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs">
-                                    <option value="">-- اختر الصنف --</option>
-                                    {% for p in products %}
-                                    <option value="{{ p.id }}" data-cost="{{ p.default_purchase_cost }}">{{ p.name }} ({{ p.sku_code }})</option>
-                                    {% endfor %}
-                                </select>
-                            </td>
-                            <td class="py-2 px-3">
-                                <input type="number" step="0.01" name="unit_price[]" value="0.00" oninput="calculateTotals()"
-                                       class="item-price w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-mono font-bold text-slate-800">
-                            </td>
-                            <td class="py-2 px-3">
-                                <input type="number" step="1" name="quantity[]" value="1" min="1" oninput="calculateTotals()"
-                                       class="item-qty w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-mono font-bold text-slate-800">
-                            </td>
-                            <td class="py-2 px-3">
-                                <input type="text" name="batch_number[]" placeholder="رقم التشغيلة"
-                                       class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-mono">
-                            </td>
-                            <td class="py-2 px-3">
-                                <input type="date" name="expiry_date[]"
-                                       class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-mono">
-                            </td>
-                            <td class="py-2 px-3 font-mono font-bold text-slate-900 item-subtotal">
-                                0.00
-                            </td>
-                            <td class="py-2 px-3 text-center">
-                                <button type="button" onclick="removeRow(this)" class="p-1 text-slate-400 hover:text-red-600 rounded">
-                                    <span class="material-symbols-outlined text-base">delete</span>
-                                </button>
-                            </td>
-                        </tr>
+                    <tbody id="items-tbody" class="divide-y divide-slate-100 text-slate-700">
+                        {% if order_items_payload %}
+                            {% for row in order_items_payload %}
+                            <tr class="item-row hover:bg-slate-50/50 transition-colors" data-unit-price="{{ row.item.unit_price }}" data-tax="{{ row.item.tax_percentage|default:'0' }}">
+                                <td class="py-3 px-4">
+                                    <input type="hidden" name="original_item_id[]" value="{{ row.item.id }}">
+                                    <div class="font-bold text-slate-900">{{ row.item.product.name }}</div>
+                                    <div class="text-[10px] text-slate-400 font-mono">
+                                        كود: {{ row.item.product.sku_code }}
+                                        {% if row.item.product_batch_number %} | تشغيلة: {{ row.item.product_batch_number }}{% endif %}
+                                        {% if row.item.product_expiry_date %} | صلاحية: {{ row.item.product_expiry_date|date:'Y-m-d' }}{% endif %}
+                                    </div>
+                                </td>
+                                <td class="py-3 px-4 text-center font-mono font-bold text-slate-600">
+                                    {{ row.item.quantity|floatformat:0 }}
+                                </td>
+                                <td class="py-3 px-4 text-center font-mono text-slate-500">
+                                    {{ row.returned_so_far|floatformat:0 }}
+                                </td>
+                                <td class="py-3 px-4 text-center font-mono font-bold text-[#27bebe] returnable-qty">
+                                    {{ row.remaining_returnable|floatformat:0 }}
+                                </td>
+                                <td class="py-3 px-4 text-center">
+                                    <input type="number" name="quantity[]" step="1" min="0" max="{{ row.remaining_returnable|floatformat:0 }}" inputmode="numeric" pattern="[0-9]*"
+                                           value="{{ row.submitted_quantity|default:'0' }}" oninput="calculateTotals()"
+                                           {% if row.remaining_returnable <= 0 %}disabled{% endif %}
+                                           class="w-24 text-center py-1.5 px-2 bg-white border border-slate-300 rounded-lg font-mono font-bold text-slate-900 focus:outline-none focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] disabled:bg-slate-100 disabled:text-slate-400">
+                                </td>
+                                <td class="py-3 px-4 text-left font-mono font-semibold text-slate-700">
+                                    {{ row.item.unit_price|floatformat:2 }} ج.م
+                                </td>
+                                <td class="py-3 px-4 text-left font-mono font-bold text-emerald-700 row-total">
+                                    0.00 ج.م
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        {% else %}
+                            <tr id="empty-row">
+                                <td colspan="7" class="py-12 text-center text-slate-400">
+                                    <span class="material-symbols-outlined text-4xl mb-2 text-slate-300 block">shopping_cart</span>
+                                    يرجى اختيار أمر شراء لعرض أصنافه والكميات المتاحة للإرجاع.
+                                </td>
+                            </tr>
+                        {% endif %}
                     </tbody>
                 </table>
             </div>
-        </div>
 
-        <!-- Financial Summary & Notes -->
-        <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
-            <!-- Notes -->
-            <div class="md:col-span-2 bg-white rounded-xl border border-slate-200/90 shadow-sm p-6 space-y-3">
-                <label class="block font-bold text-slate-700 text-xs">أسباب الإرجاع وملاحظات إضافية</label>
-                <textarea name="notes" rows="4" placeholder="اكتب سبب إرجاع الأصناف (مثال: انتهاء الصلاحية أو كسر في العبوات)..."
-                          class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white">{{ form_data.notes|default:'' }}</textarea>
-            </div>
-
-            <!-- Financial Totals Box -->
-            <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-6 space-y-3 text-xs">
-                <h3 class="font-bold text-slate-900 pb-2 border-b border-slate-100 flex items-center gap-1.5">
-                    <span class="material-symbols-outlined text-[#27bebe] text-sm">receipt_long</span>
-                    <span>ملخص المرتجع</span>
-                </h3>
-
-                <div class="flex items-center justify-between text-slate-600">
-                    <span>عدد الأصناف:</span>
-                    <span id="summary-items-count" class="font-bold font-mono">1</span>
+            <!-- Totals Footer -->
+            <div class="p-4 sm:p-6 bg-slate-50 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-4">
+                <div class="text-xs text-slate-500">
+                    <span class="font-bold">ملاحظة أمان:</span> لا يتم احتساب أي كمية تتجاوز الكمية المتبقية القابلة للإرجاع من أمر الشراء.
                 </div>
-
-                <div class="flex items-center justify-between text-slate-600">
-                    <span>إجمالي الكميات:</span>
-                    <span id="summary-total-qty" class="font-bold font-mono">1</span>
-                </div>
-
-                <div class="pt-3 border-t border-slate-100 flex items-center justify-between text-sm font-black text-slate-900">
-                    <span>قيمة المرتجع النهائية:</span>
-                    <span class="text-[#27bebe] font-mono text-base"><span id="summary-grand-total">0.00</span> ج.م</span>
+                <div class="flex items-center gap-6">
+                    <div class="text-left">
+                        <span class="text-xs text-slate-500 block">إجمالي قيمة المرتجع</span>
+                        <span id="grand-total-display" class="text-xl font-black text-emerald-700 font-mono">0.00 ج.م</span>
+                    </div>
                 </div>
             </div>
         </div>
@@ -232,207 +220,123 @@
 </div>
 
 <script>
-const availableProducts = [
-    {% for p in products %}
-    {
-        id: "{{ p.id }}",
-        name: "{{ p.name|escapejs }}",
-        sku: "{{ p.sku_code|escapejs }}",
-        cost: Number("{{ p.default_purchase_cost|default:'0.00' }}") || 0
-    },
-    {% endfor %}
-];
-
-function handleProductSelect(selectElem) {
-    const selectedOpt = selectElem.options[selectElem.selectedIndex];
-    const cost = selectedOpt.getAttribute('data-cost') || '0.00';
-    const row = selectElem.closest('.item-row');
-    row.querySelector('.item-price').value = parseFloat(cost).toFixed(2);
-    calculateTotals();
-}
-
-function calculateTotals() {
-    const rows = document.querySelectorAll('.item-row');
-    let totalQty = 0;
-    let grandTotal = 0;
-
-    rows.forEach(row => {
-        const qtyInput = row.querySelector('.item-qty');
-        const qty = parseFloat(qtyInput ? qtyInput.value : 0) || 0;
-        const price = parseFloat(row.querySelector('.item-price').value) || 0;
-        const maxQty = parseFloat(qtyInput ? qtyInput.getAttribute('max') : null);
-        const warnEl = row.querySelector('.qty-max-warning');
-
-        if (maxQty && qty > maxQty) {
-            if (warnEl) warnEl.classList.remove('hidden');
-            if (qtyInput) qtyInput.classList.add('border-rose-500', 'text-rose-600');
-        } else {
-            if (warnEl) warnEl.classList.add('hidden');
-            if (qtyInput) qtyInput.classList.remove('border-rose-500', 'text-rose-600');
-        }
-
-        const subtotal = qty * price;
-        const subtotalEl = row.querySelector('.item-subtotal');
-        if (subtotalEl) {
-            subtotalEl.textContent = subtotal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-        }
-        totalQty += qty;
-        grandTotal += subtotal;
-    });
-
-    document.getElementById('summary-items-count').textContent = rows.length;
-    document.getElementById('summary-total-qty').textContent = totalQty;
-    document.getElementById('summary-grand-total').textContent = grandTotal.toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2});
-}
-
-function createReturnRowHtml(itemData = null) {
-    const esc = (v) => (window.erpEscapeHtml ? window.erpEscapeHtml(v) : String(v ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])));
-    let options = '<option value="">-- اختر الصنف --</option>';
-    availableProducts.forEach(p => {
-        const selected = itemData && String(itemData.product_id || itemData.productId) === String(p.id) ? 'selected' : '';
-        options += `<option value="${esc(p.id)}" data-cost="${esc(p.cost)}" ${selected}>${esc(p.name)} (${esc(p.sku)})</option>`;
-    });
-
-    const price = esc(itemData ? (itemData.unit_price || itemData.unitPrice || '0.00') : '0.00');
-    const qty = esc(itemData ? (itemData.quantity || '1') : '1');
-    const batch = esc(itemData ? (itemData.batch_number || '') : '');
-    const expiry = esc(itemData ? (itemData.expiry_date || '') : '');
-    const maxAttr = itemData && itemData.remaining_returnable ? `max="${esc(itemData.remaining_returnable)}"` : '';
-    const remInfo = itemData && itemData.remaining_returnable ? `<span class="text-[10px] text-[#27bebe] font-bold block mt-0.5">المتبقي: ${esc(itemData.remaining_returnable)}</span>` : '';
-
-    return `
-        <tr class="item-row">
-            <td class="py-2 px-3">
-                <select name="product_id[]" required onchange="handleProductSelect(this)"
-                        class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs">
-                    ${options}
-                </select>
-                ${remInfo}
-            </td>
-            <td class="py-2 px-3">
-                <input type="number" step="0.01" min="0" name="unit_price[]" value="${price}" oninput="calculateTotals()"
-                       class="item-price w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-mono font-bold text-slate-800">
-            </td>
-            <td class="py-2 px-3">
-                <input type="number" step="1" name="quantity[]" value="${qty}" min="1" ${maxAttr} oninput="calculateTotals()"
-                       class="item-qty w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-mono font-bold text-slate-900">
-                <span class="qty-max-warning hidden text-[10px] text-rose-600 font-bold block">تتجاوز المتبقي!</span>
-            </td>
-            <td class="py-2 px-3">
-                <input type="text" name="batch_number[]" value="${batch}" placeholder="رقم التشغيلة"
-                       class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-mono">
-            </td>
-            <td class="py-2 px-3">
-                <input type="date" name="expiry_date[]" value="${expiry}"
-                       class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded text-xs font-mono">
-            </td>
-            <td class="py-2 px-3 font-mono font-bold text-slate-900 item-subtotal">
-                0.00
-            </td>
-            <td class="py-2 px-3 text-center">
-                <button type="button" onclick="removeRow(this)" class="p-1 text-slate-400 hover:text-red-600 rounded">
-                    <span class="material-symbols-outlined text-base">delete</span>
-                </button>
-            </td>
-        </tr>
-    `;
-}
-
-function addReturnItemRow(itemData = null) {
-    const tbody = document.getElementById('items-tbody');
-    tbody.insertAdjacentHTML('beforeend', createReturnRowHtml(itemData));
-    calculateTotals();
-}
-
-function removeRow(btn) {
-    const rows = document.querySelectorAll('.item-row');
-    if (rows.length > 1) {
-        btn.closest('.item-row').remove();
-        calculateTotals();
-    } else if (window.ERPToast) {
-        window.ERPToast.warning("يجب أن يحتوي أمر الإرجاع على صنف واحد على الأقل.");
-    }
-}
-
 function handlePOSelection(poId) {
-    if (!poId) return;
+    const tbody = document.getElementById('items-tbody');
+    if (!poId) {
+        tbody.innerHTML = `
+            <tr id="empty-row">
+                <td colspan="7" class="py-12 text-center text-slate-400">
+                    <span class="material-symbols-outlined text-4xl mb-2 text-slate-300 block">shopping_cart</span>
+                    يرجى اختيار أمر شراء لعرض أصنافه والكميات المتاحة للإرجاع.
+                </td>
+            </tr>`;
+        document.getElementById('supplier_display').value = '—';
+        document.getElementById('supplier_hidden').value = '';
+        document.getElementById('grand-total-display').innerText = '0.00 ج.م';
+        return;
+    }
 
     fetch(`/purchases/api/order-details/${encodeURIComponent(poId)}/`)
-        .then(res => {
-            if (!res.ok) throw new Error('تعذر تحميل بيانات أمر الشراء.');
-            return res.json();
-        })
+        .then(res => res.json())
         .then(data => {
             if (data.error) {
                 if (window.ERPToast) window.ERPToast.error(data.error);
                 return;
             }
-
-            if (data.supplier_id) {
-                const sSelect = document.getElementById('supplier_select');
-                if (sSelect) {
-                    sSelect.value = data.supplier_id;
-                    if (window.ERPSmartSelect) window.ERPSmartSelect.refresh(sSelect);
-                }
-            }
-
+            document.getElementById('supplier_display').value = data.supplier_name || '—';
+            document.getElementById('supplier_hidden').value = data.supplier_id || '';
             if (data.warehouse_id) {
-                const wSelect = document.getElementById('warehouse_select');
-                if (wSelect) {
-                    wSelect.value = data.warehouse_id;
-                    if (window.ERPSmartSelect) window.ERPSmartSelect.refresh(wSelect);
+                const whSelect = document.getElementById('warehouse_select');
+                if (whSelect) {
+                    whSelect.value = data.warehouse_id;
+                    if (window.ERPSmartSelect) window.ERPSmartSelect.refresh(whSelect);
                 }
             }
 
-            const tbody = document.getElementById('items-tbody');
-            tbody.innerHTML = '';
-
-            if (data.items && data.items.length > 0) {
-                data.items.forEach(itm => {
-                    const remQty = parseFloat(itm.remaining_returnable) || 0;
-                    if (remQty > 0) {
-                        addReturnItemRow({
-                            product_id: itm.product_id,
-                            unit_price: itm.unit_price,
-                            quantity: Math.min(1, remQty),
-                            remaining_returnable: remQty,
-                            batch_number: itm.batch_number,
-                            expiry_date: itm.expiry_date
-                        });
-                    }
-                });
+            if (!data.items || data.items.length === 0) {
+                tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">لا توجد أصناف في أمر الشراء المحدد.</td></tr>`;
+                document.getElementById('grand-total-display').innerText = '0.00 ج.م';
+                return;
             }
 
-            if (tbody.children.length === 0) {
-                tbody.innerHTML = `<tr><td colspan="7" class="py-8 text-center text-slate-400">لا توجد كميات قابلة للإرجاع في هذا الطلب أو تم إرجاع كامل الأصناف مسبقاً.</td></tr>`;
-            }
+            const esc = (v) => (window.erpEscapeHtml ? window.erpEscapeHtml(v) : String(v ?? '').replace(/[&<>"']/g, m => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])));
+            let html = '';
+            data.items.forEach(itm => {
+                const remQty = Math.max(0, Math.trunc(parseFloat(itm.remaining_returnable) || 0));
+                const disabledAttr = remQty <= 0 ? 'disabled' : '';
+                html += `
+                <tr class="item-row hover:bg-slate-50/50 transition-colors" data-unit-price="${esc(itm.unit_price)}" data-tax="${esc(itm.tax_percentage || '0')}">
+                    <td class="py-3 px-4">
+                        <input type="hidden" name="original_item_id[]" value="${esc(itm.item_id)}">
+                        <div class="font-bold text-slate-900">${esc(itm.product_name)}</div>
+                        <div class="text-[10px] text-slate-400 font-mono">
+                            كود: ${esc(itm.product_code)}
+                            ${itm.batch_number ? ' | تشغيلة: ' + esc(itm.batch_number) : ''}
+                            ${itm.expiry_date ? ' | صلاحية: ' + esc(itm.expiry_date) : ''}
+                        </div>
+                    </td>
+                    <td class="py-3 px-4 text-center font-mono font-bold text-slate-600">
+                        ${Math.trunc(parseFloat(itm.original_quantity) || 0)}
+                    </td>
+                    <td class="py-3 px-4 text-center font-mono text-slate-500">
+                        ${Math.trunc(parseFloat(itm.returned_so_far) || 0)}
+                    </td>
+                    <td class="py-3 px-4 text-center font-mono font-bold text-[#27bebe] returnable-qty">
+                        ${remQty}
+                    </td>
+                    <td class="py-3 px-4 text-center">
+                        <input type="number" name="quantity[]" step="1" min="0" max="${remQty}" inputmode="numeric" pattern="[0-9]*"
+                               value="0" oninput="calculateTotals()" ${disabledAttr}
+                               class="w-24 text-center py-1.5 px-2 bg-white border border-slate-300 rounded-lg font-mono font-bold text-slate-900 focus:outline-none focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] disabled:bg-slate-100 disabled:text-slate-400">
+                    </td>
+                    <td class="py-3 px-4 text-left font-mono font-semibold text-slate-700">
+                        ${parseFloat(itm.unit_price || 0).toFixed(2)} ج.م
+                    </td>
+                    <td class="py-3 px-4 text-left font-mono font-bold text-emerald-700 row-total">
+                        0.00 ج.م
+                    </td>
+                </tr>`;
+            });
+            tbody.innerHTML = html;
             calculateTotals();
         })
         .catch(err => {
-            console.error("Error fetching purchase order details", err);
-            if (window.ERPToast) window.ERPToast.error("تعذر تحميل تفاصيل أمر الشراء.");
+            console.error('Error fetching purchase order details:', err);
         });
 }
 
+function calculateTotals() {
+    const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
+    let grandTotal = 0;
+    const rows = document.querySelectorAll('.item-row');
+    rows.forEach(row => {
+        const qtyInput = row.querySelector('input[name="quantity[]"]');
+        const maxQty = Math.trunc(parseFloat(row.querySelector('.returnable-qty')?.innerText) || 0);
+        let qty = Math.trunc(parseFloat(qtyInput?.value) || 0);
+        if (qty < 0) {
+            qty = 0;
+            if (qtyInput) qtyInput.value = '0';
+        }
+        if (qty > maxQty) {
+            qty = maxQty;
+            if (qtyInput) qtyInput.value = String(maxQty);
+            if (window.ERPToast) window.ERPToast.warning(`الحد الأقصى المتاح للإرجاع من هذا الصنف هو ${maxQty}`);
+        }
+        const unitPrice = parseFloat(row.getAttribute('data-unit-price')) || 0;
+        const taxPct = parseFloat(row.getAttribute('data-tax')) || 0;
+        const sub = round2(qty * unitPrice);
+        const taxAmt = taxPct > 0 ? round2(sub * (taxPct / 100)) : 0;
+        const lineTotal = round2(sub + taxAmt);
+        const rowTotalEl = row.querySelector('.row-total');
+        if (rowTotalEl) rowTotalEl.innerText = lineTotal.toFixed(2) + ' ج.م';
+        grandTotal = round2(grandTotal + lineTotal);
+    });
+    const grandEl = document.getElementById('grand-total-display');
+    if (grandEl) grandEl.innerText = grandTotal.toFixed(2) + ' ج.م';
+}
+
 document.addEventListener('DOMContentLoaded', () => {
-    {% if submitted_items %}
-        const tbody = document.getElementById('items-tbody');
-        tbody.innerHTML = '';
-        const submitted = [
-            {% for itm in submitted_items %}
-            {
-                product_id: "{{ itm.product_id }}",
-                unit_price: "{{ itm.unit_price|default:'0.00' }}",
-                quantity: "{{ itm.quantity|default:'1' }}",
-                batch_number: "{{ itm.batch_number|escapejs }}",
-                expiry_date: "{{ itm.expiry_date|escapejs }}"
-            },
-            {% endfor %}
-        ];
-        submitted.forEach(itm => addReturnItemRow(itm));
-    {% else %}
-        calculateTotals();
-    {% endif %}
+    calculateTotals();
 });
 </script>
 {% endblock %}

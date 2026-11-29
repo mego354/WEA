@@ -924,12 +924,13 @@ class PurchasesSupplierScopingAndSmartSearchTests(TestCase):
         self.assertIn(po_cairo_2.id, ids)
         self.assertNotIn(po_alex.id, ids)
 
-        # Filter unsettled=1
+        # Filter unsettled=1: includes non-cancelled/non-rejected orders with remaining > 0 (including settled unpaid POs)
         res_unsettled = self.client.get(reverse('purchases_orders_search_api') + '?unsettled=1')
         self.assertEqual(res_unsettled.status_code, 200)
         unsettled_ids = [item['id'] for item in res_unsettled.json()['results']]
         self.assertIn(po_cairo_1.id, unsettled_ids)
-        self.assertNotIn(po_cairo_2.id, unsettled_ids)
+        self.assertIn(po_cairo_2.id, unsettled_ids)
+        self.assertNotIn(po_alex.id, unsettled_ids)
 
 
 class PurchasesPhase2ImprovementsTests(TestCase):
@@ -1171,4 +1172,196 @@ class Phase2PurchasesIntegerAndStatsTests(TestCase):
         self.assertEqual(reject_resp.status_code, 302)
         ret.refresh_from_db()
         self.assertEqual(ret.status, 'rejected')
+
+    def test_activate_suppliers_and_repair_purchase_invoice_links_commands(self):
+        """Dry-run, apply, idempotency, unmatched handling, and detail invoice-posted display."""
+        from django.core.management import call_command
+        from io import StringIO
+        from treasury.models import VendorAccount, VendorTransaction
+
+        inactive_sup = Contact.objects.create(
+            serial_num=88901,
+            name='مورد اختباري غير نشط',
+            is_supplier=True,
+            is_customer=False,
+            status='inactive',
+            area=self.cairo,
+            created_by=self.superadmin,
+        )
+        # Dry-run leaves inactive
+        call_command('activate_suppliers', ids=str(inactive_sup.id), stdout=StringIO())
+        inactive_sup.refresh_from_db()
+        self.assertEqual(inactive_sup.status, 'inactive')
+
+        # Apply activates supplier without altering classification
+        call_command('activate_suppliers', ids=str(inactive_sup.id), apply=True, stdout=StringIO())
+        inactive_sup.refresh_from_db()
+        self.assertEqual(inactive_sup.status, 'customer')
+        self.assertTrue(inactive_sup.is_supplier)
+        self.assertFalse(inactive_sup.is_customer)
+
+        # Repair legacy PO invoice links
+        po_match = PurchaseOrder.objects.create(
+            serial_num=777,
+            order_number='#777',
+            supplier=inactive_sup,
+            target_warehouse=self.wh,
+            status='settled',
+            invoiced_at=None,
+            order_date='2026-11-18',
+            created_by=self.superadmin,
+            grand_total=Decimal('1250.00'),
+        )
+        po_unmatched = PurchaseOrder.objects.create(
+            serial_num=778,
+            order_number='#778',
+            supplier=inactive_sup,
+            target_warehouse=self.wh,
+            status='settled',
+            invoiced_at=None,
+            order_date='2026-11-18',
+            created_by=self.superadmin,
+            grand_total=Decimal('900.00'),
+        )
+        v_acc = VendorAccount.get_or_create_for_supplier(inactive_sup)
+        tx = VendorTransaction.objects.create(
+            account=v_acc,
+            purchase_order=None,
+            transaction_type='credit',
+            reason='purchase',
+            transaction_date='2026-11-18',
+            credit=Decimal('1250.00'),
+            debit=Decimal('0.00'),
+            running_balance=Decimal('1250.00'),
+            description='purchase - #777',
+            created_by=self.superadmin,
+        )
+
+        # Dry-run does not mutate
+        call_command('repair_purchase_invoice_links', stdout=StringIO())
+        tx.refresh_from_db()
+        po_match.refresh_from_db()
+        self.assertIsNone(tx.purchase_order_id)
+        self.assertIsNone(po_match.invoiced_at)
+        self.assertFalse(po_match.is_invoice_posted)
+
+        # Apply links po_match and leaves po_unmatched unposted
+        call_command('repair_purchase_invoice_links', apply=True, stdout=StringIO())
+        tx.refresh_from_db()
+        po_match.refresh_from_db()
+        po_unmatched.refresh_from_db()
+        self.assertEqual(tx.purchase_order_id, po_match.id)
+        self.assertIsNotNone(po_match.invoiced_at)
+        self.assertTrue(po_match.is_invoice_posted)
+        self.assertFalse(po_unmatched.is_invoice_posted)
+
+        # Idempotent second run
+        call_command('repair_purchase_invoice_links', apply=True, stdout=StringIO())
+        self.assertEqual(VendorTransaction.objects.filter(purchase_order=po_match).count(), 1)
+
+        # Detail page displays posted vs unposted accurately
+        self.client.force_login(self.superadmin)
+        resp_posted = self.client.get(reverse('purchase_order_detail', args=[po_match.pk]))
+        self.assertContains(resp_posted, 'تم ترحيل الفاتورة للحسابات')
+        resp_unposted = self.client.get(reverse('purchase_order_detail', args=[po_unmatched.pk]))
+        self.assertContains(resp_unposted, 'لم يتم ترحيل الفاتورة للحسابات بعد')
+
+    def test_purchase_order_remaining_filters_unsettled_api_and_tax_create(self):
+        """PO remaining ignores manual payment_status, includes returns, filters accurately, and unsettled API returns settled POs with remaining > 0."""
+        self.client.force_login(self.superadmin)
+
+        # Create PO via HTTP with tax_percentage[]
+        resp_create = self.client.post(reverse('purchase_order_create'), {
+            'supplier': self.supplier.id,
+            'warehouse': self.wh.id,
+            'order_date': '2026-11-20',
+            'custom_discount_percentage': '0',
+            'shipping_fees': '0',
+            'product_id[]': [str(self.prod.id)],
+            'quantity[]': ['10'],
+            'unit_price[]': ['100.00'],
+            'batch_number[]': ['B-TAX-1'],
+            'expiry_date[]': [''],
+            'discount_percentage[]': ['10'],
+            'tax_percentage[]': ['14'],
+        })
+        self.assertEqual(resp_create.status_code, 302)
+        po = PurchaseOrder.objects.filter(supplier=self.supplier).order_by('-id').first()
+        # 10 * 100 = 1000 -> -10% disc = 900 -> +14% tax (126) = 1026.00
+        self.assertEqual(po.grand_total, Decimal('1026.00'))
+        self.assertEqual(po.items.first().total_price, Decimal('1026.00'))
+
+        # Manual payment_status='paid' must NOT zero out authoritative outstanding_balance
+        po.payment_status = 'paid'
+        po.save(update_fields=['payment_status'])
+        po.refresh_from_db()
+        self.assertEqual(po.outstanding_balance, Decimal('1026.00'))
+        self.assertEqual(po.derived_payment_status, 'unpaid')
+
+        # Unsettled API must return settled PO with remaining > 0
+        api_resp = self.client.get(reverse('purchases_orders_search_api') + f'?supplier={self.supplier.id}&unsettled=1')
+        self.assertEqual(api_resp.status_code, 200)
+        ids = [r['id'] for r in api_resp.json()['results']]
+        self.assertIn(po.id, ids)
+
+        # List filters: financial_status=unpaid & remaining_min
+        list_resp = self.client.get(reverse('purchase_orders_list') + '?financial_status=unpaid&remaining_min=1000')
+        self.assertEqual(list_resp.status_code, 200)
+        self.assertContains(list_resp, po.order_number)
+
+    def test_purchase_return_create_mirrors_sales_return_po_items_only(self):
+        """PO return create page shows only PO items with max=remaining_returnable, accepts original_item_id[], and blocks excess/foreign items."""
+        from inventory.models import InventoryStock
+        self.client.force_login(self.superadmin)
+
+        po = PurchaseOrder.objects.create(
+            serial_num=888,
+            order_number='#888',
+            supplier=self.supplier,
+            target_warehouse=self.wh,
+            status='settled',
+            order_date='2026-11-20',
+            created_by=self.superadmin,
+            grand_total=Decimal('400.00'),
+        )
+        po_item = PurchaseOrderItem.objects.create(
+            order=po, product=self.prod, quantity=Decimal('10.00'), unit_price=Decimal('40.00')
+        )
+        InventoryStock.objects.update_or_create(
+            warehouse=self.wh, product=self.prod, defaults={'qty_on_hand': Decimal('20.00')}
+        )
+
+        # GET with ?po=<id> renders only PO items and max=10
+        resp_get = self.client.get(reverse('purchase_return_order_create') + f'?po={po.id}')
+        self.assertEqual(resp_get.status_code, 200)
+        self.assertContains(resp_get, f'name="original_item_id[]" value="{po_item.id}"')
+        self.assertContains(resp_get, 'max="10"')
+        self.assertNotContains(resp_get, 'addReturnItemRow')
+
+        # POST exceeding order quantity (12 > 10) is rejected
+        resp_over = self.client.post(reverse('purchase_return_order_create'), {
+            'purchase_order': po.id,
+            'warehouse': self.wh.id,
+            'order_date': '2026-11-20',
+            'original_item_id[]': [str(po_item.id)],
+            'quantity[]': ['12'],
+        })
+        self.assertEqual(resp_over.status_code, 200)
+        self.assertFalse(PurchaseReturnOrder.objects.filter(purchase_order=po).exists())
+
+        # POST valid quantity (4 <= 10) succeeds
+        resp_ok = self.client.post(reverse('purchase_return_order_create'), {
+            'purchase_order': po.id,
+            'warehouse': self.wh.id,
+            'order_date': '2026-11-20',
+            'original_item_id[]': [str(po_item.id)],
+            'quantity[]': ['4'],
+        })
+        self.assertEqual(resp_ok.status_code, 302)
+        ret = PurchaseReturnOrder.objects.filter(purchase_order=po).first()
+        self.assertIsNotNone(ret)
+        self.assertEqual(ret.grand_total, Decimal('160.00'))
+        self.assertEqual(ret.items.first().original_item_id, po_item.id)
+
+
 

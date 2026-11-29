@@ -957,5 +957,58 @@ class VaultCrudAndScopingTests(TestCase):
         with self.assertRaises(ValidationError):
             TreasuryService.reverse_vendor_payment(p1, self.superadmin, reason='تكرار')
 
+    def test_treasury_vendor_balance_api_and_payment_view_guard(self):
+        """Vendor balance API returns direction-clear balance with scope enforcement; payment view rejects supplier/PO mismatch."""
+        from contacts.models import Contact
+        from purchases.models import PurchaseOrder
+        from inventory.models import Warehouse
+
+        sup_cairo = Contact.objects.create(
+            serial_num=99811, name='مورد رصيد القاهرة', is_supplier=True, status='customer', area=self.cairo
+        )
+        sup_giza = Contact.objects.create(
+            serial_num=99812, name='مورد رصيد الجيزة', is_supplier=True, status='customer', area=self.giza
+        )
+        acc = VendorAccount.get_or_create_for_supplier(sup_cairo)
+        acc.current_balance = Decimal('1750.50')
+        acc.save(update_fields=['current_balance'])
+
+        self.client.force_login(self.superadmin)
+        resp = self.client.get(reverse('treasury_vendor_balance_api', args=[sup_cairo.pk]))
+        self.assertEqual(resp.status_code, 200)
+        payload = resp.json()
+        self.assertEqual(payload['current_balance'], '1750.50')
+        self.assertEqual(payload['balance_direction'], 'payable')
+
+        # Negative balance -> credit in our favor
+        acc.current_balance = Decimal('-250.00')
+        acc.save(update_fields=['current_balance'])
+        resp_cr = self.client.get(reverse('treasury_vendor_balance_api', args=[sup_cairo.pk]))
+        self.assertEqual(resp_cr.json()['balance_direction'], 'credit')
+
+        # Manager Giza cannot query Cairo supplier balance (403)
+        self.client.force_login(self.manager_giza)
+        resp_forb = self.client.get(reverse('treasury_vendor_balance_api', args=[sup_cairo.pk]))
+        self.assertEqual(resp_forb.status_code, 403)
+
+        # View rejects supplier/PO mismatch
+        wh = Warehouse.objects.create(name='مخزن فحص تطابق', code='WH-VPM-1', area=self.cairo, is_main=True)
+        po_giza = PurchaseOrder.objects.create(
+            order_number='PO-MISMATCH-1', supplier=sup_giza, target_warehouse=wh,
+            status='settled', order_date='2026-11-20', grand_total=Decimal('500.00'), created_by=self.superadmin
+        )
+        self.client.force_login(self.superadmin)
+        resp_mis = self.client.post(reverse('vendor_payment_create'), {
+            'supplier': sup_cairo.id,
+            'purchase_order': po_giza.id,
+            'vault': self.vault_cairo.id,
+            'amount': '100.00',
+            'payment_date': '2026-11-20',
+            'payment_method': 'cash',
+        })
+        self.assertEqual(resp_mis.status_code, 302)
+        self.assertFalse(VendorPayment.objects.filter(purchase_order=po_giza).exists())
+
+
 
 

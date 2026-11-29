@@ -64,6 +64,30 @@
                 <span class="text-[10px] sm:text-xs text-teal-600 font-semibold block leading-tight mt-0.5">إجمالي القيمة</span>
             </div>
         </div>
+
+        <!-- Card 3: Paid & Returned -->
+        <div class="bg-white rounded-xl border border-slate-200/90 shadow-xs p-3 sm:p-4 flex flex-col justify-between hover:shadow-sm transition-all min-w-0 overflow-hidden">
+            <div class="flex items-start justify-between gap-1.5 min-w-0">
+                <span class="text-[11px] sm:text-xs font-bold text-slate-500 leading-tight">المسدد والمرتجع</span>
+                <span class="p-1.5 sm:p-2 bg-emerald-50 text-emerald-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">account_balance_wallet</span>
+            </div>
+            <div class="mt-2 sm:mt-3 min-w-0">
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-emerald-700 font-mono tracking-tight break-words leading-snug block">{{ stats.total_paid|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
+                <span class="text-[10px] sm:text-xs text-amber-600 font-semibold block leading-tight mt-0.5">مرتجعات: {{ stats.total_returned|stat_number }} ج.م</span>
+            </div>
+        </div>
+
+        <!-- Card 4: Remaining Payable -->
+        <div class="bg-white rounded-xl border border-slate-200/90 shadow-xs p-3 sm:p-4 flex flex-col justify-between hover:shadow-sm transition-all min-w-0 overflow-hidden">
+            <div class="flex items-start justify-between gap-1.5 min-w-0">
+                <span class="text-[11px] sm:text-xs font-bold text-slate-500 leading-tight">إجمالي المتبقي</span>
+                <span class="p-1.5 sm:p-2 bg-amber-50 text-amber-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">pending_actions</span>
+            </div>
+            <div class="mt-2 sm:mt-3 min-w-0">
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-slate-900 font-mono tracking-tight break-words leading-snug block">{{ stats.total_remaining|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
+                <span class="text-[10px] sm:text-xs text-slate-400 font-semibold block leading-tight mt-0.5">صافي المتبقي للسداد</span>
+            </div>
+        </div>
     </div>
 
     <!-- 3. Dedicated Search & Filters Toolbar -->
@@ -78,6 +102,10 @@
                 {% if selected_date_to %}<input type="hidden" name="date_to" value="{{ selected_date_to }}">{% endif %}
                 {% if selected_total_min %}<input type="hidden" name="total_min" value="{{ selected_total_min }}">{% endif %}
                 {% if selected_total_max %}<input type="hidden" name="total_max" value="{{ selected_total_max }}">{% endif %}
+                {% if selected_remaining_min %}<input type="hidden" name="remaining_min" value="{{ selected_remaining_min }}">{% endif %}
+                {% if selected_remaining_max %}<input type="hidden" name="remaining_max" value="{{ selected_remaining_max }}">{% endif %}
+                {% if selected_financial_status %}<input type="hidden" name="financial_status" value="{{ selected_financial_status }}">{% endif %}
+                {% if selected_has_returns %}<input type="hidden" name="has_returns" value="{{ selected_has_returns }}">{% endif %}
                 <input type="text" name="search" value="{{ search_query }}" placeholder="بحث بالمورد أو رقم الأمر أو المنطقة..."
                        data-smart-search-module="purchase_orders"
                        class="w-full pr-9 pl-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] focus:bg-white min-h-[38px]">
@@ -110,6 +138,7 @@
                         <th data-col="due_date" data-col-label="تاريخ الاستحقاق" class="py-3.5 px-4 font-mono whitespace-nowrap">تاريخ الاستحقاق</th>
                         <th data-col="created_by" data-col-label="المنشئ" class="py-3.5 px-4 whitespace-nowrap">المنشئ</th>
                         <th data-col="total" data-col-label="اجمالى القيمة" class="py-3.5 px-4 whitespace-nowrap">اجمالى القيمة</th>
+                        <th data-col="remaining" data-col-label="المتبقي" class="py-3.5 px-4 whitespace-nowrap">المتبقي</th>
                         <th data-col="status" data-col-label="الحالة" class="py-3.5 px-4 whitespace-nowrap">الحالة</th>
                         <th data-col="delivery_agent" data-col-label="مسئول التوصيل" class="py-3.5 px-4 whitespace-nowrap">مسئول التوصيل</th>
                         <th data-col="actions" data-col-label="إجراءات" data-required="true" class="py-3.5 px-4 text-center whitespace-nowrap">إجراءات</th>
@@ -156,8 +185,21 @@
                         </td>
 
                         <!-- Grand Total -->
-                        <td data-col="total" class="py-3.5 px-4 font-bold text-slate-900 font-mono">
+                        <td data-col="total" class="py-3.5 px-4 font-bold text-slate-900 font-mono whitespace-nowrap">
                             {{ o.grand_total|intcomma }} ج.م
+                            {% if o.total_returned > 0 %}
+                            <span class="block text-[10px] text-amber-600 font-semibold">مرتجع: {{ o.total_returned|floatformat:2 }}</span>
+                            {% endif %}
+                        </td>
+
+                        <!-- Remaining Payable -->
+                        <td data-col="remaining" class="py-3.5 px-4 font-mono whitespace-nowrap">
+                            <span class="font-bold {% if o.outstanding_balance > 0 %}text-[#1d9696]{% else %}text-emerald-600{% endif %}">
+                                {{ o.outstanding_balance|floatformat:2 }} ج.م
+                            </span>
+                            {% if not o.has_linked_payments and o.outstanding_balance > 0 %}
+                            <span class="block text-[10px] text-slate-400" title="لا توجد دفعات مرتبطة مباشرة بهذا الأمر">بدون دفعات مرتبطة</span>
+                            {% endif %}
                         </td>
 
                         <!-- Payment Status Badge -->
@@ -267,6 +309,42 @@
                     </div>
                     <div>
                         <input type="number" step="0.01" name="total_max" value="{{ selected_total_max|default:'' }}" placeholder="إلى قيمة..."
+                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-[#27bebe]">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Derived Payment Status & Returns Filter -->
+            <div class="grid grid-cols-2 gap-2">
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1.5">حالة السداد (محسوبة)</label>
+                    <select name="financial_status" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-[#27bebe]">
+                        <option value="">الكل</option>
+                        <option value="unpaid" {% if selected_financial_status == 'unpaid' %}selected{% endif %}>غير مسدد</option>
+                        <option value="partial" {% if selected_financial_status == 'partial' %}selected{% endif %}>مسدد جزئياً</option>
+                        <option value="settled" {% if selected_financial_status == 'settled' %}selected{% endif %}>مسدد بالكامل</option>
+                    </select>
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1.5">المرتجعات</label>
+                    <select name="has_returns" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-[#27bebe]">
+                        <option value="">الكل</option>
+                        <option value="yes" {% if selected_has_returns == 'yes' %}selected{% endif %}>بها مرتجعات</option>
+                        <option value="no" {% if selected_has_returns == 'no' %}selected{% endif %}>بدون مرتجعات</option>
+                    </select>
+                </div>
+            </div>
+
+            <!-- Remaining Payable Range -->
+            <div>
+                <label class="block font-bold text-slate-700 mb-2">نطاق المبلغ المتبقي للسداد (ج.م)</label>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <input type="number" step="0.01" name="remaining_min" value="{{ selected_remaining_min|default:'' }}" placeholder="من متبقي..."
+                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-[#27bebe]">
+                    </div>
+                    <div>
+                        <input type="number" step="0.01" name="remaining_max" value="{{ selected_remaining_max|default:'' }}" placeholder="إلى متبقي..."
                                class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-[#27bebe]">
                     </div>
                 </div>

@@ -328,6 +328,14 @@
                             {{ return_order.purchase_order.order_number }}
                         </a>
                     </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-500">إجمالي أمر الشراء:</span>
+                        <span class="font-mono font-bold text-slate-700">{{ return_order.purchase_order.grand_total|floatformat:2 }} ج.م</span>
+                    </div>
+                    <div class="flex items-center justify-between">
+                        <span class="text-slate-500">المتبقي على أمر الشراء:</span>
+                        <span class="font-mono font-bold text-[#1d9696]">{{ return_order.purchase_order.outstanding_balance|floatformat:2 }} ج.م</span>
+                    </div>
                     {% endif %}
                     <div class="flex items-center justify-between">
                         <span class="text-slate-500">مسئول الشحن / الاستلام:</span>

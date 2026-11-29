@@ -290,12 +290,18 @@ stateDiagram-v2
 
 ---
 
-## 9. Vendor Payments (`treasury.VendorPayment`) & Reversals
+## 9. Vendor Payments (`treasury.VendorPayment`), Order Balances & Invoice State
 
-- **Direct Vendor Payment Flow (`/treasury/payments/create/`)**: The obsolete `VendorPaymentRequest` (`treasury/payment-requests/`) workflow and table have been completely removed. All vendor disbursements originate directly from `/treasury/payments/create/` (`TreasuryService.record_vendor_payment`) with AJAX Purchase Order lookup (`purchases_orders_search_api`).
+- **Direct Vendor Payment Flow (`/treasury/payments/create/`)**: The obsolete `VendorPaymentRequest` (`treasury/payment-requests/`) workflow and table have been completely removed. All vendor disbursements originate directly from `/treasury/payments/create/` (`TreasuryService.record_vendor_payment`) with AJAX Purchase Order lookup (`purchases_orders_search_api?unsettled=1` returning non-cancelled/non-rejected POs with `_annotated_remaining > 0`) and direction-clear vendor balance lookup (`treasury_vendor_balance_api`).
+- **Authoritative Per-Order Remaining Formula (`with_payment_totals()`)**:
+  - `SalesOrder` / `PurchaseOrder` remaining = `0.00` for `cancelled`/`rejected`, else `max(0.00, grand_total - active_non_reversed_payments - eligible_returns(approved|delivered|settled))`. Manual `payment_status` never overrides this arithmetic.
+  - Derived financial status (`derived_payment_status`): `cancelled`, `settled` (`remaining == 0`), `partial` (`paid > 0 and remaining > 0`), or `unpaid` (`paid == 0 and remaining > 0`).
+  - List filters (`remaining_min`, `remaining_max`, `financial_status`, `has_returns`) and KPI cards aggregate directly from `_annotated_remaining`, `_annotated_total_paid`, and `_annotated_total_returned`.
 - **Order-Linked Cap vs. Free Payments**:
-  - When a `purchase_order` is selected, backend validation under `select_for_update()` enforces `amount <= purchase_order.outstanding_balance` (`grand_total - cleared_non_reversed_payments - eligible_returns`).
+  - When a `purchase_order` is selected, view-level `manage` scope + supplier ownership check and backend validation under `select_for_update()` enforce `amount <= purchase_order.outstanding_balance`.
   - Free payments (`purchase_order=None`) remain uncapped at the order level and adjust `VendorAccount` + FIFO open `VendorInstallment`s.
+- **Purchase Order Invoice Posting State (`PurchaseOrder.is_invoice_posted`)**:
+  - Determined from real accounting evidence (`invoiced_at` or an active linked `VendorTransaction(reason='purchase', transaction_type='credit', is_reversed=False)`), never faked from order status. Legacy link repair is handled via `python manage.py repair_purchase_invoice_links [--apply]`.
 - **Immutable Reversal (`TreasuryService.reverse_vendor_payment`)**:
   - `VendorPayment` (and `Collection` via `CollectionService.reverse_collection`) are never physically deleted; authorized users reverse them atomically with a mandatory reason, posting reversing `VaultTransaction` and `VendorTransaction`/`CustomerTransaction` entries, restoring exact `Settlement`/`VendorInstallment` allocations, releasing the linked order's paid balance, and blocking duplicate reversals.
 

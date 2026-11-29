@@ -566,9 +566,11 @@ All smart-search endpoints enforce `@require_permission([...])`, use `ScopeResol
 
 ## 9. Collections Balance, Account Zeroing, Excel Import & Capacitor Notifications APIs
 
-### 9.1 Collections Remaining Balance APIs
+### 9.1 Collections & Vendor Payments Remaining Balance APIs
 - `GET /sales/api/customer-balance/<int:pk>/` (`sales_customer_balance_api`) — DataScope-enforced customer account summary (`current_balance`, `overdue_balance`, `credit_limit`).
 - `GET /sales/api/search/orders/?customer_id=<id>&unpaid_only=1` (`sales_orders_search_api`) — Returns scoped orders with accurate `outstanding_balance`, `paid_amount`, `returned_amount`, `payment_status`, `due_date`, and `customer_account` balance object (excludes paid/cancelled/rejected orders when `unpaid_only=1`).
+- `GET /treasury/api/vendors/<int:pk>/balance/` (`treasury_vendor_balance_api`) — Scoped (`can_user_access_supplier`) authoritative `VendorAccount` balance with explicit direction (`payable` / `credit` / `zero`) and Arabic label (`مستحق للمورد (علينا)` / `رصيد دائن لنا لدى المورد`).
+- `GET /purchases/api/search/orders/?supplier=<id>&unsettled=1` (`purchases_orders_search_api`) — Returns scoped non-cancelled/non-rejected purchase orders with `_annotated_remaining > 0`, including `grand_total`, `total_paid`, `total_returned`, `outstanding_balance`, and `due_date`.
 
 ### 9.2 Account Zeroing Endpoints (`POST` only)
 - `POST /sales/customers/accounts/<int:pk>/zero/` (`accounting_customer_zero_balance`, permission `sales:customers/zero_balance`)

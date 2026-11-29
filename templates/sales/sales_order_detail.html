@@ -230,6 +230,26 @@
                 <span class="text-slate-900 font-black">الإجمالي النهائي:</span>
                 <span class="font-black font-mono text-brand-700 text-sm">{{ order.grand_total|floatformat:2 }} ج.م</span>
             </div>
+            <div class="grid grid-cols-3 gap-1.5 pt-2 border-t border-slate-100 text-center">
+                <div class="bg-emerald-50/70 rounded-lg px-2 py-1.5 border border-emerald-100">
+                    <span class="block text-[10px] text-emerald-700 font-bold">المحصل</span>
+                    <span class="font-mono font-black text-xs text-emerald-800">{{ order.total_paid|floatformat:2 }}</span>
+                </div>
+                <div class="bg-amber-50/70 rounded-lg px-2 py-1.5 border border-amber-100">
+                    <span class="block text-[10px] text-amber-700 font-bold">المرتجع</span>
+                    <span class="font-mono font-black text-xs text-amber-800">{{ order.total_returned|floatformat:2 }}</span>
+                </div>
+                <div class="bg-teal-50/80 rounded-lg px-2 py-1.5 border border-teal-200/80">
+                    <span class="block text-[10px] text-teal-700 font-bold">المتبقي</span>
+                    <span class="font-mono font-black text-xs text-[#1d9696]">{{ order.outstanding_balance|floatformat:2 }}</span>
+                </div>
+            </div>
+            {% if not order.has_linked_payments and order.outstanding_balance > 0 %}
+            <p class="text-[10px] text-slate-400 flex items-center gap-1 pt-0.5">
+                <span class="material-symbols-outlined text-[13px]">info</span>
+                <span>لا توجد دفعات مرتبطة مباشرة بهذا الطلب</span>
+            </p>
+            {% endif %}
             <div class="flex justify-between items-center text-xs pt-1 border-t border-slate-100">
                 <span class="text-slate-500 font-bold">حالة السداد:</span>
                 <span class="px-2 py-0.5 rounded-full text-[11px] font-bold {{ order.payment_status_badge_class }}">{{ order.payment_status_display_ar }}</span>
@@ -283,16 +303,22 @@
         </div>
     </div>
 
-    <!-- Linked Collections Table -->
-    {% if order.collections.all %}
+    <!-- Linked Collections & Payment Summary Section -->
     <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-        <div class="p-5 border-b border-slate-100 flex items-center justify-between">
+        <div class="p-4 sm:p-5 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
             <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <span class="material-symbols-outlined text-brand-600">receipt</span>
-                <span>سندات التحصيل والمدفوعات المرتبطة بأمر البيع</span>
+                <span>التحصيلات والموقف المالي لأمر البيع</span>
             </h3>
-            <span class="text-xs font-bold text-slate-500">{{ order.collections.count }} سند</span>
+            <div class="flex flex-wrap items-center gap-2 text-xs">
+                <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-100 font-bold font-mono">المحصل: {{ order.total_paid|floatformat:2 }} ج.م</span>
+                {% if order.total_returned > 0 %}
+                <span class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-100 font-bold font-mono">المرتجع: {{ order.total_returned|floatformat:2 }} ج.م</span>
+                {% endif %}
+                <span class="px-2.5 py-1 rounded-lg bg-teal-50 text-[#1d9696] border border-teal-200 font-black font-mono">المتبقي: {{ order.outstanding_balance|floatformat:2 }} ج.م</span>
+            </div>
         </div>
+        {% if order.collections.all %}
         <div class="overflow-x-auto">
             <table class="w-full text-right text-sm">
                 <thead>
@@ -306,19 +332,31 @@
                 </thead>
                 <tbody class="divide-y divide-slate-100 text-slate-700">
                     {% for col in order.collections.all %}
-                    <tr class="hover:bg-slate-50/50">
-                        <td class="py-3.5 px-4 font-mono font-bold text-xs text-brand-700">#{{ col.serial_num }}</td>
+                    <tr class="hover:bg-slate-50/50 {% if col.is_reversed %}opacity-60 bg-rose-50/30{% endif %}">
+                        <td class="py-3.5 px-4 font-mono font-bold text-xs text-brand-700">
+                            #{{ col.serial_num }}
+                            {% if col.is_reversed %}
+                            <span class="mr-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">معكوس</span>
+                            {% endif %}
+                        </td>
                         <td class="py-3.5 px-4 font-bold text-slate-900">{{ col.vault.name }}</td>
                         <td class="py-3.5 px-4 text-xs font-mono text-slate-500">{{ col.collection_date|date:"Y-m-d" }}</td>
                         <td class="py-3.5 px-4 text-xs text-slate-600">{{ col.get_payment_method_display }}</td>
-                        <td class="py-3.5 px-4 text-left font-mono font-bold text-emerald-600">{{ col.amount|floatformat:2 }} ج.م</td>
+                        <td class="py-3.5 px-4 text-left font-mono font-bold {% if col.is_reversed %}line-through text-rose-500{% else %}text-emerald-600{% endif %}">{{ col.amount|floatformat:2 }} ج.م</td>
                     </tr>
                     {% endfor %}
                 </tbody>
             </table>
         </div>
+        {% else %}
+        <div class="p-4 text-xs text-slate-400 flex items-center justify-between gap-2">
+            <span>لا توجد سندات تحصيل مرتبطة مباشرة بهذا الطلب.</span>
+            {% if order.outstanding_balance > 0 and request.user|has_permission:'sales:collections/create' %}
+            <a href="{% url 'collection_create' %}?customer_id={{ order.customer.id }}&order_id={{ order.id }}" class="text-brand-600 hover:underline font-bold">تسجيل تحصيل</a>
+            {% endif %}
+        </div>
+        {% endif %}
     </div>
-    {% endif %}
 
     <!-- Unified Order Timeline (Creation, Approvals, Edits & Status Changes) -->
     <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">

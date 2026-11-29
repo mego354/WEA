@@ -67,6 +67,8 @@ def sales_orders_list(request):
     total_max = request.GET.get('total_max', '').strip()
     remaining_min = request.GET.get('remaining_min', '').strip()
     remaining_max = request.GET.get('remaining_max', '').strip()
+    financial_status = request.GET.get('financial_status', '').strip()
+    has_returns = request.GET.get('has_returns', '').strip()
 
     qs = SalesOrder.objects.select_related('customer', 'customer__area', 'customer__brick', 'source_warehouse', 'created_by').all().order_by('-order_date', '-id')
     qs = get_scoped_queryset(qs, request.user, 'salesorder')
@@ -128,11 +130,11 @@ def sales_orders_list(request):
         except Exception:
             total_max = ''
 
-    # Remaining Outstanding Balance Range Filters (Requirement B1)
+    # Remaining Outstanding Balance & Derived Financial Status Filters
     if remaining_min:
         try:
             rem_min = Decimal(remaining_min)
-            qs = qs.filter(grand_total__gte=F('_annotated_total_paid') + rem_min)
+            qs = qs.filter(_annotated_remaining__gte=rem_min)
             active_filters.append({'label': 'الحد الأدنى للمتبقي', 'value': f'{rem_min:,.2f} ج.م', 'param': 'remaining_min'})
         except Exception:
             remaining_min = ''
@@ -140,10 +142,36 @@ def sales_orders_list(request):
     if remaining_max:
         try:
             rem_max = Decimal(remaining_max)
-            qs = qs.filter(grand_total__lte=F('_annotated_total_paid') + rem_max)
+            qs = qs.filter(_annotated_remaining__lte=rem_max)
             active_filters.append({'label': 'الحد الأقصى للمتبقي', 'value': f'{rem_max:,.2f} ج.م', 'param': 'remaining_max'})
         except Exception:
             remaining_max = ''
+
+    fin_status_labels = {
+        'unpaid': 'غير محصل',
+        'partial': 'محصل جزئياً',
+        'settled': 'مسدد بالكامل (محسوب)',
+    }
+    if financial_status == 'unpaid':
+        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_total_paid__lte=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
+        active_filters.append({'label': 'حالة التحصيل', 'value': fin_status_labels['unpaid'], 'param': 'financial_status'})
+    elif financial_status == 'partial':
+        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_total_paid__gt=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
+        active_filters.append({'label': 'حالة التحصيل', 'value': fin_status_labels['partial'], 'param': 'financial_status'})
+    elif financial_status == 'settled':
+        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_remaining__lte=Decimal('0.00'))
+        active_filters.append({'label': 'حالة التحصيل', 'value': fin_status_labels['settled'], 'param': 'financial_status'})
+    else:
+        financial_status = ''
+
+    if has_returns == 'yes':
+        qs = qs.filter(_annotated_total_returned__gt=Decimal('0.00'))
+        active_filters.append({'label': 'المرتجعات', 'value': 'طلبات بها مرتجعات', 'param': 'has_returns'})
+    elif has_returns == 'no':
+        qs = qs.filter(_annotated_total_returned__lte=Decimal('0.00'))
+        active_filters.append({'label': 'المرتجعات', 'value': 'بدون مرتجعات', 'param': 'has_returns'})
+    else:
+        has_returns = ''
 
     if search:
         qs = filter_by_arabic_search(qs, search, ['order_number', 'serial_num', 'customer__name'])
@@ -158,19 +186,23 @@ def sales_orders_list(request):
         limit=100,
     )
 
-    # Dedicated real scoped statistics cards matching filtered queryset
+    # Dedicated real scoped statistics cards matching filtered queryset (including returns)
     agg = qs.aggregate(
         total_orders=Count('id'),
         total_value=Sum('grand_total'),
         total_collected=Sum('_annotated_total_paid'),
+        total_returned=Sum('_annotated_total_returned'),
+        total_remaining=Sum('_annotated_remaining'),
     )
     tot_val = agg['total_value'] or Decimal('0.00')
     tot_col = agg['total_collected'] or Decimal('0.00')
-    tot_rem = max(Decimal('0.00'), tot_val - tot_col)
+    tot_ret = agg['total_returned'] or Decimal('0.00')
+    tot_rem = agg['total_remaining'] or Decimal('0.00')
     stats = {
         'total_orders': agg['total_orders'] or 0,
         'total_value': tot_val,
         'total_collected': tot_col,
+        'total_returned': tot_ret,
         'total_remaining': tot_rem,
         'invoiced_value': tot_val,
         'pending_count': 0,
@@ -205,6 +237,8 @@ def sales_orders_list(request):
         'selected_total_max': total_max,
         'selected_remaining_min': remaining_min,
         'selected_remaining_max': remaining_max,
+        'selected_financial_status': financial_status,
+        'selected_has_returns': has_returns,
         'search_query': search,
         'customers': customers,
         'active_filters': active_filters,

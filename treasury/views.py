@@ -220,8 +220,11 @@ def vendor_payment_create(request):
         purchase_order = None
         if purchase_order_id:
             purchase_order = get_object_or_404(PurchaseOrder, id=purchase_order_id)
-            if not can_user_access_object(request.user, purchase_order, 'view'):
+            if not can_user_access_object(request.user, purchase_order, 'manage'):
                 return render_forbidden_response(request, "لا يمكنك تسجيل سداد لأمر شراء خارج نطاق صلاحياتك.")
+            if purchase_order.supplier_id != supplier.id:
+                messages.error(request, "أمر الشراء المحدد لا يتبع هذا المورد.")
+                return redirect('vendor_payment_create')
 
         try:
             from decimal import InvalidOperation
@@ -285,6 +288,40 @@ def vendor_payment_create(request):
         'selected_order_id': int(initial_order) if initial_order and str(initial_order).isdigit() else None,
     }
     return render(request, 'treasury/vendor_payment_create.html', context)
+
+
+@require_permission([
+    'treasury:payments/create',
+    'treasury:payments/list',
+    'treasury:vendors/accounting',
+    'purchases:orders/list',
+])
+def treasury_vendor_balance_api(request, pk):
+    """Returns authoritative overall VendorAccount balance & direction for a scoped supplier."""
+    from django.http import JsonResponse
+    supplier = get_object_or_404(Contact, pk=pk, is_supplier=True)
+    if not ScopeResolutionService.can_user_access_supplier(request.user, supplier):
+        return JsonResponse({'error': 'غير مصرح لك بعرض رصيد هذا المورد.'}, status=403)
+    acc = VendorAccount.get_or_create_for_supplier(supplier)
+    bal = acc.current_balance or Decimal('0.00')
+    if bal > Decimal('0.00'):
+        direction = 'payable'
+        label = 'مستحق للمورد (علينا)'
+    elif bal < Decimal('0.00'):
+        direction = 'credit'
+        label = 'رصيد دائن لنا لدى المورد'
+    else:
+        direction = 'zero'
+        label = 'الرصيد مسدد (صفر)'
+    return JsonResponse({
+        'supplier_id': supplier.id,
+        'supplier_name': supplier.name,
+        'current_balance': f"{bal:.2f}",
+        'abs_balance': f"{abs(bal):.2f}",
+        'balance_direction': direction,
+        'balance_label': label,
+        'last_transaction_date': acc.last_transaction_date.isoformat() if acc.last_transaction_date else '',
+    })
 
 
 @require_permission('treasury:vendors/accounting')

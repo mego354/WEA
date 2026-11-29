@@ -277,9 +277,15 @@
                         <span class="material-symbols-outlined text-[#27bebe]">account_balance</span>
                         <span>الحسابات</span>
                     </h2>
-                    {% if order.invoiced_at %}
+                    {% if order.is_invoice_posted %}
                     <span class="text-xs text-emerald-700 font-bold bg-emerald-50 px-2.5 py-1 rounded-md border border-emerald-200">
-                        تم إصدار فاتورة في {{ order.invoiced_at|date:"d/m/Y h:i A" }}
+                        {% if order.invoiced_at %}
+                        تم ترحيل الفاتورة للحسابات في {{ order.invoiced_at|date:"d/m/Y" }}
+                        {% elif linked_tx %}
+                        تم ترحيل الفاتورة للحسابات في {{ linked_tx.transaction_date|date:"d/m/Y" }}
+                        {% else %}
+                        تم ترحيل الفاتورة للحسابات
+                        {% endif %}
                     </span>
                     {% else %}
                     <span class="text-xs text-amber-700 font-bold bg-amber-50 px-2.5 py-1 rounded-md border border-amber-200">
@@ -308,6 +314,20 @@
                         <span class="text-slate-400 block mb-0.5">القيمة الكلية</span>
                         <strong class="font-mono text-slate-900 font-bold">{{ order.grand_total|intcomma }} ج.م</strong>
                     </div>
+                    <div>
+                        <span class="text-slate-400 block mb-0.5">المسدد / المرتجع</span>
+                        <strong class="font-mono text-emerald-700 font-bold">{{ order.total_paid|floatformat:2 }}</strong>
+                        {% if order.total_returned > 0 %}
+                        <span class="block text-[10px] font-mono text-amber-700 font-bold">مرتجع: {{ order.total_returned|floatformat:2 }}</span>
+                        {% endif %}
+                    </div>
+                    <div>
+                        <span class="text-slate-400 block mb-0.5">المتبقي للسداد</span>
+                        <strong class="font-mono font-black {% if order.outstanding_balance > 0 %}text-[#1d9696]{% else %}text-emerald-700{% endif %}">{{ order.outstanding_balance|floatformat:2 }} ج.م</strong>
+                        {% if not order.has_linked_payments and order.outstanding_balance > 0 %}
+                        <span class="block text-[10px] text-slate-400">بدون دفعات مرتبطة</span>
+                        {% endif %}
+                    </div>
                 </div>
 
                 <!-- Real Settlements Table (التسوية وسندات الصرف) -->
@@ -327,12 +347,17 @@
                             </thead>
                             <tbody class="divide-y divide-slate-100 text-slate-700">
                                 {% for vp in order.vendor_payments.all %}
-                                <tr>
-                                    <td class="py-2.5 px-3 font-bold font-mono text-brand-700">#{{ vp.serial_num }}</td>
+                                <tr class="{% if vp.is_reversed or vp.status == 'reversed' %}opacity-60 bg-rose-50/30{% endif %}">
+                                    <td class="py-2.5 px-3 font-bold font-mono text-brand-700">
+                                        #{{ vp.serial_num }}
+                                        {% if vp.is_reversed or vp.status == 'reversed' %}
+                                        <span class="mr-1 px-1.5 py-0.5 rounded bg-rose-100 text-rose-700 text-[10px] font-bold">معكوس</span>
+                                        {% endif %}
+                                    </td>
                                     <td class="py-2.5 px-3 font-medium">{{ vp.vault.name }}</td>
                                     <td class="py-2.5 px-3 text-slate-500">{{ vp.get_payment_method_display }}</td>
                                     <td class="py-2.5 px-3 font-mono text-slate-500">{{ vp.created_at|date:"Y-m-d H:i" }}</td>
-                                    <td class="py-2.5 px-3 font-mono font-bold text-emerald-700 text-left">{{ vp.amount|intcomma }} ج.م</td>
+                                    <td class="py-2.5 px-3 font-mono font-bold text-left {% if vp.is_reversed or vp.status == 'reversed' %}line-through text-rose-500{% else %}text-emerald-700{% endif %}">{{ vp.amount|intcomma }} ج.م</td>
                                 </tr>
                                 {% endfor %}
                             </tbody>

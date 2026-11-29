@@ -38,10 +38,15 @@
                     <option value="">-- اختر المورد --</option>
                     {% for s in suppliers %}
                     <option value="{{ s.id }}" data-subtext="{{ s.formatted_number }}{% if s.area %} | {{ s.area.name }}{% endif %}" data-search="{{ s.serial_num }} {{ s.code }} {{ s.area.name|default:'' }}" {% if selected_supplier_id == s.id %}selected{% endif %}>
-                        {{ s.name }} ({{ s.formatted_number }}) - الرصيد: {{ s.vendor_account.current_balance|default:"0.00"|intcomma }} ج.م
+                        {{ s.name }} ({{ s.formatted_number }})
                     </option>
                     {% endfor %}
                 </select>
+                <!-- Authoritative Vendor Account Balance Banner -->
+                <div id="vendorBalanceBanner" class="hidden mt-2 px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2">
+                    <span id="vendorBalanceLabel" class="font-bold">مستحق للمورد (علينا)</span>
+                    <span id="vendorBalanceVal" class="font-mono font-black text-sm">0.00 ج.م</span>
+                </div>
             </div>
 
             <!-- Linked Purchase Order -->
@@ -92,6 +97,7 @@
                 <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">المبلغ المطلوب سداده (ج.م) *</label>
                     <input type="number" step="0.01" min="0.01" name="amount" id="amountInput" required placeholder="0.00" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-black focus:ring-2 focus:ring-brand-500 text-slate-900 font-mono">
+                    <p id="orderAmountCapError" class="hidden text-[11px] font-bold text-rose-600 mt-1"></p>
                 </div>
                 <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">طريقة السداد</label>
@@ -130,11 +136,64 @@
 
 <script>
 const PO_SEARCH_API = "{% url 'purchases_orders_search_api' %}";
+const VENDOR_BALANCE_API_TPL = "{% url 'treasury_vendor_balance_api' 0 %}";
+
+function fetchVendorBalance(suppId) {
+    const banner = document.getElementById('vendorBalanceBanner');
+    const labelEl = document.getElementById('vendorBalanceLabel');
+    const valEl = document.getElementById('vendorBalanceVal');
+    if (!banner) return;
+    if (!suppId) {
+        banner.classList.add('hidden');
+        return;
+    }
+    const url = VENDOR_BALANCE_API_TPL.replace('/0/', `/${encodeURIComponent(suppId)}/`);
+    fetch(url, { headers: { 'X-Skip-Global-Loader': '1' } })
+        .then(res => res.ok ? res.json() : null)
+        .then(data => {
+            if (!data) { banner.classList.add('hidden'); return; }
+            const absNum = Number(data.abs_balance || 0);
+            const fmtVal = (window.erpFormatMoney ? window.erpFormatMoney(absNum, '0.00') : absNum.toFixed(2)) + ' ج.م';
+            labelEl.textContent = data.balance_label || 'رصيد حساب المورد';
+            valEl.textContent = fmtVal;
+            banner.className = 'mt-2 px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ' + (
+                data.balance_direction === 'payable'
+                    ? 'bg-amber-50 border-amber-200 text-amber-800'
+                    : data.balance_direction === 'credit'
+                        ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+                        : 'bg-slate-50 border-slate-200 text-slate-600'
+            );
+        })
+        .catch(() => banner.classList.add('hidden'));
+}
+
+function validateAmountAgainstOrder() {
+    const orderSelect = document.getElementById('purchaseOrderSelect');
+    const amountInput = document.getElementById('amountInput');
+    const errEl = document.getElementById('orderAmountCapError');
+    if (!orderSelect || !amountInput) return true;
+    const selectedOpt = orderSelect.selectedOptions[0];
+    if (selectedOpt && selectedOpt.value) {
+        const maxVal = parseFloat(selectedOpt.getAttribute('data-outstanding') || '0');
+        const entered = parseFloat(amountInput.value || '0');
+        if (!isNaN(maxVal) && !isNaN(entered) && entered > maxVal + 0.0001) {
+            if (errEl) {
+                errEl.textContent = `المبلغ المدخل يتجاوز المتبقي على أمر الشراء (${maxVal.toFixed(2)} ج.م).`;
+                errEl.classList.remove('hidden');
+            }
+            return false;
+        }
+    }
+    if (errEl) errEl.classList.add('hidden');
+    return true;
+}
 
 function filterPurchaseOrders() {
     const suppId = document.getElementById('supplierSelect').value;
     const orderSelect = document.getElementById('purchaseOrderSelect');
     const prevSelected = orderSelect.value;
+
+    fetchVendorBalance(suppId);
 
     if (!suppId) {
         orderSelect.innerHTML = '<option value="">-- سداد حر على الحساب العام / بدون ربط بأمر محدد --</option>';
@@ -189,6 +248,7 @@ function onOrderSelected() {
             amountInput.removeAttribute('max');
         }
     }
+    validateAmountAgainstOrder();
 }
 
 function fillFullBalance() {
@@ -198,11 +258,16 @@ function fillFullBalance() {
         const parsed = window.erpParseMoney ? window.erpParseMoney(selectedOpt.getAttribute('data-outstanding')) : parseFloat(selectedOpt.getAttribute('data-outstanding'));
         if (parsed !== null && !isNaN(parsed) && parsed > 0) {
             document.getElementById('amountInput').value = parsed.toFixed(2);
+            validateAmountAgainstOrder();
         }
     }
 }
 
 document.addEventListener('DOMContentLoaded', () => {
+    const amountInput = document.getElementById('amountInput');
+    if (amountInput) {
+        amountInput.addEventListener('input', validateAmountAgainstOrder);
+    }
     filterPurchaseOrders();
 });
 </script>

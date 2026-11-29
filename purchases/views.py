@@ -53,6 +53,8 @@ def purchase_orders_list(request):
     total_max = request.GET.get('total_max', '').strip()
     remaining_min = request.GET.get('remaining_min', '').strip()
     remaining_max = request.GET.get('remaining_max', '').strip()
+    financial_status = request.GET.get('financial_status', '').strip()
+    has_returns = request.GET.get('has_returns', '').strip()
 
     qs = PurchaseOrder.objects.select_related(
         'supplier', 'supplier__area', 'target_warehouse', 'created_by'
@@ -102,12 +104,11 @@ def purchase_orders_list(request):
         except Exception:
             total_max = ''
 
-    # Remaining Outstanding Balance Range Filters (Requirement B1)
-    from django.db.models import F
+    # Remaining Outstanding Balance & Derived Financial Status Filters
     if remaining_min:
         try:
             rem_min = Decimal(remaining_min)
-            qs = qs.filter(grand_total__gte=F('_annotated_total_paid') + rem_min)
+            qs = qs.filter(_annotated_remaining__gte=rem_min)
             active_filters.append({'label': f'الحد الأدنى للمتبقي: {rem_min:,.2f} ج.م', 'param': 'remaining_min'})
         except Exception:
             remaining_min = ''
@@ -115,10 +116,36 @@ def purchase_orders_list(request):
     if remaining_max:
         try:
             rem_max = Decimal(remaining_max)
-            qs = qs.filter(grand_total__lte=F('_annotated_total_paid') + rem_max)
+            qs = qs.filter(_annotated_remaining__lte=rem_max)
             active_filters.append({'label': f'الحد الأقصى للمتبقي: {rem_max:,.2f} ج.م', 'param': 'remaining_max'})
         except Exception:
             remaining_max = ''
+
+    fin_status_labels = {
+        'unpaid': 'غير مسدد',
+        'partial': 'مسدد جزئياً',
+        'settled': 'مسدد بالكامل (محسوب)',
+    }
+    if financial_status == 'unpaid':
+        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_total_paid__lte=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
+        active_filters.append({'label': 'حالة السداد المحسوبة', 'value': fin_status_labels['unpaid'], 'param': 'financial_status'})
+    elif financial_status == 'partial':
+        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_total_paid__gt=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
+        active_filters.append({'label': 'حالة السداد المحسوبة', 'value': fin_status_labels['partial'], 'param': 'financial_status'})
+    elif financial_status == 'settled':
+        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_remaining__lte=Decimal('0.00'))
+        active_filters.append({'label': 'حالة السداد المحسوبة', 'value': fin_status_labels['settled'], 'param': 'financial_status'})
+    else:
+        financial_status = ''
+
+    if has_returns == 'yes':
+        qs = qs.filter(_annotated_total_returned__gt=Decimal('0.00'))
+        active_filters.append({'label': 'المرتجعات', 'value': 'أوامر بها مرتجعات', 'param': 'has_returns'})
+    elif has_returns == 'no':
+        qs = qs.filter(_annotated_total_returned__lte=Decimal('0.00'))
+        active_filters.append({'label': 'المرتجعات', 'value': 'بدون مرتجعات', 'param': 'has_returns'})
+    else:
+        has_returns = ''
 
     if search:
         qs = filter_by_arabic_search(qs, search, ['order_number', 'serial_num', 'supplier__name', 'supplier__area__name'])
@@ -128,14 +155,18 @@ def purchase_orders_list(request):
         total_orders=Count('id'),
         total_value=Sum('grand_total'),
         total_paid=Sum('_annotated_total_paid'),
+        total_returned=Sum('_annotated_total_returned'),
+        total_remaining=Sum('_annotated_remaining'),
     )
     tot_val = po_agg['total_value'] or Decimal('0.00')
     tot_paid = po_agg['total_paid'] or Decimal('0.00')
-    tot_rem = max(Decimal('0.00'), tot_val - tot_paid)
+    tot_ret = po_agg['total_returned'] or Decimal('0.00')
+    tot_rem = po_agg['total_remaining'] or Decimal('0.00')
     stats = {
         'total_orders': po_agg['total_orders'] or 0,
         'total_value': tot_val,
         'total_paid': tot_paid,
+        'total_returned': tot_ret,
         'total_remaining': tot_rem,
     }
 
@@ -174,6 +205,8 @@ def purchase_orders_list(request):
         'selected_total_max': total_max,
         'selected_remaining_min': remaining_min,
         'selected_remaining_max': remaining_max,
+        'selected_financial_status': financial_status,
+        'selected_has_returns': has_returns,
         'date_from': date_from,
         'date_to': date_to,
         'suppliers': suppliers,
@@ -206,6 +239,7 @@ def purchase_order_create(request):
         batch_numbers = request.POST.getlist('batch_number[]')
         expiry_dates = request.POST.getlist('expiry_date[]')
         discounts = request.POST.getlist('discount_percentage[]')
+        tax_percentages = request.POST.getlist('tax_percentage[]')
 
         items_data = []
         for i in range(len(product_ids)):
@@ -220,6 +254,7 @@ def purchase_order_create(request):
             batch = batch_numbers[i] if i < len(batch_numbers) else ''
             exp = expiry_dates[i] if (i < len(expiry_dates) and expiry_dates[i]) else None
             disc = Decimal(discounts[i] or '0') if i < len(discounts) else Decimal('0')
+            tax_pct = Decimal(tax_percentages[i] or '0') if i < len(tax_percentages) else Decimal('0')
 
             items_data.append({
                 'product': prod,
@@ -227,7 +262,8 @@ def purchase_order_create(request):
                 'unit_price': price,
                 'batch_number': batch,
                 'expiry_date': exp,
-                'discount_percentage': disc
+                'discount_percentage': disc,
+                'tax_percentage': tax_pct,
             })
 
         if not supplier_id or not warehouse_id:
@@ -429,8 +465,15 @@ def purchase_order_detail(request, pk):
     if not can_user_access_object(request.user, order, 'view'):
         return render_forbidden_response(request, "لا يمكنك عرض هذا الطلب خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
 
-    # Linked accounting transactions & settlements
-    linked_tx = VendorTransaction.objects.filter(purchase_order=order).prefetch_related('installments__settlements').first()
+    # Linked accounting transactions & settlements (authoritative active purchase invoice ledger row)
+    linked_tx = VendorTransaction.objects.filter(
+        purchase_order=order,
+        reason='purchase',
+        transaction_type='credit',
+        is_reversed=False,
+    ).prefetch_related('installments__settlements').order_by('id').first()
+    if not linked_tx:
+        linked_tx = VendorTransaction.objects.filter(purchase_order=order).prefetch_related('installments__settlements').first()
 
     # Vendor financial summary
     if order.supplier:
@@ -909,7 +952,39 @@ def purchase_return_orders_list(request):
 
 @require_permission('purchases:returns/create')
 def purchase_return_order_create(request):
-    """Form to create a new purchase return order."""
+    """Form to create a new purchase return order (mirrors Sales Return PO-item-locked workflow)."""
+    from .models import PurchaseReturnOrderItem
+
+    def _build_po_items_payload(po_obj, submitted_qty_map=None):
+        if not po_obj:
+            return []
+        submitted_qty_map = submitted_qty_map or {}
+        payload = []
+        for itm in po_obj.items.select_related('product').all():
+            ret_sum = PurchaseReturnOrderItem.objects.filter(
+                return_order__purchase_order=po_obj,
+                original_item=itm
+            ).exclude(return_order__status__in=['cancelled', 'rejected']).aggregate(s=Sum('quantity'))['s'] or Decimal('0.00')
+            rem_qty = max(Decimal('0.00'), itm.quantity - ret_sum)
+            payload.append({
+                'item': itm,
+                'returned_so_far': ret_sum,
+                'remaining_returnable': rem_qty,
+                'submitted_quantity': submitted_qty_map.get(str(itm.id), '0'),
+            })
+        return payload
+
+    def _get_eligible_pos(selected_po_obj=None):
+        qs_po = get_scoped_queryset(
+            PurchaseOrder.objects.filter(status__in=['picked', 'settled']).select_related('supplier', 'target_warehouse').order_by('-order_date', '-id'),
+            request.user,
+            'purchaseorder',
+        )
+        pos = list(qs_po[:50])
+        if selected_po_obj and not any(o.id == selected_po_obj.id for o in pos):
+            pos.insert(0, selected_po_obj)
+        return pos
+
     if request.method == 'POST':
         supplier_id = request.POST.get('supplier')
         warehouse_id = request.POST.get('warehouse')
@@ -919,65 +994,55 @@ def purchase_return_order_create(request):
         delivery_time = request.POST.get('delivery_time', '').strip()
         notes = request.POST.get('notes', '').strip()
 
+        original_item_ids = request.POST.getlist('original_item_id[]')
         product_ids = request.POST.getlist('product_id[]')
         quantities = request.POST.getlist('quantity[]')
         unit_prices = request.POST.getlist('unit_price[]')
         batch_numbers = request.POST.getlist('batch_number[]')
         expiry_dates = request.POST.getlist('expiry_date[]')
 
-        items_data = []
-        for i in range(len(product_ids)):
-            p_id = product_ids[i]
-            if not p_id:
-                continue
-            prod = Product.objects.filter(id=p_id).first()
-            if not prod:
-                continue
-            qty = Decimal(quantities[i] or '1') if i < len(quantities) else Decimal('1')
-            price = Decimal(unit_prices[i] or '0') if i < len(unit_prices) else Decimal('0')
-            batch = batch_numbers[i] if i < len(batch_numbers) else ''
-            exp = expiry_dates[i] if (i < len(expiry_dates) and expiry_dates[i]) else None
+        po = PurchaseOrder.objects.select_related('supplier', 'target_warehouse').filter(id=po_id).first() if po_id else None
+        if po and not can_user_access_object(request.user, po, 'view'):
+            return render_forbidden_response(request, "غير مصرح لك بربط مرتجع بأمر شراء خارج نطاق صلاحياتك.")
 
-            items_data.append({
-                'product': prod,
-                'quantity': qty,
-                'unit_price': price,
-                'batch_number': batch,
-                'expiry_date': exp,
-            })
+        submitted_qty_map = {}
+        if original_item_ids:
+            for idx, oid in enumerate(original_item_ids):
+                submitted_qty_map[str(oid)] = quantities[idx] if idx < len(quantities) else '0'
 
         def render_purchase_return_form_error(err_text):
             messages.error(request, err_text)
             sub_items = []
-            for idx, p_id in enumerate(product_ids):
-                if not p_id:
-                    continue
-                sub_items.append({
-                    'product_id': p_id,
-                    'quantity': quantities[idx] if idx < len(quantities) else '1',
-                    'unit_price': unit_prices[idx] if idx < len(unit_prices) else '0.00',
-                    'batch_number': batch_numbers[idx] if idx < len(batch_numbers) else '',
-                    'expiry_date': expiry_dates[idx] if idx < len(expiry_dates) else '',
-                })
-            suppliers = get_bounded_select_options(
-                ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases'),
-                selected_id=supplier_id,
-                limit=100,
-            )
+            if original_item_ids:
+                for idx, oid in enumerate(original_item_ids):
+                    sub_items.append({
+                        'original_item_id': oid,
+                        'quantity': quantities[idx] if idx < len(quantities) else '0',
+                    })
+            else:
+                for idx, p_id in enumerate(product_ids):
+                    if not p_id:
+                        continue
+                    sub_items.append({
+                        'product_id': p_id,
+                        'quantity': quantities[idx] if idx < len(quantities) else '1',
+                        'unit_price': unit_prices[idx] if idx < len(unit_prices) else '0.00',
+                        'batch_number': batch_numbers[idx] if idx < len(batch_numbers) else '',
+                        'expiry_date': expiry_dates[idx] if idx < len(expiry_dates) else '',
+                    })
             warehouses = get_bounded_select_options(
                 ScopeResolutionService.get_scoped_choices(request.user, 'warehouses', 'purchases'),
-                selected_id=warehouse_id,
+                selected_id=warehouse_id or (po.target_warehouse_id if po else None),
                 limit=100,
             )
-            products = Product.objects.filter(is_active=True).order_by('name')
-            po_candidate = PurchaseOrder.objects.filter(id=po_id).first() if po_id else None
             ctx = {
-                'suppliers': suppliers,
+                'eligible_orders': _get_eligible_pos(po),
+                'selected_po': po,
+                'order_items_payload': _build_po_items_payload(po, submitted_qty_map),
+                'submitted_items': sub_items,
                 'warehouses': warehouses,
-                'products': products,
-                'selected_po': po_candidate,
                 'form_data': {
-                    'supplier': supplier_id,
+                    'supplier': supplier_id or (po.supplier_id if po else ''),
                     'warehouse': warehouse_id,
                     'purchase_order': po_id,
                     'order_date': order_date,
@@ -985,25 +1050,83 @@ def purchase_return_order_create(request):
                     'delivery_time': delivery_time,
                     'notes': notes,
                 },
-                'submitted_items': sub_items,
             }
             return render(request, 'purchases/purchase_return_order_create.html', ctx)
 
-        if not supplier_id or not warehouse_id:
-            return render_purchase_return_form_error("يرجى تحديد المورد والمخزن المنصرف منه.")
+        # Build items_data: strict PO-item mode when original_item_id[] is submitted
+        items_data = []
+        if original_item_ids:
+            if not po:
+                return render_purchase_return_form_error("يرجى اختيار أمر الشراء الأصلي أولاً.")
+            po_items_by_id = {str(it.id): it for it in po.items.select_related('product').all()}
+            for i, oid in enumerate(original_item_ids):
+                raw_qty = (quantities[i] if i < len(quantities) else '0').strip() or '0'
+                try:
+                    qty = Decimal(raw_qty)
+                except Exception:
+                    return render_purchase_return_form_error("يرجى إدخال كمية رقمية صحيحة.")
+                if qty <= Decimal('0'):
+                    continue
+                orig_item = po_items_by_id.get(str(oid))
+                if not orig_item:
+                    return render_purchase_return_form_error("أحد الأصناف المحددة لا ينتمي لأمر الشراء المختار.")
+                items_data.append({
+                    'original_item': orig_item,
+                    'product': orig_item.product,
+                    'quantity': qty,
+                    'unit_price': orig_item.unit_price,
+                    'tax_percentage': orig_item.tax_percentage or Decimal('0.00'),
+                    'batch_number': orig_item.product_batch_number or '',
+                    'expiry_date': orig_item.product_expiry_date,
+                })
+            if not items_data:
+                return render_purchase_return_form_error("يرجى إدخال كمية مرتجعة أكبر من صفر لصنف واحد على الأقل.")
+            supplier = po.supplier
+            warehouse_id = warehouse_id or (str(po.target_warehouse_id) if po.target_warehouse_id else '')
+        else:
+            # Backward-compatible path for direct product_id[] POSTs
+            for i in range(len(product_ids)):
+                p_id = product_ids[i]
+                if not p_id:
+                    continue
+                prod = Product.objects.filter(id=p_id).first()
+                if not prod:
+                    continue
+                raw_qty = (quantities[i] if i < len(quantities) else '0').strip() or '0'
+                try:
+                    qty = Decimal(raw_qty)
+                except Exception:
+                    return render_purchase_return_form_error("يرجى إدخال كمية رقمية صحيحة.")
+                if qty <= Decimal('0'):
+                    continue
+                price = Decimal(unit_prices[i] or '0') if i < len(unit_prices) else Decimal('0')
+                batch = batch_numbers[i] if i < len(batch_numbers) else ''
+                exp = expiry_dates[i] if (i < len(expiry_dates) and expiry_dates[i]) else None
+                items_data.append({
+                    'product': prod,
+                    'quantity': qty,
+                    'unit_price': price,
+                    'batch_number': batch,
+                    'expiry_date': exp,
+                })
+            if po and not supplier_id:
+                supplier = po.supplier
+            elif not supplier_id:
+                return render_purchase_return_form_error("يرجى تحديد أمر الشراء أو المورد والمخزن المنصرف منه.")
+            else:
+                supplier = get_object_or_404(Contact, id=supplier_id)
 
-        supplier = get_object_or_404(Contact, id=supplier_id)
+        if not warehouse_id:
+            return render_purchase_return_form_error("يرجى تحديد المخزن المنصرف منه البضاعة.")
+
         if not ScopeResolutionService.can_user_access_supplier(request.user, supplier):
-            return render_forbidden_response(request, "غير مصرح لك بإنشاء أمر شراء لمورد خارج نطاق منطقتك الجغرافية.")
+            return render_forbidden_response(request, "غير مصرح لك بإنشاء أمر إرجاع لمورد خارج نطاق منطقتك الجغرافية.")
         if not supplier.is_supplier or supplier.status == 'inactive':
             return render_purchase_return_form_error("جهة الاتصال المحددة غير مصنفة كمورد نشط.")
 
         warehouse = get_object_or_404(Warehouse, id=warehouse_id)
         if not can_user_access_object(request.user, warehouse, 'operate'):
-            return render_forbidden_response(request, "غير مصرح لك باستخدام هذا المخزن المستلم.")
-        po = PurchaseOrder.objects.filter(id=po_id).first() if po_id else None
-        if po and not can_user_access_object(request.user, po, 'view'):
-            return render_forbidden_response(request, "غير مصرح لك بربط مرتجع بأمر شراء خارج نطاق صلاحياتك.")
+            return render_forbidden_response(request, "غير مصرح لك باستخدام هذا المخزن.")
 
         try:
             return_order = PurchaseReturnOrderService.create_return_order(
@@ -1025,30 +1148,22 @@ def purchase_return_order_create(request):
         except ValidationError as e:
             return render_purchase_return_form_error(str(e.message if hasattr(e, 'message') else e))
 
-    po_id = request.GET.get('po')
-    selected_po = PurchaseOrder.objects.filter(id=po_id).first() if po_id else None
+    po_id = request.GET.get('po') or request.GET.get('purchase_order')
+    selected_po = PurchaseOrder.objects.select_related('supplier', 'target_warehouse').filter(id=po_id).first() if po_id else None
     if selected_po and not can_user_access_object(request.user, selected_po, 'view'):
         selected_po = None
 
-    raw_selected_supplier = request.GET.get('supplier') or request.GET.get('supplier_id')
-    selected_supplier_id = selected_po.supplier_id if selected_po else raw_selected_supplier
-    suppliers = get_bounded_select_options(
-        ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases'),
-        selected_id=selected_supplier_id,
-        limit=100,
-    )
     warehouses = get_bounded_select_options(
         ScopeResolutionService.get_scoped_choices(request.user, 'warehouses', 'purchases'),
         selected_id=selected_po.target_warehouse_id if selected_po else None,
         limit=100,
     )
-    products = Product.objects.filter(is_active=True).order_by('name')
 
     context = {
-        'suppliers': suppliers,
-        'warehouses': warehouses,
-        'products': products,
+        'eligible_orders': _get_eligible_pos(selected_po),
         'selected_po': selected_po,
+        'order_items_payload': _build_po_items_payload(selected_po),
+        'warehouses': warehouses,
     }
     return render(request, 'purchases/purchase_return_order_create.html', context)
 
@@ -1459,9 +1574,11 @@ def purchases_orders_search_api(request):
     if for_return:
         qs = qs.filter(status__in=['picked', 'settled'])
     elif unsettled:
-        qs = qs.filter(status__in=['approved', 'picked', 'received'])
+        qs = qs.exclude(status__in=['cancelled', 'rejected'])
 
     qs = PurchaseOrder.with_payment_totals(qs)
+    if unsettled:
+        qs = qs.filter(_annotated_remaining__gt=Decimal('0.00'))
 
     if q:
         qs = filter_by_arabic_search(
@@ -1481,9 +1598,16 @@ def purchases_orders_search_api(request):
             'order_number': o.order_number,
             'supplier_id': o.supplier_id,
             'grand_total': f"{o.grand_total:.2f}",
+            'total_paid': f"{o.total_paid:.2f}",
+            'total_returned': f"{o.total_returned:.2f}",
             'outstanding_balance': f"{out_bal:.2f}",
+            'due_date': o.due_date.isoformat() if o.due_date else '',
             'warehouse_id': o.target_warehouse_id,
-            'text': f"{o.order_number} — {o.supplier.name} ({o.order_date.strftime('%Y-%m-%d') if o.order_date else ''})",
+            'text': (
+                f"أمر شراء {o.order_number} — الإجمالي: {o.grand_total:,.2f} ج.م — المتبقي: {out_bal:,.2f} ج.م"
+                if unsettled
+                else f"{o.order_number} — {o.supplier.name} ({o.order_date.strftime('%Y-%m-%d') if o.order_date else ''})"
+            ),
             'subtext': f"الإجمالي: {o.grand_total:,.2f} ج.م | المخزن: {o.target_warehouse.name if o.target_warehouse else '—'}" + (f" | متبقي: {out_bal:,.2f} ج.م" if unsettled else ""),
         })
     return JsonResponse({'results': results, 'count': len(results), 'total_count': total_count})

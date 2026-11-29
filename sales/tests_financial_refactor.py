@@ -347,3 +347,50 @@ class FinancialRefactorTestSuite(TestCase):
             {'amount': '50.00', 'direction': 'credit', 'reason': 'محاولة غير مصرح بها'},
         )
         self.assertEqual(resp_forb.status_code, 403)
+
+    def test_sales_order_remaining_balance_returns_and_derived_filters(self):
+        """SO outstanding_balance ignores manual payment_status, subtracts returns & active collections, and matches list filters."""
+        so = SalesOrder.objects.create(
+            customer=self.customer,
+            source_warehouse=self.warehouse,
+            order_date=timezone.localdate(),
+            status='invoiced',
+            payment_status='paid',  # manual label must NOT zero out remaining
+            subtotal=Decimal('1000.00'),
+            grand_total=Decimal('1000.00'),
+            created_by=self.admin,
+        )
+        self.assertEqual(so.outstanding_balance, Decimal('1000.00'))
+        self.assertEqual(so.derived_payment_status, 'unpaid')
+
+        # Partial collection 300 + settled return 200 -> remaining = 500
+        CollectionService.record_collection(
+            customer=self.customer,
+            vault=self.cash_vault,
+            amount=Decimal('300.00'),
+            user=self.admin,
+            sales_order=so,
+        )
+        SalesReturnOrder.objects.create(
+            serial_num=99101,
+            order_number='SRET-FIN-1',
+            sales_order=so,
+            customer=self.customer,
+            target_warehouse=self.warehouse,
+            order_date=timezone.localdate(),
+            status='settled',
+            grand_total=Decimal('200.00'),
+            created_by=self.admin,
+        )
+        so_ann = SalesOrder.with_payment_totals(SalesOrder.objects.filter(pk=so.pk)).first()
+        self.assertEqual(so_ann.total_paid, Decimal('300.00'))
+        self.assertEqual(so_ann.total_returned, Decimal('200.00'))
+        self.assertEqual(so_ann.outstanding_balance, Decimal('500.00'))
+        self.assertEqual(so_ann.derived_payment_status, 'partial')
+
+        # List filters: financial_status=partial & has_returns=yes & remaining_min/max=500
+        resp = self.client.get(reverse('sales_orders_list') + '?financial_status=partial&has_returns=yes&remaining_min=450&remaining_max=550')
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, so.order_number)
+        self.assertEqual(resp.context['stats']['total_remaining'], Decimal('500.00'))
+

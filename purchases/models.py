@@ -184,9 +184,9 @@ class PurchaseOrder(models.Model):
 
     @classmethod
     def with_payment_totals(cls, queryset=None):
-        """Annotate PurchaseOrders with SQL payment and settled-return totals using independent Subqueries."""
-        from django.db.models import DecimalField, OuterRef, Subquery, Sum, Value
-        from django.db.models.functions import Coalesce
+        """Annotate PurchaseOrders with SQL payment, eligible-return, and remaining payable totals using independent Subqueries."""
+        from django.db.models import Case, DecimalField, ExpressionWrapper, F, OuterRef, Subquery, Sum, Value, When
+        from django.db.models.functions import Coalesce, Greatest
         from treasury.models import VendorPayment
         qs = queryset if queryset is not None else cls.objects.all()
 
@@ -205,7 +205,7 @@ class PurchaseOrder(models.Model):
             .annotate(total=Sum('grand_total'))
             .values('total')[:1]
         )
-        return qs.annotate(
+        qs = qs.annotate(
             _annotated_total_paid=Coalesce(
                 Subquery(paid_subq, output_field=DecimalField(max_digits=14, decimal_places=2)),
                 Value(Decimal('0.00')),
@@ -216,6 +216,19 @@ class PurchaseOrder(models.Model):
                 Value(Decimal('0.00')),
                 output_field=DecimalField(max_digits=14, decimal_places=2),
             ),
+        )
+        return qs.annotate(
+            _annotated_remaining=Case(
+                When(status__in=['cancelled', 'rejected'], then=Value(Decimal('0.00'))),
+                default=Greatest(
+                    Value(Decimal('0.00')),
+                    ExpressionWrapper(
+                        F('grand_total') - F('_annotated_total_paid') - F('_annotated_total_returned'),
+                        output_field=DecimalField(max_digits=14, decimal_places=2),
+                    ),
+                ),
+                output_field=DecimalField(max_digits=14, decimal_places=2),
+            )
         )
 
     @property
@@ -240,10 +253,48 @@ class PurchaseOrder(models.Model):
 
     @property
     def outstanding_balance(self):
-        """Remaining unpaid balance on this purchase order (accounts for linked returns and payments)."""
-        if self.status in ('cancelled', 'rejected') or self.payment_status == 'paid':
+        """Authoritative remaining payable balance: max(0, grand_total - active_payments - eligible_returns). Never overridden by manual payment_status."""
+        annotated = getattr(self, '_annotated_remaining', None)
+        if annotated is not None:
+            return annotated
+        if self.status in ('cancelled', 'rejected'):
             return Decimal('0.00')
         return max(Decimal('0.00'), (self.grand_total or Decimal('0.00')) - self.total_paid - self.total_returned)
+
+    @property
+    def derived_payment_status(self):
+        """Derived financial settlement state: cancelled | settled | partial | unpaid."""
+        if self.status in ('cancelled', 'rejected'):
+            return 'cancelled'
+        rem = self.outstanding_balance
+        if rem <= Decimal('0.00'):
+            return 'settled'
+        if self.total_paid > Decimal('0.00'):
+            return 'partial'
+        return 'unpaid'
+
+    @property
+    def has_linked_payments(self):
+        return self.total_paid > Decimal('0.00') or self.total_returned > Decimal('0.00')
+
+    def get_posted_invoice_transaction(self):
+        """Returns the active VendorTransaction(reason='purchase') backing this order, if any."""
+        from treasury.models import VendorTransaction
+        return VendorTransaction.objects.filter(
+            purchase_order=self,
+            reason='purchase',
+            transaction_type='credit',
+            is_reversed=False,
+        ).order_by('id').first()
+
+    @property
+    def is_invoice_posted(self):
+        """Authoritative accounting posting state: True only when backed by invoiced_at or an active linked ledger transaction."""
+        if self.status in ('cancelled', 'rejected'):
+            return False
+        if self.invoiced_at is not None:
+            return True
+        return self.get_posted_invoice_transaction() is not None
 
     @property
     def is_paid(self):
