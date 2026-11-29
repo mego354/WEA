@@ -9,8 +9,8 @@ from django.core.exceptions import ValidationError
 from django.http import JsonResponse
 from django.utils import timezone
 
-from .models import Vault, VendorAccount, VendorTransaction, VendorPayment, VaultTransaction, VendorPaymentRequest
-from .services import TreasuryService, VendorPaymentRequestService, build_payment_request_timeline, VaultService
+from .models import Vault, VendorAccount, VendorTransaction, VendorPayment, VaultTransaction
+from .services import TreasuryService, VaultService
 from master_data.search_utils import filter_by_arabic_search, get_bounded_select_options
 from contacts.models import Contact
 from purchases.models import PurchaseOrder
@@ -173,6 +173,23 @@ def vendor_payments_export(request):
     )
 
 
+@require_permission(['treasury:payments/reverse', 'treasury:transactions/reverse'])
+def vendor_payment_reverse(request, pk):
+    """POST-only endpoint to reverse an immutable VendorPayment atomically."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'يجب استخدام POST لتنفيذ عكس السند.'}, status=405)
+    payment = get_object_or_404(VendorPayment.objects.select_related('supplier', 'vault', 'purchase_order'), pk=pk)
+    if not can_user_access_object(request.user, payment, 'manage'):
+        return render_forbidden_response(request, "لا يمكنك عكس هذا السند خارج نطاق منطقتك أو صلاحياتك.")
+    reason = request.POST.get('reason', '').strip()
+    try:
+        TreasuryService.reverse_vendor_payment(payment, request.user, reason=reason)
+        messages.success(request, f"تم عكس سند الصرف #{payment.serial_num} وإعادة تسوية الخزنة وحساب المورد والدفعات بنجاح.")
+    except ValidationError as e:
+        messages.error(request, str(e.message if hasattr(e, 'message') else e))
+    return redirect('vendor_payments_list')
+
+
 @require_permission('treasury:payments/create')
 def vendor_payment_create(request):
     if request.method == 'POST':
@@ -207,10 +224,15 @@ def vendor_payment_create(request):
                 return render_forbidden_response(request, "لا يمكنك تسجيل سداد لأمر شراء خارج نطاق صلاحياتك.")
 
         try:
+            from decimal import InvalidOperation
+            try:
+                amount_dec = Decimal(str(amount).strip())
+            except (InvalidOperation, ValueError, TypeError):
+                raise ValidationError("يرجى إدخال مبلغ سداد رقمي صالح.")
             payment = TreasuryService.record_vendor_payment(
                 supplier=supplier,
                 vault=vault,
-                amount=Decimal(amount),
+                amount=amount_dec,
                 user=request.user,
                 purchase_order=purchase_order,
                 payment_date=payment_date,
@@ -243,11 +265,17 @@ def vendor_payment_create(request):
     )
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury')
 
-    # Open purchase orders for dropdown linking (SQL-annotated paid totals to avoid N+1)
-    orders_qs = PurchaseOrder.with_payment_totals(
-        PurchaseOrder.objects.exclude(status='cancelled').select_related('supplier').order_by('-order_date', '-id')
-    )
-    orders_qs = get_scoped_queryset(orders_qs, request.user, 'purchaseorder')
+    # Only preload bounded orders for initial_supplier / initial_order (full search uses AJAX purchases_orders_search_api)
+    orders_qs = PurchaseOrder.objects.none()
+    if initial_supplier or initial_order:
+        base_po = PurchaseOrder.with_payment_totals(
+            PurchaseOrder.objects.exclude(status__in=['cancelled', 'rejected']).select_related('supplier').order_by('-order_date', '-id')
+        )
+        base_po = get_scoped_queryset(base_po, request.user, 'purchaseorder')
+        if initial_supplier:
+            orders_qs = base_po.filter(supplier_id=initial_supplier)[:25]
+        elif initial_order:
+            orders_qs = base_po.filter(id=initial_order)[:1]
 
     context = {
         'suppliers': suppliers,
@@ -1126,269 +1154,7 @@ def vault_delete(request, pk):
     return redirect('vaults_list')
 
 
-@require_permission(['treasury:payment_requests/list', 'treasury:payments/requests'])
-def vendor_payment_requests_list(request):
-    from master_data.filter_utils import parse_multi_str, parse_single_int
-    from master_data.date_filter_utils import resolve_date_range
 
-    status_labels = dict(VendorPaymentRequest.STATUS_CHOICES)
-    selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_labels]
-    status_filter = selected_statuses[0] if len(selected_statuses) == 1 else 'all'
-    supplier_id_int = parse_single_int(request.GET, 'supplier')
-    supplier_filter = str(supplier_id_int) if supplier_id_int else ''
-    search = request.GET.get('search', '').strip()
-    parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
-
-    qs = VendorPaymentRequest.objects.select_related(
-        'supplier', 'purchase_order', 'preferred_vault', 'created_by', 'vendor_payment'
-    ).all().order_by('-serial_num')
-    qs = get_scoped_queryset(qs, request.user, 'vendorpaymentrequest')
-
-    active_filters = []
-
-    if selected_statuses:
-        qs = qs.filter(status__in=selected_statuses)
-        for st in selected_statuses:
-            active_filters.append({'label': 'الحالة', 'value': status_labels.get(st, st), 'param': 'status', 'remove_value': st})
-
-    if supplier_id_int:
-        qs = qs.filter(supplier_id=supplier_id_int)
-        s_obj = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'treasury').filter(id=supplier_id_int).first()
-        active_filters.append({'label': 'المورد', 'value': s_obj.name if s_obj else supplier_filter, 'param': 'supplier'})
-
-    if parsed_from:
-        qs = qs.filter(request_date__gte=parsed_from)
-        active_filters.append({'label': 'من تاريخ', 'value': date_from, 'param': 'date_from'})
-
-    if parsed_to:
-        qs = qs.filter(request_date__lte=parsed_to)
-        active_filters.append({'label': 'إلى تاريخ', 'value': date_to, 'param': 'date_to'})
-
-    if search:
-        qs = filter_by_arabic_search(qs, search, ['request_number', 'supplier__name', 'purchase_order__order_number'])
-        active_filters.append({'label': 'بحث', 'value': search, 'param': 'search'})
-
-    suppliers = get_bounded_select_options(
-        ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'treasury'),
-        selected_id=supplier_filter,
-        limit=100,
-    )
-
-    agg = qs.aggregate(
-        total_requests=Count('id'),
-        total_amount=Sum('amount'),
-        pending_count=Count('id', filter=Q(status='pending')),
-        executed_count=Count('id', filter=Q(status='executed')),
-    )
-    stats = {
-        'total_requests': agg['total_requests'] or 0,
-        'total_amount': agg['total_amount'] or Decimal('0.00'),
-        'pending_count': agg['pending_count'] or 0,
-        'executed_count': agg['executed_count'] or 0,
-    }
-
-    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
-
-    vpr_status_options = [{'value': k, 'label': v} for k, v in VendorPaymentRequest.STATUS_CHOICES]
-    selected_vpr_status_items = [o for o in vpr_status_options if o['value'] in selected_statuses]
-
-    context = {
-        'requests': page_obj.object_list,
-        'page_obj': page_obj,
-        'paginator': paginator,
-        'vpr_status_options': vpr_status_options,
-        'selected_vpr_status_items': selected_vpr_status_items,
-        'selected_statuses': selected_statuses,
-        'active_preset': active_preset,
-        'current_status': status_filter,
-        'selected_supplier': supplier_filter,
-        'search_query': search,
-        'date_from': date_from,
-        'date_to': date_to,
-        'suppliers': suppliers,
-        'active_filters': active_filters,
-        'active_filters_count': len(active_filters),
-        'total_count': paginator.count,
-        'stats': stats,
-    }
-    return render(request, 'treasury/vendor_payment_requests_list.html', context)
-
-
-@require_permission(['treasury:payment_requests/create', 'treasury:payments/create'])
-def vendor_payment_request_create(request):
-    """
-    Requirement B6: Remove payment-requests/create/ completely; all payment creation
-    routes use treasury/payments/create/. Redirect directly to vendor_payment_create,
-    preserving query parameters (e.g. ?po=... or ?supplier=...).
-    """
-    query_str = request.META.get('QUERY_STRING', '')
-    url = reverse('vendor_payment_create')
-    if query_str:
-        url = f"{url}?{query_str}"
-    return redirect(url)
-
-
-@require_permission(['treasury:payment_requests/list', 'treasury:payments/requests'])
-def vendor_payment_request_detail(request, pk):
-    req_obj = get_object_or_404(
-        VendorPaymentRequest.objects.select_related(
-            'supplier', 'supplier__area', 'purchase_order', 'preferred_vault', 'vendor_payment',
-            'created_by', 'approved_by', 'executed_by'
-        ),
-        pk=pk
-    )
-
-    if not can_user_access_object(request.user, req_obj, 'view'):
-        return render_forbidden_response(request, "غير مصرح لك بعرض هذا الطلب خارج نطاقك الجغرافي.")
-
-    can_approve = (
-        has_perm_or_admin(request.user, 'treasury:payment_requests/approve') and
-        can_user_access_object(request.user, req_obj, 'approve') and
-        req_obj.status == 'pending'
-    )
-    can_execute = (
-        has_perm_or_admin(request.user, ['treasury:payment_requests/execute', 'treasury:payments/create']) and
-        req_obj.status == 'approved' and req_obj.vendor_payment is None
-    )
-    can_cancel = (
-        (has_perm_or_admin(request.user, 'treasury:payment_requests/approve') or req_obj.created_by_id == request.user.id) and
-        req_obj.status in ['pending', 'approved']
-    )
-
-    vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury')
-    timeline_events = build_payment_request_timeline(req_obj)
-
-    context = {
-        'request_obj': req_obj,
-        'can_approve': can_approve,
-        'can_execute': can_execute,
-        'can_cancel': can_cancel,
-        'vaults': vaults,
-        'timeline_events': timeline_events,
-    }
-    return render(request, 'treasury/vendor_payment_request_detail.html', context)
-
-
-@login_required
-def vendor_payment_request_action(request, pk, action):
-    if request.method != 'POST':
-        messages.error(request, "طريقة الطلب غير صالحة. يلزم استخدام طلب آمن (POST).")
-        return redirect('vendor_payment_request_detail', pk=pk)
-
-    req_obj = get_object_or_404(VendorPaymentRequest, pk=pk)
-
-    try:
-        if action == 'approve':
-            if not has_perm_or_admin(request.user, 'treasury:payment_requests/approve'):
-                return render_forbidden_response(request, "ليس لديك صلاحية اعتماد طلبات الصرف للموردين.")
-            if not can_user_access_object(request.user, req_obj, 'approve'):
-                messages.error(request, "غير مصرح لك باعتماد طلب الصرف خارج نطاق إدارتك.")
-                return redirect('vendor_payment_request_detail', pk=pk)
-
-            notes = request.POST.get('approval_notes', '')
-            VendorPaymentRequestService.approve_request(req_obj, request.user, notes=notes)
-            messages.success(request, f"تم اعتماد طلب الصرف {req_obj.request_number} بنجاح.")
-
-        elif action == 'reject':
-            if not has_perm_or_admin(request.user, 'treasury:payment_requests/approve'):
-                return render_forbidden_response(request, "ليس لديك صلاحية رفض طلبات الصرف للموردين.")
-            if not can_user_access_object(request.user, req_obj, 'reject'):
-                messages.error(request, "غير مصرح لك برفض طلب الصرف خارج نطاق إدارتك.")
-                return redirect('vendor_payment_request_detail', pk=pk)
-
-            reason = request.POST.get('rejection_reason', '').strip()
-            if not reason:
-                messages.error(request, "يرجى كتابة سبب رفض طلب الصرف.")
-                return redirect('vendor_payment_request_detail', pk=pk)
-
-            VendorPaymentRequestService.reject_request(req_obj, request.user, reason=reason)
-            messages.warning(request, f"تم رفض طلب الصرف {req_obj.request_number}.")
-
-        elif action == 'execute':
-            if not has_perm_or_admin(request.user, ['treasury:payment_requests/execute', 'treasury:payments/create']):
-                return render_forbidden_response(request, "ليس لديك صلاحية تنفيذ وصرف طلبات سداد الموردين.")
-            if not can_user_access_object(request.user, req_obj, 'execute'):
-                return render_forbidden_response(request, "غير مصرح لك بتنفيذ طلب صرف خارج نطاقك.")
-
-            vault_id = request.POST.get('vault') or getattr(req_obj.preferred_vault, 'id', None)
-            if not vault_id:
-                messages.error(request, "يرجى تحديد الخزنة المصروف منها.")
-                return redirect('vendor_payment_request_detail', pk=pk)
-
-            vault = get_object_or_404(Vault, id=vault_id)
-            if not can_user_access_object(request.user, vault, 'transfer'):
-                return render_forbidden_response(request, "غير مصرح لك بالصرف من هذه الخزنة.")
-
-            payment_method = request.POST.get('payment_method', 'cash')
-            reference_number = request.POST.get('reference_number', '').strip()
-            notes = request.POST.get('notes', '').strip()
-
-            _, payment = VendorPaymentRequestService.execute_request(
-                req_obj,
-                user=request.user,
-                vault=vault,
-                payment_method=payment_method,
-                reference_number=reference_number,
-                notes=notes
-            )
-            messages.success(request, f"تم صرف طلب السداد بنجاح وتوليد سند الصرف #{payment.serial_num}.")
-
-        elif action == 'cancel':
-            is_creator = (req_obj.created_by_id == request.user.id)
-            can_cancel = is_creator or (
-                has_perm_or_admin(request.user, 'treasury:payment_requests/approve')
-                and can_user_access_object(request.user, req_obj, 'delete')
-            )
-            if not can_cancel:
-                return render_forbidden_response(request, "غير مصرح لك بإلغاء هذا الطلب.")
-            reason = request.POST.get('rejection_reason', '') or request.POST.get('reason', 'إلغاء يدوي')
-            VendorPaymentRequestService.cancel_request(req_obj, request.user, reason=reason)
-            messages.warning(request, f"تم إلغاء طلب الصرف {req_obj.request_number}.")
-
-        else:
-            messages.error(request, "إجراء غير معروف.")
-    except ValidationError as e:
-        messages.error(request, str(e.message if hasattr(e, 'message') else e))
-
-    return redirect('vendor_payment_request_detail', pk=pk)
-
-
-@require_permission('treasury:payment_requests/export')
-def vendor_payment_requests_export(request):
-    from master_data.date_filter_utils import resolve_date_range
-
-    status_filter = request.GET.get('status', 'all')
-    supplier_filter = request.GET.get('supplier')
-    search = request.GET.get('search', '').strip()
-    date_from, date_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
-
-    qs = VendorPaymentRequest.objects.select_related('supplier', 'purchase_order', 'preferred_vault', 'created_by').order_by('-serial_num')
-    qs = get_scoped_queryset(qs, request.user, 'vendorpaymentrequest')
-
-    if status_filter != 'all':
-        qs = qs.filter(status=status_filter)
-    if supplier_filter:
-        qs = qs.filter(supplier_id=supplier_filter)
-    if date_from:
-        qs = qs.filter(request_date__gte=date_from)
-    if date_to:
-        qs = qs.filter(request_date__lte=date_to)
-    if search:
-        qs = filter_by_arabic_search(qs, search, ['request_number', 'supplier__name', 'purchase_order__order_number'])
-
-    columns = [
-        {'header': 'رقم الطلب', 'key': 'request_number', 'width': 18, 'align': 'center'},
-        {'header': 'المورد', 'key': lambda r: r.supplier.name, 'width': 35, 'align': 'right'},
-        {'header': 'أمر الشراء المرتبط', 'key': lambda r: r.purchase_order.order_number if r.purchase_order else '-', 'width': 20, 'align': 'center'},
-        {'header': 'المبلغ المطلوب (ج.م)', 'key': lambda r: float(r.amount) if r.amount is not None else 0.0, 'format': '#,##0.00', 'width': 18, 'align': 'right'},
-        {'header': 'الخزنة المقترحة', 'key': lambda r: r.preferred_vault.name if r.preferred_vault else '-', 'width': 22, 'align': 'right'},
-        {'header': 'تاريخ الطلب', 'key': lambda r: r.request_date.strftime('%Y-%m-%d') if r.request_date else '', 'width': 16, 'align': 'center'},
-        {'header': 'الحالة', 'key': lambda r: r.status_display_ar, 'width': 18, 'align': 'center'},
-        {'header': 'المنشئ', 'key': lambda r: r.created_by.get_full_name() or r.created_by.username if r.created_by else '', 'width': 22, 'align': 'right'},
-        {'header': 'ملاحظات', 'key': lambda r: r.notes or '', 'width': 30, 'align': 'right'},
-    ]
-
-    return export_to_excel_response(qs, columns, filename="vendor_payment_requests_export", sheet_title="طلبات صرف الموردين")
 
 
 @require_permission('treasury:transactions/create')

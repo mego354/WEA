@@ -108,8 +108,6 @@ DESTINATION_ROUTES: Dict[str, Tuple[str, bool, Optional[str], Optional[Dict[str,
     'purchases.return_detail': ('purchase_return_order_detail', True, None, None),
     'purchases.returns_list': ('purchase_return_orders_list', False, None, None),
     'treasury.vendor_payments': ('vendor_payments_list', False, None, None),
-    'treasury.payment_request_detail': ('vendor_payment_request_detail', True, None, None),
-    'treasury.payment_requests_list': ('vendor_payment_requests_list', False, None, None),
     'treasury.vault_detail': ('vault_detail', True, None, None),
     'treasury.vaults_list': ('vaults_list', False, None, None),
     'treasury.vault_transactions': ('vault_transactions_list', False, None, None),
@@ -171,10 +169,6 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     'purchases.return_rejected': 'purchases.return_detail',
     # Treasury (9)
     'treasury.vendor_payment_recorded': 'treasury.vendor_payments',
-    'treasury.payment_request_created': 'treasury.payment_request_detail',
-    'treasury.payment_request_approved': 'treasury.payment_request_detail',
-    'treasury.payment_request_rejected': 'treasury.payment_request_detail',
-    'treasury.payment_request_executed': 'treasury.payment_request_detail',
     'treasury.vault_transfer': 'treasury.vault_detail',
     'treasury.vault_deposit_withdraw': 'treasury.vault_detail',
     'treasury.transaction_reversed': 'treasury.vault_transactions',
@@ -454,27 +448,6 @@ def build_arabic_notification(
         amt_str = format_egp(getattr(target_obj, 'amount', None)) if target_obj is not None else ''
         title = f"سداد مورد بقيمة {amt_str}" if amt_str else "تسجيل سداد لمورد"
         body = f"سجّل {actor_name} سداداً" + (f" للمورد {sup_name}" if sup_name else "") + (f" بمبلغ {amt_str}" if amt_str else "") + (f" من خزنة {vault_name}" if vault_name else "") + "."
-
-    elif event_code.startswith('treasury.payment_request_'):
-        req_num = getattr(target_obj, 'request_number', None) or getattr(target_obj, 'serial_num', None) or record_name or ''
-        sup_name = getattr(getattr(target_obj, 'supplier', None), 'name', '') or ''
-        amt_str = format_egp(getattr(target_obj, 'amount', None)) if target_obj is not None else ''
-        if req_num:
-            meta['document_number'] = str(req_num)
-        if event_code == 'treasury.payment_request_created':
-            meta['requires_action'] = True
-            title = f"طلب سداد مورد #{req_num} بانتظار اعتمادك" if req_num else "طلب سداد مورد بانتظار اعتمادك"
-            body = f"قدّم {actor_name} طلب سداد" + (f" للمورد {sup_name}" if sup_name else "") + (f" بقيمة {amt_str}" if amt_str else "") + "، ويتطلب مراجعتك واعتمادك."
-        elif event_code == 'treasury.payment_request_approved':
-            title = f"تم اعتماد طلب السداد #{req_num}" if req_num else "تم اعتماد طلب سداد مورد"
-            body = f"اعتمد {actor_name} طلب سداد المورد {sup_name}" + (f" بقيمة {amt_str}" if amt_str else "") + "."
-        elif event_code == 'treasury.payment_request_rejected':
-            title = f"تم رفض طلب السداد #{req_num}" if req_num else "تم رفض طلب سداد مورد"
-            reason = _clean_reason(extra.get('reason') or getattr(target_obj, 'rejection_reason', ''))
-            body = f"رفض {actor_name} طلب سداد المورد {sup_name}." + (f" السبب: {reason}." if reason else "")
-        elif event_code == 'treasury.payment_request_executed':
-            title = f"تم تنفيذ صرف طلب السداد #{req_num}" if req_num else "تم تنفيذ صرف طلب سداد مورد"
-            body = f"نفّذ {actor_name} صرف طلب سداد المورد {sup_name}" + (f" بمبلغ {amt_str}" if amt_str else "") + "."
 
     elif event_code == 'treasury.vault_transfer':
         vault_name = getattr(target_obj, 'name', '') or record_name or ''

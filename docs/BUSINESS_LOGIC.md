@@ -207,21 +207,10 @@ stateDiagram-v2
 
 ## 4. Multi-Warehouse Inventory Transfers (`inventory`)
 
-```mermaid
-stateDiagram-v2
-    [*] --> Pending : Rep / Manager Requests Transfer
-    Pending --> Approved : SuperAdmin / Accountant Approves
-    Pending --> Rejected : Rejected
-    Approved --> Transferred : Stock Moved Atomically (Paired In/Out Memos)
-    Transferred --> [*]
-```
-
-### Transfer Invariants
-1. **Different Warehouses**: Source and destination warehouses must be distinct.
-2. **Flexible & Scoped Transfer Requests**: Central warehouse transfers (`is_main=True`) and inter-manager warehouse transfers are permitted. In the UI, source warehouse is selected before destination warehouse.
-3. **Available Stock Reservation & Live Display**: Source warehouse available stock (`qty_on_hand - qty_reserved`) is displayed dynamically and must strictly cover the transferred quantity.
-4. **Accountant / SuperAdmin Authority**: Transfer execution is reserved for users with transfer approval permission (`inventory:transfers/approve`) or SuperAdmin.
-5. **Atomic Execution**: Creates matched Stock Out (source) and Stock In (destination) inventory memos inside `@transaction.atomic`.
+- **Immediate Atomic Execution (`ProductTransferService.create_request`)**: Transfers execute immediately upon creation (`status='transferred'`) with zero pending approval or manual `تنفيذ التحويل المخزني` step, reusing `InventoryMemoService._apply_memo_core` with canonical `(warehouse_id, product_id)` locking to generate paired `outward_memo` and `inward_memo`, update source/destination stock & lots, recalculate destination WAC (positive costs only), and emit `TRANSFER_REQUEST_EXECUTED`.
+- **Net-Delta Editing (`ProductTransferService.update_transfer`)**: Reconciles only net differences per `(warehouse_id, product_id)` across source/destination warehouses without failing when unrelated destination stock was subsequently consumed.
+- **Safe Reversal (`ProductTransferService.reverse_transfer` / `cancel_request`)**: Validates destination warehouse `qty_available` and lot balances before atomically restoring source stock, deducting destination stock, cancelling linked memos, and preventing double reversals.
+- **Timeline**: Complete chronological history rendered via `build_transfer_timeline`.
 
 ### 4.1 Warehouse Lifecycle, CRUD, Scoping & Safe Deletion Integrity (`inventory.Warehouse`)
 1. **Permissions & Scoping**: Managed via `inventory:warehouses/manage` and `inventory:warehouses/delete`. SuperAdmin accesses all warehouses; Managers manage warehouses in their assigned Main Area and its child subareas; Representatives access only their assigned custody warehouse.
@@ -301,18 +290,14 @@ stateDiagram-v2
 
 ---
 
-## 9. Vendor Payment Requests (`treasury.VendorPaymentRequest`) & Unified Payment Creation
+## 9. Vendor Payments (`treasury.VendorPayment`) & Reversals
 
-- **Unified Payment Flow**: Direct creation of isolated vendor payment requests (`/purchases/orders/payment-requests/create/`) automatically redirects with query parameters (`?supplier=...&purchase_order=...`) to the authoritative Treasury payment view (`/treasury/payments/create/`), ensuring all disbursement transactions originate from valid cash vaults with proper audit tracking.
-- **Requisition Workflow**: Existing payment requests follow `pending` → `approved` / `rejected` → `executed` / `cancelled`.
-- **Validation**:
-  - Amount cannot exceed the purchase order's outstanding balance (`purchase_order.outstanding_balance`).
-- **Permission-Based Approval & Auto-Approval**: Creators holding `treasury:payment_requests/approve` auto-approve their own payment requests immediately on creation (`status='approved'`) and may approve/reject within scope. Creators lacking approval permission remain blocked and their requests enter `pending`.
-- **Execution & Duplicate Prevention**:
-  - Executing a request atomically generates `VendorPayment`, posts a debit entry in `VendorTransaction`, decrements vault funds, and settles installments.
-  - Row is locked with `select_for_update()`.
-  - `VendorPaymentRequest.vendor_payment` is a `OneToOneField`, preventing duplicate execution or multiple payments for a single request.
-- **Timeline**: Comprehensive event tracking rendered in Arabic via `build_payment_request_timeline`.
+- **Direct Vendor Payment Flow (`/treasury/payments/create/`)**: The obsolete `VendorPaymentRequest` (`treasury/payment-requests/`) workflow and table have been completely removed. All vendor disbursements originate directly from `/treasury/payments/create/` (`TreasuryService.record_vendor_payment`) with AJAX Purchase Order lookup (`purchases_orders_search_api`).
+- **Order-Linked Cap vs. Free Payments**:
+  - When a `purchase_order` is selected, backend validation under `select_for_update()` enforces `amount <= purchase_order.outstanding_balance` (`grand_total - cleared_non_reversed_payments - eligible_returns`).
+  - Free payments (`purchase_order=None`) remain uncapped at the order level and adjust `VendorAccount` + FIFO open `VendorInstallment`s.
+- **Immutable Reversal (`TreasuryService.reverse_vendor_payment`)**:
+  - `VendorPayment` (and `Collection` via `CollectionService.reverse_collection`) are never physically deleted; authorized users reverse them atomically with a mandatory reason, posting reversing `VaultTransaction` and `VendorTransaction`/`CustomerTransaction` entries, restoring exact `Settlement`/`VendorInstallment` allocations, releasing the linked order's paid balance, and blocking duplicate reversals.
 
 ---
 

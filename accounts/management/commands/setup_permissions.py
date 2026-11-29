@@ -170,7 +170,7 @@ class Command(BaseCommand):
             'module:purchases', 'purchases:orders/list', 'purchases:orders/view', 'purchases:orders/approve',
             'purchases:orders/export',
             'purchases:returns/list', 'purchases:returns/view', 'purchases:returns/create', 'purchases:returns/approve', 'purchases:returns/manage', 'purchases:returns/export',
-            'module:treasury', 'treasury:payments/requests', 'treasury:payment_requests/approve', 'treasury:payment_requests/export',
+            'module:treasury', 'treasury:payments/list', 'treasury:payments/export',
             'module:performance', 'performance:overview/view', 'performance:overview/export',
             'module:reports', 'reports:hub/view', 'reports:hub/export',
         ]
@@ -198,8 +198,7 @@ class Command(BaseCommand):
             'treasury:vaults/view', 'treasury:vaults/transfer',
             'treasury:transactions/list', 'treasury:transactions/create', 'treasury:transactions/edit',
             'treasury:transactions/approve', 'treasury:transactions/reverse',
-            'treasury:payments/list', 'treasury:payments/create', 'treasury:payments/requests',
-            'treasury:payment_requests/create', 'treasury:payment_requests/execute', 'treasury:payment_requests/export',
+            'treasury:payments/list', 'treasury:payments/create', 'treasury:payments/reverse', 'treasury:payments/export',
             'treasury:payments/export', 'treasury:vendors/accounting', 'treasury:vendors/transactions',
             'module:purchases', 'purchases:orders/list', 'purchases:orders/view',
             'purchases:orders/invoice', 'purchases:orders/undoInvoice', 'purchases:orders/export',

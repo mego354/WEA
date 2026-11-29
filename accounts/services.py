@@ -321,7 +321,7 @@ def delete_user_safely(target_user, actor, request=None):
     from django.core.exceptions import ValidationError
     from django.contrib.auth import get_user_model
     from inventory.models import Warehouse, InventoryStock, InventoryMemo, ProductTransferRequest
-    from treasury.models import Vault, VaultTransaction, VendorPayment, VendorPaymentRequest
+    from treasury.models import Vault, VaultTransaction, VendorPayment
     from sales.models import SalesOrder, SalesReturnOrder, Collection
     from purchases.models import PurchaseOrder, PurchaseReturnOrder
     from activities.models import Visit, VisitPlan, PlannedVisitDay, Agreement
@@ -388,7 +388,6 @@ def delete_user_safely(target_user, actor, request=None):
         InventoryMemo.objects.filter(created_by=target_user).exists(),
         VaultTransaction.objects.filter(created_by=target_user).exists(),
         VendorPayment.objects.filter(created_by=target_user).exists(),
-        VendorPaymentRequest.objects.filter(created_by=target_user).exists(),
         Agreement.objects.filter(created_by=target_user).exists(),
     ])
 

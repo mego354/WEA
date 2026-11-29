@@ -129,33 +129,43 @@
 </div>
 
 <script>
+const PO_SEARCH_API = "{% url 'purchases_orders_search_api' %}";
+
 function filterPurchaseOrders() {
     const suppId = document.getElementById('supplierSelect').value;
     const orderSelect = document.getElementById('purchaseOrderSelect');
-    const options = orderSelect.querySelectorAll('option');
+    const prevSelected = orderSelect.value;
 
-    let currentValStillValid = false;
-    options.forEach(opt => {
-        if (!opt.value) {
-            opt.style.display = '';
-            return;
-        }
-        const optSupp = opt.getAttribute('data-supplier');
-        if (!suppId || optSupp === suppId) {
-            opt.style.display = '';
-            if (opt.value === orderSelect.value) currentValStillValid = true;
-        } else {
-            opt.style.display = 'none';
-        }
-    });
+    if (!suppId) {
+        orderSelect.innerHTML = '<option value="">-- سداد حر على الحساب العام / بدون ربط بأمر محدد --</option>';
+        if (window.ERPSmartSelect) window.ERPSmartSelect.refresh(orderSelect);
+        onOrderSelected();
+        return;
+    }
 
-    if (!currentValStillValid && orderSelect.value) {
-        orderSelect.value = '';
-    }
-    if (window.ERPSmartSelect) {
-        window.ERPSmartSelect.refresh(orderSelect);
-    }
-    onOrderSelected();
+    fetch(`${PO_SEARCH_API}?supplier=${encodeURIComponent(suppId)}&unsettled=1`, {
+        headers: { 'X-Skip-Global-Loader': '1' }
+    })
+        .then(res => res.json())
+        .then(data => {
+            let html = '<option value="">-- سداد حر على الحساب العام / بدون ربط بأمر محدد --</option>';
+            const items = data.results || data.items || [];
+            let stillValid = false;
+            items.forEach(item => {
+                const out = item.outstanding_balance !== undefined ? Number(item.outstanding_balance).toFixed(2) : '0.00';
+                const isSel = String(item.id) === String(prevSelected);
+                if (isSel) stillValid = true;
+                const label = window.erpEscapeHtml ? window.erpEscapeHtml(item.text || `#${item.id}`) : (item.text || `#${item.id}`);
+                html += `<option value="${item.id}" data-supplier="${suppId}" data-outstanding="${out}" ${isSel ? 'selected' : ''}>${label}</option>`;
+            });
+            orderSelect.innerHTML = html;
+            if (!stillValid) orderSelect.value = '';
+            if (window.ERPSmartSelect) window.ERPSmartSelect.refresh(orderSelect);
+            onOrderSelected();
+        })
+        .catch(() => {
+            onOrderSelected();
+        });
 }
 
 function onOrderSelected() {
@@ -163,14 +173,21 @@ function onOrderSelected() {
     const selectedOpt = orderSelect.selectedOptions[0];
     const notice = document.getElementById('orderBalanceNotice');
     const balanceSpan = document.getElementById('orderBalanceVal');
+    const amountInput = document.getElementById('amountInput');
 
     if (selectedOpt && selectedOpt.value) {
-        const parsed = window.erpParseMoney(selectedOpt.getAttribute('data-outstanding'));
-        const safeNum = parsed !== null ? Math.max(0, parsed) : 0;
-        balanceSpan.textContent = window.erpFormatMoney(safeNum, '0.00');
+        const parsed = window.erpParseMoney ? window.erpParseMoney(selectedOpt.getAttribute('data-outstanding')) : parseFloat(selectedOpt.getAttribute('data-outstanding'));
+        const safeNum = (parsed !== null && !isNaN(parsed)) ? Math.max(0, parsed) : 0;
+        balanceSpan.textContent = window.erpFormatMoney ? window.erpFormatMoney(safeNum, '0.00') : safeNum.toFixed(2);
         notice.classList.remove('hidden');
+        if (amountInput && safeNum > 0) {
+            amountInput.setAttribute('max', safeNum.toFixed(2));
+        }
     } else {
         notice.classList.add('hidden');
+        if (amountInput) {
+            amountInput.removeAttribute('max');
+        }
     }
 }
 
@@ -178,8 +195,8 @@ function fillFullBalance() {
     const orderSelect = document.getElementById('purchaseOrderSelect');
     const selectedOpt = orderSelect.selectedOptions[0];
     if (selectedOpt && selectedOpt.value) {
-        const parsed = window.erpParseMoney(selectedOpt.getAttribute('data-outstanding'));
-        if (parsed !== null && parsed > 0) {
+        const parsed = window.erpParseMoney ? window.erpParseMoney(selectedOpt.getAttribute('data-outstanding')) : parseFloat(selectedOpt.getAttribute('data-outstanding'));
+        if (parsed !== null && !isNaN(parsed) && parsed > 0) {
             document.getElementById('amountInput').value = parsed.toFixed(2);
         }
     }

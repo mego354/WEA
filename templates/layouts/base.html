@@ -533,12 +533,6 @@
                         <span>المدفوعات</span>
                     </a>
                     {% endif %}
-                    {% if request.user|has_permission:'treasury:payments/requests' %}
-                    <a href="{% url 'vendor_payment_requests_list' %}" data-erp-nav-item="vendor_payment_requests" {% if active_nav.item == 'vendor_payment_requests' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'vendor_payment_requests' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'vendor_payment_requests' %}text-[#27bebe] material-symbols-fill{% endif %}">request_quote</span>
-                        <span>طلبات الدفع</span>
-                    </a>
-                    {% endif %}
                     {% if request.user|has_permission:'treasury:vendors/accounting' %}
                     <a href="{% url 'accounting_vendors_list' %}" data-erp-nav-item="accounting_vendors" {% if active_nav.item == 'accounting_vendors' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'accounting_vendors' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
                         <span class="material-symbols-outlined text-base {% if active_nav.item == 'accounting_vendors' %}text-[#27bebe] material-symbols-fill{% endif %}">attach_money</span>

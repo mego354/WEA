@@ -375,10 +375,6 @@ def sales_order_edit(request, pk):
         messages.error(request, "لا يمكن تعديل أمر بيع ملغي.")
         return redirect('sales_order_detail', pk=order.pk)
 
-    if order.collections.exists():
-        messages.error(request, "لا يمكن تعديل أمر البيع لوجود تحصيلات مسجلة عليه بالفعل.")
-        return redirect('sales_order_detail', pk=order.pk)
-
     if request.method == 'POST':
         customer_id = request.POST.get('customer')
         warehouse_id = request.POST.get('warehouse')
@@ -495,7 +491,8 @@ def sales_order_edit(request, pk):
                 due_date=due_date,
                 custom_discount_percentage=Decimal(custom_discount_percentage),
                 shipping_fees=Decimal(shipping_fees),
-                notes=notes
+                notes=notes,
+                validate_stock=True,
             )
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request
@@ -549,8 +546,7 @@ def sales_order_detail(request, pk):
     can_edit = (
         has_perm_or_admin(request.user, 'sales:orders/edit') and
         can_user_access_object(request.user, order, 'edit') and
-        order.status != 'cancelled' and
-        not order.collections.exists()
+        order.status != 'cancelled'
     )
     can_delete = (
         has_perm_or_admin(request.user, 'sales:orders/delete') and
@@ -560,7 +556,9 @@ def sales_order_detail(request, pk):
     is_owner = (order.created_by_id == request.user.id)
     can_resubmit = is_owner and order.status == 'rejected'
 
+    from .services import build_sales_order_timeline
     approval_history = order.approval_history.select_related('actor').order_by('-created_at')
+    timeline = build_sales_order_timeline(order)
 
     can_manage_payment = has_perm_or_admin(request.user, 'sales:orders/manage_payment_status')
 
@@ -573,6 +571,7 @@ def sales_order_detail(request, pk):
         'can_manage_payment': can_manage_payment,
         'payment_status_choices': SalesOrder.PAYMENT_STATUS_CHOICES,
         'approval_history': approval_history,
+        'timeline': timeline,
     })
 
 
@@ -834,6 +833,23 @@ def collections_list(request):
     return render(request, 'sales/collections_list.html', context)
 
 
+@require_permission(['sales:collections/reverse', 'treasury:transactions/reverse'])
+def collection_reverse(request, pk):
+    """POST-only endpoint to reverse an immutable Collection atomically."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'يجب استخدام POST لتنفيذ عكس السند.'}, status=405)
+    collection = get_object_or_404(Collection.objects.select_related('customer', 'vault', 'sales_order'), pk=pk)
+    if not can_user_access_object(request.user, collection, 'manage'):
+        return render_forbidden_response(request, "لا يمكنك عكس هذا السند خارج نطاق منطقتك أو صلاحياتك.")
+    reason = request.POST.get('reason', '').strip()
+    try:
+        CollectionService.reverse_collection(collection, request.user, reason=reason)
+        messages.success(request, f"تم عكس سند التحصيل #{collection.serial_num} وإعادة تسوية الخزنة وحساب العميل بنجاح.")
+    except ValidationError as e:
+        messages.error(request, str(e.message if hasattr(e, 'message') else e))
+    return redirect('collections_list')
+
+
 @require_permission('sales:collections/create')
 def collection_create(request):
     if request.method == 'POST':
@@ -872,10 +888,15 @@ def collection_create(request):
             return redirect('collection_create')
 
         try:
+            from decimal import InvalidOperation
+            try:
+                amount_dec = Decimal(str(amount).strip())
+            except (InvalidOperation, ValueError, TypeError):
+                raise ValidationError("يرجى إدخال مبلغ تحصيل رقمي صالح.")
             col = CollectionService.record_collection(
                 customer=customer,
                 vault=vault,
-                amount=Decimal(amount),
+                amount=amount_dec,
                 user=request.user,
                 payment_method=payment_method,
                 notes=notes,
@@ -1838,7 +1859,7 @@ def sales_return_order_create(request):
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request
                 store_attachments_from_request(return_order, request)
-            messages.success(request, f"تم إنشاء إشعار مرتجع المبيعات {return_order.order_number} بنجاح وهو بانتظار الاعتماد.")
+            messages.success(request, f"تم إنشاء وتنفيذ مرتجع المبيعات {return_order.order_number} وتحديث المخزن وحساب العميل بنجاح.")
             return redirect('sales_return_order_detail', pk=return_order.pk)
         except ValidationError as e:
             return render_return_form_error(str(e.message if hasattr(e, 'message') else e))
@@ -1914,6 +1935,11 @@ def sales_return_order_detail(request, pk):
         return_order.status in ['pending', 'approved']
     )
 
+    can_edit = (
+        has_perm_or_admin(request.user, ['sales:returns/edit', 'sales:returns/manage']) and
+        can_user_access_object(request.user, return_order, 'edit') and
+        return_order.status not in ('cancelled', 'rejected')
+    )
     can_delete = (
         has_perm_or_admin(request.user, 'sales:returns/delete') and
         can_user_access_object(request.user, return_order, 'delete')
@@ -1928,10 +1954,106 @@ def sales_return_order_detail(request, pk):
         'can_deliver': can_deliver,
         'can_settle': can_settle,
         'can_cancel': can_cancel,
+        'can_edit': can_edit,
         'can_delete': can_delete,
         'timeline_events': timeline_events,
     }
     return render(request, 'sales/sales_return_order_detail.html', context)
+
+
+@require_permission(['sales:returns/edit', 'sales:returns/manage'])
+def sales_return_order_edit(request, pk):
+    """Net-delta editing view for a SalesReturnOrder."""
+    return_order = get_object_or_404(
+        SalesReturnOrder.objects.select_related('customer', 'sales_order', 'target_warehouse')
+        .prefetch_related('items__product', 'items__original_item', 'sales_order__items__product'),
+        pk=pk
+    )
+    if not can_user_access_object(request.user, return_order, 'edit'):
+        return render_forbidden_response(request, "لا يمكنك تعديل هذا المرتجع خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
+    if return_order.status in ('cancelled', 'rejected'):
+        messages.error(request, "لا يمكن تعديل مرتجع مبيعات ملغى أو مرفوض.")
+        return redirect('sales_return_order_detail', pk=return_order.pk)
+
+    parent_order = return_order.sales_order
+    existing_by_orig = {it.original_item_id: it for it in return_order.items.all() if it.original_item_id}
+
+    # Build parent order lines with max_returnable excluding this return_order
+    editable_lines = []
+    for oi in parent_order.items.select_related('product').all():
+        other_ret = SalesReturnOrderItem.objects.filter(
+            order__sales_order=parent_order,
+            original_item=oi
+        ).exclude(order=return_order).exclude(order__status__in=['cancelled', 'rejected']).aggregate(
+            s=Sum('quantity')
+        )['s'] or Decimal('0.00')
+        max_ret = max(Decimal('0.00'), oi.quantity - other_ret)
+        cur = existing_by_orig.get(oi.id)
+        editable_lines.append({
+            'original_item': oi,
+            'current_qty': int(cur.quantity) if cur else 0,
+            'current_condition': cur.condition if cur else 'resalable',
+            'current_batch': cur.batch_number if cur else '',
+            'max_returnable': int(max_ret),
+        })
+
+    warehouses = get_bounded_select_options(
+        ScopeResolutionService.get_scoped_choices(request.user, 'warehouses', 'sales'),
+        selected_id=return_order.target_warehouse_id,
+        limit=100,
+    )
+
+    if request.method == 'POST':
+        wh_id = request.POST.get('target_warehouse')
+        order_date = request.POST.get('order_date') or request.POST.get('return_date') or return_order.order_date
+        notes = request.POST.get('notes', '').strip()
+
+        orig_ids = request.POST.getlist('original_item_id[]')
+        qtys = request.POST.getlist('quantity[]')
+        conditions = request.POST.getlist('condition[]')
+        batches = request.POST.getlist('batch_number[]')
+
+        target_wh = get_object_or_404(Warehouse, id=wh_id) if wh_id else return_order.target_warehouse
+        if not can_user_access_object(request.user, target_wh, 'operate'):
+            return render_forbidden_response(request, "غير مصرح لك باستخدام هذا المخزن.")
+
+        items_data = []
+        for idx, oid in enumerate(orig_ids):
+            if not oid:
+                continue
+            raw_q = (qtys[idx] if idx < len(qtys) else '0').strip()
+            try:
+                q_dec = Decimal(raw_q or '0')
+            except Exception:
+                q_dec = Decimal('0')
+            if q_dec <= Decimal('0'):
+                continue
+            items_data.append({
+                'original_item_id': int(oid),
+                'quantity': q_dec,
+                'condition': conditions[idx] if idx < len(conditions) else 'resalable',
+                'batch_number': batches[idx].strip() if idx < len(batches) else '',
+            })
+
+        try:
+            SalesReturnOrderService.update_return_order(
+                return_order=return_order,
+                items_data=items_data,
+                user=request.user,
+                target_warehouse=target_wh,
+                order_date=order_date,
+                notes=notes,
+            )
+            messages.success(request, f"تم تعديل مرتجع المبيعات {return_order.order_number} وتسوية المخزن وحساب العميل بنجاح.")
+            return redirect('sales_return_order_detail', pk=return_order.pk)
+        except ValidationError as e:
+            messages.error(request, str(e.message if hasattr(e, 'message') else e))
+
+    return render(request, 'sales/sales_return_order_edit.html', {
+        'return_order': return_order,
+        'editable_lines': editable_lines,
+        'warehouses': warehouses,
+    })
 
 
 @login_required

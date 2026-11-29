@@ -122,8 +122,8 @@ class ProductTransferRequestItemInline(admin.TabularInline):
 class ProductTransferRequestAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
     def perform_service_delete(self, request, obj):
         from django.core.exceptions import ValidationError
-        if obj.status == 'executed':
-            raise ValidationError("لا يمكن حذف طلب تحويل مخزني تم تنفيذه ونقل بضاعته بالفعل.")
+        if obj.status in ('transferred', 'executed'):
+            raise ValidationError("لا يمكن حذف تحويل مخزني تم تنفيذه ونقل بضاعته بالفعل. استخدم الإلغاء/العكس بدلاً من الحذف.")
         obj.delete()
     list_display = (
         'reference_number', 'requesting_user', 'source_warehouse',

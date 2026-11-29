@@ -230,21 +230,18 @@ class WarehouseOperationsAndPermissionsTests(TestCase):
         self.assertEqual(memo.status, 'applied')
 
     def test_transfers_protect_reserved_stock(self):
-        """Warehouse transfer execution strictly checks qty_available, not just qty_on_hand."""
-        transfer_req = ProductTransferService.create_request(
-            requesting_user=self.rep1,
-            destination_warehouse=self.wh_rep1,
-            source_warehouse=self.wh_main,
-            items_data=[{'product': self.prod, 'quantity': Decimal('50.00')}]
-        )
-        ProductTransferService.approve_request(transfer_req, user=self.superadmin)
-
+        """Warehouse transfer creation/execution strictly checks qty_available, not just qty_on_hand."""
         self.stock_main.qty_reserved = Decimal('180.00')
         self.stock_main.save()
 
         with self.assertRaises(ValidationError) as ctx:
-            ProductTransferService.execute_transfer(transfer_req, user=self.superadmin)
-        self.assertIn("غير كافٍ لإتمام التحويل", str(ctx.exception))
+            ProductTransferService.create_request(
+                requesting_user=self.rep1,
+                destination_warehouse=self.wh_rep1,
+                source_warehouse=self.wh_main,
+                items_data=[{'product': self.prod, 'quantity': Decimal('50.00')}]
+            )
+        self.assertIn("غير كافٍ للكمية المطلوبة", str(ctx.exception))
 
 
 class ProductTransferWorkflowTests(TestCase):
@@ -331,12 +328,15 @@ class ProductTransferWorkflowTests(TestCase):
             items_data=items_data,
             notes='طلب بضاعة لنفس المحافظة'
         )
-        self.assertEqual(transfer_req.status, 'pending')
+        # Decision 4: Direct atomic execution on creation
+        self.assertEqual(transfer_req.status, 'transferred')
         self.assertEqual(transfer_req.items.count(), 1)
-        self.assertEqual(transfer_req.items.first().requested_quantity, Decimal('20.00'))
+        self.assertEqual(transfer_req.items.first().transferred_quantity, Decimal('20.00'))
 
         self.source_stock.refresh_from_db()
-        self.assertEqual(self.source_stock.qty_on_hand, Decimal('100.00'))
+        self.assertEqual(self.source_stock.qty_on_hand, Decimal('80.00'))
+        dest_stock = InventoryStock.objects.get(warehouse=self.wh_cairo1, product=self.product)
+        self.assertEqual(dest_stock.qty_on_hand, Decimal('20.00'))
 
     def test_cross_main_area_request_rejected(self):
         items_data = [{'product': self.product, 'quantity': Decimal('10.00')}]
@@ -349,36 +349,66 @@ class ProductTransferWorkflowTests(TestCase):
             )
         self.assertIn("غير مصرح بالتحويل المخزني عبر مناطق رئيسية مختلفة", str(ctx.exception))
 
-    def test_superadmin_or_accountant_approval_required(self):
-        items_data = [{'product': self.product, 'quantity': Decimal('15.00')}]
+    def test_transfer_net_delta_edit_and_safe_reversal(self):
+        """Net-delta edit succeeds even when part of destination stock was consumed; reversal validates dest stock."""
         transfer_req = ProductTransferService.create_request(
             requesting_user=self.rep_cairo1,
             destination_warehouse=self.wh_cairo1,
             source_warehouse=self.wh_cairo2,
-            items_data=items_data
+            items_data=[{'product': self.product, 'quantity': Decimal('30.00')}]
         )
-
-        with self.assertRaises(ValidationError):
-            ProductTransferService.approve_request(transfer_req, self.rep_cairo1)
-
-        approved_req = ProductTransferService.approve_request(transfer_req, self.accountant, notes='معتمد من الحسابات')
-        self.assertEqual(approved_req.status, 'approved')
-        self.assertEqual(approved_req.approved_by, self.accountant)
-
+        self.assertEqual(transfer_req.status, 'transferred')
         self.source_stock.refresh_from_db()
+        self.assertEqual(self.source_stock.qty_on_hand, Decimal('70.00'))
+        dest_stock = InventoryStock.objects.get(warehouse=self.wh_cairo1, product=self.product)
+        self.assertEqual(dest_stock.qty_on_hand, Decimal('30.00'))
+
+        # Simulate 10 units consumed at destination (remaining at dest = 20)
+        dest_stock.qty_on_hand = Decimal('20.00')
+        dest_stock.save(update_fields=['qty_on_hand'])
+
+        # Net-delta edit: increase transfer from 30 -> 40 (+10) MUST succeed despite 10 units consumed at dest!
+        ProductTransferService.update_transfer(
+            transfer_request=transfer_req,
+            user=self.superadmin,
+            source_warehouse=self.wh_cairo2,
+            destination_warehouse=self.wh_cairo1,
+            items_data=[{'product': self.product, 'quantity': Decimal('40.00')}],
+            notes='تعديل بزيادة الكمية'
+        )
+        self.source_stock.refresh_from_db()
+        dest_stock.refresh_from_db()
+        self.assertEqual(self.source_stock.qty_on_hand, Decimal('60.00'))
+        self.assertEqual(dest_stock.qty_on_hand, Decimal('30.00'))
+
+        # Reversal must be blocked because dest only has 30 available (< 40 transferred)
+        with self.assertRaises(ValidationError) as ctx:
+            ProductTransferService.reverse_transfer(transfer_req, self.superadmin, reason='خطأ إدخال')
+        self.assertIn("أقل من الكمية المحولة", str(ctx.exception))
+
+        # Restore dest stock to 40, then reversal succeeds and cannot be repeated
+        dest_stock.qty_on_hand = Decimal('40.00')
+        dest_stock.save(update_fields=['qty_on_hand'])
+        ProductTransferService.reverse_transfer(transfer_req, self.superadmin, reason='إلغاء كامل')
+        transfer_req.refresh_from_db()
+        self.assertEqual(transfer_req.status, 'cancelled')
+        self.source_stock.refresh_from_db()
+        dest_stock.refresh_from_db()
         self.assertEqual(self.source_stock.qty_on_hand, Decimal('100.00'))
+        self.assertEqual(dest_stock.qty_on_hand, Decimal('0.00'))
+
+        # Double reversal is blocked
+        with self.assertRaises(ValidationError):
+            ProductTransferService.reverse_transfer(transfer_req, self.superadmin, reason='تكرار')
 
     def test_atomic_execution_and_inventory_memos(self):
         items_data = [{'product': self.product, 'quantity': Decimal('25.00')}]
-        transfer_req = ProductTransferService.create_request(
+        transferred_req = ProductTransferService.create_request(
             requesting_user=self.rep_cairo1,
             destination_warehouse=self.wh_cairo1,
             source_warehouse=self.wh_cairo2,
             items_data=items_data
         )
-        ProductTransferService.approve_request(transfer_req, self.accountant)
-
-        transferred_req = ProductTransferService.execute_transfer(transfer_req, self.accountant)
         self.assertEqual(transferred_req.status, 'transferred')
         self.assertIsNotNone(transferred_req.outward_memo)
         self.assertIsNotNone(transferred_req.inward_memo)
@@ -390,7 +420,7 @@ class ProductTransferWorkflowTests(TestCase):
         self.assertEqual(dest_stock.qty_on_hand, Decimal('25.00'))
 
         with self.assertRaises(ValidationError) as ctx:
-            ProductTransferService.execute_transfer(transfer_req, self.accountant)
+            ProductTransferService.execute_transfer(transferred_req, self.accountant)
         self.assertIn("تم تنفيذ هذا التحويل مسبقاً", str(ctx.exception))
 
     def test_insufficient_stock_prevents_transfer(self):
@@ -469,9 +499,8 @@ class InventoryCostAveragingAndEnhancementTests(TestCase):
             items_data=[{'product': self.product, 'quantity': Decimal('50.00')}],
             notes='تحويل تجريبي لاحتساب متوسط التكلفة'
         )
-        # Accountant holds inventory:transfers/approve -> auto-approved on creation
-        self.assertEqual(req.status, 'approved')
-        ProductTransferService.execute_transfer(req, self.accountant)
+        # Decision 4: Direct atomic execution on creation
+        self.assertEqual(req.status, 'transferred')
 
         self.source_stock.refresh_from_db()
         self.dest_stock.refresh_from_db()
@@ -502,9 +531,8 @@ class InventoryCostAveragingAndEnhancementTests(TestCase):
                 'expiry_date': datetime.date(2028, 6, 30)
             }]
         )
-        # Accountant holds inventory:transfers/approve -> auto-approved on creation
-        self.assertEqual(req.status, 'approved')
-        ProductTransferService.execute_transfer(req, self.accountant)
+        # Decision 4: Direct atomic execution on creation
+        self.assertEqual(req.status, 'transferred')
 
         source_lot.refresh_from_db()
         self.assertEqual(source_lot.quantity, Decimal('30.00'))

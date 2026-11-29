@@ -32,6 +32,13 @@
                 <span>العودة للطلبات</span>
             </a>
 
+            {% if can_edit %}
+            <a href="{% url 'product_transfer_edit' transfer.pk %}" class="px-4 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold rounded-xl transition-all inline-flex items-center gap-1.5 min-h-[40px]">
+                <span class="material-symbols-outlined text-sm">edit</span>
+                <span>تعديل التحويل</span>
+            </a>
+            {% endif %}
+
             {% if can_approve %}
             <button type="button" onclick="toggleModal('approveModal')" class="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold rounded-xl shadow-sm shadow-blue-600/20 transition-all inline-flex items-center gap-1.5 min-h-[40px]">
                 <span class="material-symbols-outlined text-sm">verified</span>
@@ -54,8 +61,9 @@
             {% endif %}
 
             {% if can_cancel %}
-            <button type="button" onclick="toggleModal('cancelModal')" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-all inline-flex items-center gap-1.5 min-h-[40px]">
-                <span>إلغاء الطلب</span>
+            <button type="button" onclick="toggleModal('cancelModal')" class="px-4 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl transition-all inline-flex items-center gap-1.5 min-h-[40px]">
+                <span class="material-symbols-outlined text-sm">undo</span>
+                <span>{% if transfer.status == 'transferred' %}إلغاء وعكس التحويل{% else %}إلغاء الطلب{% endif %}</span>
             </button>
             {% endif %}
         </div>
@@ -220,6 +228,44 @@
     </div>
     {% endif %}
 
+    <!-- Unified Transfer Timeline -->
+    {% if timeline %}
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-6 shadow-sm space-y-4">
+        <h2 class="text-base font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2">
+            <span class="material-symbols-outlined text-brand-600">history</span>
+            <span>السجل الزمني لحركات التحويل</span>
+        </h2>
+        <div class="space-y-3">
+            {% for ev in timeline %}
+            <div class="flex items-start gap-3 p-3 rounded-xl bg-slate-50/70 border border-slate-100 text-xs">
+                <div class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 {% if ev.color == 'emerald' %}bg-emerald-100 text-emerald-700{% elif ev.color == 'amber' %}bg-amber-100 text-amber-700{% elif ev.color == 'rose' %}bg-rose-100 text-rose-700{% elif ev.color == 'blue' %}bg-blue-100 text-blue-700{% else %}bg-slate-200 text-slate-700{% endif %}">
+                    <span class="material-symbols-outlined text-base">{{ ev.icon }}</span>
+                </div>
+                <div class="min-w-0 flex-1 space-y-1">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="font-bold text-slate-900">{{ ev.title }}</span>
+                        <span class="text-[11px] font-mono text-slate-400">{{ ev.timestamp|date:"Y-m-d H:i" }}</span>
+                    </div>
+                    {% if ev.actor %}
+                    <p class="text-[11px] text-slate-500">بواسطة: <span class="font-bold text-slate-700">{{ ev.actor.get_full_name|default:ev.actor.username }}</span></p>
+                    {% endif %}
+                    {% if ev.details %}
+                    <p class="text-slate-600">{{ ev.details }}</p>
+                    {% endif %}
+                    {% if ev.changes %}
+                    <ul class="mt-1.5 space-y-1 text-[11px] text-slate-600 bg-white rounded-lg p-2 border border-slate-200/60">
+                        {% for ch in ev.changes %}
+                        <li><span class="font-bold text-slate-800">{{ ch.field }}:</span> {{ ch.old }} <span class="text-slate-400">←</span> <span class="font-bold text-brand-700">{{ ch.new }}</span></li>
+                        {% endfor %}
+                    </ul>
+                    {% endif %}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+    {% endif %}
+
     {% include 'components/attachments_gallery.html' with target_obj=transfer model_key='producttransferrequest' %}
 
 </div>
@@ -278,20 +324,26 @@
     </div>
 </div>
 
-<!-- Cancel Modal -->
+<!-- Cancel / Reverse Modal -->
 <div id="cancelModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
     <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
-        <h3 class="text-base font-bold text-slate-900">إلغاء طلب التحويل</h3>
-        <p class="text-xs text-slate-500">هل أنت متأكد من رغبتك في إلغاء هذا الطلب؟</p>
+        <h3 class="text-base font-bold text-slate-900">{% if transfer.status == 'transferred' %}إلغاء وعكس التحويل المخزني{% else %}إلغاء طلب التحويل{% endif %}</h3>
+        <p class="text-xs text-slate-600 leading-relaxed">
+            {% if transfer.status == 'transferred' %}
+            سيقوم النظام بخصم الكميات المحولة من مخزن الاستلام (<strong>{{ transfer.destination_warehouse.name }}</strong>) وإعادتها إلى المخزن المصدر (<strong>{{ transfer.source_warehouse.name }}</strong>) وإلغاء الأذونات المرتبطة. لن تتم العملية إذا تم صرف أو استهلاك جزء من الكمية بمخزن الاستلام.
+            {% else %}
+            هل أنت متأكد من رغبتك في إلغاء هذا الطلب؟
+            {% endif %}
+        </p>
         <form method="POST" action="{% url 'product_transfer_action' transfer.pk 'cancel' %}" class="space-y-4">
             {% csrf_token %}
             <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">سبب الإلغاء (اختياري)</label>
-                <input type="text" name="cancellation_reason" class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+                <label class="block text-xs font-bold text-slate-700 mb-1">سبب الإلغاء / العكس {% if transfer.status == 'transferred' %}<span class="text-rose-500">*</span>{% endif %}</label>
+                <textarea name="cancellation_reason" rows="2" {% if transfer.status == 'transferred' %}required{% endif %} placeholder="اذكر سبب إلغاء أو عكس التحويل..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"></textarea>
             </div>
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="toggleModal('cancelModal')" class="px-4 py-2 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl">تراجع</button>
-                <button type="submit" class="px-4 py-2 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl">تأكيد الإلغاء</button>
+                <button type="submit" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl">تأكيد {% if transfer.status == 'transferred' %}العكس والإلغاء{% else %}الإلغاء{% endif %}</button>
             </div>
         </form>
     </div>

@@ -30,7 +30,6 @@ TARGET_MODEL_APP_MAP = {
     'purchaseorder': ('purchases', 'PurchaseOrder'),
     'purchasereturnorder': ('purchases', 'PurchaseReturnOrder'),
     'vendorpayment': ('treasury', 'VendorPayment'),
-    'vendorpaymentrequest': ('treasury', 'VendorPaymentRequest'),
     'vendoraccount': ('treasury', 'VendorAccount'),
     'vault': ('treasury', 'Vault'),
     'vaulttransaction': ('treasury', 'VaultTransaction'),

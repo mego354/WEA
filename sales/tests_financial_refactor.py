@@ -210,7 +210,7 @@ class FinancialRefactorTestSuite(TestCase):
         with self.assertRaises(ValidationError):
             TreasuryService.reverse_vendor_settlement(v_tx.pk, self.admin)
 
-    def test_collection_any_vault_any_method_and_no_per_order_debt_cap(self):
+    def test_collection_any_vault_any_method_and_order_linked_cap(self):
         c_acc = CustomerAccount.get_or_create_for_customer(self.customer)
         c_acc.current_balance = Decimal('1500.00')
         c_acc.save()
@@ -224,16 +224,36 @@ class FinancialRefactorTestSuite(TestCase):
             grand_total=Decimal('400.00'),
             created_by=self.admin,
         )
-        # Collect 700 EGP via bank_transfer into a regular cash vault even though linked SO is 400 EGP
+        # Order-linked collection exceeding remaining balance (700 > 400) must be blocked
+        with self.assertRaises(ValidationError):
+            CollectionService.record_collection(
+                customer=self.customer,
+                vault=self.cash_vault,
+                amount=Decimal('700.00'),
+                user=self.admin,
+                payment_method='bank_transfer',
+                sales_order=so,
+            )
+        # Collect 400 EGP via bank_transfer into a regular cash vault against linked SO
         col = CollectionService.record_collection(
             customer=self.customer,
             vault=self.cash_vault,
-            amount=Decimal('700.00'),
+            amount=Decimal('400.00'),
             user=self.admin,
             payment_method='bank_transfer',
             sales_order=so,
         )
+        # Collect remaining 300 EGP as an unlinked (free) collection into any vault
+        col_free = CollectionService.record_collection(
+            customer=self.customer,
+            vault=self.cash_vault,
+            amount=Decimal('300.00'),
+            user=self.admin,
+            payment_method='bank_transfer',
+            sales_order=None,
+        )
         self.assertEqual(col.payment_method, 'bank_transfer')
+        self.assertEqual(col_free.amount, Decimal('300.00'))
         self.cash_vault.refresh_from_db()
         c_acc.refresh_from_db()
         so.refresh_from_db()

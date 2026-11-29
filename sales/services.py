@@ -1,13 +1,14 @@
 import re
 from decimal import Decimal
 from django.db import transaction
+from django.db.models import Sum
 from django.utils import timezone
 from django.core.exceptions import ValidationError
 
-from .models import SalesOrder, SalesOrderItem, CustomerAccount, CustomerTransaction, Collection
+from .models import SalesOrder, SalesOrderItem, CustomerAccount, CustomerTransaction, Collection, SalesReturnOrder, SalesReturnOrderItem
 from contacts.models import Contact, ContactAddress
 from catalog.models import Product
-from inventory.models import Warehouse, InventoryStock, InventoryMemo, InventoryMemoItem
+from inventory.models import Warehouse, InventoryStock, InventoryLot, InventoryMemo, InventoryMemoItem
 from treasury.models import Vault, VaultTransaction
 from master_data.validation_utils import parse_positive_integer_quantity
 
@@ -518,13 +519,34 @@ class SalesOrderService:
 
     @classmethod
     @transaction.atomic
-    def update_order(cls, order, customer, source_warehouse, order_date, items_data, user, delivery_address=None, delivery_date=None, due_date=None, custom_discount_percentage=Decimal('0.00'), shipping_fees=Decimal('0.00'), notes='', validate_stock=False):
+    def update_order(
+        cls,
+        order,
+        customer,
+        source_warehouse,
+        order_date,
+        items_data,
+        user,
+        delivery_address=None,
+        delivery_date=None,
+        due_date=None,
+        custom_discount_percentage=Decimal('0.00'),
+        shipping_fees=Decimal('0.00'),
+        notes='',
+        validate_stock=True,
+    ):
         """
-        Updates an editable sales order (pending/rejected/manager_approval before preparation),
-        revalidates stock availability, replaces line items, recalculates totals, and logs audit record.
+        Updates a sales order in ANY non-cancelled status with:
+        - Order-aware net-delta stock & reservation reconciliation (canonical locking)
+        - Net-delta customer ledger reconciliation (zero duplicate invoice transactions)
+        - Item ID preservation & returnable-qty protection
+        - Linked collection protection (customer immutable; collectible total >= total_paid)
+        - Structured ApprovalAuditLog & SecurityAuditLog diff recording
         """
-        if order.status in ['preparing', 'delivered', 'invoiced', 'cancelled']:
-            raise ValidationError(f"لا يمكن تعديل أمر البيع في حالته الحالية: {order.get_status_display()}.")
+        order = SalesOrder.objects.select_for_update().get(pk=order.pk)
+
+        if order.status == 'cancelled':
+            raise ValidationError("لا يمكن تعديل أمر بيع ملغى.")
 
         validate_sales_customer_eligibility(customer, allow_existing_customer_id=order.customer_id)
 
@@ -534,16 +556,21 @@ class SalesOrderService:
         # Resolve and validate source warehouse
         from accounts.services import is_representative, get_representative_warehouse
         from accounts.permissions import can_user_access_object
+        from inventory.services import InventoryMemoService
+
+        is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         rep_wh = get_representative_warehouse(user) if is_representative(user) else None
-        if rep_wh and source_warehouse and source_warehouse.pk != rep_wh.pk and not (user.is_superuser or getattr(user, 'is_super_admin', False)):
-            raise ValidationError(f"غير مصرح للمندوب بإجراء مبيعات من مخزن آخر ({source_warehouse.name}). يجب استخدام مخزن العهدة الخاص بك ({rep_wh.name}).")
+        if rep_wh and source_warehouse and source_warehouse.pk != rep_wh.pk and not is_super:
+            raise ValidationError(
+                f"غير مصرح للمندوب بإجراء مبيعات من مخزن آخر ({source_warehouse.name}). يجب استخدام مخزن العهدة الخاص بك ({rep_wh.name})."
+            )
         if not source_warehouse:
             if rep_wh:
                 source_warehouse = rep_wh
             else:
                 raise ValidationError("يرجى تحديد المخزن.")
         elif not can_user_access_object(user, source_warehouse, 'operate'):
-            raise ValidationError(f"غير مصرح للمندوب بإجراء مبيعات من مخزن آخر ({source_warehouse.name}).")
+            raise ValidationError(f"غير مصرح لك بإجراء مبيعات من المخزن ({source_warehouse.name}).")
 
         if not source_warehouse.is_active:
             raise ValidationError(f"مخزن الصرف المحدد ({source_warehouse.name}) غير نشط حالياً.")
@@ -556,38 +583,137 @@ class SalesOrderService:
         if shipping < Decimal('0.00'):
             raise ValidationError("مصاريف الشحن / التوصيل يجب أن تكون قيمة موجبة أو صفر.")
 
-        # Validate line items and stock availability
+        # Decision 1: Linked collections / returns guards
+        active_collections_qs = order.collections.all()
+        if hasattr(Collection, 'is_reversed'):
+            active_collections_qs = active_collections_qs.filter(is_reversed=False)
+        has_collections = active_collections_qs.exists()
+        active_returns_qs = order.return_orders.exclude(status__in=['cancelled', 'rejected'])
+        has_returns = active_returns_qs.exists()
+
+        if (has_collections or has_returns) and customer.pk != order.customer_id:
+            raise ValidationError("لا يمكن تغيير العميل لأمر بيع مرتبط بتحصيلات أو مرتجعات مسجلة.")
+
+        # Pre-validate & normalize line items and aggregate quantities per product
+        normalized_items = []
+        new_qty_by_prod = {}
+        product_map = {}
         for item in items_data:
             product = item['product']
             qty = parse_positive_integer_quantity(item.get('quantity'), item_label=product.name)
             price = Decimal(str(item.get('unit_price', 0)))
             disc = Decimal(str(item.get('discount_percentage', 0)))
+            tax_pct = Decimal(str(item.get('tax_percentage', 0)))
 
             if price < Decimal('0.00'):
                 raise ValidationError(f"سعر البيع للصنف '{product.name}' لا يمكن أن يكون سالباً.")
             if disc < Decimal('0.00') or disc > Decimal('100.00'):
                 raise ValidationError(f"نسبة الخصم للصنف '{product.name}' يجب أن تكون بين 0% و 100%.")
+            if tax_pct < Decimal('0.00') or tax_pct > Decimal('100.00'):
+                raise ValidationError(f"نسبة الضريبة للصنف '{product.name}' يجب أن تكون بين 0% و 100%.")
 
-            if validate_stock:
-                # Check stock in source warehouse (accounting for reservations)
-                stock = InventoryStock.objects.filter(warehouse=source_warehouse, product=product).first()
-                qty_avail = stock.qty_available if stock else Decimal('0.00')
-                if qty_avail < qty:
+            product_map[product.id] = product
+            new_qty_by_prod[product.id] = new_qty_by_prod.get(product.id, Decimal('0.00')) + qty
+            normalized_items.append({
+                'product': product,
+                'quantity': qty,
+                'unit_price': price,
+                'discount_percentage': disc,
+                'tax_percentage': tax_pct,
+            })
+
+        # Check already-returned quantities per product (cannot reduce below returned qty)
+        if has_returns:
+            returned_by_prod = {}
+            for ri in SalesReturnOrderItem.objects.filter(
+                order__in=active_returns_qs
+            ).select_related('product'):
+                returned_by_prod[ri.product_id] = returned_by_prod.get(ri.product_id, Decimal('0.00')) + ri.quantity
+                product_map.setdefault(ri.product_id, ri.product)
+            for pid, ret_qty in returned_by_prod.items():
+                if new_qty_by_prod.get(pid, Decimal('0.00')) < ret_qty:
                     raise ValidationError(
-                        f"الرصيد المتاح من الصنف '{product.name}' في {source_warehouse.name} ({qty_avail:,.0f}) غير كافٍ للكمية المطلوبة ({qty:,.0f})."
+                        f"لا يمكن تقليل كمية الصنف '{product_map[pid].name}' إلى أقل من الكمية المرتجعة بالفعل ({ret_qty:,.0f})."
                     )
 
+        old_items = list(order.items.select_related('product'))
+        old_qty_by_prod = {}
+        old_price_by_prod = {}
+        old_disc_by_prod = {}
+        for oi in old_items:
+            product_map.setdefault(oi.product_id, oi.product)
+            old_qty_by_prod[oi.product_id] = old_qty_by_prod.get(oi.product_id, Decimal('0.00')) + oi.quantity
+            old_price_by_prod[oi.product_id] = oi.unit_price
+            old_disc_by_prod[oi.product_id] = oi.discount_percentage
+
+        old_wh = order.source_warehouse
+        old_customer = order.customer
+        old_grand_total = order.grand_total
+        old_custom_disc = order.custom_discount_percentage
+        old_shipping = order.shipping_fees
+        old_notes = order.notes or ''
+        was_stocked = bool(order.memo_id) or order.status in ('delivered', 'invoiced')
+        was_reserved = (order.status == 'preparing' and not was_stocked)
+        was_invoiced = (order.status == 'invoiced') or (find_existing_sales_order_transaction(order) is not None)
+
+        # Compute deterministic net stock deltas & lock all affected (warehouse_id, product_id) rows
+        stock_pairs = set()
+        for pid in new_qty_by_prod.keys():
+            stock_pairs.add((source_warehouse.id, pid))
+        if (was_stocked or was_reserved) and old_wh:
+            for pid in old_qty_by_prod.keys():
+                stock_pairs.add((old_wh.id, pid))
+        stocks_map = InventoryMemoService.lock_stocks_canonical(stock_pairs, product_map=product_map)
+
+        # Compute net stock deltas for stocked orders (or reservation deltas for preparing orders)
+        # Positive delta = stock returning to warehouse; Negative delta = additional stock needed
+        net_stock_deltas = {}
+        if was_stocked and old_wh:
+            for pid, q in old_qty_by_prod.items():
+                net_stock_deltas[(old_wh.id, pid)] = net_stock_deltas.get((old_wh.id, pid), Decimal('0.00')) + q
+            for pid, q in new_qty_by_prod.items():
+                net_stock_deltas[(source_warehouse.id, pid)] = net_stock_deltas.get((source_warehouse.id, pid), Decimal('0.00')) - q
+        elif was_reserved and old_wh:
+            for pid, q in old_qty_by_prod.items():
+                net_stock_deltas[(old_wh.id, pid)] = net_stock_deltas.get((old_wh.id, pid), Decimal('0.00')) + q
+            for pid, q in new_qty_by_prod.items():
+                net_stock_deltas[(source_warehouse.id, pid)] = net_stock_deltas.get((source_warehouse.id, pid), Decimal('0.00')) - q
+
+        # Authoritative order-aware stock validation
+        if validate_stock or was_stocked or was_reserved:
+            if was_stocked or was_reserved:
+                for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
+                    if delta < Decimal('0.00'):
+                        needed_additional = abs(delta)
+                        st = stocks_map[(wh_id, pid)]
+                        if st.qty_available < needed_additional:
+                            own_qty = old_qty_by_prod.get(pid, Decimal('0.00')) if (old_wh and wh_id == old_wh.id) else Decimal('0.00')
+                            eff_avail = st.qty_available + own_qty
+                            req_total = new_qty_by_prod.get(pid, needed_additional)
+                            raise ValidationError(
+                                f"الرصيد المتاح من الصنف '{product_map[pid].name}' في {source_warehouse.name} "
+                                f"({eff_avail:,.0f}) غير كافٍ للكمية المطلوبة ({req_total:,.0f})."
+                            )
+            else:
+                for pid, total_qty in sorted(new_qty_by_prod.items()):
+                    st = stocks_map[(source_warehouse.id, pid)]
+                    if st.qty_available < total_qty:
+                        raise ValidationError(
+                            f"الرصيد المتاح من الصنف '{product_map[pid].name}' في {source_warehouse.name} "
+                            f"({st.qty_available:,.0f}) غير كافٍ للكمية المطلوبة ({total_qty:,.0f})."
+                        )
+
         previous_values = {
-            'customer': order.customer.name if order.customer else '',
-            'source_warehouse': order.source_warehouse.name if order.source_warehouse else '',
+            'customer': old_customer.name if old_customer else '',
+            'source_warehouse': old_wh.name if old_wh else '',
             'subtotal': str(order.subtotal),
             'items_discount_total': str(order.items_discount_total),
-            'custom_discount_percentage': str(order.custom_discount_percentage),
-            'shipping_fees': str(order.shipping_fees),
-            'grand_total': str(order.grand_total),
+            'custom_discount_percentage': str(old_custom_disc),
+            'shipping_fees': str(old_shipping),
+            'grand_total': str(old_grand_total),
             'due_date': str(order.due_date) if order.due_date else None,
-            'notes': order.notes,
-            'items_count': order.items.count(),
+            'notes': old_notes,
+            'items_count': len(old_items),
         }
 
         order.customer = customer
@@ -595,7 +721,8 @@ class SalesOrderService:
         order.order_date = order_date or order.order_date
         order.delivery_date = delivery_date
         order.due_date = due_date
-        order.delivery_address = delivery_address
+        if delivery_address is not None:
+            order.delivery_address = delivery_address
         order.custom_discount_percentage = custom_disc_pct
         order.shipping_fees = shipping
         order.notes = notes
@@ -605,26 +732,155 @@ class SalesOrderService:
             'shipping_fees', 'notes', 'updated_at'
         ])
 
-        # Replace line items
-        order.items.all().delete()
+        # Preserve existing SalesOrderItem IDs by product where possible (protects return FKs)
+        existing_by_prod = {}
+        for oi in old_items:
+            existing_by_prod.setdefault(oi.product_id, []).append(oi)
 
-        for item in items_data:
-            product = item['product']
-            qty = Decimal(str(item['quantity']))
-            price = Decimal(str(item['unit_price']))
-            disc = Decimal(str(item.get('discount_percentage', 0)))
-            tax_pct = Decimal(str(item.get('tax_percentage', 0)))
-
-            SalesOrderItem.objects.create(
-                order=order,
-                product=product,
-                quantity=qty,
-                unit_price=price,
-                discount_percentage=disc,
-                tax_percentage=tax_pct,
-            )
+        kept_item_ids = []
+        for item in normalized_items:
+            pid = item['product'].id
+            reuse_list = existing_by_prod.get(pid)
+            if reuse_list:
+                obj = reuse_list.pop(0)
+                obj.quantity = item['quantity']
+                obj.unit_price = item['unit_price']
+                obj.discount_percentage = item['discount_percentage']
+                obj.tax_percentage = item['tax_percentage']
+                obj.save()
+                kept_item_ids.append(obj.id)
+            else:
+                obj = SalesOrderItem.objects.create(
+                    order=order,
+                    product=item['product'],
+                    quantity=item['quantity'],
+                    unit_price=item['unit_price'],
+                    discount_percentage=item['discount_percentage'],
+                    tax_percentage=item['tax_percentage'],
+                )
+                kept_item_ids.append(obj.id)
+        order.items.exclude(id__in=kept_item_ids).delete()
 
         order.recalculate_totals()
+
+        # Decision 1: Validate new collectible total >= already collected amount
+        if has_collections:
+            total_paid = active_collections_qs.aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
+            total_returned = active_returns_qs.filter(
+                status__in=['settled', 'delivered', 'approved']
+            ).aggregate(s=Sum('grand_total'))['s'] or Decimal('0.00')
+            net_collectible = max(Decimal('0.00'), order.grand_total - total_returned)
+            if net_collectible < total_paid:
+                raise ValidationError(
+                    f"لا يمكن تقليل صافي قيمة الطلب ({net_collectible:,.2f} ج.م بعد المرتجعات) "
+                    f"عن إجمالي التحصيلات المسجلة عليه بالفعل ({total_paid:,.2f} ج.م)."
+                )
+
+        # Apply net-delta stock / reservation reconciliation
+        if was_stocked and old_wh:
+            for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
+                if delta == Decimal('0.00'):
+                    continue
+                st = stocks_map[(wh_id, pid)]
+                st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand + delta)
+                st.save(update_fields=['qty_on_hand', 'updated_at'])
+
+            if order.memo:
+                order.memo.warehouse = source_warehouse
+                order.memo.statement = f"صرف أمر بيع رقم {order.order_number} للعميل {customer.name}"
+                order.memo.save(update_fields=['warehouse', 'statement'])
+                order.memo.items.all().delete()
+                for itm in order.items.select_related('product'):
+                    InventoryMemoItem.objects.create(
+                        memo=order.memo,
+                        product=itm.product,
+                        quantity=itm.quantity,
+                        unit_cost=stocks_map[(source_warehouse.id, itm.product_id)].product_cost or itm.product.default_purchase_cost,
+                    )
+        elif was_reserved and old_wh:
+            for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
+                if delta == Decimal('0.00'):
+                    continue
+                st = stocks_map[(wh_id, pid)]
+                # delta < 0 means more qty reserved; delta > 0 means release reserved
+                st.qty_reserved = max(Decimal('0.00'), st.qty_reserved - delta)
+                st.save(update_fields=['qty_reserved', 'updated_at'])
+
+        # Apply net-delta financial ledger reconciliation when invoiced
+        if was_invoiced:
+            if old_customer.id != customer.id:
+                old_acc = CustomerAccount.get_or_create_for_customer(old_customer)
+                new_acc = CustomerAccount.get_or_create_for_customer(customer)
+                acc_ids = sorted([old_acc.pk, new_acc.pk])
+                locked_accs = {a.pk: a for a in CustomerAccount.objects.select_for_update().filter(pk__in=acc_ids).order_by('pk')}
+                old_acc = locked_accs[old_acc.pk]
+                new_acc = locked_accs[new_acc.pk]
+
+                old_acc.current_balance -= old_grand_total
+                old_acc.save(update_fields=['current_balance', 'updated_at'])
+                new_acc.current_balance += order.grand_total
+                new_acc.last_transaction_date = timezone.now().date()
+                new_acc.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+
+                tx = find_existing_sales_order_transaction(order, account=old_acc)
+                if tx:
+                    tx.account = new_acc
+                    tx.debit = order.grand_total
+                    tx.running_balance = new_acc.current_balance
+                    tx.save(update_fields=['account', 'debit', 'running_balance'])
+            else:
+                account = CustomerAccount.get_or_create_for_customer(customer)
+                account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
+                ledger_delta = order.grand_total - old_grand_total
+                if ledger_delta != Decimal('0.00'):
+                    account.current_balance += ledger_delta
+                    account.last_transaction_date = timezone.now().date()
+                    account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+                tx = find_existing_sales_order_transaction(order, account=account)
+                if tx:
+                    tx.debit = order.grand_total
+                    tx.running_balance = account.current_balance
+                    tx.save(update_fields=['debit', 'running_balance'])
+
+        # Build detailed change diff for timeline & audit
+        changes = []
+        if old_customer.id != customer.id:
+            changes.append({'field': 'العميل', 'old': old_customer.name, 'new': customer.name})
+        if old_wh and old_wh.id != source_warehouse.id:
+            changes.append({'field': 'المخزن', 'old': old_wh.name, 'new': source_warehouse.name})
+        if old_custom_disc != custom_disc_pct:
+            changes.append({'field': 'الخصم الإضافي %', 'old': f"{old_custom_disc}%", 'new': f"{custom_disc_pct}%"})
+        if old_shipping != shipping:
+            changes.append({'field': 'مصاريف الشحن', 'old': f"{old_shipping:,.2f}", 'new': f"{shipping:,.2f}"})
+        if old_grand_total != order.grand_total:
+            changes.append({'field': 'الإجمالي النهائي', 'old': f"{old_grand_total:,.2f} ج.م", 'new': f"{order.grand_total:,.2f} ج.م"})
+        if old_notes != (notes or ''):
+            changes.append({'field': 'الملاحظات', 'old': old_notes or '—', 'new': notes or '—'})
+        new_price_by_prod = {it['product'].id: it['unit_price'] for it in normalized_items}
+        new_disc_by_prod = {it['product'].id: it['discount_percentage'] for it in normalized_items}
+        for pid in sorted(set(old_qty_by_prod.keys()) | set(new_qty_by_prod.keys())):
+            oq = old_qty_by_prod.get(pid, Decimal('0.00'))
+            nq = new_qty_by_prod.get(pid, Decimal('0.00'))
+            op = old_price_by_prod.get(pid)
+            np = new_price_by_prod.get(pid)
+            od = old_disc_by_prod.get(pid)
+            nd = new_disc_by_prod.get(pid)
+            if oq != nq or (op is not None and np is not None and op != np) or (od is not None and nd is not None and od != nd):
+                old_desc = f"كمية {oq:,.0f}" + (f" × {op:,.2f}" if op is not None else "") + (f" (خصم {od}%)" if od else "")
+                new_desc = f"كمية {nq:,.0f}" + (f" × {np:,.2f}" if np is not None else "") + (f" (خصم {nd}%)" if nd else "")
+                changes.append({'field': f"صنف: {product_map[pid].name}", 'old': old_desc, 'new': new_desc})
+
+        from activities.models import ApprovalAuditLog
+        ApprovalAuditLog.objects.create(
+            record_type='sales_order',
+            sales_order=order,
+            action='edited_by_manager',
+            actor=user,
+            status_before=order.status,
+            status_after=order.status,
+            reason=f"تعديل أمر البيع ({len(changes)} تغيير)",
+            changes=changes,
+        )
 
         from accounts.services import AuditLogService
         AuditLogService.log(
@@ -645,7 +901,8 @@ class SalesOrderService:
                 'grand_total': str(order.grand_total),
                 'due_date': str(order.due_date) if order.due_date else None,
                 'notes': order.notes,
-                'items_count': len(items_data),
+                'items_count': len(normalized_items),
+                'changes': changes,
             }
         )
         return order
@@ -732,29 +989,36 @@ class SalesOrderService:
         if order.status not in ['pending', 'rejected', 'manager_approval']:
             raise ValidationError(f"لا يمكن اعتماد الطلب في حالته الحالية: {order.get_status_display()}.")
 
-        from accounts.permissions import has_perm_or_admin, is_manager_eligible_for_user
+        from accounts.permissions import has_perm_or_admin, can_user_access_object
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         if not is_super:
             if not has_perm_or_admin(user, 'sales:orders/approve'):
                 raise ValidationError("ليس لديك صلاحية اعتماد أوامر البيع.")
-            if order.created_by and order.created_by_id != user.id and not is_manager_eligible_for_user(user, order.created_by):
+            if order.created_by_id != user.id and not can_user_access_object(user, order, 'approve'):
                 raise ValidationError("غير مصرح لك باعتماد أمر البيع لمندوب خارج نطاق منطقتك الرئيسية.")
 
         status_before = order.status
 
-        # 1. Authoritative atomic stock validation (only if stock hasn't already been deducted via memo)
+        # 1. Authoritative atomic stock validation (aggregated by product, deterministic locking)
         if not order.memo_id:
-            for item in order.items.select_related('product'):
-                stock, _ = InventoryStock.objects.select_for_update().get_or_create(
-                    warehouse=order.source_warehouse,
-                    product=item.product,
-                    defaults={'qty_on_hand': Decimal('0.00'), 'qty_reserved': Decimal('0.00'), 'product_cost': item.product.default_purchase_cost}
-                )
-                effective_avail = stock.qty_available if status_before != 'preparing' else (stock.qty_available + item.quantity)
-                if effective_avail < item.quantity:
+            from inventory.services import InventoryMemoService
+            items_list = list(order.items.select_related('product'))
+            agg_qty = {}
+            prod_map = {}
+            for item in items_list:
+                prod_map[item.product_id] = item.product
+                agg_qty[item.product_id] = agg_qty.get(item.product_id, Decimal('0.00')) + item.quantity
+            stocks_map = InventoryMemoService.lock_stocks_canonical(
+                [(order.source_warehouse_id, pid) for pid in agg_qty.keys()],
+                product_map=prod_map,
+            )
+            for pid, total_qty in sorted(agg_qty.items()):
+                stock = stocks_map[(order.source_warehouse_id, pid)]
+                effective_avail = stock.qty_available if status_before != 'preparing' else (stock.qty_available + total_qty)
+                if effective_avail < total_qty:
                     raise ValidationError(
-                        f"لا يمكن اعتماد أمر البيع لعدم توفر رصيد كافٍ من الصنف '{item.product.name}' في {order.source_warehouse.name}. "
-                        f"الرصيد المتاح: {effective_avail:,.2f}، الكمية المطلوبة: {item.quantity:,.2f}."
+                        f"لا يمكن اعتماد أمر البيع لعدم توفر رصيد كافٍ من الصنف '{prod_map[pid].name}' في {order.source_warehouse.name}. "
+                        f"الرصيد المتاح: {effective_avail:,.2f}، الكمية المطلوبة: {total_qty:,.2f}."
                     )
 
         # 2 & 3. Centralized idempotent stock & ledger posting
@@ -840,12 +1104,12 @@ class SalesOrderService:
         if order.status not in ['pending', 'manager_approval', 'preparing']:
             raise ValidationError(f"لا يمكن رفض الطلب في حالته الحالية: {order.get_status_display()}.")
 
-        from accounts.permissions import has_perm_or_admin, is_manager_eligible_for_user
+        from accounts.permissions import has_perm_or_admin, can_user_access_object
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         if not is_super:
             if not has_perm_or_admin(user, 'sales:orders/approve'):
                 raise ValidationError("ليس لديك صلاحية رفض أوامر البيع.")
-            if order.created_by and order.created_by_id != user.id and not is_manager_eligible_for_user(user, order.created_by):
+            if order.created_by_id != user.id and not can_user_access_object(user, order, 'approve'):
                 raise ValidationError("غير مصرح لك برفض أمر البيع لمندوب خارج نطاق منطقتك الرئيسية.")
 
         clean_reason = (reason or '').strip()
@@ -1201,10 +1465,26 @@ class CollectionService:
             raise ValidationError("قيمة التحصيل يجب أن تكون أكبر من الصفر.")
 
         if sales_order:
+            sales_order = SalesOrder.objects.select_for_update().get(pk=sales_order.pk)
             if sales_order.customer_id != customer.id:
                 raise ValidationError("أمر البيع المحدد لا ينتمي لهذا العميل.")
-            if sales_order.status == 'cancelled':
-                raise ValidationError("لا يمكن تحصيل مبالغ لأمر بيع ملغى.")
+            if sales_order.status in ('cancelled', 'rejected'):
+                raise ValidationError("لا يمكن تحصيل مبالغ لأمر بيع ملغى أو مرفوض.")
+
+            # Authoritative concurrency-safe order balance cap
+            paid_so_far = Collection.objects.filter(
+                sales_order=sales_order, is_reversed=False
+            ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
+            returned_so_far = SalesReturnOrder.objects.filter(
+                sales_order=sales_order,
+                status__in=['settled', 'delivered', 'approved']
+            ).aggregate(s=Sum('grand_total'))['s'] or Decimal('0.00')
+            order_remaining = max(Decimal('0.00'), (sales_order.grand_total or Decimal('0.00')) - paid_so_far - returned_so_far)
+            if amount > order_remaining:
+                raise ValidationError(
+                    f"مبلغ التحصيل ({amount:,.2f} ج.م) يتجاوز المبلغ المتبقي على أمر البيع "
+                    f"{sales_order.order_number} ({order_remaining:,.2f} ج.م)."
+                )
 
         # Concurrency lock on Vault and CustomerAccount
         vault = Vault.objects.select_for_update().get(id=vault.id)
@@ -1283,6 +1563,98 @@ class CollectionService:
             }
         )
 
+        return collection
+
+    @classmethod
+    @transaction.atomic
+    def reverse_collection(cls, collection: Collection, user, reason: str = ''):
+        """
+        Safely reverses an immutable Collection without physical deletion:
+        - Locks Collection, optional SalesOrder, Vault, and CustomerAccount
+        - Prevents duplicate reversals
+        - Posts reversing VaultTransaction (outflow) & CustomerTransaction (debit)
+        - Restores CustomerAccount balance & releases linked SalesOrder paid balance
+        - Writes SecurityAuditLog (COLLECTION_REVERSED)
+        """
+        clean_reason = (reason or '').strip()
+        if not clean_reason:
+            raise ValidationError("يرجى توضيح سبب عكس / إلغاء سند التحصيل.")
+
+        collection = Collection.objects.select_for_update().get(pk=collection.pk)
+        if collection.is_reversed:
+            raise ValidationError(f"سند التحصيل #{collection.serial_num} تم عكسه مسبقاً بالفعل.")
+
+        if collection.sales_order_id:
+            SalesOrder.objects.select_for_update().filter(pk=collection.sales_order_id).first()
+
+        vault = Vault.objects.select_for_update().get(pk=collection.vault_id)
+        if vault.current_balance < collection.amount:
+            raise ValidationError(
+                f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} ج.م) غير كافٍ لعكس سند التحصيل "
+                f"بقيمة {collection.amount:,.2f} ج.م."
+            )
+
+        account = CustomerAccount.get_or_create_for_customer(collection.customer)
+        account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
+
+        now_dt = timezone.now()
+
+        # 1. Reverse Vault balance & post reversing VaultTransaction
+        vault.current_balance -= collection.amount
+        vault.save(update_fields=['current_balance'])
+        rev_vault_tx = VaultTransaction.objects.create(
+            vault=vault,
+            transaction_type='outflow',
+            amount=collection.amount,
+            running_balance=vault.current_balance,
+            reference_type='collection_reversal',
+            reference_id=collection.serial_num,
+            description=f"عكس سند تحصيل #{collection.serial_num} ({collection.customer.name}) - {clean_reason}",
+            created_by=user,
+        )
+
+        # 2. Reverse CustomerAccount balance & post reversing CustomerTransaction
+        new_balance = account.current_balance + collection.amount
+        rev_cust_tx = CustomerTransaction.objects.create(
+            account=account,
+            transaction_type='debit',
+            reason='adjustment',
+            transaction_date=now_dt.date(),
+            debit=collection.amount,
+            credit=Decimal('0.00'),
+            running_balance=new_balance,
+            description=f"عكس سند تحصيل #{collection.serial_num} - السبب: {clean_reason}",
+            created_by=user,
+        )
+        account.current_balance = new_balance
+        account.last_transaction_date = now_dt.date()
+        account.save(update_fields=['current_balance', 'last_transaction_date'])
+
+        # 3. Mark Collection reversed (preserving immutable record)
+        collection.is_reversed = True
+        collection.reversed_at = now_dt
+        collection.reversed_by = user
+        collection.reversal_reason = clean_reason
+        collection.save(update_fields=['is_reversed', 'reversed_at', 'reversed_by', 'reversal_reason'])
+
+        from accounts.services import AuditLogService
+        AuditLogService.log(
+            action_type='COLLECTION_REVERSED',
+            module='sales',
+            actor=user,
+            record_id=collection.id,
+            record_name=f"Collection #{collection.serial_num}",
+            description=f"عكس سند تحصيل #{collection.serial_num} بقيمة {collection.amount:,.2f} ج.م للعميل {collection.customer.name}: {clean_reason}",
+            reason=clean_reason,
+            new_values={
+                'serial_num': collection.serial_num,
+                'amount': str(collection.amount),
+                'vault': vault.name,
+                'sales_order': collection.sales_order.order_number if collection.sales_order else None,
+                'reversal_vault_tx_id': rev_vault_tx.id,
+                'reversal_customer_tx_id': rev_cust_tx.id,
+            }
+        )
         return collection
 
 
@@ -1402,6 +1774,16 @@ class SalesReturnOrderService:
                 )
                 stock.qty_on_hand += itm.quantity
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
+                if itm.batch_number or itm.expiry_date:
+                    lot, _ = InventoryLot.objects.select_for_update().get_or_create(
+                        stock=stock,
+                        batch_number=itm.batch_number or 'DEFAULT',
+                        defaults={'expiry_date': itm.expiry_date, 'quantity': Decimal('0.00')}
+                    )
+                    lot.quantity += itm.quantity
+                    if itm.expiry_date and not lot.expiry_date:
+                        lot.expiry_date = itm.expiry_date
+                    lot.save(update_fields=['quantity', 'expiry_date'])
 
         return_order.memo = memo
         return_order.status = 'settled'
@@ -1459,6 +1841,260 @@ class SalesReturnOrderService:
 
     @classmethod
     @transaction.atomic
+    def update_return_order(cls, return_order, items_data, user, target_warehouse=None, order_date=None, notes=None, return_date=None):
+        """
+        Net-delta editing for a SalesReturnOrder (non-cancelled, non-rejected):
+        - Validates returnable quantities against parent SalesOrder excluding this return order
+        - Reconciles resalable stock & lots via net delta (canonical locking)
+        - Syncs linked InventoryMemo and CustomerAccount/CustomerTransaction by net delta
+        - Logs structured diff to ApprovalAuditLog & SecurityAuditLog
+        """
+        import re
+        from inventory.services import InventoryMemoService
+
+        return_order = SalesReturnOrder.objects.select_for_update().get(pk=return_order.pk)
+        if return_order.status in ('cancelled', 'rejected'):
+            raise ValidationError("لا يمكن تعديل مرتجع مبيعات ملغى أو مرفوض.")
+        if not items_data:
+            raise ValidationError("يجب إضافة صنف واحد على الأقل في مرتجع المبيعات.")
+
+        parent_order = SalesOrder.objects.select_for_update().get(pk=return_order.sales_order_id)
+        new_wh = target_warehouse or return_order.target_warehouse
+        if not new_wh or not new_wh.is_active:
+            raise ValidationError("مخزن الاستلام المحدد غير صالح أو معطل.")
+
+        old_wh = return_order.target_warehouse
+        old_grand_total = return_order.grand_total
+        was_stocked = bool(return_order.memo_id) or return_order.status in ('delivered', 'settled')
+        was_settled = (return_order.status == 'settled')
+
+        old_items = list(return_order.items.select_related('product', 'original_item'))
+        product_map = {oi.product_id: oi.product for oi in old_items}
+        old_resalable_by_prod = {}
+        old_qty_by_prod = {}
+        old_lot_qty = {}
+        for oi in old_items:
+            old_qty_by_prod[oi.product_id] = old_qty_by_prod.get(oi.product_id, Decimal('0.00')) + oi.quantity
+            if oi.condition == 'resalable':
+                old_resalable_by_prod[oi.product_id] = old_resalable_by_prod.get(oi.product_id, Decimal('0.00')) + oi.quantity
+                if oi.batch_number or oi.expiry_date:
+                    lk = (oi.product_id, (oi.batch_number or '').strip() or 'DEFAULT')
+                    old_lot_qty[lk] = old_lot_qty.get(lk, Decimal('0.00')) + oi.quantity
+
+        # Validate returnable quantities excluding current return_order
+        normalized_items = []
+        new_resalable_by_prod = {}
+        new_qty_by_prod = {}
+        new_lot_qty = {}
+        qty_by_orig_item = {}
+
+        for itm in items_data:
+            orig_item_id = itm.get('original_item_id') or getattr(itm.get('original_item'), 'id', None)
+            orig_item = None
+            if orig_item_id:
+                orig_item = parent_order.items.select_for_update().filter(id=orig_item_id).first()
+            elif itm.get('product'):
+                orig_item = parent_order.items.select_for_update().filter(product=itm['product']).first()
+            if not orig_item:
+                raise ValidationError("أحد البنود المحددة غير مرتبط بأمر البيع الأصلي.")
+
+            product = orig_item.product
+            product_map[product.id] = product
+            qty = parse_positive_integer_quantity(itm.get('quantity'), item_label=product.name)
+            condition = itm.get('condition') or 'resalable'
+            if condition not in ('resalable', 'damaged'):
+                raise ValidationError("حالة الصنف المرتجع غير صالحة.")
+            unit_price = Decimal(str(itm.get('unit_price', orig_item.unit_price)))
+            disc = Decimal(str(itm.get('discount_percentage', orig_item.discount_percentage)))
+            tax_pct = Decimal(str(itm.get('tax_percentage', orig_item.tax_percentage)))
+            batch = (itm.get('batch_number') or '').strip()
+            expiry = itm.get('expiry_date') or None
+
+            qty_by_orig_item[orig_item.id] = qty_by_orig_item.get(orig_item.id, Decimal('0.00')) + qty
+            other_returned = SalesReturnOrderItem.objects.filter(
+                order__sales_order=parent_order,
+                original_item=orig_item,
+            ).exclude(order=return_order).exclude(order__status__in=['cancelled', 'rejected']).aggregate(
+                s=Sum('quantity')
+            )['s'] or Decimal('0.00')
+            max_returnable = orig_item.quantity - other_returned
+            if qty_by_orig_item[orig_item.id] > max_returnable:
+                raise ValidationError(
+                    f"الكمية المرتجعة للصنف '{product.name}' ({qty_by_orig_item[orig_item.id]:,.0f}) "
+                    f"تتجاوز الكمية المتاحة للإرجاع ({max_returnable:,.0f})."
+                )
+
+            new_qty_by_prod[product.id] = new_qty_by_prod.get(product.id, Decimal('0.00')) + qty
+            if condition == 'resalable':
+                new_resalable_by_prod[product.id] = new_resalable_by_prod.get(product.id, Decimal('0.00')) + qty
+                if batch or expiry:
+                    lk = (product.id, batch or 'DEFAULT')
+                    new_lot_qty[lk] = new_lot_qty.get(lk, Decimal('0.00')) + qty
+
+            normalized_items.append({
+                'original_item': orig_item,
+                'product': product,
+                'quantity': qty,
+                'unit_price': unit_price,
+                'discount_percentage': disc,
+                'tax_percentage': tax_pct,
+                'condition': condition,
+                'batch_number': batch,
+                'expiry_date': expiry,
+            })
+
+        # Net-delta resalable stock reconciliation
+        net_stock_deltas = {}
+        stocks_map = {}
+        if was_stocked and old_wh:
+            for pid, q in old_resalable_by_prod.items():
+                net_stock_deltas[(old_wh.id, pid)] = net_stock_deltas.get((old_wh.id, pid), Decimal('0.00')) - q
+            for pid, q in new_resalable_by_prod.items():
+                net_stock_deltas[(new_wh.id, pid)] = net_stock_deltas.get((new_wh.id, pid), Decimal('0.00')) + q
+
+            if net_stock_deltas:
+                stocks_map = InventoryMemoService.lock_stocks_canonical(
+                    net_stock_deltas.keys(), product_map=product_map
+                )
+                for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
+                    if delta < Decimal('0.00'):
+                        st = stocks_map[(wh_id, pid)]
+                        if st.qty_available < abs(delta):
+                            raise ValidationError(
+                                f"لا يمكن تقليل الكمية المرتجعة القابلة للبيع من الصنف '{product_map[pid].name}' "
+                                f"لأن الرصيد المتاح بالمخزن ({st.qty_available:,.0f}) أقل من الفرق المطلوب خصمه ({abs(delta):,.0f})."
+                            )
+
+        # Update return header & items
+        return_order.target_warehouse = new_wh
+        effective_date = order_date if order_date is not None else return_date
+        if effective_date is not None:
+            return_order.order_date = effective_date
+        if notes is not None:
+            return_order.notes = notes
+        return_order.updated_by = user
+        return_order.save(update_fields=['target_warehouse', 'order_date', 'notes', 'updated_by', 'updated_at'])
+
+        return_order.items.all().delete()
+        for itm in normalized_items:
+            SalesReturnOrderItem.objects.create(
+                order=return_order,
+                original_item=itm['original_item'],
+                product=itm['product'],
+                quantity=itm['quantity'],
+                unit_price=itm['unit_price'],
+                discount_percentage=itm['discount_percentage'],
+                tax_percentage=itm['tax_percentage'],
+                condition=itm['condition'],
+                batch_number=itm['batch_number'],
+                expiry_date=itm['expiry_date'],
+            )
+        return_order.recalculate_totals()
+
+        # Apply net stock & lot deltas
+        if was_stocked and old_wh:
+            for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
+                if delta == Decimal('0.00'):
+                    continue
+                st = stocks_map[(wh_id, pid)]
+                st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand + delta)
+                st.save(update_fields=['qty_on_hand', 'updated_at'])
+
+            lot_deltas = {}
+            for (pid, b), q in old_lot_qty.items():
+                lot_deltas[(old_wh.id, pid, b)] = lot_deltas.get((old_wh.id, pid, b), Decimal('0.00')) - q
+            for (pid, b), q in new_lot_qty.items():
+                lot_deltas[(new_wh.id, pid, b)] = lot_deltas.get((new_wh.id, pid, b), Decimal('0.00')) + q
+            for (wh_id, pid, b), ldelta in sorted(lot_deltas.items()):
+                if ldelta == Decimal('0.00'):
+                    continue
+                st = stocks_map[(wh_id, pid)]
+                if ldelta > Decimal('0.00'):
+                    lot, _ = InventoryLot.objects.select_for_update().get_or_create(
+                        stock=st, batch_number=b, defaults={'quantity': Decimal('0.00')}
+                    )
+                    lot.quantity += ldelta
+                    lot.save(update_fields=['quantity'])
+                else:
+                    lot = InventoryLot.objects.select_for_update().filter(stock=st, batch_number=b).first()
+                    if lot:
+                        lot.quantity = max(Decimal('0.00'), lot.quantity + ldelta)
+                        lot.save(update_fields=['quantity'])
+
+            if return_order.memo:
+                return_order.memo.warehouse = new_wh
+                return_order.memo.save(update_fields=['warehouse'])
+                return_order.memo.items.all().delete()
+                for itm in return_order.items.select_related('product'):
+                    InventoryMemoItem.objects.create(
+                        memo=return_order.memo,
+                        product=itm.product,
+                        quantity=itm.quantity,
+                        unit_cost=itm.product.default_purchase_cost,
+                        batch_number=itm.batch_number or '',
+                        expiry_date=itm.expiry_date,
+                    )
+
+        # Apply net customer ledger delta (return credit reduces balance, so balance_delta = old_total - new_total)
+        if was_settled:
+            account = CustomerAccount.get_or_create_for_customer(return_order.customer)
+            account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
+            balance_delta = old_grand_total - return_order.grand_total
+            if balance_delta != Decimal('0.00'):
+                account.current_balance += balance_delta
+                account.last_transaction_date = timezone.now().date()
+                account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+
+            token_pat = re.compile(r'(^|[^\dA-Za-z])' + re.escape(return_order.order_number) + r'($|[^\dA-Za-z])')
+            tx = next(
+                (t for t in CustomerTransaction.objects.filter(
+                    account=account, reason='sales_return', description__contains=return_order.order_number
+                ) if token_pat.search(t.description or '')),
+                None
+            )
+            if tx:
+                tx.credit = return_order.grand_total
+                tx.running_balance = account.current_balance
+                tx.save(update_fields=['credit', 'running_balance'])
+
+        changes = []
+        if old_wh and old_wh.id != new_wh.id:
+            changes.append({'field': 'مخزن الاستلام', 'old': old_wh.name, 'new': new_wh.name})
+        if old_grand_total != return_order.grand_total:
+            changes.append({'field': 'إجمالي المرتجع', 'old': f"{old_grand_total:,.2f} ج.م", 'new': f"{return_order.grand_total:,.2f} ج.م"})
+        for pid in sorted(set(old_qty_by_prod.keys()) | set(new_qty_by_prod.keys())):
+            oq = old_qty_by_prod.get(pid, Decimal('0.00'))
+            nq = new_qty_by_prod.get(pid, Decimal('0.00'))
+            if oq != nq:
+                changes.append({'field': f"صنف: {product_map[pid].name}", 'old': f"{oq:,.0f}", 'new': f"{nq:,.0f}"})
+
+        from activities.models import ApprovalAuditLog
+        ApprovalAuditLog.objects.create(
+            record_type='sales_return',
+            sales_return=return_order,
+            action='edited_by_manager',
+            actor=user,
+            status_before=return_order.status,
+            status_after=return_order.status,
+            reason=f"تعديل مرتجع المبيعات ({len(changes)} تغيير)",
+            changes=changes,
+        )
+
+        from accounts.services import AuditLogService
+        AuditLogService.log(
+            action_type='SALES_RETURN_UPDATED',
+            module='sales',
+            actor=user,
+            record_id=return_order.id,
+            record_name=f"{return_order.order_number} ({return_order.customer.name})",
+            description=f"تعديل مرتجع مبيعات {return_order.order_number} بإجمالي {return_order.grand_total:,.2f} ج.م",
+            previous_values={'grand_total': str(old_grand_total)},
+            new_values={'grand_total': str(return_order.grand_total), 'changes': changes},
+        )
+        return return_order
+
+    @classmethod
+    @transaction.atomic
     def delete_return_order(cls, return_order, user):
         """
         Deletes a sales return order safely with financial and inventory reversal:
@@ -1496,6 +2132,13 @@ class SalesReturnOrderService:
                 )
                 stock.qty_on_hand -= item.quantity
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
+                if item.batch_number or item.expiry_date:
+                    lot = InventoryLot.objects.select_for_update().filter(
+                        stock=stock, batch_number=item.batch_number or 'DEFAULT'
+                    ).first()
+                    if lot:
+                        lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
+                        lot.save(update_fields=['quantity'])
 
         if was_settled:
             account = CustomerAccount.get_or_create_for_customer(return_order.customer)
@@ -1903,6 +2546,45 @@ class SalesReturnOrderService:
             new_values={'status': 'cancelled'}
         )
         return locked_order
+
+
+def build_sales_order_timeline(order):
+    """Builds a unified chronological Arabic timeline for a SalesOrder including edits and status changes."""
+    events = []
+    if order.created_at:
+        events.append({
+            'timestamp': order.created_at,
+            'title': 'إنشاء أمر البيع',
+            'actor': order.created_by,
+            'icon': 'add_shopping_cart',
+            'color': 'brand',
+            'details': f"إجمالي الطلب: {order.grand_total:,.2f} ج.م",
+            'changes': [],
+        })
+
+    action_meta = {
+        'submitted': ('تقديم للاعتماد', 'send', 'amber'),
+        'approved': ('اعتماد وترحيل الفاتورة', 'verified', 'emerald'),
+        'rejected': ('رفض أمر البيع', 'cancel', 'rose'),
+        'resubmitted': ('إعادة تقديم للاعتماد', 'refresh', 'blue'),
+        'edited_by_manager': ('تعديل أمر البيع', 'edit', 'amber'),
+        'status_changed': ('تحديث حالة الدفع / التنفيذ', 'sync_alt', 'blue'),
+        'cancelled': ('إلغاء أمر البيع', 'block', 'rose'),
+    }
+    for log in order.approval_history.select_related('actor').order_by('created_at'):
+        if log.action == 'created':
+            continue
+        title, icon, color = action_meta.get(log.action, (log.get_action_display(), 'history', 'slate'))
+        events.append({
+            'timestamp': log.created_at,
+            'title': title,
+            'actor': log.actor,
+            'icon': icon,
+            'color': color,
+            'details': log.reason or '',
+            'changes': log.changes if isinstance(log.changes, list) else [],
+        })
+    return events
 
 
 def build_sales_return_timeline(return_order):

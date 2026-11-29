@@ -61,7 +61,6 @@ from treasury.models import (
     VendorAccount,
     VendorInstallment,
     VendorPayment,
-    VendorPaymentRequest,
     VendorTransaction,
 )
 
@@ -992,11 +991,10 @@ class Command(BaseCommand):
     def _apply_reconstruction(self, parsed: dict, snapshot_items: dict):
         # 1. FK-safe deletion of ONLY financial & inventory transactional tables
         ApprovalAuditLog.objects.filter(
-            record_type__in=['sales_order', 'sales_return', 'purchase_order', 'purchase_return', 'payment_request']
+            record_type__in=['sales_order', 'sales_return', 'purchase_order', 'purchase_return']
         ).delete()
         Settlement.objects.all().delete()
         VendorInstallment.objects.all().delete()
-        VendorPaymentRequest.objects.all().delete()
         VendorPayment.objects.all().delete()
         VendorTransaction.objects.all().delete()
         VendorAccount.objects.all().delete()

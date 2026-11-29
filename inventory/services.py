@@ -22,8 +22,212 @@ class InventoryMemoService:
     Enterprise service for Warehouse Stock Operations:
     - Stock In (إذن إضافة): Adds stock, updates lots, recalculates weighted average cost
     - Stock Out (إذن صرف): Validates real available stock (excluding reserved stock), deducts stock
+    - Reusable atomic stock-movement core with deterministic (warehouse_id, product_id) locking
     - Strict role permissions and audit logging
     """
+
+    @staticmethod
+    def lock_stocks_canonical(wh_product_pairs, product_map=None):
+        """
+        Deterministically lock InventoryStock rows in ascending (warehouse_id, product_id) order
+        to prevent deadlocks across concurrent memos, transfers, and order edits.
+        Returns dict[(warehouse_id, product_id)] -> InventoryStock.
+        """
+        unique_pairs = sorted({(int(wh_id), int(prod_id)) for wh_id, prod_id in wh_product_pairs})
+        stocks_map = {}
+        for wh_id, prod_id in unique_pairs:
+            default_cost = Decimal('0.00')
+            if product_map and prod_id in product_map:
+                default_cost = getattr(product_map[prod_id], 'default_purchase_cost', None) or Decimal('0.00')
+            stock, _ = InventoryStock.objects.select_for_update().get_or_create(
+                warehouse_id=wh_id,
+                product_id=prod_id,
+                defaults={
+                    'qty_on_hand': Decimal('0.00'),
+                    'qty_reserved': Decimal('0.00'),
+                    'product_cost': default_cost,
+                }
+            )
+            stocks_map[(wh_id, prod_id)] = stock
+        return stocks_map
+
+    @classmethod
+    def _apply_memo_core(
+        cls,
+        warehouse,
+        memo_type,
+        statement,
+        items_data,
+        user,
+        notes='',
+        memo_number=None,
+        enforce_profile_batch=True,
+        emit_audit=True,
+        prelocked_stocks=None,
+    ):
+        """
+        Internal atomic stock movement core shared by InventoryMemoService.create_memo
+        and ProductTransferService. Caller must wrap in @transaction.atomic.
+        """
+        if not items_data:
+            raise ValidationError("يجب إضافة صنف واحد على الأقل في الإذن المخزني.")
+
+        from master_data.models import CompanyProfile
+        profile = CompanyProfile.get_settings() if enforce_profile_batch else None
+        now = timezone.now()
+
+        # 1. Pre-validate all products, quantities, and mandatory batch/expiry rules
+        resolved_items = []
+        product_map = {}
+        agg_qty_by_prod = {}
+        for item_entry in items_data:
+            product = item_entry['product']
+            if isinstance(product, (int, str)):
+                try:
+                    product = Product.objects.get(id=int(product), is_active=True)
+                except (Product.DoesNotExist, ValueError, TypeError):
+                    raise ValidationError("أحد الأصناف المحددة غير موجود أو معطل.")
+            elif not getattr(product, 'is_active', True):
+                raise ValidationError(f"الصنف '{product.name}' معطل ولا يمكن تنفيذ حركة مخزنية عليه.")
+
+            qty = parse_positive_integer_quantity(
+                item_entry.get('quantity'),
+                item_label=product.name
+            )
+            batch = (item_entry.get('batch_number') or '').strip()
+            expiry = item_entry.get('expiry_date') or None
+
+            if profile and profile.is_batch_mandatory and not batch:
+                raise ValidationError(f"رقم التشغيل إلزامي للصنف '{product.name}'.")
+            if profile and profile.is_expiry_mandatory and not expiry:
+                raise ValidationError(f"تاريخ الصلاحية إلزامي للصنف '{product.name}'.")
+
+            product_map[product.id] = product
+            agg_qty_by_prod[product.id] = agg_qty_by_prod.get(product.id, Decimal('0.00')) + qty
+            resolved_items.append((product, qty, batch, expiry, item_entry))
+
+        # 2. Deterministic lock on all affected (warehouse_id, product_id) rows
+        if prelocked_stocks is not None:
+            stocks_map = prelocked_stocks
+        else:
+            stocks_map = cls.lock_stocks_canonical(
+                [(warehouse.id, pid) for pid in agg_qty_by_prod.keys()],
+                product_map=product_map,
+            )
+
+        # 3. Pre-validate aggregated outward availability before mutating anything
+        if memo_type == 'outward':
+            for pid, total_qty in sorted(agg_qty_by_prod.items()):
+                stock = stocks_map[(warehouse.id, pid)]
+                if stock.qty_available < total_qty:
+                    prod_name = product_map[pid].name
+                    raise ValidationError(
+                        f"الرصيد المتاح من الصنف '{prod_name}' في المخزن ({stock.qty_available:,.0f}) "
+                        f"غير كافٍ لصرف الكمية المطلوبة ({total_qty:,.0f})."
+                    )
+
+        # 4. Generate unique memo number if not explicitly supplied
+        if not memo_number:
+            prefix = "MEMO-IN" if memo_type == 'inward' else "MEMO-OUT"
+            max_id = InventoryMemo.objects.filter(memo_type=memo_type).aggregate(Max('id'))['id__max'] or 0
+            seq = max_id + 1
+            memo_number = f"{prefix}-{now.strftime('%y%m%d')}-{seq:04d}"
+            while InventoryMemo.objects.filter(memo_number=memo_number).exists():
+                seq += 1
+                memo_number = f"{prefix}-{now.strftime('%y%m%d')}-{seq:04d}"
+        else:
+            base_num = memo_number
+            suffix = 1
+            while InventoryMemo.objects.filter(memo_number=memo_number).exists():
+                suffix += 1
+                memo_number = f"{base_num}-{suffix}"
+
+        memo = InventoryMemo.objects.create(
+            memo_number=memo_number,
+            memo_type=memo_type,
+            warehouse=warehouse,
+            statement=statement or ("إذن إضافة مخزنية" if memo_type == 'inward' else "إذن صرف مخزني"),
+            status='applied',
+            applied_at=now,
+            notes=notes,
+            created_by=user
+        )
+
+        # 5. Apply stock, WAC, lot, and memo item writes
+        for product, qty, batch, expiry, item_entry in resolved_items:
+            stock = stocks_map[(warehouse.id, product.id)]
+
+            if memo_type == 'inward':
+                raw_cost = item_entry.get('unit_cost')
+                unit_cost = Decimal(str(raw_cost)) if raw_cost is not None else (stock.product_cost or Decimal('0.00'))
+                if unit_cost < 0:
+                    raise ValidationError(f"سعر التكلفة للصنف '{product.name}' لا يمكن أن يكون سالباً.")
+
+                old_qty = stock.qty_on_hand
+                new_qty = old_qty + qty
+                # Positive incoming cost updates WAC; zero-cost movements never dilute WAC
+                if new_qty > Decimal('0.00') and unit_cost > Decimal('0.00'):
+                    old_cost = stock.product_cost or Decimal('0.00')
+                    stock.product_cost = ((old_qty * old_cost) + (qty * unit_cost)) / new_qty
+
+                stock.qty_on_hand = new_qty
+                stock.save(update_fields=['qty_on_hand', 'product_cost', 'updated_at'])
+
+                if batch or expiry:
+                    lot, _ = InventoryLot.objects.select_for_update().get_or_create(
+                        stock=stock,
+                        batch_number=batch or 'DEFAULT',
+                        defaults={'expiry_date': expiry, 'quantity': Decimal('0.00')}
+                    )
+                    lot.quantity += qty
+                    if expiry and not lot.expiry_date:
+                        lot.expiry_date = expiry
+                    lot.save(update_fields=['quantity', 'expiry_date'])
+
+            else:  # outward
+                unit_cost = stock.product_cost or Decimal('0.00')
+                stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - qty)
+                stock.save(update_fields=['qty_on_hand', 'updated_at'])
+
+                if batch:
+                    lot = InventoryLot.objects.select_for_update().filter(
+                        stock=stock, batch_number=batch
+                    ).first()
+                    if lot:
+                        if lot.quantity < qty:
+                            raise ValidationError(
+                                f"رصيد التشغيلة '{batch}' للصنف '{product.name}' ({lot.quantity:,.0f}) "
+                                f"غير كافٍ لصرف الكمية المطلوبة ({qty:,.0f})."
+                            )
+                        lot.quantity = lot.quantity - qty
+                        lot.save(update_fields=['quantity'])
+
+            InventoryMemoItem.objects.create(
+                memo=memo,
+                product=product,
+                quantity=qty,
+                unit_cost=unit_cost,
+                batch_number=batch,
+                expiry_date=expiry
+            )
+
+        if emit_audit:
+            AuditLogService.log(
+                user=user,
+                module='inventory',
+                action='STOCK_IN' if memo_type == 'inward' else 'STOCK_OUT',
+                resource_type='InventoryMemo',
+                resource_id=str(memo.id),
+                resource_name=memo.memo_number,
+                details={
+                    'warehouse': warehouse.name,
+                    'memo_type': memo_type,
+                    'items_count': len(resolved_items),
+                    'statement': memo.statement
+                }
+            )
+
+        return memo
 
     @classmethod
     @transaction.atomic
@@ -43,185 +247,56 @@ class InventoryMemoService:
         else:
             raise ValidationError(f"نوع إذن غير معروف: {memo_type}")
 
-        if not items_data:
-            raise ValidationError("يجب إضافة صنف واحد على الأقل في الإذن المخزني.")
-
         # Acquire row-level lock on warehouse before generating sequential memo_number
-        # and mutating stock to prevent concurrent numbering collisions and race conditions.
         warehouse = Warehouse.objects.select_for_update().get(pk=warehouse.pk)
         if not warehouse.is_active:
             raise ValidationError("المخزن المحدد غير صالح أو معطل حالياً.")
 
-        # Pre-validate all products before creating the memo header so invalid input
-        # never creates partial records.
-        resolved_items = []
-        for item_entry in items_data:
-            product = item_entry['product']
-            if isinstance(product, (int, str)):
-                try:
-                    product = Product.objects.get(id=int(product), is_active=True)
-                except (Product.DoesNotExist, ValueError, TypeError):
-                    raise ValidationError("أحد الأصناف المحددة غير موجود أو معطل.")
-            elif not getattr(product, 'is_active', True):
-                raise ValidationError(f"الصنف '{product.name}' معطل ولا يمكن تنفيذ حركة مخزنية عليه.")
-            resolved_items.append((product, item_entry))
-
-        from master_data.models import CompanyProfile
-        profile = CompanyProfile.get_settings()
-        now = timezone.now()
-
-        prefix = "MEMO-IN" if memo_type == 'inward' else "MEMO-OUT"
-        max_id = InventoryMemo.objects.filter(memo_type=memo_type).aggregate(Max('id'))['id__max'] or 0
-        seq = max_id + 1
-        memo_number = f"{prefix}-{now.strftime('%y%m%d')}-{seq:04d}"
-        while InventoryMemo.objects.filter(memo_number=memo_number).exists():
-            seq += 1
-            memo_number = f"{prefix}-{now.strftime('%y%m%d')}-{seq:04d}"
-
-        memo = InventoryMemo.objects.create(
-            memo_number=memo_number,
-            memo_type=memo_type,
+        return cls._apply_memo_core(
             warehouse=warehouse,
-            statement=statement or ("إذن إضافة مخزنية" if memo_type == 'inward' else "إذن صرف مخزني"),
-            status='applied',
-            applied_at=now,
-            notes=notes,
-            created_by=user
-        )
-
-        for product, item_entry in resolved_items:
-
-            qty = parse_positive_integer_quantity(
-                item_entry.get('quantity'),
-                item_label=product.name
-            )
-
-            batch = (item_entry.get('batch_number') or '').strip()
-            expiry = item_entry.get('expiry_date') or None
-
-            if profile.is_batch_mandatory and not batch:
-                raise ValidationError(f"رقم التشغيل إلزامي للصنف '{product.name}'.")
-            if profile.is_expiry_mandatory and not expiry:
-                raise ValidationError(f"تاريخ الصلاحية إلزامي للصنف '{product.name}'.")
-
-            # Acquire row-level lock on inventory stock record
-            stock, _ = InventoryStock.objects.select_for_update().get_or_create(
-                warehouse=warehouse,
-                product=product,
-                defaults={
-                    'qty_on_hand': Decimal('0.00'),
-                    'qty_reserved': Decimal('0.00'),
-                    'product_cost': product.default_purchase_cost or Decimal('0.00'),
-                }
-            )
-
-            if memo_type == 'inward':
-                unit_cost = Decimal(str(item_entry.get('unit_cost', stock.product_cost or 0)))
-                if unit_cost < 0:
-                    raise ValidationError(f"سعر التكلفة للصنف '{product.name}' لا يمكن أن يكون سالباً.")
-
-                old_qty = stock.qty_on_hand
-                new_qty = old_qty + qty
-                if new_qty > 0 and unit_cost > 0:
-                    old_cost = stock.product_cost or Decimal('0.00')
-                    stock.product_cost = ((old_qty * old_cost) + (qty * unit_cost)) / new_qty
-
-                stock.qty_on_hand += qty
-                stock.save(update_fields=['qty_on_hand', 'product_cost', 'updated_at'])
-
-                if batch or expiry:
-                    lot, _ = InventoryLot.objects.get_or_create(
-                        stock=stock,
-                        batch_number=batch or 'DEFAULT',
-                        defaults={'expiry_date': expiry, 'quantity': Decimal('0.00')}
-                    )
-                    lot.quantity += qty
-                    if expiry:
-                        lot.expiry_date = expiry
-                    lot.save()
-
-            else:  # outward
-                unit_cost = stock.product_cost
-                # Available stock validation (strictly excludes reserved stock)
-                if stock.qty_available < qty:
-                    raise ValidationError(
-                        f"الرصيد المتاح من الصنف '{product.name}' في المخزن ({stock.qty_available:,.0f}) "
-                        f"غير كافٍ لصرف الكمية المطلوبة ({qty:,.0f})."
-                    )
-
-                stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - qty)
-                stock.save(update_fields=['qty_on_hand', 'updated_at'])
-
-                if batch:
-                    lot = InventoryLot.objects.filter(stock=stock, batch_number=batch).first()
-                    if lot:
-                        lot.quantity = max(Decimal('0.00'), lot.quantity - qty)
-                        lot.save()
-
-            InventoryMemoItem.objects.create(
-                memo=memo,
-                product=product,
-                quantity=qty,
-                unit_cost=unit_cost,
-                batch_number=batch,
-                expiry_date=expiry
-            )
-
-        AuditLogService.log(
+            memo_type=memo_type,
+            statement=statement,
+            items_data=items_data,
             user=user,
-            action='STOCK_IN' if memo_type == 'inward' else 'STOCK_OUT',
-            resource_type='InventoryMemo',
-            resource_id=str(memo.id),
-            resource_name=memo.memo_number,
-            details={
-                'warehouse': warehouse.name,
-                'memo_type': memo_type,
-                'items_count': len(items_data),
-                'statement': memo.statement
-            }
+            notes=notes,
+            enforce_profile_batch=True,
+            emit_audit=True,
         )
-
-        return memo
 
 
 class ProductTransferService:
     """
-    Enterprise service managing the complete lifecycle of inter-warehouse product requests:
-    1. Same main area validation (canonical root area traversal)
-    2. Stock verification before request creation
-    3. Mandatory SuperAdmin / Accountant approval before any stock movement
-    4. Atomic transfer execution with concurrency locks and linked InventoryMemos
-    5. Anti-tampering, duplicate execution prevention, and audit history
+    Enterprise service managing the complete lifecycle of inter-warehouse product transfers:
+    1. Same main area / central warehouse / manager scope validation
+    2. Immediate atomic execution on creation (consistent with InventoryMemo in/out)
+    3. Canonical (warehouse_id, product_id) row locking to prevent deadlocks
+    4. Net-delta editing (update_transfer) without destructive full-reversal failures
+    5. Safe cancellation/reversal (reverse_transfer / cancel_request) validating destination stock
+    6. Complete audit trail and timeline history
     """
 
-    @classmethod
-    @transaction.atomic
-    def create_request(cls, requesting_user, destination_warehouse, source_warehouse, items_data, notes=''):
-        if not requesting_user or not requesting_user.is_authenticated:
-            raise ValidationError("يجب تسجيل الدخول لإنشاء طلب تحويل مخزني.")
-
+    @staticmethod
+    def _validate_transfer_warehouses_and_access(user, source_warehouse, destination_warehouse):
+        if not user or not user.is_authenticated:
+            raise ValidationError("يجب تسجيل الدخول لتنفيذ التحويل المخزني.")
         if not destination_warehouse or not source_warehouse:
             raise ValidationError("يرجى تحديد مخزن الاستلام والمخزن المحول منه.")
-
         if destination_warehouse.pk == source_warehouse.pk:
-            raise ValidationError("لا يمكن إنشاء طلب تحويل بين نفس المخزن.")
-
+            raise ValidationError("لا يمكن إجراء تحويل مخزني بين نفس المخزن.")
         if not destination_warehouse.is_active or not source_warehouse.is_active:
             raise ValidationError("أحد المخازن المحددة معطل حالياً في النظام.")
 
         dest_main = destination_warehouse.main_area
         src_main = source_warehouse.main_area
-
-        is_super = requesting_user.is_superuser or getattr(requesting_user, 'is_super_admin', False)
-
+        is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         same_main = bool(dest_main and src_main and dest_main.id == src_main.id)
         is_central = bool(source_warehouse.is_main or destination_warehouse.is_main)
+
         from accounts.permissions import can_user_access_object
         manager_access = bool(
-            can_user_access_object(requesting_user, source_warehouse, 'view') and
-            can_user_access_object(requesting_user, destination_warehouse, 'view')
+            can_user_access_object(user, source_warehouse, 'view') and
+            can_user_access_object(user, destination_warehouse, 'view')
         )
-
         if not (same_main or is_central or manager_access or is_super):
             dest_name = dest_main.name if dest_main else 'غير محدد'
             src_name = src_main.name if src_main else 'غير محدد'
@@ -231,71 +306,391 @@ class ProductTransferService:
 
         if not is_super:
             rep = destination_warehouse.assigned_user
-            if rep and rep.id != requesting_user.id:
-                if not is_manager_eligible_for_user(requesting_user, rep):
-                    raise ValidationError("غير مصرح لك بطلب تحويل لمخزن يتبع مندوباً آخر خارج نطاق إشرافك.")
+            if rep and rep.id != user.id:
+                if not is_manager_eligible_for_user(user, rep):
+                    raise ValidationError("غير مصرح لك بالتحويل لمخزن يتبع مندوباً آخر خارج نطاق إشرافك.")
 
-        # Check configurable transfer permissions
-        if not can_user_perform_transfer(requesting_user, source_warehouse, destination_warehouse):
+        if not can_user_perform_transfer(user, source_warehouse, destination_warehouse):
             raise ValidationError("غير مصرح لك بإجراء تحويل بين هذه المخازن.")
 
+    @staticmethod
+    def _resolve_transfer_items(items_data):
         if not items_data:
-            raise ValidationError("يجب إضافة صنف واحد على الأقل في طلب التحويل.")
-
-        can_auto_approve = is_super or has_perm_or_admin(requesting_user, 'inventory:transfers/approve')
-        now_dt = timezone.now()
-
-        transfer_request = ProductTransferRequest.objects.create(
-            requesting_user=requesting_user,
-            destination_warehouse=destination_warehouse,
-            source_warehouse=source_warehouse,
-            status='approved' if can_auto_approve else 'pending',
-            approved_by=requesting_user if can_auto_approve else None,
-            approved_at=now_dt if can_auto_approve else None,
-            notes=notes
-        )
-
+            raise ValidationError("يجب إضافة صنف واحد على الأقل في التحويل المخزني.")
+        resolved = []
+        product_map = {}
+        agg_qty = {}
         for item_entry in items_data:
             product = item_entry['product']
             if isinstance(product, (int, str)):
-                product = Product.objects.get(id=int(product))
+                try:
+                    product = Product.objects.get(id=int(product), is_active=True)
+                except (Product.DoesNotExist, ValueError, TypeError):
+                    raise ValidationError("أحد الأصناف المحددة غير موجود أو معطل.")
+            elif not getattr(product, 'is_active', True):
+                raise ValidationError(f"الصنف '{product.name}' معطل ولا يمكن تحويله.")
+            qty = parse_positive_integer_quantity(item_entry.get('quantity'), item_label=product.name)
+            batch = (item_entry.get('batch_number') or '').strip()
+            expiry = item_entry.get('expiry_date') or None
+            product_map[product.id] = product
+            agg_qty[product.id] = agg_qty.get(product.id, Decimal('0.00')) + qty
+            resolved.append({
+                'product': product,
+                'quantity': qty,
+                'batch_number': batch,
+                'expiry_date': expiry,
+            })
+        return resolved, product_map, agg_qty
 
-            qty = parse_positive_integer_quantity(
-                item_entry.get('quantity'),
-                item_label=product.name
-            )
+    @classmethod
+    @transaction.atomic
+    def create_request(cls, requesting_user, destination_warehouse, source_warehouse, items_data, notes=''):
+        """
+        Creates and immediately executes an inter-warehouse transfer atomically,
+        reusing InventoryMemoService._apply_memo_core with deterministic locking.
+        """
+        cls._validate_transfer_warehouses_and_access(requesting_user, source_warehouse, destination_warehouse)
+        resolved_items, product_map, agg_qty = cls._resolve_transfer_items(items_data)
 
-            stock = InventoryStock.objects.filter(
-                warehouse=source_warehouse,
-                product=product
-            ).first()
-            qty_avail = stock.qty_available if stock else Decimal('0.00')
+        # Deterministic lock on warehouses first, then all affected (warehouse_id, product_id) stock rows
+        wh_ids = sorted([source_warehouse.pk, destination_warehouse.pk])
+        locked_whs = {w.pk: w for w in Warehouse.objects.select_for_update().filter(pk__in=wh_ids).order_by('pk')}
+        source_warehouse = locked_whs[source_warehouse.pk]
+        destination_warehouse = locked_whs[destination_warehouse.pk]
+        if not source_warehouse.is_active or not destination_warehouse.is_active:
+            raise ValidationError("أحد المخازن المحددة معطل حالياً في النظام.")
 
-            if qty_avail < qty:
+        stock_pairs = []
+        for pid in agg_qty.keys():
+            stock_pairs.append((source_warehouse.id, pid))
+            stock_pairs.append((destination_warehouse.id, pid))
+        stocks_map = InventoryMemoService.lock_stocks_canonical(stock_pairs, product_map=product_map)
+
+        # Pre-check aggregated availability in source warehouse
+        for pid, total_qty in sorted(agg_qty.items()):
+            src_stock = stocks_map[(source_warehouse.id, pid)]
+            if src_stock.qty_available < total_qty:
                 raise ValidationError(
-                    f"الرصيد المتاح من الصنف '{product.name}' في المخزن المحول منه ({qty_avail}) "
-                    f"غير كافٍ للكمية المطلوبة ({qty}). (الكميات المحجوزة مستثناة من الرصيد المتاح)"
+                    f"الرصيد المتاح من الصنف '{product_map[pid].name}' في المخزن المحول منه ({src_stock.qty_available:,.0f}) "
+                    f"غير كافٍ للكمية المطلوبة ({total_qty:,.0f}). (الكميات المحجوزة مستثناة من الرصيد المتاح)"
                 )
 
+        now_dt = timezone.now()
+        # Generate unique reference_number under warehouse lock
+        max_id = ProductTransferRequest.objects.aggregate(Max('id'))['id__max'] or 0
+        seq = max_id + 1
+        ref_num = f"TR-REQ-{seq:04d}"
+        while ProductTransferRequest.objects.filter(reference_number=ref_num).exists():
+            seq += 1
+            ref_num = f"TR-REQ-{seq:04d}"
+
+        # Snapshot incoming source costs & source lot expiry dates before outward deduction
+        outward_entries = []
+        inward_entries = []
+        for it in resolved_items:
+            src_stock = stocks_map[(source_warehouse.id, it['product'].id)]
+            src_cost = src_stock.product_cost or Decimal('0.00')
+            expiry = it['expiry_date']
+            if it['batch_number'] and not expiry:
+                src_lot = InventoryLot.objects.filter(stock=src_stock, batch_number=it['batch_number']).first()
+                if src_lot and src_lot.expiry_date:
+                    expiry = src_lot.expiry_date
+            outward_entries.append({
+                'product': it['product'],
+                'quantity': it['quantity'],
+                'batch_number': it['batch_number'],
+                'expiry_date': expiry,
+            })
+            inward_entries.append({
+                'product': it['product'],
+                'quantity': it['quantity'],
+                'unit_cost': src_cost,
+                'batch_number': it['batch_number'],
+                'expiry_date': expiry,
+            })
+
+        memo_out = InventoryMemoService._apply_memo_core(
+            warehouse=source_warehouse,
+            memo_type='outward',
+            statement=f"تحويل مخزني صادر إلى {destination_warehouse.name} بموجب التحويل {ref_num}",
+            items_data=outward_entries,
+            user=requesting_user,
+            notes=f"Inter-warehouse transfer {ref_num}",
+            memo_number=f"MEMO-OUT-{ref_num}",
+            enforce_profile_batch=False,
+            emit_audit=False,
+            prelocked_stocks=stocks_map,
+        )
+
+        memo_in = InventoryMemoService._apply_memo_core(
+            warehouse=destination_warehouse,
+            memo_type='inward',
+            statement=f"تحويل مخزني وارد من {source_warehouse.name} بموجب التحويل {ref_num}",
+            items_data=inward_entries,
+            user=requesting_user,
+            notes=f"Inter-warehouse transfer {ref_num}",
+            memo_number=f"MEMO-IN-{ref_num}",
+            enforce_profile_batch=False,
+            emit_audit=False,
+            prelocked_stocks=stocks_map,
+        )
+
+        transfer_request = ProductTransferRequest.objects.create(
+            reference_number=ref_num,
+            requesting_user=requesting_user,
+            destination_warehouse=destination_warehouse,
+            source_warehouse=source_warehouse,
+            status='transferred',
+            approved_by=requesting_user,
+            approved_at=now_dt,
+            executed_by=requesting_user,
+            executed_at=now_dt,
+            outward_memo=memo_out,
+            inward_memo=memo_in,
+            notes=notes
+        )
+
+        for it in resolved_items:
             ProductTransferRequestItem.objects.create(
                 request=transfer_request,
-                product=product,
-                requested_quantity=qty,
-                approved_quantity=qty if can_auto_approve else None,
-                batch_number=item_entry.get('batch_number', ''),
-                expiry_date=item_entry.get('expiry_date')
+                product=it['product'],
+                requested_quantity=it['quantity'],
+                approved_quantity=it['quantity'],
+                transferred_quantity=it['quantity'],
+                batch_number=it['batch_number'],
+                expiry_date=it['expiry_date']
             )
 
         AuditLogService.log(
             user=requesting_user,
-            action='TRANSFER_REQUEST_CREATED',
+            module='inventory',
+            action='TRANSFER_REQUEST_EXECUTED',
             resource_type='ProductTransferRequest',
             resource_id=str(transfer_request.id),
             resource_name=transfer_request.reference_number,
             details={
                 'source_warehouse': source_warehouse.name,
                 'destination_warehouse': destination_warehouse.name,
-                'items_count': len(items_data)
+                'items_count': len(resolved_items),
+                'outward_memo': memo_out.memo_number,
+                'inward_memo': memo_in.memo_number,
+            }
+        )
+
+        return transfer_request
+
+    @classmethod
+    @transaction.atomic
+    def update_transfer(cls, transfer_request, user, source_warehouse, destination_warehouse, items_data, notes=''):
+        """
+        Net-delta editing for a transferred (or pending/approved) inter-warehouse transfer.
+        Reconciles only net differences per (warehouse_id, product_id) without failing when
+        unrelated destination stock was subsequently consumed.
+        """
+        transfer_request = ProductTransferRequest.objects.select_for_update().get(pk=transfer_request.pk)
+        if transfer_request.status in ('cancelled', 'rejected'):
+            raise ValidationError("لا يمكن تعديل تحويل مخزني ملغى أو مرفوض.")
+
+        cls._validate_transfer_warehouses_and_access(user, source_warehouse, destination_warehouse)
+        resolved_items, product_map, new_agg = cls._resolve_transfer_items(items_data)
+
+        old_src_id = transfer_request.source_warehouse_id
+        old_dest_id = transfer_request.destination_warehouse_id
+        new_src_id = source_warehouse.pk
+        new_dest_id = destination_warehouse.pk
+        was_transferred = (transfer_request.status == 'transferred')
+
+        old_items = list(transfer_request.items.select_related('product'))
+        old_agg = {}
+        old_lot_qty = {}  # (prod_id, batch) -> qty
+        for oi in old_items:
+            product_map.setdefault(oi.product_id, oi.product)
+            q = oi.transferred_quantity if was_transferred else oi.requested_quantity
+            old_agg[oi.product_id] = old_agg.get(oi.product_id, Decimal('0.00')) + (q or Decimal('0.00'))
+            if oi.batch_number:
+                key = (oi.product_id, oi.batch_number.strip())
+                old_lot_qty[key] = old_lot_qty.get(key, Decimal('0.00')) + (q or Decimal('0.00'))
+
+        new_lot_qty = {}
+        for it in resolved_items:
+            if it['batch_number']:
+                key = (it['product'].id, it['batch_number'])
+                new_lot_qty[key] = new_lot_qty.get(key, Decimal('0.00')) + it['quantity']
+
+        # Lock all affected warehouses and (warehouse_id, product_id) stock rows in canonical order
+        wh_ids = sorted({old_src_id, old_dest_id, new_src_id, new_dest_id})
+        locked_whs = {w.pk: w for w in Warehouse.objects.select_for_update().filter(pk__in=wh_ids).order_by('pk')}
+        source_warehouse = locked_whs[new_src_id]
+        destination_warehouse = locked_whs[new_dest_id]
+
+        # Build net stock deltas per (warehouse_id, product_id):
+        # Reversing old movement: +old_qty on old_src, -old_qty on old_dest
+        # Applying new movement: -new_qty on new_src, +new_qty on new_dest
+        net_deltas = {}
+        if was_transferred:
+            for pid, q in old_agg.items():
+                net_deltas[(old_src_id, pid)] = net_deltas.get((old_src_id, pid), Decimal('0.00')) + q
+                net_deltas[(old_dest_id, pid)] = net_deltas.get((old_dest_id, pid), Decimal('0.00')) - q
+            for pid, q in new_agg.items():
+                net_deltas[(new_src_id, pid)] = net_deltas.get((new_src_id, pid), Decimal('0.00')) - q
+                net_deltas[(new_dest_id, pid)] = net_deltas.get((new_dest_id, pid), Decimal('0.00')) + q
+        else:
+            # Non-transferred legacy request: just check source availability for new_agg
+            for pid, q in new_agg.items():
+                net_deltas[(new_src_id, pid)] = -q
+
+        all_pairs = set(net_deltas.keys())
+        for pid in new_agg.keys():
+            all_pairs.add((new_src_id, pid))
+            all_pairs.add((new_dest_id, pid))
+        stocks_map = InventoryMemoService.lock_stocks_canonical(all_pairs, product_map=product_map)
+
+        # Validate every negative net delta against qty_available BEFORE mutating
+        for (wh_id, pid), delta in sorted(net_deltas.items()):
+            if delta < Decimal('0.00'):
+                needed = abs(delta)
+                st = stocks_map[(wh_id, pid)]
+                if st.qty_available < needed:
+                    wh_name = locked_whs[wh_id].name
+                    prod_name = product_map[pid].name
+                    raise ValidationError(
+                        f"الرصيد المتاح من الصنف '{prod_name}' في المخزن '{wh_name}' ({st.qty_available:,.0f}) "
+                        f"غير كافٍ لتطبيق التعديل (المطلوب خصمه: {needed:,.0f})."
+                    )
+
+        # Build structured change summary for timeline & audit
+        changes = []
+        if old_src_id != new_src_id:
+            changes.append({'field': 'المخزن المصدر', 'old': locked_whs[old_src_id].name, 'new': source_warehouse.name})
+        if old_dest_id != new_dest_id:
+            changes.append({'field': 'مخزن الاستلام', 'old': locked_whs[old_dest_id].name, 'new': destination_warehouse.name})
+        if (transfer_request.notes or '') != (notes or ''):
+            changes.append({'field': 'الملاحظات', 'old': transfer_request.notes or '—', 'new': notes or '—'})
+        all_pids = sorted(set(old_agg.keys()) | set(new_agg.keys()))
+        for pid in all_pids:
+            oq = old_agg.get(pid, Decimal('0.00'))
+            nq = new_agg.get(pid, Decimal('0.00'))
+            if oq != nq:
+                changes.append({
+                    'field': f"صنف: {product_map[pid].name}",
+                    'old': f"{oq:,.0f}",
+                    'new': f"{nq:,.0f}",
+                })
+
+        if was_transferred:
+            # Apply net stock deltas (positive deltas recalculate WAC only on destination increases)
+            for (wh_id, pid), delta in sorted(net_deltas.items()):
+                if delta == Decimal('0.00'):
+                    continue
+                st = stocks_map[(wh_id, pid)]
+                if delta > Decimal('0.00'):
+                    if wh_id == new_dest_id:
+                        src_cost = stocks_map[(new_src_id, pid)].product_cost or Decimal('0.00')
+                        old_q = st.qty_on_hand
+                        new_q = old_q + delta
+                        if new_q > Decimal('0.00') and src_cost > Decimal('0.00'):
+                            old_c = st.product_cost or Decimal('0.00')
+                            st.product_cost = ((old_q * old_c) + (delta * src_cost)) / new_q
+                        st.qty_on_hand = new_q
+                        st.save(update_fields=['qty_on_hand', 'product_cost', 'updated_at'])
+                    else:
+                        st.qty_on_hand = st.qty_on_hand + delta
+                        st.save(update_fields=['qty_on_hand', 'updated_at'])
+                else:
+                    st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand + delta)
+                    st.save(update_fields=['qty_on_hand', 'updated_at'])
+
+            # Apply net lot deltas per (warehouse_id, product_id, batch)
+            lot_deltas = {}
+            for (pid, batch), q in old_lot_qty.items():
+                lot_deltas[(old_src_id, pid, batch)] = lot_deltas.get((old_src_id, pid, batch), Decimal('0.00')) + q
+                lot_deltas[(old_dest_id, pid, batch)] = lot_deltas.get((old_dest_id, pid, batch), Decimal('0.00')) - q
+            for (pid, batch), q in new_lot_qty.items():
+                lot_deltas[(new_src_id, pid, batch)] = lot_deltas.get((new_src_id, pid, batch), Decimal('0.00')) - q
+                lot_deltas[(new_dest_id, pid, batch)] = lot_deltas.get((new_dest_id, pid, batch), Decimal('0.00')) + q
+
+            for (wh_id, pid, batch), ldelta in sorted(lot_deltas.items()):
+                if ldelta == Decimal('0.00'):
+                    continue
+                st = stocks_map[(wh_id, pid)]
+                if ldelta < Decimal('0.00'):
+                    lot = InventoryLot.objects.select_for_update().filter(stock=st, batch_number=batch).first()
+                    if lot:
+                        if lot.quantity < abs(ldelta):
+                            raise ValidationError(
+                                f"رصيد التشغيلة '{batch}' للصنف '{product_map[pid].name}' غير كافٍ لتطبيق التعديل."
+                            )
+                        lot.quantity = lot.quantity + ldelta
+                        lot.save(update_fields=['quantity'])
+                else:
+                    lot, _ = InventoryLot.objects.select_for_update().get_or_create(
+                        stock=st, batch_number=batch, defaults={'quantity': Decimal('0.00')}
+                    )
+                    lot.quantity = lot.quantity + ldelta
+                    lot.save(update_fields=['quantity'])
+
+            # Sync linked outward_memo & inward_memo headers and items
+            if transfer_request.outward_memo:
+                m_out = transfer_request.outward_memo
+                m_out.warehouse = source_warehouse
+                m_out.statement = f"تحويل مخزني صادر إلى {destination_warehouse.name} بموجب التحويل {transfer_request.reference_number}"
+                m_out.save(update_fields=['warehouse', 'statement'])
+                m_out.items.all().delete()
+                for it in resolved_items:
+                    InventoryMemoItem.objects.create(
+                        memo=m_out,
+                        product=it['product'],
+                        quantity=it['quantity'],
+                        unit_cost=stocks_map[(new_src_id, it['product'].id)].product_cost or Decimal('0.00'),
+                        batch_number=it['batch_number'],
+                        expiry_date=it['expiry_date'],
+                    )
+            if transfer_request.inward_memo:
+                m_in = transfer_request.inward_memo
+                m_in.warehouse = destination_warehouse
+                m_in.statement = f"تحويل مخزني وارد من {source_warehouse.name} بموجب التحويل {transfer_request.reference_number}"
+                m_in.save(update_fields=['warehouse', 'statement'])
+                m_in.items.all().delete()
+                for it in resolved_items:
+                    InventoryMemoItem.objects.create(
+                        memo=m_in,
+                        product=it['product'],
+                        quantity=it['quantity'],
+                        unit_cost=stocks_map[(new_src_id, it['product'].id)].product_cost or Decimal('0.00'),
+                        batch_number=it['batch_number'],
+                        expiry_date=it['expiry_date'],
+                    )
+
+        # Update transfer header and items
+        transfer_request.source_warehouse = source_warehouse
+        transfer_request.destination_warehouse = destination_warehouse
+        transfer_request.notes = notes
+        transfer_request.save(update_fields=['source_warehouse', 'destination_warehouse', 'notes', 'updated_at'])
+
+        transfer_request.items.all().delete()
+        for it in resolved_items:
+            ProductTransferRequestItem.objects.create(
+                request=transfer_request,
+                product=it['product'],
+                requested_quantity=it['quantity'],
+                approved_quantity=it['quantity'] if transfer_request.status in ('approved', 'transferred') else None,
+                transferred_quantity=it['quantity'] if was_transferred else Decimal('0.00'),
+                batch_number=it['batch_number'],
+                expiry_date=it['expiry_date'],
+            )
+
+        AuditLogService.log(
+            user=user,
+            module='inventory',
+            action='TRANSFER_REQUEST_UPDATED',
+            resource_type='ProductTransferRequest',
+            resource_id=str(transfer_request.id),
+            resource_name=transfer_request.reference_number,
+            details={
+                'source_warehouse': source_warehouse.name,
+                'destination_warehouse': destination_warehouse.name,
+                'items_count': len(resolved_items),
+                'changes': changes,
             }
         )
 
@@ -304,6 +699,7 @@ class ProductTransferService:
     @classmethod
     @transaction.atomic
     def approve_request(cls, transfer_request, user, approved_quantities=None, notes=''):
+        """Legacy compatibility for any pre-existing pending transfer requests."""
         transfer_request = ProductTransferRequest.objects.select_for_update().get(pk=transfer_request.pk)
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         can_approve = is_super or has_perm_or_admin(user, 'inventory:transfers/approve')
@@ -371,6 +767,7 @@ class ProductTransferService:
     @classmethod
     @transaction.atomic
     def reject_request(cls, transfer_request, user, reason=''):
+        """Legacy compatibility for any pre-existing pending/approved transfer requests."""
         transfer_request = ProductTransferRequest.objects.select_for_update().get(pk=transfer_request.pk)
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         can_reject = is_super or has_perm_or_admin(user, 'inventory:transfers/approve')
@@ -406,19 +803,109 @@ class ProductTransferService:
     @classmethod
     @transaction.atomic
     def cancel_request(cls, transfer_request, user, reason=''):
+        """
+        Cancels a pending/approved transfer OR safely reverses an already-transferred movement
+        (validating destination warehouse available stock & lots before reversing).
+        """
         transfer_request = ProductTransferRequest.objects.select_for_update().get(pk=transfer_request.pk)
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         is_requester = (transfer_request.requesting_user_id == user.id)
+        has_cancel_perm = has_perm_or_admin(user, 'inventory:transfers/cancel')
 
-        if not (is_super or is_requester):
-            raise ValidationError("يمكن لمقدم الطلب أو مدير النظام فقط إلغاء هذا الطلب.")
+        if not (is_super or has_cancel_perm or (is_requester and transfer_request.status in ('pending', 'approved'))):
+            raise ValidationError("عذراً، لا تملك صلاحية إلغاء أو عكس هذا التحويل المخزني.")
 
-        if transfer_request.status not in ['pending', 'approved']:
-            raise ValidationError(f"لا يمكن إلغاء الطلب في حالته الحالية: {transfer_request.get_status_display()}.")
+        if transfer_request.status == 'cancelled':
+            raise ValidationError("تم إلغاء وعكس هذا التحويل المخزني مسبقاً بالفعل.")
+        if transfer_request.status == 'rejected':
+            raise ValidationError("لا يمكن إلغاء طلب تحويل مرفوض.")
+
+        clean_reason = (reason or '').strip()
+        was_transferred = (transfer_request.status == 'transferred')
+
+        if was_transferred:
+            if not clean_reason:
+                raise ValidationError("يرجى توضيح سبب إلغاء وعكس التحويل المخزني.")
+
+            items = list(transfer_request.items.select_related('product'))
+            product_map = {it.product_id: it.product for it in items}
+            agg_qty = {}
+            for it in items:
+                q = it.transferred_quantity or it.approved_quantity or it.requested_quantity
+                if q > Decimal('0.00'):
+                    agg_qty[it.product_id] = agg_qty.get(it.product_id, Decimal('0.00')) + q
+
+            stock_pairs = []
+            for pid in agg_qty.keys():
+                stock_pairs.append((transfer_request.source_warehouse_id, pid))
+                stock_pairs.append((transfer_request.destination_warehouse_id, pid))
+            stocks_map = InventoryMemoService.lock_stocks_canonical(stock_pairs, product_map=product_map)
+
+            # Validate destination warehouse still has sufficient available stock to reverse
+            for pid, qty_to_reverse in sorted(agg_qty.items()):
+                dest_stock = stocks_map[(transfer_request.destination_warehouse_id, pid)]
+                if dest_stock.qty_available < qty_to_reverse:
+                    raise ValidationError(
+                        f"لا يمكن إلغاء وعكس التحويل لأن الرصيد المتاح من الصنف '{product_map[pid].name}' "
+                        f"في مخزن الاستلام '{transfer_request.destination_warehouse.name}' ({dest_stock.qty_available:,.0f}) "
+                        f"أقل من الكمية المحولة ({qty_to_reverse:,.0f}) بسبب استهلاك أو صرف جزء منها."
+                    )
+
+            # Validate destination lots before mutating
+            for it in items:
+                q = it.transferred_quantity or it.approved_quantity or it.requested_quantity
+                if q > Decimal('0.00') and it.batch_number:
+                    dest_stock = stocks_map[(transfer_request.destination_warehouse_id, it.product_id)]
+                    dest_lot = InventoryLot.objects.select_for_update().filter(
+                        stock=dest_stock, batch_number=it.batch_number
+                    ).first()
+                    if dest_lot and dest_lot.quantity < q:
+                        raise ValidationError(
+                            f"لا يمكن عكس التحويل لأن رصيد التشغيلة '{it.batch_number}' للصنف '{it.product.name}' "
+                            f"في مخزن الاستلام ({dest_lot.quantity:,.0f}) أقل من الكمية المحولة ({q:,.0f})."
+                        )
+
+            # Apply atomic stock & lot reversal (preserves historical WAC without distorting later txns)
+            for pid, qty_to_reverse in sorted(agg_qty.items()):
+                dest_stock = stocks_map[(transfer_request.destination_warehouse_id, pid)]
+                src_stock = stocks_map[(transfer_request.source_warehouse_id, pid)]
+                dest_stock.qty_on_hand = max(Decimal('0.00'), dest_stock.qty_on_hand - qty_to_reverse)
+                dest_stock.save(update_fields=['qty_on_hand', 'updated_at'])
+                src_stock.qty_on_hand = src_stock.qty_on_hand + qty_to_reverse
+                src_stock.save(update_fields=['qty_on_hand', 'updated_at'])
+
+            for it in items:
+                q = it.transferred_quantity or it.approved_quantity or it.requested_quantity
+                if q > Decimal('0.00') and it.batch_number:
+                    dest_stock = stocks_map[(transfer_request.destination_warehouse_id, it.product_id)]
+                    src_stock = stocks_map[(transfer_request.source_warehouse_id, it.product_id)]
+                    dest_lot = InventoryLot.objects.select_for_update().filter(
+                        stock=dest_stock, batch_number=it.batch_number
+                    ).first()
+                    if dest_lot:
+                        dest_lot.quantity = max(Decimal('0.00'), dest_lot.quantity - q)
+                        dest_lot.save(update_fields=['quantity'])
+                    src_lot, _ = InventoryLot.objects.select_for_update().get_or_create(
+                        stock=src_stock,
+                        batch_number=it.batch_number,
+                        defaults={'expiry_date': it.expiry_date, 'quantity': Decimal('0.00')}
+                    )
+                    src_lot.quantity += q
+                    src_lot.save(update_fields=['quantity'])
+
+            # Mark linked memos as cancelled (preserving immutable audit trace)
+            if transfer_request.outward_memo:
+                transfer_request.outward_memo.status = 'cancelled'
+                transfer_request.outward_memo.notes = f"{transfer_request.outward_memo.notes}\n[تم عكس التحويل: {clean_reason}]".strip()
+                transfer_request.outward_memo.save(update_fields=['status', 'notes'])
+            if transfer_request.inward_memo:
+                transfer_request.inward_memo.status = 'cancelled'
+                transfer_request.inward_memo.notes = f"{transfer_request.inward_memo.notes}\n[تم عكس التحويل: {clean_reason}]".strip()
+                transfer_request.inward_memo.save(update_fields=['status', 'notes'])
 
         transfer_request.status = 'cancelled'
-        if reason:
-            transfer_request.notes = f"{transfer_request.notes}\n[سبب الإلغاء: {reason}]".strip()
+        if clean_reason:
+            transfer_request.notes = f"{transfer_request.notes}\n[سبب الإلغاء/العكس: {clean_reason}]".strip()
         transfer_request.save(update_fields=['status', 'notes', 'updated_at'])
 
         AuditLogService.log(
@@ -428,23 +915,34 @@ class ProductTransferService:
             resource_type='ProductTransferRequest',
             resource_id=str(transfer_request.id),
             resource_name=transfer_request.reference_number,
-            details={'reason': reason}
+            details={
+                'reason': clean_reason,
+                'was_transferred': was_transferred,
+                'source_warehouse': transfer_request.source_warehouse.name,
+                'destination_warehouse': transfer_request.destination_warehouse.name,
+            }
         )
 
         return transfer_request
 
     @classmethod
+    def reverse_transfer(cls, transfer_request, user, reason=''):
+        """Alias for cancelling/reversing a transferred inter-warehouse movement."""
+        return cls.cancel_request(transfer_request, user, reason=reason)
+
+    @classmethod
     @transaction.atomic
     def execute_transfer(cls, transfer_request, user):
+        """Legacy compatibility for any pre-existing approved transfer requests."""
         transfer_request = ProductTransferRequest.objects.select_for_update().get(pk=transfer_request.pk)
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         can_execute = (
             is_super
-            or has_perm_or_admin(user, ['inventory:transfers/execute', 'inventory:transfers/approve'])
+            or has_perm_or_admin(user, ['inventory:transfers/execute', 'inventory:transfers/approve', 'inventory:transfers/create'])
         )
 
         if not can_execute:
-            raise ValidationError("صلاحية تنفيذ التحويل المخزني مقصورة على مدراء النظام الأعلى (SuperAdmin) والمحاسبين المعتمدين.")
+            raise ValidationError("صلاحية تنفيذ التحويل المخزني غير متوفرة لحسابك.")
 
         if transfer_request.status == 'transferred':
             raise ValidationError("تم تنفيذ هذا التحويل مسبقاً بالفعل. لا يمكن تكرار تنفيذ التحويل.")
@@ -456,118 +954,66 @@ class ProductTransferService:
         if not items:
             raise ValidationError("طلب التحويل لا يحتوي على أي بنود.")
 
-        now = timezone.now()
+        product_map = {it.product_id: it.product for it in items}
+        stock_pairs = []
+        for it in items:
+            stock_pairs.append((transfer_request.source_warehouse_id, it.product_id))
+            stock_pairs.append((transfer_request.destination_warehouse_id, it.product_id))
+        stocks_map = InventoryMemoService.lock_stocks_canonical(stock_pairs, product_map=product_map)
 
-        memo_out = InventoryMemo.objects.create(
-            memo_number=f"MEMO-OUT-{transfer_request.reference_number}",
-            memo_type='outward',
-            warehouse=transfer_request.source_warehouse,
-            statement=f"تحويل مخزني صادر إلى {transfer_request.destination_warehouse.name} بموجب الطلب {transfer_request.reference_number}",
-            status='applied',
-            applied_at=now,
-            notes=f"Inter-warehouse transfer {transfer_request.reference_number}",
-            created_by=user
-        )
-
-        memo_in = InventoryMemo.objects.create(
-            memo_number=f"MEMO-IN-{transfer_request.reference_number}",
-            memo_type='inward',
-            warehouse=transfer_request.destination_warehouse,
-            statement=f"تحويل مخزني وارد من {transfer_request.source_warehouse.name} بموجب الطلب {transfer_request.reference_number}",
-            status='applied',
-            applied_at=now,
-            notes=f"Inter-warehouse transfer {transfer_request.reference_number}",
-            created_by=user
-        )
-
-        for item in items:
-            qty_to_move = item.approved_quantity or item.requested_quantity
-            if qty_to_move <= 0:
+        outward_entries = []
+        inward_entries = []
+        for it in items:
+            qty_to_move = it.approved_quantity or it.requested_quantity
+            if qty_to_move <= Decimal('0.00'):
                 continue
+            src_stock = stocks_map[(transfer_request.source_warehouse_id, it.product_id)]
+            src_cost = src_stock.product_cost or Decimal('0.00')
+            outward_entries.append({
+                'product': it.product,
+                'quantity': qty_to_move,
+                'batch_number': it.batch_number or '',
+                'expiry_date': it.expiry_date,
+            })
+            inward_entries.append({
+                'product': it.product,
+                'quantity': qty_to_move,
+                'unit_cost': src_cost,
+                'batch_number': it.batch_number or '',
+                'expiry_date': it.expiry_date,
+            })
 
-            # Lock source stock record
-            source_stock = InventoryStock.objects.select_for_update().filter(
-                warehouse=transfer_request.source_warehouse,
-                product=item.product
-            ).first()
+        now = timezone.now()
+        memo_out = InventoryMemoService._apply_memo_core(
+            warehouse=transfer_request.source_warehouse,
+            memo_type='outward',
+            statement=f"تحويل مخزني صادر إلى {transfer_request.destination_warehouse.name} بموجب الطلب {transfer_request.reference_number}",
+            items_data=outward_entries,
+            user=user,
+            notes=f"Inter-warehouse transfer {transfer_request.reference_number}",
+            memo_number=f"MEMO-OUT-{transfer_request.reference_number}",
+            enforce_profile_batch=False,
+            emit_audit=False,
+            prelocked_stocks=stocks_map,
+        )
+        memo_in = InventoryMemoService._apply_memo_core(
+            warehouse=transfer_request.destination_warehouse,
+            memo_type='inward',
+            statement=f"تحويل مخزني وارد من {transfer_request.source_warehouse.name} بموجب الطلب {transfer_request.reference_number}",
+            items_data=inward_entries,
+            user=user,
+            notes=f"Inter-warehouse transfer {transfer_request.reference_number}",
+            memo_number=f"MEMO-IN-{transfer_request.reference_number}",
+            enforce_profile_batch=False,
+            emit_audit=False,
+            prelocked_stocks=stocks_map,
+        )
 
-            # Strictly validate qty_available (excludes reserved stock)
-            if not source_stock or source_stock.qty_available < qty_to_move:
-                avail = source_stock.qty_available if source_stock else 0
-                raise ValidationError(
-                    f"الرصيد المتاح الحالي من الصنف '{item.product.name}' في المخزن المحول منه ({avail}) "
-                    f"غير كافٍ لإتمام التحويل للكمية ({qty_to_move}). (الرصيد المحجوز مستثنى من المتاح)"
-                )
-
-            # Deduct from source warehouse
-            source_stock.qty_on_hand = max(Decimal('0.00'), source_stock.qty_on_hand - qty_to_move)
-            source_stock.save(update_fields=['qty_on_hand', 'updated_at'])
-
-            # Add to destination warehouse with weighted average cost recalculation
-            dest_stock, _ = InventoryStock.objects.select_for_update().get_or_create(
-                warehouse=transfer_request.destination_warehouse,
-                product=item.product,
-                defaults={
-                    'qty_on_hand': Decimal('0.00'),
-                    'qty_reserved': Decimal('0.00'),
-                    'product_cost': source_stock.product_cost or Decimal('0.00')
-                }
-            )
-            dest_old_qty = dest_stock.qty_on_hand
-            dest_old_cost = dest_stock.product_cost or Decimal('0.00')
-            incoming_cost = source_stock.product_cost or Decimal('0.00')
-            new_dest_qty = dest_old_qty + qty_to_move
-            if new_dest_qty > Decimal('0.00'):
-                dest_stock.product_cost = ((dest_old_qty * dest_old_cost) + (qty_to_move * incoming_cost)) / new_dest_qty
-
-            dest_stock.qty_on_hand = new_dest_qty
-            dest_stock.save(update_fields=['qty_on_hand', 'product_cost', 'updated_at'])
-
-            # Batch / Lot Transfer
-            if item.batch_number:
-                source_lot = InventoryLot.objects.select_for_update().filter(
-                    stock=source_stock,
-                    batch_number=item.batch_number
-                ).first()
-                if source_lot:
-                    source_lot.quantity = max(Decimal('0.00'), source_lot.quantity - qty_to_move)
-                    source_lot.save(update_fields=['quantity'])
-
-                dest_lot, _ = InventoryLot.objects.select_for_update().get_or_create(
-                    stock=dest_stock,
-                    batch_number=item.batch_number,
-                    defaults={
-                        'expiry_date': item.expiry_date or (source_lot.expiry_date if source_lot else None),
-                        'quantity': Decimal('0.00')
-                    }
-                )
-                dest_lot.quantity += qty_to_move
-                if item.expiry_date and not dest_lot.expiry_date:
-                    dest_lot.expiry_date = item.expiry_date
-                elif source_lot and source_lot.expiry_date and not dest_lot.expiry_date:
-                    dest_lot.expiry_date = source_lot.expiry_date
-                dest_lot.save(update_fields=['quantity', 'expiry_date'])
-
-            InventoryMemoItem.objects.create(
-                memo=memo_out,
-                product=item.product,
-                quantity=qty_to_move,
-                unit_cost=source_stock.product_cost,
-                batch_number=item.batch_number or '',
-                expiry_date=item.expiry_date
-            )
-
-            InventoryMemoItem.objects.create(
-                memo=memo_in,
-                product=item.product,
-                quantity=qty_to_move,
-                unit_cost=dest_stock.product_cost,
-                batch_number=item.batch_number or '',
-                expiry_date=item.expiry_date
-            )
-
-            item.transferred_quantity = qty_to_move
-            item.save(update_fields=['transferred_quantity'])
+        for it in items:
+            qty_to_move = it.approved_quantity or it.requested_quantity
+            if qty_to_move > Decimal('0.00'):
+                it.transferred_quantity = qty_to_move
+                it.save(update_fields=['transferred_quantity'])
 
         transfer_request.outward_memo = memo_out
         transfer_request.inward_memo = memo_in
@@ -580,8 +1026,8 @@ class ProductTransferService:
 
         AuditLogService.log(
             user=user,
-            action='TRANSFER_EXECUTED',
             module='inventory',
+            action='TRANSFER_REQUEST_EXECUTED',
             resource_type='ProductTransferRequest',
             resource_id=str(transfer_request.id),
             resource_name=transfer_request.reference_number,
@@ -593,6 +1039,58 @@ class ProductTransferService:
         )
 
         return transfer_request
+
+
+def build_transfer_timeline(transfer_request):
+    """Builds a unified chronological Arabic timeline for a ProductTransferRequest."""
+    from accounts.models import SecurityAuditLog
+    events = []
+    logs = SecurityAuditLog.objects.filter(
+        record_id=str(transfer_request.id),
+        action_type__in=[
+            'TRANSFER_REQUEST_CREATED',
+            'TRANSFER_REQUEST_APPROVED',
+            'TRANSFER_REQUEST_REJECTED',
+            'TRANSFER_REQUEST_EXECUTED',
+            'TRANSFER_REQUEST_UPDATED',
+            'TRANSFER_REQUEST_CANCELLED',
+        ]
+    ).select_related('actor').order_by('created_at')
+
+    meta_map = {
+        'TRANSFER_REQUEST_CREATED': ('إنشاء طلب التحويل', 'add_circle', 'slate'),
+        'TRANSFER_REQUEST_APPROVED': ('اعتماد طلب التحويل', 'verified', 'blue'),
+        'TRANSFER_REQUEST_REJECTED': ('رفض طلب التحويل', 'cancel', 'rose'),
+        'TRANSFER_REQUEST_EXECUTED': ('تنفيذ التحويل المخزني', 'local_shipping', 'emerald'),
+        'TRANSFER_REQUEST_UPDATED': ('تعديل التحويل المخزني', 'edit', 'amber'),
+        'TRANSFER_REQUEST_CANCELLED': ('إلغاء وعكس التحويل المخزني', 'undo', 'rose'),
+    }
+    for log in logs:
+        title, icon, color = meta_map.get(log.action_type, (log.action_type, 'history', 'slate'))
+        details_dict = log.new_values if isinstance(log.new_values, dict) else {}
+        reason_txt = details_dict.get('reason') or log.reason or log.description or ''
+        changes = details_dict.get('changes') or []
+        events.append({
+            'timestamp': log.created_at,
+            'title': title,
+            'actor': log.actor,
+            'icon': icon,
+            'color': color,
+            'details': reason_txt,
+            'changes': changes,
+        })
+
+    if not events:
+        events.append({
+            'timestamp': transfer_request.created_at,
+            'title': 'تنفيذ التحويل المخزني' if transfer_request.status == 'transferred' else 'إنشاء طلب التحويل',
+            'actor': transfer_request.requesting_user,
+            'icon': 'local_shipping' if transfer_request.status == 'transferred' else 'add_circle',
+            'color': 'emerald' if transfer_request.status == 'transferred' else 'slate',
+            'details': f"{transfer_request.source_warehouse.name} ← {transfer_request.destination_warehouse.name}",
+            'changes': [],
+        })
+    return events
 
 
 class WarehouseService:

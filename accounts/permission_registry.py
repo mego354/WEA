@@ -127,6 +127,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('purchases:returns/view', 'عرض تفاصيل إذن مرتجع المشتريات', 'read'),
                     ('purchases:returns/create', 'إنشاء إذن مرتجع مشتريات جديد', 'write'),
                     ('purchases:returns/edit', 'تعديل أمر مرتجع المشتريات', 'write'),
+                    ('purchases:returns/edit', 'تعديل أمر مرتجع المشتريات', 'write'),
                     ('purchases:returns/delete', 'حذف أمر مرتجع المشتريات وعكس القيود', 'delete'),
                     ('purchases:returns/approve', 'اعتماد أو رفض أمر مرتجع المشتريات', 'workflow'),
                     ('purchases:returns/manage', 'تنفيذ وتسوية حركات مرتجع المشتريات', 'workflow'),
@@ -173,6 +174,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('sales:returns/view', 'عرض تفاصيل وأمر مرتجع المبيعات', 'read'),
                     ('sales:returns/create', 'إنشاء أمر مرتجع مبيعات جديد', 'write'),
                     ('sales:returns/edit', 'تعديل أمر مرتجع المبيعات', 'write'),
+                    ('sales:returns/edit', 'تعديل أمر مرتجع المبيعات', 'write'),
                     ('sales:returns/delete', 'حذف أمر مرتجع المبيعات وعكس القيود', 'delete'),
                     ('sales:returns/approve', 'اعتماد أو رفض أمر مرتجع المبيعات', 'workflow'),
                     ('sales:returns/manage', 'استلام وتسوية مرتجع المبيعات', 'workflow'),
@@ -186,6 +188,7 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('sales:collections/list', 'عرض قائمة تحصيلات العملاء', 'read'),
                     ('sales:collections/create', 'تسجيل تحصيل نقدي جديد من عميل', 'financial'),
+                    ('sales:collections/reverse', 'عكس وإلغاء سند تحصيل عميل', 'financial'),
                     ('sales:collections/export', 'تصدير سجل التحصيلات إلى Excel', 'export'),
                     ('sales:collections/import', 'استيراد التحصيلات من Excel', 'financial'),
                 ]
@@ -243,13 +246,14 @@ ERP_PERMISSIONS_CATALOG = {
             'transfers': {
                 'name_ar': 'التحويلات المخزنية بين الفروع',
                 'actions': [
-                    ('inventory:transfers/list', 'عرض قائمة طلبات التحويل المخزني', 'read'),
-                    ('inventory:transfers/view', 'عرض تفاصيل طلب التحويل المخزني والبنود', 'read'),
-                    ('inventory:transfers/create', 'إنشاء وطلب تحويل مخزني جديد', 'write'),
-                    ('inventory:transfers/approve', 'اعتماد أو رفض طلب التحويل المخزني', 'workflow'),
-                    ('inventory:transfers/execute', 'تنفيذ التحويل المخزني ونقل البضاعة', 'workflow'),
-                    ('inventory:transfers/cancel', 'إلغاء طلب التحويل المخزني', 'workflow'),
-                    ('inventory:transfers/export', 'تصدير طلبات التحويل المخزني إلى Excel', 'export'),
+                    ('inventory:transfers/list', 'عرض قائمة التحويلات المخزنية', 'read'),
+                    ('inventory:transfers/view', 'عرض تفاصيل التحويل المخزني والبنود', 'read'),
+                    ('inventory:transfers/create', 'إنشاء وتنفيذ تحويل مخزني جديد', 'write'),
+                    ('inventory:transfers/edit', 'تعديل التحويل المخزني', 'write'),
+                    ('inventory:transfers/approve', 'اعتماد أو رفض طلبات التحويل (للسجلات التاريخية)', 'workflow'),
+                    ('inventory:transfers/execute', 'تنفيذ طلبات التحويل (للسجلات التاريخية)', 'workflow'),
+                    ('inventory:transfers/cancel', 'إلغاء وعكس التحويل المخزني', 'workflow'),
+                    ('inventory:transfers/export', 'تصدير التحويلات المخزنية إلى Excel', 'export'),
                 ]
             }
         }
@@ -290,15 +294,11 @@ ERP_PERMISSIONS_CATALOG = {
                 ]
             },
             'vendor_payments': {
-                'name_ar': 'مدفوعات وطلبات سداد الموردين',
+                'name_ar': 'مدفوعات وسندات صرف الموردين',
                 'actions': [
                     ('treasury:payments/list', 'عرض قائمة مدفوعات وسندات صرف الموردين', 'read'),
                     ('treasury:payments/create', 'تسجيل مدفوعة نقدية/بنكية لمورد', 'financial'),
-                    ('treasury:payments/requests', 'عرض قائمة وتفاصيل طلبات الدفع للموردين', 'read'),
-                    ('treasury:payment_requests/create', 'إنشاء وتعديل طلب سداد للمورد', 'write'),
-                    ('treasury:payment_requests/approve', 'اعتماد أو رفض طلبات سداد الموردين', 'workflow'),
-                    ('treasury:payment_requests/execute', 'تنفيذ وصرف طلبات سداد الموردين المعتمدة', 'financial'),
-                    ('treasury:payment_requests/export', 'تصدير طلبات سداد الموردين إلى Excel', 'export'),
+                    ('treasury:payments/reverse', 'عكس وإلغاء سند صرف مورد', 'financial'),
                     ('treasury:payments/export', 'تصدير مدفوعات الموردين إلى Excel', 'export'),
                     ('treasury:payments/import', 'استيراد مدفوعات الموردين من Excel', 'financial'),
                 ]

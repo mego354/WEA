@@ -17,7 +17,7 @@ from inventory.models import InventoryStock, ProductTransferRequest, Warehouse
 from master_data.models import Area, CompanyProfile, SalesSettings
 from purchases.models import PurchaseOrder
 from sales.models import CustomerAccount, CustomerTransaction, SalesOrder
-from treasury.models import Vault, VaultTransaction, VendorPaymentRequest
+from treasury.models import Vault, VaultTransaction
 
 
 def _make_admin_request(user):
@@ -78,7 +78,7 @@ class DjangoAdminDeletionPolicyTests(TestCase):
         self.assertTrue(Vault.objects.filter(pk=vault.pk).exists())
 
     def test_category_3_controlled_service_blocks_bulk_delete_and_executed_transfers(self):
-        for model in (User, SalesOrder, PurchaseOrder, ProductTransferRequest, VendorPaymentRequest):
+        for model in (User, SalesOrder, PurchaseOrder, ProductTransferRequest):
             ma = admin.site._registry[model]
             self.assertNotIn('delete_selected', ma.get_actions(self.req))
             with self.assertRaises(PermissionDenied):

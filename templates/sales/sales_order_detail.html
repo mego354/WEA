@@ -40,7 +40,7 @@
 
         <!-- Action Buttons -->
         <div class="flex items-center gap-2 flex-wrap">
-            {% if order.status == 'pending' and request.user|has_permission:'sales:orders/approve' and order.created_by_id != request.user.id %}
+            {% if order.status == 'pending' and can_approve %}
             <form method="POST" action="{% url 'sales_order_action' order.pk 'approve' %}" class="inline">
                 {% csrf_token %}
                 <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-sm transition-all min-h-[40px]">
@@ -320,47 +320,43 @@
     </div>
     {% endif %}
 
-    <!-- Approval Audit History Log (Requirement 3 & 5) -->
+    <!-- Unified Order Timeline (Creation, Approvals, Edits & Status Changes) -->
     <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
         <div class="p-4 border-b border-slate-100 flex items-center justify-between">
             <div class="flex items-center gap-2">
                 <span class="material-symbols-outlined text-[#27bebe]">history</span>
-                <h3 class="text-sm font-bold text-slate-900">سجل تدقيق قرارات واعتمادات الطلب</h3>
+                <h3 class="text-sm font-bold text-slate-900">السجل الزمني وتعديلات أمر البيع</h3>
             </div>
-            <span class="text-xs text-slate-400 font-mono">{{ approval_history|length }} حركات مسجلة</span>
+            <span class="text-xs text-slate-400 font-mono">{{ timeline|length }} حركات مسجلة</span>
         </div>
-        {% if approval_history %}
-        <div class="overflow-x-auto">
-            <table class="w-full text-right border-collapse text-xs">
-                <thead>
-                    <tr class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
-                        <th class="py-2.5 px-4">التاريخ والوقت</th>
-                        <th class="py-2.5 px-4">الإجراء</th>
-                        <th class="py-2.5 px-4">المستخدم المنفذ</th>
-                        <th class="py-2.5 px-4">الحالة (قبل ➔ بعد)</th>
-                        <th class="py-2.5 px-4">السبب / الملاحظات</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100 font-medium">
-                    {% for item in approval_history %}
-                    <tr class="hover:bg-slate-50/50">
-                        <td class="py-2.5 px-4 font-mono text-slate-500">{{ item.created_at|date:"Y-m-d H:i" }}</td>
-                        <td class="py-2.5 px-4">
-                            <span class="px-2 py-0.5 rounded-full font-bold text-[10px]
-                                {% if item.action == 'approved' %}bg-emerald-100 text-emerald-800
-                                {% elif item.action == 'rejected' %}bg-rose-100 text-rose-800
-                                {% elif item.action == 'resubmitted' %}bg-sky-100 text-sky-800
-                                {% else %}bg-amber-100 text-amber-800{% endif %}">
-                                {{ item.get_action_display }}
-                            </span>
-                        </td>
-                        <td class="py-2.5 px-4 font-bold text-slate-800">{% if item.actor %}{{ item.actor.get_full_name|default:item.actor.username }}{% else %}النظام{% endif %}</td>
-                        <td class="py-2.5 px-4 font-mono text-slate-500">{{ item.status_before|default:"-" }} ➔ {{ item.status_after|default:"-" }}</td>
-                        <td class="py-2.5 px-4 text-slate-700">{{ item.reason|default:"-" }}</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
+        {% if timeline %}
+        <div class="p-4 space-y-3">
+            {% for ev in timeline %}
+            <div class="flex items-start gap-3 p-3 rounded-xl bg-slate-50/70 border border-slate-100 text-xs">
+                <div class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 {% if ev.color == 'emerald' %}bg-emerald-100 text-emerald-700{% elif ev.color == 'amber' %}bg-amber-100 text-amber-700{% elif ev.color == 'rose' %}bg-rose-100 text-rose-700{% elif ev.color == 'blue' %}bg-blue-100 text-blue-700{% else %}bg-teal-100 text-teal-700{% endif %}">
+                    <span class="material-symbols-outlined text-base">{{ ev.icon }}</span>
+                </div>
+                <div class="min-w-0 flex-1 space-y-1">
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <span class="font-bold text-slate-900">{{ ev.title }}</span>
+                        <span class="text-[11px] font-mono text-slate-400">{{ ev.timestamp|date:"Y-m-d H:i" }}</span>
+                    </div>
+                    {% if ev.actor %}
+                    <p class="text-[11px] text-slate-500">بواسطة: <span class="font-bold text-slate-700">{{ ev.actor.get_full_name|default:ev.actor.username }}</span></p>
+                    {% endif %}
+                    {% if ev.details %}
+                    <p class="text-slate-600">{{ ev.details }}</p>
+                    {% endif %}
+                    {% if ev.changes %}
+                    <ul class="mt-1.5 space-y-1 text-[11px] text-slate-600 bg-white rounded-lg p-2 border border-slate-200/60">
+                        {% for ch in ev.changes %}
+                        <li><span class="font-bold text-slate-800">{{ ch.field }}:</span> {{ ch.old }} <span class="text-slate-400">←</span> <span class="font-bold text-[#27bebe]">{{ ch.new }}</span></li>
+                        {% endfor %}
+                    </ul>
+                    {% endif %}
+                </div>
+            </div>
+            {% endfor %}
         </div>
         {% else %}
         <div class="p-6 text-center text-xs text-slate-400">

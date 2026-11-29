@@ -444,18 +444,38 @@ class SalesCollectionAndTerritoryScopingTests(TestCase):
         self.assertEqual(so.outstanding_balance, Decimal('600.00'))
         self.assertFalse(so.is_paid)
 
-        # Account-level Single Source of Truth: collections are NOT capped by independent per-order debt
-        # and never auto-modify manual SalesOrder.payment_status.
+        # Order-linked collections are capped at the selected order's remaining balance (600.00),
+        # while free (unlinked) collections remain uncapped and never auto-modify manual payment_status.
+        with self.assertRaises(ValidationError):
+            CollectionService.record_collection(
+                customer=self.customer,
+                vault=self.main_vault,
+                amount=Decimal('700.00'),
+                user=self.rep_cairo,
+                sales_order=so
+            )
+
         col2 = CollectionService.record_collection(
             customer=self.customer,
             vault=self.main_vault,
-            amount=Decimal('700.00'),
+            amount=Decimal('600.00'),
             user=self.rep_cairo,
             sales_order=so
         )
-        self.assertEqual(col2.amount, Decimal('700.00'))
+        self.assertEqual(col2.amount, Decimal('600.00'))
         so.refresh_from_db()
+        self.assertEqual(so.outstanding_balance, Decimal('0.00'))
         self.assertEqual(so.payment_status, 'credit')
+
+        # Unlinked (free) collection remains uncapped
+        col_free = CollectionService.record_collection(
+            customer=self.customer,
+            vault=self.main_vault,
+            amount=Decimal('250.00'),
+            user=self.rep_cairo,
+            sales_order=None
+        )
+        self.assertEqual(col_free.amount, Decimal('250.00'))
 
     def test_representative_cannot_access_other_representative_order(self):
         cairo_order = SalesOrderService.create_order(
@@ -1811,3 +1831,176 @@ class CustomerOnlySelectorsAndHistoricalLeadTests(TestCase):
         self.assertEqual(status_inact, 'error')
 
 
+
+
+class Phase2WorkflowIntegrityTests(TestCase):
+    """End-to-end verification of Phase 2 workflows: all-status net-delta editing, order-aware stock, returns edit, payment caps & reversals."""
+
+    def setUp(self):
+        from purchases.models import PurchaseOrder
+        from purchases.services import PurchaseOrderService, PurchaseReturnOrderService
+        self.cairo = Area.objects.create(code='P2W-CAI', name='محافظة القاهرة', area_type='governorate')
+        self.nasr = Area.objects.create(code='P2W-NSR', name='مدينة نصر', area_type='subarea', parent=self.cairo)
+        self.superadmin = User.objects.create_superuser(username='p2w_admin', email='p2w@wea.com', password='Password123!')
+        self.wh = Warehouse.objects.create(name='مخزن اختبار P2', code='WH-P2W', area=self.cairo, is_main=True, is_active=True)
+        self.vault = Vault.objects.create(name='خزنة اختبار P2', current_balance=Decimal('10000.00'), is_active=True)
+        self.customer = Contact.objects.create(name='عميل P2', is_customer=True, status='customer', area=self.cairo, brick=self.nasr)
+        self.supplier = Contact.objects.create(name='مورد P2', is_supplier=True, status='customer', area=self.cairo)
+        self.cat = ProductCategory.objects.create(name='فئة P2')
+        self.prod = Product.objects.create(
+            name='دواء P2', sku_code='MED-P2W', retail_price=Decimal('100.00'),
+            default_purchase_cost=Decimal('60.00'), category=self.cat, is_active=True, sellable=True
+        )
+        self.stock = InventoryStock.objects.create(
+            warehouse=self.wh, product=self.prod, qty_on_hand=Decimal('3.00'),
+            qty_reserved=Decimal('0.00'), product_cost=Decimal('60.00')
+        )
+
+    def test_order_aware_stock_edit_and_api_effective_available(self):
+        """Warehouse has 3, order takes 1 (leaving 2). Editing to 3 succeeds; editing to 4 fails; API returns effective_available=3."""
+        order = SalesOrderService.create_order(
+            customer=self.customer, source_warehouse=self.wh, order_date=timezone.now().date(),
+            items_data=[{'product': self.prod, 'quantity': Decimal('1'), 'unit_price': Decimal('100.00')}],
+            user=self.superadmin
+        )
+        self.assertEqual(order.status, 'invoiced')
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.qty_on_hand, Decimal('2.00'))
+
+        # API reports effective_available = 3 for this order
+        self.client.force_login(self.superadmin)
+        api_resp = self.client.get(reverse('inventory_warehouse_stock_api') + f'?warehouse_id={self.wh.id}&edit_sales_order_id={order.id}')
+        self.assertEqual(api_resp.status_code, 200)
+        p_row = next(p for p in api_resp.json()['products'] if p['id'] == self.prod.id)
+        self.assertEqual(p_row['qty_available'], 2.0)
+        self.assertEqual(p_row['own_order_qty'], 1.0)
+        self.assertEqual(p_row['effective_available'], 3.0)
+
+        # Edit invoiced order from 1 -> 3 succeeds!
+        SalesOrderService.update_order(
+            order=order, customer=self.customer, source_warehouse=self.wh, order_date=order.order_date,
+            items_data=[{'product': self.prod, 'quantity': Decimal('3'), 'unit_price': Decimal('100.00')}],
+            user=self.superadmin
+        )
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.qty_on_hand, Decimal('0.00'))
+        acc = CustomerAccount.objects.get(customer=self.customer)
+        self.assertEqual(acc.current_balance, Decimal('300.00'))
+
+        # Edit from 3 -> 4 fails (exceeds effective_available 3)
+        with self.assertRaises(ValidationError):
+            SalesOrderService.update_order(
+                order=order, customer=self.customer, source_warehouse=self.wh, order_date=order.order_date,
+                items_data=[{'product': self.prod, 'quantity': Decimal('4'), 'unit_price': Decimal('100.00')}],
+                user=self.superadmin
+            )
+
+        # Timeline records the edit
+        from sales.services import build_sales_order_timeline
+        timeline = build_sales_order_timeline(order)
+        self.assertTrue(any('تعديل أمر البيع' in ev['title'] for ev in timeline))
+
+    def test_collection_order_cap_reversal_and_no_cartesian_bug(self):
+        """Order-linked collection is capped; multiple collections + returns do not Cartesian-multiply; reversal restores all balances."""
+        self.stock.qty_on_hand = Decimal('20.00')
+        self.stock.save()
+
+        order = SalesOrderService.create_order(
+            customer=self.customer, source_warehouse=self.wh, order_date=timezone.now().date(),
+            items_data=[{'product': self.prod, 'quantity': Decimal('10'), 'unit_price': Decimal('100.00')}],
+            user=self.superadmin
+        )
+        # 2 partial collections (300 + 200 = 500)
+        c1 = CollectionService.record_collection(customer=self.customer, vault=self.vault, amount=Decimal('300.00'), user=self.superadmin, sales_order=order)
+        c2 = CollectionService.record_collection(customer=self.customer, vault=self.vault, amount=Decimal('200.00'), user=self.superadmin, sales_order=order)
+
+        # 2 partial returns (100 + 100 = 200)
+        orig_item = order.items.first()
+        r1 = SalesReturnOrderService.create_return_order(
+            sales_order=order, target_warehouse=self.wh,
+            items_data=[{'original_item_id': orig_item.id, 'quantity': Decimal('1'), 'condition': 'resalable'}],
+            user=self.superadmin
+        )
+        r2 = SalesReturnOrderService.create_return_order(
+            sales_order=order, target_warehouse=self.wh,
+            items_data=[{'original_item_id': orig_item.id, 'quantity': Decimal('1'), 'condition': 'resalable'}],
+            user=self.superadmin
+        )
+
+        # Verify with_payment_totals has ZERO Cartesian multiplication (paid=500, returned=200, remaining=300)
+        annotated = SalesOrder.with_payment_totals(SalesOrder.objects.filter(pk=order.pk)).first()
+        self.assertEqual(annotated.total_paid, Decimal('500.00'))
+        self.assertEqual(annotated.total_returned, Decimal('200.00'))
+        self.assertEqual(annotated.outstanding_balance, Decimal('300.00'))
+
+        # Collection exceeding remaining 300 rejected
+        with self.assertRaises(ValidationError):
+            CollectionService.record_collection(customer=self.customer, vault=self.vault, amount=Decimal('350.00'), user=self.superadmin, sales_order=order)
+
+        # Free collection uncapped
+        CollectionService.record_collection(customer=self.customer, vault=self.vault, amount=Decimal('900.00'), user=self.superadmin, sales_order=None)
+
+        # Edit return r1 from qty 1 -> 2 (net delta +1 resalable, balance -100)
+        SalesReturnOrderService.update_return_order(
+            return_order=r1,
+            items_data=[{'original_item_id': orig_item.id, 'quantity': Decimal('2'), 'condition': 'resalable'}],
+            user=self.superadmin
+        )
+        r1.refresh_from_db()
+        self.assertEqual(r1.grand_total, Decimal('200.00'))
+
+        # Reverse c1 -> restores order remaining balance (+300), vault (-300), account (+300)
+        CollectionService.reverse_collection(c1, self.superadmin, reason='عكس اختباري')
+        c1.refresh_from_db()
+        self.assertTrue(c1.is_reversed)
+        annotated_after = SalesOrder.with_payment_totals(SalesOrder.objects.filter(pk=order.pk)).first()
+        self.assertEqual(annotated_after.total_paid, Decimal('200.00'))
+
+        # Double reversal rejected
+        with self.assertRaises(ValidationError):
+            CollectionService.reverse_collection(c1, self.superadmin, reason='تكرار')
+
+    def test_settled_purchase_order_net_delta_edit_after_partial_consumption(self):
+        """Settled PO can be edited to increase qty even after part of its received stock was sold; PurchaseReturn edit works."""
+        from purchases.services import PurchaseOrderService, PurchaseReturnOrderService
+        from contacts.models import ContactAddress
+        addr = ContactAddress.objects.create(contact=self.supplier, title='مقر المورد', area=self.cairo)
+        po = PurchaseOrderService.create_order(
+            supplier=self.supplier, target_warehouse=self.wh, order_date=timezone.now().date(),
+            items_data=[{'product': self.prod, 'quantity': Decimal('10'), 'unit_price': Decimal('50.00'), 'tax_percentage': Decimal('14.00')}],
+            delivery_address=addr,
+            user=self.superadmin
+        )
+        self.assertEqual(po.status, 'settled')
+        # Simulate 8 units sold out of warehouse (13 - 8 = 5 left < 10 originally received)
+        self.stock.refresh_from_db()
+        self.stock.qty_on_hand = Decimal('5.00')
+        self.stock.save()
+
+        # Net-delta edit: increase PO from 10 -> 12 (+2) succeeds despite only 5 units on hand!
+        PurchaseOrderService.update_order(
+            order=po, supplier=self.supplier, target_warehouse=self.wh, order_date=po.order_date,
+            items_data=[{'product': self.prod, 'quantity': Decimal('12'), 'unit_price': Decimal('50.00'), 'tax_percentage': Decimal('14.00')}],
+            user=self.superadmin
+        )
+        po.refresh_from_db()
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.qty_on_hand, Decimal('7.00'))
+        self.assertEqual(po.delivery_address_id, addr.id)
+        self.assertEqual(po.items.first().tax_percentage, Decimal('14.00'))
+
+        # Create & edit a PurchaseReturnOrder -> PO outstanding_balance subtracts return
+        pr = PurchaseReturnOrderService.create_return_order(
+            supplier=self.supplier, warehouse=self.wh, purchase_order=po,
+            items_data=[{'product': self.prod, 'quantity': Decimal('2'), 'unit_price': Decimal('50.00')}],
+            user=self.superadmin
+        )
+        self.assertIsNotNone(pr.settled_at)
+        PurchaseReturnOrderService.update_return_order(
+            return_order=pr,
+            items_data=[{'product': self.prod, 'quantity': Decimal('3'), 'unit_price': Decimal('50.00')}],
+            user=self.superadmin
+        )
+        pr.refresh_from_db()
+        self.assertEqual(pr.grand_total, Decimal('150.00'))
+        self.assertEqual(po.total_returned, Decimal('150.00'))

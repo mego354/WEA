@@ -22,7 +22,7 @@ from .models import (
     Warehouse, InventoryStock, InventoryLot, InventoryMemo,
     ProductTransferRequest, ProductTransferRequestItem
 )
-from .services import ProductTransferService, InventoryMemoService, AuditLogService, WarehouseService
+from .services import ProductTransferService, InventoryMemoService, AuditLogService, WarehouseService, build_transfer_timeline
 
 
 @require_permission('inventory:stocks/view')
@@ -44,7 +44,8 @@ def inventory_stock_list(request):
 
     if selected_warehouse_ids:
         qs = qs.filter(warehouse_id__in=selected_warehouse_ids)
-        for wh in Warehouse.objects.filter(id__in=selected_warehouse_ids):
+        scoped_whs_for_chips = get_scoped_queryset(Warehouse.objects.filter(id__in=selected_warehouse_ids), request.user, 'warehouse')
+        for wh in scoped_whs_for_chips:
             active_filters.append({'label': 'المخزن', 'value': wh.name, 'param': 'warehouse', 'remove_value': str(wh.id)})
 
     if selected_category_ids:
@@ -476,8 +477,9 @@ def inventory_memos_list(request):
 
     if warehouse_id:
         qs = qs.filter(warehouse_id=warehouse_id)
-        wh = Warehouse.objects.filter(id=warehouse_id).first()
-        active_filters.append({'label': 'المخزن', 'value': wh.name if wh else warehouse_id, 'param': 'warehouse'})
+        wh = get_scoped_queryset(Warehouse.objects.filter(id=warehouse_id), request.user, 'warehouse').first()
+        if wh:
+            active_filters.append({'label': 'المخزن', 'value': wh.name, 'param': 'warehouse'})
 
     if memo_type in ['inward', 'outward']:
         qs = qs.filter(memo_type=memo_type)
@@ -922,11 +924,12 @@ def product_transfer_create(request):
         quantities = request.POST.getlist('quantities[]')
         batches = request.POST.getlist('batches[]') if 'batches[]' in request.POST else []
 
-        # Resolve destination warehouse
-        if dest_wh_id:
-            destination_warehouse = get_object_or_404(Warehouse, id=dest_wh_id)
-        elif user_rep_wh:
+        # Resolve destination warehouse (lock rep's custody warehouse server-side)
+        is_super_req = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
+        if user_rep_wh and not is_super_req:
             destination_warehouse = user_rep_wh
+        elif dest_wh_id:
+            destination_warehouse = get_object_or_404(Warehouse, id=dest_wh_id)
         else:
             return render_transfer_form_error("يرجى اختيار مخزن الاستلام.")
 
@@ -966,7 +969,7 @@ def product_transfer_create(request):
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request
                 store_attachments_from_request(transfer_req, request)
-            messages.success(request, f"تم إنشاء طلب التحويل المخزني بنجاح ({transfer_req.reference_number}) وهو قيد المراجعة والاعتماد.")
+            messages.success(request, f"تم تنفيذ التحويل المخزني بنجاح ({transfer_req.reference_number}) وتحديث أرصدة المخازن وأذونات الصرف والإضافة تلقائياً.")
             return redirect('product_transfer_detail', pk=transfer_req.pk)
         except ValidationError as e:
             return render_transfer_form_error(str(e.message if hasattr(e, 'message') else e))
@@ -981,11 +984,150 @@ def product_transfer_create(request):
 
 
 @login_required
+@require_permission(['inventory:transfers/edit', 'inventory:transfers/create'])
+def product_transfer_edit(request, pk):
+    """
+    Net-delta editing view for an existing inter-warehouse transfer.
+    Reuses product_transfer_create.html in edit_mode.
+    """
+    transfer_req = get_object_or_404(
+        ProductTransferRequest.objects.select_related('source_warehouse', 'destination_warehouse').prefetch_related('items__product'),
+        pk=pk
+    )
+    if not can_user_access_object(request.user, transfer_req, 'edit'):
+        return render_forbidden_response(request, "لا يمكنك تعديل هذا التحويل خارج نطاق صلاحيتك أو مخازنك المصرح بها.")
+    if transfer_req.status in ('cancelled', 'rejected'):
+        messages.error(request, "لا يمكن تعديل تحويل مخزني ملغى أو مرفوض.")
+        return redirect('product_transfer_detail', pk=transfer_req.pk)
+
+    is_super_req = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
+    user_rep_wh = None
+    if is_representative(request.user) and not is_super_req:
+        user_rep_wh = get_representative_warehouse(request.user)
+
+    dest_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse')
+    if user_rep_wh:
+        dest_main_area = user_rep_wh.main_area
+        all_active_whs = Warehouse.objects.filter(is_active=True).select_related('assigned_user', 'area', 'area__parent')
+        source_warehouses = [
+            w for w in all_active_whs
+            if w.id != user_rep_wh.id and (
+                w.is_main or (w.main_area and dest_main_area and w.main_area.id == dest_main_area.id)
+            )
+        ]
+    else:
+        source_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse')
+
+    products = Product.objects.filter(is_active=True).order_by('name')
+
+    existing_items = [
+        {
+            'product_id': str(it.product_id),
+            'quantity': str(int(it.transferred_quantity or it.requested_quantity)),
+            'batch_number': it.batch_number or '',
+        }
+        for it in transfer_req.items.all()
+    ]
+
+    if request.method == 'POST':
+        source_wh_id = request.POST.get('source_warehouse')
+        dest_wh_id = request.POST.get('destination_warehouse')
+        notes = request.POST.get('notes', '').strip()
+        product_ids = request.POST.getlist('products[]')
+        quantities = request.POST.getlist('quantities[]')
+        batches = request.POST.getlist('batches[]') if 'batches[]' in request.POST else []
+
+        def render_edit_error(err_text):
+            messages.error(request, err_text)
+            sub_items = [
+                {
+                    'product_id': p_id,
+                    'quantity': quantities[idx] if idx < len(quantities) else '1',
+                    'batch_number': batches[idx] if idx < len(batches) else '',
+                }
+                for idx, p_id in enumerate(product_ids) if p_id
+            ]
+            return render(request, 'inventory/product_transfer_create.html', {
+                'edit_mode': True,
+                'transfer': transfer_req,
+                'dest_warehouses': dest_warehouses,
+                'user_rep_wh': user_rep_wh,
+                'source_warehouses': source_warehouses,
+                'products': products,
+                'form_data': {
+                    'source_warehouse': source_wh_id,
+                    'destination_warehouse': dest_wh_id,
+                    'notes': notes,
+                },
+                'submitted_items': sub_items,
+            })
+
+        if user_rep_wh and not is_super_req:
+            destination_warehouse = user_rep_wh
+        elif dest_wh_id:
+            destination_warehouse = get_object_or_404(Warehouse, id=dest_wh_id)
+        else:
+            return render_edit_error("يرجى اختيار مخزن الاستلام.")
+
+        if not source_wh_id:
+            return render_edit_error("يرجى اختيار المخزن المحول منه.")
+        source_warehouse = get_object_or_404(Warehouse, id=source_wh_id)
+
+        items_data = []
+        try:
+            for i, p_id in enumerate(product_ids):
+                if not p_id:
+                    continue
+                qty_val = quantities[i] if i < len(quantities) else ''
+                qty_dec = parse_positive_integer_quantity(qty_val)
+                batch_val = batches[i] if i < len(batches) else ''
+                items_data.append({
+                    'product': int(p_id),
+                    'quantity': qty_dec,
+                    'batch_number': batch_val,
+                })
+        except ValidationError as e:
+            return render_edit_error(str(e.message if hasattr(e, 'message') else e))
+
+        if not items_data:
+            return render_edit_error("يرجى إضافة صنف واحد على الأقل.")
+
+        try:
+            ProductTransferService.update_transfer(
+                transfer_request=transfer_req,
+                user=request.user,
+                source_warehouse=source_warehouse,
+                destination_warehouse=destination_warehouse,
+                items_data=items_data,
+                notes=notes,
+            )
+            messages.success(request, f"تم تعديل التحويل المخزني {transfer_req.reference_number} وتسوية فروق الأرصدة بنجاح.")
+            return redirect('product_transfer_detail', pk=transfer_req.pk)
+        except ValidationError as e:
+            return render_edit_error(str(e.message if hasattr(e, 'message') else e))
+
+    return render(request, 'inventory/product_transfer_create.html', {
+        'edit_mode': True,
+        'transfer': transfer_req,
+        'dest_warehouses': dest_warehouses,
+        'user_rep_wh': user_rep_wh,
+        'source_warehouses': source_warehouses,
+        'products': products,
+        'form_data': {
+            'source_warehouse': str(transfer_req.source_warehouse_id),
+            'destination_warehouse': str(transfer_req.destination_warehouse_id),
+            'notes': transfer_req.notes or '',
+        },
+        'submitted_items': existing_items,
+    })
+
+
+@login_required
 @require_permission('inventory:transfers/view')
 def product_transfer_detail(request, pk):
     """
-    Detail page for a product transfer request showing approval status,
-    items, linked inventory memos, and execution controls.
+    Detail page for a product transfer showing executed status, items,
+    linked inventory memos, edit/reversal controls, and unified timeline.
     """
     transfer_req = get_object_or_404(
         ProductTransferRequest.objects.select_related(
@@ -1002,12 +1144,21 @@ def product_transfer_detail(request, pk):
     is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
     has_approval_perm = is_super or has_perm_or_admin(request.user, 'inventory:transfers/approve')
     has_execute_perm = is_super or has_perm_or_admin(request.user, 'inventory:transfers/execute')
+    has_edit_perm = is_super or has_perm_or_admin(request.user, ['inventory:transfers/edit', 'inventory:transfers/create'])
+    has_cancel_perm = is_super or has_perm_or_admin(request.user, 'inventory:transfers/cancel')
 
-    # Approval and execution permission checks
-    can_approve = has_approval_perm and transfer_req.status == 'pending'
-    can_reject = has_approval_perm and transfer_req.status in ['pending', 'approved']
-    can_execute = has_execute_perm and transfer_req.status == 'approved'
-    can_cancel = (transfer_req.requesting_user_id == request.user.id or is_super or has_perm_or_admin(request.user, 'inventory:transfers/cancel')) and transfer_req.status in ['pending', 'approved']
+    # Legacy pending/approved buttons only appear if historical unexecuted records exist
+    can_approve = has_approval_perm and transfer_req.status == 'pending' and can_user_access_object(request.user, transfer_req, 'approve')
+    can_reject = has_approval_perm and transfer_req.status in ['pending', 'approved'] and can_user_access_object(request.user, transfer_req, 'approve')
+    can_execute = has_execute_perm and transfer_req.status == 'approved' and can_user_access_object(request.user, transfer_req, 'execute')
+
+    can_edit = has_edit_perm and transfer_req.status not in ('cancelled', 'rejected') and can_user_access_object(request.user, transfer_req, 'edit')
+    can_cancel = (
+        (has_cancel_perm and can_user_access_object(request.user, transfer_req, 'cancel') and transfer_req.status in ('pending', 'approved', 'transferred'))
+        or (transfer_req.requesting_user_id == request.user.id and transfer_req.status in ('pending', 'approved'))
+    )
+
+    timeline = build_transfer_timeline(transfer_req)
 
     context = {
         'transfer': transfer_req,
@@ -1015,7 +1166,9 @@ def product_transfer_detail(request, pk):
         'can_approve': can_approve,
         'can_reject': can_reject,
         'can_execute': can_execute,
+        'can_edit': can_edit,
         'can_cancel': can_cancel,
+        'timeline': timeline,
     }
     return render(request, 'inventory/product_transfer_detail.html', context)
 
@@ -1023,8 +1176,8 @@ def product_transfer_detail(request, pk):
 @login_required
 def product_transfer_action(request, pk, action):
     """
-    Action endpoint to approve, reject, cancel, or execute an inter-warehouse transfer.
-    Strictly enforced via permissions.
+    Action endpoint to cancel/reverse (or handle legacy approve/reject/execute) an inter-warehouse transfer.
+    Strictly enforced via permissions and DataScope.
     """
     if request.method != 'POST':
         messages.error(request, "طريقة الطلب غير صالحة. يجب استخدام POST لتنفيذ الإجراء.")
@@ -1033,28 +1186,28 @@ def product_transfer_action(request, pk, action):
     transfer_req = get_object_or_404(ProductTransferRequest, pk=pk)
     is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
 
-    is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
-
     action_perm_map = {
         'approve': 'inventory:transfers/approve',
         'reject': 'inventory:transfers/approve',
         'execute': 'inventory:transfers/execute',
         'cancel': 'inventory:transfers/cancel',
+        'reverse': 'inventory:transfers/cancel',
     }
     needed_perm = action_perm_map.get(action)
-    if action == 'cancel' and transfer_req.requesting_user_id == request.user.id:
-        pass  # Creator allowed to cancel pending transfer
+    if action == 'cancel' and transfer_req.requesting_user_id == request.user.id and transfer_req.status in ('pending', 'approved'):
+        pass  # Creator allowed to cancel legacy pending/approved transfer
     elif needed_perm and not has_perm_or_admin(request.user, needed_perm):
         return render_forbidden_response(request, f"ليس لديك صلاحية لتنفيذ هذا الإجراء ({needed_perm})", perm_codename=needed_perm)
 
-    if not can_user_access_object(request.user, transfer_req, action):
+    scope_action = 'cancel' if action == 'reverse' else action
+    if not can_user_access_object(request.user, transfer_req, scope_action):
         return render_forbidden_response(request, "لا يمكنك اتخاذ هذا الإجراء خارج نطاق صلاحيتك أو مخازنك المصرح بها.")
 
     try:
         if action == 'approve':
             notes = request.POST.get('approval_notes', '').strip()
             ProductTransferService.approve_request(transfer_req, request.user, notes=notes)
-            msg = f"تم اعتماد طلب التحويل المخزني {transfer_req.reference_number} بنجاح. الطلب الآن جاهز للتنفيذ المخزني."
+            msg = f"تم اعتماد طلب التحويل المخزني {transfer_req.reference_number} بنجاح."
             if is_ajax:
                 return JsonResponse({'success': True, 'message': msg, 'status': transfer_req.status})
             messages.success(request, msg)
@@ -1073,10 +1226,10 @@ def product_transfer_action(request, pk, action):
                 return JsonResponse({'success': True, 'message': msg, 'status': transfer_req.status})
             messages.error(request, msg)
 
-        elif action == 'cancel':
-            reason = request.POST.get('cancellation_reason', '').strip()
+        elif action in ('cancel', 'reverse'):
+            reason = request.POST.get('cancellation_reason', '').strip() or request.POST.get('reason', '').strip()
             ProductTransferService.cancel_request(transfer_req, request.user, reason=reason)
-            msg = f"تم إلغاء طلب التحويل المخزني {transfer_req.reference_number}."
+            msg = f"تم إلغاء وعكس التحويل المخزني {transfer_req.reference_number} وإعادة الأرصدة بنجاح."
             if is_ajax:
                 return JsonResponse({'success': True, 'message': msg, 'status': transfer_req.status})
             messages.warning(request, msg)
@@ -1105,13 +1258,17 @@ def product_transfer_action(request, pk, action):
     'sales:orders/create',
     'sales:orders/edit',
     'inventory:transfers/create',
+    'inventory:transfers/edit',
     'inventory:memos/manage',
-    'purchases:orders/create'
+    'purchases:orders/create',
+    'purchases:orders/edit',
 ])
 def inventory_warehouse_stock_api(request):
     """
     Returns available product stock for a given warehouse.
     Enforces warehouse data-scope access check.
+    Supports order-aware effective availability when editing a SalesOrder (`edit_sales_order_id`)
+    or ProductTransferRequest (`edit_transfer_id`), strictly verifying object-level access (no IDOR).
     """
     warehouse_id = request.GET.get('warehouse_id') or request.GET.get('warehouse')
     if not warehouse_id or not str(warehouse_id).isdigit():
@@ -1120,6 +1277,30 @@ def inventory_warehouse_stock_api(request):
     warehouse = get_object_or_404(Warehouse, id=int(warehouse_id))
     if not can_user_access_object(request.user, warehouse, 'view'):
         return JsonResponse({'error': 'غير مصرح لك بالوصول لبيانات هذا المخزن.'}, status=403)
+
+    # Order-aware own allocated quantity (only when editing an authorized order in the same warehouse)
+    own_qty_by_product = {}
+    edit_so_id = request.GET.get('edit_sales_order_id')
+    if edit_so_id and str(edit_so_id).isdigit():
+        from sales.models import SalesOrder
+        order = SalesOrder.objects.filter(pk=int(edit_so_id)).prefetch_related('items').first()
+        if not order or not can_user_access_object(request.user, order, 'edit'):
+            return JsonResponse({'error': 'غير مصرح لك بالوصول لبيانات أمر البيع المحدد.'}, status=403)
+        if order.source_warehouse_id == warehouse.id and (
+            order.memo_id is not None or order.status in ('preparing', 'delivered', 'invoiced')
+        ):
+            for it in order.items.all():
+                own_qty_by_product[it.product_id] = own_qty_by_product.get(it.product_id, Decimal('0.00')) + it.quantity
+
+    edit_tr_id = request.GET.get('edit_transfer_id')
+    if edit_tr_id and str(edit_tr_id).isdigit():
+        tr = ProductTransferRequest.objects.filter(pk=int(edit_tr_id)).prefetch_related('items').first()
+        if not tr or not can_user_access_object(request.user, tr, 'edit'):
+            return JsonResponse({'error': 'غير مصرح لك بالوصول لبيانات التحويل المخزني المحدد.'}, status=403)
+        if tr.source_warehouse_id == warehouse.id and tr.status == 'transferred':
+            for it in tr.items.all():
+                q = it.transferred_quantity or it.requested_quantity or Decimal('0.00')
+                own_qty_by_product[it.product_id] = own_qty_by_product.get(it.product_id, Decimal('0.00')) + q
 
     stocks = InventoryStock.objects.filter(warehouse=warehouse).select_related('product')
     stocks_map = {s.product_id: s for s in stocks}
@@ -1131,6 +1312,8 @@ def inventory_warehouse_stock_api(request):
         qty_on_hand = st.qty_on_hand if st else Decimal('0.00')
         qty_reserved = st.qty_reserved if st else Decimal('0.00')
         qty_available = max(Decimal('0.00'), qty_on_hand - qty_reserved)
+        own_order_qty = own_qty_by_product.get(p.id, Decimal('0.00'))
+        effective_available = qty_available + own_order_qty
         results.append({
             'id': p.id,
             'name': p.name,
@@ -1140,6 +1323,8 @@ def inventory_warehouse_stock_api(request):
             'qty_on_hand': float(qty_on_hand),
             'qty_reserved': float(qty_reserved),
             'qty_available': float(qty_available),
+            'own_order_qty': float(own_order_qty),
+            'effective_available': float(effective_available),
         })
 
     return JsonResponse({

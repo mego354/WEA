@@ -340,46 +340,6 @@
                     </div>
                 </div>
                 {% endif %}
-
-                <!-- Linked Payment Requests -->
-                {% if order.payment_requests.all %}
-                <div class="pt-3 border-t border-slate-100">
-                    <div class="flex items-center justify-between mb-2">
-                        <h3 class="text-xs font-bold text-slate-700">طلبات الصرف المرتبطة</h3>
-                        {% if request.user|has_permission:'treasury:payments/create' %}
-                        <a href="{% url 'vendor_payment_create' %}?po={{ order.id }}" class="text-[11px] text-[#27bebe] font-bold hover:underline">
-                            + تسجيل سداد جديد
-                        </a>
-                        {% endif %}
-                    </div>
-                    <div class="overflow-x-auto border border-slate-100 rounded-lg">
-                        <table class="w-full text-right text-xs">
-                            <thead class="bg-slate-50 text-slate-500 font-medium">
-                                <tr>
-                                    <th class="py-2 px-3">رقم الطلب</th>
-                                    <th class="py-2 px-3">تاريخ الطلب</th>
-                                    <th class="py-2 px-3">الحالة</th>
-                                    <th class="py-2 px-3 text-left">المبلغ المطلوب</th>
-                                </tr>
-                            </thead>
-                            <tbody class="divide-y divide-slate-100 text-slate-700">
-                                {% for pr in order.payment_requests.all %}
-                                <tr class="hover:bg-slate-50/50 cursor-pointer" onclick="window.location='{% url 'vendor_payment_request_detail' pr.id %}'">
-                                    <td class="py-2.5 px-3 font-bold font-mono text-[#27bebe]">{{ pr.request_number }}</td>
-                                    <td class="py-2.5 px-3 font-mono text-slate-500">{{ pr.request_date|date:"Y-m-d" }}</td>
-                                    <td class="py-2.5 px-3">
-                                        <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border {{ pr.status_badge_class }}">
-                                            {{ pr.status_display_ar }}
-                                        </span>
-                                    </td>
-                                    <td class="py-2.5 px-3 font-mono font-bold text-emerald-700 text-left">{{ pr.amount|floatformat:2 }} ج.م</td>
-                                </tr>
-                                {% endfor %}
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-                {% endif %}
             </div>
 
             {% include 'components/attachments_gallery.html' with target_obj=order model_key='purchaseorder' %}
@@ -417,37 +377,41 @@
                 </div>
             </div>
 
-            <!-- 6. Approval Audit Trail (سجل تدقيق الاعتمادات) -->
+            <!-- 6. Unified Purchase Order Timeline -->
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-6 space-y-4">
                 <h2 class="font-bold text-slate-900 text-sm flex items-center gap-2 pb-3 border-b border-slate-100">
-                    <span class="material-symbols-outlined text-amber-600">verified</span>
-                    <span>سجل قرارات واعتمادات الإدارة</span>
+                    <span class="material-symbols-outlined text-[#27bebe]">history</span>
+                    <span>السجل الزمني وتعديلات أمر الشراء</span>
                 </h2>
 
                 <div class="space-y-3">
-                    {% for log in approval_history %}
-                    <div class="p-3 rounded-xl border {% if log.action == 'approved' %}bg-emerald-50/50 border-emerald-100 text-emerald-950{% elif log.action == 'rejected' %}bg-rose-50/50 border-rose-100 text-rose-950{% elif log.action == 'resubmitted' %}bg-amber-50/50 border-amber-100 text-amber-950{% else %}bg-slate-50 border-slate-100 text-slate-800{% endif %} text-xs space-y-1">
-                        <div class="flex items-center justify-between">
-                            <span class="font-bold">
-                                {% if log.action == 'approved' %}
-                                <span class="text-emerald-700">✓ تم الاعتماد بواسطة:</span>
-                                {% elif log.action == 'rejected' %}
-                                <span class="text-rose-700">✗ تم الرفض بواسطة:</span>
-                                {% elif log.action == 'resubmitted' %}
-                                <span class="text-amber-700">⟳ تمت إعادة التقديم بواسطة:</span>
-                                {% else %}
-                                <span>{{ log.get_action_display }}:</span>
-                                {% endif %}
-                                {{ log.actor.get_full_name|default:log.actor.username }}
-                            </span>
-                            <span class="font-mono text-[11px] text-slate-500">{{ log.created_at|date:"Y-m-d H:i" }}</span>
+                    {% for ev in timeline %}
+                    <div class="flex items-start gap-3 p-3 rounded-xl bg-slate-50/70 border border-slate-100 text-xs">
+                        <div class="w-8 h-8 rounded-lg flex items-center justify-center shrink-0 {% if ev.color == 'emerald' %}bg-emerald-100 text-emerald-700{% elif ev.color == 'amber' %}bg-amber-100 text-amber-700{% elif ev.color == 'rose' %}bg-rose-100 text-rose-700{% elif ev.color == 'blue' %}bg-blue-100 text-blue-700{% else %}bg-teal-100 text-teal-700{% endif %}">
+                            <span class="material-symbols-outlined text-base">{{ ev.icon }}</span>
                         </div>
-                        {% if log.reason %}
-                        <p class="text-slate-600 mt-1"><span class="font-bold">السبب/الملاحظات:</span> {{ log.reason }}</p>
-                        {% endif %}
+                        <div class="min-w-0 flex-1 space-y-1">
+                            <div class="flex flex-wrap items-center justify-between gap-2">
+                                <span class="font-bold text-slate-900">{{ ev.title }}</span>
+                                <span class="font-mono text-[11px] text-slate-400">{{ ev.timestamp|date:"Y-m-d H:i" }}</span>
+                            </div>
+                            {% if ev.actor %}
+                            <p class="text-[11px] text-slate-500">بواسطة: <span class="font-bold text-slate-700">{{ ev.actor.get_full_name|default:ev.actor.username }}</span></p>
+                            {% endif %}
+                            {% if ev.details %}
+                            <p class="text-slate-600">{{ ev.details }}</p>
+                            {% endif %}
+                            {% if ev.changes %}
+                            <ul class="mt-1.5 space-y-1 text-[11px] text-slate-600 bg-white rounded-lg p-2 border border-slate-200/60">
+                                {% for ch in ev.changes %}
+                                <li><span class="font-bold text-slate-800">{{ ch.field }}:</span> {{ ch.old }} <span class="text-slate-400">←</span> <span class="font-bold text-[#27bebe]">{{ ch.new }}</span></li>
+                                {% endfor %}
+                            </ul>
+                            {% endif %}
+                        </div>
                     </div>
                     {% empty %}
-                    <p class="text-xs text-slate-400 text-center py-3">لا توجد سجلات قرارات سابقة</p>
+                    <p class="text-xs text-slate-400 text-center py-3">لا توجد سجلات حركات سابقة</p>
                     {% endfor %}
                 </div>
             </div>

@@ -1,13 +1,13 @@
 {% extends 'layouts/base.html' %}
 
-{% block title %}طلب تحويل بضاعة بين المخازن{% endblock %}
+{% block title %}{% if edit_mode %}تعديل تحويل مخزني {{ transfer.reference_number }}{% else %}تحويل بضاعة بين المخازن{% endif %}{% endblock %}
 
 {% block breadcrumb %}
 <a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'product_transfers_list' %}" class="hover:text-brand-600 transition-colors">طلبات التحويل بين المخازن</a>
+<a href="{% url 'product_transfers_list' %}" class="hover:text-brand-600 transition-colors">التحويلات بين المخازن</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-brand-600">طلب تحويل جديد</span>
+<span class="font-bold text-brand-600">{% if edit_mode %}تعديل {{ transfer.reference_number }}{% else %}تحويل مخزني جديد{% endif %}</span>
 {% endblock %}
 
 {% block content %}
@@ -17,8 +17,8 @@
     <!-- Top Action Bar -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
         <div>
-            <h1 class="text-2xl font-black text-slate-900 tracking-tight">طلب تحويل بضاعة بين المخازن</h1>
-            <p class="text-sm text-slate-500 mt-0.5">طلب نقل أصناف من مخزن زميل في نفس المنطقة الرئيسية</p>
+            <h1 class="text-2xl font-black text-slate-900 tracking-tight">{% if edit_mode %}تعديل تحويل مخزني {{ transfer.reference_number }}{% else %}تحويل بضاعة بين المخازن{% endif %}</h1>
+            <p class="text-sm text-slate-500 mt-0.5">{% if edit_mode %}تعديل البنود أو المخازن مع تسوية فروق الأرصدة آلياً{% else %}نقل أصناف بين المخازن وتحديث الأرصدة وأذونات الصرف والإضافة فورياً{% endif %}</p>
         </div>
         <div class="flex items-center gap-2">
             <a href="{% url 'product_transfers_list' %}" class="px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-all inline-flex items-center gap-1.5 shadow-xs min-h-[40px]">
@@ -120,8 +120,8 @@
             إلغاء
         </a>
         <button type="submit" class="inline-flex items-center gap-1.5 px-6 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-md shadow-brand-500/25 transition-all min-h-[44px]">
-            <span class="material-symbols-outlined text-base">send</span>
-            <span>إرسال الطلب للاعتماد</span>
+            <span class="material-symbols-outlined text-base">{% if edit_mode %}save{% else %}local_shipping{% endif %}</span>
+            <span>{% if edit_mode %}حفظ التعديلات وتسوية الرصيد{% else %}تنفيذ التحويل المخزني{% endif %}</span>
         </button>
     </div>
 </form>
@@ -148,7 +148,8 @@ function fetchSourceWarehouseStock() {
         updateAllTransferStockDisplays();
         return;
     }
-    fetch(`/inventory/api/warehouse-stock/?warehouse_id=${srcId}`)
+    const editTransferParam = {% if edit_mode and transfer %}`&edit_transfer_id={{ transfer.id }}`{% else %}''{% endif %};
+    fetch(`/inventory/api/warehouse-stock/?warehouse_id=${srcId}${editTransferParam}`)
         .then(res => res.json())
         .then(data => {
             sourceWarehouseStock = {};
@@ -160,6 +161,18 @@ function fetchSourceWarehouseStock() {
             updateAllTransferStockDisplays();
         })
         .catch(err => console.error("Error loading source warehouse stock", err));
+}
+
+function getAggregatedTransferQty(prodId) {
+    let total = 0;
+    document.querySelectorAll('#itemsTableBody .item-row').forEach(r => {
+        const sel = r.querySelector('select[name="products[]"]');
+        const inp = r.querySelector('input[name="quantities[]"]');
+        if (sel && String(sel.value) === String(prodId)) {
+            total += parseFloat(inp ? inp.value : 0) || 0;
+        }
+    });
+    return total;
 }
 
 function updateAllTransferStockDisplays() {
@@ -186,11 +199,12 @@ function updateTransferRowStock(index) {
         return;
     }
 
-    const avail = parseFloat(sourceWarehouseStock[prodId].qty_available) || 0;
+    const pInfo = sourceWarehouseStock[prodId];
+    const avail = parseFloat(pInfo.effective_available !== undefined ? pInfo.effective_available : pInfo.qty_available) || 0;
     if (stockEl) stockEl.innerText = avail.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 2});
 
-    const qty = parseFloat(qtyInput ? qtyInput.value : 0) || 0;
-    if (qty > avail) {
+    const totalQty = getAggregatedTransferQty(prodId);
+    if (totalQty > avail) {
         if (warnEl) warnEl.classList.remove('hidden');
         if (qtyInput) qtyInput.classList.add('border-rose-500', 'text-rose-600');
     } else {

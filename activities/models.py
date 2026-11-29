@@ -1073,7 +1073,6 @@ class ApprovalAuditLog(models.Model):
         ('purchase_order', 'أمر شراء'),
         ('sales_return', 'مرتجع بيع'),
         ('purchase_return', 'مرتجع شراء'),
-        ('payment_request', 'طلب سداد'),
     ]
     ACTION_CHOICES = [
         ('created', 'إنشاء السجل / الزيارة'),
@@ -1100,7 +1099,6 @@ class ApprovalAuditLog(models.Model):
     purchase_order = models.ForeignKey('purchases.PurchaseOrder', on_delete=models.CASCADE, null=True, blank=True, related_name='approval_history', verbose_name="أمر الشراء")
     sales_return = models.ForeignKey('sales.SalesReturnOrder', on_delete=models.CASCADE, null=True, blank=True, related_name='approval_history', verbose_name="مرتجع البيع")
     purchase_return = models.ForeignKey('purchases.PurchaseReturnOrder', on_delete=models.CASCADE, null=True, blank=True, related_name='approval_history', verbose_name="مرتجع الشراء")
-    payment_request = models.ForeignKey('treasury.VendorPaymentRequest', on_delete=models.CASCADE, null=True, blank=True, related_name='approval_history', verbose_name="طلب سداد المورد")
     action = models.CharField(max_length=30, choices=ACTION_CHOICES, db_index=True, verbose_name="نوع الإجراء")
     actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='approval_actions_logged', verbose_name="المستخدم المنفذ")
     status_before = models.CharField(max_length=50, blank=True, verbose_name="الحالة السابقة")
@@ -1130,8 +1128,6 @@ class ApprovalAuditLog(models.Model):
             target = f"Sales Return #{self.sales_return.order_number}"
         elif self.purchase_return:
             target = f"Purchase Return #{self.purchase_return.order_number}"
-        elif self.payment_request:
-            target = f"Payment Request #{self.payment_request.request_number}"
         else:
             target = "Record"
         return f"[{self.get_action_display()}] {target} by {self.actor} at {self.created_at.strftime('%Y-%m-%d %H:%M')}"

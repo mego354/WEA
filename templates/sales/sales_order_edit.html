@@ -253,7 +253,7 @@
             updateAllStockDisplays();
             return;
         }
-        fetch(`/inventory/api/warehouse-stock/?warehouse_id=${whId}`)
+        fetch(`/inventory/api/warehouse-stock/?warehouse_id=${whId}&edit_sales_order_id={{ order.id }}`)
             .then(res => res.json())
             .then(data => {
                 warehouseStock = {};
@@ -265,6 +265,18 @@
                 updateAllStockDisplays();
             })
             .catch(err => console.error("Error loading warehouse stock", err));
+    }
+
+    function getAggregatedOrderQty(prodId) {
+        let total = 0;
+        document.querySelectorAll('#itemsTableBody .item-row').forEach(r => {
+            const sel = r.querySelector('select[name="product_id[]"]');
+            const inp = r.querySelector('input[name="quantity[]"]');
+            if (sel && String(sel.value) === String(prodId)) {
+                total += parseFloat(inp ? inp.value : 0) || 0;
+            }
+        });
+        return total;
     }
 
     function updateAllStockDisplays() {
@@ -291,11 +303,12 @@
             return;
         }
 
-        const avail = parseFloat(warehouseStock[prodId].qty_available) || 0;
+        const pInfo = warehouseStock[prodId];
+        const avail = parseFloat(pInfo.effective_available !== undefined ? pInfo.effective_available : pInfo.qty_available) || 0;
         if (stockEl) stockEl.innerText = avail.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 2});
 
-        const qty = parseFloat(qtyInput ? qtyInput.value : 0) || 0;
-        if (qty > avail) {
+        const totalQty = getAggregatedOrderQty(prodId);
+        if (totalQty > avail) {
             if (warnEl) warnEl.classList.remove('hidden');
             if (qtyInput) qtyInput.classList.add('border-rose-500', 'text-rose-600');
         } else {

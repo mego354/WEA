@@ -17,6 +17,7 @@ urlpatterns = [
     path('transfers/export/', views.product_transfers_export, name='product_transfers_export'),
     path('transfers/create/', views.product_transfer_create, name='product_transfer_create'),
     path('transfers/<int:pk>/', views.product_transfer_detail, name='product_transfer_detail'),
+    path('transfers/<int:pk>/edit/', views.product_transfer_edit, name='product_transfer_edit'),
     path('transfers/<int:pk>/action/<str:action>/', views.product_transfer_action, name='product_transfer_action'),
     path('api/warehouse-stock/', views.inventory_warehouse_stock_api, name='inventory_warehouse_stock_api'),
 ]

@@ -60,10 +60,6 @@ AUDIT_ACTION_MAP = {
     'PURCHASE_RETURN_REJECTED': ('purchases.return_rejected', 'purchases.PurchaseReturnOrder', 'purchase_return_order_detail', 'purchase_return_orders_list'),
     # Treasury
     'VENDOR_PAYMENT_CREATED': ('treasury.vendor_payment_recorded', 'treasury.VendorPayment', None, 'vendor_payments_list'),
-    'PAYMENT_REQUEST_CREATED': ('treasury.payment_request_created', 'treasury.VendorPaymentRequest', 'vendor_payment_request_detail', 'vendor_payment_requests_list'),
-    'PAYMENT_REQUEST_APPROVED': ('treasury.payment_request_approved', 'treasury.VendorPaymentRequest', 'vendor_payment_request_detail', 'vendor_payment_requests_list'),
-    'PAYMENT_REQUEST_REJECTED': ('treasury.payment_request_rejected', 'treasury.VendorPaymentRequest', 'vendor_payment_request_detail', 'vendor_payment_requests_list'),
-    'PAYMENT_REQUEST_EXECUTED': ('treasury.payment_request_executed', 'treasury.VendorPaymentRequest', 'vendor_payment_request_detail', 'vendor_payment_requests_list'),
     'VAULT_TRANSFER': ('treasury.vault_transfer', 'treasury.Vault', 'vault_detail', 'vaults_list'),
     'VAULT_DEPOSIT': ('treasury.vault_deposit_withdraw', 'treasury.Vault', 'vault_detail', 'vaults_list'),
     'VAULT_WITHDRAWAL': ('treasury.vault_deposit_withdraw', 'treasury.Vault', 'vault_detail', 'vaults_list'),

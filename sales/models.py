@@ -191,22 +191,37 @@ class SalesOrder(models.Model):
 
     @classmethod
     def with_payment_totals(cls, queryset=None):
-        """Annotate SalesOrders with SQL payment and settled-return totals to prevent N+1 queries."""
-        from django.db.models import DecimalField, Q, Sum, Value
+        """
+        Annotate SalesOrders with SQL payment and settled-return totals using independent Subqueries
+        (avoiding SQL Cartesian join multiplication when an order has multiple collections AND multiple returns).
+        """
+        from django.db.models import DecimalField, OuterRef, Subquery, Sum, Value
         from django.db.models.functions import Coalesce
         qs = queryset if queryset is not None else cls.objects.all()
+
+        paid_subq = (
+            Collection.objects.filter(sales_order=OuterRef('pk'), is_reversed=False)
+            .values('sales_order')
+            .annotate(total=Sum('amount'))
+            .values('total')[:1]
+        )
+        returned_subq = (
+            SalesReturnOrder.objects.filter(
+                sales_order=OuterRef('pk'),
+                status__in=['settled', 'delivered', 'approved'],
+            )
+            .values('sales_order')
+            .annotate(total=Sum('grand_total'))
+            .values('total')[:1]
+        )
         return qs.annotate(
             _annotated_total_paid=Coalesce(
-                Sum('collections__amount', distinct=False),
+                Subquery(paid_subq, output_field=DecimalField(max_digits=14, decimal_places=2)),
                 Value(Decimal('0.00')),
                 output_field=DecimalField(max_digits=14, decimal_places=2),
             ),
             _annotated_total_returned=Coalesce(
-                Sum(
-                    'return_orders__grand_total',
-                    filter=Q(return_orders__status__in=['settled', 'delivered', 'approved']),
-                    distinct=False,
-                ),
+                Subquery(returned_subq, output_field=DecimalField(max_digits=14, decimal_places=2)),
                 Value(Decimal('0.00')),
                 output_field=DecimalField(max_digits=14, decimal_places=2),
             ),
@@ -214,13 +229,13 @@ class SalesOrder(models.Model):
 
     @property
     def total_paid(self):
-        """Total payments collected and linked to this sales order."""
+        """Total active (non-reversed) payments collected and linked to this sales order."""
         annotated = getattr(self, '_annotated_total_paid', None)
         if annotated is not None:
             return annotated
         if hasattr(self, '_prefetched_objects_cache') and 'collections' in self._prefetched_objects_cache:
-            return sum((c.amount for c in self.collections.all()), Decimal('0.00'))
-        res = self.collections.all().aggregate(total=models.Sum('amount'))['total']
+            return sum((c.amount for c in self.collections.all() if not c.is_reversed), Decimal('0.00'))
+        res = self.collections.filter(is_reversed=False).aggregate(total=models.Sum('amount'))['total']
         return res or Decimal('0.00')
 
     @property
@@ -337,6 +352,13 @@ class Collection(models.Model):
     due_date = models.DateField(null=True, blank=True, verbose_name="تاريخ الاستحقاق")
     payment_method = models.CharField(max_length=20, default='cash', choices=[('cash', 'نقدي'), ('cheque', 'شيك'), ('bank_transfer', 'تحويل بنكي')])
     notes = models.TextField(blank=True, verbose_name="ملاحظات")
+    is_reversed = models.BooleanField(default=False, db_index=True, verbose_name="تم عكسه / إلغاؤه")
+    reversed_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ العكس")
+    reversed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="reversed_collections", verbose_name="المسئول عن العكس"
+    )
+    reversal_reason = models.TextField(blank=True, default='', verbose_name="سبب العكس")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="المحصل")
     created_at = models.DateTimeField(auto_now_add=True)
 

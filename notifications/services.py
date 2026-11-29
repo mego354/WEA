@@ -292,7 +292,7 @@ class NotificationService:
                 if m_name in ScopeResolutionService.MODEL_MODULE_MAP or m_name in (
                     'contact', 'salesorder', 'salesreturnorder', 'collection', 'customeraccount',
                     'customertransaction', 'purchaseorder', 'purchasereturnorder', 'vendorpayment',
-                    'vendorpaymentrequest', 'vendoraccount', 'vendortransaction', 'warehouse',
+                    'vendoraccount', 'vendortransaction', 'warehouse',
                     'inventorystock', 'inventorymemo', 'producttransferrequest', 'vault',
                     'vaulttransaction', 'visit', 'visitplan', 'plannedvisitday', 'agreement',
                     'salestarget', 'customercall', 'coachingevaluation', 'user', 'area',

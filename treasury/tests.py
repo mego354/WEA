@@ -12,10 +12,9 @@ from accounts.models import Role, Permission, SecurityAuditLog
 from accounts.permission_registry import ERP_PERMISSIONS_CATALOG
 from contacts.models import Contact
 from master_data.models import Area
-from treasury.models import Vault, VaultTransaction, VendorPayment, VendorAccount, VendorPaymentRequest
+from treasury.models import Vault, VaultTransaction, VendorPayment, VendorAccount, VendorInstallment
 from treasury.services import (
-    transfer_funds, reverse_vault_transaction, record_vault_manual_transaction,
-    VendorPaymentRequestService, build_payment_request_timeline
+    TreasuryService, transfer_funds, reverse_vault_transaction, record_vault_manual_transaction
 )
 from purchases.models import PurchaseOrder, PurchaseOrderItem
 from purchases.services import PurchaseOrderService
@@ -506,205 +505,6 @@ class TreasuryRBACAndStatsTestCase(TestCase):
         self.assertEqual(res_vp.context['stats']['total_count'], 0)
 
 
-class VendorPaymentRequestWorkflowTests(TestCase):
-    """
-    Verifies Phase 2 Vendor Payment Request workflows:
-    1. Creation and overpayment validation against PO balance
-    2. Anti-self-approval enforcement
-    3. Concurrency-safe execution with OneToOneField(VendorPayment) preventing double payments
-    4. Rejection and Cancellation flows
-    5. Timeline events
-    """
-
-    def setUp(self):
-        self.client = Client()
-        self.cairo = Area.objects.create(name='القاهرة الكبرى', code='CAI-TREAS')
-        self.superadmin = User.objects.create_superuser(
-            username='admin_vpr', email='admin_vpr@wea.com', password='Password123!'
-        )
-        self.mgr_role = Role.objects.get(name=Role.ROLE_MANAGER)
-        self.acc_role = Role.objects.get(name=Role.ROLE_ACCOUNTANT)
-
-        self.manager = User.objects.create_user(
-            username='mgr_vpr', email='mgr_vpr@wea.com', password='Password123!', role=self.mgr_role
-        )
-        self.manager.assigned_areas.add(self.cairo)
-
-        self.accountant = User.objects.create_user(
-            username='acc_vpr', email='acc_vpr@wea.com', password='Password123!', role=self.acc_role
-        )
-        self.accountant.assigned_areas.add(self.cairo)
-
-        self.wh = Warehouse.objects.create(name='مخزن القاهرة الرئيسي', code='WH-CAI-VPR', area=self.cairo, is_active=True)
-        self.vault = Vault.objects.create(
-            name='خزينة القاهرة المركزية', vault_type='cash', current_balance=Decimal('100000.00'), is_active=True
-        )
-        self.supplier = Contact.objects.create(
-            name='شركة الدواء الحديث للتوريدات', code='SUP-MOD-01', is_supplier=True, area=self.cairo, status='customer'
-        )
-        self.vendor_acc = VendorAccount.get_or_create_for_supplier(self.supplier)
-
-        self.cat = ProductCategory.objects.create(name='أدوية عامة', code='CAT-VPR-01')
-        self.product = Product.objects.create(
-            name='أوجمنتين 1 جم', sku_code='PRD-AUG-01', category=self.cat,
-            retail_price=Decimal('90.00'), default_purchase_cost=Decimal('60.00'),
-            is_active=True, sellable=True
-        )
-        self.stock = InventoryStock.objects.create(
-            warehouse=self.wh, product=self.product, qty_on_hand=Decimal('100.00'), product_cost=Decimal('60.00')
-        )
-
-        from master_data.models import PurchaseSettings
-        ps = PurchaseSettings.get_settings()
-        ps.require_manager_approval = False
-        ps.save()
-
-        # Invoiced purchase order with outstanding balance: 10 * 60 = 600.00 LE
-        self.po = PurchaseOrderService.create_order(
-            supplier=self.supplier,
-            target_warehouse=self.wh,
-            order_date=timezone.now().date(),
-            items_data=[{'product': self.product, 'quantity': 10, 'unit_price': Decimal('60.00')}],
-            user=self.accountant
-        )
-        self.po.refresh_from_db()
-        self.assertEqual(self.po.outstanding_balance, Decimal('600.00'))
-        self.vendor_acc.refresh_from_db()
-        self.assertEqual(self.vendor_acc.current_balance, Decimal('600.00'))
-
-    def test_vendor_payment_request_creation_and_bounds(self):
-        """Cannot create payment request exceeding PO outstanding balance."""
-        # 1. Valid request of 400 LE
-        req = VendorPaymentRequestService.create_request(
-            supplier=self.supplier,
-            amount=Decimal('400.00'),
-            preferred_vault=self.vault,
-            purchase_order=self.po,
-            notes='دفعة تحت الحساب',
-            user=self.accountant
-        )
-        self.assertEqual(req.status, 'pending')
-        self.assertEqual(req.amount, Decimal('400.00'))
-
-        # 2. Account-level Single Source of Truth: request above single PO total is allowed,
-        # while non-positive amounts remain rejected.
-        req2 = VendorPaymentRequestService.create_request(
-            supplier=self.supplier,
-            amount=Decimal('700.00'),
-            preferred_vault=self.vault,
-            purchase_order=self.po,
-            user=self.accountant
-        )
-        self.assertEqual(req2.amount, Decimal('700.00'))
-
-        with self.assertRaises(ValidationError):
-            VendorPaymentRequestService.create_request(
-                supplier=self.supplier,
-                amount=Decimal('0.00'),
-                preferred_vault=self.vault,
-                purchase_order=self.po,
-                user=self.accountant
-            )
-
-    def test_vendor_payment_request_anti_self_approval(self):
-        """Non-approver cannot approve payment request; approver auto-approves upon creation."""
-        req = VendorPaymentRequestService.create_request(
-            supplier=self.supplier,
-            amount=Decimal('300.00'),
-            preferred_vault=self.vault,
-            purchase_order=self.po,
-            user=self.accountant
-        )
-        self.assertEqual(req.status, 'pending')
-
-        # Accountant lacks treasury:payment_requests/approve -> raises ValidationError
-        with self.assertRaises(ValidationError):
-            VendorPaymentRequestService.approve_request(req, self.accountant)
-
-        # Manager approves -> success
-        approved = VendorPaymentRequestService.approve_request(req, self.manager)
-        self.assertEqual(approved.status, 'approved')
-
-        # Manager creating a request auto-approves immediately (no pending)
-        auto_req = VendorPaymentRequestService.create_request(
-            supplier=self.supplier,
-            amount=Decimal('200.00'),
-            preferred_vault=self.vault,
-            purchase_order=self.po,
-            user=self.manager
-        )
-        self.assertEqual(auto_req.status, 'approved')
-        self.assertEqual(auto_req.approved_by, self.manager)
-
-    def test_vendor_payment_request_execution_and_duplicate_prevention(self):
-        """Executing payment request creates VendorPayment and prevents duplicate execution."""
-        req = VendorPaymentRequestService.create_request(
-            supplier=self.supplier,
-            amount=Decimal('500.00'),
-            preferred_vault=self.vault,
-            purchase_order=self.po,
-            user=self.accountant
-        )
-        VendorPaymentRequestService.approve_request(req, self.manager)
-
-        init_vault_bal = self.vault.current_balance
-        init_vendor_bal = self.vendor_acc.current_balance
-
-        # Execute payment
-        executed, payment = VendorPaymentRequestService.execute_request(
-            req, self.accountant, vault=self.vault, payment_method='cash'
-        )
-        self.assertEqual(executed.status, 'executed')
-        self.assertEqual(executed.vendor_payment, payment)
-
-        self.vault.refresh_from_db()
-        self.assertEqual(self.vault.current_balance, init_vault_bal - Decimal('500.00'))
-
-        self.vendor_acc.refresh_from_db()
-        self.assertEqual(self.vendor_acc.current_balance, init_vendor_bal - Decimal('500.00'))
-
-        # Second execution attempt is rejected (double-payment prevention)
-        with self.assertRaises(ValidationError) as ctx:
-            VendorPaymentRequestService.execute_request(req, self.accountant, vault=self.vault)
-        self.assertIn('تم صرف هذا الطلب مسبقاً', str(ctx.exception))
-
-    def test_vendor_payment_request_rejection_and_cancellation(self):
-        """Rejected or cancelled request cannot be executed."""
-        req = VendorPaymentRequestService.create_request(
-            supplier=self.supplier,
-            amount=Decimal('200.00'),
-            preferred_vault=self.vault,
-            purchase_order=self.po,
-            user=self.accountant
-        )
-        rejected = VendorPaymentRequestService.reject_request(req, self.manager, reason='عدم توفر سيولة حالياً')
-        self.assertEqual(rejected.status, 'rejected')
-        self.assertEqual(rejected.rejection_reason, 'عدم توفر سيولة حالياً')
-
-        # Execution of rejected request fails
-        with self.assertRaises(ValidationError):
-            VendorPaymentRequestService.execute_request(req, self.accountant, vault=self.vault)
-
-    def test_vendor_payment_request_timeline(self):
-        """Timeline events accurately record submission, approval, and execution."""
-        req = VendorPaymentRequestService.create_request(
-            supplier=self.supplier,
-            amount=Decimal('150.00'),
-            preferred_vault=self.vault,
-            purchase_order=self.po,
-            user=self.accountant
-        )
-        VendorPaymentRequestService.approve_request(req, self.manager)
-        VendorPaymentRequestService.execute_request(req, self.accountant, vault=self.vault)
-
-        events = build_payment_request_timeline(req)
-        self.assertTrue(len(events) >= 3)
-        titles = [e['title'] for e in events]
-        self.assertTrue(any('إنشاء' in t or 'تقديم' in t for t in titles))
-        self.assertTrue(any('اعتماد' in t for t in titles))
-        self.assertTrue(any('صرف' in t or 'تنفيذ' in t for t in titles))
-
-
 class VaultEnhancementTests(TestCase):
     """
     Verifies Vault creation and transaction enhancements:
@@ -820,8 +620,8 @@ class TreasurySmartSearchValidationTests(TestCase):
 
         call_command('setup_permissions')
         self.role_manager = Role.objects.get(name='manager')
-        perm_req_create = Permission.objects.get(codename='treasury:payment_requests/create')
-        self.role_manager.permissions.add(perm_req_create)
+        perm_pay_create = Permission.objects.get(codename='treasury:payments/create')
+        self.role_manager.permissions.add(perm_pay_create)
         self.role_accountant = Role.objects.get(name='accountant')
 
         self.cairo = Area.objects.create(code='TR-CAI', name='القاهرة', area_type='governorate', is_company_area=False)
@@ -864,10 +664,9 @@ class TreasurySmartSearchValidationTests(TestCase):
         })
         self.assertIn(bad_sup.status_code, [302, 403])
 
-        # Requirement B6: Payment request creation redirects to vendor_payment_create
-        redir = self.client.get(reverse('vendor_payment_request_create') + f'?supplier={self.corp_sup.id}')
-        self.assertEqual(redir.status_code, 302)
-        self.assertIn(reverse('vendor_payment_create'), redir.url)
+        # Obsolete payment-requests routes removed -> 404
+        resp_pr = self.client.get('/treasury/payment-requests/')
+        self.assertEqual(resp_pr.status_code, 404)
 
         # Vault search API returns Cairo vault for Cairo manager, never Giza vault
         v_api = self.client.get(reverse('purchases_vaults_search_api') + '?q=النقديه')
@@ -1097,17 +896,66 @@ class VaultCrudAndScopingTests(TestCase):
         with self.assertRaises(ValidationError):
             reverse_vault_transaction(tx=out_tx, user=self.superadmin, reason='اختبار')
 
-    def test_payment_request_cancel_does_not_crash_audit_log(self):
-        """AUD-018: VendorPaymentRequestService.cancel_request creates valid ApprovalAuditLog without TypeError."""
-        from contacts.models import Contact
-        from treasury.models import VendorPaymentRequest
-        from treasury.services import VendorPaymentRequestService
-        supplier = Contact.objects.create(name='مورد إلغاء', is_supplier=True, area=self.cairo)
-        req = VendorPaymentRequest.objects.create(
-            supplier=supplier, amount=Decimal('500.00'), status='pending', created_by=self.superadmin
+    def test_vendor_payment_order_cap_free_payment_and_reversal(self):
+        """Order-linked vendor payment is capped at PO remaining balance; free payment uncapped; reversal restores vault, account, installments & PO balance."""
+        from catalog.models import Product, ProductCategory
+        from inventory.models import Warehouse
+        cat = ProductCategory.objects.create(name='مضادات')
+        prod = Product.objects.create(name='أوجمنتين', sku_code='AUG-REV', retail_price=Decimal('100.00'), default_purchase_cost=Decimal('50.00'), category=cat)
+        wh = Warehouse.objects.create(name='مخزن عكس السداد', code='WH-VPR-REV', area=self.cairo, is_active=True)
+        sup = Contact.objects.create(name='مورد عكس السداد', is_supplier=True, area=self.cairo)
+        vault = Vault.objects.create(name='خزنة عكس السداد', current_balance=Decimal('50000.00'), is_active=True)
+
+        po = PurchaseOrderService.create_order(
+            supplier=sup, target_warehouse=wh, order_date=timezone.now().date(),
+            items_data=[{'product': prod, 'quantity': Decimal('10'), 'unit_price': Decimal('100.00')}],
+            user=self.superadmin
         )
-        cancelled = VendorPaymentRequestService.cancel_request(req, self.superadmin, reason='إلغاء اختباري')
-        self.assertEqual(cancelled.status, 'cancelled')
+        self.assertEqual(po.grand_total, Decimal('1000.00'))
+        self.assertEqual(po.outstanding_balance, Decimal('1000.00'))
+
+        # Overpayment against PO rejected
+        with self.assertRaises(ValidationError):
+            TreasuryService.record_vendor_payment(
+                supplier=sup, vault=vault, amount=Decimal('1200.00'), user=self.superadmin, purchase_order=po
+            )
+
+        # Partial payment succeeds
+        p1 = TreasuryService.record_vendor_payment(
+            supplier=sup, vault=vault, amount=Decimal('600.00'), user=self.superadmin, purchase_order=po
+        )
+        po.refresh_from_db()
+        vault.refresh_from_db()
+        acc = VendorAccount.objects.get(supplier=sup)
+        self.assertEqual(po.outstanding_balance, Decimal('400.00'))
+        self.assertEqual(vault.current_balance, Decimal('49400.00'))
+        self.assertEqual(acc.current_balance, Decimal('400.00'))
+
+        # Second payment exceeding remaining 400 rejected
+        with self.assertRaises(ValidationError):
+            TreasuryService.record_vendor_payment(
+                supplier=sup, vault=vault, amount=Decimal('500.00'), user=self.superadmin, purchase_order=po
+            )
+
+        # Free payment (no PO) is uncapped
+        p_free = TreasuryService.record_vendor_payment(
+            supplier=sup, vault=vault, amount=Decimal('2000.00'), user=self.superadmin, purchase_order=None
+        )
+        self.assertIsNone(p_free.purchase_order)
+
+        # Reverse p1 -> restores vault (+600), account (+600), installment, and PO outstanding_balance (1000)
+        TreasuryService.reverse_vendor_payment(p1, self.superadmin, reason='خطأ في السند')
+        p1.refresh_from_db()
+        po.refresh_from_db()
+        vault.refresh_from_db()
+        self.assertTrue(p1.is_reversed)
+        self.assertEqual(p1.status, 'reversed')
+        self.assertEqual(po.outstanding_balance, Decimal('1000.00'))
+        self.assertEqual(vault.current_balance, Decimal('48000.00'))
+
+        # Double reversal rejected
+        with self.assertRaises(ValidationError):
+            TreasuryService.reverse_vendor_payment(p1, self.superadmin, reason='تكرار')
 
 
 

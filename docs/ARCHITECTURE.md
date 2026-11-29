@@ -85,9 +85,6 @@ erDiagram
     PurchaseReturnOrder }|--o| PurchaseOrder : "purchase_order"
     PurchaseReturnOrder }|--|| Contact : "supplier"
     PurchaseReturnOrder }|--|| Warehouse : "warehouse"
-    VendorPaymentRequest }|--|| Contact : "supplier"
-    VendorPaymentRequest }|--o| PurchaseOrder : "purchase_order"
-    VendorPaymentRequest ||--o| VendorPayment : "vendor_payment (1-to-1)"
     ProductTransferRequest }|--|| Warehouse : "source_warehouse"
     ProductTransferRequest }|--|| Warehouse : "destination_warehouse"
 ```
@@ -150,11 +147,8 @@ erDiagram
    - `PurchaseReturnOrder`: Enforces original PO returnable quantity bounds. Dispatches goods via outward memo, reducing `InventoryStock` and batch lots.
    - Financial settlement creates a debit note decreasing vendor accounts payable in `VendorAccount`.
 
-8. **VendorPaymentRequest (`treasury.VendorPaymentRequest`)**:
-   - Pre-payment requisition workflow: `pending` → `approved` / `rejected` → `executed` / `cancelled`.
-   - Anti-self-approval prevents creators from approving their own payment requests.
-   - Concurrency-safe execution with row-level locking (`select_for_update()`) and `OneToOneField(VendorPayment)` blocking duplicate payments.
-   - Full timeline auditing via `build_payment_request_timeline`.
+8. **VendorPayment (`treasury.VendorPayment`) & Collection (`sales.Collection`)**:
+   - Direct disbursement/collection flows with backend order-linked overpayment cap (`select_for_update()`), uncapped free payments/collections, and immutable atomic reversals (`reverse_vendor_payment`, `reverse_collection`) restoring vault, account, installment settlements, and linked order balances. The obsolete `VendorPaymentRequest` model and routes have been removed.
 
 9. **ProductTransferRequest (`inventory.ProductTransferRequest`)**:
    - Moves inventory between warehouses within the same canonical root Main Area.

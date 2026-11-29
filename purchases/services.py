@@ -196,21 +196,21 @@ class PurchaseOrderService:
     def update_order(order: PurchaseOrder, supplier, target_warehouse, order_date, items_data, user,
                      delivery_address=None, expected_delivery_date=None, due_date=None,
                      custom_discount_percentage=Decimal('0.00'), shipping_fees=Decimal('0.00'),
-                     delivery_agent="", delivery_time="", notes=""):
+                     delivery_agent=None, delivery_time=None, notes=""):
         """
-        Updates an editable purchase order with safe inventory and ledger reconciliation (Requirement B7).
+        Updates a PurchaseOrder in ANY non-cancelled status with:
+        - Net-delta stock & lot reconciliation (never fails just because part of received stock was sold)
+        - Safe WAC update for positive net additions
+        - Item ID preservation & returnable-qty protection
+        - Linked vendor payment protection (supplier immutable; net payable >= total_paid)
+        - Net-delta VendorAccount, VendorTransaction & VendorInstallment reconciliation
+        - Structured ApprovalAuditLog & SecurityAuditLog diff recording
         """
+        from inventory.services import InventoryMemoService
+
+        order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
         if order.status == 'cancelled':
-            raise ValidationError("لا يمكن تعديل أمر شراء ملغي.")
-
-        if order.vendor_payments.exists():
-            raise ValidationError("لا يمكن تعديل أمر شراء مرتبط بسندات صرف مسجلة. يرجى إلغاء سندات الصرف أولاً.")
-
-        if VendorInstallment.objects.filter(transaction__purchase_order=order, closed_amount__gt=Decimal('0.00')).exists():
-            raise ValidationError("لا يمكن تعديل أمر شراء مرتبط بدفعات مسددة أو تسويات مالية.")
-
-        if order.return_orders.exclude(status='cancelled').exists():
-            raise ValidationError("لا يمكن تعديل أمر شراء مرتبط بمرتجعات مشتريات مسجلة.")
+            raise ValidationError("لا يمكن تعديل أمر شراء ملغى.")
 
         if not items_data:
             raise ValidationError("يجب إضافة صنف واحد على الأقل في أمر الشراء.")
@@ -229,73 +229,133 @@ class PurchaseOrderService:
         if shipping_fees < 0:
             raise ValidationError("مصاريف الشحن لا يمكن أن تكون سالبة.")
 
+        # Decision 1: Linked payments & returns guards
+        active_payments_qs = order.vendor_payments.filter(status='cleared')
+        has_payments = active_payments_qs.exists()
+        active_returns_qs = order.return_orders.exclude(status__in=['cancelled', 'rejected'])
+        has_returns = active_returns_qs.exists()
+
+        if (has_payments or has_returns) and supplier.pk != order.supplier_id:
+            raise ValidationError("لا يمكن تغيير المورد لأمر شراء مرتبط بسندات صرف أو مرتجعات مسجلة.")
+
+        normalized_items = []
+        new_qty_by_prod = {}
+        new_cost_by_prod = {}
+        new_lot_qty = {}  # (prod_id, batch, exp) -> qty
+        product_map = {}
         for idx, itm in enumerate(items_data, start=1):
             prod_obj = itm.get('product')
             prod_label = getattr(prod_obj, 'name', '') or f"البند #{idx}"
             qty = parse_positive_integer_quantity(itm.get('quantity'), item_label=prod_label)
-            itm['quantity'] = qty
             price = Decimal(str(itm.get('unit_price', 0)))
             if price < 0:
                 raise ValidationError(f"سعر الوحدة في البند #{idx} لا يمكن أن يكون سالباً.")
             disc = Decimal(str(itm.get('discount_percentage', 0)))
             if disc < 0 or disc > 100:
                 raise ValidationError(f"نسبة الخصم في البند #{idx} يجب أن تكون بين 0% و 100%.")
+            tax_pct = Decimal(str(itm.get('tax_percentage', 0)))
+            if tax_pct < 0 or tax_pct > 100:
+                raise ValidationError(f"نسبة الضريبة في البند #{idx} يجب أن تكون بين 0% و 100%.")
 
-        order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
-        if order.status == 'cancelled':
-            raise ValidationError("لا يمكن تعديل أمر شراء ملغى.")
+            batch = (itm.get('batch_number') or '').strip()
+            exp = itm.get('expiry_date') or None
+            product_map[prod_obj.id] = prod_obj
+            new_qty_by_prod[prod_obj.id] = new_qty_by_prod.get(prod_obj.id, Decimal('0.00')) + qty
+            new_cost_by_prod[prod_obj.id] = price
+            if batch or exp:
+                lk = (prod_obj.id, batch or "DEFAULT", exp)
+                new_lot_qty[lk] = new_lot_qty.get(lk, Decimal('0.00')) + qty
+
+            normalized_items.append({
+                'product': prod_obj,
+                'quantity': qty,
+                'unit_price': price,
+                'batch_number': batch,
+                'expiry_date': exp,
+                'discount_percentage': disc,
+                'tax_percentage': tax_pct,
+            })
+
+        # Validate new quantities >= already returned quantities
+        if has_returns:
+            returned_by_prod = {}
+            for ri in PurchaseReturnOrderItem.objects.filter(
+                order__in=active_returns_qs
+            ).select_related('product'):
+                returned_by_prod[ri.product_id] = returned_by_prod.get(ri.product_id, Decimal('0.00')) + ri.quantity
+                product_map.setdefault(ri.product_id, ri.product)
+            for pid, ret_qty in returned_by_prod.items():
+                if new_qty_by_prod.get(pid, Decimal('0.00')) < ret_qty:
+                    raise ValidationError(
+                        f"لا يمكن تقليل كمية الصنف '{product_map[pid].name}' إلى أقل من الكمية المرتجعة بالفعل ({ret_qty:,.0f})."
+                    )
 
         old_supplier = order.supplier
+        old_wh = order.target_warehouse
         old_grand_total = order.grand_total
+        old_custom_disc = order.custom_discount_percentage
+        old_shipping = order.shipping_fees
+        old_notes = order.notes or ''
         was_stocked = bool(order.memo_id) or order.status in ('picked', 'settled')
         was_invoiced = order.vendor_transactions.exists() or order.status == 'settled'
 
+        old_items = list(order.items.select_related('product'))
+        old_qty_by_prod = {}
+        old_price_by_prod = {}
+        old_lot_qty = {}
+        for oi in old_items:
+            product_map.setdefault(oi.product_id, oi.product)
+            old_qty_by_prod[oi.product_id] = old_qty_by_prod.get(oi.product_id, Decimal('0.00')) + oi.quantity
+            old_price_by_prod[oi.product_id] = oi.unit_price
+            if oi.product_batch_number or oi.product_expiry_date:
+                lk = (oi.product_id, (oi.product_batch_number or '').strip() or "DEFAULT", oi.product_expiry_date)
+                old_lot_qty[lk] = old_lot_qty.get(lk, Decimal('0.00')) + oi.quantity
+
         prev_values = {
-            'supplier': order.supplier.name,
-            'target_warehouse': order.target_warehouse.name,
+            'supplier': old_supplier.name,
+            'target_warehouse': old_wh.name if old_wh else '',
             'items_count': order.items_count,
             'items_quantity': str(order.items_quantity),
-            'grand_total': str(order.grand_total),
+            'grand_total': str(old_grand_total),
             'due_date': str(order.due_date) if order.due_date else None,
         }
 
-        # 1. Reverse previous stock impact ONLY if stock was actually posted
-        old_wh = order.target_warehouse
+        # 1. Net-delta stock validation & canonical locking (if previously stocked)
+        net_stock_deltas = {}
+        stocks_map = {}
         if was_stocked and old_wh:
-            old_items = list(order.items.select_related('product'))
-            qty_by_prod = {}
-            for old_item in old_items:
-                qty_by_prod[old_item.product_id] = qty_by_prod.get(old_item.product_id, Decimal('0.00')) + old_item.quantity
-            for prod_id, needed_qty in sorted(qty_by_prod.items()):
-                st = InventoryStock.objects.select_for_update().filter(warehouse=old_wh, product_id=prod_id).first()
-                if not st or st.qty_available < needed_qty:
-                    avail = st.qty_available if st else Decimal('0.00')
-                    raise ValidationError(
-                        f"لا يمكن تعديل أمر الشراء لأن الكمية المتاحة بالمخزن ({avail:,.2f}) أقل من الكمية السابقة بالطلب ({needed_qty:,.2f})."
-                    )
-            for old_item in old_items:
-                st = InventoryStock.objects.select_for_update().get(warehouse=old_wh, product=old_item.product)
-                st.qty_on_hand = st.qty_on_hand - old_item.quantity
-                st.save(update_fields=['qty_on_hand', 'updated_at'])
-                if old_item.product_batch_number or old_item.product_expiry_date:
-                    lot = InventoryLot.objects.select_for_update().filter(
-                        stock=st, batch_number=old_item.product_batch_number or "DEFAULT"
-                    ).first()
-                    if lot:
-                        lot.quantity = max(Decimal('0.00'), lot.quantity - old_item.quantity)
-                        lot.save(update_fields=['quantity'])
+            for pid, q in old_qty_by_prod.items():
+                net_stock_deltas[(old_wh.id, pid)] = net_stock_deltas.get((old_wh.id, pid), Decimal('0.00')) - q
+            for pid, q in new_qty_by_prod.items():
+                net_stock_deltas[(target_warehouse.id, pid)] = net_stock_deltas.get((target_warehouse.id, pid), Decimal('0.00')) + q
 
+            stocks_map = InventoryMemoService.lock_stocks_canonical(
+                net_stock_deltas.keys(), product_map=product_map
+            )
+            # Only negative deltas (reductions or warehouse move-outs) require checking qty_available!
+            for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
+                if delta < Decimal('0.00'):
+                    needed_deduct = abs(delta)
+                    st = stocks_map[(wh_id, pid)]
+                    if st.qty_available < needed_deduct:
+                        raise ValidationError(
+                            f"لا يمكن تقليل كمية الصنف '{product_map[pid].name}' لأن الرصيد المتاح بالمخزن "
+                            f"({st.qty_available:,.0f}) أقل من الفرق المطلوب خصمه ({needed_deduct:,.0f}) بسبب صرف جزء منه مسبقاً."
+                        )
+
+        # Update order header (preserve delivery_address / delivery_agent / delivery_time when not passed)
         order.supplier = supplier
         order.target_warehouse = target_warehouse
-        order.delivery_address = delivery_address
+        if delivery_address is not None:
+            order.delivery_address = delivery_address
         order.order_date = order_date or order.order_date
         order.expected_delivery_date = expected_delivery_date
         order.due_date = due_date
-        order.custom_discount_percentage = Decimal(str(custom_discount_percentage or 0))
-        order.shipping_fees = Decimal(str(shipping_fees or 0))
-        if delivery_agent:
+        order.custom_discount_percentage = custom_discount_percentage
+        order.shipping_fees = shipping_fees
+        if delivery_agent is not None:
             order.delivery_agent = delivery_agent
-        if delivery_time:
+        if delivery_time is not None:
             order.delivery_time = delivery_time
         order.notes = notes
         order.updated_by = user
@@ -305,56 +365,107 @@ class PurchaseOrderService:
             'shipping_fees', 'delivery_agent', 'delivery_time', 'notes', 'updated_by', 'updated_at'
         ])
 
-        # Replace line items
-        order.items.all().delete()
-        for idx, itm in enumerate(items_data, start=1):
-            PurchaseOrderItem.objects.create(
-                order=order,
-                item_order=idx,
-                product=itm['product'],
-                quantity=Decimal(str(itm['quantity'])),
-                unit_price=Decimal(str(itm['unit_price'])),
-                product_batch_number=itm.get('batch_number', ''),
-                product_expiry_date=itm.get('expiry_date') or None,
-                discount_percentage=Decimal(str(itm.get('discount_percentage', 0))),
-                tax_percentage=Decimal(str(itm.get('tax_percentage', 0)))
-            )
+        # Preserve existing PurchaseOrderItem IDs by product where possible (protects return FKs)
+        existing_by_prod = {}
+        for oi in old_items:
+            existing_by_prod.setdefault(oi.product_id, []).append(oi)
+
+        kept_item_ids = []
+        for idx, itm in enumerate(normalized_items, start=1):
+            pid = itm['product'].id
+            reuse_list = existing_by_prod.get(pid)
+            if reuse_list:
+                obj = reuse_list.pop(0)
+                obj.item_order = idx
+                obj.quantity = itm['quantity']
+                obj.unit_price = itm['unit_price']
+                obj.product_batch_number = itm['batch_number']
+                obj.product_expiry_date = itm['expiry_date']
+                obj.discount_percentage = itm['discount_percentage']
+                obj.tax_percentage = itm['tax_percentage']
+                obj.save()
+                kept_item_ids.append(obj.id)
+            else:
+                obj = PurchaseOrderItem.objects.create(
+                    order=order,
+                    item_order=idx,
+                    product=itm['product'],
+                    quantity=itm['quantity'],
+                    unit_price=itm['unit_price'],
+                    product_batch_number=itm['batch_number'],
+                    product_expiry_date=itm['expiry_date'],
+                    discount_percentage=itm['discount_percentage'],
+                    tax_percentage=itm['tax_percentage'],
+                )
+                kept_item_ids.append(obj.id)
+        order.items.exclude(id__in=kept_item_ids).delete()
 
         order.recalculate_totals()
 
-        # 2. Add new items to target warehouse stock ONLY if previously stocked
-        new_wh = order.target_warehouse
-        if was_stocked and new_wh:
-            for new_item in order.items.select_related('product'):
-                st, _ = InventoryStock.objects.select_for_update().get_or_create(
-                    warehouse=new_wh,
-                    product=new_item.product,
-                    defaults={'product_cost': new_item.unit_price, 'qty_on_hand': Decimal('0.00'), 'qty_reserved': Decimal('0.00')}
+        # Decision 1: Validate new net payable >= already paid amount
+        if has_payments:
+            total_paid = active_payments_qs.aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
+            total_returned = active_returns_qs.filter(
+                status__in=['settled', 'delivered', 'approved']
+            ).aggregate(s=Sum('grand_total'))['s'] or Decimal('0.00')
+            net_payable = max(Decimal('0.00'), order.grand_total - total_returned)
+            if net_payable < total_paid:
+                raise ValidationError(
+                    f"لا يمكن تقليل صافي قيمة أمر الشراء ({net_payable:,.2f} ج.م بعد المرتجعات) "
+                    f"عن إجمالي المدفوعات المسددة عليه بالفعل ({total_paid:,.2f} ج.م)."
                 )
-                stock_qty = Decimal(str(st.qty_on_hand or '0'))
-                stock_cost = Decimal(str(st.product_cost or '0'))
-                item_qty = Decimal(str(new_item.quantity))
-                item_price = Decimal(str(new_item.unit_price))
-                new_total_qty = stock_qty + item_qty
-                if new_total_qty > 0:
-                    weighted_avg_cost = (stock_qty * stock_cost + item_qty * item_price) / new_total_qty
-                    st.product_cost = weighted_avg_cost.quantize(Decimal('0.01'))
-                st.qty_on_hand = new_total_qty
-                st.save(update_fields=['qty_on_hand', 'product_cost', 'updated_at'])
-                if new_item.product_batch_number or new_item.product_expiry_date:
+
+        # 2. Apply net-delta stock & lot updates ONLY if previously stocked
+        if was_stocked and old_wh:
+            for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
+                if delta == Decimal('0.00'):
+                    continue
+                st = stocks_map[(wh_id, pid)]
+                if delta > Decimal('0.00'):
+                    old_q = Decimal(str(st.qty_on_hand or '0'))
+                    old_c = Decimal(str(st.product_cost or '0'))
+                    unit_p = new_cost_by_prod.get(pid, Decimal('0.00'))
+                    new_q = old_q + delta
+                    if new_q > Decimal('0.00') and unit_p > Decimal('0.00'):
+                        st.product_cost = ((old_q * old_c) + (delta * unit_p)) / new_q
+                    st.qty_on_hand = new_q
+                    st.save(update_fields=['qty_on_hand', 'product_cost', 'updated_at'])
+                else:
+                    st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand + delta)
+                    st.save(update_fields=['qty_on_hand', 'updated_at'])
+
+            # Net lot deltas
+            lot_deltas = {}
+            for (pid, b, exp), q in old_lot_qty.items():
+                lot_deltas[(old_wh.id, pid, b, exp)] = lot_deltas.get((old_wh.id, pid, b, exp), Decimal('0.00')) - q
+            for (pid, b, exp), q in new_lot_qty.items():
+                lot_deltas[(target_warehouse.id, pid, b, exp)] = lot_deltas.get((target_warehouse.id, pid, b, exp), Decimal('0.00')) + q
+
+            for (wh_id, pid, b, exp), ldelta in sorted(lot_deltas.items(), key=lambda x: (x[0][0], x[0][1], x[0][2])):
+                if ldelta == Decimal('0.00'):
+                    continue
+                st = stocks_map[(wh_id, pid)]
+                if ldelta > Decimal('0.00'):
                     lot, _ = InventoryLot.objects.select_for_update().get_or_create(
-                        stock=st,
-                        batch_number=new_item.product_batch_number or "DEFAULT",
-                        expiry_date=new_item.product_expiry_date,
+                        stock=st, batch_number=b, expiry_date=exp,
                         defaults={'quantity': Decimal('0.00')}
                     )
-                    lot.quantity += new_item.quantity
+                    lot.quantity += ldelta
                     lot.save(update_fields=['quantity'])
+                else:
+                    lot = InventoryLot.objects.select_for_update().filter(
+                        stock=st, batch_number=b, expiry_date=exp
+                    ).first() or InventoryLot.objects.select_for_update().filter(
+                        stock=st, batch_number=b
+                    ).first()
+                    if lot:
+                        lot.quantity = max(Decimal('0.00'), lot.quantity + ldelta)
+                        lot.save(update_fields=['quantity'])
 
-        # 3. Update InventoryMemo items
+        # 3. Sync InventoryMemo items
         if order.memo:
             order.memo.items.all().delete()
-            order.memo.warehouse = new_wh
+            order.memo.warehouse = target_warehouse
             order.memo.save(update_fields=['warehouse'])
             for itm in order.items.select_related('product'):
                 InventoryMemoItem.objects.create(
@@ -366,16 +477,19 @@ class PurchaseOrderService:
                     expiry_date=itm.product_expiry_date
                 )
 
-        # 4. Reconcile Vendor Account & Transactions ONLY if previously invoiced
+        # 4. Reconcile VendorAccount, VendorTransaction & VendorInstallment ONLY if previously invoiced
         if was_invoiced:
             if old_supplier.id != order.supplier.id:
                 old_acc = VendorAccount.get_or_create_for_supplier(old_supplier)
-                old_acc = VendorAccount.objects.select_for_update().get(pk=old_acc.pk)
+                new_acc = VendorAccount.get_or_create_for_supplier(order.supplier)
+                acc_ids = sorted([old_acc.pk, new_acc.pk])
+                locked_accs = {a.pk: a for a in VendorAccount.objects.select_for_update().filter(pk__in=acc_ids).order_by('pk')}
+                old_acc = locked_accs[old_acc.pk]
+                new_acc = locked_accs[new_acc.pk]
+
                 old_acc.current_balance -= old_grand_total
                 old_acc.save(update_fields=['current_balance', 'updated_at'])
 
-                new_acc = VendorAccount.get_or_create_for_supplier(order.supplier)
-                new_acc = VendorAccount.objects.select_for_update().get(pk=new_acc.pk)
                 if new_acc.credit_limit > Decimal('0.00') and (new_acc.current_balance + order.grand_total) > new_acc.credit_limit:
                     raise ValidationError("تجاوز الحد الائتماني المسموح به للمورد الجديد.")
                 new_acc.current_balance += order.grand_total
@@ -396,11 +510,48 @@ class PurchaseOrderService:
                 tx.credit = order.grand_total
                 tx.running_balance = account.current_balance
                 tx.save(update_fields=['account', 'credit', 'running_balance'])
-                inst = tx.installments.first()
+                inst = tx.installments.select_for_update().first()
                 if inst:
                     inst.total_amount = order.grand_total
                     inst.open_amount = max(Decimal('0.00'), order.grand_total - inst.closed_amount)
-                    inst.save(update_fields=['total_amount', 'open_amount'])
+                    inst.is_settled = (inst.open_amount == Decimal('0.00'))
+                    inst.save(update_fields=['total_amount', 'open_amount', 'is_settled'])
+
+        # 5. Build structured change diff for timeline & audit
+        changes = []
+        if old_supplier.id != supplier.id:
+            changes.append({'field': 'المورد', 'old': old_supplier.name, 'new': supplier.name})
+        if old_wh and old_wh.id != target_warehouse.id:
+            changes.append({'field': 'المخزن المستلم', 'old': old_wh.name, 'new': target_warehouse.name})
+        if old_custom_disc != custom_discount_percentage:
+            changes.append({'field': 'الخصم الإضافي %', 'old': f"{old_custom_disc}%", 'new': f"{custom_discount_percentage}%"})
+        if old_shipping != shipping_fees:
+            changes.append({'field': 'مصاريف الشحن', 'old': f"{old_shipping:,.2f}", 'new': f"{shipping_fees:,.2f}"})
+        if old_grand_total != order.grand_total:
+            changes.append({'field': 'الإجمالي النهائي', 'old': f"{old_grand_total:,.2f} ج.م", 'new': f"{order.grand_total:,.2f} ج.م"})
+        if old_notes != (notes or ''):
+            changes.append({'field': 'الملاحظات', 'old': old_notes or '—', 'new': notes or '—'})
+        for pid in sorted(set(old_qty_by_prod.keys()) | set(new_qty_by_prod.keys())):
+            oq = old_qty_by_prod.get(pid, Decimal('0.00'))
+            nq = new_qty_by_prod.get(pid, Decimal('0.00'))
+            op = old_price_by_prod.get(pid)
+            np = new_cost_by_prod.get(pid)
+            if oq != nq or (op is not None and np is not None and op != np):
+                old_desc = f"كمية {oq:,.0f}" + (f" × {op:,.2f}" if op is not None else "")
+                new_desc = f"كمية {nq:,.0f}" + (f" × {np:,.2f}" if np is not None else "")
+                changes.append({'field': f"صنف: {product_map[pid].name}", 'old': old_desc, 'new': new_desc})
+
+        from activities.models import ApprovalAuditLog
+        ApprovalAuditLog.objects.create(
+            record_type='purchase_order',
+            purchase_order=order,
+            action='edited_by_manager',
+            actor=user,
+            status_before=order.status,
+            status_after=order.status,
+            reason=f"تعديل أمر الشراء ({len(changes)} تغيير)",
+            changes=changes,
+        )
 
         new_values = {
             'supplier': order.supplier.name,
@@ -409,6 +560,7 @@ class PurchaseOrderService:
             'items_quantity': str(order.items_quantity),
             'grand_total': str(order.grand_total),
             'due_date': str(order.due_date) if order.due_date else None,
+            'changes': changes,
         }
 
         AuditLogService.log(
@@ -1140,7 +1292,8 @@ class PurchaseReturnOrderService:
             created_by=user,
             updated_by=user,
             status='settled',
-            dispatched_at=now_dt
+            dispatched_at=now_dt,
+            settled_at=now_dt
         )
 
         for idx, itm in enumerate(items_data, start=1):
@@ -1221,6 +1374,7 @@ class PurchaseReturnOrderService:
 
         # Immediate financial execution: debit note on VendorAccount & VendorTransaction (Requirement B2)
         account = VendorAccount.get_or_create_for_supplier(return_order.supplier)
+        account = VendorAccount.objects.select_for_update().get(pk=account.pk)
         new_balance = account.current_balance - return_order.grand_total
 
         tx = VendorTransaction.objects.create(
@@ -1281,6 +1435,285 @@ class PurchaseReturnOrderService:
                 'warehouse': return_order.warehouse.name,
                 'grand_total': str(return_order.grand_total)
             }
+        )
+        return return_order
+
+    @staticmethod
+    @transaction.atomic
+    def update_return_order(return_order: PurchaseReturnOrder, items_data, user, warehouse=None, order_date=None, delivery_agent=None, delivery_time=None, notes=None):
+        """
+        Net-delta editing for a PurchaseReturnOrder (non-cancelled, non-rejected):
+        - Validates returnable quantities against parent PurchaseOrder excluding this return order
+        - Reconciles outward stock & lots via net delta (canonical locking)
+        - Syncs linked InventoryMemo, VendorAccount, VendorTransaction & VendorInstallments
+        - Logs structured diff to ApprovalAuditLog & SecurityAuditLog
+        """
+        import re
+        from django.db.models import Sum
+        from inventory.services import InventoryMemoService
+
+        return_order = PurchaseReturnOrder.objects.select_for_update().get(pk=return_order.pk)
+        if return_order.status in ('cancelled', 'rejected'):
+            raise ValidationError("لا يمكن تعديل مرتجع مشتريات ملغى أو مرفوض.")
+        if not items_data:
+            raise ValidationError("يجب إضافة صنف واحد على الأقل في مرتجع المشتريات.")
+
+        parent_order = (
+            PurchaseOrder.objects.select_for_update().get(pk=return_order.purchase_order_id)
+            if return_order.purchase_order_id else None
+        )
+        new_wh = warehouse or return_order.warehouse
+        if not new_wh or not new_wh.is_active:
+            raise ValidationError("المخزن المحدد غير صالح أو معطل.")
+
+        old_wh = return_order.warehouse
+        old_grand_total = return_order.grand_total
+        was_stocked = bool(return_order.memo_id) or return_order.status in ('delivered', 'settled')
+        was_settled = (return_order.status == 'settled')
+
+        old_items = list(return_order.items.select_related('product', 'original_item'))
+        product_map = {oi.product_id: oi.product for oi in old_items}
+        old_qty_by_prod = {}
+        old_lot_qty = {}
+        for oi in old_items:
+            old_qty_by_prod[oi.product_id] = old_qty_by_prod.get(oi.product_id, Decimal('0.00')) + oi.quantity
+            if oi.product_batch_number:
+                lk = (oi.product_id, oi.product_batch_number.strip())
+                old_lot_qty[lk] = old_lot_qty.get(lk, Decimal('0.00')) + oi.quantity
+
+        normalized_items = []
+        new_qty_by_prod = {}
+        new_lot_qty = {}
+        qty_by_orig_item = {}
+
+        for idx, itm in enumerate(items_data, start=1):
+            product = itm['product']
+            product_map[product.id] = product
+            qty = parse_positive_integer_quantity(itm.get('quantity'), item_label=product.name)
+            unit_price = Decimal(str(itm.get('unit_price', 0)))
+            if unit_price < Decimal('0.00'):
+                raise ValidationError(f"سعر الوحدة للصنف '{product.name}' لا يمكن أن يكون سالباً.")
+            tax_pct = Decimal(str(itm.get('tax_percentage', 0)))
+            batch = (itm.get('batch_number') or '').strip()
+            expiry = itm.get('expiry_date') or None
+
+            orig_item = None
+            if parent_order:
+                orig_item_id = itm.get('original_item_id') or getattr(itm.get('original_item'), 'id', None)
+                if orig_item_id:
+                    orig_item = parent_order.items.select_for_update().filter(id=orig_item_id).first()
+                if not orig_item:
+                    orig_item = parent_order.items.select_for_update().filter(product=product).first()
+                if orig_item:
+                    qty_by_orig_item[orig_item.id] = qty_by_orig_item.get(orig_item.id, Decimal('0.00')) + qty
+                    other_returned = PurchaseReturnOrderItem.objects.filter(
+                        return_order__purchase_order=parent_order,
+                        original_item=orig_item,
+                    ).exclude(return_order=return_order).exclude(
+                        return_order__status__in=['cancelled', 'rejected']
+                    ).aggregate(s=Sum('quantity'))['s'] or Decimal('0.00')
+                    max_returnable = orig_item.quantity - other_returned
+                    if qty_by_orig_item[orig_item.id] > max_returnable:
+                        raise ValidationError(
+                            f"الكمية المرتجعة للصنف '{product.name}' ({qty_by_orig_item[orig_item.id]:,.0f}) "
+                            f"تتجاوز الكمية المتاحة للإرجاع ({max_returnable:,.0f})."
+                        )
+
+            new_qty_by_prod[product.id] = new_qty_by_prod.get(product.id, Decimal('0.00')) + qty
+            if batch:
+                lk = (product.id, batch)
+                new_lot_qty[lk] = new_lot_qty.get(lk, Decimal('0.00')) + qty
+
+            normalized_items.append({
+                'original_item': orig_item,
+                'item_order': idx,
+                'product': product,
+                'quantity': qty,
+                'unit_price': unit_price,
+                'batch_number': batch,
+                'expiry_date': expiry,
+                'tax_percentage': tax_pct,
+            })
+
+        # Net-delta stock reconciliation (purchase return is outward: +old_qty on old_wh, -new_qty on new_wh)
+        net_stock_deltas = {}
+        stocks_map = {}
+        if was_stocked and old_wh:
+            for pid, q in old_qty_by_prod.items():
+                net_stock_deltas[(old_wh.id, pid)] = net_stock_deltas.get((old_wh.id, pid), Decimal('0.00')) + q
+            for pid, q in new_qty_by_prod.items():
+                net_stock_deltas[(new_wh.id, pid)] = net_stock_deltas.get((new_wh.id, pid), Decimal('0.00')) - q
+
+            if net_stock_deltas:
+                stocks_map = InventoryMemoService.lock_stocks_canonical(
+                    net_stock_deltas.keys(), product_map=product_map
+                )
+                for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
+                    if delta < Decimal('0.00'):
+                        st = stocks_map[(wh_id, pid)]
+                        if st.qty_available < abs(delta):
+                            raise ValidationError(
+                                f"الرصيد المتاح من الصنف '{product_map[pid].name}' بالمخزن ({st.qty_available:,.0f}) "
+                                f"غير كافٍ لزيادة الكمية المرتجعة بمقدار ({abs(delta):,.0f})."
+                            )
+
+        # Update header & items
+        return_order.warehouse = new_wh
+        if order_date is not None:
+            return_order.order_date = order_date
+        if delivery_agent is not None:
+            return_order.delivery_agent = delivery_agent
+        if delivery_time is not None:
+            return_order.delivery_time = delivery_time
+        if notes is not None:
+            return_order.notes = notes
+        return_order.updated_by = user
+        return_order.save(update_fields=[
+            'warehouse', 'order_date', 'delivery_agent', 'delivery_time', 'notes', 'updated_by', 'updated_at'
+        ])
+
+        return_order.items.all().delete()
+        for itm in normalized_items:
+            PurchaseReturnOrderItem.objects.create(
+                return_order=return_order,
+                original_item=itm['original_item'],
+                item_order=itm['item_order'],
+                product=itm['product'],
+                quantity=itm['quantity'],
+                unit_price=itm['unit_price'],
+                product_batch_number=itm['batch_number'],
+                product_expiry_date=itm['expiry_date'],
+                tax_percentage=itm['tax_percentage'],
+            )
+        return_order.recalculate_totals()
+
+        # Apply net stock & lot deltas
+        if was_stocked and old_wh:
+            for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
+                if delta == Decimal('0.00'):
+                    continue
+                st = stocks_map[(wh_id, pid)]
+                st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand + delta)
+                st.save(update_fields=['qty_on_hand', 'updated_at'])
+
+            lot_deltas = {}
+            for (pid, b), q in old_lot_qty.items():
+                lot_deltas[(old_wh.id, pid, b)] = lot_deltas.get((old_wh.id, pid, b), Decimal('0.00')) + q
+            for (pid, b), q in new_lot_qty.items():
+                lot_deltas[(new_wh.id, pid, b)] = lot_deltas.get((new_wh.id, pid, b), Decimal('0.00')) - q
+            for (wh_id, pid, b), ldelta in sorted(lot_deltas.items()):
+                if ldelta == Decimal('0.00'):
+                    continue
+                st = stocks_map[(wh_id, pid)]
+                if ldelta > Decimal('0.00'):
+                    lot, _ = InventoryLot.objects.select_for_update().get_or_create(
+                        stock=st, batch_number=b, defaults={'quantity': Decimal('0.00')}
+                    )
+                    lot.quantity += ldelta
+                    lot.save(update_fields=['quantity'])
+                else:
+                    lot = InventoryLot.objects.select_for_update().filter(stock=st, batch_number=b).first()
+                    if lot:
+                        lot.quantity = max(Decimal('0.00'), lot.quantity + ldelta)
+                        lot.save(update_fields=['quantity'])
+
+            if return_order.memo:
+                return_order.memo.warehouse = new_wh
+                return_order.memo.save(update_fields=['warehouse'])
+                return_order.memo.items.all().delete()
+                for itm in return_order.items.select_related('product'):
+                    InventoryMemoItem.objects.create(
+                        memo=return_order.memo,
+                        product=itm.product,
+                        quantity=itm.quantity,
+                        unit_cost=itm.unit_price,
+                        batch_number=itm.product_batch_number,
+                        expiry_date=itm.product_expiry_date,
+                    )
+
+        # Reconcile VendorAccount, VendorTransaction & VendorInstallments
+        if was_settled:
+            account = VendorAccount.get_or_create_for_supplier(return_order.supplier)
+            account = VendorAccount.objects.select_for_update().get(pk=account.pk)
+            balance_delta = old_grand_total - return_order.grand_total
+            if balance_delta != Decimal('0.00'):
+                account.current_balance += balance_delta
+                account.last_transaction_date = timezone.now().date()
+                account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+
+            token_pat = re.compile(r'(^|[^\dA-Za-z])' + re.escape(return_order.order_number) + r'($|[^\dA-Za-z])')
+            tx = next(
+                (t for t in VendorTransaction.objects.filter(
+                    account=account, reason__in=['purchase_return', 'purchase_returns'],
+                    description__contains=return_order.order_number
+                ) if token_pat.search(t.description or '')),
+                None
+            )
+            if tx:
+                tx.debit = return_order.grand_total
+                tx.running_balance = account.current_balance
+                tx.save(update_fields=['debit', 'running_balance'])
+
+            if parent_order and balance_delta != Decimal('0.00'):
+                if balance_delta < Decimal('0.00'):
+                    rem = abs(balance_delta)
+                    for inst in VendorInstallment.objects.select_for_update().filter(
+                        transaction__purchase_order=parent_order, is_settled=False
+                    ).order_by('due_date'):
+                        if rem <= Decimal('0.00'):
+                            break
+                        take = min(inst.open_amount, rem)
+                        inst.closed_amount += take
+                        inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
+                        inst.is_settled = (inst.open_amount == Decimal('0.00'))
+                        inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
+                        rem -= take
+                else:
+                    rem = balance_delta
+                    for inst in VendorInstallment.objects.select_for_update().filter(
+                        transaction__purchase_order=parent_order, closed_amount__gt=Decimal('0.00')
+                    ).order_by('-due_date'):
+                        if rem <= Decimal('0.00'):
+                            break
+                        reopen = min(inst.closed_amount, rem)
+                        inst.closed_amount -= reopen
+                        inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
+                        inst.is_settled = (inst.open_amount == Decimal('0.00'))
+                        inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
+                        rem -= reopen
+
+        changes = []
+        if old_wh and old_wh.id != new_wh.id:
+            changes.append({'field': 'المخزن', 'old': old_wh.name, 'new': new_wh.name})
+        if old_grand_total != return_order.grand_total:
+            changes.append({'field': 'إجمالي المرتجع', 'old': f"{old_grand_total:,.2f} ج.م", 'new': f"{return_order.grand_total:,.2f} ج.م"})
+        for pid in sorted(set(old_qty_by_prod.keys()) | set(new_qty_by_prod.keys())):
+            oq = old_qty_by_prod.get(pid, Decimal('0.00'))
+            nq = new_qty_by_prod.get(pid, Decimal('0.00'))
+            if oq != nq:
+                changes.append({'field': f"صنف: {product_map[pid].name}", 'old': f"{oq:,.0f}", 'new': f"{nq:,.0f}"})
+
+        from activities.models import ApprovalAuditLog
+        ApprovalAuditLog.objects.create(
+            record_type='purchase_return',
+            purchase_return=return_order,
+            action='edited_by_manager',
+            actor=user,
+            status_before=return_order.status,
+            status_after=return_order.status,
+            reason=f"تعديل مرتجع المشتريات ({len(changes)} تغيير)",
+            changes=changes,
+        )
+
+        AuditLogService.log(
+            action_type='PURCHASE_RETURN_UPDATED',
+            module='purchases',
+            actor=user,
+            record_id=return_order.id,
+            record_name=f"{return_order.order_number} ({return_order.supplier.name})",
+            description=f"تعديل أمر إرجاع مشتريات {return_order.order_number} بإجمالي {return_order.grand_total:,.2f} ج.م",
+            previous_values={'grand_total': str(old_grand_total)},
+            new_values={'grand_total': str(return_order.grand_total), 'changes': changes},
         )
         return return_order
 
@@ -1713,6 +2146,22 @@ class PurchaseReturnOrderService:
             if matched_ids:
                 VendorTransaction.objects.filter(id__in=matched_ids).delete()
 
+            # Restore VendorInstallment allocations on parent purchase_order if linked
+            if return_order.purchase_order_id:
+                rem_restore = return_order.grand_total
+                for inst in VendorInstallment.objects.select_for_update().filter(
+                    transaction__purchase_order_id=return_order.purchase_order_id,
+                    closed_amount__gt=Decimal('0.00'),
+                ).order_by('-due_date'):
+                    if rem_restore <= Decimal('0.00'):
+                        break
+                    reducible = min(inst.closed_amount, rem_restore)
+                    inst.closed_amount -= reducible
+                    inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
+                    inst.is_settled = (inst.open_amount == Decimal('0.00'))
+                    inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
+                    rem_restore -= reducible
+
         # 4. Delete outward inventory memo
         if return_order.memo:
             memo = return_order.memo
@@ -1734,6 +2183,45 @@ class PurchaseReturnOrderService:
 
         return_order.delete()
         return True
+
+
+def build_purchase_order_timeline(order: PurchaseOrder):
+    """Builds a unified chronological Arabic timeline for a PurchaseOrder including edits and approvals."""
+    events = []
+    if order.created_at:
+        events.append({
+            'timestamp': order.created_at,
+            'title': 'إنشاء أمر الشراء',
+            'actor': order.created_by,
+            'icon': 'shopping_bag',
+            'color': 'brand',
+            'details': f"إجمالي الأمر: {order.grand_total:,.2f} ج.م",
+            'changes': [],
+        })
+
+    action_meta = {
+        'submitted': ('تقديم للاعتماد', 'send', 'amber'),
+        'approved': ('اعتماد واستلام وترحيل أمر الشراء', 'verified', 'emerald'),
+        'rejected': ('رفض أمر الشراء', 'cancel', 'rose'),
+        'resubmitted': ('إعادة تقديم للاعتماد', 'refresh', 'blue'),
+        'edited_by_manager': ('تعديل أمر الشراء', 'edit', 'amber'),
+        'status_changed': ('تحديث حالة الدفع / التنفيذ', 'sync_alt', 'blue'),
+        'cancelled': ('إلغاء أمر الشراء', 'block', 'rose'),
+    }
+    for log in order.approval_history.select_related('actor').order_by('created_at'):
+        if log.action == 'created':
+            continue
+        title, icon, color = action_meta.get(log.action, (log.get_action_display(), 'history', 'slate'))
+        events.append({
+            'timestamp': log.created_at,
+            'title': title,
+            'actor': log.actor,
+            'icon': icon,
+            'color': color,
+            'details': log.reason or '',
+            'changes': log.changes if isinstance(log.changes, list) else [],
+        })
+    return events
 
 
 def build_purchase_return_timeline(return_order):

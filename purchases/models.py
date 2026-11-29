@@ -184,31 +184,66 @@ class PurchaseOrder(models.Model):
 
     @classmethod
     def with_payment_totals(cls, queryset=None):
-        """Annotate PurchaseOrders with `_annotated_total_paid` in SQL to prevent N+1 queries."""
-        from django.db.models import DecimalField, Q, Sum, Value
+        """Annotate PurchaseOrders with SQL payment and settled-return totals using independent Subqueries."""
+        from django.db.models import DecimalField, OuterRef, Subquery, Sum, Value
         from django.db.models.functions import Coalesce
+        from treasury.models import VendorPayment
         qs = queryset if queryset is not None else cls.objects.all()
+
+        paid_subq = (
+            VendorPayment.objects.filter(purchase_order=OuterRef('pk'), status='cleared', is_reversed=False)
+            .values('purchase_order')
+            .annotate(total=Sum('amount'))
+            .values('total')[:1]
+        )
+        returned_subq = (
+            PurchaseReturnOrder.objects.filter(
+                purchase_order=OuterRef('pk'),
+                status__in=['settled', 'delivered', 'approved'],
+            )
+            .values('purchase_order')
+            .annotate(total=Sum('grand_total'))
+            .values('total')[:1]
+        )
         return qs.annotate(
             _annotated_total_paid=Coalesce(
-                Sum('vendor_payments__amount', filter=Q(vendor_payments__status='cleared')),
+                Subquery(paid_subq, output_field=DecimalField(max_digits=14, decimal_places=2)),
                 Value(Decimal('0.00')),
                 output_field=DecimalField(max_digits=14, decimal_places=2),
-            )
+            ),
+            _annotated_total_returned=Coalesce(
+                Subquery(returned_subq, output_field=DecimalField(max_digits=14, decimal_places=2)),
+                Value(Decimal('0.00')),
+                output_field=DecimalField(max_digits=14, decimal_places=2),
+            ),
         )
 
     @property
     def total_paid(self):
-        """Total settled/cleared vendor payments explicitly linked to this purchase order."""
+        """Total active (cleared, non-reversed) vendor payments explicitly linked to this purchase order."""
         annotated = getattr(self, '_annotated_total_paid', None)
         if annotated is not None:
             return annotated
-        res = self.vendor_payments.filter(status='cleared').aggregate(total=models.Sum('amount'))['total']
+        res = self.vendor_payments.filter(status='cleared', is_reversed=False).aggregate(total=models.Sum('amount'))['total']
+        return res or Decimal('0.00')
+
+    @property
+    def total_returned(self):
+        """Total value of approved/delivered/settled purchase returns linked to this order."""
+        annotated = getattr(self, '_annotated_total_returned', None)
+        if annotated is not None:
+            return annotated
+        res = self.return_orders.filter(status__in=['settled', 'delivered', 'approved']).aggregate(
+            total=models.Sum('grand_total')
+        )['total']
         return res or Decimal('0.00')
 
     @property
     def outstanding_balance(self):
-        """Remaining unpaid balance on this purchase order."""
-        return max(Decimal('0.00'), self.grand_total - self.total_paid)
+        """Remaining unpaid balance on this purchase order (accounts for linked returns and payments)."""
+        if self.status in ('cancelled', 'rejected') or self.payment_status == 'paid':
+            return Decimal('0.00')
+        return max(Decimal('0.00'), (self.grand_total or Decimal('0.00')) - self.total_paid - self.total_returned)
 
     @property
     def is_paid(self):
@@ -396,7 +431,7 @@ class PurchaseReturnOrder(models.Model):
 
     @property
     def payment_status_display_ar(self):
-        return self.status_display_ar
+        return self.status_label_ar
 
     @property
     def payment_status_badge_class(self):

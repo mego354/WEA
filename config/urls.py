@@ -69,11 +69,6 @@ urlpatterns = [
 
     path('vendor-payments/', treasury_views.vendor_payments_list, name='vendor_payments_alias'),
     path('vendor-payments/create/', treasury_views.vendor_payment_create, name='vendor_payment_create_alias'),
-    path('vendor-payment-requests/', treasury_views.vendor_payment_requests_list, name='vendor_payment_requests_alias'),
-    path('vendor-payment-requests/create/', treasury_views.vendor_payment_request_create, name='vendor_payment_request_create_alias'),
-    path('vendor-payment-requests/export/', treasury_views.vendor_payment_requests_export, name='vendor_payment_requests_export_alias'),
-    path('vendor-payment-requests/<int:pk>/', treasury_views.vendor_payment_request_detail, name='vendor_payment_request_detail_alias'),
-    path('vendor-payment-requests/<int:pk>/action/<str:action>/', treasury_views.vendor_payment_request_action, name='vendor_payment_request_action_alias'),
     path('accounting/vendors/', treasury_views.accounting_vendors_list, name='accounting_vendors_alias'),
     path('accounting/vendor-transactions/', treasury_views.vendor_transactions_list, name='vendor_transactions_alias'),
     path('accounting/customers/', sales_views.accounting_customers_list, name='accounting_customers_root_alias'),

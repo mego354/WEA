@@ -298,8 +298,8 @@ def purchase_order_edit(request, pk):
     if not can_user_access_object(request.user, order, 'edit'):
         return render_forbidden_response(request, "لا يمكنك تعديل هذا الطلب خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
 
-    if order.status in ['picked', 'settled', 'cancelled']:
-        messages.error(request, f"لا يمكن تعديل أمر الشراء في حالته الحالية ({order.get_status_display()}).")
+    if order.status == 'cancelled':
+        messages.error(request, "لا يمكن تعديل أمر شراء ملغى.")
         return redirect('purchase_order_detail', pk=order.pk)
 
     if request.method == 'POST':
@@ -308,10 +308,15 @@ def purchase_order_edit(request, pk):
         order_date = request.POST.get('order_date') or order.order_date
         expected_delivery_date = request.POST.get('expected_delivery_date') or None
         due_date = request.POST.get('due_date') or None
+        delivery_address_id = request.POST.get('delivery_address')
+        delivery_address_obj = None
+        if delivery_address_id and str(delivery_address_id).isdigit():
+            from contacts.models import ContactAddress
+            delivery_address_obj = ContactAddress.objects.filter(pk=int(delivery_address_id)).first()
         custom_discount_percentage = request.POST.get('custom_discount_percentage') or '0.00'
         shipping_fees = request.POST.get('shipping_fees') or '0.00'
-        delivery_agent = request.POST.get('delivery_agent', '').strip()
-        delivery_time = request.POST.get('delivery_time', '').strip()
+        delivery_agent = request.POST.get('delivery_agent')
+        delivery_time = request.POST.get('delivery_time')
         notes = request.POST.get('notes', '').strip()
 
         product_ids = request.POST.getlist('product_id[]')
@@ -320,6 +325,10 @@ def purchase_order_edit(request, pk):
         batch_numbers = request.POST.getlist('batch_number[]')
         expiry_dates = request.POST.getlist('expiry_date[]')
         discounts = request.POST.getlist('discount_percentage[]')
+        taxes = request.POST.getlist('tax_percentage[]')
+
+        # Preserve existing line tax_percentage if the form did not post tax_percentage[]
+        existing_tax_by_prod = {oi.product_id: oi.tax_percentage for oi in order.items.all()}
 
         items_data = []
         for i in range(len(product_ids)):
@@ -334,6 +343,7 @@ def purchase_order_edit(request, pk):
             batch = batch_numbers[i] if i < len(batch_numbers) else ''
             exp = expiry_dates[i] if (i < len(expiry_dates) and expiry_dates[i]) else None
             disc = Decimal(discounts[i] or '0') if i < len(discounts) else Decimal('0')
+            tax_pct = Decimal(taxes[i] or '0') if i < len(taxes) else existing_tax_by_prod.get(prod.id, Decimal('0'))
 
             items_data.append({
                 'product': prod,
@@ -341,7 +351,8 @@ def purchase_order_edit(request, pk):
                 'unit_price': price,
                 'batch_number': batch,
                 'expiry_date': exp,
-                'discount_percentage': disc
+                'discount_percentage': disc,
+                'tax_percentage': tax_pct,
             })
 
         if not supplier_id or not warehouse_id:
@@ -364,18 +375,17 @@ def purchase_order_edit(request, pk):
                 supplier=supplier,
                 target_warehouse=warehouse,
                 order_date=order_date,
+                delivery_address=delivery_address_obj,
                 expected_delivery_date=expected_delivery_date,
                 due_date=due_date,
                 items_data=items_data,
                 user=request.user,
                 custom_discount_percentage=Decimal(custom_discount_percentage),
                 shipping_fees=Decimal(shipping_fees),
+                delivery_agent=delivery_agent.strip() if delivery_agent is not None else None,
+                delivery_time=delivery_time.strip() if delivery_time is not None else None,
                 notes=notes
             )
-            if delivery_agent or delivery_time:
-                order.delivery_agent = delivery_agent
-                order.delivery_time = delivery_time
-                order.save(update_fields=['delivery_agent', 'delivery_time'])
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request
                 store_attachments_from_request(order, request)
@@ -434,12 +444,18 @@ def purchase_order_detail(request, pk):
         current_vendor_balance = Decimal('0.00')
 
     is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
-    can_approve = has_perm_or_admin(request.user, 'purchases:orders/approve') and (is_super or order.created_by_id != request.user.id)
-    can_edit = has_perm_or_admin(request.user, 'purchases:orders/edit') and can_user_access_object(request.user, order, 'edit')
+    can_approve = has_perm_or_admin(request.user, 'purchases:orders/approve') and can_user_access_object(request.user, order, 'approve')
+    can_edit = (
+        has_perm_or_admin(request.user, 'purchases:orders/edit') and
+        can_user_access_object(request.user, order, 'edit') and
+        order.status != 'cancelled'
+    )
     can_delete = has_perm_or_admin(request.user, 'purchases:orders/delete') and can_user_access_object(request.user, order, 'delete')
     can_manage_payment = has_perm_or_admin(request.user, 'purchases:orders/manage_payment_status')
     can_resubmit = (order.status == 'rejected') and (order.created_by_id == request.user.id or is_super)
     approval_history = order.approval_history.select_related('actor').order_by('-created_at')
+    from .services import build_purchase_order_timeline
+    timeline = build_purchase_order_timeline(order)
 
     context = {
         'order': order,
@@ -455,6 +471,7 @@ def purchase_order_detail(request, pk):
         'can_manage_payment': can_manage_payment,
         'can_resubmit': can_resubmit,
         'approval_history': approval_history,
+        'timeline': timeline,
     }
     return render(request, 'purchases/purchase_order_detail.html', context)
 
@@ -558,7 +575,7 @@ def purchase_order_update_status_ajax(request, pk):
 @require_permission('purchases:orders/edit')
 def purchase_order_add_comment(request, pk):
     order = get_object_or_404(PurchaseOrder, pk=pk)
-    if not can_user_access_object(request.user, order, 'view'):
+    if not can_user_access_object(request.user, order, 'edit'):
         return render_forbidden_response(request, "لا يمكنك التعليق على هذا الطلب خارج نطاق منطقتك الجغرافية.")
 
     if request.method == 'POST':
@@ -1051,7 +1068,7 @@ def purchase_return_order_detail(request, pk):
     # Linked debit transaction if settled
     linked_tx = VendorTransaction.objects.filter(
         account__supplier=return_order.supplier,
-        reason='purchase_return',
+        reason__in=['purchase_return', 'purchase_returns'],
         debit=return_order.grand_total
     ).first()
 
@@ -1059,9 +1076,14 @@ def purchase_return_order_detail(request, pk):
     timeline_events = build_purchase_return_timeline(return_order)
 
     can_approve = has_perm_or_admin(request.user, 'purchases:returns/approve') and can_user_access_object(request.user, return_order, 'approve')
-    can_deliver = has_perm_or_admin(request.user, 'purchases:returns/manage') and return_order.status == 'approved'
-    can_settle = has_perm_or_admin(request.user, 'purchases:returns/manage') and return_order.status == 'delivered'
-    can_cancel = has_perm_or_admin(request.user, 'purchases:returns/manage') and return_order.status in ['pending', 'approved']
+    can_deliver = has_perm_or_admin(request.user, 'purchases:returns/manage') and can_user_access_object(request.user, return_order, 'operate') and return_order.status == 'approved'
+    can_settle = has_perm_or_admin(request.user, 'purchases:returns/manage') and can_user_access_object(request.user, return_order, 'manage') and return_order.status == 'delivered'
+    can_cancel = has_perm_or_admin(request.user, 'purchases:returns/manage') and can_user_access_object(request.user, return_order, 'manage') and return_order.status in ['pending', 'approved']
+    can_edit = (
+        has_perm_or_admin(request.user, ['purchases:returns/edit', 'purchases:returns/manage']) and
+        can_user_access_object(request.user, return_order, 'edit') and
+        return_order.status not in ('cancelled', 'rejected')
+    )
     can_delete = has_perm_or_admin(request.user, 'purchases:returns/delete') and can_user_access_object(request.user, return_order, 'delete')
 
     context = {
@@ -1070,12 +1092,130 @@ def purchase_return_order_detail(request, pk):
         'status_choices': PurchaseReturnOrder.STATUS_CHOICES,
         'timeline_events': timeline_events,
         'can_approve': can_approve,
+        'can_edit': can_edit,
         'can_deliver': can_deliver,
         'can_settle': can_settle,
         'can_cancel': can_cancel,
         'can_delete': can_delete,
     }
     return render(request, 'purchases/purchase_return_order_detail.html', context)
+
+
+@require_permission(['purchases:returns/edit', 'purchases:returns/manage'])
+def purchase_return_order_edit(request, pk):
+    """Net-delta editing view for a PurchaseReturnOrder."""
+    return_order = get_object_or_404(
+        PurchaseReturnOrder.objects.select_related('supplier', 'purchase_order', 'warehouse')
+        .prefetch_related('items__product', 'items__original_item'),
+        pk=pk
+    )
+    if not can_user_access_object(request.user, return_order, 'edit'):
+        return render_forbidden_response(request, "لا يمكنك تعديل هذا المرتجع خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
+    if return_order.status in ('cancelled', 'rejected'):
+        messages.error(request, "لا يمكن تعديل مرتجع مشتريات ملغى أو مرفوض.")
+        return redirect('purchase_return_order_detail', pk=return_order.pk)
+
+    parent_order = return_order.purchase_order
+    editable_lines = []
+    if parent_order:
+        existing_by_orig = {it.original_item_id: it for it in return_order.items.all() if it.original_item_id}
+        existing_by_prod = {it.product_id: it for it in return_order.items.all()}
+        for oi in parent_order.items.select_related('product').all():
+            other_ret = PurchaseReturnOrderItem.objects.filter(
+                return_order__purchase_order=parent_order,
+                original_item=oi
+            ).exclude(return_order=return_order).exclude(
+                return_order__status__in=['cancelled', 'rejected']
+            ).aggregate(s=Sum('quantity'))['s'] or Decimal('0.00')
+            max_ret = max(Decimal('0.00'), oi.quantity - other_ret)
+            cur = existing_by_orig.get(oi.id) or existing_by_prod.get(oi.product_id)
+            editable_lines.append({
+                'product': oi.product,
+                'original_item_id': oi.id,
+                'current_qty': int(cur.quantity) if cur else 0,
+                'unit_price': cur.unit_price if cur else oi.unit_price,
+                'current_batch': cur.product_batch_number if cur else (oi.product_batch_number or ''),
+                'max_returnable': int(max_ret),
+            })
+    else:
+        for it in return_order.items.select_related('product').all():
+            editable_lines.append({
+                'product': it.product,
+                'original_item_id': None,
+                'current_qty': int(it.quantity),
+                'unit_price': it.unit_price,
+                'current_batch': it.product_batch_number or '',
+                'max_returnable': None,
+            })
+
+    warehouses = get_bounded_select_options(
+        ScopeResolutionService.get_scoped_choices(request.user, 'warehouses', 'purchases'),
+        selected_id=return_order.warehouse_id,
+        limit=100,
+    )
+
+    if request.method == 'POST':
+        wh_id = request.POST.get('warehouse')
+        order_date = request.POST.get('order_date') or return_order.order_date
+        delivery_agent = request.POST.get('delivery_agent', '').strip()
+        delivery_time = request.POST.get('delivery_time', '').strip()
+        notes = request.POST.get('notes', '').strip()
+
+        prod_ids = request.POST.getlist('product_id[]')
+        orig_ids = request.POST.getlist('original_item_id[]')
+        qtys = request.POST.getlist('quantity[]')
+        prices = request.POST.getlist('unit_price[]')
+        batches = request.POST.getlist('batch_number[]')
+
+        target_wh = get_object_or_404(Warehouse, id=wh_id) if wh_id else return_order.warehouse
+        if not can_user_access_object(request.user, target_wh, 'operate'):
+            return render_forbidden_response(request, "غير مصرح لك باستخدام هذا المخزن.")
+
+        items_data = []
+        for idx, pid in enumerate(prod_ids):
+            if not pid:
+                continue
+            raw_q = (qtys[idx] if idx < len(qtys) else '0').strip()
+            try:
+                q_dec = Decimal(raw_q or '0')
+            except Exception:
+                q_dec = Decimal('0')
+            if q_dec <= Decimal('0'):
+                continue
+            prod = Product.objects.filter(id=pid).first()
+            if not prod:
+                continue
+            oid = orig_ids[idx] if idx < len(orig_ids) and orig_ids[idx] else None
+            price_val = Decimal(prices[idx] or '0') if idx < len(prices) else Decimal('0')
+            items_data.append({
+                'product': prod,
+                'original_item_id': int(oid) if oid else None,
+                'quantity': q_dec,
+                'unit_price': price_val,
+                'batch_number': batches[idx].strip() if idx < len(batches) else '',
+            })
+
+        try:
+            PurchaseReturnOrderService.update_return_order(
+                return_order=return_order,
+                items_data=items_data,
+                user=request.user,
+                warehouse=target_wh,
+                order_date=order_date,
+                delivery_agent=delivery_agent,
+                delivery_time=delivery_time,
+                notes=notes,
+            )
+            messages.success(request, f"تم تعديل مرتجع المشتريات {return_order.order_number} وتسوية المخزن وحساب المورد بنجاح.")
+            return redirect('purchase_return_order_detail', pk=return_order.pk)
+        except ValidationError as e:
+            messages.error(request, str(e.message if hasattr(e, 'message') else e))
+
+    return render(request, 'purchases/purchase_return_order_edit.html', {
+        'return_order': return_order,
+        'editable_lines': editable_lines,
+        'warehouses': warehouses,
+    })
 
 
 @require_permission('purchases:returns/delete')
@@ -1221,8 +1361,6 @@ def purchase_return_orders_export(request):
     'purchases:returns/create',
     'treasury:payments/list',
     'treasury:payments/create',
-    'treasury:payment_requests/list',
-    'treasury:payment_requests/create',
     'treasury:vendors/transactions',
     'treasury:vendors/accounting',
 ])
@@ -1272,9 +1410,6 @@ def purchases_warehouses_search_api(request):
 @require_permission([
     'treasury:payments/list',
     'treasury:payments/create',
-    'treasury:payment_requests/list',
-    'treasury:payment_requests/create',
-    'treasury:payment_requests/execute',
     'treasury:vaults/view',
     'treasury:vaults/transfer',
     'treasury:transactions/list',
@@ -1304,7 +1439,6 @@ def purchases_vaults_search_api(request):
     'purchases:orders/list',
     'purchases:returns/create',
     'treasury:payments/create',
-    'treasury:payment_requests/create',
 ])
 def purchases_orders_search_api(request):
     """Scoped supplier-filtered smart-search API for PurchaseOrder dropdowns."""

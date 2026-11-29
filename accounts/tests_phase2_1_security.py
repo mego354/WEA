@@ -19,7 +19,7 @@ from master_data.models import ApprovalRequestType, Area, CompanyProfile, Expens
 from master_data.templatetags.erp_tags import can_access_module_filter, has_permission_filter
 from purchases.models import PurchaseOrder
 from sales.models import CustomerAccount, CustomerTransaction, SalesOrder, SalesOrderItem, SalesReturnOrder
-from treasury.models import Vault, VendorPaymentRequest
+from treasury.models import Vault
 
 
 class Phase21SecurityPermissionsScopeTests(TestCase):

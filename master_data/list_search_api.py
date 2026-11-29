@@ -261,13 +261,12 @@ def list_suggestions_api(request):
                 'subtext': obj.role.display_name if obj.role else '',
             })
 
-    elif module in ('vendor_payments', 'vendor_payment_requests'):
-        perm = 'treasury:payments/list' if module == 'vendor_payments' else 'treasury:payments/requests'
-        if not has_perm_or_admin(request.user, perm):
+    elif module == 'vendor_payments':
+        if not has_perm_or_admin(request.user, 'treasury:payments/list'):
             return JsonResponse({'error': 'غير مصرح'}, status=403)
-        from treasury.models import VendorPayment, VendorPaymentRequest
-        model_cls = VendorPayment if module == 'vendor_payments' else VendorPaymentRequest
-        m_key = 'vendorpayment' if module == 'vendor_payments' else 'vendorpaymentrequest'
+        from treasury.models import VendorPayment
+        model_cls = VendorPayment
+        m_key = 'vendorpayment'
         qs = get_scoped_queryset(model_cls.objects.select_related('supplier').order_by('-id'), request.user, m_key)
         qs = filter_by_arabic_search(qs, ['supplier__name'], q, numeric_id_field='serial_num')
         for obj in qs[:limit]:

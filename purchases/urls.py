@@ -15,6 +15,7 @@ urlpatterns = [
     path('api/search/orders/', views.purchases_orders_search_api, name='purchases_orders_search_api'),
     path('api/order-details/<int:order_id>/', views.purchases_order_return_details_api, name='purchases_order_return_details_api'),
     path('returns/<int:pk>/', views.purchase_return_order_detail, name='purchase_return_order_detail'),
+    path('returns/<int:pk>/edit/', views.purchase_return_order_edit, name='purchase_return_order_edit'),
     path('returns/<int:pk>/delete/', views.purchase_return_order_delete, name='purchase_return_order_delete'),
     path('returns/<int:pk>/action/<str:action>/', views.purchase_return_order_action, name='purchase_return_order_action'),
     path('returns/<int:pk>/print/', views.purchase_return_order_print, name='purchase_return_order_print'),

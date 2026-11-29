@@ -292,7 +292,7 @@ def home_view(request):
     can_view_treasury_vaults = has_perm_or_admin(user, ['treasury:vaults/view'])
     can_view_treasury_vendors = has_perm_or_admin(user, ['treasury:vendors/accounting'])
     can_view_contacts = has_perm_or_admin(user, ['contacts:contacts/list', 'contacts:contacts/view'])
-    can_view_inventory = has_perm_or_admin(user, ['inventory:stocks/view', 'inventory:warehouses/view'])
+    can_view_inventory = has_perm_or_admin(user, ['inventory:stocks/view', 'inventory:warehouses/manage'])
     can_view_activities = has_perm_or_admin(user, ['activities:visits/list', 'activities:visits/view'])
 
     # Scope-governed representative selection
@@ -552,7 +552,10 @@ def home_view(request):
         scoped_whs = get_scoped_queryset(Warehouse.objects.filter(is_active=True), user, 'warehouse')
         if selected_rep:
             scoped_whs = scoped_whs.filter(assigned_user=selected_rep)
-        rep_stock_qty = InventoryStock.objects.filter(warehouse__in=scoped_whs).aggregate(total=Sum('qty_on_hand'))['total'] or Decimal('0.00')
+        from django.db.models import ExpressionWrapper, F, DecimalField as DField
+        rep_stock_qty = InventoryStock.objects.filter(warehouse__in=scoped_whs).aggregate(
+            total=Sum(ExpressionWrapper(F('qty_on_hand') - F('qty_reserved'), output_field=DField(max_digits=14, decimal_places=2)))
+        )['total'] or Decimal('0.00')
         kpi_cards.append({'id': 'rep_stock_stats', 'title': 'كمية المخزون المتاح', 'amount': f"{rep_stock_qty:,.0f} قطعة", 'subtitle': f"{scoped_whs.count()} مخزن"})
 
     if can_view_activities:

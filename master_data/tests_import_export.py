@@ -111,7 +111,7 @@ class AllImportExportEndToEndTests(TestCase):
             'purchase_orders_export', 'purchase_return_orders_export',
             'sales_orders_export', 'collections_export', 'accounting_customers_export',
             'customer_transactions_export', 'sales_return_orders_export',
-            'vendor_payments_export', 'vendor_payment_requests_export', 'accounting_vendors_export',
+            'vendor_payments_export', 'accounting_vendors_export',
             'vendor_transactions_export', 'vaults_export', 'vault_transactions_export',
             'performance_overview_export',
         ]

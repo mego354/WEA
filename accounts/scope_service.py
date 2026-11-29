@@ -42,7 +42,6 @@ class ScopeResolutionService:
         'vault': 'treasury',
         'vaulttransaction': 'treasury',
         'vendorpayment': 'treasury',
-        'vendorpaymentrequest': 'treasury',
         'vendortransaction': 'treasury',
         'vendoraccount': 'treasury',
         'stocklot': 'inventory',
@@ -730,8 +729,8 @@ class ScopeResolutionService:
             scoped_vaults = cls.get_scoped_queryset(Vault.objects.all(), user, 'vault', scope_type)
             return queryset.filter(vault__in=scoped_vaults)
 
-        # 15. Treasury: VendorPayment, VendorPaymentRequest & VendorTransaction
-        elif m_name in ['vendorpayment', 'vendorpaymentrequest']:
+        # 15. Treasury: VendorPayment & VendorTransaction
+        elif m_name == 'vendorpayment':
             if scope == 'own':
                 return queryset.filter(created_by=user)
             elif scope == 'brick':
@@ -917,7 +916,6 @@ class ScopeResolutionService:
                 'purchaseorder': 'purchases:orders/approve',
                 'purchasereturnorder': 'purchases:returns/approve',
                 'producttransferrequest': 'inventory:transfers/approve',
-                'vendorpaymentrequest': 'treasury:payment_requests/approve',
                 'vaulttransaction': 'treasury:transactions/approve',
             }
             req_perm = approve_perm_map.get(m_name)
@@ -980,7 +978,6 @@ class ScopeResolutionService:
                     has_perm_or_admin(user, 'treasury:vaults/transfer')
                     or has_perm_or_admin(user, 'treasury:transactions/create')
                     or has_perm_or_admin(user, 'treasury:payments/create')
-                    or has_perm_or_admin(user, 'treasury:payment_requests/execute')
                 ):
                     return False
                 if obj.assigned_user_id == user.id:

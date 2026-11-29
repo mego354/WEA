@@ -384,9 +384,9 @@ class PurchasesModelsAndViewsTestCase(TestCase):
         resp_pay = self.client.get('/vendor-payments/')
         self.assertEqual(resp_pay.status_code, 200)
 
-        # /vendor-payment-requests/
+        # Obsolete /vendor-payment-requests/ removed -> 404
         resp_req = self.client.get('/vendor-payment-requests/')
-        self.assertEqual(resp_req.status_code, 200)
+        self.assertEqual(resp_req.status_code, 404)
 
         # /accounting/vendors/
         resp_vnd = self.client.get('/accounting/vendors/')
@@ -534,8 +534,7 @@ class PurchaseOrderLifecycleAndSettlementTests(TestCase):
         self.assertTrue(po.is_paid)
 
     def test_vendor_payment_overpayment_rejected(self):
-        """Account-level Single Source of Truth: vendor payments are NOT capped by per-order debt,
-        but still reject non-positive amounts and cancelled purchase orders."""
+        """Order-linked vendor payments are strictly capped at PO remaining balance; free payments remain uncapped."""
         po = PurchaseOrderService.create_order(
             supplier=self.supplier,
             target_warehouse=self.warehouse,
@@ -545,14 +544,25 @@ class PurchaseOrderLifecycleAndSettlementTests(TestCase):
         )
         self.assertEqual(po.grand_total, Decimal('400.00'))
 
-        # Paying 500 EGP (e.g., covering opening balance + PO) succeeds without per-order cap
+        # Paying 500 EGP linked to a 400 EGP PO is rejected by backend cap
+        with self.assertRaises(ValidationError):
+            TreasuryService.record_vendor_payment(
+                supplier=self.supplier,
+                vault=self.vault,
+                amount=Decimal('500.00'),
+                payment_method='cash',
+                user=self.accountant,
+                purchase_order=po
+            )
+
+        # Free payment (no PO) succeeds uncapped at order level
         vp = TreasuryService.record_vendor_payment(
             supplier=self.supplier,
             vault=self.vault,
             amount=Decimal('500.00'),
             payment_method='cash',
             user=self.accountant,
-            purchase_order=po
+            purchase_order=None
         )
         self.assertEqual(vp.amount, Decimal('500.00'))
 

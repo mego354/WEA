@@ -371,7 +371,6 @@ ATTACHMENT_MODEL_MAP = {
     'purchaseorder': ('purchases', 'PurchaseOrder', 'purchaseorder', ['purchases:orders/view', 'purchases:orders/list'], ['purchases:orders/create', 'purchases:orders/edit'], ['purchases:orders/edit', 'purchases:orders/delete']),
     'purchasereturnorder': ('purchases', 'PurchaseReturnOrder', 'purchasereturnorder', ['purchases:returns/view', 'purchases:returns/list'], ['purchases:returns/create', 'purchases:returns/edit'], ['purchases:returns/edit', 'purchases:returns/delete']),
     'vendorpayment': ('treasury', 'VendorPayment', 'vendorpayment', ['treasury:payments/list'], ['treasury:payments/create'], ['treasury:payments/create']),
-    'vendorpaymentrequest': ('treasury', 'VendorPaymentRequest', 'vendorpaymentrequest', ['treasury:payments/requests'], ['treasury:payment_requests/create'], ['treasury:payment_requests/create']),
     'inventorymemo': ('inventory', 'InventoryMemo', 'inventorymemo', ['inventory:stocks/view', 'inventory:memos/manage'], ['inventory:memos/manage'], ['inventory:memos/manage']),
     'producttransferrequest': ('inventory', 'ProductTransferRequest', 'producttransferrequest', ['inventory:transfers/view', 'inventory:transfers/list'], ['inventory:transfers/create'], ['inventory:transfers/create']),
     'vaulttransaction': ('treasury', 'VaultTransaction', 'vaulttransaction', ['treasury:transactions/list', 'treasury:vaults/view'], ['treasury:transactions/create', 'treasury:transactions/edit', 'treasury:vaults/transfer'], ['treasury:transactions/edit']),

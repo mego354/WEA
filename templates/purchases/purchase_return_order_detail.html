@@ -43,7 +43,14 @@
 
         <!-- Action Buttons -->
         <div class="flex items-center gap-2 flex-wrap">
-            {% if return_order.status == 'pending' and request.user|has_permission:'purchases:returns/approve' and return_order.created_by_id != request.user.id %}
+            {% if can_edit %}
+            <a href="{% url 'purchase_return_order_edit' return_order.id %}"
+               class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-xs font-bold shadow-xs transition-colors">
+                <span class="material-symbols-outlined text-base">edit</span>
+                <span>تعديل المرتجع</span>
+            </a>
+            {% endif %}
+            {% if return_order.status == 'pending' and request.user|has_permission:'purchases:returns/approve' %}
             <form method="POST" action="{% url 'purchase_return_order_action' return_order.id 'approve' %}" class="inline">
                 {% csrf_token %}
                 <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white rounded-xl text-xs font-bold shadow-xs transition-colors">
@@ -72,7 +79,7 @@
                         <span class="material-symbols-outlined text-base text-slate-500">print</span>
                         <span>نسخة للطباعة</span>
                     </a>
-                    {% if return_order.status == 'pending' and request.user|has_permission:'purchases:returns/approve' and return_order.created_by_id != request.user.id %}
+                    {% if return_order.status == 'pending' and request.user|has_permission:'purchases:returns/approve' %}
                     <button type="button" onclick="openRejectModal()"
                             class="w-full text-right px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2">
                         <span class="material-symbols-outlined text-base">cancel</span>
@@ -272,11 +279,18 @@
                         </div>
 
                         <div class="text-[11px] text-slate-500 mt-1">
-                            {% if event.user %}
-                            بواسطة: <span class="font-bold text-slate-700">{{ event.user }}</span>
+                            {% if event.actor %}
+                            بواسطة: <span class="font-bold text-slate-700">{{ event.actor }}</span>
                             {% endif %}
-                            {% if event.notes %}
-                            <p class="text-slate-600 bg-slate-50 p-2 rounded mt-1 border border-slate-100">{{ event.notes }}</p>
+                            {% if event.details %}
+                            <p class="text-slate-600 bg-slate-50 p-2 rounded mt-1 border border-slate-100">{{ event.details }}</p>
+                            {% endif %}
+                            {% if event.changes %}
+                            <ul class="mt-1.5 space-y-1 text-[11px] text-slate-600 bg-white rounded-lg p-2 border border-slate-200/60">
+                                {% for ch in event.changes %}
+                                <li><span class="font-bold text-slate-800">{{ ch.field }}:</span> {{ ch.old }} <span class="text-slate-400">←</span> <span class="font-bold text-[#27bebe]">{{ ch.new }}</span></li>
+                                {% endfor %}
+                            </ul>
                             {% endif %}
                         </div>
                     </div>
