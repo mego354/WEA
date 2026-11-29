@@ -803,14 +803,20 @@ class VendorPaymentRequestService:
             if purchase_order.status == 'cancelled':
                 raise ValidationError("لا يمكن إنشاء طلب سداد لأمر شراء ملغى.")
 
+        from accounts.permissions import has_perm_or_admin
+        can_auto_approve = bool(user and has_perm_or_admin(user, 'treasury:payment_requests/approve'))
+        now_dt = timezone.now()
+
         req = VendorPaymentRequest.objects.create(
             supplier=supplier,
             purchase_order=purchase_order,
             amount=amount,
             preferred_vault=preferred_vault,
-            request_date=request_date or timezone.now().date(),
+            request_date=request_date or now_dt.date(),
             notes=notes,
-            status='pending',
+            status='approved' if can_auto_approve else 'pending',
+            approved_by=user if can_auto_approve else None,
+            approved_at=now_dt if can_auto_approve else None,
             created_by=user
         )
 
@@ -818,11 +824,15 @@ class VendorPaymentRequestService:
         ApprovalAuditLog.objects.create(
             record_type='payment_request',
             payment_request=req,
-            action='submitted',
+            action='approved' if can_auto_approve else 'submitted',
             actor=user,
             status_before='',
-            status_after='pending',
-            reason=f"إنشاء طلب سداد مورد بمبلغ {amount:,.2f} ج.م" + (f" لأمر الشراء {purchase_order.order_number}" if purchase_order else "")
+            status_after=req.status,
+            reason=(
+                f"إنشاء واعتماد تلقائي لطلب سداد مورد بمبلغ {amount:,.2f} ج.م"
+                if can_auto_approve else
+                f"إنشاء طلب سداد مورد بمبلغ {amount:,.2f} ج.م"
+            ) + (f" لأمر الشراء {purchase_order.order_number}" if purchase_order else "")
         )
 
         AuditLogService.log(
@@ -848,8 +858,9 @@ class VendorPaymentRequestService:
         if req.status != 'pending':
             raise ValidationError(f"لا يمكن اعتماد طلب سداد بحالة '{req.status_display_ar}'.")
 
-        if req.created_by_id == user.id and not (user.is_superuser or getattr(user, 'is_super_admin', False)):
-            raise ValidationError("لا يمكنك اعتماد طلب سداد قمت بإنشائه بنفسك.")
+        from accounts.permissions import has_perm_or_admin
+        if not has_perm_or_admin(user, 'treasury:payment_requests/approve'):
+            raise ValidationError("ليس لديك صلاحية اعتماد طلبات سداد الموردين.")
 
         req.status = 'approved'
         req.approved_by = user
@@ -885,8 +896,9 @@ class VendorPaymentRequestService:
         if req.status != 'pending':
             raise ValidationError(f"لا يمكن رفض طلب سداد بحالة '{req.status_display_ar}'.")
 
-        if req.created_by_id == user.id and not (user.is_superuser or getattr(user, 'is_super_admin', False)):
-            raise ValidationError("لا يمكنك رفض طلب سداد قمت بإنشائه بنفسك.")
+        from accounts.permissions import has_perm_or_admin
+        if not has_perm_or_admin(user, 'treasury:payment_requests/approve'):
+            raise ValidationError("ليس لديك صلاحية رفض طلبات سداد الموردين.")
 
         req.status = 'rejected'
         req.rejection_reason = reason or "تم الرفض بواسطة الإدارة"

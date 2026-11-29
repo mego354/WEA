@@ -70,7 +70,7 @@ class ContactsExcelImporter(BaseExcelImporter):
         ColumnSpec('contact_type', 'النوع', required=False, aliases=['نوع الجهة', 'type'], sample='عميل', rules_ar='عميل / مورد / كلاهما / أخرى (الافتراضي: عميل).', width=16),
         ColumnSpec('status', 'الحالة', required=False, aliases=['حالة العميل', 'contact_status'], sample='Customer', rules_ar='Customer / Lead / Inactive (الافتراضي: Customer).', width=16),
         ColumnSpec('code', 'الكود', required=False, aliases=['كود العميل', 'كود المورد'], sample='C-1001', rules_ar='اختياري؛ يُستخدم لمطابقة وتحديث السجلات القائمة.', width=16),
-        ColumnSpec('area', 'المنطقة الرئيسية', required=False, aliases=['المحافظة', 'governorate', 'main_area'], sample='القاهرة', rules_ar='يجب أن تكون منطقة موجودة ومصرح بها ضمن نطاقك.', width=20),
+        ColumnSpec('area', 'المنطقة الرئيسية', required=False, aliases=['المحافظة', 'governorate', 'main_area'], sample='محافظة القاهرة', rules_ar='يجب أن تكون منطقة موجودة ومصرح بها ضمن نطاقك.', width=20),
         ColumnSpec('brick', 'المنطقة الفرعية (البريك)', required=False, aliases=['البريك', 'subarea'], sample='مدينة نصر', rules_ar='يجب أن يكون بريك موجود ضمن نطاقك.', width=22),
         ColumnSpec('mobile', 'الموبايل', required=False, aliases=['الهاتف المحمول', 'phone'], sample='01012345678', rules_ar='رقم الجوال للتواصل.', width=18),
         ColumnSpec('credit_limit', 'الحد الائتماني', required=False, aliases=['الائتمان'], sample='25000', rules_ar='رقم غير سالب (ج.م).', width=16),
@@ -443,7 +443,7 @@ class AreasExcelImporter(BaseExcelImporter):
     back_url_name = 'areas_settings'
     columns = [
         ColumnSpec('name', 'اسم المنطقة / البريك', required=True, aliases=['الاسم', 'المنطقة'], sample='مدينة نصر', rules_ar='اسم المحافظة أو البريك (إلزامي).', width=28),
-        ColumnSpec('parent', 'المنطقة الرئيسية (المحافظة)', required=False, aliases=['المحافظة', 'parent_name'], sample='القاهرة', rules_ar='اتركه فارغاً إذا كان الصف يمثل محافظة رئيسية، أو اكتب اسم المحافظة الأم للبريك.', width=28),
+        ColumnSpec('parent', 'المنطقة الرئيسية (المحافظة)', required=False, aliases=['المحافظة', 'parent_name'], sample='محافظة القاهرة', rules_ar='اتركه فارغاً إذا كان الصف يمثل محافظة رئيسية، أو اكتب اسم المحافظة الأم للبريك.', width=28),
     ]
 
     def prepare_context(self) -> None:
@@ -526,7 +526,7 @@ class WarehousesExcelImporter(BaseExcelImporter):
     columns = [
         ColumnSpec('name', 'اسم المخزن', required=True, aliases=['المخزن'], sample='مخزن شرق القاهرة', rules_ar='اسم المخزن (إلزامي).', width=28),
         ColumnSpec('code', 'كود المخزن', required=False, aliases=['الكود'], sample='WH-CAI-02', rules_ar='كود فريد اختياري.', width=16),
-        ColumnSpec('area', 'المنطقة', required=False, aliases=['المحافظة'], sample='القاهرة', rules_ar='منطقة موجودة ضمن نطاقك.', width=20),
+        ColumnSpec('area', 'المنطقة', required=False, aliases=['المحافظة'], sample='محافظة القاهرة', rules_ar='منطقة موجودة ضمن نطاقك.', width=20),
         ColumnSpec('assigned_user', 'المندوب / المسؤول (البريد أو الكود)', required=False, aliases=['المندوب', 'المستخدم'], sample='rep@wea.com', rules_ar='اختياري؛ البريد الإلكتروني أو كود المستخدم.', width=26),
         ColumnSpec('is_main', 'مخزن رئيسي؟', required=False, sample='لا', rules_ar='نعم / لا.', width=14),
         ColumnSpec('address', 'العنوان', required=False, sample='مدينة نصر', rules_ar='عنوان المخزن الاختياري.', width=28),

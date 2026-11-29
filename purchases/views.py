@@ -614,14 +614,9 @@ def purchase_order_action(request, pk, action):
 
     order = get_object_or_404(PurchaseOrder, pk=pk)
 
-    # Scoping and self-approval checks
+    # Scoping checks
     if not can_user_access_object(request.user, order, action):
         return render_forbidden_response(request, "لا يمكنك تنفيذ هذا الإجراء خارج نطاق منطقتك الجغرافية المصرح بها.")
-
-    if action in ['approve', 'reject', 'disapprove']:
-        if order.created_by_id == request.user.id and not (request.user.is_superuser or getattr(request.user, 'is_super_admin', False)):
-            messages.error(request, "لا يمكن لمنشئ أمر الشراء اعتماده أو رفضه بنفسه (مبدأ الرقابة الثنائية).")
-            return redirect('purchase_order_detail', pk=order.pk)
 
     is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
 

@@ -1821,12 +1821,10 @@ def planned_visits_bulk_add(request):
             defaults={'created_by': request.user}
         )
 
-        # Plan-Based Architecture (Requirement 4): Distinct VisitPlan with unique plan_id
+        # Plan-Based Architecture: Any user with approve permission auto-approves immediately
         has_approval_perm = has_perm_or_admin(request.user, 'activities:visits/approve')
-        is_self = (assignee.id == request.user.id)
-        is_super = (request.user.is_superuser or getattr(request.user, 'is_super_admin', False))
 
-        if not has_approval_perm or (is_self and not is_super):
+        if not has_approval_perm:
             plan_approval_status = 'pending'
             plan_approved_by = None
             plan_approved_at = None
@@ -3938,7 +3936,7 @@ def visit_action(request, pk, action):
 
     elif action in ('approve', 'disapprove', 'reject'):
         if not can_user_approve_contact_visit(request.user, visit.contact) or not can_user_access_object(request.user, visit, action):
-            msg = "غير مصرح لك باتخاذ إجراء اعتماد على هذه الزيارة (خارج نطاق مسؤوليتك الإقليمية أو المندوب العادي لا يمكنه اعتماد زيارته الخاصة)."
+            msg = "غير مصرح لك باتخاذ إجراء اعتماد على هذه الزيارة (خارج نطاق مسؤوليتك الإقليمية أو صلاحيتك)."
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=403)
             messages.error(request, msg)

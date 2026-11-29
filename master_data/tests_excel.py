@@ -197,3 +197,21 @@ class GlobalExcelImportExportTests(TestCase):
         p_importer.prepare_context()
         self.assertIn('صيدلية نشطة إكسل', p_importer._eligible_contacts)
         self.assertNotIn('صيدلية موقوفة إكسل', p_importer._eligible_contacts)
+
+    def test_template_download_no_loader_and_accurate_area_sample(self):
+        """Template download links bypass the global loader and area samples use canonical 'محافظة القاهرة'."""
+        self.client.force_login(self.superadmin)
+        page_resp = self.client.get(reverse('excel_import', kwargs={'entity': 'planned_visits'}))
+        self.assertEqual(page_resp.status_code, 200)
+        html = page_resp.content.decode('utf-8')
+        self.assertIn('download data-no-loader', html)
+        self.assertIn(r'\/template\/', html)
+
+        for entity, col_key in (('contacts', 'area'), ('areas', 'parent'), ('warehouses', 'area')):
+            resp = self.client.get(reverse('excel_import_template', kwargs={'entity': entity}))
+            self.assertEqual(resp.status_code, 200)
+            wb = openpyxl.load_workbook(io.BytesIO(resp.content))
+            ws_data = wb['البيانات']
+            importer_cls = get_importer_class(entity)
+            col_idx = [i for i, c in enumerate(importer_cls.columns, start=1) if c.key == col_key][0]
+            self.assertEqual(ws_data.cell(row=2, column=col_idx).value, 'محافظة القاهرة')

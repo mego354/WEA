@@ -1907,12 +1907,22 @@ def update_visit_questionnaire_answers(visit, user, post_data, request=None):
             visit.is_successful = (q1_val == 'successful' or ('ناجح' in q1_val and 'غير' not in q1_val))
 
         now = timezone.now()
-        # REQUIREMENT C & D: Editing questionnaire answers triggers re-approval
+        from accounts.permissions import can_user_access_object, has_perm_or_admin
+        can_auto_approve = (
+            has_perm_or_admin(user, 'activities:visits/approve')
+            and can_user_access_object(user, visit, 'approve')
+        )
         visit.questionnaire_answers = new_answers
-        visit.approval_status = 'pending'
-        visit.waiting_for_reapproval = True
-        visit.approved_by = None
-        visit.approved_at = None
+        if can_auto_approve:
+            visit.approval_status = 'approved'
+            visit.waiting_for_reapproval = False
+            visit.approved_by = user
+            visit.approved_at = now
+        else:
+            visit.approval_status = 'pending'
+            visit.waiting_for_reapproval = True
+            visit.approved_by = None
+            visit.approved_at = None
         visit.last_edited_by = user
         visit.last_edited_at = now
         if visit.created_by_id and user.id == visit.created_by_id:

@@ -578,6 +578,10 @@ class AreaBasedApprovalsAndVisibilityTests(TestCase):
         self.mgr_role.is_area_manager = True
         self.mgr_role.is_rep = False
         self.mgr_role.save()
+        for perm_code in ('module:activities', 'activities:visits/view', 'activities:visits/approve'):
+            p = Permission.objects.filter(codename=perm_code).first()
+            if p:
+                self.mgr_role.permissions.add(p)
 
         # 3. Users:
         # Manager Cairo is assigned to Cairo Main (Governorate)
@@ -1092,15 +1096,17 @@ class ConfigurableAuthorizationScopeTests(TestCase):
         self.assertFalse(can_user_access_object(self.giza_manager, so_nasr, 'approve'))
 
     def test_anti_self_approval_on_sales_order(self):
-        """User cannot approve their own created order regardless of role."""
+        """User with approve permission can approve their own order; non-approver cannot."""
         so_mgr = SalesOrder.objects.create(
             order_number='SO-MGR-1', customer=self.contact_nasr,
             source_warehouse=self.wh_main, created_by=self.cairo_manager,
             subtotal=Decimal('150.00'), grand_total=Decimal('150.00'), status='pending'
         )
-        # Cairo manager created this order -> ANTI-SELF-APPROVAL REJECTS
-        self.assertFalse(can_user_access_object(self.cairo_manager, so_mgr, 'approve'))
-        self.assertFalse(can_user_access_object(self.cairo_manager, so_mgr, 'reject'))
+        # Cairo manager holds sales:orders/approve -> allowed to self-approve within scope
+        self.assertTrue(can_user_access_object(self.cairo_manager, so_mgr, 'approve'))
+        self.assertTrue(can_user_access_object(self.cairo_manager, so_mgr, 'reject'))
+        # Rep without sales:orders/approve -> still denied
+        self.assertFalse(can_user_access_object(self.rep_nasr, so_mgr, 'approve'))
 
     # =========================================================================
     # D. Territorial Suppliers & Purchases Scoping
@@ -1432,15 +1438,13 @@ class AppWideDataScopingTests(TestCase):
         self.assertTrue(can_user_access_object(self.superadmin, self.order_giza, 'view'))
 
     def test_anti_self_approval(self):
-        """No user can approve or reject their own submitted visit or transaction."""
-        # Manager Cairo visit created by themselves
+        """Approvers can approve their own visits within scope; non-approvers cannot."""
         visit_mgr = Visit.objects.create(
             serial_num=504, contact=self.contact_cairo,
             owner=self.mgr_cairo, created_by=self.mgr_cairo, status='planned'
         )
-        self.assertFalse(can_user_access_object(self.mgr_cairo, visit_mgr, 'approve'))
-        self.assertFalse(can_user_access_object(self.mgr_cairo, visit_mgr, 'reject'))
-        # But can view it
+        self.assertTrue(can_user_access_object(self.mgr_cairo, visit_mgr, 'approve'))
+        self.assertTrue(can_user_access_object(self.mgr_cairo, visit_mgr, 'reject'))
         self.assertTrue(can_user_access_object(self.mgr_cairo, visit_mgr, 'view'))
 
 class GeographicAreaSelectorTests(TestCase):
@@ -1842,8 +1846,11 @@ class OrganizationalDataScopingAndSecurityTests(TestCase):
         self.assertEqual(res_action.status_code, 403)
 
     def test_anti_self_approval_on_orders(self):
-        """A user cannot approve their own purchase order even if their role possesses approval permissions."""
+        """A user whose role possesses approval permissions can self-approve their own purchase order."""
+        mod_perm = Permission.objects.filter(codename='module:purchases').first()
         perm = Permission.objects.filter(codename='purchases:orders/approve').first()
+        if mod_perm:
+            self.rep_cairo1.role.permissions.add(mod_perm)
         self.rep_cairo1.role.permissions.add(perm)
         self.rep_cairo1.clear_perm_cache()
 
@@ -1851,8 +1858,8 @@ class OrganizationalDataScopingAndSecurityTests(TestCase):
         url_action = reverse('purchase_order_action', kwargs={'pk': self.po_cairo.pk, 'action': 'approve'})
         response = self.client.post(url_action)
         self.po_cairo.refresh_from_db()
-        # Must not be approved or settled
-        self.assertNotIn(self.po_cairo.status, ('approved', 'settled'))
+        # User holds purchases:orders/approve -> self-approval succeeds
+        self.assertIn(self.po_cairo.status, ('approved', 'settled'))
 
     def test_superadmin_global_access(self):
         """SuperAdmin has global access across all geographic areas and records."""

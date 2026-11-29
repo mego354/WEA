@@ -607,7 +607,7 @@ class VendorPaymentRequestWorkflowTests(TestCase):
             )
 
     def test_vendor_payment_request_anti_self_approval(self):
-        """User who created payment request cannot approve or reject it."""
+        """Non-approver cannot approve payment request; approver auto-approves upon creation."""
         req = VendorPaymentRequestService.create_request(
             supplier=self.supplier,
             amount=Decimal('300.00'),
@@ -615,15 +615,26 @@ class VendorPaymentRequestWorkflowTests(TestCase):
             purchase_order=self.po,
             user=self.accountant
         )
+        self.assertEqual(req.status, 'pending')
 
-        # Accountant attempts self-approval -> raises ValidationError
-        with self.assertRaises(ValidationError) as ctx:
+        # Accountant lacks treasury:payment_requests/approve -> raises ValidationError
+        with self.assertRaises(ValidationError):
             VendorPaymentRequestService.approve_request(req, self.accountant)
-        self.assertIn('لا يمكنك اعتماد طلب سداد قمت بإنشائه بنفسك', str(ctx.exception))
 
         # Manager approves -> success
         approved = VendorPaymentRequestService.approve_request(req, self.manager)
         self.assertEqual(approved.status, 'approved')
+
+        # Manager creating a request auto-approves immediately (no pending)
+        auto_req = VendorPaymentRequestService.create_request(
+            supplier=self.supplier,
+            amount=Decimal('200.00'),
+            preferred_vault=self.vault,
+            purchase_order=self.po,
+            user=self.manager
+        )
+        self.assertEqual(auto_req.status, 'approved')
+        self.assertEqual(auto_req.approved_by, self.manager)
 
     def test_vendor_payment_request_execution_and_duplicate_prevention(self):
         """Executing payment request creates VendorPayment and prevents duplicate execution."""

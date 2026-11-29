@@ -469,7 +469,8 @@ class InventoryCostAveragingAndEnhancementTests(TestCase):
             items_data=[{'product': self.product, 'quantity': Decimal('50.00')}],
             notes='تحويل تجريبي لاحتساب متوسط التكلفة'
         )
-        ProductTransferService.approve_request(req, self.superadmin)
+        # Accountant holds inventory:transfers/approve -> auto-approved on creation
+        self.assertEqual(req.status, 'approved')
         ProductTransferService.execute_transfer(req, self.accountant)
 
         self.source_stock.refresh_from_db()
@@ -501,7 +502,8 @@ class InventoryCostAveragingAndEnhancementTests(TestCase):
                 'expiry_date': datetime.date(2028, 6, 30)
             }]
         )
-        ProductTransferService.approve_request(req, self.superadmin)
+        # Accountant holds inventory:transfers/approve -> auto-approved on creation
+        self.assertEqual(req.status, 'approved')
         ProductTransferService.execute_transfer(req, self.accountant)
 
         source_lot.refresh_from_db()

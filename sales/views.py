@@ -595,12 +595,9 @@ def sales_order_action(request, pk, action):
 
     order = get_object_or_404(SalesOrder, pk=pk)
 
-    # Scoping and self-approval checks
+    # Scoping checks
     if action in ['approve', 'reject', 'disapprove']:
         if not can_user_access_object(request.user, order, action):
-            if order.created_by_id == request.user.id and not (request.user.is_superuser or getattr(request.user, 'is_super_admin', False)):
-                messages.error(request, "لا يمكن للمندوب اعتماد أو رفض أمر البيع الخاص به كمنشئ أو مسؤول.")
-                return redirect('sales_order_detail', pk=order.pk)
             return render_forbidden_response(request, "لا يمكنك اعتماد أو رفض هذا الطلب خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
     else:
         if not can_user_access_object(request.user, order, 'edit'):
@@ -1950,7 +1947,7 @@ def sales_return_order_action(request, pk, action):
             if not has_perm_or_admin(request.user, 'sales:returns/approve'):
                 return render_forbidden_response(request, "ليس لديك صلاحية اعتماد مرتجعات المبيعات.", perm_codename='sales:returns/approve')
             if not can_user_access_object(request.user, return_order, 'approve'):
-                messages.error(request, "لا يمكنك اعتماد مرتجع مبيعات قمت بإنشائه بنفسك أو يقع خارج نطاق إدارتك.")
+                messages.error(request, "غير مصرح لك باعتماد مرتجع المبيعات خارج نطاق إدارتك.")
                 return redirect('sales_return_order_detail', pk=pk)
             notes = request.POST.get('approval_notes', '')
             SalesReturnOrderService.approve_return_order(return_order, request.user, notes=notes)

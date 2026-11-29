@@ -261,9 +261,9 @@ stateDiagram-v2
 
 - **2-Status Lifecycle**: `new` (جديدة) and `done` (منجزة).
 - **Client Scoping**: Agreement client dropdown is dynamically scoped using `get_visit_eligible_contacts_queryset(qs, request.user)` (SuperAdmin = all, Manager = Main Area + child bricks, Rep = assigned Bricks).
-- **Status Transitions & Anti-Self-Approval**:
-  - Marking an agreement as completed (`done`) or reopening it (`new`) requires `activities:agreements/approve` and manage scope.
-  - Anti-self-approval rule strictly prohibits creators from changing the status of their own agreements (`can_user_access_object(user, agreement, 'approve')` / `can_user_access_object(user, agreement, 'done')`).
+- **Status Transitions & Auto-Approval**:
+  - Marking an agreement as completed (`done`) or reopening it (`new`) requires `activities:agreements/approve` and manage scope (`can_user_access_object(user, agreement, 'approve')` / `can_user_access_object(user, agreement, 'done')`).
+  - Anti-self-approval has been removed: users holding `activities:agreements/approve` auto-approve agreements they create and may approve/transition their own agreements within scope. Users without `activities:agreements/approve` remain blocked.
 - **Scoped Edit and Deletion Status Rules**:
   - Agreements may be edited (`/activities/agreements/<pk>/edit/`) or deleted (`/activities/agreements/<pk>/delete/`) **only while in unapproved state** (`status in ('new', 'disapproved')`) by users holding `activities:agreements/edit` or `activities:agreements/delete` within `ScopeResolutionService` (`can_edit_agreement` / `can_delete_agreement`).
   - Deletion (`POST` only) removes linked `ERPAttachment` records atomically and writes permanent `AGREEMENT_DELETED` entries to `SecurityAuditLog`. List row actions use the `more_vert` popup menu (`row_action_menu.js`) and global confirmation modal (`confirm_delete_modal.html`).
@@ -307,7 +307,7 @@ stateDiagram-v2
 - **Requisition Workflow**: Existing payment requests follow `pending` → `approved` / `rejected` → `executed` / `cancelled`.
 - **Validation**:
   - Amount cannot exceed the purchase order's outstanding balance (`purchase_order.outstanding_balance`).
-- **Anti-Self-Approval**: Creators cannot approve or reject their own payment requests.
+- **Permission-Based Approval & Auto-Approval**: Creators holding `treasury:payment_requests/approve` auto-approve their own payment requests immediately on creation (`status='approved'`) and may approve/reject within scope. Creators lacking approval permission remain blocked and their requests enter `pending`.
 - **Execution & Duplicate Prevention**:
   - Executing a request atomically generates `VendorPayment`, posts a debit entry in `VendorTransaction`, decrements vault funds, and settles installments.
   - Row is locked with `select_for_update()`.
@@ -383,7 +383,7 @@ Historical and operational ERP records from the Bricks-Rep WEA exports (`wea dat
   - Covers 10 approved first-wave entities (`contacts`, `products`, `categories`, `areas`, `warehouses`, `planned_visits`, `stock_adjustments`, `collections`, `vendor_payments`, `inventory_stock`); `users` is strictly excluded.
 - **Centralized Notifications System (`notifications` App — Capacitor-Ready)**:
   - 61 registered business events across all 11 ERP apps (`notifications/registry.py`), configurable per-role via the 3-tab Role Settings UI (`البيانات والنطاقات` | `الصلاحيات` | `قواعد الإشعارات`).
-  - Delivered via `transaction.on_commit()` with strict 4-layer `ScopeResolutionService` + RBAC filtering, actor exclusion, anti-self-approval, deduplication, 45s visibility-aware polling, 90-day retention (`prune_old_notifications`), and extensible push channel stub + device registration (`NotificationDevice`).
+  - Delivered via `transaction.on_commit()` with strict 4-layer `ScopeResolutionService` + RBAC filtering, actor exclusion, deduplication, 45s visibility-aware polling, 90-day retention (`prune_old_notifications`), and extensible push channel stub + device registration (`NotificationDevice`).
 - **4-Category Django Admin Deletion Policy (`master_data/admin_mixins.py`)**:
   - All registered ERP models preserve database `PROTECT` constraints and explicitly inherit one of: Category 1 (`SafeCascadeAdminMixin`), Category 2 (`ProtectedMasterAdminMixin`), Category 3 (`ControlledServiceDeleteAdminMixin`), or Category 4 (`ImmutableAdminMixin` / `SingletonSettingsAdminMixin`).
 

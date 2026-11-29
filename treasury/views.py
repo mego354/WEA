@@ -1282,7 +1282,7 @@ def vendor_payment_request_action(request, pk, action):
             if not has_perm_or_admin(request.user, 'treasury:payment_requests/approve'):
                 return render_forbidden_response(request, "ليس لديك صلاحية اعتماد طلبات الصرف للموردين.")
             if not can_user_access_object(request.user, req_obj, 'approve'):
-                messages.error(request, "لا يمكنك اعتماد طلب صرف قمت بإنشائه بنفسك أو يقع خارج نطاق إدارتك.")
+                messages.error(request, "غير مصرح لك باعتماد طلب الصرف خارج نطاق إدارتك.")
                 return redirect('vendor_payment_request_detail', pk=pk)
 
             notes = request.POST.get('approval_notes', '')
@@ -1293,7 +1293,7 @@ def vendor_payment_request_action(request, pk, action):
             if not has_perm_or_admin(request.user, 'treasury:payment_requests/approve'):
                 return render_forbidden_response(request, "ليس لديك صلاحية رفض طلبات الصرف للموردين.")
             if not can_user_access_object(request.user, req_obj, 'reject'):
-                messages.error(request, "لا يمكنك رفض طلب صرف قمت بإنشائه بنفسك أو يقع خارج نطاق إدارتك.")
+                messages.error(request, "غير مصرح لك برفض طلب الصرف خارج نطاق إدارتك.")
                 return redirect('vendor_payment_request_detail', pk=pk)
 
             reason = request.POST.get('rejection_reason', '').strip()

@@ -3419,8 +3419,8 @@ class AgendaWorkflowTests(TestCase):
         self.assertEqual(v2.approval_status, 'disapproved')
 
     def test_anti_self_approval_and_cross_region_security(self):
-        """Dual-control anti-self-approval rule and cross-region isolation remain strictly enforced."""
-        # 1. Manager own visit cannot be approved by self
+        """Authorized manager can approve own visit within scope, while cross-region isolation remains strictly enforced."""
+        # 1. Manager with activities:visits/approve can approve own visit
         mgr_visit = Visit.objects.create(
             serial_num=805,
             owner=self.manager_cairo,
@@ -3435,7 +3435,7 @@ class AgendaWorkflowTests(TestCase):
         res_self = self.client.post(reverse('visit_action', args=[mgr_visit.pk, 'approve']))
         self.assertEqual(res_self.status_code, 302)
         mgr_visit.refresh_from_db()
-        self.assertEqual(mgr_visit.approval_status, 'pending')
+        self.assertEqual(mgr_visit.approval_status, 'approved')
 
         # 2. Cairo manager cannot approve Alexandria rep visit
         alex_visit = Visit.objects.create(
@@ -5304,7 +5304,7 @@ class AgreementWorkflowTests(TestCase):
         ).exists()
         self.assertTrue(audit_exists)
 
-        # 4. Cairo manager creates own agreement and attempts to self-approve -> Blocked
+        # 4. Cairo manager (with activities:agreements/approve) CAN approve own agreement within scope
         mgr_agreement = Agreement.objects.create(
             title="اتفاقية توريد أدوية مدير",
             customer=self.customer,
@@ -5313,9 +5313,9 @@ class AgreementWorkflowTests(TestCase):
             created_by=self.manager_cairo
         )
         resp_self_mgr = self.client.post(reverse('agreement_action', args=[mgr_agreement.pk, 'approve']))
-        self.assertEqual(resp_self_mgr.status_code, 403)
+        self.assertEqual(resp_self_mgr.status_code, 302)
         mgr_agreement.refresh_from_db()
-        self.assertEqual(mgr_agreement.status, 'new')
+        self.assertIn(mgr_agreement.status, ['done', 'approved'])
 
     def test_agreement_approved_amount_commitment_and_creator_filter_scoping(self):
         """Financial amount commitment only occurs for approved agreements, and creator filter is scope-gated."""

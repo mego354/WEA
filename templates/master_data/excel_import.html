@@ -26,6 +26,7 @@
             </h1>
         </div>
         <a href="{% url 'excel_import_template' entity=importer.entity_key %}"
+           download data-no-loader
            class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 rounded-xl text-xs font-bold min-h-[42px]">
             <span class="material-symbols-outlined text-base">download</span>
             <span>تحميل قالب Excel الرسمي (.xlsx)</span>
@@ -113,6 +114,7 @@
         <div class="bg-slate-50 rounded-xl border border-slate-200 p-3.5 flex flex-col items-center justify-center gap-1.5">
             {% if batch.invalid_count > 0 %}
             <a href="{% url 'excel_import_errors' entity=importer.entity_key batch_id=batch_id %}"
+               download data-no-loader
                class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-bold min-h-[38px]">
                 <span class="material-symbols-outlined text-base">file_download</span>
                 <span>تحميل تقرير الأخطاء</span>

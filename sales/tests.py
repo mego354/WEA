@@ -115,6 +115,11 @@ class RepresentativeSalesWarehouseTests(TestCase):
         self.mgr_role.is_area_manager = True
         self.mgr_role.is_rep = False
         self.mgr_role.save()
+        from django.contrib.auth.models import Permission
+        for perm_code in ('module:sales', 'sales:orders/view', 'sales:orders/approve'):
+            p = Permission.objects.filter(codename=perm_code).first()
+            if p:
+                self.mgr_role.permissions.add(p)
 
         self.rep_cairo = User.objects.create_user(username='rep_cairo_sale', role=self.rep_role)
         self.rep_cairo.assigned_areas.add(self.nasr_city)

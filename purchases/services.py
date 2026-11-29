@@ -659,9 +659,9 @@ class PurchaseOrderService:
         if order.status not in ['pending', 'rejected']:
             raise ValidationError(f"لا يمكن اعتماد طلب بحالة: {order.status_label_ar}")
 
-        # Self-approval prevention (dual-control principle)
-        if order.created_by_id == user.id and not (user.is_superuser or getattr(user, 'is_super_admin', False)):
-            raise ValidationError("لا يمكن لمنشئ أمر الشراء اعتماده بنفسه (مبدأ الرقابة الثنائية).")
+        from accounts.permissions import has_perm_or_admin
+        if not has_perm_or_admin(user, 'purchases:orders/approve'):
+            raise ValidationError("ليس لديك صلاحية اعتماد أوامر الشراء.")
 
         status_before = order.status
         tx = PurchaseOrderService._post_order_stock_and_ledger(order, user)
@@ -700,12 +700,12 @@ class PurchaseOrderService:
     @transaction.atomic
     def reject_order(order: PurchaseOrder, user, reason=""):
         """Rejects purchase order with mandatory rejection reason and audit trail."""
+        from accounts.permissions import has_perm_or_admin
+        if not has_perm_or_admin(user, 'purchases:orders/approve'):
+            raise ValidationError("عذراً، لا تملك صلاحية رفض أوامر الشراء.")
         reason = (reason or '').strip()
         if not reason:
             raise ValidationError("يرجى توضيح سبب رفض أمر الشراء لتوجيه مسؤول المشتريات.")
-
-        if order.created_by_id == user.id and not (user.is_superuser or getattr(user, 'is_super_admin', False)):
-            raise ValidationError("لا يمكن لمنشئ أمر الشراء رفض طلبه بنفسه.")
 
         status_before = order.status
         order.status = 'rejected'
@@ -1299,7 +1299,7 @@ class PurchaseReturnOrderService:
             raise ValidationError(f"لا يمكن اعتماد مرتجع بحالة: {locked_order.get_status_display()}")
 
         if not can_user_access_object(user, locked_order, 'approve'):
-            raise ValidationError("لا يمكنك اعتماد أمر إرجاع قمت بإنشائه بنفسك (منع الاعتماد الذاتي).")
+            raise ValidationError("غير مصرح لك باعتماد أمر الإرجاع خارج نطاق صلاحياتك.")
 
         status_before = locked_order.status
         now_dt = timezone.now()

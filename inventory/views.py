@@ -1004,7 +1004,7 @@ def product_transfer_detail(request, pk):
     has_execute_perm = is_super or has_perm_or_admin(request.user, 'inventory:transfers/execute')
 
     # Approval and execution permission checks
-    can_approve = has_approval_perm and transfer_req.status == 'pending' and (is_super or transfer_req.requesting_user_id != request.user.id)
+    can_approve = has_approval_perm and transfer_req.status == 'pending'
     can_reject = has_approval_perm and transfer_req.status in ['pending', 'approved']
     can_execute = has_execute_perm and transfer_req.status == 'approved'
     can_cancel = (transfer_req.requesting_user_id == request.user.id or is_super or has_perm_or_admin(request.user, 'inventory:transfers/cancel')) and transfer_req.status in ['pending', 'approved']
@@ -1052,9 +1052,6 @@ def product_transfer_action(request, pk, action):
 
     try:
         if action == 'approve':
-            if not is_super and transfer_req.requesting_user_id == request.user.id:
-                messages.error(request, "لا يمكن لمقدم طلب التحويل اعتماده بنفسه (مبدأ الرقابة الثنائية).")
-                return redirect('product_transfer_detail', pk=transfer_req.pk)
             notes = request.POST.get('approval_notes', '').strip()
             ProductTransferService.approve_request(transfer_req, request.user, notes=notes)
             msg = f"تم اعتماد طلب التحويل المخزني {transfer_req.reference_number} بنجاح. الطلب الآن جاهز للتنفيذ المخزني."

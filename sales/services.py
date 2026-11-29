@@ -439,9 +439,11 @@ class SalesOrderService:
                     )
 
         from master_data.models import SalesSettings
+        from accounts.permissions import has_perm_or_admin
         sales_settings = SalesSettings.get_settings()
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
-        needs_approval = bool(getattr(sales_settings, 'require_manager_approval', False)) and not is_super
+        is_approver = is_super or has_perm_or_admin(user, 'sales:orders/approve')
+        needs_approval = bool(getattr(sales_settings, 'require_manager_approval', False)) and not is_approver
 
         order = SalesOrder(
             customer=customer,
@@ -730,12 +732,12 @@ class SalesOrderService:
         if order.status not in ['pending', 'rejected', 'manager_approval']:
             raise ValidationError(f"لا يمكن اعتماد الطلب في حالته الحالية: {order.get_status_display()}.")
 
-        from accounts.permissions import is_manager_eligible_for_user
+        from accounts.permissions import has_perm_or_admin, is_manager_eligible_for_user
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         if not is_super:
-            if order.created_by_id == user.id:
-                raise ValidationError("لا يمكن للمنشئ أو المندوب اعتماد أمر البيع الخاص به.")
-            if order.created_by and not is_manager_eligible_for_user(user, order.created_by):
+            if not has_perm_or_admin(user, 'sales:orders/approve'):
+                raise ValidationError("ليس لديك صلاحية اعتماد أوامر البيع.")
+            if order.created_by and order.created_by_id != user.id and not is_manager_eligible_for_user(user, order.created_by):
                 raise ValidationError("غير مصرح لك باعتماد أمر البيع لمندوب خارج نطاق منطقتك الرئيسية.")
 
         status_before = order.status
@@ -838,12 +840,12 @@ class SalesOrderService:
         if order.status not in ['pending', 'manager_approval', 'preparing']:
             raise ValidationError(f"لا يمكن رفض الطلب في حالته الحالية: {order.get_status_display()}.")
 
-        from accounts.permissions import is_manager_eligible_for_user
+        from accounts.permissions import has_perm_or_admin, is_manager_eligible_for_user
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         if not is_super:
-            if order.created_by_id == user.id:
-                raise ValidationError("لا يمكن للمنشئ أو المندوب رفض أمر البيع الخاص به.")
-            if order.created_by and not is_manager_eligible_for_user(user, order.created_by):
+            if not has_perm_or_admin(user, 'sales:orders/approve'):
+                raise ValidationError("ليس لديك صلاحية رفض أوامر البيع.")
+            if order.created_by and order.created_by_id != user.id and not is_manager_eligible_for_user(user, order.created_by):
                 raise ValidationError("غير مصرح لك برفض أمر البيع لمندوب خارج نطاق منطقتك الرئيسية.")
 
         clean_reason = (reason or '').strip()
@@ -1627,7 +1629,7 @@ class SalesReturnOrderService:
             raise ValidationError(f"لا يمكن اعتماد مرتجع بحالة: {locked_order.status_display_ar}")
 
         if not can_user_access_object(user, locked_order, 'approve'):
-            raise ValidationError("لا يمكنك اعتماد أمر إرجاع قمت بإنشائه بنفسك (منع الاعتماد الذاتي).")
+            raise ValidationError("غير مصرح لك باعتماد أمر الإرجاع خارج نطاق صلاحياتك.")
 
         status_before = locked_order.status
         locked_order.approved_by = user

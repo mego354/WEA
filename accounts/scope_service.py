@@ -892,8 +892,8 @@ class ScopeResolutionService:
         Object-level security checker protecting against IDOR, BOLA, and privilege escalation.
         Enforces:
         1. SuperAdmin / Superuser company-wide access.
-        2. Anti-self-approval: Users cannot approve or reject their own submissions.
-        3. Configurable scope resolution (View scope for 'view', Manage scope for mutations).
+        2. Configurable scope resolution (View scope for 'view', Manage scope for mutations).
+        (Self-approval is permitted whenever the user holds the required approval permission & scope.)
         """
         if not user or not user.is_authenticated or not user.is_active:
             return False
@@ -904,16 +904,27 @@ class ScopeResolutionService:
         model_class = obj.__class__
         m_name = model_class.__name__.lower()
 
-        # Anti-self-approval rule across all models
-        if action in ['approve', 'reject', 'disapprove', 'done'] or (action == 'execute' and m_name != 'vendorpaymentrequest'):
-            owner_id = (
-                getattr(obj, 'owner_id', None) or
-                getattr(obj, 'created_by_id', None) or
-                getattr(obj, 'requesting_user_id', None) or
-                getattr(obj, 'assignee_id', None)
-            )
-            if owner_id == user.id:
-                return False
+        # Approval actions require the model's corresponding approve permission (self-approval allowed when permitted)
+        if action in ('approve', 'reject', 'disapprove'):
+            approve_perm_map = {
+                'visit': 'activities:visits/approve',
+                'visitplan': 'activities:visits/approve',
+                'plannedvisitday': 'activities:visits/approve',
+                'plannedvisititem': 'activities:visits/approve',
+                'agreement': 'activities:agreements/approve',
+                'salesorder': 'sales:orders/approve',
+                'salesreturnorder': 'sales:returns/approve',
+                'purchaseorder': 'purchases:orders/approve',
+                'purchasereturnorder': 'purchases:returns/approve',
+                'producttransferrequest': 'inventory:transfers/approve',
+                'vendorpaymentrequest': 'treasury:payment_requests/approve',
+                'vaulttransaction': 'treasury:transactions/approve',
+            }
+            req_perm = approve_perm_map.get(m_name)
+            if req_perm:
+                from accounts.permissions import has_perm_or_admin
+                if not has_perm_or_admin(user, req_perm):
+                    return False
 
         # Fail-closed scope type: 'view' strictly for read-only 'view', 'manage' for all mutations/operations
         scope_type = 'view' if action == 'view' else 'manage'

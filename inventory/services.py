@@ -242,11 +242,16 @@ class ProductTransferService:
         if not items_data:
             raise ValidationError("يجب إضافة صنف واحد على الأقل في طلب التحويل.")
 
+        can_auto_approve = is_super or has_perm_or_admin(requesting_user, 'inventory:transfers/approve')
+        now_dt = timezone.now()
+
         transfer_request = ProductTransferRequest.objects.create(
             requesting_user=requesting_user,
             destination_warehouse=destination_warehouse,
             source_warehouse=source_warehouse,
-            status='pending',
+            status='approved' if can_auto_approve else 'pending',
+            approved_by=requesting_user if can_auto_approve else None,
+            approved_at=now_dt if can_auto_approve else None,
             notes=notes
         )
 
@@ -276,6 +281,7 @@ class ProductTransferService:
                 request=transfer_request,
                 product=product,
                 requested_quantity=qty,
+                approved_quantity=qty if can_auto_approve else None,
                 batch_number=item_entry.get('batch_number', ''),
                 expiry_date=item_entry.get('expiry_date')
             )
@@ -303,10 +309,7 @@ class ProductTransferService:
         can_approve = is_super or has_perm_or_admin(user, 'inventory:transfers/approve')
 
         if not can_approve:
-            raise ValidationError("صلاحية اعتماد طلبات التحويل المخزني مقصورة حصرياً على مدراء النظام الأعلى (SuperAdmin) والمحاسبين المعتمدين.")
-
-        if transfer_request.requesting_user_id == user.id and not is_super:
-            raise ValidationError("لا يمكن لمقدم الطلب اعتماد طلبه الخاص.")
+            raise ValidationError("صلاحية اعتماد طلبات التحويل المخزني مقصورة على المستخدمين ذوي صلاحية الاعتماد.")
 
         if transfer_request.status != 'pending':
             raise ValidationError(f"لا يمكن اعتماد الطلب في حالته الحالية: {transfer_request.get_status_display()}.")
@@ -373,10 +376,7 @@ class ProductTransferService:
         can_reject = is_super or has_perm_or_admin(user, 'inventory:transfers/approve')
 
         if not can_reject:
-            raise ValidationError("صلاحية رفض طلبات التحويل المخزني مقصورة على مدراء النظام الأعلى (SuperAdmin) والمحاسبين المعتمدين.")
-
-        if transfer_request.requesting_user_id == user.id and not is_super:
-            raise ValidationError("لا يمكن لمقدم الطلب رفض طلبه الخاص.")
+            raise ValidationError("صلاحية رفض طلبات التحويل المخزني مقصورة على المستخدمين ذوي صلاحية الاعتماد.")
 
         if transfer_request.status not in ['pending', 'approved']:
             raise ValidationError(f"لا يمكن رفض الطلب في حالته الحالية: {transfer_request.get_status_display()}.")

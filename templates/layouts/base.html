@@ -1326,7 +1326,7 @@
                 if (link.hasAttribute('download') || link.hasAttribute('data-no-loader')) return;
                 const rawHref = link.getAttribute('href') || '';
                 if (!rawHref || rawHref.startsWith('#') || rawHref.startsWith('javascript:') || rawHref.startsWith('mailto:') || rawHref.startsWith('tel:')) return;
-                if (/(\/export\/|[?&]export=|[?&]download=)/i.test(link.href)) return;
+                if (/(\/export\/|\/template\/|\/errors\/|\/download\/|\/pdf\/|[?&]export=|[?&]download=|\.(xlsx|xls|csv|pdf)(\?|$))/i.test(link.href)) return;
                 if (link.href.startsWith(window.location.origin)) {
                     const targetUrl = new URL(link.href);
                     if (targetUrl.pathname === window.location.pathname && targetUrl.search === window.location.search && targetUrl.hash) {
