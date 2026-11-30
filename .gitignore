@@ -85,3 +85,10 @@ secrets/
 *firebase-adminsdk*.json
 google-services.json
 GoogleService-Info.plist
+
+# Generated import/reconciliation reports
+reports/wea/
+
+# Source business data - keep locally, not in Git
+wea data/
+*.sqlite3-journal
