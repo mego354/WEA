@@ -1,0 +1,13 @@
+﻿metric,bricks_expected,excel_source,imported_db,diff_db_vs_excel,diff_db_vs_expected,excel_match
+Customers: إجمالي المدين (Total Debit),9853308.79,9853308.80,0.00,'-9853308.80,'-9853308.79,False
+Customers: إجمالي الدائن (Total Credit),9196738.58,9196363.58,0.00,'-9196363.58,'-9196738.58,False
+Customers: Net Balance (Debit - Credit),656570.21,656945.22,0.00,'-656945.22,'-656570.21,False
+Customers: إجمالي المديونية (Account Balances),668844.31,656945.22,0.00,'-656945.22,'-668844.31,False
+Customers: Positive Account Balances,'-,660786.51,0.00,'-660786.51,'-,False
+Customers: Negative Account Balances,'-,'-3841.29,0.00,3841.29,'-,False
+Vendors: إجمالي الدائن (Total Credit),881740.88,881740.88,0.00,'-881740.88,'-881740.88,False
+Vendors: إجمالي المدين (Total Debit),581465.00,581465.00,0.00,'-581465.00,'-581465.00,False
+Vendors: Net Payable (Credit - Debit),300275.88,300275.88,0.00,'-300275.88,'-300275.88,False
+Vendors: إجمالي المديونية (Account Balances),306275.88,300275.88,0.00,'-300275.88,'-306275.88,False
+Vendors: Positive Account Balances,'-,303275.88,0.00,'-303275.88,'-,False
+Vendors: Negative Account Balances,'-,'-3000.00,0.00,3000.00,'-,False

@@ -558,6 +558,51 @@
         });
     }
 
+    window.ERPLocationPickers = window.ERPLocationPickers || {};
+    window.ERPLocationPickers[pickerId] = {
+        setPosition: (lat, lng, label) => {
+            const latNum = Number(lat);
+            const lngNum = Number(lng);
+            if (!validCoordinates(latNum, lngNum)) return false;
+            updatePosition(latNum, lngNum, label || "تم تحميل موقع العنوان", false);
+            if (leafletMap) {
+                setTimeout(() => {
+                    leafletMap.invalidateSize(true);
+                    leafletMap.setView([latNum, lngNum], 16);
+                }, 60);
+            }
+            return true;
+        },
+        reset: () => {
+            if (latInput) latInput.value = "";
+            if (lngInput) lngInput.value = "";
+            if (manualLat) manualLat.value = "";
+            if (manualLng) manualLng.value = "";
+            if (coordsDisplay) coordsDisplay.textContent = "—";
+            setStatus("اضغط على الخريطة أو ابحث لتحديد الموقع", false);
+            if (leafletMarker) {
+                leafletMarker.setLatLng([30.0444, 31.2357]);
+            }
+            if (leafletMap) {
+                setTimeout(() => {
+                    leafletMap.invalidateSize(true);
+                    leafletMap.setView([30.0444, 31.2357], 12);
+                }, 60);
+            }
+        },
+        getPosition: () => ({
+            lat: latInput ? latInput.value.trim() : "",
+            lng: lngInput ? lngInput.value.trim() : ""
+        }),
+        invalidateSize: () => {
+            if (leafletMap) {
+                requestAnimationFrame(() => leafletMap && leafletMap.invalidateSize(true));
+                setTimeout(() => leafletMap && leafletMap.invalidateSize(true), 150);
+                setTimeout(() => leafletMap && leafletMap.invalidateSize(true), 350);
+            }
+        }
+    };
+
     ensureLeafletAssets().then(initMap).catch(showMapError);
 })();
 </script>

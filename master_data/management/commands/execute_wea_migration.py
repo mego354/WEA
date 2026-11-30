@@ -114,7 +114,10 @@ def parse_dt_safe(val):
 
 
 class Command(BaseCommand):
-    help = "Authoritative enterprise migration command for WEA Pharma ERP data."
+    help = (
+        "[DEPRECATED — use wea_reset / wea_import / wea_reconcile] "
+        "Legacy enterprise migration command (superseded by master_data.wea_data)."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

@@ -1,0 +1,324 @@
+{
+  "mode": "dry-run",
+  "db_info": {
+    "engine": "django.db.backends.sqlite3",
+    "name": "C:\\D\\Cooding\\GENERAL\\new\\WEA\\db.sqlite3"
+  },
+  "data_dir": "C:\\D\\Cooding\\GENERAL\\new\\WEA\\wea data",
+  "sections": [
+    "contacts",
+    "agreements",
+    "visits",
+    "purchases",
+    "vendor_accounting",
+    "sales",
+    "customer_accounting"
+  ],
+  "non_empty_blockers": [],
+  "totals": {
+    "skipped": 304,
+    "invalid": 0,
+    "unmatched": 2587
+  },
+  "sections_summary": {
+    "contacts": {
+      "source_files": [
+        "contacts.xlsx"
+      ],
+      "created": 9227,
+      "updated": 0,
+      "addresses_created": 9227,
+      "preserved_contacts": [
+        {
+          "serial": 6489,
+          "action": "preserved_in_db_absent_from_file"
+        }
+      ]
+    },
+    "agreements": {
+      "source_files": [
+        "agreements.xlsx"
+      ],
+      "created": 218
+    },
+    "visits": {
+      "source_files": [
+        "visits1.xlsx",
+        "visits2.xlsx",
+        "visits3.xlsx"
+      ],
+      "created": 6888
+    },
+    "purchases": {
+      "source_files": [
+        "purchase-orders.xlsx",
+        "purchase-orders-return.xlsx"
+      ],
+      "purchase_orders_created": 21,
+      "purchase_order_items_created": 39,
+      "purchase_returns_created": 1,
+      "purchase_return_items_created": 1,
+      "unlinked_purchase_returns": [
+        {
+          "serial_num": 3,
+          "supplier": "مصنع سعيد للمكملات الغذائية",
+          "grand_total": "10000.00",
+          "reason": "No original purchase order reference column in purchses return.xlsx (never guessed)"
+        }
+      ]
+    },
+    "vendor_accounting": {
+      "source_files": [
+        "vendor-accounts.xlsx",
+        "vendor-transactions.xlsx",
+        "vendor-payments.xlsx"
+      ],
+      "vendor_accounts_created": 9,
+      "vendor_transactions_created": 72,
+      "vendor_payments_created": 35,
+      "orphan_payments": [
+        {
+          "serial_num": 10000,
+          "supplier": "مصنع البطل للبخاخات دمياط",
+          "amount": "6500.00",
+          "status": "pending",
+          "reason": "No matching row in vendor transactions.xlsx (imported with debit_transaction=None)"
+        }
+      ]
+    },
+    "sales": {
+      "source_files": [
+        "sales-orders.xlsx",
+        "sales-orders-return.xlsx"
+      ],
+      "return_items_snapshot_used": null,
+      "sales_orders_created": 7433,
+      "sales_order_items_created": 13108,
+      "sales_returns_created": 293,
+      "sales_return_items_recovered": 471,
+      "incomplete_returns_count": 293,
+      "incomplete_returns_sample": [
+        {
+          "serial_num": 346,
+          "customer": "صيدلية محمود شوكت طره",
+          "grand_total": "630.00",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 345,
+          "customer": "مخزن الاخوه حلوان",
+          "grand_total": "1090.80",
+          "items_from_excel": 2,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 344,
+          "customer": "صيدلية ابو السعود برطس",
+          "grand_total": "240.00",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 343,
+          "customer": "صيدلية الطوخي المناشي",
+          "grand_total": "165.60",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 342,
+          "customer": "فارما اوفرسيز للتوزيع - الفرع الرئيسي جملة",
+          "grand_total": "1085.60",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 341,
+          "customer": "مستشفى بداية بشتيل",
+          "grand_total": "309.00",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 340,
+          "customer": "فارما اوفرسيز للتوزيع - الفرع الرئيسي جملة",
+          "grand_total": "5902.95",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 339,
+          "customer": "مخزن الطائف فيصل",
+          "grand_total": "939.60",
+          "items_from_excel": 4,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 338,
+          "customer": "صيدلية الاسعاف سمسطا",
+          "grand_total": "204.75",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 337,
+          "customer": "شركة فارما جروب للتوزيع - الفيوم",
+          "grand_total": "1172.50",
+          "items_from_excel": 2,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 336,
+          "customer": "صيدلية ناجى الطوابق",
+          "grand_total": "1725.00",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 335,
+          "customer": "صيدلية حلوة المهندسين",
+          "grand_total": "300.00",
+          "items_from_excel": 2,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 334,
+          "customer": "مخزن بلوم كرداسة (جملة خصم 29%)",
+          "grand_total": "1757.25",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 333,
+          "customer": "صيدلية محمود شوكت طره",
+          "grand_total": "2415.00",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 332,
+          "customer": "صيدلية ورده سعيد عبد الفتاح بني حدير",
+          "grand_total": "315.00",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 330,
+          "customer": "صيدليه الرزاني ابشواي",
+          "grand_total": "575.00",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 329,
+          "customer": "صيدليه حلمي مغاغا",
+          "grand_total": "955.50",
+          "items_from_excel": 2,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 328,
+          "customer": "مخزن عنايه فيصل",
+          "grand_total": "7920.00",
+          "items_from_excel": 3,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 327,
+          "customer": "صيدلية محمود سعد بدير برطس",
+          "grand_total": "1275.00",
+          "items_from_excel": 2,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 326,
+          "customer": "مخزن القدس العياط",
+          "grand_total": "1897.20",
+          "items_from_excel": 4,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 325,
+          "customer": "مخزن الوطنيه المرج",
+          "grand_total": "1640.86",
+          "items_from_excel": 4,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 324,
+          "customer": "صيدليه الرافة ش الاقصر",
+          "grand_total": "262.50",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 323,
+          "customer": "صيدلية مازن برطس",
+          "grand_total": "1342.80",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 322,
+          "customer": "صيدلية اسامه الحديثه اوسيم",
+          "grand_total": "540.00",
+          "items_from_excel": 1,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        },
+        {
+          "serial_num": 321,
+          "customer": "صيدلية الاء محمود المعتمدية",
+          "grand_total": "356.36",
+          "items_from_excel": 2,
+          "items_from_snapshot": 0,
+          "has_original_order_link": false
+        }
+      ]
+    },
+    "customer_accounting": {
+      "source_files": [
+        "customers-accounts.xlsx",
+        "customers-transactions1.xlsx",
+        "customers-transactions2.xlsx",
+        "collections.xlsx"
+      ],
+      "customer_accounts_created": 1422,
+      "customer_accounts_duplicates_skipped": 304,
+      "customer_transactions_created": 16607,
+      "collections_created": 7006,
+      "approved_overrides_applied": [
+        {
+          "code": "W0047",
+          "ledger_net": "-846.80",
+          "approved_balance": "1988.20",
+          "delta": "2835.00"
+        }
+      ]
+    }
+  }
+}

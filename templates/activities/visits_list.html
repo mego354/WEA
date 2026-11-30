@@ -228,7 +228,7 @@
                             {{ v.owner.get_full_name|default:v.owner.username }}
                         </td>
                         <td data-col="area" class="py-3 px-4 text-slate-500">
-                            {{ v.contact.area.name|default:"-" }}
+                            {% if v.contact.area %}{{ v.contact.area.name }}{% else %}-{% endif %}
                         </td>
                         <td data-col="account_type" class="py-3 px-4">
                             <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px]">
@@ -360,7 +360,7 @@
     {% for v in visits %}
     {% with qa_list=v.qa_display_list %}
     {% if qa_list %}
-    <div id="visit-answers-data-{{ v.pk }}" class="hidden" data-serial="#{{ v.serial_num }}" data-contact="{{ v.contact.name|escape }}" data-template="{{ v.template.display_name_ar|default:v.template.name|default:'-' }}">
+    <div id="visit-answers-data-{{ v.pk }}" class="hidden" data-serial="#{{ v.serial_num }}" data-contact="{{ v.contact.name|escape }}" data-template="{% if v.template %}{{ v.template.display_name_ar|default:v.template.name }}{% else %}-{% endif %}">
         {% for qa in qa_list %}
         <div class="py-2.5 border-b border-slate-100 last:border-0 text-xs text-right">
             <span class="font-bold text-slate-700 block">{{ qa.question_text }}</span>

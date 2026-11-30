@@ -1128,3 +1128,211 @@ class ContactStatusSyncCommandTests(TestCase):
 
 
 
+
+
+class PerAddressGPSTests(TestCase):
+    """Tests for independent per-address GPS coordinates, PK preservation, scope, and detail UI."""
+
+    def setUp(self):
+        from accounts.models import Role, RoleModuleScope, User
+        from django.contrib.auth.models import Permission
+        from inventory.models import Warehouse
+        self.super_role, _ = Role.objects.get_or_create(
+            name='superadmin', defaults={'display_name': 'Super Admin', 'is_super': True}
+        )
+        self.admin = User.objects.create_user(
+            username='gps_admin', password='pass', is_superuser=True, is_staff=True, role=self.super_role,
+        )
+        self.gov1 = Area.objects.create(name='محافظة القاهرة', code='01')
+        self.brick1 = Area.objects.create(name='مدينة نصر', code='0101', parent=self.gov1)
+        self.gov2 = Area.objects.create(name='محافظة الجيزة', code='03')
+        self.brick2 = Area.objects.create(name='الدقي', code='0301', parent=self.gov2)
+
+        self.rep_role, _ = Role.objects.get_or_create(
+            name='medical_rep', defaults={'display_name': 'Medical Rep'}
+        )
+        perms = Permission.objects.filter(
+            codename__in=['contacts:contacts/view', 'contacts:contacts/create', 'contacts:contacts/edit']
+        )
+        self.rep_role.permissions.add(*perms)
+        RoleModuleScope.objects.update_or_create(
+            role=self.rep_role, module='contacts',
+            defaults={'view_scope': 'BRICK', 'manage_scope': 'BRICK'},
+        )
+        self.rep = User.objects.create_user(username='gps_rep', password='pass', role=self.rep_role)
+        self.rep.assigned_areas.add(self.brick1)
+        self.wh = Warehouse.objects.create(name='WH-GPS', code='WH-GPS', is_active=True)
+
+    def test_create_contact_with_three_addresses_and_distinct_gps(self):
+        self.client.force_login(self.admin)
+        resp = self.client.post(reverse('contact_create'), {
+            'name': 'مستشفى الفروع الثلاثة',
+            'contact_type': 'organization',
+            'relations': ['عميل'],
+            'status': 'customer',
+            'customer_category': 'A',
+            'specialty': 'Hospital',
+            'account_type': 'Hospital',
+            'address_title[]': ['الفرع الرئيسي', 'فرع الدقي', 'مخزن بدون موقع'],
+            'address_area[]': [str(self.gov1.id), str(self.gov2.id), str(self.gov1.id)],
+            'address_sub_area[]': [str(self.brick1.id), str(self.brick2.id), str(self.brick1.id)],
+            'address_street[]': ['شارع عباس العقاد', 'شارع التحرير', 'شارع الطيران'],
+            'address_lat[]': ['30.0561000', '30.0385000', ''],
+            'address_lng[]': ['31.3301000', '31.2119000', ''],
+            'address_is_main_flag[]': ['1', '0', '0'],
+        })
+        self.assertEqual(resp.status_code, 302)
+        c = Contact.objects.get(name='مستشفى الفروع الثلاثة')
+        addrs = list(c.addresses.order_by('id'))
+        self.assertEqual(len(addrs), 3)
+        self.assertTrue(addrs[0].is_main)
+        self.assertEqual(addrs[0].latitude, Decimal('30.0561000'))
+        self.assertEqual(addrs[0].longitude, Decimal('31.3301000'))
+        self.assertFalse(addrs[1].is_main)
+        self.assertEqual(addrs[1].latitude, Decimal('30.0385000'))
+        self.assertEqual(addrs[1].longitude, Decimal('31.2119000'))
+        self.assertIsNone(addrs[2].latitude)
+        self.assertIsNone(addrs[2].longitude)
+
+    def test_edit_preserves_address_pks_and_visit_and_order_bindings(self):
+        from activities.models import Visit
+        from sales.models import SalesOrder
+        from accounts.models import SecurityAuditLog
+        from django.utils import timezone
+
+        c = Contact.objects.create(
+            serial_num=88001, name='صيدلية الاختبار', is_customer=True,
+            status='customer', area=self.gov1, brick=self.brick1,
+        )
+        a1 = ContactAddress.objects.create(
+            contact=c, title='الفرع 1', area=self.gov1, brick=self.brick1,
+            street_address='شارع 1', latitude=Decimal('30.0500000'), longitude=Decimal('31.3300000'), is_main=True,
+        )
+        a2 = ContactAddress.objects.create(
+            contact=c, title='الفرع 2', area=self.gov2, brick=self.brick2,
+            street_address='شارع 2', latitude=Decimal('30.0300000'), longitude=Decimal('31.2100000'), is_main=False,
+        )
+        visit = Visit.objects.create(
+            serial_num=881, contact=c, contact_address=a2, owner=self.admin,
+            date=timezone.localdate(), status='planned',
+        )
+        order = SalesOrder.objects.create(
+            serial_num=881, order_number='#881', customer=c, delivery_address=a1,
+            source_warehouse=self.wh, status='pending', subtotal=Decimal('100.00'), grand_total=Decimal('100.00'),
+        )
+
+        self.client.force_login(self.admin)
+        resp = self.client.post(reverse('contact_edit', args=[c.id]), {
+            'name': 'صيدلية الاختبار المحدثة',
+            'contact_type': 'organization',
+            'relations': ['عميل'],
+            'status': 'customer',
+            'address_id[]': [str(a1.id), str(a2.id), ''],
+            'address_title[]': ['الفرع 1 محدث', 'الفرع 2 محدث', 'الفرع 3 جديد'],
+            'address_area[]': [str(self.gov1.id), str(self.gov2.id), str(self.gov1.id)],
+            'address_sub_area[]': [str(self.brick1.id), str(self.brick2.id), str(self.brick1.id)],
+            'address_street[]': ['شارع 1', 'شارع 2', 'شارع 3'],
+            'address_lat[]': ['30.0511111', '30.0322222', '30.0999999'],
+            'address_lng[]': ['31.3311111', '31.2122222', '31.3999999'],
+            'address_is_main_flag[]': ['1', '0', '0'],
+        })
+        self.assertEqual(resp.status_code, 302)
+
+        # Primary keys preserved -> Visit.contact_address & SalesOrder.delivery_address NOT unlinked!
+        visit.refresh_from_db()
+        order.refresh_from_db()
+        self.assertEqual(visit.contact_address_id, a2.id)
+        self.assertEqual(order.delivery_address_id, a1.id)
+
+        a1.refresh_from_db()
+        a2.refresh_from_db()
+        self.assertEqual(a1.latitude, Decimal('30.0511111'))
+        self.assertEqual(a2.latitude, Decimal('30.0322222'))
+        self.assertEqual(c.addresses.count(), 3)
+        a3 = c.addresses.exclude(id__in=[a1.id, a2.id]).get()
+        self.assertEqual(a3.latitude, Decimal('30.0999999'))
+        self.assertTrue(SecurityAuditLog.objects.filter(action_type='CONTACT_ADDRESSES_UPDATED', record_id=c.id).exists())
+
+    def test_edit_rejects_invalid_coords_and_foreign_address_id_idor(self):
+        c1 = Contact.objects.create(serial_num=88002, name='عميل 1', is_customer=True, area=self.gov1, brick=self.brick1)
+        a1 = ContactAddress.objects.create(contact=c1, title='ع1', area=self.gov1, brick=self.brick1, is_main=True)
+        c2 = Contact.objects.create(serial_num=88003, name='عميل 2', is_customer=True, area=self.gov1, brick=self.brick1)
+        foreign_addr = ContactAddress.objects.create(contact=c2, title='غريب', area=self.gov1, brick=self.brick1, is_main=True)
+
+        self.client.force_login(self.admin)
+        # Out-of-range latitude rejected (renders edit form 200 without overwriting)
+        resp_bad = self.client.post(reverse('contact_edit', args=[c1.id]), {
+            'name': 'عميل 1', 'contact_type': 'organization', 'relations': ['عميل'], 'status': 'customer',
+            'address_id[]': [str(a1.id)], 'address_title[]': ['ع1'],
+            'address_area[]': [str(self.gov1.id)], 'address_sub_area[]': [str(self.brick1.id)],
+            'address_street[]': [''], 'address_lat[]': ['99.5'], 'address_lng[]': ['31.2'],
+            'address_is_main_flag[]': ['1'],
+        })
+        self.assertEqual(resp_bad.status_code, 200)
+        a1.refresh_from_db()
+        self.assertIsNone(a1.latitude)
+
+        # Foreign address_id (IDOR) rejected
+        resp_idor = self.client.post(reverse('contact_edit', args=[c1.id]), {
+            'name': 'عميل 1', 'contact_type': 'organization', 'relations': ['عميل'], 'status': 'customer',
+            'address_id[]': [str(foreign_addr.id)], 'address_title[]': ['تخريب'],
+            'address_area[]': [str(self.gov1.id)], 'address_sub_area[]': [str(self.brick1.id)],
+            'address_street[]': [''], 'address_lat[]': ['30.0'], 'address_lng[]': ['31.0'],
+            'address_is_main_flag[]': ['1'],
+        })
+        self.assertEqual(resp_idor.status_code, 200)
+        foreign_addr.refresh_from_db()
+        self.assertEqual(foreign_addr.title, 'غريب')
+
+    def test_edit_rejects_out_of_scope_brick_for_rep(self):
+        c = Contact.objects.create(
+            serial_num=88004, name='عميل نطاق', is_customer=True,
+            area=self.gov1, brick=self.brick1, created_by=self.rep,
+        )
+        a1 = ContactAddress.objects.create(contact=c, title='ع1', area=self.gov1, brick=self.brick1, is_main=True)
+        self.client.force_login(self.rep)
+        resp = self.client.post(reverse('contact_edit', args=[c.id]), {
+            'name': 'عميل نطاق', 'contact_type': 'organization', 'relations': ['عميل'], 'status': 'customer',
+            'address_id[]': [str(a1.id)], 'address_title[]': ['ع1'],
+            'address_area[]': [str(self.gov2.id)], 'address_sub_area[]': [str(self.brick2.id)],
+            'address_street[]': [''], 'address_lat[]': [''], 'address_lng[]': [''],
+            'address_is_main_flag[]': ['1'],
+        })
+        self.assertIn(resp.status_code, (200, 403))
+        a1.refresh_from_db()
+        self.assertEqual(a1.brick_id, self.brick1.id)
+
+    def test_contact_detail_renders_per_address_gps_links_and_empty_state(self):
+        c = Contact.objects.create(serial_num=88005, name='عميل عرض الخرائط', is_customer=True, area=self.gov1, brick=self.brick1)
+        ContactAddress.objects.create(
+            contact=c, title='الفرع الرئيسي', area=self.gov1, brick=self.brick1,
+            latitude=Decimal('30.0561000'), longitude=Decimal('31.3301000'), is_main=True,
+        )
+        ContactAddress.objects.create(
+            contact=c, title='فرع ثاني', area=self.gov2, brick=self.brick2,
+            latitude=Decimal('30.0385000'), longitude=Decimal('31.2119000'), is_main=False,
+        )
+        ContactAddress.objects.create(
+            contact=c, title='فرع بلا GPS', area=self.gov1, brick=self.brick1, is_main=False,
+        )
+
+        self.client.force_login(self.admin)
+        resp = self.client.get(reverse('contact_detail', args=[c.id]))
+        self.assertEqual(resp.status_code, 200)
+        html = resp.content.decode('utf-8')
+        self.assertIn('https://maps.google.com/?q=30.0561000,31.3301000', html)
+        self.assertIn('https://maps.google.com/?q=30.0385000,31.2119000', html)
+        self.assertIn('لا يوجد موقع GPS مسجل', html)
+        self.assertIn('رئيسي', html)
+
+    def test_delete_main_address_promotes_remaining_address(self):
+        c = Contact.objects.create(serial_num=88006, name='عميل حذف رئيسي', is_customer=True, area=self.gov1, brick=self.brick1)
+        a1 = ContactAddress.objects.create(contact=c, title='رئيسي قديم', area=self.gov1, brick=self.brick1, is_main=True)
+        a2 = ContactAddress.objects.create(contact=c, title='فرع بديل', area=self.gov2, brick=self.brick2, is_main=False)
+
+        self.client.force_login(self.admin)
+        resp = self.client.post(reverse('contact_delete_address', args=[c.id, a1.id]))
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(ContactAddress.objects.filter(id=a1.id).exists())
+        a2.refresh_from_db()
+        self.assertTrue(a2.is_main)

@@ -86,7 +86,10 @@ def parse_date(val):
 
 
 class Command(BaseCommand):
-    help = "Imports business data from Excel files in data_folder/ into the local development ERP database."
+    help = (
+        "[DEPRECATED — use wea_reset / wea_import / wea_reconcile] "
+        "Legacy Excel import from data_folder/ (superseded by master_data.wea_data)."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument(

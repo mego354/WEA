@@ -1,0 +1,211 @@
+{
+  "side": "all",
+  "passed": true,
+  "critical_failures": [],
+  "comparison_table": [
+    {
+      "metric": "Customers: إجمالي المدين (Total Debit)",
+      "bricks_expected": "9853308.79",
+      "excel_source": "9853308.80",
+      "imported_db": "9853308.80",
+      "diff_db_vs_excel": "0.00",
+      "diff_db_vs_expected": "0.01",
+      "excel_match": true
+    },
+    {
+      "metric": "Customers: إجمالي الدائن (Total Credit)",
+      "bricks_expected": "9196738.58",
+      "excel_source": "9196363.58",
+      "imported_db": "9196363.58",
+      "diff_db_vs_excel": "0.00",
+      "diff_db_vs_expected": "-375.00",
+      "excel_match": true
+    },
+    {
+      "metric": "Customers: Net Balance (Debit - Credit)",
+      "bricks_expected": "656570.21",
+      "excel_source": "656945.22",
+      "imported_db": "656945.22",
+      "diff_db_vs_excel": "0.00",
+      "diff_db_vs_expected": "375.01",
+      "excel_match": true
+    },
+    {
+      "metric": "Customers: إجمالي المديونية (Account Balances)",
+      "bricks_expected": "668844.31",
+      "excel_source": "656945.22",
+      "imported_db": "659780.22",
+      "diff_db_vs_excel": "2835.00",
+      "diff_db_vs_expected": "-9064.09",
+      "excel_match": false
+    },
+    {
+      "metric": "Customers: Positive Account Balances",
+      "bricks_expected": "-",
+      "excel_source": "660786.51",
+      "imported_db": "662774.71",
+      "diff_db_vs_excel": "1988.20",
+      "diff_db_vs_expected": "-",
+      "excel_match": false
+    },
+    {
+      "metric": "Customers: Negative Account Balances",
+      "bricks_expected": "-",
+      "excel_source": "-3841.29",
+      "imported_db": "-2994.49",
+      "diff_db_vs_excel": "846.80",
+      "diff_db_vs_expected": "-",
+      "excel_match": false
+    },
+    {
+      "metric": "Vendors: إجمالي الدائن (Total Credit)",
+      "bricks_expected": "881740.88",
+      "excel_source": "881740.88",
+      "imported_db": "881740.88",
+      "diff_db_vs_excel": "0.00",
+      "diff_db_vs_expected": "0.00",
+      "excel_match": true
+    },
+    {
+      "metric": "Vendors: إجمالي المدين (Total Debit)",
+      "bricks_expected": "581465.00",
+      "excel_source": "581465.00",
+      "imported_db": "581465.00",
+      "diff_db_vs_excel": "0.00",
+      "diff_db_vs_expected": "0.00",
+      "excel_match": true
+    },
+    {
+      "metric": "Vendors: Net Payable (Credit - Debit)",
+      "bricks_expected": "300275.88",
+      "excel_source": "300275.88",
+      "imported_db": "300275.88",
+      "diff_db_vs_excel": "0.00",
+      "diff_db_vs_expected": "0.00",
+      "excel_match": true
+    },
+    {
+      "metric": "Vendors: إجمالي المديونية (Account Balances)",
+      "bricks_expected": "306275.88",
+      "excel_source": "300275.88",
+      "imported_db": "300275.88",
+      "diff_db_vs_excel": "0.00",
+      "diff_db_vs_expected": "-6000.00",
+      "excel_match": true
+    },
+    {
+      "metric": "Vendors: Positive Account Balances",
+      "bricks_expected": "-",
+      "excel_source": "303275.88",
+      "imported_db": "303275.88",
+      "diff_db_vs_excel": "0.00",
+      "diff_db_vs_expected": "-",
+      "excel_match": true
+    },
+    {
+      "metric": "Vendors: Negative Account Balances",
+      "bricks_expected": "-",
+      "excel_source": "-3000.00",
+      "imported_db": "-3000.00",
+      "diff_db_vs_excel": "0.00",
+      "diff_db_vs_expected": "-",
+      "excel_match": true
+    }
+  ],
+  "details": {
+    "customers": {
+      "expected": {
+        "total_debt": "668844.31",
+        "total_credit": "9196738.58",
+        "total_debit": "9853308.79"
+      },
+      "excel": {
+        "total_debit": "9853308.80",
+        "total_credit": "9196363.58",
+        "net_balance": "656945.22",
+        "total_debt": "656945.22",
+        "positive_balances": "660786.51",
+        "negative_balances": "-3841.29",
+        "accounts_count": 1422,
+        "transactions_count": 16607,
+        "sales_orders_count": 7433,
+        "sales_ledger_count": 7468,
+        "sales_returns_count": 293,
+        "returns_ledger_count": 269,
+        "collections_count": 7006,
+        "collections_sum": "8816825.81",
+        "payments_ledger_count": 7006
+      },
+      "db": {
+        "total_debit": "9853308.80",
+        "total_credit": "9196363.58",
+        "net_balance": "656945.22",
+        "total_debt": "659780.22",
+        "positive_balances": "662774.71",
+        "negative_balances": "-2994.49",
+        "accounts_count": 1422,
+        "transactions_count": 16607,
+        "sales_orders_count": 7433,
+        "sales_returns_count": 293,
+        "collections_count": 7006,
+        "collections_sum": "8816825.81",
+        "account_discrepancies": [],
+        "approved_exceptions": [
+          {
+            "side": "customers",
+            "serial_num": 7993,
+            "code": "W0047",
+            "name": "مخزن ميجا فارم العياط",
+            "stored_balance": "1988.20",
+            "ledger_net": "-846.80",
+            "difference": "2835.00",
+            "classification": "approved_exception"
+          }
+        ],
+        "broken_running_balance_rows": 0
+      }
+    },
+    "vendors": {
+      "expected": {
+        "total_debt": "306275.88",
+        "total_credit": "881740.88",
+        "total_debit": "581465.00"
+      },
+      "excel": {
+        "total_debit": "581465.00",
+        "total_credit": "881740.88",
+        "net_payable": "300275.88",
+        "total_debt": "300275.88",
+        "positive_balances": "303275.88",
+        "negative_balances": "-3000.00",
+        "accounts_count": 9,
+        "transactions_count": 72,
+        "purchase_orders_count": 21,
+        "purchase_ledger_count": 19,
+        "purchase_returns_count": 1,
+        "returns_ledger_count": 1,
+        "vendor_payments_count": 35,
+        "vendor_payments_sum": "454838.00",
+        "payments_ledger_count": 34
+      },
+      "db": {
+        "total_debit": "581465.00",
+        "total_credit": "881740.88",
+        "net_payable": "300275.88",
+        "total_debt": "300275.88",
+        "positive_balances": "303275.88",
+        "negative_balances": "-3000.00",
+        "accounts_count": 9,
+        "transactions_count": 72,
+        "purchase_orders_count": 21,
+        "purchase_returns_count": 1,
+        "vendor_payments_count": 35,
+        "vendor_payments_sum": "454838.00",
+        "orphan_payments_count": 35,
+        "account_discrepancies": [],
+        "approved_exceptions": [],
+        "broken_running_balance_rows": 0
+      }
+    }
+  }
+}

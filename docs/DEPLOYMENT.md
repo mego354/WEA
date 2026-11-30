@@ -122,47 +122,51 @@ When deploying to public production:
 
 ---
 
-## 7. Enterprise Data Migration (`execute_wea_migration`)
+## 7. Local SQLite Data Reset, Excel Re-import & Reconciliation (`wea_reset`, `wea_import`, `wea_reconcile`)
 
-The repository includes an authoritative enterprise migration engine in `master_data/management/commands/execute_wea_migration.py`.
+> **Local SQLite Development Only**: These commands inspect the active database engine and strictly refuse execution on non-SQLite or `DEBUG=False` production databases. Legacy commands `import_excel_data` and `execute_wea_migration` are deprecated.
 
-### Migration Overview & Safe Execution
+The unified package `master_data/wea_data/` exposes three management commands:
 
-The engine migrates 12 source Excel workbooks from `data_folder/` into the ERP database while strictly preserving protected system configuration and framework records:
-- **Protected Records**: `VisitTemplate` (7 templates, 21 questions), `Role` (all canonical roles), `CompanyProfile`, `LocationSettings`, `SalesSettings`, `PurchaseSettings`, and Django Superusers (`wea.pharm2020@gmail.com`).
-- **User Passwords**: All imported operational users receive the password `Wea@1111`.
-- **System Archive Account**: `historical_archive@wea.com` (`is_active=False`) resolves transactions created by former representatives not present in `users.xlsx`.
+1. **`wea_reset`** — Dependency-aware selective or full reset across 9 sections:
+   `visits`, `agreements`, `sales`, `customer_accounting`, `purchases`, `vendor_accounting`, `stock`, `vaults`, `contacts`.
+   - Defaults to **dry-run** (zero DB writes).
+   - Requires `--apply` and exact typed `--confirm "RESET <sections>"` (or `"RESET all"`).
+   - Automatically creates an integrity-verified SQLite online backup in `backups/` before deleting.
+   - Always preserves **Contact #6489** (`شيماء البقشيشى`) and all master data (`User`, `Role`, `Area`, `Product`, `Warehouse`, `Vault`, settings, `SecurityAuditLog`).
+   - Collections belong to `customer_accounting`; Vendor Payments belong to `vendor_accounting`.
+   - Stock reset clears `InventoryStock`, `InventoryLot`, `InventoryMemo(+Item)`, and `ProductTransferRequest(+Item)` while preserving `Warehouse` and `Product`.
+   - Vault reset clears `VaultTransaction` and sets `Vault.current_balance = 0.00` while preserving `Vault` master records.
+2. **`wea_import`** — Streaming, dependency-ordered Excel importer reading from `wea data/`:
+   `contacts`, `agreements`, `visits`, `purchases`, `vendor_accounting`, `sales`, `customer_accounting`.
+   - Defaults to `--dry-run` (rolls back atomically); supports `--validate-only` (zero writes) and `--apply`.
+   - **Strict Non-Empty Target Protection**: refuses to import into non-empty transactional/financial tables (no override) to guarantee zero duplicate financial postings.
+   - Never creates missing Areas, Users, Products, Warehouses, Vaults, AgreementTypes, or Contacts; preserves Contact #6489 untouched.
+   - Recovers `SalesReturnOrderItem` rows from `backups/sales_return_items_snapshot_*.json` (or `--return-items-snapshot`) and reports any returns missing items or original-order links.
+   - Preserves source `VendorPayment` statuses (`pending`/`cleared`) and suppresses notification signals during historical bulk imports.
+3. **`wea_reconcile`** — Three-way financial reconciliation comparing **Bricks Reference** vs **Excel Source** vs **Imported DB** (exits non-zero on critical DB-vs-Excel or account/ledger mismatches).
 
-### Command Usage
+### Standard Runbook Examples
 
 ```bash
-# 1. Validation & Dry-Run Simulation (No database modification)
-python manage.py execute_wea_migration --phase=all --dry-run
+# 1. Dry-run reset (inspect counts, PROTECT blockers, and consistency warnings)
+python manage.py wea_reset --sections sales,customer_accounting
 
-# 2. Complete Enterprise Migration Execution
-python manage.py execute_wea_migration --phase=all
+# 2. Apply reset with automatic verified backup and optional pre-reset snapshot
+python manage.py wea_reset --sections sales,customer_accounting --apply --confirm "RESET sales,customer_accounting" --snapshot-dir backups/snapshots
 
-# 3. Targeted Phase Execution (e.g. Phase 15 quantitative verification only)
-python manage.py execute_wea_migration --phase=15
+# 3. Validate Excel files without writing to the database
+python manage.py wea_import --sections sales,customer_accounting --validate-only --report-dir reports/wea
+
+# 4. Dry-run import (full atomic rollback)
+python manage.py wea_import --sections sales,customer_accounting --dry-run
+
+# 5. Apply import and generate CSV/JSON reports
+python manage.py wea_import --sections sales,customer_accounting --apply --report-dir reports/wea
+
+# 6. Run three-way financial reconciliation
+python manage.py wea_reconcile --side all --report-dir reports/wea
 ```
-
-### Supported Migration Phases
-
-| Phase | Description | Output & Core Integrity Verification |
-|---|---|---|
-| **0** | Safe Operational Cleanup | Bottom-up purge of legacy demo records; preserves all templates, roles, superusers. |
-| **1** | Areas & Bricks Import | Synchronizes governorates and child bricks; reconciles missing bricks. |
-| **2** | Roles & Users Import | Reconciles roles, creates `direct_sales_rep` and `historical_archive@wea.com`, imports 18 users with `Wea@1111` password. |
-| **3** | Warehouses & Vaults | Provisions 10 corporate warehouses, 13 representative custody warehouses, and 14 cash treasuries. |
-| **4 & 5** | Categories & Products | Upserts 2 product categories (`WEA`, `Packing materials`) and 11 catalog products (6 pharma, 5 packaging). |
-| **6** | Inventory Balances & Lots | Provisions opening inventory memo, 194 stock lots, and establishes 143,076.00 on-hand units. |
-| **7** | CRM Contacts & Addresses | Imports 8,963 contacts (8,962 from source + synthesized missing customer `شيماء البقشيشى`) and 8,706 addresses. |
-| **8 & 9** | Financial Accounts | Imports 1,094 unique customer accounts (506,108.99 EGP balance) and 8 vendor accounts (192,388.52 EGP liabilities). |
-| **10 & 11** | Sales Orders & Returns | Imports 7,276 sales order headers (9,470,852.35 EGP), 286 sales return orders (228,959.14 EGP), and 463 return items. |
-| **12** | Purchase Orders & Returns | Imports 17 purchase orders (659,454.52 EGP) and 1 purchase return order (10,000.00 EGP). |
-| **13** | Collections & Payments | Imports 6,856 collection receipts (8,515,866.91 EGP) and 31 vendor disbursements (402,338.00 EGP). |
-| **14** | Vendor Ledger Journal | Imports 62 vendor financial ledger entries with sequential audit tracking. |
-| **15** | Quantitative Verification | Executes 5 core quantitative assertions verifying exact counts, balances, and territorial coverage. |
 
 
 

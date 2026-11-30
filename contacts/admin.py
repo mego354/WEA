@@ -117,9 +117,18 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 @admin.register(ContactAddress)
 class ContactAddressAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
-    list_display = ('title', 'contact', 'is_main', 'area', 'brick', 'sub_area', 'latitude', 'longitude')
+    list_display = ('title', 'contact', 'is_main', 'area', 'brick', 'sub_area', 'latitude', 'longitude', 'map_link')
     list_filter = ('is_main', 'area', 'brick')
     search_fields = ('title', 'contact__name', 'street_address')
+
+    def map_link(self, obj):
+        if obj.latitude is not None and obj.longitude is not None:
+            return format_html(
+                '<a href="https://maps.google.com/?q={},{}" target="_blank" rel="noopener">Google Maps</a>',
+                obj.latitude, obj.longitude
+            )
+        return "—"
+    map_link.short_description = "الخريطة"
 
 
 @admin.register(ContactComment)

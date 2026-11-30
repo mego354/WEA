@@ -57,8 +57,30 @@ CANONICAL_CONTACT_STATUSES = {
 }
 
 
+def _parse_single_address_coords(lat_raw, lng_raw):
+    """
+    Validate a single address's (latitude, longitude) pair.
+    Returns (Decimal|None, Decimal|None, error_message|None).
+    Enforces: both present or both absent, numeric, lat in [-90, 90], lng in [-180, 180].
+    """
+    lat_s = _normalize_decimal_str(lat_raw)
+    lng_s = _normalize_decimal_str(lng_raw)
+    if not lat_s and not lng_s:
+        return None, None, None
+    if bool(lat_s) != bool(lng_s):
+        return None, None, "يجب إدخال خط العرض وخط الطول معاً أو تركهما فارغين."
+    try:
+        lat_val = Decimal(lat_s).quantize(Decimal('0.0000001'))
+        lng_val = Decimal(lng_s).quantize(Decimal('0.0000001'))
+    except Exception:
+        return None, None, "إحداثيات GPS غير صالحة (يجب أن تكون قيماً رقمية)."
+    if not (Decimal('-90') <= lat_val <= Decimal('90')) or not (Decimal('-180') <= lng_val <= Decimal('180')):
+        return None, None, "إحداثيات GPS خارج النطاق الجغرافي المسموح (خط العرض -90..90، خط الطول -180..180)."
+    return lat_val, lng_val, None
+
+
 def _resolve_is_main_flags(post_data, card_count):
-    """Resolve positional boolean list for which address card is main."""
+    """Resolve positional boolean list ensuring exactly one address card is main."""
     if card_count <= 0:
         return []
     flags_raw = post_data.getlist('address_is_main_flag[]')
@@ -70,9 +92,9 @@ def _resolve_is_main_flags(post_data, card_count):
             (idx == 0 and not mains) or (idx < len(mains) and str(mains[idx]).strip().lower() in ('on', 'true', '1', 'yes'))
             for idx in range(card_count)
         ]
-    if not any(flags):
-        flags[0] = True
-    return flags
+    # Enforce exactly one main address
+    first_true = next((i for i, f in enumerate(flags) if f), 0)
+    return [i == first_true for i in range(card_count)]
 
 
 def _parse_int_list(get_data, *param_names):
@@ -649,15 +671,23 @@ def contact_create(request):
             created_by=request.user
         )
 
-        # Handle addresses
+        # Handle addresses (each address independently stores its own GPS coordinates)
         address_titles = request.POST.getlist('address_title[]')
         address_areas = request.POST.getlist('address_area[]')
         address_bricks = request.POST.getlist('address_brick[]')
         address_sub_areas = request.POST.getlist('address_sub_area[]')
         address_streets = request.POST.getlist('address_street[]')
+        address_lats = request.POST.getlist('address_lat[]')
+        address_lngs = request.POST.getlist('address_lng[]')
         is_main_flags = _resolve_is_main_flags(request.POST, len(address_areas))
 
-        main_addr_created = False
+        from accounts.scope_service import ScopeResolutionService
+        allowed_brick_ids = set(
+            ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts').values_list('id', flat=True)
+        )
+
+        # Pre-validate all address cards before creating ContactAddress rows
+        parsed_cards = []
         if address_areas:
             for idx, a_id in enumerate(address_areas):
                 card_area = Area.objects.filter(id=a_id).first() if a_id and str(a_id).isdigit() else area
@@ -673,6 +703,12 @@ def contact_create(request):
                 if not card_brick:
                     card_brick = brick
 
+                if card_brick and allowed_brick_ids and card_brick.id not in allowed_brick_ids:
+                    if not (request.user.is_superuser or getattr(request.user, 'is_super_admin', False)):
+                        contact.delete()
+                        messages.error(request, "المنطقة الفرعية المحددة لأحد العناوين تقع خارج نطاقك الجغرافي.")
+                        return redirect('contact_create')
+
                 if card_brick and not card_area and card_brick.parent:
                     card_area = card_brick.parent
                 elif card_area and card_area.parent:
@@ -687,31 +723,54 @@ def contact_create(request):
                 title = address_titles[idx] if idx < len(address_titles) else ''
                 is_main = is_main_flags[idx] if idx < len(is_main_flags) else (idx == 0)
 
-                if card_area or card_brick or street or title or (is_main and lat_val is not None):
-                    addr_lat = lat_val if is_main else None
-                    addr_lng = lng_val if is_main else None
-                    ContactAddress.objects.create(
-                        contact=contact,
-                        title=title or ("العنوان الرئيسي" if is_main else ""),
-                        area=card_area,
-                        brick=card_brick,
-                        sub_area=sub_name,
-                        street_address=street,
-                        latitude=addr_lat,
-                        longitude=addr_lng,
-                        is_main=is_main
-                    )
-                    if is_main:
-                        main_addr_created = True
-                        update_fields = []
-                        if not contact.brick and card_brick:
-                            contact.brick = card_brick
-                            update_fields.append('brick')
-                        if not contact.area and card_area:
-                            contact.area = card_area
-                            update_fields.append('area')
-                        if update_fields:
-                            contact.save(update_fields=update_fields)
+                raw_lat = address_lats[idx] if idx < len(address_lats) else ''
+                raw_lng = address_lngs[idx] if idx < len(address_lngs) else ''
+                addr_lat, addr_lng, coord_err = _parse_single_address_coords(raw_lat, raw_lng)
+                if coord_err:
+                    contact.delete()
+                    messages.error(request, f"خطأ في إحداثيات العنوان #{idx + 1}: {coord_err}")
+                    return redirect('contact_create')
+                # Legacy fallback ONLY for the main address when per-card coords were not submitted
+                if is_main and addr_lat is None and addr_lng is None and lat_val is not None and lng_val is not None:
+                    addr_lat, addr_lng = lat_val, lng_val
+
+                if card_area or card_brick or street or title or addr_lat is not None:
+                    parsed_cards.append({
+                        'title': title or ("العنوان الرئيسي" if is_main else ""),
+                        'area': card_area,
+                        'brick': card_brick,
+                        'sub_area': sub_name,
+                        'street_address': street,
+                        'latitude': addr_lat,
+                        'longitude': addr_lng,
+                        'is_main': is_main,
+                    })
+
+        main_addr_created = False
+        if parsed_cards:
+            for card in parsed_cards:
+                ContactAddress.objects.create(
+                    contact=contact,
+                    title=card['title'],
+                    area=card['area'],
+                    brick=card['brick'],
+                    sub_area=card['sub_area'],
+                    street_address=card['street_address'],
+                    latitude=card['latitude'],
+                    longitude=card['longitude'],
+                    is_main=card['is_main'],
+                )
+                if card['is_main']:
+                    main_addr_created = True
+                    update_fields = []
+                    if not contact.brick and card['brick']:
+                        contact.brick = card['brick']
+                        update_fields.append('brick')
+                    if not contact.area and card['area']:
+                        contact.area = card['area']
+                        update_fields.append('area')
+                    if update_fields:
+                        contact.save(update_fields=update_fields)
         else:
             street_top = request.POST.get('street_address', '').strip()
             if area or brick or street_top or lat_val is not None:
@@ -941,18 +1000,36 @@ def contact_edit(request, pk):
                     is_primary=bool(c_prim)
                 )
 
-        # Update addresses: delete removed and re-create / update, keeping contact.area/brick synchronized
+        # Update addresses IN PLACE by address_id[] to preserve PKs (visits & delivery addresses)
+        address_ids = request.POST.getlist('address_id[]')
         address_titles = request.POST.getlist('address_title[]')
         address_areas = request.POST.getlist('address_area[]')
         address_bricks = request.POST.getlist('address_brick[]')
         address_sub_areas = request.POST.getlist('address_sub_area[]')
         address_streets = request.POST.getlist('address_street[]')
+        address_lats = request.POST.getlist('address_lat[]')
+        address_lngs = request.POST.getlist('address_lng[]')
         is_main_flags = _resolve_is_main_flags(request.POST, len(address_areas))
+
+        existing_addrs_by_id = {a.id: a for a in contact.addresses.all()}
+        allowed_brick_ids = set(
+            ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts').values_list('id', flat=True)
+        )
+        is_super_actor = bool(request.user.is_superuser or getattr(request.user, 'is_super_admin', False))
 
         main_addr_created = False
         if address_areas:
-            contact.addresses.all().delete()
+            # 1. Validate all submitted cards before mutating any address
+            validated_cards = []
             for idx, a_id in enumerate(address_areas):
+                raw_addr_id = address_ids[idx].strip() if idx < len(address_ids) else ''
+                existing_addr = None
+                if raw_addr_id:
+                    if not raw_addr_id.isdigit() or int(raw_addr_id) not in existing_addrs_by_id:
+                        messages.error(request, "معرف العنوان المحدد غير صالح أو لا ينتمي لجهة الاتصال هذه.")
+                        return render_edit_form(request, contact, errors={'addresses': 'معرف عنوان غير صالح'})
+                    existing_addr = existing_addrs_by_id[int(raw_addr_id)]
+
                 card_area = Area.objects.filter(id=int(a_id)).first() if a_id and str(a_id).isdigit() else None
                 b_id = address_bricks[idx] if idx < len(address_bricks) else None
                 sub_name = address_sub_areas[idx] if idx < len(address_sub_areas) else ''
@@ -963,6 +1040,14 @@ def contact_edit(request, pk):
                     card_brick = Area.objects.filter(id=int(sub_name)).first()
                 elif sub_name and (card_area or contact.area):
                     card_brick = Area.objects.filter(parent=(card_area or contact.area), name__iexact=sub_name.strip()).first()
+
+                # Scope check on brick (allow keeping an existing saved brick on this address)
+                if card_brick and not is_super_actor and allowed_brick_ids:
+                    already_on_addr = existing_addr and existing_addr.brick_id == card_brick.id
+                    already_on_contact = contact.brick_id == card_brick.id
+                    if card_brick.id not in allowed_brick_ids and not already_on_addr and not already_on_contact:
+                        messages.error(request, f"المنطقة الفرعية '{card_brick.name}' تقع خارج نطاقك الجغرافي.")
+                        return render_edit_form(request, contact, errors={'brick': 'منطقة فرعية خارج النطاق الجغرافي'})
 
                 # Fallback to saved contact area/brick if card fields were omitted untouched on submit
                 if not card_area and not card_brick:
@@ -982,50 +1067,140 @@ def contact_edit(request, pk):
                 title = address_titles[idx] if idx < len(address_titles) else ''
                 is_main = is_main_flags[idx] if idx < len(is_main_flags) else (idx == 0)
 
-                if card_area or card_brick or street or title or (is_main and lat_val is not None):
-                    addr_lat = lat_val if is_main else None
-                    addr_lng = lng_val if is_main else None
-                    ContactAddress.objects.create(
-                        contact=contact,
-                        title=title or ("العنوان الرئيسي" if is_main else ""),
-                        area=card_area,
-                        brick=card_brick,
-                        sub_area=sub_name,
-                        street_address=street,
-                        latitude=addr_lat,
-                        longitude=addr_lng,
-                        is_main=is_main
-                    )
+                has_per_card_gps_fields = idx < len(address_lats) or idx < len(address_lngs)
+                if has_per_card_gps_fields:
+                    raw_lat = address_lats[idx] if idx < len(address_lats) else ''
+                    raw_lng = address_lngs[idx] if idx < len(address_lngs) else ''
+                    addr_lat, addr_lng, coord_err = _parse_single_address_coords(raw_lat, raw_lng)
+                    if coord_err:
+                        messages.error(request, f"خطأ في إحداثيات العنوان #{idx + 1}: {coord_err}")
+                        return render_edit_form(request, contact, errors={'addresses': coord_err})
+                else:
+                    # Backward-compatible path for legacy callers submitting only top-level latitude/longitude
                     if is_main:
-                        main_addr_created = True
-                        update_fields = []
-                        if not explicit_area_id and card_area and contact.area_id != card_area.id:
-                            contact.area = card_area
-                            update_fields.append('area')
-                        if not explicit_brick_id:
-                            if card_brick and contact.brick_id != card_brick.id:
-                                contact.brick = card_brick
-                                update_fields.append('brick')
-                            elif card_brick is None and card_area and contact.area_id == card_area.id and sub_name == 'المركز الرئيسي':
-                                contact.brick = None
-                                update_fields.append('brick')
-                        if update_fields:
-                            contact.save(update_fields=update_fields)
+                        addr_lat, addr_lng = lat_val, lng_val
+                    elif existing_addr:
+                        addr_lat, addr_lng = existing_addr.latitude, existing_addr.longitude
+                    else:
+                        addr_lat, addr_lng = None, None
+
+                # If main card left per-card coords empty but caller explicitly posted new top-level coords
+                if is_main and addr_lat is None and addr_lng is None and parsed_lat is not None and parsed_lng is not None and not has_per_card_gps_fields:
+                    addr_lat, addr_lng = parsed_lat, parsed_lng
+
+                if card_area or card_brick or street or title or addr_lat is not None:
+                    validated_cards.append({
+                        'existing_addr': existing_addr,
+                        'title': title or ("العنوان الرئيسي" if is_main else ""),
+                        'area': card_area,
+                        'brick': card_brick,
+                        'sub_area': sub_name,
+                        'street_address': street,
+                        'latitude': addr_lat,
+                        'longitude': addr_lng,
+                        'is_main': is_main,
+                    })
+
+            # 2. Apply diff: update kept addresses in place, create new ones, delete only removed ones
+            kept_ids = set()
+            addr_changes_summary = []
+            for card in validated_cards:
+                existing_addr = card['existing_addr']
+                if existing_addr:
+                    existing_addr.title = card['title']
+                    existing_addr.area = card['area']
+                    existing_addr.brick = card['brick']
+                    existing_addr.sub_area = card['sub_area']
+                    existing_addr.street_address = card['street_address']
+                    existing_addr.latitude = card['latitude']
+                    existing_addr.longitude = card['longitude']
+                    existing_addr.is_main = card['is_main']
+                    existing_addr.save()
+                    kept_ids.add(existing_addr.id)
+                    addr_changes_summary.append({
+                        'action': 'updated', 'id': existing_addr.id,
+                        'lat': str(card['latitude']) if card['latitude'] is not None else None,
+                        'lng': str(card['longitude']) if card['longitude'] is not None else None,
+                    })
+                else:
+                    new_addr = ContactAddress.objects.create(
+                        contact=contact,
+                        title=card['title'],
+                        area=card['area'],
+                        brick=card['brick'],
+                        sub_area=card['sub_area'],
+                        street_address=card['street_address'],
+                        latitude=card['latitude'],
+                        longitude=card['longitude'],
+                        is_main=card['is_main'],
+                    )
+                    kept_ids.add(new_addr.id)
+                    addr_changes_summary.append({
+                        'action': 'created', 'id': new_addr.id,
+                        'lat': str(card['latitude']) if card['latitude'] is not None else None,
+                        'lng': str(card['longitude']) if card['longitude'] is not None else None,
+                    })
+
+                if card['is_main']:
+                    main_addr_created = True
+                    update_fields = []
+                    if not explicit_area_id and card['area'] and contact.area_id != card['area'].id:
+                        contact.area = card['area']
+                        update_fields.append('area')
+                    if not explicit_brick_id:
+                        if card['brick'] and contact.brick_id != card['brick'].id:
+                            contact.brick = card['brick']
+                            update_fields.append('brick')
+                        elif card['brick'] is None and card['area'] and contact.area_id == card['area'].id and card['sub_area'] == 'المركز الرئيسي':
+                            contact.brick = None
+                            update_fields.append('brick')
+                    if update_fields:
+                        contact.save(update_fields=update_fields)
+
+            removed_ids = [aid for aid in existing_addrs_by_id if aid not in kept_ids]
+            if removed_ids:
+                ContactAddress.objects.filter(contact=contact, id__in=removed_ids).delete()
+                addr_changes_summary.append({'action': 'deleted', 'ids': removed_ids})
+
+            if addr_changes_summary:
+                AuditLogService.log(
+                    action='update',
+                    action_type='CONTACT_ADDRESSES_UPDATED',
+                    module='contacts',
+                    user=request.user,
+                    record_id=contact.id,
+                    record_name=contact.name,
+                    new_values={'addresses': addr_changes_summary},
+                    ip_address=AuditLogService.get_client_ip(request),
+                    user_agent=request.META.get('HTTP_USER_AGENT', ''),
+                )
         elif request.POST.get('street_address') or contact.area or contact.brick or lat_val is not None:
             sub_name = request.POST.get('sub_area', '')
             street = request.POST.get('street_address', '')
-            contact.addresses.all().delete()
-            ContactAddress.objects.create(
-                contact=contact,
-                title=request.POST.get('address_title', 'العنوان الرئيسي'),
-                area=contact.area,
-                brick=contact.brick,
-                sub_area=sub_name or (contact.brick.name if contact.brick else ''),
-                street_address=street,
-                latitude=lat_val,
-                longitude=lng_val,
-                is_main=True
-            )
+            existing_main = contact.addresses.filter(is_main=True).first() or contact.addresses.first()
+            if existing_main:
+                existing_main.title = request.POST.get('address_title', existing_main.title or 'العنوان الرئيسي')
+                existing_main.area = contact.area
+                existing_main.brick = contact.brick
+                existing_main.sub_area = sub_name or (contact.brick.name if contact.brick else existing_main.sub_area)
+                if street:
+                    existing_main.street_address = street
+                existing_main.latitude = lat_val
+                existing_main.longitude = lng_val
+                existing_main.is_main = True
+                existing_main.save()
+            else:
+                ContactAddress.objects.create(
+                    contact=contact,
+                    title=request.POST.get('address_title', 'العنوان الرئيسي'),
+                    area=contact.area,
+                    brick=contact.brick,
+                    sub_area=sub_name or (contact.brick.name if contact.brick else ''),
+                    street_address=street,
+                    latitude=lat_val,
+                    longitude=lng_val,
+                    is_main=True
+                )
             main_addr_created = True
 
         if not main_addr_created and (lat_val is not None or lng_val is not None):
@@ -1137,10 +1312,14 @@ def render_edit_form(request, contact, errors=None):
 
         available_bricks = [b for b in bricks if b.parent_id == eff_area_id] if eff_area_id else []
         address_entries.append({
+            'id': addr.id,
             'title': addr.title,
             'street_address': addr.street_address,
             'sub_area': addr.sub_area,
             'is_main': addr.is_main,
+            'latitude': addr.latitude,
+            'longitude': addr.longitude,
+            'has_location': bool(addr.latitude is not None and addr.longitude is not None),
             'effective_area_id': eff_area_id,
             'effective_brick_id': eff_brick_id,
             'available_bricks': available_bricks,
@@ -1149,10 +1328,14 @@ def render_edit_form(request, contact, errors=None):
     if not address_entries and (contact_eff_area_id or contact_eff_brick_id or contact.has_saved_location):
         available_bricks = [b for b in bricks if b.parent_id == contact_eff_area_id] if contact_eff_area_id else []
         address_entries.append({
+            'id': '',
             'title': 'العنوان الرئيسي',
             'street_address': '',
             'sub_area': contact.brick.name if contact.brick else '',
             'is_main': True,
+            'latitude': contact.latitude,
+            'longitude': contact.longitude,
+            'has_location': contact.has_saved_location,
             'effective_area_id': contact_eff_area_id,
             'effective_brick_id': contact_eff_brick_id,
             'available_bricks': available_bricks,
@@ -1568,27 +1751,49 @@ def contact_add_address(request, pk):
     if request.method == 'POST':
         title = request.POST.get('title', '').strip()
         area_id = request.POST.get('area_id')
+        brick_id = request.POST.get('brick_id')
         sub_area = request.POST.get('sub_area', '').strip()
         street = request.POST.get('street_address', '').strip()
         is_main = request.POST.get('is_main') == 'on'
 
+        addr_lat, addr_lng, coord_err = _parse_single_address_coords(
+            request.POST.get('latitude', ''),
+            request.POST.get('longitude', ''),
+        )
+        if coord_err:
+            messages.error(request, coord_err)
+            return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
+
+        from accounts.scope_service import ScopeResolutionService
         area = None
+        brick = None
         if area_id and str(area_id).isdigit():
-            from accounts.scope_service import ScopeResolutionService
             scope = ScopeResolutionService.get_user_scope(request.user, 'contacts', 'manage')
             scoped_areas = ScopeResolutionService.get_user_managed_areas(request.user, scope)
             area = scoped_areas.filter(id=int(area_id)).first()
             if not area:
                 return render_forbidden_response(request, "المنطقة المحددة خارج نطاق صلاحياتك الجغرافية.")
-        if area or street or title:
+        if brick_id and str(brick_id).isdigit():
+            allowed_bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts')
+            brick = allowed_bricks.filter(id=int(brick_id)).first()
+            if not brick:
+                return render_forbidden_response(request, "المنطقة الفرعية المحددة خارج نطاق صلاحياتك الجغرافية.")
+            if not area and brick.parent:
+                area = brick.parent
+            sub_area = brick.name
+
+        if area or brick or street or title or addr_lat is not None:
             if is_main:
                 contact.addresses.update(is_main=False)
             addr = ContactAddress.objects.create(
                 contact=contact,
                 title=title,
                 area=area,
+                brick=brick,
                 sub_area=sub_area,
                 street_address=street,
+                latitude=addr_lat,
+                longitude=addr_lng,
                 is_main=is_main
             )
             AuditLogService.log(
@@ -1597,7 +1802,11 @@ def contact_add_address(request, pk):
                 user=request.user,
                 record_id=addr.id,
                 record_name=f"عنوان: {title or 'عنوان جديد'}",
-                new_values={'contact_id': contact.id, 'title': title, 'sub_area': sub_area},
+                new_values={
+                    'contact_id': contact.id, 'title': title, 'sub_area': sub_area,
+                    'latitude': str(addr_lat) if addr_lat is not None else None,
+                    'longitude': str(addr_lng) if addr_lng is not None else None,
+                },
                 ip_address=AuditLogService.get_client_ip(request),
                 user_agent=request.META.get('HTTP_USER_AGENT', ''),
             )
@@ -1622,14 +1831,20 @@ def contact_delete_address(request, pk, address_id):
     if request.method == 'POST':
         title = address.title
         addr_id = address.id
+        was_main = address.is_main
         address.delete()
+        if was_main:
+            next_main = contact.addresses.order_by('id').first()
+            if next_main:
+                next_main.is_main = True
+                next_main.save(update_fields=['is_main'])
         AuditLogService.log(
             action='delete',
             module='contacts',
             user=request.user,
             record_id=addr_id,
             record_name=f"عنوان: {title}",
-            previous_values={'contact_id': contact.id, 'title': title},
+            previous_values={'contact_id': contact.id, 'title': title, 'was_main': was_main},
             ip_address=AuditLogService.get_client_ip(request),
             user_agent=request.META.get('HTTP_USER_AGENT', ''),
         )

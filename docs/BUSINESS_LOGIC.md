@@ -392,8 +392,12 @@ Historical and operational ERP records from the Bricks-Rep WEA exports (`wea dat
   - Customer settlements (`CustomerAccountService.record_settlement` / `reverse_settlement`, URLs `accounting_customer_settle` & `customer_settlement_reverse`) and Vendor settlements (`TreasuryService.record_vendor_settlement` / `reverse_vendor_settlement`, URLs `accounting_vendor_settle` & `vendor_settlement_reverse`) post `reason='settlement'` ledger entries with **strictly zero vault, cash, or inventory impact**, full `SecurityAuditLog` entries, and double-reversal protection (`is_reversed`, `reversal_transaction`).
 - **Any-Vault Collections**:
   - `CollectionService.record_collection` accepts `cash`, `cheque`, or `bank_transfer` into any active authorized `Vault` chosen by the user.
-- **Safe Financial Reconstruction (`reconstruct_wea_financials`)**:
-  - `python manage.py reconstruct_wea_financials` defaults to `--dry-run` (zero DB mutations), supports `--backup-only` (creates an integrity-verified SQLite online backup + `SalesReturnOrderItem` JSON snapshot in `backups/`), and requires `--apply --confirm-reset` before resetting transactional financial/inventory tables and reconstructing from verified `wea data/*.xlsx` files.
+- **Safe Financial Reconstruction (`reconstruct_wea_financials`) & Unified Reset/Import/Reconcile (`master_data/wea_data/`)**:
+  - `wea_reset`, `wea_import`, and `wea_reconcile` (backed by `master_data/wea_data/reset_service.py`, `import_service.py`, and `reconciliation_service.py`) provide modular, local-SQLite-only data reset, streaming Excel re-import from `wea data/`, and three-way financial reconciliation.
+  - **Preservation Invariants**: `wea_reset` preserves Contact `#6489` (`شيماء البقشيشى`), `User`, `Role`, `Area`, `Product`, `Warehouse`, `Vault`, settings, and `SecurityAuditLog`, cleans dangling `Notification`s, and writes a `WEA_DATA_RESET_APPLIED` audit entry.
+  - **Non-Empty Target Protection**: `wea_import` refuses to import into non-empty transactional/financial tables (no schema migration required for idempotency) and suppresses notification signals during bulk historical inserts.
+  - **Accounting Conventions**: Customer accounts are **debit-positive** (`current_balance = Σ debit - Σ credit`); Vendor accounts are **credit-positive** (`current_balance = Σ credit - Σ debit`). `wea_reconcile` compares Bricks Reference vs Excel Source vs Imported DB and exits non-zero on critical mismatches.
+  - **Per-Address Contact GPS & PK Preservation**: Every `ContactAddress` independently stores its own `latitude` and `longitude` selected via the shared `location_picker.html` modal on Contact Create/Edit and displayed with its own Google Maps link on Contact Detail. `contact_edit` diffs addresses in place by `address_id[]` (updating existing PKs rather than deleting and recreating) so `Visit.contact_address` and order `delivery_address` foreign keys remain intact.
 
 ---
 

@@ -1,5 +1,5 @@
 {% extends 'layouts/base.html' %}
-{% load humanize erp_tags %}
+{% load humanize erp_tags l10n %}
 
 {% block title %}[{{ contact.formatted_number }}] {{ contact.name }} - تفاصيل جهة الاتصال{% endblock %}
 
@@ -478,28 +478,55 @@
                 </div>
                 <div id="sec-addresses" class="p-3 space-y-3">
                     {% for addr in addresses %}
-                    <div class="p-3 rounded-lg border border-slate-200 bg-slate-50/50 relative">
-                        <div class="flex items-center justify-between mb-1">
-                            <div class="flex items-center gap-1.5">
-                                <span class="material-symbols-outlined text-sm text-brand-600">home</span>
-                                <span class="font-bold text-xs text-slate-800">{{ addr.title|default:"العنوان" }}</span>
+                    <div class="p-3 rounded-lg border {% if addr.is_main %}border-brand-300 bg-brand-50/30{% else %}border-slate-200 bg-slate-50/50{% endif %} relative">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                                <span class="material-symbols-outlined text-sm text-brand-600 shrink-0">home</span>
+                                <span class="font-bold text-xs text-slate-800 truncate">{{ addr.title|default:"العنوان" }}</span>
                                 {% if addr.is_main %}
-                                <span class="material-symbols-outlined text-xs text-emerald-600" title="العنوان الرئيسي">check_circle</span>
+                                <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
+                                    <span class="material-symbols-outlined text-[11px]">check_circle</span>
+                                    <span>رئيسي</span>
+                                </span>
                                 {% endif %}
                             </div>
-                            <!-- Delete action -->
+                            <!-- Edit & Delete actions -->
                             {% if request.user|has_permission:'contacts:contacts/edit' %}
-                            <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'contact_delete_address' contact.id addr.id %}', title: 'حذف العنوان', itemName: '{{ addr.title|default:'العنوان'|escapejs }}', message: 'هل أنت متأكد من حذف هذا العنوان ({{ addr.title|default:'العنوان'|escapejs }})؟' })" class="text-slate-400 hover:text-red-500" title="حذف الموقع">
-                                <span class="material-symbols-outlined text-sm">delete</span>
-                            </button>
+                            <div class="flex items-center gap-1 shrink-0">
+                                <a href="{% url 'contact_edit' contact.id %}#addr-card-{{ forloop.counter }}" class="text-slate-400 hover:text-brand-600 p-0.5 rounded" title="تعديل العنوان والموقع">
+                                    <span class="material-symbols-outlined text-sm">edit_location_alt</span>
+                                </a>
+                                <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'contact_delete_address' contact.id addr.id %}', title: 'حذف العنوان', itemName: '{{ addr.title|default:'العنوان'|escapejs }}', message: 'هل أنت متأكد من حذف هذا العنوان ({{ addr.title|default:'العنوان'|escapejs }})؟' })" class="text-slate-400 hover:text-red-500 p-0.5 rounded" title="حذف العنوان">
+                                    <span class="material-symbols-outlined text-sm">delete</span>
+                                </button>
+                            </div>
                             {% endif %}
                         </div>
                         <p class="text-xs text-slate-600">
-                            {% if addr.area %}{{ addr.area.name }} | {% endif %}{{ addr.brick.name }}
+                            {% if addr.area %}{{ addr.area.name }}{% endif %}{% if addr.area and addr.brick %} | {% endif %}{% if addr.brick %}{{ addr.brick.name }}{% elif addr.sub_area %}{{ addr.sub_area }}{% endif %}
                         </p>
                         {% if addr.street_address %}
-                        <p class="text-[11px] text-slate-500 mt-1">{{ addr.street_address }}</p>
+                        <p class="text-[11px] text-slate-500 mt-1 break-words">{{ addr.street_address }}</p>
                         {% endif %}
+                        <!-- Per-Address GPS Coordinates & Map Link -->
+                        <div class="mt-2 pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
+                            {% if addr.latitude is not None and addr.longitude is not None %}
+                            <span class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                                <span class="material-symbols-outlined text-xs">location_on</span>
+                                <span>{{ addr.latitude|floatformat:5 }}, {{ addr.longitude|floatformat:5 }}</span>
+                            </span>
+                            <a href="https://maps.google.com/?q={{ addr.latitude|unlocalize }},{{ addr.longitude|unlocalize }}" target="_blank" rel="noopener"
+                               class="inline-flex items-center gap-1 text-[11px] font-bold text-[#27bebe] hover:underline">
+                                <span class="material-symbols-outlined text-xs">map</span>
+                                <span>فتح في الخرائط</span>
+                            </a>
+                            {% else %}
+                            <span class="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                                <span class="material-symbols-outlined text-xs">location_off</span>
+                                <span>لا يوجد موقع GPS مسجل</span>
+                            </span>
+                            {% endif %}
+                        </div>
                     </div>
                     {% empty %}
                     <p class="text-xs text-slate-400 text-center py-2">لا توجد عناوين مسجلة</p>

@@ -455,6 +455,27 @@
                         <input type="text" name="address_street[]" id="primary_address_street" class="mat-like-input" placeholder="">
                     </div>
 
+                    <!-- Per-Address GPS Picker Strip -->
+                    <div class="mb-4 p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+                        <input type="hidden" name="address_lat[]" value="" class="addr-lat-input">
+                        <input type="hidden" name="address_lng[]" value="" class="addr-lng-input">
+                        <div class="flex items-center gap-1.5 min-w-0">
+                            <span class="material-symbols-outlined text-base text-slate-400 addr-gps-icon">location_on</span>
+                            <span class="addr-gps-badge text-xs font-mono text-slate-400 truncate">لم يتم تحديد موقع GPS</span>
+                        </div>
+                        <div class="flex items-center gap-1.5 shrink-0">
+                            <button type="button" onclick="openCreateAddressGpsModal(this)"
+                                    class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 transition-colors">
+                                <span class="material-symbols-outlined text-sm">pin_drop</span>
+                                <span>تحديد الموقع</span>
+                            </button>
+                            <button type="button" onclick="clearCreateAddressGps(this)"
+                                    class="addr-gps-clear-btn hidden p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors" title="مسح الموقع">
+                                <span class="material-symbols-outlined text-sm">close</span>
+                            </button>
+                        </div>
+                    </div>
+
                     <!-- Field: تعيين كعنوان رئيسى -->
                     <div class="pt-2 border-t border-slate-100 flex items-center">
                         <input type="hidden" name="address_is_main_flag[]" value="1" class="is-main-flag">
@@ -472,13 +493,27 @@
                 <span>أضف عنوان</span>
             </button>
 
-            <!-- Interactive Map Location Picker (Shared Component — kept single per contact to avoid duplicate lat/lng inputs) -->
-            <div class="card-container mt-4">
-                <label class="custom-input-label flex items-center gap-1.5 mb-2">
-                    <span class="material-symbols-outlined text-sm text-[#27bebe]">pin_drop</span>
-                    <span>تحديد الموقع الجغرافي على الخريطة (GPS)</span>
-                </label>
-                {% include 'components/location_picker.html' with picker_id='contact_create' lat_name='latitude' lng_name='longitude' initial_lat=30.0444 initial_lng=31.2357 has_saved_location=False address_input_id='primary_address_street' marker_label='موقع جهة الاتصال' map_height='h-80 sm:h-96' %}
+            <!-- Shared Per-Address GPS Modal (reuses unified location_picker.html) -->
+            <div id="createAddressGpsModal" class="fixed inset-0 z-[1200] hidden items-center justify-center bg-slate-900/50 p-3 sm:p-4">
+                <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-4 sm:p-5">
+                    <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
+                        <div class="flex items-center gap-2">
+                            <span class="material-symbols-outlined text-[#27bebe]">pin_drop</span>
+                            <h3 class="text-sm font-bold text-slate-800" id="createAddressGpsModalTitle">تحديد الموقع الجغرافي للعنوان</h3>
+                        </div>
+                        <button type="button" onclick="closeCreateAddressGpsModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+                            <span class="material-symbols-outlined">close</span>
+                        </button>
+                    </div>
+                    {% include 'components/location_picker.html' with picker_id='contact_create_addr_gps' lat_name='_modal_addr_lat' lng_name='_modal_addr_lng' initial_lat=30.0444 initial_lng=31.2357 has_saved_location=False marker_label='موقع العنوان' map_height='h-72 sm:h-80' %}
+                    <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
+                        <button type="button" onclick="closeCreateAddressGpsModal()" class="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200">إلغاء</button>
+                        <button type="button" onclick="applyCreateAddressGpsModal()" class="px-4 py-2 rounded-lg text-xs font-bold text-white bg-[#27bebe] hover:bg-[#1fa3a3] flex items-center gap-1">
+                            <span class="material-symbols-outlined text-sm">check</span>
+                            <span>اعتماد الموقع لهذا العنوان</span>
+                        </button>
+                    </div>
+                </div>
             </div>
         </div>
 
@@ -745,13 +780,113 @@
                 subareaSelect.classList.remove('has-error');
             }
 
-            // Hide validation errors on the new card.
+            // Hide validation errors and reset per-address GPS badge on the new card.
             newCard.querySelectorAll('.field-error-text').forEach(err => err.classList.add('hidden'));
             newCard.querySelectorAll('.has-error').forEach(el => el.classList.remove('has-error'));
+            const newLat = newCard.querySelector('.addr-lat-input');
+            const newLng = newCard.querySelector('.addr-lng-input');
+            const newBadge = newCard.querySelector('.addr-gps-badge');
+            const newIcon = newCard.querySelector('.addr-gps-icon');
+            const newClear = newCard.querySelector('.addr-gps-clear-btn');
+            if (newLat) newLat.value = '';
+            if (newLng) newLng.value = '';
+            if (newBadge) {
+                newBadge.textContent = 'لم يتم تحديد موقع GPS';
+                newBadge.classList.remove('text-emerald-700', 'font-bold');
+                newBadge.classList.add('text-slate-400');
+            }
+            if (newIcon) {
+                newIcon.classList.remove('text-emerald-600');
+                newIcon.classList.add('text-slate-400');
+            }
+            if (newClear) newClear.classList.add('hidden');
 
             addressWrapper.appendChild(newCard);
             attachSubareaListener(newCard);
         });
+
+        let activeCreateGpsCard = null;
+        window.openCreateAddressGpsModal = function (btn) {
+            activeCreateGpsCard = btn.closest('.address-card');
+            if (!activeCreateGpsCard) return;
+            const modal = document.getElementById('createAddressGpsModal');
+            const titleEl = document.getElementById('createAddressGpsModalTitle');
+            const titleInput = activeCreateGpsCard.querySelector('input[name="address_title[]"]');
+            const addrLabel = (titleInput && titleInput.value.trim()) ? titleInput.value.trim() : 'العنوان';
+            if (titleEl) titleEl.textContent = `تحديد الموقع الجغرافي — ${addrLabel}`;
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+
+            const latVal = activeCreateGpsCard.querySelector('.addr-lat-input')?.value?.trim();
+            const lngVal = activeCreateGpsCard.querySelector('.addr-lng-input')?.value?.trim();
+            const picker = window.ERPLocationPickers && window.ERPLocationPickers['contact_create_addr_gps'];
+            if (picker) {
+                if (latVal && lngVal) {
+                    picker.setPosition(latVal, lngVal, addrLabel);
+                } else {
+                    picker.reset();
+                }
+                picker.invalidateSize();
+            }
+        };
+
+        window.closeCreateAddressGpsModal = function () {
+            const modal = document.getElementById('createAddressGpsModal');
+            if (modal) {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+            activeCreateGpsCard = null;
+        };
+
+        window.applyCreateAddressGpsModal = function () {
+            if (!activeCreateGpsCard) return window.closeCreateAddressGpsModal();
+            const picker = window.ERPLocationPickers && window.ERPLocationPickers['contact_create_addr_gps'];
+            const pos = picker ? picker.getPosition() : { lat: '', lng: '' };
+            if (!pos.lat || !pos.lng) {
+                if (window.ERPToast) window.ERPToast.error('يرجى تحديد موقع على الخريطة أولاً.');
+                return;
+            }
+            const latInput = activeCreateGpsCard.querySelector('.addr-lat-input');
+            const lngInput = activeCreateGpsCard.querySelector('.addr-lng-input');
+            const badge = activeCreateGpsCard.querySelector('.addr-gps-badge');
+            const icon = activeCreateGpsCard.querySelector('.addr-gps-icon');
+            const clearBtn = activeCreateGpsCard.querySelector('.addr-gps-clear-btn');
+            if (latInput) latInput.value = pos.lat;
+            if (lngInput) lngInput.value = pos.lng;
+            if (badge) {
+                badge.textContent = `${Number(pos.lat).toFixed(5)}, ${Number(pos.lng).toFixed(5)}`;
+                badge.classList.remove('text-slate-400');
+                badge.classList.add('text-emerald-700', 'font-bold');
+            }
+            if (icon) {
+                icon.classList.remove('text-slate-400');
+                icon.classList.add('text-emerald-600');
+            }
+            if (clearBtn) clearBtn.classList.remove('hidden');
+            window.closeCreateAddressGpsModal();
+        };
+
+        window.clearCreateAddressGps = function (btn) {
+            const card = btn.closest('.address-card');
+            if (!card) return;
+            const latInput = card.querySelector('.addr-lat-input');
+            const lngInput = card.querySelector('.addr-lng-input');
+            const badge = card.querySelector('.addr-gps-badge');
+            const icon = card.querySelector('.addr-gps-icon');
+            if (latInput) latInput.value = '';
+            if (lngInput) lngInput.value = '';
+            if (badge) {
+                badge.textContent = 'لم يتم تحديد موقع GPS';
+                badge.classList.remove('text-emerald-700', 'font-bold');
+                badge.classList.add('text-slate-400');
+            }
+            if (icon) {
+                icon.classList.remove('text-emerald-600');
+                icon.classList.add('text-slate-400');
+            }
+            btn.classList.add('hidden');
+        };
 
 
         // --- 5. FORM SUBMISSION VALIDATION ---
