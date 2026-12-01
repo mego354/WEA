@@ -53,7 +53,7 @@
             <div>
                 <h3 class="font-bold text-slate-900 mb-1">بيانات الإرجاع:</h3>
                 <p>المخزن المنصرف منه: <strong>{{ return_order.warehouse.name }}</strong></p>
-                <p>المنشئ: {{ return_order.created_by.get_full_name|default:return_order.created_by.username }}</p>
+                <p>المنشئ: {% if return_order.created_by %}{{ return_order.created_by.get_full_name|default:return_order.created_by.username }}{% else %}—{% endif %}</p>
                 {% if return_order.memo %}
                 <p>إذن صرف المخزن: {{ return_order.memo.memo_number }}</p>
                 {% endif %}

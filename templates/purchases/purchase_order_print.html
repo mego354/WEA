@@ -54,7 +54,7 @@
             <div>
                 <h3 class="font-bold text-slate-900 mb-1">بيانات التوريد:</h3>
                 <p>مخزن الاستلام: <strong>{{ order.target_warehouse.name }}</strong></p>
-                <p>المنشئ: {{ order.created_by.name|default:order.created_by.username }}</p>
+                <p>المنشئ: {% if order.created_by %}{{ order.created_by.name|default:order.created_by.username }}{% else %}—{% endif %}</p>
                 {% if order.memo %}
                 <p>إذن المخزن: {{ order.memo.memo_number }}</p>
                 {% endif %}

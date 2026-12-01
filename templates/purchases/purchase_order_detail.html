@@ -393,7 +393,7 @@
                     {% for c in order.comments.all %}
                     <div class="p-3 bg-slate-50/70 rounded-lg border border-slate-100 text-xs space-y-1">
                         <div class="flex items-center justify-between text-slate-500 text-[11px]">
-                            <strong class="text-slate-800">{{ c.author.get_full_name|default:c.author.username }}</strong>
+                            <strong class="text-slate-800">{% if c.author %}{{ c.author.get_full_name|default:c.author.username }}{% else %}—{% endif %}</strong>
                             <span>{{ c.created_at|date:"d/m/Y h:i A" }}</span>
                         </div>
                         <p class="text-slate-700 leading-relaxed">{{ c.text }}</p>
@@ -458,7 +458,7 @@
                 <div id="sec-basic" class="p-4 space-y-3 text-slate-600">
                     <div>
                         <span class="text-slate-400 block text-[11px]">معلومات الإنشاء</span>
-                        <strong class="text-slate-800">{{ order.created_by.get_full_name|default:order.created_by.username|default:"—" }}</strong>
+                        <strong class="text-slate-800">{% if order.created_by %}{{ order.created_by.get_full_name|default:order.created_by.username }}{% else %}—{% endif %}</strong>
                         <span class="text-slate-400 block text-[10px] mt-0.5">{{ order.created_at|timesince }} مضت</span>
                     </div>
                     <div class="pt-2 border-t border-slate-100">
@@ -553,7 +553,7 @@
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-4 text-[11px] text-slate-500 space-y-2">
                 <div class="flex items-center gap-2">
                     <span class="material-symbols-outlined text-base text-slate-400">schedule</span>
-                    <span>انشئ بواسطة: <strong class="text-slate-700">{{ order.created_by.get_full_name|default:order.created_by.username|default:"—" }}</strong> في {{ order.created_at|date:"d/m/Y h:i A" }}</span>
+                    <span>انشئ بواسطة: <strong class="text-slate-700">{% if order.created_by %}{{ order.created_by.get_full_name|default:order.created_by.username }}{% else %}—{% endif %}</strong> في {{ order.created_at|date:"d/m/Y h:i A" }}</span>
                 </div>
                 <div class="flex items-center gap-2">
                     <span class="material-symbols-outlined text-base text-slate-400">history</span>
