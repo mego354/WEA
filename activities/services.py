@@ -129,7 +129,8 @@ def snapshot_visit_contact_address(visit, addr):
 
 def verify_visit_location(visit, user, contact, visit_lat=None, visit_lng=None, device_accuracy=None,
                           photo_file=None, force_bypass=False, bypass_reason='',
-                          stage='start', strict_distance=False, contact_address=None, **kwargs):
+                          stage='start', strict_distance=False, contact_address=None,
+                          allow_bypass=None, **kwargs):
     """
     Applies the ERP location and distance verification policy across visit execution (start & end):
     1. Dynamically determines allowed distance threshold:
@@ -148,7 +149,11 @@ def verify_visit_location(visit, user, contact, visit_lat=None, visit_lng=None, 
     tolerance = settings.get_effective_tolerance(template)
     visit.allowed_distance = Decimal(str(round(float(tolerance), 2)))
 
-    can_bypass_directly = settings.can_user_bypass_without_approval(user, stage=stage)
+    can_bypass_directly = (
+        bool(allow_bypass)
+        if allow_bypass is not None
+        else settings.can_user_bypass_without_approval(user, stage=stage)
+    )
     is_super = bool(getattr(user, 'is_superuser', False) or getattr(user, 'is_super_admin', False))
     bypass_reason_clean = (bypass_reason or '').strip()
 
