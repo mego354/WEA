@@ -753,6 +753,15 @@ class ApprovedErpUpdatesTests(TestCase):
         self.assertTrue(Notification.objects.filter(event_code='activities.visit_created', recipient=self.mgr_cairo).exists())
         self.assertFalse(Notification.objects.filter(event_code='activities.visit_created', recipient=self.mgr_giza).exists())
 
+        # 2a. Missing notes must be rejected with 400
+        res_no_notes = self.client.post(reverse('planned_visits_bulk_add'), {
+            'date': tomorrow_str,
+            'template_id': self.template.id,
+            'contact_ids': [self.c_nasr.id],
+            'notes': '   ',
+        }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
+        self.assertEqual(res_no_notes.status_code, 400)
+
         # 2. Planned bulk plan with 1 visit -> ONLY 1 plan_submitted notification, ZERO individual visit notifications
         Notification.objects.all().delete()
         with self.captureOnCommitCallbacks(execute=True):
@@ -760,6 +769,7 @@ class ApprovedErpUpdatesTests(TestCase):
                 'date': tomorrow_str,
                 'template_id': self.template.id,
                 'contact_ids': [self.c_nasr.id],
+                'notes': 'خطة زيارات الغد',
             }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
         self.assertEqual(res_plan1.status_code, 200)
         self.assertEqual(Notification.objects.filter(event_code='activities.plan_submitted', recipient=self.mgr_cairo).count(), 1)
@@ -773,6 +783,7 @@ class ApprovedErpUpdatesTests(TestCase):
                 'date': day_after_str,
                 'template_id': self.template.id,
                 'contact_ids': [self.c_nasr.id, self.c_nasr_lead.id],
+                'notes': 'خطة زيارات بعد غد',
             }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
         self.assertEqual(res_plan2.status_code, 200)
         self.assertEqual(Notification.objects.filter(event_code='activities.plan_submitted', recipient=self.mgr_cairo).count(), 1)

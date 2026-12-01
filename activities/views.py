@@ -1716,6 +1716,13 @@ def planned_visits_bulk_add(request):
         messages.error(request, msg)
         return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
 
+    if not notes:
+        msg = "يرجى إدخال ملاحظات عامة لخطة هذا اليوم (حقل إلزامي)."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=400)
+        messages.error(request, msg)
+        return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+
     # Parse templates_by_type (Group by Client Type - Requirement 5)
     templates_by_type = {}
     raw_templates_by_type = request.POST.get('templates_by_type')
@@ -2486,7 +2493,7 @@ def visit_detail(request, pk):
 
     from master_data.models import LocationSettings
     location_settings = LocationSettings.get_settings()
-    can_bypass_gps = has_perm_or_admin(request.user, 'activities:visits/gps_request_exception')
+    can_bypass_gps = location_settings.can_user_bypass_without_approval(request.user, stage='end')
     template = visit.template
     supports_detailing = template.is_product_detailing_supported() if template else False
 
@@ -2610,7 +2617,6 @@ def visit_detail(request, pk):
                         bypass_reason=bypass_reason, stage='end',
                         strict_distance=bool(location_settings.verify_visits and location_settings.verify_end_visit_distance),
                         contact_address=visit.contact_address,
-                        allow_bypass=can_bypass_gps,
                     )
                 except ValidationError as ve:
                     err_text = ve.message if hasattr(ve, 'message') else (ve.messages[0] if hasattr(ve, 'messages') and ve.messages else str(ve))
