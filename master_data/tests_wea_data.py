@@ -580,3 +580,107 @@ class WeaDataResetImportReconcileTests(TestCase):
             with self.assertRaises(CommandError) as ctx2:
                 call_command('wea_import', '--sections=agreements', f'--data-dir={empty_dir}', '--validate-only')
             self.assertIn('MISSING SOURCE DATA', str(ctx2.exception))
+
+
+    def test_contacts_import_merges_missing_addresses_for_existing_and_duplicate_rows_and_skips_6489(self):
+        """
+        Verify WeaImportService._import_contacts:
+        - Merges missing addresses + missing GPS under BOTH --on-existing=skip and --on-existing=update
+        - Preserves scalar fields under --on-existing=skip
+        - Collects and merges multiple addresses when a serial appears multiple times in the same Excel file
+        - Keeps Contact #6489 completely frozen (no new address, no GPS enrichment)
+        - Is 100% idempotent on repeated imports
+        """
+        existing = Contact.objects.get(serial_num=10001)
+        a_orig = ContactAddress.objects.create(
+            contact=existing, title='الفرع الرئيسي', area=self.gov, brick=self.brick,
+            street_address='شارع الهرم', is_main=True,
+        )
+        with tempfile.TemporaryDirectory() as tmpdir:
+            _write_xlsx(
+                os.path.join(tmpdir, 'contacts.xlsx'),
+                [
+                    'المعرف', 'الاسم', 'مسلسل', 'الكود', 'حالة العميل - الاسم',
+                    'المنطقة - الكود', 'المنطقة - المنطقة الرئيسية - الكود',
+                    'العنوان الرئيسي - الاسم', 'العنوان الرئيسي - العنوان',
+                    'العنوان الرئيسي - الموقع - الإحداثيات', 'الموبايل',
+                    'تصنيف العميل', 'التخصص', 'نوع الاكونت', 'MedicalRep',
+                ],
+                [
+                    # Existing contact 10001: same address with NEW GPS, plus a 2nd duplicate row with a NEW branch address
+                    ['u1', 'اسم جديد لا يجب أن يُحفظ في وضع skip', '10001', 'W0047', 'Customer', '0309', '03', 'الفرع الرئيسي', '  شارع   الهرم ', '29.981962,31.197655', '010999', 'A', 'Clinic', 'Clinic', ''],
+                    ['u1b', 'اسم جديد لا يجب أن يُحفظ في وضع skip', '10001', 'W0047', 'Customer', '0309', '03', 'فرع المنيب الثاني', 'شارع البحر الأعظم', '29.990000,31.200000', '', 'A', 'Clinic', 'Clinic', ''],
+                    # Contact #6489: must stay completely frozen
+                    ['u6489', 'تغيير محظور', '6489', 'XXXX', 'Inactive', '0309', '03', 'عنوان جديد محظور', 'شارع محظور', '30.500000,31.500000', '', '', '', '', ''],
+                ],
+            )
+            # Run with --on-existing=skip
+            call_command('wea_import', '--sections=contacts', f'--data-dir={tmpdir}', '--on-existing=skip', '--apply', stdout=io.StringIO())
+            existing.refresh_from_db()
+            self.assertEqual(existing.name, 'صيدلية الاختبار')  # scalar untouched in skip mode
+            self.assertEqual(existing.addresses.count(), 2)
+            a_orig.refresh_from_db()
+            self.assertEqual(a_orig.latitude, Decimal('29.9819620'))  # GPS enriched in place!
+            self.assertTrue(existing.addresses.filter(street_address='شارع البحر الأعظم', is_main=False).exists())
+
+            # Contact #6489 untouched
+            c6489 = Contact.objects.get(serial_num=6489)
+            self.assertEqual(c6489.name, 'شيماء البقشيشى')
+            self.assertEqual(c6489.addresses.count(), 1)
+            self.assertEqual(c6489.addresses.first().id, self.preserved_addr.id)
+
+            # Repeat import -> 0 new addresses, 0 GPS overwrites
+            call_command('wea_import', '--sections=contacts', f'--data-dir={tmpdir}', '--on-existing=update', '--apply', stdout=io.StringIO())
+            existing.refresh_from_db()
+            self.assertEqual(existing.name, 'اسم جديد لا يجب أن يُحفظ في وضع skip')  # updated in update mode
+            self.assertEqual(existing.addresses.count(), 2)  # still 2 (no duplicates!)
+
+
+    def test_chunked_helper_and_large_import_exceeding_sqlite_param_limit(self):
+        """
+        Verify chunked() edge cases and that importing >1,200 contacts and >1,200 visits
+        with detailed_products M2M succeeds without SQLite 'too many SQL variables'.
+        """
+        from master_data.wea_data.utils import chunked
+
+        self.assertEqual(list(chunked([], size=500)), [])
+        self.assertEqual(list(chunked([1, 2, 3], size=2)), [[1, 2], [3]])
+        self.assertEqual(list(chunked({10, 20}, size=2)), [[10, 20]])
+        with self.assertRaises(ValueError):
+            list(chunked([1], size=0))
+
+        # Reset visits so visits table is empty before importing >1,200 visits
+        call_command('wea_reset', '--sections=visits', '--apply', '--confirm=RESET visits', stdout=io.StringIO())
+
+        total_rows = 1250
+        with tempfile.TemporaryDirectory() as tmpdir:
+            contact_rows = [
+                [f'u-{i}', f'عميل {i}', str(30000 + i), '', 'Customer', '0309', '03', f'عنوان {i}', f'شارع {i}', '', '', '', '', '', 'Dr. Wael Atta']
+                for i in range(total_rows)
+            ]
+            _write_xlsx(
+                os.path.join(tmpdir, 'contacts.xlsx'),
+                [
+                    'المعرف', 'الاسم', 'مسلسل', 'الكود', 'حالة العميل - الاسم',
+                    'المنطقة - الكود', 'المنطقة - المنطقة الرئيسية - الكود',
+                    'العنوان الرئيسي - الاسم', 'العنوان الرئيسي - العنوان',
+                    'العنوان الرئيسي - الموقع - الإحداثيات', 'الموبايل',
+                    'تصنيف العميل', 'التخصص', 'نوع الاكونت', 'MedicalRep',
+                ],
+                contact_rows,
+            )
+            visit_rows = [
+                [f'v-{i}', str(50000 + i), str(30000 + i), 'Dr. Wael Atta', '15/11/2026', 'انتهت', 'نعم', '', 'Steps', '00:05:00']
+                for i in range(total_rows)
+            ]
+            _write_xlsx(
+                os.path.join(tmpdir, 'visits1.xlsx'),
+                ['المعرف', 'مسلسل', 'جهة الاتصال - مسلسل', 'المسؤول - الاسم', 'التاريخ', 'الحالة', 'مخططة', 'الإحداثيات', 'المنتجات المشروحة', 'المدة'],
+                visit_rows,
+            )
+
+            call_command('wea_import', '--sections=contacts,visits', f'--data-dir={tmpdir}', '--apply', stdout=io.StringIO())
+
+            self.assertEqual(Contact.objects.filter(serial_num__gte=30000).count(), total_rows)
+            self.assertEqual(Visit.objects.count(), total_rows)
+            self.assertEqual(Visit.detailed_products.through.objects.count(), total_rows)

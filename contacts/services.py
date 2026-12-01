@@ -3,6 +3,7 @@ Domain services for the contacts app.
 """
 import csv
 import logging
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Iterable, Optional
 
@@ -12,6 +13,10 @@ from django.db import transaction
 from master_data.search_utils import normalize_arabic_text
 
 logger = logging.getLogger(__name__)
+
+FROZEN_CONTACT_SERIALS = (6489,)
+_GENERIC_ADDRESS_TITLES = frozenset({'العنوان الرئيسي', 'عنوان رئيسي', 'main address', 'main'})
+_GPS_MATCH_EPSILON = Decimal('0.0001')
 
 
 def _resolve_supplier_source_files(source_path: str) -> list[Path]:
@@ -271,4 +276,247 @@ def activate_suppliers_from_source(
         'already_active': already_active,
         'unmatched': unmatched,
         'ambiguous': ambiguous,
+    }
+
+
+def _validate_gps_pair(lat, lng):
+    """Return quantized (Decimal(lat), Decimal(lng)) if both are valid coordinates, else (None, None)."""
+    if lat is None or lng is None or str(lat).strip() == '' or str(lng).strip() == '':
+        return None, None
+    try:
+        q_lat = Decimal(str(lat).strip()).quantize(Decimal('0.0000001'))
+        q_lng = Decimal(str(lng).strip()).quantize(Decimal('0.0000001'))
+    except (InvalidOperation, ValueError):
+        return None, None
+    if not (Decimal('-90') <= q_lat <= Decimal('90')) or not (Decimal('-180') <= q_lng <= Decimal('180')):
+        return None, None
+    return q_lat, q_lng
+
+
+def _extract_address_parts(spec) -> dict:
+    """Normalize either a ContactAddress instance or a dict into comparable fields."""
+    if hasattr(spec, '_meta'):
+        area_obj = spec.area
+        brick_obj = spec.brick
+        area_id = spec.area_id
+        brick_id = spec.brick_id
+        title = spec.title or ''
+        street = spec.street_address or ''
+        sub_area = spec.sub_area or ''
+        lat, lng = _validate_gps_pair(spec.latitude, spec.longitude)
+        is_main = bool(spec.is_main)
+    else:
+        area_obj = spec.get('area')
+        brick_obj = spec.get('brick')
+        area_id = spec.get('area_id') or (area_obj.id if area_obj else None)
+        brick_id = spec.get('brick_id') or (brick_obj.id if brick_obj else None)
+        title = spec.get('title') or ''
+        street = spec.get('street_address') or ''
+        sub_area = spec.get('sub_area') or (brick_obj.name if brick_obj else '')
+        lat, lng = _validate_gps_pair(spec.get('latitude'), spec.get('longitude'))
+        is_main = bool(spec.get('is_main', False))
+
+    norm_title = normalize_arabic_text(title)
+    if norm_title in _GENERIC_ADDRESS_TITLES:
+        norm_title = ''
+    norm_street = normalize_arabic_text(street)
+    norm_sub = normalize_arabic_text(sub_area)
+
+    return {
+        'area_obj': area_obj,
+        'brick_obj': brick_obj,
+        'area_id': area_id,
+        'brick_id': brick_id,
+        'title': str(title).strip()[:150],
+        'street_address': str(street).strip(),
+        'sub_area': str(sub_area).strip()[:150],
+        'norm_title': norm_title,
+        'norm_street': norm_street,
+        'norm_sub': norm_sub,
+        'latitude': lat,
+        'longitude': lng,
+        'is_main': is_main,
+    }
+
+
+def _addresses_match(existing_parts: dict, incoming_parts: dict) -> bool:
+    """
+    Determine whether an incoming address represents the same physical location as an existing one.
+
+    Rules:
+    - Geographic scope (`area_id`, and `brick_id` or `norm_sub`) must not conflict.
+    - Distinct non-generic titles (e.g. 'Branch 1' vs 'Warehouse') prevent false merges on the same street.
+    - When `norm_street` is non-empty, match on normalized street + area/brick.
+    - When `norm_street` is empty, match on normalized non-generic title + area/brick,
+      or GPS proximity (<= ~11m) + area/brick, or identical `(area_id, brick_id, norm_sub)`.
+    """
+    if existing_parts['area_id'] != incoming_parts['area_id']:
+        return False
+    if existing_parts['brick_id'] != incoming_parts['brick_id']:
+        return False
+    if (
+        existing_parts['brick_id'] is None
+        and existing_parts['norm_sub']
+        and incoming_parts['norm_sub']
+        and existing_parts['norm_sub'] != incoming_parts['norm_sub']
+    ):
+        return False
+
+    # Distinct explicit branch titles on the same street are separate addresses
+    if (
+        existing_parts['norm_title']
+        and incoming_parts['norm_title']
+        and existing_parts['norm_title'] != incoming_parts['norm_title']
+    ):
+        return False
+
+    if existing_parts['norm_street'] and incoming_parts['norm_street']:
+        return existing_parts['norm_street'] == incoming_parts['norm_street']
+
+    if existing_parts['norm_street'] != incoming_parts['norm_street']:
+        # One has a street address and the other does not
+        return False
+
+    # Both have empty street_address
+    if existing_parts['norm_title'] or incoming_parts['norm_title']:
+        return existing_parts['norm_title'] == incoming_parts['norm_title']
+
+    e_lat, e_lng = existing_parts['latitude'], existing_parts['longitude']
+    i_lat, i_lng = incoming_parts['latitude'], incoming_parts['longitude']
+    if e_lat is not None and e_lng is not None and i_lat is not None and i_lng is not None:
+        return (
+            abs(e_lat - i_lat) <= _GPS_MATCH_EPSILON
+            and abs(e_lng - i_lng) <= _GPS_MATCH_EPSILON
+        )
+
+    return bool(existing_parts['area_id'] or existing_parts['brick_id'] or existing_parts['norm_sub'])
+
+
+def merge_missing_addresses(
+    contact,
+    incoming_addresses: Iterable[dict],
+    *,
+    enrich_missing_gps: bool = True,
+    actor=None,
+    write_audit: bool = True,
+) -> dict:
+    """
+    Compare `incoming_addresses` against `contact`'s existing `ContactAddress` records:
+    - Explicitly skips Contact #6489 (frozen).
+    - Adds only genuinely missing addresses (preserving existing PKs and main address).
+    - Enriches existing addresses with missing GPS in place without overwriting valid GPS.
+    - Idempotent across repeated calls/imports; writes `SecurityAuditLog` only on actual changes.
+    """
+    from accounts.services import AuditLogService
+    from contacts.models import ContactAddress
+
+    incoming_list = list(incoming_addresses or [])
+    if getattr(contact, 'serial_num', None) in FROZEN_CONTACT_SERIALS:
+        return {
+            'contact_id': contact.pk,
+            'protected_skipped': True,
+            'existing_count': contact.addresses.count() if contact.pk else 0,
+            'added_ids': [],
+            'enriched_ids': [],
+            'skipped_count': len(incoming_list),
+        }
+
+    if not incoming_list:
+        return {
+            'contact_id': contact.pk,
+            'protected_skipped': False,
+            'existing_count': contact.addresses.count() if contact.pk else 0,
+            'added_ids': [],
+            'enriched_ids': [],
+            'skipped_count': 0,
+        }
+
+    with transaction.atomic():
+        existing_addrs = list(contact.addresses.select_for_update().order_by('id'))
+        existing_pairs = [(addr, _extract_address_parts(addr)) for addr in existing_addrs]
+        has_any_address = len(existing_addrs) > 0
+        has_main = any(a.is_main for a in existing_addrs)
+
+        added_ids = []
+        enriched_ids = []
+        skipped_count = 0
+
+        for raw_spec in incoming_list:
+            inc = _extract_address_parts(raw_spec)
+            if not (inc['title'] or inc['street_address'] or inc['area_id'] or inc['brick_id'] or inc['latitude'] is not None):
+                skipped_count += 1
+                continue
+
+            matched_addr = None
+            for ex_addr, ex_parts in existing_pairs:
+                if _addresses_match(ex_parts, inc):
+                    matched_addr = ex_addr
+                    break
+
+            if matched_addr is not None:
+                skipped_count += 1
+                if (
+                    enrich_missing_gps
+                    and (matched_addr.latitude is None or matched_addr.longitude is None)
+                    and inc['latitude'] is not None
+                    and inc['longitude'] is not None
+                ):
+                    matched_addr.latitude = inc['latitude']
+                    matched_addr.longitude = inc['longitude']
+                    matched_addr.save(update_fields=['latitude', 'longitude'])
+                    enriched_ids.append(matched_addr.id)
+                    # Refresh cached parts so subsequent duplicates in same batch see the GPS
+                    for idx, (ex_a, _) in enumerate(existing_pairs):
+                        if ex_a.id == matched_addr.id:
+                            existing_pairs[idx] = (matched_addr, _extract_address_parts(matched_addr))
+                            break
+                continue
+
+            # Genuinely missing address -> create without disturbing existing PKs or main address
+            new_is_main = (not has_any_address and not has_main)
+            new_addr = ContactAddress.objects.create(
+                contact=contact,
+                title=inc['title'] or ('العنوان الرئيسي' if new_is_main else ''),
+                is_main=new_is_main,
+                street_address=inc['street_address'],
+                area_id=inc['area_id'],
+                brick_id=inc['brick_id'],
+                sub_area=inc['sub_area'],
+                latitude=inc['latitude'],
+                longitude=inc['longitude'],
+            )
+            has_any_address = True
+            if new_is_main:
+                has_main = True
+            added_ids.append(new_addr.id)
+            existing_pairs.append((new_addr, _extract_address_parts(new_addr)))
+
+        if write_audit and (added_ids or enriched_ids):
+            AuditLogService.log(
+                action='update',
+                action_type='CONTACT_ADDRESSES_MERGED',
+                module='contacts',
+                actor=actor,
+                record_id=contact.id,
+                record_name=f"{contact.name} (#{contact.serial_num})",
+                description=(
+                    f"دمج عناوين جهة الاتصال #{contact.serial_num}: "
+                    f"إضافة {len(added_ids)}، إثراء GPS لـ {len(enriched_ids)}."
+                ),
+                new_values={
+                    'contact_id': contact.id,
+                    'existing_inspected': len(existing_addrs),
+                    'added_address_ids': added_ids,
+                    'enriched_gps_address_ids': enriched_ids,
+                    'duplicates_skipped': skipped_count,
+                },
+            )
+
+    return {
+        'contact_id': contact.pk,
+        'protected_skipped': False,
+        'existing_count': len(existing_addrs),
+        'added_ids': added_ids,
+        'enriched_ids': enriched_ids,
+        'skipped_count': skipped_count,
     }

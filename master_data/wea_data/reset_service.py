@@ -63,6 +63,7 @@ from master_data.wea_data.constants import (
     RESET_SECTION_ORDER,
 )
 from master_data.wea_data.utils import (
+    chunked,
     create_pre_reset_snapshot,
     create_verified_sqlite_backup,
     suppress_notification_signals,
@@ -477,6 +478,17 @@ class WeaResetService:
             'preserved_master_counts': self._master_counts(),
         }
 
+    @staticmethod
+    def _chunked_delete(qs, chunk_size: int = 400) -> int:
+        """Delete a QuerySet in PK chunks so SQLite never hits its 999 SQL variable limit."""
+        pks = list(qs.values_list('pk', flat=True))
+        if not pks:
+            return 0
+        model_cls = qs.model
+        for pk_chunk in chunked(pks, size=chunk_size):
+            model_cls.objects.filter(pk__in=pk_chunk).delete()
+        return len(pks)
+
     def _delete_section(self, section: str) -> dict:
         """Execute dependency-safe deletion for a single section inside an active atomic block."""
         deleted = {}
@@ -512,9 +524,7 @@ class WeaResetService:
                 ('activities.PlannedVisitDay', PlannedVisitDay.objects.all()),
                 ('activities.AgendaTodo', AgendaTodo.objects.all()),
             ):
-                cnt = qs.count()
-                if cnt:
-                    qs.delete()
+                cnt = self._chunked_delete(qs)
                 deleted[label] = cnt
 
         elif section == 'agreements':
@@ -530,9 +540,7 @@ class WeaResetService:
                 SalesReturnOrderItem.objects.all()._raw_delete('default')
             deleted['sales.SalesReturnOrderItem'] = sri_cnt
 
-            sro_cnt = SalesReturnOrder.objects.count()
-            if sro_cnt:
-                SalesReturnOrder.objects.all().delete()
+            sro_cnt = self._chunked_delete(SalesReturnOrder.objects.all())
             deleted['sales.SalesReturnOrder'] = sro_cnt
 
             soi_cnt = SalesOrderItem.objects.count()
@@ -540,9 +548,7 @@ class WeaResetService:
                 SalesOrderItem.objects.all()._raw_delete('default')
             deleted['sales.SalesOrderItem'] = soi_cnt
 
-            so_cnt = SalesOrder.objects.count()
-            if so_cnt:
-                SalesOrder.objects.all().delete()
+            so_cnt = self._chunked_delete(SalesOrder.objects.all())
             deleted['sales.SalesOrder'] = so_cnt
 
         elif section == 'customer_accounting':
@@ -685,9 +691,7 @@ class WeaResetService:
                 ('contacts.ContactCommunicationMethod', ContactCommunicationMethod.objects.exclude(contact_id__in=preserved_ids)),
                 ('contacts.ContactAddress', del_addr_qs),
             ):
-                cnt = qs.count()
-                if cnt:
-                    qs.delete()
+                cnt = self._chunked_delete(qs)
                 deleted[label] = cnt
 
             # Clear M2M assigned_team for non-preserved contacts, then delete non-preserved contacts
@@ -695,7 +699,7 @@ class WeaResetService:
             c_cnt = del_contacts.count()
             if c_cnt:
                 Contact.assigned_team.through.objects.exclude(contact_id__in=preserved_ids)._raw_delete('default')
-                del_contacts.delete()
+                self._chunked_delete(del_contacts)
             deleted['contacts.Contact(deleted)'] = c_cnt
             deleted['contacts.Contact(preserved)'] = len(preserved_ids)
 
@@ -774,7 +778,7 @@ class WeaResetService:
                         PushDeliveryAttempt.objects.filter(
                             notification_id__in=notif_qs.values('id')
                         ).update(notification=None)
-                        notif_qs.delete()
+                        self._chunked_delete(notif_qs)
 
                 # Verify unrelated master data was untouched
                 post_master_counts = self._master_counts()

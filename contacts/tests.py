@@ -1336,3 +1336,134 @@ class PerAddressGPSTests(TestCase):
         self.assertFalse(ContactAddress.objects.filter(id=a1.id).exists())
         a2.refresh_from_db()
         self.assertTrue(a2.is_main)
+
+
+class DuplicateContactAddressMergeTests(TestCase):
+    """Tests for shared `merge_missing_addresses` covering normalization, GPS enrichment, FK preservation, and #6489."""
+
+    def setUp(self):
+        from contacts.services import merge_missing_addresses
+        self.merge_fn = merge_missing_addresses
+        self.gov1 = Area.objects.create(name='محافظة القاهرة', code='01')
+        self.brick1 = Area.objects.create(name='مدينة نصر', code='0101', parent=self.gov1)
+        self.gov2 = Area.objects.create(name='محافظة الجيزة', code='03')
+        self.brick2 = Area.objects.create(name='الدقي', code='0301', parent=self.gov2)
+
+    def test_identical_whitespace_and_arabic_normalized_addresses_not_duplicated(self):
+        c = Contact.objects.create(serial_num=91001, name='صيدلية الأمل', is_customer=True, area=self.gov1, brick=self.brick1)
+        a1 = ContactAddress.objects.create(
+            contact=c, title='الفرع الرئيسي', area=self.gov1, brick=self.brick1,
+            street_address='شارع أحمد فخري', is_main=True,
+        )
+        res = self.merge_fn(c, [
+            {'title': 'العنوان الرئيسي', 'area': self.gov1, 'brick': self.brick1, 'street_address': '  شارع   احمد  فخرى  '},
+        ])
+        self.assertEqual(res['added_ids'], [])
+        self.assertEqual(res['enriched_ids'], [])
+        self.assertEqual(c.addresses.count(), 1)
+        self.assertEqual(c.addresses.first().id, a1.id)
+
+    def test_missing_address_added_while_preserving_existing_id_and_main(self):
+        c = Contact.objects.create(serial_num=91002, name='صيدلية النور', is_customer=True, area=self.gov1, brick=self.brick1)
+        a1 = ContactAddress.objects.create(
+            contact=c, title='الفرع الأول', area=self.gov1, brick=self.brick1,
+            street_address='شارع عباس العقاد', is_main=True,
+        )
+        res = self.merge_fn(c, [
+            {'title': 'الفرع الأول', 'area': self.gov1, 'brick': self.brick1, 'street_address': 'شارع عباس العقاد'},
+            {'title': 'فرع الدقي', 'area': self.gov2, 'brick': self.brick2, 'street_address': 'شارع التحرير', 'latitude': '30.0385', 'longitude': '31.2119'},
+        ])
+        self.assertEqual(len(res['added_ids']), 1)
+        self.assertEqual(c.addresses.count(), 2)
+        a1.refresh_from_db()
+        self.assertTrue(a1.is_main)
+        added = ContactAddress.objects.get(id=res['added_ids'][0])
+        self.assertFalse(added.is_main)
+        self.assertEqual(added.latitude, Decimal('30.0385000'))
+
+    def test_same_street_in_different_areas_not_merged(self):
+        c = Contact.objects.create(serial_num=91003, name='شركة الفروع', is_customer=True, area=self.gov1, brick=self.brick1)
+        ContactAddress.objects.create(
+            contact=c, title='فرع', area=self.gov1, brick=self.brick1,
+            street_address='شارع النيل', is_main=True,
+        )
+        res = self.merge_fn(c, [
+            {'title': 'فرع', 'area': self.gov2, 'brick': self.brick2, 'street_address': 'شارع النيل'},
+        ])
+        self.assertEqual(len(res['added_ids']), 1)
+        self.assertEqual(c.addresses.count(), 2)
+
+    def test_gps_enrichment_preserves_pk_and_never_overwrites_valid_gps(self):
+        from activities.models import Visit
+        from sales.models import SalesOrder
+        from purchases.models import PurchaseOrder
+        from inventory.models import Warehouse
+        from accounts.models import User, SecurityAuditLog
+        from django.utils import timezone
+
+        u = User.objects.create_user(username='merge_u', password='p')
+        wh = Warehouse.objects.create(name='WH-MRG', code='WH-MRG', is_active=True)
+        c = Contact.objects.create(serial_num=91004, name='عميل ومورد', is_customer=True, is_supplier=True, area=self.gov1, brick=self.brick1)
+        a_no_gps = ContactAddress.objects.create(
+            contact=c, title='الفرع الرئيسي', area=self.gov1, brick=self.brick1,
+            street_address='شارع 10', is_main=True,
+        )
+        a_has_gps = ContactAddress.objects.create(
+            contact=c, title='المخزن', area=self.gov2, brick=self.brick2,
+            street_address='شارع 20', latitude=Decimal('30.0300000'), longitude=Decimal('31.2100000'), is_main=False,
+        )
+        v = Visit.objects.create(serial_num=9101, contact=c, contact_address=a_no_gps, owner=u, date=timezone.localdate(), status='planned')
+        so = SalesOrder.objects.create(serial_num=9101, order_number='#9101', customer=c, delivery_address=a_no_gps, source_warehouse=wh, status='pending')
+        po = PurchaseOrder.objects.create(serial_num=9101, order_number='PO-9101', supplier=c, delivery_address=a_has_gps, target_warehouse=wh, status='pending')
+
+        res = self.merge_fn(c, [
+            {'title': 'الفرع الرئيسي', 'area': self.gov1, 'brick': self.brick1, 'street_address': 'شارع 10', 'latitude': '30.0555000', 'longitude': '31.3333000'},
+            {'title': 'المخزن', 'area': self.gov2, 'brick': self.brick2, 'street_address': 'شارع 20', 'latitude': '29.9999000', 'longitude': '30.9999000'},
+            {'title': '', 'area': self.gov1, 'brick': self.brick1, 'street_address': '', 'latitude': '999.0', 'longitude': '31.0'},  # invalid GPS ignored
+        ], actor=u)
+
+        self.assertEqual(res['enriched_ids'], [a_no_gps.id])
+        a_no_gps.refresh_from_db()
+        a_has_gps.refresh_from_db()
+        self.assertEqual(a_no_gps.latitude, Decimal('30.0555000'))
+        self.assertEqual(a_has_gps.latitude, Decimal('30.0300000'))  # existing GPS preserved!
+
+        # FK bindings intact
+        v.refresh_from_db()
+        so.refresh_from_db()
+        po.refresh_from_db()
+        self.assertEqual(v.contact_address_id, a_no_gps.id)
+        self.assertEqual(so.delivery_address_id, a_no_gps.id)
+        self.assertEqual(po.delivery_address_id, a_has_gps.id)
+        self.assertTrue(SecurityAuditLog.objects.filter(action_type='CONTACT_ADDRESSES_MERGED', record_id=c.id).exists())
+
+        # Repeated merge produces 0 changes and 0 extra audit logs
+        audit_before = SecurityAuditLog.objects.count()
+        res_again = self.merge_fn(c, [
+            {'title': 'الفرع الرئيسي', 'area': self.gov1, 'brick': self.brick1, 'street_address': 'شارع 10', 'latitude': '30.0555000', 'longitude': '31.3333000'},
+        ], actor=u)
+        self.assertEqual(res_again['added_ids'], [])
+        self.assertEqual(res_again['enriched_ids'], [])
+        self.assertEqual(SecurityAuditLog.objects.count(), audit_before)
+
+    def test_contact_6489_completely_frozen_during_address_merge(self):
+        c6489 = Contact.objects.create(serial_num=6489, name='شيماء البقشيشى', code='W0749', is_customer=True, area=self.gov1, brick=self.brick1)
+        a = ContactAddress.objects.create(contact=c6489, title='أصلي', area=self.gov1, brick=self.brick1, is_main=True)
+        res = self.merge_fn(c6489, [
+            {'title': 'أصلي', 'area': self.gov1, 'brick': self.brick1, 'latitude': '30.05', 'longitude': '31.33'},
+            {'title': 'فرع جديد', 'area': self.gov2, 'brick': self.brick2, 'street_address': 'شارع جديد'},
+        ])
+        self.assertTrue(res['protected_skipped'])
+        self.assertEqual(res['added_ids'], [])
+        self.assertEqual(res['enriched_ids'], [])
+        self.assertEqual(c6489.addresses.count(), 1)
+        a.refresh_from_db()
+        self.assertIsNone(a.latitude)
+
+    def test_rollback_on_failure(self):
+        from unittest.mock import patch
+        c = Contact.objects.create(serial_num=91005, name='عميل رولباك', is_customer=True, area=self.gov1, brick=self.brick1)
+        with patch('accounts.services.AuditLogService.log', side_effect=RuntimeError('audit fail')):
+            with self.assertRaises(RuntimeError):
+                self.merge_fn(c, [{'title': 'فرع', 'area': self.gov1, 'brick': self.brick1, 'street_address': 'شارع'}])
+        self.assertEqual(c.addresses.count(), 0)

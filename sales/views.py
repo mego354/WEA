@@ -37,7 +37,7 @@ from inventory.models import Warehouse
 from treasury.models import Vault
 from accounts.permissions import (
     require_permission, has_perm_or_admin, render_forbidden_response,
-    get_scoped_queryset, can_user_access_object
+    get_scoped_queryset, can_user_access_object, get_visible_assignees_queryset
 )
 from accounts.scope_service import ScopeResolutionService
 
@@ -750,6 +750,7 @@ def collections_list(request):
     customer_id = str(customer_id_int) if customer_id_int else ''
     selected_vault_ids = parse_multi_int(request.GET, 'vault')
     vault_id = str(selected_vault_ids[0]) if len(selected_vault_ids) == 1 else ''
+    selected_creator_ids = parse_multi_int(request.GET, 'created_by')
     pm_choices = Collection._meta.get_field('payment_method').choices
     method_labels = dict(pm_choices)
     selected_payment_methods = [m for m in parse_multi_str(request.GET, 'payment_method') if m in method_labels]
@@ -773,6 +774,22 @@ def collections_list(request):
             qs = qs.filter(vault_id__in=auth_v_ids)
             for v_obj in auth_vaults:
                 active_filters.append({'label': 'الخزنة', 'value': v_obj.name, 'param': 'vault', 'remove_value': str(v_obj.id)})
+        else:
+            qs = qs.none()
+
+    visible_creators_qs = get_visible_assignees_queryset(request.user, 'sales')
+    if selected_creator_ids:
+        auth_creators = list(visible_creators_qs.filter(id__in=selected_creator_ids))
+        auth_c_ids = [u.id for u in auth_creators]
+        if auth_c_ids:
+            qs = qs.filter(created_by_id__in=auth_c_ids)
+            for u_obj in auth_creators:
+                active_filters.append({
+                    'label': 'المحصل / المنشئ',
+                    'value': u_obj.name or u_obj.username,
+                    'param': 'created_by',
+                    'remove_value': str(u_obj.id),
+                })
         else:
             qs = qs.none()
 
@@ -834,6 +851,10 @@ def collections_list(request):
     vault_options = [{'value': str(v.id), 'label': v.name} for v in vaults]
     selected_vault_str = [str(x) for x in selected_vault_ids]
     selected_vault_items = [o for o in vault_options if o['value'] in selected_vault_str]
+    creator_options = [{'value': str(u.id), 'label': u.name or u.username} for u in visible_creators_qs]
+    selected_creator_str = [str(x) for x in selected_creator_ids]
+    selected_creator_items = [o for o in creator_options if o['value'] in selected_creator_str]
+    can_filter_creator = visible_creators_qs.count() > 1 or getattr(request.user, 'is_super_admin', False) or request.user.is_superuser
     pm_options = [{'value': k, 'label': v} for k, v in pm_choices]
     selected_pm_items = [o for o in pm_options if o['value'] in selected_payment_methods]
 
@@ -846,6 +867,10 @@ def collections_list(request):
         'vault_options': vault_options,
         'selected_vault_items': selected_vault_items,
         'selected_vault_ids': selected_vault_str,
+        'creator_options': creator_options,
+        'selected_creator_items': selected_creator_items,
+        'selected_creator_ids': selected_creator_str,
+        'can_filter_creator': can_filter_creator,
         'pm_options': pm_options,
         'selected_pm_items': selected_pm_items,
         'selected_payment_methods': selected_payment_methods,
@@ -1573,6 +1598,7 @@ def sales_orders_export(request):
 @require_permission('sales:collections/export')
 def collections_export(request):
     from master_data.filter_utils import (
+        parse_multi_int,
         parse_single_int,
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
@@ -1583,6 +1609,7 @@ def collections_export(request):
     search = request.GET.get('search', '').strip()
     customer_id_int = parse_single_int(request.GET, 'customer', 'customer_id')
     vault_id_int = parse_single_int(request.GET, 'vault')
+    selected_creator_ids = parse_multi_int(request.GET, 'created_by')
     payment_method = request.GET.get('payment_method')
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
@@ -1597,6 +1624,13 @@ def collections_export(request):
         qs = qs.filter(customer_id=customer_id_int)
     if vault_id_int:
         qs = qs.filter(vault_id=vault_id_int)
+    if selected_creator_ids:
+        visible_creators_qs = get_visible_assignees_queryset(request.user, 'sales')
+        auth_c_ids = list(visible_creators_qs.filter(id__in=selected_creator_ids).values_list('id', flat=True))
+        if auth_c_ids:
+            qs = qs.filter(created_by_id__in=auth_c_ids)
+        else:
+            qs = qs.none()
     if payment_method and payment_method != 'all':
         qs = qs.filter(payment_method=payment_method)
     if main_area_ids:

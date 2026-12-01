@@ -32,6 +32,7 @@ from master_data.wea_integration_service import (
 __all__ = [
     'VAULT_NAME_MAP',
     'clean_str',
+    'chunked',
     'parse_date',
     'parse_dec',
     'parse_dt',
@@ -57,6 +58,23 @@ __all__ = [
 
 def norm_text(val) -> str:
     return ' '.join(clean_str(val).lower().split())
+
+
+def chunked(iterable, size: int = 500):
+    """
+    Yield fixed-size lists from `iterable` (default 500) so SQL `IN` clauses
+    never exceed SQLite's parameter limit. Handles empty iterables, sets, and dict keys.
+    """
+    if size <= 0:
+        raise ValueError("Chunk size must be a positive integer.")
+    batch = []
+    for item in iterable:
+        batch.append(item)
+        if len(batch) >= size:
+            yield batch
+            batch = []
+    if batch:
+        yield batch
 
 
 def extract_status_code(val, mapping: dict, default: str) -> str:

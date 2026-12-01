@@ -99,6 +99,7 @@
             <form method="GET" class="flex-1 min-w-[220px] max-w-md relative">
                 {% if selected_customer_id %}<input type="hidden" name="customer" value="{{ selected_customer_id }}">{% endif %}
                 {% for vid in selected_vault_ids %}<input type="hidden" name="vault" value="{{ vid }}">{% endfor %}
+                {% for cid in selected_creator_ids %}<input type="hidden" name="created_by" value="{{ cid }}">{% endfor %}
                 {% for pm in selected_payment_methods %}<input type="hidden" name="payment_method" value="{{ pm }}">{% endfor %}
                 {% for ma in selected_main_areas_chips %}<input type="hidden" name="main_area" value="{{ ma.id }}">{% endfor %}
                 {% for br in selected_bricks_chips %}<input type="hidden" name="brick" value="{{ br.id }}">{% endfor %}
@@ -141,6 +142,9 @@
                 </select>
             </div>
             {% include 'components/choice_multiselect.html' with component_id='collections_vault' field_name='vault' label='الخزنة (اختيار متعدد)' options=vault_options selected_items=selected_vault_items selected_values=selected_vault_ids placeholder='جميع الخزن...' %}
+            {% if can_filter_creator %}
+            {% include 'components/choice_multiselect.html' with component_id='collections_creator' field_name='created_by' label='المحصل / المنشئ (اختيار متعدد)' options=creator_options selected_items=selected_creator_items selected_values=selected_creator_ids placeholder='الكل...' %}
+            {% endif %}
             {% include 'components/choice_multiselect.html' with component_id='collections_pm' field_name='payment_method' label='طريقة التحصيل (اختيار متعدد)' options=pm_options selected_items=selected_pm_items selected_values=selected_payment_methods placeholder='الكل...' %}
             {% url 'contacts_search_areas_api' as col_areas_url %}
             {% url 'contacts_search_bricks_api' as col_bricks_url %}

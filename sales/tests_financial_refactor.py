@@ -394,3 +394,98 @@ class FinancialRefactorTestSuite(TestCase):
         self.assertContains(resp, so.order_number)
         self.assertEqual(resp.context['stats']['total_remaining'], Decimal('500.00'))
 
+
+class CollectionsCreatorFilterScopeTests(TestCase):
+    """Verify creator filter on /sales/collections/ & export strictly follows sales DataScope."""
+
+    def setUp(self):
+        from accounts.models import Role, RoleModuleScope, Permission
+
+        self.cairo = Area.objects.create(name='Cairo Gov', code='CG-COL')
+        self.cairo_brick = Area.objects.create(name='Nasr City', code='NC-COL', parent=self.cairo)
+        self.giza = Area.objects.create(name='Giza Gov', code='GG-COL')
+        self.giza_brick = Area.objects.create(name='Dokki', code='DK-COL', parent=self.giza)
+
+        perm_list = Permission.objects.get(codename='sales:collections/list')
+        perm_export = Permission.objects.get(codename='sales:collections/export')
+
+        self.role_mgr = Role.objects.get(name='manager')
+        self.role_mgr.permissions.add(perm_list, perm_export)
+        RoleModuleScope.objects.update_or_create(role=self.role_mgr, module='sales', defaults={'view_scope': 'area', 'manage_scope': 'area'})
+
+        self.role_rep = Role.objects.get(name='rep')
+        self.role_rep.permissions.add(perm_list, perm_export)
+        RoleModuleScope.objects.update_or_create(role=self.role_rep, module='sales', defaults={'view_scope': 'own', 'manage_scope': 'own'})
+
+        self.admin = User.objects.create_superuser('col_admin@test.com', 'col_admin@test.com', 'pass1234', first_name='Super Admin')
+
+        self.mgr_cairo = User.objects.create_user('col_mgr@test.com', 'col_mgr@test.com', 'pass1234', first_name='Cairo Manager', role=self.role_mgr)
+        self.mgr_cairo.assigned_areas.add(self.cairo)
+
+        self.rep_cairo = User.objects.create_user('col_rep_c@test.com', 'col_rep_c@test.com', 'pass1234', first_name='Cairo Rep', role=self.role_rep)
+        self.rep_cairo.assigned_areas.add(self.cairo_brick)
+
+        self.rep_giza = User.objects.create_user('col_rep_g@test.com', 'col_rep_g@test.com', 'pass1234', first_name='Giza Rep', role=self.role_rep)
+        self.rep_giza.assigned_areas.add(self.giza_brick)
+
+        self.cust_cairo = Contact.objects.create(name='Cairo Pharmacy', code='CP-1', is_customer=True, status='customer', area=self.cairo, brick=self.cairo_brick)
+        self.cust_giza = Contact.objects.create(name='Giza Pharmacy', code='GP-1', is_customer=True, status='customer', area=self.giza, brick=self.giza_brick)
+
+        self.vault_cairo = Vault.objects.create(name='Cairo Vault', vault_type='cash', area=self.cairo, is_active=True)
+        self.vault_giza = Vault.objects.create(name='Giza Vault', vault_type='cash', area=self.giza, is_active=True)
+
+        self.col_cairo_rep = CollectionService.record_collection(
+            customer=self.cust_cairo, vault=self.vault_cairo, amount=Decimal('100.00'), user=self.rep_cairo
+        )
+        self.col_cairo_mgr = CollectionService.record_collection(
+            customer=self.cust_cairo, vault=self.vault_cairo, amount=Decimal('200.00'), user=self.mgr_cairo
+        )
+        self.col_giza_rep = CollectionService.record_collection(
+            customer=self.cust_giza, vault=self.vault_giza, amount=Decimal('300.00'), user=self.rep_giza
+        )
+
+    def test_creator_filter_enforces_sales_datascope(self):
+        # 1. SuperAdmin (ALL scope): sees all active creators and can filter by any creator
+        self.client.force_login(self.admin)
+        resp = self.client.get(reverse('collections_list') + f'?created_by={self.rep_cairo.id}')
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.context['can_filter_creator'])
+        option_ids = {o['value'] for o in resp.context['creator_options']}
+        self.assertIn(str(self.rep_cairo.id), option_ids)
+        self.assertIn(str(self.rep_giza.id), option_ids)
+        self.assertEqual(resp.context['total_count'], 1)
+        self.assertEqual(resp.context['collections'][0].id, self.col_cairo_rep.id)
+
+        # Export also honors created_by filter
+        exp_resp = self.client.get(reverse('collections_export') + f'?created_by={self.rep_cairo.id}')
+        self.assertEqual(exp_resp.status_code, 200)
+
+        # 2. Cairo Manager (AREA scope): sees Cairo team only, blocks cross-area creator IDOR
+        self.client.force_login(self.mgr_cairo)
+        resp_mgr = self.client.get(reverse('collections_list') + f'?created_by={self.rep_cairo.id}')
+        self.assertEqual(resp_mgr.status_code, 200)
+        self.assertTrue(resp_mgr.context['can_filter_creator'])
+        mgr_option_ids = {o['value'] for o in resp_mgr.context['creator_options']}
+        self.assertIn(str(self.mgr_cairo.id), mgr_option_ids)
+        self.assertIn(str(self.rep_cairo.id), mgr_option_ids)
+        self.assertNotIn(str(self.rep_giza.id), mgr_option_ids)
+        self.assertEqual(resp_mgr.context['total_count'], 1)
+        self.assertEqual(resp_mgr.context['collections'][0].id, self.col_cairo_rep.id)
+
+        # Cross-area creator IDOR fails closed (0 results)
+        resp_mgr_idor = self.client.get(reverse('collections_list') + f'?created_by={self.rep_giza.id}')
+        self.assertEqual(resp_mgr_idor.status_code, 200)
+        self.assertEqual(resp_mgr_idor.context['total_count'], 0)
+
+        # 3. Cairo Rep (OWN scope): cannot filter by other users; IDOR fails closed
+        self.client.force_login(self.rep_cairo)
+        resp_rep = self.client.get(reverse('collections_list'))
+        self.assertEqual(resp_rep.status_code, 200)
+        self.assertFalse(resp_rep.context['can_filter_creator'])
+        self.assertEqual({o['value'] for o in resp_rep.context['creator_options']}, {str(self.rep_cairo.id)})
+
+        resp_rep_idor = self.client.get(reverse('collections_list') + f'?created_by={self.mgr_cairo.id}')
+        self.assertEqual(resp_rep_idor.status_code, 200)
+        self.assertEqual(resp_rep_idor.context['total_count'], 0)
+
+

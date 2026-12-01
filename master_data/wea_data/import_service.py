@@ -29,6 +29,7 @@ from accounts.services import AuditLogService
 from activities.models import Agreement, AgreementType, Visit, VisitTemplate
 from catalog.models import Product
 from contacts.models import Contact, ContactAddress
+from contacts.services import merge_missing_addresses
 from inventory.models import Warehouse
 from master_data.models import Area
 from master_data.wea_data.constants import (
@@ -48,6 +49,7 @@ from master_data.wea_data.constants import (
 )
 from master_data.wea_data.utils import (
     VAULT_NAME_MAP,
+    chunked,
     clean_str,
     discover_matching_files,
     extract_status_code,
@@ -364,15 +366,25 @@ class WeaImportService:
             return lookups['products_by_name'][n_key]
         return None
 
-    @staticmethod
-    def _match_user(lookups: dict, raw_name=None):
+    USER_NAME_ALIASES = {
+        'mohamed albadry ( imbaba )': 'mohamed elbadry ( imbaba )',
+        'mohamed albadry': 'mohamed elbadry',
+        '(helwan)': 'historical_archive@wea.com',
+        '(mrg)': 'historical_archive@wea.com',
+        '(shobra alkema)': 'historical_archive@wea.com',
+    }
+
+    @classmethod
+    def _match_user(cls, lookups: dict, raw_name=None):
         n = norm_text(raw_name)
         if not n:
             return None
+        n = cls.USER_NAME_ALIASES.get(n, n)
         if n in lookups['users_by_key']:
             return lookups['users_by_key'][n]
         # Strip trailing parenthetical role/area e.g. "Mohamed Essam (District Manager)"
         base = re.sub(r'\s*\([^)]*\)\s*$', '', n).strip()
+        base = cls.USER_NAME_ALIASES.get(base, base)
         if base and base in lookups['users_by_key']:
             return lookups['users_by_key'][base]
         return None
@@ -448,13 +460,59 @@ class WeaImportService:
         seen_serials = set()
         to_create = []
         to_update = []
-        address_specs = {}  # serial_num -> dict
+        address_specs = defaultdict(list)  # serial_num -> list[dict]
         assignee_specs = {}  # serial_num -> set(user_ids)
 
         invalid_rows = []
         skipped_rows = []
         unmatched_rows = []
         preserved_treated = []
+
+        def _extract_row_address(row_obj, row_idx, ser_num):
+            area_code = clean_str(row_obj.get('المنطقة - الكود'))
+            gov_code = clean_str(row_obj.get('المنطقة - المنطقة الرئيسية - الكود'))
+            a_obj = None
+            b_obj = None
+            if area_code:
+                matched = lookups['areas_by_code'].get(area_code)
+                if matched:
+                    if matched.parent_id:
+                        b_obj = matched
+                        a_obj = matched.parent
+                    else:
+                        a_obj = matched
+                else:
+                    unmatched_rows.append({
+                        'section': 'contacts', 'row': row_idx, 'serial': ser_num,
+                        'field': 'area_code', 'value': area_code,
+                        'reason': 'Area code not found in existing Area master data (no new area created)',
+                    })
+            if a_obj is None and gov_code:
+                gov_matched = lookups['areas_by_code'].get(gov_code)
+                if gov_matched and gov_matched.parent_id is None:
+                    a_obj = gov_matched
+
+            lat_v, lng_v, g_err = parse_gps_pair(row_obj.get('العنوان الرئيسي - الموقع - الإحداثيات'))
+            if g_err:
+                invalid_rows.append({
+                    'section': 'contacts', 'row': row_idx, 'serial': ser_num, 'reason': g_err,
+                })
+                lat_v, lng_v = None, None
+
+            addr_title = clean_str(row_obj.get('العنوان الرئيسي - الاسم'))[:150]
+            addr_street = clean_str(row_obj.get('العنوان الرئيسي - العنوان'))
+            spec = None
+            if addr_title or addr_street or a_obj or b_obj or lat_v is not None:
+                spec = {
+                    'title': addr_title or 'العنوان الرئيسي',
+                    'street_address': addr_street,
+                    'area': a_obj,
+                    'brick': b_obj,
+                    'sub_area': b_obj.name if b_obj else '',
+                    'latitude': lat_v,
+                    'longitude': lng_v,
+                }
+            return a_obj, b_obj, spec
 
         for row_num, row in iter_xlsx_rows(fpath):
             serial = parse_ref_int(row.get('مسلسل'))
@@ -465,16 +523,24 @@ class WeaImportService:
             if not name:
                 invalid_rows.append({'section': 'contacts', 'row': row_num, 'serial': serial, 'reason': 'Missing name'})
                 continue
-            if serial in seen_serials:
-                skipped_rows.append({'section': 'contacts', 'row': row_num, 'serial': serial, 'reason': 'Duplicate serial in file'})
-                continue
-            seen_serials.add(serial)
 
-            # Approved Decision #5: Contact #6489 MUST NOT be duplicated or overwritten
-            if serial in PRESERVED_CONTACT_SERIALS and serial in lookups['contacts_by_serial']:
-                preserved_treated.append({'serial': serial, 'action': 'preserved_untouched'})
+            # Approved Decision #5: Contact #6489 MUST remain completely frozen (no scalar or address changes)
+            if serial in PRESERVED_CONTACT_SERIALS:
+                if serial not in seen_serials:
+                    preserved_treated.append({'serial': serial, 'action': 'preserved_untouched'})
+                    seen_serials.add(serial)
                 skipped_rows.append({'section': 'contacts', 'row': row_num, 'serial': serial, 'reason': 'Preserved contact #6489'})
                 continue
+
+            area_obj, brick_obj, row_addr_spec = _extract_row_address(row, row_num, serial)
+
+            # Duplicate row within the same Excel file: keep collecting its address for merging!
+            if serial in seen_serials:
+                if row_addr_spec:
+                    address_specs[serial].append(row_addr_spec)
+                skipped_rows.append({'section': 'contacts', 'row': row_num, 'serial': serial, 'reason': 'Duplicate serial in file (addresses merged)'})
+                continue
+            seen_serials.add(serial)
 
             raw_status = clean_str(row.get('حالة العميل - الاسم')).lower()
             if raw_status not in CONTACT_STATUS_MAP:
@@ -484,38 +550,6 @@ class WeaImportService:
                 })
                 continue
             status_val = CONTACT_STATUS_MAP[raw_status]
-
-            # Area matching strictly by Area.code (NEVER create new Areas, NEVER guess)
-            area_code = clean_str(row.get('المنطقة - الكود'))
-            gov_code = clean_str(row.get('المنطقة - المنطقة الرئيسية - الكود'))
-            area_obj = None
-            brick_obj = None
-            if area_code:
-                matched = lookups['areas_by_code'].get(area_code)
-                if matched:
-                    if matched.parent_id:
-                        brick_obj = matched
-                        area_obj = matched.parent
-                    else:
-                        area_obj = matched
-                else:
-                    unmatched_rows.append({
-                        'section': 'contacts', 'row': row_num, 'serial': serial,
-                        'field': 'area_code', 'value': area_code,
-                        'reason': 'Area code not found in existing Area master data (no new area created)',
-                    })
-            if area_obj is None and gov_code:
-                gov_matched = lookups['areas_by_code'].get(gov_code)
-                if gov_matched and gov_matched.parent_id is None:
-                    area_obj = gov_matched
-
-            # Parse GPS coordinates
-            lat, lng, gps_err = parse_gps_pair(row.get('العنوان الرئيسي - الموقع - الإحداثيات'))
-            if gps_err:
-                invalid_rows.append({
-                    'section': 'contacts', 'row': row_num, 'serial': serial, 'reason': gps_err,
-                })
-                lat, lng = None, None
 
             # Resolve assigned_team users (never create users)
             user_ids = set()
@@ -543,7 +577,10 @@ class WeaImportService:
                         f"Contact serial #{serial} already exists and --on-existing=fail was specified."
                     )
                 if self.on_existing == 'skip':
-                    skipped_rows.append({'section': 'contacts', 'row': row_num, 'serial': serial, 'reason': 'Already exists (skip)'})
+                    # Keep contact scalar fields untouched, but still collect incoming address for merge
+                    if row_addr_spec:
+                        address_specs[serial].append(row_addr_spec)
+                    skipped_rows.append({'section': 'contacts', 'row': row_num, 'serial': serial, 'reason': 'Already exists (skip scalar; merge missing addresses)'})
                     continue
                 existing.name = name[:255]
                 existing.code = clean_str(row.get('الكود'))[:100]
@@ -574,18 +611,8 @@ class WeaImportService:
                     is_customer=is_customer,
                 ))
 
-            addr_title = clean_str(row.get('العنوان الرئيسي - الاسم'))[:150]
-            addr_street = clean_str(row.get('العنوان الرئيسي - العنوان'))
-            if addr_title or addr_street or area_obj or brick_obj or lat is not None:
-                address_specs[serial] = {
-                    'title': addr_title or 'العنوان الرئيسي',
-                    'street_address': addr_street,
-                    'area': area_obj,
-                    'brick': brick_obj,
-                    'sub_area': brick_obj.name if brick_obj else '',
-                    'latitude': lat,
-                    'longitude': lng,
-                }
+            if row_addr_spec:
+                address_specs[serial].append(row_addr_spec)
             if user_ids:
                 assignee_specs[serial] = user_ids
 
@@ -597,6 +624,8 @@ class WeaImportService:
         created_count = len(to_create)
         updated_count = len(to_update)
         addresses_created = 0
+        addresses_gps_enriched = 0
+        addresses_duplicates_skipped = 0
 
         if not validate_only:
             # Use bulk_create so Contact.save() NEVER auto-creates CustomerAccount/VendorAccount
@@ -612,50 +641,68 @@ class WeaImportService:
                     batch_size=self.batch_size,
                 )
 
-            # Refresh contact lookup map for downstream sections & addresses
-            serial_to_contact = {
-                c.serial_num: c
-                for c in Contact.objects.filter(serial_num__in=seen_serials).only('id', 'serial_num', 'code', 'name')
-            }
+            # Refresh contact lookup map for downstream sections & addresses (chunked for SQLite)
+            serial_to_contact = {}
+            for ser_chunk in chunked(seen_serials, size=500):
+                for c in Contact.objects.filter(serial_num__in=ser_chunk).only('id', 'serial_num', 'code', 'name'):
+                    serial_to_contact[c.serial_num] = c
             for ser, c in serial_to_contact.items():
                 lookups['contacts_by_serial'][ser] = c
                 if c.code:
                     lookups['contacts_by_code'][clean_str(c.code).upper()] = c
                 lookups['contacts_by_name'][norm_text(c.name)] = c
 
-            existing_main_contact_ids = set(
-                ContactAddress.objects.filter(
-                    contact_id__in=[c.id for c in serial_to_contact.values()],
-                    is_main=True,
-                ).values_list('contact_id', flat=True)
-            )
-            addr_objs = []
-            for ser, spec in address_specs.items():
-                c_obj = serial_to_contact.get(ser)
-                if not c_obj or c_obj.id in existing_main_contact_ids:
+            contact_ids = [c.id for c in serial_to_contact.values()]
+            existing_any_addr_contact_ids = set()
+            for cid_chunk in chunked(contact_ids, size=500):
+                existing_any_addr_contact_ids.update(
+                    ContactAddress.objects.filter(
+                        contact_id__in=cid_chunk,
+                    ).values_list('contact_id', flat=True).distinct()
+                )
+            bulk_addr_objs = []
+            merge_targets = []
+            for ser, specs in address_specs.items():
+                if ser in PRESERVED_CONTACT_SERIALS:
                     continue
-                addr_objs.append(ContactAddress(
-                    contact=c_obj,
-                    title=spec['title'],
-                    is_main=True,
-                    street_address=spec['street_address'],
-                    area=spec['area'],
-                    brick=spec['brick'],
-                    sub_area=spec['sub_area'],
-                    latitude=spec['latitude'],
-                    longitude=spec['longitude'],
-                ))
-            if addr_objs:
-                ContactAddress.objects.bulk_create(addr_objs, batch_size=self.batch_size)
-                addresses_created = len(addr_objs)
+                c_obj = serial_to_contact.get(ser)
+                if not c_obj or not specs:
+                    continue
+                if c_obj.id not in existing_any_addr_contact_ids and len(specs) == 1:
+                    spec = specs[0]
+                    bulk_addr_objs.append(ContactAddress(
+                        contact=c_obj,
+                        title=spec['title'],
+                        is_main=True,
+                        street_address=spec['street_address'],
+                        area=spec['area'],
+                        brick=spec['brick'],
+                        sub_area=spec['sub_area'],
+                        latitude=spec['latitude'],
+                        longitude=spec['longitude'],
+                    ))
+                else:
+                    merge_targets.append((c_obj, specs))
 
-            # Bulk-insert M2M assigned_team links
+            if bulk_addr_objs:
+                ContactAddress.objects.bulk_create(bulk_addr_objs, batch_size=self.batch_size)
+                addresses_created += len(bulk_addr_objs)
+
+            for c_obj, specs in merge_targets:
+                m_res = merge_missing_addresses(c_obj, specs, enrich_missing_gps=True, actor=None)
+                addresses_created += len(m_res['added_ids'])
+                addresses_gps_enriched += len(m_res['enriched_ids'])
+                addresses_duplicates_skipped += m_res['skipped_count']
+
+            # Bulk-insert M2M assigned_team links (chunked for SQLite)
             through_model = Contact.assigned_team.through
-            existing_pairs = set(
-                through_model.objects.filter(
-                    contact_id__in=[c.id for c in serial_to_contact.values()]
-                ).values_list('contact_id', 'user_id')
-            )
+            existing_pairs = set()
+            for cid_chunk in chunked(contact_ids, size=500):
+                existing_pairs.update(
+                    through_model.objects.filter(
+                        contact_id__in=cid_chunk
+                    ).values_list('contact_id', 'user_id')
+                )
             m2m_objs = []
             for ser, uids in assignee_specs.items():
                 c_obj = serial_to_contact.get(ser)
@@ -672,6 +719,8 @@ class WeaImportService:
             'created': created_count,
             'updated': updated_count,
             'addresses_created': addresses_created,
+            'addresses_gps_enriched': addresses_gps_enriched,
+            'addresses_duplicates_skipped': addresses_duplicates_skipped,
             'preserved_contacts': preserved_treated,
             'skipped': skipped_rows,
             'invalid': invalid_rows,
@@ -921,10 +970,10 @@ class WeaImportService:
         if not validate_only and to_create:
             Visit.objects.bulk_create(to_create, batch_size=self.batch_size)
             if detailed_products_by_serial:
-                visit_by_serial = {
-                    v.serial_num: v.id
-                    for v in Visit.objects.filter(serial_num__in=detailed_products_by_serial.keys()).only('id', 'serial_num')
-                }
+                visit_by_serial = {}
+                for ser_chunk in chunked(detailed_products_by_serial.keys(), size=500):
+                    for v in Visit.objects.filter(serial_num__in=ser_chunk).only('id', 'serial_num'):
+                        visit_by_serial[v.serial_num] = v.id
                 through_m = Visit.detailed_products.through
                 m2m_rows = []
                 for ser, pids in detailed_products_by_serial.items():
