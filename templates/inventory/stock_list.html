@@ -138,9 +138,9 @@
                 <thead>
                     <tr class="bg-slate-50/80 text-slate-500 text-xs font-bold border-b border-slate-100 uppercase tracking-wider">
                         <th data-col="sku" data-col-label="كود الصنف" data-required="true" class="py-3.5 px-4">كود الصنف</th>
-                        <th data-col="name" data-col-label="اسم المنتج" data-required="true" class="py-3.5 px-4">اسم المنتج</th>
-                        <th data-col="warehouse" data-col-label="المخزن" class="py-3.5 px-4">المخزن</th>
                         <th data-col="category" data-col-label="التصنيف" class="py-3.5 px-4">التصنيف</th>
+                        <th data-col="warehouse" data-col-label="المخزن" class="py-3.5 px-4">المخزن</th>
+                        <th data-col="name" data-col-label="اسم المنتج" data-required="true" class="py-3.5 px-4">اسم المنتج</th>
                         <th data-col="qty_on_hand" data-col-label="الرصيد الفعلي" class="py-3.5 px-4 text-center">الرصيد الفعلي</th>
                         <th data-col="qty_reserved" data-col-label="المحجوز" class="py-3.5 px-4 text-center">المحجوز</th>
                         <th data-col="qty_available" data-col-label="المتاح للبيع" class="py-3.5 px-4 text-center">المتاح للبيع</th>
@@ -155,8 +155,8 @@
                         <td data-col="sku" class="py-3.5 px-4 font-mono font-bold text-xs text-brand-700">
                             {{ stock.product.sku_code }}
                         </td>
-                        <td data-col="name" class="py-3.5 px-4 font-bold text-slate-900">
-                            {{ stock.product.name }}
+                        <td data-col="category" class="py-3.5 px-4 text-xs text-slate-500">
+                            {{ stock.product.category.name|default:"عام" }}
                         </td>
                         <td data-col="warehouse" class="py-3.5 px-4">
                             <span class="inline-flex items-center gap-1 text-slate-600">
@@ -164,8 +164,8 @@
                                 <span>{{ stock.warehouse.name }}</span>
                             </span>
                         </td>
-                        <td data-col="category" class="py-3.5 px-4 text-xs text-slate-500">
-                            {{ stock.product.category.name|default:"عام" }}
+                        <td data-col="name" class="py-3.5 px-4 font-bold text-slate-900">
+                            {{ stock.product.name }}
                         </td>
                         <td data-col="qty_on_hand" class="py-3.5 px-4 text-center font-bold text-slate-900">
                             {{ stock.qty_on_hand|floatformat:0 }} <span class="text-xs text-slate-400">{{ stock.product.unit }}</span>

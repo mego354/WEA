@@ -420,13 +420,13 @@ def user_create(request):
         if email and (User.objects.filter(email__iexact=email).exists() or User.objects.filter(username__iexact=email).exists()):
             errors.append(f"البريد الإلكتروني '{email}' مسجل بالفعل لمستخدم آخر.")
 
-        role = Role.get_supported_roles().filter(pk=role_id).first() or Role.objects.filter(pk=role_id, is_active=True).first()
+        role = Role.get_supported_roles().filter(pk=role_id).first()
         if not role:
-            errors.append("الدور الوظيفي المحدد غير مدعوم في النظام (يجب أن يكون أحد الأدوار الخمسة المعتمدة).")
+            errors.append("الدور الوظيفي المحدد غير مدعوم أو غير مفعل في النظام.")
         elif role.is_super and not getattr(request.user, 'is_super_admin', False):
             errors.append("عذراً، لا يمكنك تعيين دور مدير النظام الأعلى (SuperAdmin). هذا الإجراء مقصور على مدراء النظام الأعلى.")
         elif not (getattr(request.user, 'is_super_admin', False) or request.user.is_superuser):
-            if role.name.lower() not in ['rep', 'medical_rep']:
+            if not role.is_rep or role.is_manager_role or role.is_super:
                 errors.append("مدير المنطقة يمكنه فقط إنشاء حسابات للمندوبين التابعين لمنطقته.")
 
         is_valid_areas, err_msg_areas, cleaned_area_ids = validate_assigned_areas_for_user(request.user, area_ids)
@@ -605,9 +605,9 @@ def user_edit(request, pk):
         target_user.is_active = is_active
 
         if role_id:
-            new_role = Role.get_supported_roles().filter(pk=role_id).first() or Role.objects.filter(pk=role_id, is_active=True).first()
+            new_role = Role.get_supported_roles().filter(pk=role_id).first()
             if not new_role:
-                messages.error(request, "الدور الوظيفي المحدد غير مدعوم في النظام (يجب أن يكون أحد الأدوار الخمسة المعتمدة).")
+                messages.error(request, "الدور الوظيفي المحدد غير مدعوم أو غير مفعل في النظام.")
                 return render(request, 'accounts/user_edit.html', _get_user_edit_context())
             actor_is_super = getattr(request.user, 'is_super_admin', False) or request.user.is_superuser
             # Privilege escalation guard: non-superadmin cannot assign SuperAdmin/Manager/Accountant or change own role
@@ -615,7 +615,7 @@ def user_edit(request, pk):
                 if target_user.pk == request.user.pk and new_role.pk != target_user.role_id:
                     messages.error(request, "عذراً، لا يمكنك تعديل دورك الوظيفي بنفسك.")
                     return render(request, 'accounts/user_edit.html', _get_user_edit_context())
-                if new_role.is_super or new_role.name.lower() not in ['rep', 'medical_rep']:
+                if new_role.is_super or new_role.is_manager_role or not new_role.is_rep:
                     messages.error(request, "عذراً، لا تمتلك الصلاحية لتعيين هذا الدور الوظيفي.")
                     return render(request, 'accounts/user_edit.html', _get_user_edit_context())
             target_user.role = new_role

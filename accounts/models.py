@@ -73,8 +73,8 @@ class Role(models.Model):
 
     @classmethod
     def get_supported_roles(cls):
-        """Returns queryset of the 5 canonical supported roles."""
-        return cls.objects.filter(name__in=cls.CANONICAL_ROLE_KEYS, is_active=True).order_by('id')
+        """Returns queryset of all active roles (canonical and custom)."""
+        return cls.objects.filter(is_active=True).order_by('id')
 
     @property
     def is_manager_role(self):

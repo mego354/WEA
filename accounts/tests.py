@@ -2182,6 +2182,50 @@ class UserRoleConsolidationTests(TestCase):
         self.assertEqual(created_u.role, self.medical_rep_role)
         self.assertTrue(SecurityAuditLog.objects.filter(target_user=created_u, action_type='USER_CREATED').exists())
 
+    def test_custom_active_role_supported_and_assignable(self):
+        """Active custom roles must be returned by Role.get_supported_roles() and usable in user create/edit."""
+        custom_role = Role.objects.create(
+            name='medical_rep_copy',
+            display_name='مندوب بصلاحية تجاوز GPS',
+            is_rep=True,
+            is_sales_team=True,
+            is_system=False,
+            is_active=True,
+        )
+        supported = list(Role.get_supported_roles().values_list('name', flat=True))
+        self.assertIn('medical_rep_copy', supported)
+        self.assertNotIn('ObsoleteDriver', supported)
+
+        self.client.force_login(self.superadmin_user)
+        get_resp = self.client.get(reverse('user_create'))
+        self.assertContains(get_resp, 'مندوب بصلاحية تجاوز GPS')
+
+        post_resp = self.client.post(reverse('user_create'), {
+            'name': 'Custom Role Rep',
+            'email': 'custom_role_rep@wea.com',
+            'code': 'USR-101',
+            'password': 'Password123!',
+            'role': custom_role.id,
+        }, follow=True)
+        self.assertEqual(post_resp.status_code, 200)
+        created = User.objects.filter(email='custom_role_rep@wea.com').first()
+        self.assertIsNotNone(created)
+        self.assertEqual(created.role_id, custom_role.id)
+
+        edit_get = self.client.get(reverse('user_edit', args=[self.rep_user.pk]))
+        self.assertContains(edit_get, 'مندوب بصلاحية تجاوز GPS')
+        edit_post = self.client.post(reverse('user_edit', args=[self.rep_user.pk]), {
+            'name': self.rep_user.name,
+            'email': self.rep_user.email,
+            'code': self.rep_user.code,
+            'mobile': self.rep_user.mobile,
+            'role': custom_role.id,
+            'is_active': 'on',
+        }, follow=True)
+        self.assertEqual(edit_post.status_code, 200)
+        self.rep_user.refresh_from_db()
+        self.assertEqual(self.rep_user.role_id, custom_role.id)
+
     def test_user_edit_rejects_obsolete_role(self):
         """User edit rejects assigning any non-canonical role."""
         self.client.force_login(self.superadmin_user)
