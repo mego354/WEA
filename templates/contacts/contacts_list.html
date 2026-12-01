@@ -131,7 +131,8 @@
                 <input type="hidden" name="view" value="{{ view_mode }}">
                 <input type="hidden" name="relation" value="{{ current_relation }}">
                 {% if current_show_inactive and current_show_inactive != 'no' %}<input type="hidden" name="inactive" value="{{ current_show_inactive }}">{% endif %}
-                {% if current_user_id %}<input type="hidden" name="user_id" value="{{ current_user_id }}">{% endif %}
+                {% for cid in selected_creator_ids %}<input type="hidden" name="created_by" value="{{ cid }}">{% endfor %}
+                {% for rid in selected_responsible_ids %}<input type="hidden" name="responsible_user" value="{{ rid }}">{% endfor %}
                 {% if current_status and current_status != 'all' %}<input type="hidden" name="status" value="{{ current_status }}">{% endif %}
                 {% if current_contact_type and current_contact_type != 'all' %}<input type="hidden" name="contact_type" value="{{ current_contact_type }}">{% endif %}
                 {% if current_category and current_category != 'all' %}<input type="hidden" name="category" value="{{ current_category }}">{% endif %}
@@ -626,16 +627,13 @@
             </select>
         </div>
 
-        <!-- مسؤول جهة الاتصال -->
-        <div>
-            <label class="mat-like-label">مسؤول جهة الاتصال</label>
-            <select name="user_id" class="mat-like-control">
-                <option value="">اختر مسؤول...</option>
-                {% for u in users_list %}
-                <option value="{{ u.id }}" {% if current_user_id == u.id|stringformat:"s" %}selected{% endif %}>{{ u.name|default:u.username }} ({{ u.role_name }})</option>
-                {% endfor %}
-            </select>
-        </div>
+        {% if can_filter_users %}
+        <!-- المنشئ (اختيار متعدد) -->
+        {% include 'components/choice_multiselect.html' with component_id='contacts_creator' field_name='created_by' label='المنشئ' options=user_options selected_items=selected_creator_items selected_values=selected_creator_ids placeholder='اختر المنشئ...' %}
+
+        <!-- المسؤول (اختيار متعدد - حسب نطاق البيانات) -->
+        {% include 'components/choice_multiselect.html' with component_id='contacts_responsible' field_name='responsible_user' label='المسؤول' options=user_options selected_items=selected_responsible_items selected_values=selected_responsible_ids placeholder='اختر المسؤول...' %}
+        {% endif %}
 
         <!-- المناطق الرئيسية والخطوط الجغرافية (اختيار متعدد مشترك) -->
         {% url 'contacts_search_areas_api' as contacts_areas_url %}

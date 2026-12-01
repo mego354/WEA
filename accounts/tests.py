@@ -3514,3 +3514,109 @@ class AuthLoginCsrfAndSessionSafetyTests(TestCase):
         self.assertEqual(rows, [('ok',)])
 
 
+class VisitVendorEligibilityTests(TestCase):
+    """Vendors (is_supplier=True, is_customer=False) must be excluded from visit pickers for non-superusers."""
+
+    def setUp(self):
+        self.main_area = Area.objects.create(name='Cairo Test Area', code='CAI-VTEST')
+        self.brick = Area.objects.create(name='Nasr City Brick', code='NCR-VTEST', parent=self.main_area)
+
+        self.superadmin_role, _ = Role.objects.get_or_create(
+            name=Role.ROLE_SUPERADMIN,
+            defaults={'display_name': 'مدير النظام الأعلى', 'is_super': True, 'is_system': True, 'is_active': True},
+        )
+        self.manager_role, _ = Role.objects.get_or_create(
+            name=Role.ROLE_MANAGER,
+            defaults={'display_name': 'مدير', 'is_area_manager': True, 'is_sales_team': True, 'is_system': True, 'is_active': True},
+        )
+        self.rep_role, _ = Role.objects.get_or_create(
+            name=Role.ROLE_REP,
+            defaults={'display_name': 'مندوب مبيعات', 'is_rep': True, 'is_sales_team': True, 'is_system': True, 'is_active': True},
+        )
+
+        self.super_user = User.objects.create_superuser(
+            username='vtest_super@wea.com',
+            email='vtest_super@wea.com',
+            password='Password123!',
+            name='Super VTest',
+            role=self.superadmin_role,
+        )
+        self.mgr_user = User.objects.create_user(
+            username='vtest_mgr@wea.com',
+            email='vtest_mgr@wea.com',
+            password='Password123!',
+            name='Mgr VTest',
+            role=self.manager_role,
+        )
+        self.mgr_user.assigned_areas.add(self.main_area)
+
+        self.rep_user = User.objects.create_user(
+            username='vtest_rep@wea.com',
+            email='vtest_rep@wea.com',
+            password='Password123!',
+            name='Rep VTest',
+            role=self.rep_role,
+        )
+        self.rep_user.assigned_areas.add(self.brick)
+
+        self.customer = Contact.objects.create(
+            name='صيدلية اختبار العملاء',
+            is_customer=True,
+            is_supplier=False,
+            status='customer',
+            area=self.main_area,
+            brick=self.brick,
+            created_by=self.rep_user,
+        )
+        self.vendor_only = Contact.objects.create(
+            name='مصنع مورد اختباري',
+            is_customer=False,
+            is_supplier=True,
+            status='customer',
+            area=self.main_area,
+            brick=self.brick,
+            created_by=self.rep_user,
+        )
+
+    def test_non_superusers_cannot_see_or_access_vendors_for_visits(self):
+        from accounts.permissions import get_visit_eligible_contacts_queryset, can_user_access_contact_for_visit
+        from activities.forms import VisitForm
+
+        base_qs = Contact.objects.exclude(status='inactive')
+        for user in (self.rep_user, self.mgr_user):
+            eligible_ids = set(get_visit_eligible_contacts_queryset(base_qs, user).values_list('id', flat=True))
+            self.assertIn(self.customer.id, eligible_ids)
+            self.assertNotIn(self.vendor_only.id, eligible_ids)
+            self.assertTrue(can_user_access_contact_for_visit(user, self.customer))
+            self.assertFalse(can_user_access_contact_for_visit(user, self.vendor_only))
+
+            form = VisitForm(user=user)
+            form_ids = set(form.fields['contact'].queryset.values_list('id', flat=True))
+            self.assertIn(self.customer.id, form_ids)
+            self.assertNotIn(self.vendor_only.id, form_ids)
+
+            self.client.force_login(user)
+            for url in ('/contacts/api/search/', '/contacts/api/search/?customers_only=1'):
+                resp = self.client.get(url)
+                self.assertEqual(resp.status_code, 200)
+                returned_ids = {item['id'] for item in resp.json().get('results', [])}
+                self.assertIn(self.customer.id, returned_ids)
+                self.assertNotIn(self.vendor_only.id, returned_ids)
+
+    def test_superuser_retains_vendor_visibility_in_visit_pickers(self):
+        from accounts.permissions import get_visit_eligible_contacts_queryset, can_user_access_contact_for_visit
+
+        base_qs = Contact.objects.exclude(status='inactive')
+        eligible_ids = set(get_visit_eligible_contacts_queryset(base_qs, self.super_user).values_list('id', flat=True))
+        self.assertIn(self.customer.id, eligible_ids)
+        self.assertIn(self.vendor_only.id, eligible_ids)
+        self.assertTrue(can_user_access_contact_for_visit(self.super_user, self.vendor_only))
+
+        self.client.force_login(self.super_user)
+        resp = self.client.get('/contacts/api/search/?q=مصنع مورد اختباري')
+        self.assertEqual(resp.status_code, 200)
+        returned_ids = {item['id'] for item in resp.json().get('results', [])}
+        self.assertIn(self.vendor_only.id, returned_ids)
+
+
+

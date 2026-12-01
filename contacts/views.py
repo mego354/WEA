@@ -113,8 +113,20 @@ def _parse_int_list(get_data, *param_names):
     return ids
 
 
-@require_permission('contacts:contacts/list')
-def contacts_list(request):
+def _apply_contacts_list_filters(request, qs, view_mode='table'):
+    """
+    Shared filter pipeline for contacts_list and contacts_export.
+    Enforces outer request.user scope (already applied on `qs`) plus
+    validated creator (`created_by`) and responsible-user (`responsible_user`/`user_id`)
+    data-scope intersection via ScopeResolutionService.
+    """
+    from accounts.scope_service import ScopeResolutionService
+    from master_data.filter_utils import (
+        get_visible_user_filter_data,
+        resolve_scoped_creator_filter,
+        resolve_scoped_responsible_filter,
+    )
+
     relation = request.GET.get('relation', 'all').strip()
     status = request.GET.get('status', 'all').strip()
     search = request.GET.get('search', '').strip() or request.GET.get('q', '').strip()
@@ -130,12 +142,8 @@ def contacts_list(request):
             if p and p != 'all' and p not in account_types_selected:
                 account_types_selected.append(p)
     account_type = account_types_selected[0] if account_types_selected else request.GET.get('account_type', 'all').strip()
-    view_mode = request.GET.get('view', 'table').strip().lower()
-    if view_mode not in ['table', 'cards', 'kanban']:
-        view_mode = 'table'
     show_inactive = request.GET.get('inactive', 'no').strip()
 
-    from accounts.scope_service import ScopeResolutionService
     governorates = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts')
     scoped_bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts')
     auth_gov_ids = set(governorates.values_list('id', flat=True))
@@ -151,34 +159,19 @@ def contacts_list(request):
     area_id = str(area_ids[0]) if len(area_ids) == 1 else ''
     brick_id = str(brick_ids[0]) if len(brick_ids) == 1 else ''
 
-    qs = Contact.objects.select_related('area', 'brick', 'created_by').prefetch_related('addresses__area', 'addresses__brick').all()
-    qs = get_scoped_queryset(qs, request.user, 'contact')
-
-    # Active filters counter
-    active_filters_count = 0
-
     if view_mode == 'kanban':
-        if show_inactive == 'yes':
-            active_filters_count += 1
-        elif 'inactive' in request.GET and show_inactive == 'no':
+        if 'inactive' in request.GET and show_inactive == 'no':
             qs = qs.exclude(status='inactive')
-            active_filters_count += 1
     else:
         if show_inactive == 'no' and status != 'inactive':
             qs = qs.exclude(status='inactive')
-            active_filters_count += 1
-        elif show_inactive == 'yes':
-            active_filters_count += 1
 
     if relation == 'vendor':
         qs = qs.filter(is_supplier=True)
-        active_filters_count += 1
     elif relation == 'customer':
         qs = qs.filter(is_customer=True)
-        active_filters_count += 1
     elif relation == 'other':
         qs = qs.filter(is_other=True)
-        active_filters_count += 1
 
     if status and status != 'all':
         status_norm = status.lower()
@@ -187,7 +180,6 @@ def contacts_list(request):
             qs = qs.filter(status=status_norm)
         else:
             qs = qs.none()
-        active_filters_count += 1
 
     if area_ids:
         qs = qs.filter(
@@ -196,14 +188,12 @@ def contacts_list(request):
             Q(addresses__area_id__in=area_ids) |
             Q(addresses__brick__parent_id__in=area_ids)
         ).distinct()
-        active_filters_count += len(area_ids)
 
     if brick_ids:
         qs = qs.filter(
             Q(brick_id__in=brick_ids) |
             Q(addresses__brick_id__in=brick_ids)
         ).distinct()
-        active_filters_count += len(brick_ids)
 
     if sub_area:
         qs = qs.filter(
@@ -211,42 +201,48 @@ def contacts_list(request):
             Q(addresses__sub_area__icontains=sub_area) |
             Q(addresses__brick__name__icontains=sub_area)
         ).distinct()
-        active_filters_count += 1
 
     if contact_type and contact_type != 'all':
         qs = qs.filter(contact_type=contact_type)
-        active_filters_count += 1
 
     if category and category != 'all':
         qs = qs.filter(customer_category=category)
-        active_filters_count += 1
 
     if specialty and specialty != 'all':
         qs = qs.filter(specialty=specialty)
-        active_filters_count += 1
 
-    user_id = (request.GET.get('user_id') or '').strip()
-    from accounts.permissions import get_visible_assignees_queryset
-    scoped_users = get_visible_assignees_queryset(request.user, 'contacts')
-    if user_id:
-        if user_id.isdigit():
-            u_obj = scoped_users.filter(id=int(user_id)).first()
-            if u_obj:
-                qs = qs.filter(Q(created_by_id=u_obj.id) | Q(assigned_team__id=u_obj.id)).distinct()
-                active_filters_count += 1
-            else:
-                qs = qs.none()
-                active_filters_count += 1
-        else:
-            qs = qs.none()
-            active_filters_count += 1
+    visible_users, visible_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'contacts', include_role_label=True
+    )
+
+    qs, selected_creator_ids, selected_creator_items, creator_chips = resolve_scoped_creator_filter(
+        request,
+        qs,
+        'contacts',
+        param_names=('created_by',),
+        field_name='created_by_id',
+        chip_label='المنشئ',
+        visible_users_map=visible_map,
+        user_options=user_options,
+    )
+
+    resp_chip_param = 'responsible_user' if request.GET.getlist('responsible_user') else ('user_id' if request.GET.getlist('user_id') else 'responsible_user')
+    qs, _, selected_responsible_ids, selected_responsible_items, responsible_chips = resolve_scoped_responsible_filter(
+        request,
+        qs,
+        'contacts',
+        'contact',
+        param_names=('responsible_user', 'user_id'),
+        chip_label='المسؤول',
+        chip_param=resp_chip_param,
+        visible_users_map=visible_map,
+        user_options=user_options,
+    )
 
     if account_types_selected:
         qs = qs.filter(account_type__in=account_types_selected)
-        active_filters_count += len(account_types_selected)
     elif account_type and account_type != 'all':
         qs = qs.filter(account_type=account_type)
-        active_filters_count += 1
 
     if search:
         from master_data.search_utils import filter_by_arabic_search
@@ -255,9 +251,6 @@ def contacts_list(request):
             ['name', 'serial_num', 'mobile', 'phone', 'tax_card', 'tax_id', 'code', 'contact_person']
         ).distinct()
 
-    from master_data.pagination_utils import paginate_queryset
-
-    # Active filters list for chips UI
     active_filters = []
     if search:
         active_filters.append({'label': 'بحث', 'value': search, 'param': 'search'})
@@ -283,9 +276,66 @@ def contacts_list(request):
             active_filters.append({'label': 'نوع الحساب', 'value': at, 'param': 'account_type', 'remove_value': at})
     elif account_type and account_type != 'all':
         active_filters.append({'label': 'نوع الحساب', 'value': account_type, 'param': 'account_type'})
-    if user_id:
-        u_sel = scoped_users.filter(id=int(user_id)).first() if user_id.isdigit() else None
-        active_filters.append({'label': 'المسؤول', 'value': (u_sel.name or u_sel.username) if u_sel else f'#{user_id}', 'param': 'user_id'})
+    active_filters.extend(creator_chips)
+    active_filters.extend(responsible_chips)
+
+    return qs, {
+        'relation': relation,
+        'status': status,
+        'search': search,
+        'sub_area': sub_area,
+        'contact_type': contact_type,
+        'category': category,
+        'specialty': specialty,
+        'account_types_selected': account_types_selected,
+        'account_type': account_type,
+        'show_inactive': show_inactive,
+        'governorates': governorates,
+        'scoped_bricks': scoped_bricks,
+        'area_ids': area_ids,
+        'brick_ids': brick_ids,
+        'area_id': area_id,
+        'brick_id': brick_id,
+        'visible_users': visible_users,
+        'user_options': user_options,
+        'can_filter_users': can_filter_users,
+        'selected_creator_ids': selected_creator_ids,
+        'selected_creator_items': selected_creator_items,
+        'selected_responsible_ids': selected_responsible_ids,
+        'selected_responsible_items': selected_responsible_items,
+        'active_filters': active_filters,
+    }
+
+
+@require_permission('contacts:contacts/list')
+def contacts_list(request):
+    view_mode = request.GET.get('view', 'table').strip().lower()
+    if view_mode not in ['table', 'cards', 'kanban']:
+        view_mode = 'table'
+
+    qs = Contact.objects.select_related('area', 'brick', 'created_by').prefetch_related('addresses__area', 'addresses__brick').all()
+    qs = get_scoped_queryset(qs, request.user, 'contact')
+    qs, f_state = _apply_contacts_list_filters(request, qs, view_mode=view_mode)
+
+    relation = f_state['relation']
+    status = f_state['status']
+    search = f_state['search']
+    sub_area = f_state['sub_area']
+    contact_type = f_state['contact_type']
+    category = f_state['category']
+    specialty = f_state['specialty']
+    account_types_selected = f_state['account_types_selected']
+    account_type = f_state['account_type']
+    show_inactive = f_state['show_inactive']
+    governorates = f_state['governorates']
+    scoped_bricks = f_state['scoped_bricks']
+    area_ids = f_state['area_ids']
+    brick_ids = f_state['brick_ids']
+    area_id = f_state['area_id']
+    brick_id = f_state['brick_id']
+    active_filters = f_state['active_filters']
+
+    from master_data.pagination_utils import paginate_queryset
 
     # Preserve existing filters across view switching (table / cards / kanban)
     get_params = request.GET.copy()
@@ -417,8 +467,14 @@ def contacts_list(request):
         'customer_categories': CUSTOMER_CATEGORIES,
         'specialties': SPECIALTIES,
         'account_types': ACCOUNT_TYPES,
-        'users_list': scoped_users.order_by('name'),
-        'current_user_id': user_id,
+        'users_list': f_state['visible_users'],
+        'user_options': f_state['user_options'],
+        'can_filter_users': f_state['can_filter_users'],
+        'selected_creator_ids': f_state['selected_creator_ids'],
+        'selected_creator_items': f_state['selected_creator_items'],
+        'selected_responsible_ids': f_state['selected_responsible_ids'],
+        'selected_responsible_items': f_state['selected_responsible_items'],
+        'current_user_id': f_state['selected_responsible_ids'][0] if len(f_state['selected_responsible_ids']) == 1 else '',
     }
     return render(request, 'contacts/contacts_list.html', context)
 
@@ -2042,82 +2098,9 @@ from django.db import transaction
 
 @require_permission('contacts:contacts/export')
 def contacts_export(request):
-    relation = request.GET.get('relation', 'all').strip()
-    status = request.GET.get('status', 'all').strip()
-    search = request.GET.get('search', '').strip() or request.GET.get('q', '').strip()
-    contact_type = request.GET.get('contact_type', 'all').strip()
-    category = request.GET.get('category', 'all').strip()
-    specialty = request.GET.get('specialty', 'all').strip()
-    raw_account_types = request.GET.getlist('account_type') or request.GET.getlist('account_type[]')
-    account_types_selected = []
-    for at in raw_account_types:
-        for p in str(at).split(','):
-            p = p.strip()
-            if p and p != 'all' and p not in account_types_selected:
-                account_types_selected.append(p)
-    account_type = account_types_selected[0] if account_types_selected else request.GET.get('account_type', 'all').strip()
-
-    from accounts.scope_service import ScopeResolutionService
-    auth_gov_ids = set(ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts').values_list('id', flat=True))
-    auth_brick_parent_map = dict(ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts').values_list('id', 'parent_id'))
-    raw_area_ids = _parse_int_list(request.GET, 'area_id', 'area_id[]', 'main_area', 'main_area[]')
-    raw_brick_ids = _parse_int_list(request.GET, 'brick_id', 'brick_id[]', 'brick', 'brick[]')
-    area_ids = [aid for aid in raw_area_ids if aid in auth_gov_ids]
-    brick_ids = [
-        bid for bid in raw_brick_ids
-        if bid in auth_brick_parent_map and (not area_ids or auth_brick_parent_map[bid] in area_ids)
-    ]
-
-    qs = Contact.objects.select_related('area', 'brick').prefetch_related('addresses__area', 'addresses__brick').all()
+    qs = Contact.objects.select_related('area', 'brick', 'created_by').prefetch_related('addresses__area', 'addresses__brick').all()
     qs = get_scoped_queryset(qs, request.user, 'contact')
-
-    if status != 'all' and status:
-        status_norm = status.lower()
-        if status_norm in CANONICAL_CONTACT_STATUSES:
-            qs = qs.filter(status=status_norm)
-        else:
-            qs = qs.none()
-    show_inactive = request.GET.get('inactive', 'no').strip()
-    if show_inactive != 'yes' and status != 'inactive':
-        qs = qs.exclude(status='inactive')
-    user_id = request.GET.get('user_id', '').strip()
-    if user_id and user_id.isdigit():
-        qs = qs.filter(Q(created_by_id=int(user_id)) | Q(assigned_team__id=int(user_id))).distinct()
-    if relation == 'vendor':
-        qs = qs.filter(is_supplier=True)
-    elif relation == 'customer':
-        qs = qs.filter(is_customer=True)
-    elif relation == 'other':
-        qs = qs.filter(is_other=True)
-    if contact_type and contact_type != 'all':
-        qs = qs.filter(contact_type=contact_type)
-    if category and category != 'all':
-        qs = qs.filter(customer_category=category)
-    if specialty and specialty != 'all':
-        qs = qs.filter(specialty=specialty)
-    if account_types_selected:
-        qs = qs.filter(account_type__in=account_types_selected)
-    elif account_type and account_type != 'all':
-        qs = qs.filter(account_type=account_type)
-    if area_ids:
-        qs = qs.filter(
-            Q(area_id__in=area_ids) |
-            Q(brick__parent_id__in=area_ids) |
-            Q(addresses__area_id__in=area_ids) |
-            Q(addresses__brick__parent_id__in=area_ids)
-        ).distinct()
-    if brick_ids:
-        qs = qs.filter(
-            Q(brick_id__in=brick_ids) |
-            Q(addresses__brick_id__in=brick_ids)
-        ).distinct()
-
-    if search:
-        from master_data.search_utils import filter_by_arabic_search
-        qs = filter_by_arabic_search(
-            qs, search,
-            ['name', 'serial_num', 'mobile', 'tax_id', 'code']
-        )
+    qs, _ = _apply_contacts_list_filters(request, qs, view_mode='table')
 
     columns = [
         {'header': 'رقم المسلسل', 'key': lambda c: f"#{c.serial_num}", 'width': 14, 'align': 'center'},

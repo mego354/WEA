@@ -733,6 +733,17 @@
             }
         }
 
+        setSearchUrl(newUrl) {
+            this.searchUrl = newUrl || '';
+            this.select.setAttribute('data-search-url', this.searchUrl);
+            this.remoteCache.clear();
+            this.lastTotalCount = null;
+            if (this.abortController) {
+                try { this.abortController.abort(); } catch (e) {}
+                this.abortController = null;
+            }
+        }
+
         _highlightActiveRow() {
             const rows = this.listbox.querySelectorAll('li[data-index]');
             rows.forEach((row) => {
@@ -770,6 +781,75 @@
             if (selectEl && selectEl._erpSmartSelect) {
                 selectEl._erpSmartSelect.syncFromSelect();
             }
+        },
+        setSearchUrl: function (selectEl, newUrl) {
+            if (selectEl && selectEl._erpSmartSelect) {
+                selectEl._erpSmartSelect.setSearchUrl(newUrl);
+            } else if (selectEl) {
+                selectEl.setAttribute('data-search-url', newUrl || '');
+            }
+        },
+        syncCustomerSelectWithResponsible: function (selectId, responsibleComponentId, baseSearchUrl) {
+            const selectEl = document.getElementById(selectId);
+            if (!selectEl) return;
+            const inst = initSelect(selectEl);
+            const chipsBox = document.getElementById(`${responsibleComponentId}_selected_choices_chips`);
+            const respIds = chipsBox
+                ? Array.from(chipsBox.querySelectorAll('input[type="hidden"]')).map((el) => String(el.value).trim()).filter(Boolean)
+                : [];
+
+            const sep = baseSearchUrl.includes('?') ? '&' : '?';
+            const queryPart = respIds.map((id) => `responsible_user=${encodeURIComponent(id)}`).join('&');
+            const newUrl = queryPart ? `${baseSearchUrl}${sep}${queryPart}` : baseSearchUrl;
+            inst.setSearchUrl(newUrl);
+
+            if (selectEl._respFetchController) {
+                try { selectEl._respFetchController.abort(); } catch (e) {}
+            }
+            const controller = new AbortController();
+            selectEl._respFetchController = controller;
+            const prevSelectedVal = String(selectEl.value || '');
+
+            fetch(newUrl, {
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-Skip-Global-Loader': '1',
+                },
+                signal: controller.signal,
+            })
+                .then((res) => (res.ok ? res.json() : Promise.reject(new Error('HTTP ' + res.status))))
+                .then((data) => {
+                    const items = Array.isArray(data && data.results) ? data.results : [];
+                    const placeholderOpt = selectEl.querySelector('option[value=""]');
+                    const placeholderText = placeholderOpt ? placeholderOpt.textContent : 'جميع العملاء';
+                    selectEl.innerHTML = '';
+                    const emptyOpt = document.createElement('option');
+                    emptyOpt.value = '';
+                    emptyOpt.textContent = placeholderText;
+                    selectEl.appendChild(emptyOpt);
+
+                    let keptSelection = false;
+                    items.forEach((item) => {
+                        const opt = document.createElement('option');
+                        opt.value = String(item.id);
+                        opt.textContent = item.name || item.text || String(item.id);
+                        if (item.subtext) opt.setAttribute('data-subtext', item.subtext);
+                        if (item.search) opt.setAttribute('data-search', item.search);
+                        if (prevSelectedVal && String(item.id) === prevSelectedVal) {
+                            opt.selected = true;
+                            keptSelection = true;
+                        }
+                        selectEl.appendChild(opt);
+                    });
+                    if (!keptSelection) {
+                        selectEl.value = '';
+                    }
+                    inst.lastTotalCount = typeof data.total_count === 'number' ? data.total_count : items.length;
+                    inst.syncFromSelect();
+                })
+                .catch((err) => {
+                    if (err && err.name === 'AbortError') return;
+                });
         },
     };
 

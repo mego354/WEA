@@ -2138,6 +2138,9 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
+        get_visible_user_filter_data,
+        resolve_scoped_creator_filter,
+        resolve_scoped_responsible_filter,
     )
     from master_data.models import Area
 
@@ -2178,24 +2181,37 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
         qs = qs.filter(is_planned=False)
         active_filters.append({'label': 'النوع', 'value': 'زيارة خارج الخطة', 'param': 'plan_type'})
 
-    visible_users_qs = get_visible_assignees_queryset(request.user, 'activities')
-    raw_owner_ids = parse_multi_int(request.GET, 'owner')
-    selected_owners = []
-    if raw_owner_ids:
-        auth_owners = list(visible_users_qs.filter(id__in=raw_owner_ids))
-        selected_owners = [u.id for u in auth_owners]
-        if selected_owners:
-            qs = qs.filter(owner_id__in=selected_owners)
-            for u_obj in auth_owners:
-                active_filters.append({
-                    'label': 'المسؤول',
-                    'value': u_obj.name or u_obj.username,
-                    'param': 'owner',
-                    'remove_value': str(u_obj.id),
-                })
-        else:
-            qs = qs.none()
-    rep_id = str(selected_owners[0]) if len(selected_owners) == 1 else ''
+    visible_users, visible_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'activities'
+    )
+
+    # Renamed from 'المسؤول (اختيار متعدد)' -> 'المنشئ', intentionally preserving owner_id filtering & ?owner= param
+    qs, selected_owners, selected_owner_items, owner_chips = resolve_scoped_creator_filter(
+        request,
+        qs,
+        'activities',
+        param_names=('owner',),
+        field_name='owner_id',
+        chip_label='المنشئ',
+        chip_param='owner',
+        visible_users_map=visible_map,
+        user_options=user_options,
+    )
+    active_filters.extend(owner_chips)
+    rep_id = selected_owners[0] if len(selected_owners) == 1 else ''
+
+    # New scope-based responsible-user multi-select filter ('المسؤول')
+    qs, _, selected_responsible_ids, selected_responsible_items, responsible_chips = resolve_scoped_responsible_filter(
+        request,
+        qs,
+        'activities',
+        'visit',
+        param_names=('responsible_user',),
+        chip_label='المسؤول',
+        visible_users_map=visible_map,
+        user_options=user_options,
+    )
+    active_filters.extend(responsible_chips)
 
     # Scoped Area & Brick multi-select filters
     main_area_ids, brick_ids, selected_main_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
@@ -2289,7 +2305,13 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
         'selected_approval_statuses': selected_approval_statuses,
         'plan_type': plan_type,
         'owner': rep_id,
-        'selected_owners': [str(x) for x in selected_owners],
+        'selected_owners': selected_owners,
+        'selected_owner_items': selected_owner_items,
+        'selected_responsible_ids': selected_responsible_ids,
+        'selected_responsible_items': selected_responsible_items,
+        'visible_users': visible_users,
+        'user_options': user_options,
+        'can_filter_users': can_filter_users,
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
         'selected_account_types': selected_account_types,
@@ -2352,8 +2374,8 @@ def visits_list(request):
             can_user_access_object(request.user, v, 'delete')
         )
 
-    # Scoped filter dropdowns
-    users = get_visible_assignees_queryset(request.user, 'activities')
+    # Scoped filter dropdowns (reusing already-evaluated visible_users from _apply_visits_list_filters)
+    users = f_state['visible_users']
     templates = VisitTemplate.objects.filter(active=True)
 
     visits_agg = qs.aggregate(
@@ -2367,8 +2389,8 @@ def visits_list(request):
     planned_count = visits_agg['planned_count'] or 0
     unplanned_count = visits_agg['unplanned_count'] or 0
 
-    owner_options = [{'value': str(u.id), 'label': u.name or u.username} for u in users]
-    selected_owner_items = [o for o in owner_options if o['value'] in f_state['selected_owners']]
+    owner_options = f_state['user_options']
+    selected_owner_items = f_state['selected_owner_items']
     status_options = [{'value': k, 'label': v} for k, v in Visit.STATUS_CHOICES]
     selected_status_items = [o for o in status_options if o['value'] in f_state['selected_statuses']]
     approval_options = [{'value': k, 'label': v} for k, v in Visit.APPROVAL_CHOICES]
@@ -2387,7 +2409,8 @@ def visits_list(request):
         'unplanned_count': unplanned_count,
         'view_mode': view_mode,
         'users': users,
-        'can_filter_owner': users.count() > 1 or getattr(request.user, 'is_super_admin', False) or request.user.is_superuser,
+        'can_filter_owner': f_state['can_filter_users'],
+        'can_filter_users': f_state['can_filter_users'],
         'templates': templates,
         'account_types': ACCOUNT_TYPES,
         'selected_account_types': f_state['selected_account_types'],
@@ -2396,6 +2419,8 @@ def visits_list(request):
         'owner_options': owner_options,
         'selected_owner_items': selected_owner_items,
         'selected_owners': f_state['selected_owners'],
+        'selected_responsible_items': f_state['selected_responsible_items'],
+        'selected_responsible_ids': f_state['selected_responsible_ids'],
         'status_options': status_options,
         'selected_status_items': selected_status_items,
         'selected_statuses': f_state['selected_statuses'],

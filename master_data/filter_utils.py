@@ -140,3 +140,183 @@ def build_contact_brick_q(brick_ids: List[int], prefix: str = '', include_addres
     if include_addresses:
         q |= Q(**{f"{p}addresses__brick_id__in": brick_ids})
     return q
+
+
+def get_visible_user_filter_data(user, module: str, include_role_label: bool = False):
+    """
+    Evaluate visible selectable users once per request (with select_related('role'))
+    for creator/responsible-user filters.
+
+    Returns:
+        (visible_users_list, visible_users_map, user_options, can_filter_users)
+    """
+    from accounts.permissions import get_visible_assignees_queryset
+
+    visible_users = list(get_visible_assignees_queryset(user, module))
+    visible_map = {u.id: u for u in visible_users}
+    options = []
+    for u in visible_users:
+        base_label = u.name or u.username
+        label = f"{base_label} ({u.role_name})" if include_role_label else base_label
+        options.append({'value': str(u.id), 'label': label})
+    can_filter = len(visible_users) > 1 or bool(
+        getattr(user, 'is_super_admin', False) or getattr(user, 'is_superuser', False)
+    )
+    return visible_users, visible_map, options, can_filter
+
+
+def resolve_scoped_creator_filter(
+    request,
+    qs,
+    module: str,
+    *,
+    param_names: Tuple[str, ...] = ('created_by',),
+    field_name: str = 'created_by_id',
+    chip_label: str = 'المنشئ',
+    chip_param: Optional[str] = None,
+    visible_users_map: Optional[dict] = None,
+    user_options: Optional[list] = None,
+):
+    """
+    Multi-select creator filter validated against the current user's visible assignees.
+    Fails closed (qs.none()) when any non-empty param contains no authorized user IDs.
+
+    Returns:
+        (filtered_qs, selected_ids_str, selected_items, chips)
+    """
+    if visible_users_map is None:
+        _, visible_users_map, user_options, _ = get_visible_user_filter_data(request.user, module)
+    elif user_options is None:
+        user_options = [{'value': str(u.id), 'label': u.name or u.username} for u in visible_users_map.values()]
+
+    raw_tokens = parse_multi_str(request.GET, *param_names)
+    raw_ids = parse_multi_int(request.GET, *param_names)
+    effective_param = chip_param or param_names[0]
+
+    chips = []
+    selected_ids_str: List[str] = []
+    if raw_tokens:
+        auth_users = [visible_users_map[uid] for uid in raw_ids if uid in visible_users_map]
+        if auth_users:
+            auth_ids = [u.id for u in auth_users]
+            selected_ids_str = [str(uid) for uid in auth_ids]
+            qs = qs.filter(**{f"{field_name}__in": auth_ids})
+            for u_obj in auth_users:
+                chips.append({
+                    'label': chip_label,
+                    'value': u_obj.name or u_obj.username,
+                    'param': effective_param,
+                    'remove_value': str(u_obj.id),
+                })
+        else:
+            qs = qs.none()
+
+    selected_set = set(selected_ids_str)
+    selected_items = [o for o in user_options if o['value'] in selected_set]
+    return qs, selected_ids_str, selected_items, chips
+
+
+def resolve_scoped_responsible_filter(
+    request,
+    qs,
+    module: str,
+    model_name: str,
+    *,
+    param_names: Tuple[str, ...] = ('responsible_user',),
+    chip_label: str = 'المسؤول',
+    chip_param: Optional[str] = None,
+    visible_users_map: Optional[dict] = None,
+    user_options: Optional[list] = None,
+):
+    """
+    Multi-select responsible-user filter enforcing:
+        Current User Authorized Records ∩ Union(Selected Users' Scopes)
+
+    Delegates exclusively to ScopeResolutionService.get_scoped_queryset so
+    RoleModuleScope (OWN/BRICK/AREA/ALL) and territorial hierarchies are honored
+    with zero duplicated scope logic. Fails closed on unauthorized/invalid IDs.
+
+    Returns:
+        (filtered_qs, auth_users, selected_ids_str, selected_items, chips)
+    """
+    from accounts.scope_service import ScopeResolutionService
+
+    if visible_users_map is None:
+        _, visible_users_map, user_options, _ = get_visible_user_filter_data(request.user, module)
+    elif user_options is None:
+        user_options = [{'value': str(u.id), 'label': u.name or u.username} for u in visible_users_map.values()]
+
+    raw_tokens = parse_multi_str(request.GET, *param_names)
+    raw_ids = parse_multi_int(request.GET, *param_names)
+    effective_param = chip_param or param_names[0]
+
+    chips = []
+    auth_users = []
+    selected_ids_str: List[str] = []
+
+    if raw_tokens:
+        auth_users = [visible_users_map[uid] for uid in raw_ids if uid in visible_users_map]
+        if not auth_users:
+            qs = qs.none()
+        else:
+            selected_ids_str = [str(u.id) for u in auth_users]
+            for u_obj in auth_users:
+                chips.append({
+                    'label': chip_label,
+                    'value': u_obj.name or u_obj.username,
+                    'param': effective_param,
+                    'remove_value': str(u_obj.id),
+                })
+
+            m_key = (model_name or qs.model.__name__).lower()
+            scope_module = ScopeResolutionService.MODEL_MODULE_MAP.get(m_key, module)
+
+            # Short-circuit: if any selected user has ALL scope, Union(...) == ALL,
+            # so CurrentUserScope ∩ ALL == CurrentUserScope (qs unchanged).
+            has_all_scope = any(
+                getattr(u, 'is_superuser', False)
+                or getattr(u, 'is_super_admin', False)
+                or ScopeResolutionService.get_user_scope(u, scope_module, 'view') == 'all'
+                for u in auth_users
+            )
+            if not has_all_scope:
+                if len(auth_users) == 1:
+                    qs = ScopeResolutionService.get_scoped_queryset(qs, auth_users[0], m_key, 'view')
+                else:
+                    union_q = Q()
+                    base_model_qs = qs.model.objects.all()
+                    for u_obj in auth_users:
+                        u_scoped = ScopeResolutionService.get_scoped_queryset(base_model_qs, u_obj, m_key, 'view')
+                        union_q |= Q(pk__in=u_scoped.values('pk'))
+                    qs = qs.filter(union_q).distinct()
+
+    selected_set = set(selected_ids_str)
+    selected_items = [o for o in user_options if o['value'] in selected_set]
+    return qs, auth_users, selected_ids_str, selected_items, chips
+
+
+def scope_customers_for_responsible_users(customers_qs, auth_responsible_users, context_module: str = 'sales'):
+    """
+    Narrow a request.user-scoped customer QuerySet to the union of customers
+    accessible to `auth_responsible_users` in `context_module`:
+        Customers(request.user) ∩ Union(Customers(u) for u in auth_responsible_users)
+    """
+    if not auth_responsible_users:
+        return customers_qs
+
+    from accounts.scope_service import ScopeResolutionService
+
+    has_all = any(
+        getattr(u, 'is_superuser', False)
+        or getattr(u, 'is_super_admin', False)
+        or ScopeResolutionService.get_user_scope(u, 'contacts', 'view') == 'all'
+        for u in auth_responsible_users
+    )
+    if has_all:
+        return customers_qs
+
+    union_q = Q()
+    for u_obj in auth_responsible_users:
+        u_custs = ScopeResolutionService.get_scoped_choices(u_obj, 'customers', context_module)
+        union_q |= Q(pk__in=u_custs.values('pk'))
+    return customers_qs.filter(union_q).distinct()

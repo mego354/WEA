@@ -108,6 +108,7 @@
                 {% for a in selected_approval_statuses %}<input type="hidden" name="approval_status" value="{{ a }}">{% endfor %}
                 {% if selected_plan_type %}<input type="hidden" name="plan_type" value="{{ selected_plan_type }}">{% endif %}
                 {% for o in selected_owners %}<input type="hidden" name="owner" value="{{ o }}">{% endfor %}
+                {% for r in selected_responsible_ids %}<input type="hidden" name="responsible_user" value="{{ r }}">{% endfor %}
                 {% for ma in selected_main_areas_chips %}<input type="hidden" name="main_area" value="{{ ma.id }}">{% endfor %}
                 {% for br in selected_bricks_chips %}<input type="hidden" name="brick" value="{{ br.id }}">{% endfor %}
                 {% for at in selected_account_types %}<input type="hidden" name="account_type" value="{{ at }}">{% endfor %}
@@ -225,7 +226,7 @@
                             {{ v.duration_formatted|default:"–" }}
                         </td>
                         <td data-col="owner" class="py-3 px-4 text-slate-800">
-                            {{ v.owner.get_full_name|default:v.owner.username }}
+                            {{ v.owner.name|default:v.owner.username }}
                         </td>
                         <td data-col="area" class="py-3 px-4 text-slate-500">
                             {% if v.contact.area %}{{ v.contact.area.name }}{% else %}-{% endif %}
@@ -403,7 +404,8 @@
                 {% if selected_q %}<input type="hidden" name="search" value="{{ selected_q }}">{% endif %}
 
                 {% if can_filter_owner %}
-                {% include 'components/choice_multiselect.html' with component_id='visits_owner' field_name='owner' label='المسؤول (اختيار متعدد)' options=owner_options selected_items=selected_owner_items selected_values=selected_owners placeholder='اختر المسؤول...' %}
+                {% include 'components/choice_multiselect.html' with component_id='visits_owner' field_name='owner' label='المنشئ' options=owner_options selected_items=selected_owner_items selected_values=selected_owners placeholder='اختر المنشئ...' %}
+                {% include 'components/choice_multiselect.html' with component_id='visits_responsible' field_name='responsible_user' label='المسؤول' options=owner_options selected_items=selected_responsible_items selected_values=selected_responsible_ids placeholder='اختر المسؤول...' %}
                 {% endif %}
 
                 {% include 'components/account_type_multiselect.html' with component_id='visits' field_name='account_type' available_account_types=account_types selected_account_types=selected_account_types label='نوع العميل (اختيار متعدد)' %}

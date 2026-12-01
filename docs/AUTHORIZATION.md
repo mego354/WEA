@@ -130,10 +130,15 @@ if not can_user_access_object(request.user, visit, 'edit'):
 - This guarantees zero-trust protection against data leaks for newly introduced models or unmapped tables.
 
 ### 5. Assignee Scoping Parity (`get_visible_assignees_queryset`)
-- Both Planned Visits (`/planned-visits/`) and Agenda (`/agenda/`) resolve visible users using the unified helper `get_visible_assignees_queryset(user, module='activities')`.
+- Planned Visits (`/planned-visits/`), Agenda (`/agenda/`), Contacts (`/contacts/`), Visits (`/visits/`), Sales Orders (`/sales/`), Sales Returns (`/sales/returns/`), and Collections (`/sales/collections/`) all resolve selectable users using `get_visible_assignees_queryset(user, module)` (ordered by `('name', 'username')` with `select_related('role')`).
 - **SuperAdmin**: Returns all active users in the system.
 - **Area Manager**: Returns all active users who share at least one canonical root Main Area (`get_main_area()`) with the manager.
 - **Representative**: Returns exclusively `[request.user]`. Representatives cannot see or select peers across any area.
+
+### 6. Two-Layer Scoped User Filters (`master_data/filter_utils.py`)
+- Operational list views and Excel exports share centralized helpers: `resolve_scoped_creator_filter` (`المنشئ`) and `resolve_scoped_responsible_filter` (`المسؤول`), plus `scope_customers_for_responsible_users` for dynamic Sales customer dropdowns.
+- **Outer Boundary Invariant**: Every query and export applies `ScopeResolutionService.get_scoped_queryset(qs, request.user, model_name, 'view')` first, then intersects with the union of selected users' scopes (`Current User Scope ∩ Union(Selected Users' Scopes)`). Selecting a broader user (e.g., SuperAdmin) can never expand the current user's access, and submitting unauthorized or invalid user IDs fails closed (`qs.none()`).
+- **Visits Compatibility**: On `/visits/`, the renamed `المنشئ` multi-select intentionally preserves `?owner=` / `Visit.owner_id__in` filtering, while the new `المسؤول` (`?responsible_user=`) filter applies full `Visit` data-scope intersection.
 
 ---
 

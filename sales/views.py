@@ -42,14 +42,22 @@ from accounts.permissions import (
 from accounts.scope_service import ScopeResolutionService
 
 
-@require_permission('sales:orders/list')
-def sales_orders_list(request):
+def _apply_sales_orders_list_filters(request, qs):
+    """
+    Shared filter pipeline for sales_orders_list and sales_orders_export.
+    Enforces outer request.user scope (already applied on `qs`) plus validated
+    creator (`created_by`) and responsible-user (`responsible_user`) scope intersection.
+    """
     from master_data.filter_utils import (
         parse_multi_str,
         parse_single_int,
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
+        get_visible_user_filter_data,
+        resolve_scoped_creator_filter,
+        resolve_scoped_responsible_filter,
+        scope_customers_for_responsible_users,
     )
     from master_data.date_filter_utils import resolve_date_range
 
@@ -70,11 +78,34 @@ def sales_orders_list(request):
     financial_status = request.GET.get('financial_status', '').strip()
     has_returns = request.GET.get('has_returns', '').strip()
 
-    qs = SalesOrder.objects.select_related('customer', 'customer__area', 'customer__brick', 'source_warehouse', 'created_by').all().order_by('-order_date', '-id')
-    qs = get_scoped_queryset(qs, request.user, 'salesorder')
-    qs = SalesOrder.with_payment_totals(qs)
-
     active_filters = []
+
+    visible_users, visible_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'sales'
+    )
+    qs, selected_creator_ids, selected_creator_items, creator_chips = resolve_scoped_creator_filter(
+        request,
+        qs,
+        'sales',
+        param_names=('created_by',),
+        field_name='created_by_id',
+        chip_label='المنشئ',
+        visible_users_map=visible_map,
+        user_options=user_options,
+    )
+    qs, auth_responsible_users, selected_responsible_ids, selected_responsible_items, responsible_chips = resolve_scoped_responsible_filter(
+        request,
+        qs,
+        'sales',
+        'salesorder',
+        param_names=('responsible_user',),
+        chip_label='المسؤول',
+        visible_users_map=visible_map,
+        user_options=user_options,
+    )
+
+    scoped_customers_qs = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales')
+    scoped_customers_qs = scope_customers_for_responsible_users(scoped_customers_qs, auth_responsible_users, 'sales')
 
     if selected_statuses:
         qs = qs.filter(status__in=selected_statuses)
@@ -87,9 +118,15 @@ def sales_orders_list(request):
             active_filters.append({'label': 'حالة السداد', 'value': payment_choices_dict.get(ps, ps), 'param': 'payment_status', 'remove_value': ps})
 
     if customer_id_int:
-        qs = qs.filter(customer_id=customer_id_int)
-        c_obj = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales').filter(id=customer_id_int).first()
-        active_filters.append({'label': 'العميل', 'value': c_obj.name if c_obj else customer_filter, 'param': 'customer'})
+        c_obj = scoped_customers_qs.filter(id=customer_id_int).first()
+        if c_obj:
+            qs = qs.filter(customer_id=customer_id_int)
+            active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer'})
+        else:
+            qs = qs.none()
+
+    active_filters.extend(creator_chips)
+    active_filters.extend(responsible_chips)
 
     main_area_ids, brick_ids, selected_main_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
         request, 'sales',
@@ -113,7 +150,6 @@ def sales_orders_list(request):
         qs = qs.filter(order_date__lte=parsed_to)
         active_filters.append({'label': 'إلى تاريخ', 'value': date_to, 'param': 'date_to'})
 
-    # Financial Total Amount Range Filters (Requirement B1)
     if total_min:
         try:
             val_min = Decimal(total_min)
@@ -130,7 +166,6 @@ def sales_orders_list(request):
         except Exception:
             total_max = ''
 
-    # Remaining Outstanding Balance & Derived Financial Status Filters
     if remaining_min:
         try:
             rem_min = Decimal(remaining_min)
@@ -177,11 +212,64 @@ def sales_orders_list(request):
         qs = filter_by_arabic_search(qs, search, ['order_number', 'serial_num', 'customer__name'])
         active_filters.append({'label': 'بحث', 'value': search, 'param': 'search'})
 
+    return qs, {
+        'selected_statuses': selected_statuses,
+        'selected_payment_statuses': selected_payment_statuses,
+        'payment_status_filter': payment_status_filter,
+        'customer_filter': customer_filter,
+        'search': search,
+        'active_preset': active_preset,
+        'date_from': date_from,
+        'date_to': date_to,
+        'total_min': total_min,
+        'total_max': total_max,
+        'remaining_min': remaining_min,
+        'remaining_max': remaining_max,
+        'financial_status': financial_status,
+        'has_returns': has_returns,
+        'selected_main_areas_chips': selected_main_areas_chips,
+        'selected_bricks_chips': selected_bricks_chips,
+        'user_options': user_options,
+        'can_filter_users': can_filter_users,
+        'selected_creator_ids': selected_creator_ids,
+        'selected_creator_items': selected_creator_items,
+        'selected_responsible_ids': selected_responsible_ids,
+        'selected_responsible_items': selected_responsible_items,
+        'scoped_customers_qs': scoped_customers_qs,
+        'active_filters': active_filters,
+    }
+
+
+@require_permission('sales:orders/list')
+def sales_orders_list(request):
+    qs = SalesOrder.objects.select_related('customer', 'customer__area', 'customer__brick', 'source_warehouse', 'created_by').all().order_by('-order_date', '-id')
+    qs = get_scoped_queryset(qs, request.user, 'salesorder')
+    qs = SalesOrder.with_payment_totals(qs)
+    qs, f_state = _apply_sales_orders_list_filters(request, qs)
+
+    selected_statuses = f_state['selected_statuses']
+    selected_payment_statuses = f_state['selected_payment_statuses']
+    payment_status_filter = f_state['payment_status_filter']
+    customer_filter = f_state['customer_filter']
+    search = f_state['search']
+    active_preset = f_state['active_preset']
+    date_from = f_state['date_from']
+    date_to = f_state['date_to']
+    total_min = f_state['total_min']
+    total_max = f_state['total_max']
+    remaining_min = f_state['remaining_min']
+    remaining_max = f_state['remaining_max']
+    financial_status = f_state['financial_status']
+    has_returns = f_state['has_returns']
+    selected_main_areas_chips = f_state['selected_main_areas_chips']
+    selected_bricks_chips = f_state['selected_bricks_chips']
+    active_filters = f_state['active_filters']
+
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
 
-    # Scoped bounded customer filter options (selected customer preserved for smart search)
+    # Scoped bounded customer filter options (narrowed by selected responsible users)
     customers = get_bounded_select_options(
-        ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales'),
+        f_state['scoped_customers_qs'],
         selected_id=customer_filter,
         limit=100,
     )
@@ -227,6 +315,12 @@ def sales_orders_list(request):
         'selected_payment_statuses': selected_payment_statuses,
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
+        'user_options': f_state['user_options'],
+        'can_filter_users': f_state['can_filter_users'],
+        'selected_creator_ids': f_state['selected_creator_ids'],
+        'selected_creator_items': f_state['selected_creator_items'],
+        'selected_responsible_ids': f_state['selected_responsible_ids'],
+        'selected_responsible_items': f_state['selected_responsible_items'],
         'active_preset': active_preset,
         'date_from': date_from,
         'date_to': date_to,
@@ -733,8 +827,12 @@ def sales_order_delete(request, pk):
         return redirect('sales_order_detail', pk=pk)
 
 
-@require_permission('sales:collections/list')
-def collections_list(request):
+def _apply_collections_list_filters(request, qs):
+    """
+    Shared filter pipeline for collections_list and collections_export.
+    Enforces outer request.user scope plus validated creator (`created_by`)
+    and responsible-user (`responsible_user`) scope intersection.
+    """
     from master_data.filter_utils import (
         parse_multi_int,
         parse_multi_str,
@@ -742,30 +840,60 @@ def collections_list(request):
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
+        get_visible_user_filter_data,
+        resolve_scoped_creator_filter,
+        resolve_scoped_responsible_filter,
+        scope_customers_for_responsible_users,
     )
     from master_data.date_filter_utils import resolve_date_range
 
     search = request.GET.get('search', '').strip()
-    customer_id_int = parse_single_int(request.GET, 'customer')
+    customer_id_int = parse_single_int(request.GET, 'customer', 'customer_id')
     customer_id = str(customer_id_int) if customer_id_int else ''
     selected_vault_ids = parse_multi_int(request.GET, 'vault')
     vault_id = str(selected_vault_ids[0]) if len(selected_vault_ids) == 1 else ''
-    selected_creator_ids = parse_multi_int(request.GET, 'created_by')
     pm_choices = Collection._meta.get_field('payment_method').choices
     method_labels = dict(pm_choices)
     selected_payment_methods = [m for m in parse_multi_str(request.GET, 'payment_method') if m in method_labels]
     payment_method = selected_payment_methods[0] if len(selected_payment_methods) == 1 else ''
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
 
-    qs = Collection.objects.select_related('customer', 'customer__area', 'customer__brick', 'vault', 'created_by').order_by('-serial_num')
-    qs = get_scoped_queryset(qs, request.user, 'collection')
-
     active_filters = []
 
+    visible_users, visible_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'sales'
+    )
+    qs, selected_creator_ids, selected_creator_items, creator_chips = resolve_scoped_creator_filter(
+        request,
+        qs,
+        'sales',
+        param_names=('created_by',),
+        field_name='created_by_id',
+        chip_label='المنشئ',
+        visible_users_map=visible_map,
+        user_options=user_options,
+    )
+    qs, auth_responsible_users, selected_responsible_ids, selected_responsible_items, responsible_chips = resolve_scoped_responsible_filter(
+        request,
+        qs,
+        'sales',
+        'collection',
+        param_names=('responsible_user',),
+        chip_label='المسؤول',
+        visible_users_map=visible_map,
+        user_options=user_options,
+    )
+
+    scoped_customers_qs = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales')
+    scoped_customers_qs = scope_customers_for_responsible_users(scoped_customers_qs, auth_responsible_users, 'sales')
+
     if customer_id_int:
-        qs = qs.filter(customer_id=customer_id_int)
-        c_obj = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales').filter(id=customer_id_int).first()
-        active_filters.append({'label': 'العميل', 'value': c_obj.name if c_obj else customer_id, 'param': 'customer'})
+        c_obj = scoped_customers_qs.filter(id=customer_id_int).first()
+        if c_obj:
+            qs = qs.filter(customer_id=customer_id_int)
+            active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer'})
+        else:
+            qs = qs.none()
 
     if selected_vault_ids:
         auth_vaults = list(ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'sales').filter(id__in=selected_vault_ids))
@@ -777,21 +905,8 @@ def collections_list(request):
         else:
             qs = qs.none()
 
-    visible_creators_qs = get_visible_assignees_queryset(request.user, 'sales')
-    if selected_creator_ids:
-        auth_creators = list(visible_creators_qs.filter(id__in=selected_creator_ids))
-        auth_c_ids = [u.id for u in auth_creators]
-        if auth_c_ids:
-            qs = qs.filter(created_by_id__in=auth_c_ids)
-            for u_obj in auth_creators:
-                active_filters.append({
-                    'label': 'المحصل / المنشئ',
-                    'value': u_obj.name or u_obj.username,
-                    'param': 'created_by',
-                    'remove_value': str(u_obj.id),
-                })
-        else:
-            qs = qs.none()
+    active_filters.extend(creator_chips)
+    active_filters.extend(responsible_chips)
 
     if selected_payment_methods:
         qs = qs.filter(payment_method__in=selected_payment_methods)
@@ -824,8 +939,52 @@ def collections_list(request):
         qs = filter_by_arabic_search(qs, search, ['serial_num', 'customer__name', 'notes'])
         active_filters.append({'label': 'بحث', 'value': search, 'param': 'search'})
 
+    return qs, {
+        'search': search,
+        'customer_id': customer_id,
+        'vault_id': vault_id,
+        'selected_vault_ids': selected_vault_ids,
+        'pm_choices': pm_choices,
+        'selected_payment_methods': selected_payment_methods,
+        'payment_method': payment_method,
+        'active_preset': active_preset,
+        'date_from': date_from,
+        'date_to': date_to,
+        'selected_main_areas_chips': selected_main_areas_chips,
+        'selected_bricks_chips': selected_bricks_chips,
+        'user_options': user_options,
+        'can_filter_users': can_filter_users,
+        'selected_creator_ids': selected_creator_ids,
+        'selected_creator_items': selected_creator_items,
+        'selected_responsible_ids': selected_responsible_ids,
+        'selected_responsible_items': selected_responsible_items,
+        'scoped_customers_qs': scoped_customers_qs,
+        'active_filters': active_filters,
+    }
+
+
+@require_permission('sales:collections/list')
+def collections_list(request):
+    qs = Collection.objects.select_related('customer', 'customer__area', 'customer__brick', 'vault', 'created_by').order_by('-serial_num')
+    qs = get_scoped_queryset(qs, request.user, 'collection')
+    qs, f_state = _apply_collections_list_filters(request, qs)
+
+    search = f_state['search']
+    customer_id = f_state['customer_id']
+    vault_id = f_state['vault_id']
+    selected_vault_ids = f_state['selected_vault_ids']
+    pm_choices = f_state['pm_choices']
+    selected_payment_methods = f_state['selected_payment_methods']
+    payment_method = f_state['payment_method']
+    active_preset = f_state['active_preset']
+    date_from = f_state['date_from']
+    date_to = f_state['date_to']
+    selected_main_areas_chips = f_state['selected_main_areas_chips']
+    selected_bricks_chips = f_state['selected_bricks_chips']
+    active_filters = f_state['active_filters']
+
     customers = get_bounded_select_options(
-        ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales'),
+        f_state['scoped_customers_qs'],
         selected_id=customer_id,
         limit=100,
     )
@@ -851,10 +1010,6 @@ def collections_list(request):
     vault_options = [{'value': str(v.id), 'label': v.name} for v in vaults]
     selected_vault_str = [str(x) for x in selected_vault_ids]
     selected_vault_items = [o for o in vault_options if o['value'] in selected_vault_str]
-    creator_options = [{'value': str(u.id), 'label': u.name or u.username} for u in visible_creators_qs]
-    selected_creator_str = [str(x) for x in selected_creator_ids]
-    selected_creator_items = [o for o in creator_options if o['value'] in selected_creator_str]
-    can_filter_creator = visible_creators_qs.count() > 1 or getattr(request.user, 'is_super_admin', False) or request.user.is_superuser
     pm_options = [{'value': k, 'label': v} for k, v in pm_choices]
     selected_pm_items = [o for o in pm_options if o['value'] in selected_payment_methods]
 
@@ -867,10 +1022,14 @@ def collections_list(request):
         'vault_options': vault_options,
         'selected_vault_items': selected_vault_items,
         'selected_vault_ids': selected_vault_str,
-        'creator_options': creator_options,
-        'selected_creator_items': selected_creator_items,
-        'selected_creator_ids': selected_creator_str,
-        'can_filter_creator': can_filter_creator,
+        'creator_options': f_state['user_options'],
+        'user_options': f_state['user_options'],
+        'selected_creator_items': f_state['selected_creator_items'],
+        'selected_creator_ids': f_state['selected_creator_ids'],
+        'selected_responsible_items': f_state['selected_responsible_items'],
+        'selected_responsible_ids': f_state['selected_responsible_ids'],
+        'can_filter_creator': f_state['can_filter_users'],
+        'can_filter_users': f_state['can_filter_users'],
         'pm_options': pm_options,
         'selected_pm_items': selected_pm_items,
         'selected_payment_methods': selected_payment_methods,
@@ -1519,58 +1678,10 @@ def customer_transactions_export(request):
 
 @require_permission('sales:orders/export')
 def sales_orders_export(request):
-    from master_data.filter_utils import (
-        parse_multi_str,
-        parse_single_int,
-        resolve_scoped_area_brick_filters,
-        build_contact_area_q,
-        build_contact_brick_q,
-    )
-    from master_data.date_filter_utils import resolve_date_range
-
-    status_choices_dict = dict(SalesOrder.STATUS_CHOICES)
-    selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_choices_dict]
-    payment_status_filter = request.GET.get('payment_status', 'all')
-    customer_id_int = parse_single_int(request.GET, 'customer')
-    search = request.GET.get('search', '').strip()
-    parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
-    total_min = request.GET.get('total_min', '').strip()
-    total_max = request.GET.get('total_max', '').strip()
-    main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
-        request, 'sales',
-        area_params=('main_area', 'area_id', 'governorate'),
-        brick_params=('brick', 'brick_id', 'area'),
-    )
-
     qs = SalesOrder.objects.select_related('customer', 'customer__area', 'customer__brick', 'source_warehouse', 'created_by').all().order_by('-order_date', '-id')
     qs = get_scoped_queryset(qs, request.user, 'salesorder')
-
-    if selected_statuses:
-        qs = qs.filter(status__in=selected_statuses)
-    if payment_status_filter != 'all' and payment_status_filter in dict(SalesOrder.PAYMENT_STATUS_CHOICES):
-        qs = qs.filter(payment_status=payment_status_filter)
-    if customer_id_int:
-        qs = qs.filter(customer_id=customer_id_int)
-    if main_area_ids:
-        qs = qs.filter(build_contact_area_q(main_area_ids, prefix='customer', include_addresses=False))
-    if brick_ids:
-        qs = qs.filter(build_contact_brick_q(brick_ids, prefix='customer', include_addresses=False))
-    if parsed_from:
-        qs = qs.filter(order_date__gte=parsed_from)
-    if parsed_to:
-        qs = qs.filter(order_date__lte=parsed_to)
-    if total_min:
-        try:
-            qs = qs.filter(grand_total__gte=Decimal(total_min))
-        except Exception:
-            pass
-    if total_max:
-        try:
-            qs = qs.filter(grand_total__lte=Decimal(total_max))
-        except Exception:
-            pass
-    if search:
-        qs = filter_by_arabic_search(qs, search, ['order_number', 'serial_num', 'customer__name'])
+    qs = SalesOrder.with_payment_totals(qs)
+    qs, _ = _apply_sales_orders_list_filters(request, qs)
 
     columns = [
         {'header': 'رقم أمر البيع', 'key': 'order_number', 'width': 18, 'align': 'center'},
@@ -1597,52 +1708,9 @@ def sales_orders_export(request):
 
 @require_permission('sales:collections/export')
 def collections_export(request):
-    from master_data.filter_utils import (
-        parse_multi_int,
-        parse_single_int,
-        resolve_scoped_area_brick_filters,
-        build_contact_area_q,
-        build_contact_brick_q,
-    )
-    from master_data.date_filter_utils import resolve_date_range
-
-    search = request.GET.get('search', '').strip()
-    customer_id_int = parse_single_int(request.GET, 'customer', 'customer_id')
-    vault_id_int = parse_single_int(request.GET, 'vault')
-    selected_creator_ids = parse_multi_int(request.GET, 'created_by')
-    payment_method = request.GET.get('payment_method')
-    parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
-    main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
-        request, 'sales',
-        area_params=('main_area', 'area_id', 'governorate'),
-        brick_params=('brick', 'brick_id', 'area'),
-    )
-
     qs = Collection.objects.select_related('customer', 'customer__area', 'customer__brick', 'vault', 'created_by').order_by('-serial_num')
     qs = get_scoped_queryset(qs, request.user, 'collection')
-    if customer_id_int:
-        qs = qs.filter(customer_id=customer_id_int)
-    if vault_id_int:
-        qs = qs.filter(vault_id=vault_id_int)
-    if selected_creator_ids:
-        visible_creators_qs = get_visible_assignees_queryset(request.user, 'sales')
-        auth_c_ids = list(visible_creators_qs.filter(id__in=selected_creator_ids).values_list('id', flat=True))
-        if auth_c_ids:
-            qs = qs.filter(created_by_id__in=auth_c_ids)
-        else:
-            qs = qs.none()
-    if payment_method and payment_method != 'all':
-        qs = qs.filter(payment_method=payment_method)
-    if main_area_ids:
-        qs = qs.filter(build_contact_area_q(main_area_ids, prefix='customer', include_addresses=False))
-    if brick_ids:
-        qs = qs.filter(build_contact_brick_q(brick_ids, prefix='customer', include_addresses=False))
-    if parsed_from:
-        qs = qs.filter(collection_date__gte=parsed_from)
-    if parsed_to:
-        qs = qs.filter(collection_date__lte=parsed_to)
-    if search:
-        qs = filter_by_arabic_search(qs, search, ['serial_num', 'customer__name', 'notes'])
+    qs, _ = _apply_collections_list_filters(request, qs)
 
     columns = [
         {'header': 'رقم السند', 'key': lambda c: f"#{c.serial_num}", 'width': 14, 'align': 'center'},
@@ -1651,7 +1719,7 @@ def collections_export(request):
         {'header': 'المبلغ المحصل', 'key': lambda c: float(c.amount) if c.amount is not None else 0.0, 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'طريقة الدفع', 'key': lambda c: c.get_payment_method_display(), 'width': 16, 'align': 'center'},
         {'header': 'تاريخ وساعة السند', 'key': lambda c: c.created_at.strftime('%Y-%m-%d %H:%M') if c.created_at else '', 'width': 20, 'align': 'center'},
-        {'header': 'المحصل', 'key': lambda c: c.created_by.get_full_name() or c.created_by.username if c.created_by else '', 'width': 22, 'align': 'right'},
+        {'header': 'المنشئ', 'key': lambda c: (c.created_by.name or c.created_by.username) if c.created_by else '', 'width': 22, 'align': 'right'},
         {'header': 'ملاحظات', 'key': lambda c: c.notes or '', 'width': 30, 'align': 'right'},
     ]
 
@@ -1665,14 +1733,22 @@ def collections_export(request):
     )
 
 
-@require_permission('sales:returns/list')
-def sales_return_orders_list(request):
+def _apply_sales_returns_list_filters(request, qs):
+    """
+    Shared filter pipeline for sales_return_orders_list and sales_return_orders_export.
+    Enforces outer request.user scope plus validated creator (`created_by`)
+    and responsible-user (`responsible_user`) scope intersection.
+    """
     from master_data.filter_utils import (
         parse_multi_str,
         parse_single_int,
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
+        get_visible_user_filter_data,
+        resolve_scoped_creator_filter,
+        resolve_scoped_responsible_filter,
+        scope_customers_for_responsible_users,
     )
     from master_data.date_filter_utils import resolve_date_range
 
@@ -1685,12 +1761,34 @@ def sales_return_orders_list(request):
     total_min = request.GET.get('total_min', '').strip()
     total_max = request.GET.get('total_max', '').strip()
 
-    qs = SalesReturnOrder.objects.select_related(
-        'customer', 'customer__area', 'customer__brick', 'sales_order', 'target_warehouse', 'created_by'
-    ).all().order_by('-serial_num')
-    qs = get_scoped_queryset(qs, request.user, 'salesreturnorder')
-
     active_filters = []
+
+    visible_users, visible_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'sales'
+    )
+    qs, selected_creator_ids, selected_creator_items, creator_chips = resolve_scoped_creator_filter(
+        request,
+        qs,
+        'sales',
+        param_names=('created_by',),
+        field_name='created_by_id',
+        chip_label='المنشئ',
+        visible_users_map=visible_map,
+        user_options=user_options,
+    )
+    qs, auth_responsible_users, selected_responsible_ids, selected_responsible_items, responsible_chips = resolve_scoped_responsible_filter(
+        request,
+        qs,
+        'sales',
+        'salesreturnorder',
+        param_names=('responsible_user',),
+        chip_label='المسؤول',
+        visible_users_map=visible_map,
+        user_options=user_options,
+    )
+
+    scoped_customers_qs = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales')
+    scoped_customers_qs = scope_customers_for_responsible_users(scoped_customers_qs, auth_responsible_users, 'sales')
 
     if selected_statuses:
         qs = qs.filter(status__in=selected_statuses)
@@ -1698,9 +1796,15 @@ def sales_return_orders_list(request):
             active_filters.append({'label': 'الحالة', 'value': status_choices_dict.get(s, s), 'param': 'status', 'remove_value': s})
 
     if customer_id_int:
-        qs = qs.filter(customer_id=customer_id_int)
-        c_obj = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales').filter(id=customer_id_int).first()
-        active_filters.append({'label': 'العميل', 'value': c_obj.name if c_obj else customer_filter, 'param': 'customer'})
+        c_obj = scoped_customers_qs.filter(id=customer_id_int).first()
+        if c_obj:
+            qs = qs.filter(customer_id=customer_id_int)
+            active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer'})
+        else:
+            qs = qs.none()
+
+    active_filters.extend(creator_chips)
+    active_filters.extend(responsible_chips)
 
     main_area_ids, brick_ids, selected_main_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
         request, 'sales',
@@ -1728,7 +1832,7 @@ def sales_return_orders_list(request):
         try:
             val_min = Decimal(total_min)
             qs = qs.filter(grand_total__gte=val_min)
-            active_filters.append({'label': f'الحد الأدنى للقيمة: {val_min:,.2f} ج.م', 'param': 'total_min'})
+            active_filters.append({'label': 'الحد الأدنى للقيمة', 'value': f'{val_min:,.2f} ج.م', 'param': 'total_min'})
         except Exception:
             total_min = ''
 
@@ -1736,16 +1840,58 @@ def sales_return_orders_list(request):
         try:
             val_max = Decimal(total_max)
             qs = qs.filter(grand_total__lte=val_max)
-            active_filters.append({'label': f'الحد الأقصى للقيمة: {val_max:,.2f} ج.م', 'param': 'total_max'})
+            active_filters.append({'label': 'الحد الأقصى للقيمة', 'value': f'{val_max:,.2f} ج.م', 'param': 'total_max'})
         except Exception:
             total_max = ''
 
     if search:
         qs = filter_by_arabic_search(qs, search, ['order_number', 'serial_num', 'customer__name', 'sales_order__order_number'])
-        active_filters.append({'label': f'بحث: {search}', 'param': 'search'})
+        active_filters.append({'label': 'بحث', 'value': search, 'param': 'search'})
+
+    return qs, {
+        'customer_filter': customer_filter,
+        'selected_statuses': selected_statuses,
+        'search': search,
+        'active_preset': active_preset,
+        'date_from': date_from,
+        'date_to': date_to,
+        'total_min': total_min,
+        'total_max': total_max,
+        'selected_main_areas_chips': selected_main_areas_chips,
+        'selected_bricks_chips': selected_bricks_chips,
+        'user_options': user_options,
+        'can_filter_users': can_filter_users,
+        'selected_creator_ids': selected_creator_ids,
+        'selected_creator_items': selected_creator_items,
+        'selected_responsible_ids': selected_responsible_ids,
+        'selected_responsible_items': selected_responsible_items,
+        'scoped_customers_qs': scoped_customers_qs,
+        'active_filters': active_filters,
+    }
+
+
+@require_permission('sales:returns/list')
+def sales_return_orders_list(request):
+    qs = SalesReturnOrder.objects.select_related(
+        'customer', 'customer__area', 'customer__brick', 'sales_order', 'target_warehouse', 'created_by'
+    ).all().order_by('-serial_num')
+    qs = get_scoped_queryset(qs, request.user, 'salesreturnorder')
+    qs, f_state = _apply_sales_returns_list_filters(request, qs)
+
+    customer_filter = f_state['customer_filter']
+    selected_statuses = f_state['selected_statuses']
+    search = f_state['search']
+    active_preset = f_state['active_preset']
+    date_from = f_state['date_from']
+    date_to = f_state['date_to']
+    total_min = f_state['total_min']
+    total_max = f_state['total_max']
+    selected_main_areas_chips = f_state['selected_main_areas_chips']
+    selected_bricks_chips = f_state['selected_bricks_chips']
+    active_filters = f_state['active_filters']
 
     customers = get_bounded_select_options(
-        ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales'),
+        f_state['scoped_customers_qs'],
         selected_id=customer_filter,
         limit=100,
     )
@@ -1773,6 +1919,12 @@ def sales_return_orders_list(request):
         'selected_statuses': selected_statuses,
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
+        'user_options': f_state['user_options'],
+        'can_filter_users': f_state['can_filter_users'],
+        'selected_creator_ids': f_state['selected_creator_ids'],
+        'selected_creator_items': f_state['selected_creator_items'],
+        'selected_responsible_ids': f_state['selected_responsible_ids'],
+        'selected_responsible_items': f_state['selected_responsible_items'],
         'active_preset': active_preset,
         'selected_customer': customer_filter,
         'selected_date_from': date_from,
@@ -2194,36 +2346,9 @@ def sales_return_order_action(request, pk, action):
 
 @require_permission('sales:returns/export')
 def sales_return_orders_export(request):
-    from master_data.date_filter_utils import resolve_date_range
-
-    status_filter = request.GET.get('status', 'all')
-    customer_filter = request.GET.get('customer')
-    main_area = request.GET.get('main_area', '').strip()
-    brick = request.GET.get('brick', '').strip()
-    search = request.GET.get('search', '').strip()
-    date_from, date_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
-
     qs = SalesReturnOrder.objects.select_related('customer', 'customer__area', 'customer__brick', 'sales_order', 'target_warehouse', 'created_by').order_by('-serial_num')
     qs = get_scoped_queryset(qs, request.user, 'salesreturnorder')
-
-    if status_filter != 'all':
-        qs = qs.filter(status=status_filter)
-    if customer_filter:
-        qs = qs.filter(customer_id=customer_filter)
-    if main_area and main_area.isdigit():
-        qs = qs.filter(
-            Q(customer__area_id=int(main_area))
-            | Q(customer__area__parent_id=int(main_area))
-            | Q(customer__brick__parent_id=int(main_area))
-        )
-    if brick and brick.isdigit():
-        qs = qs.filter(Q(customer__brick_id=int(brick)) | Q(customer__area_id=int(brick)))
-    if date_from:
-        qs = qs.filter(order_date__gte=date_from)
-    if date_to:
-        qs = qs.filter(order_date__lte=date_to)
-    if search:
-        qs = filter_by_arabic_search(qs, search, ['order_number', 'serial_num', 'customer__name', 'sales_order__order_number'])
+    qs, _ = _apply_sales_returns_list_filters(request, qs)
 
     columns = [
         {'header': 'رقم المرتجع', 'key': 'order_number', 'width': 18, 'align': 'center'},
@@ -2234,11 +2359,18 @@ def sales_return_orders_export(request):
         {'header': 'الحالة', 'key': lambda r: r.status_display_ar, 'width': 20, 'align': 'center'},
         {'header': 'عدد الأصناف', 'key': 'items_count', 'width': 14, 'align': 'center'},
         {'header': 'إجمالي المرتجع (ج.م)', 'key': lambda r: float(r.grand_total) if r.grand_total is not None else 0.0, 'format': '#,##0.00', 'width': 18, 'align': 'right'},
-        {'header': 'المنشئ', 'key': lambda r: r.created_by.get_full_name() or r.created_by.username if r.created_by else '', 'width': 22, 'align': 'right'},
+        {'header': 'المنشئ', 'key': lambda r: (r.created_by.name or r.created_by.username) if r.created_by else '', 'width': 22, 'align': 'right'},
         {'header': 'ملاحظات', 'key': lambda r: r.notes or '', 'width': 30, 'align': 'right'},
     ]
 
-    return export_to_excel_response(qs, columns, filename="sales_returns_export", sheet_title="مرتجعات المبيعات")
+    return export_to_excel_response(
+        qs,
+        columns,
+        filename="sales_returns_export",
+        sheet_title="مرتجعات المبيعات",
+        report_title="تقرير مرتجعات المبيعات",
+        user=request.user,
+    )
 
 
 @require_permission('sales:returns/view')
@@ -2335,7 +2467,19 @@ def sales_order_return_details_api(request, order_id):
     'sales:customers/accounting',
 ])
 def sales_customers_search_api(request):
-    """Scoped Arabic-normalized smart-search API for Sales customer selectors."""
+    """
+    Scoped Arabic-normalized smart-search API for Sales customer selectors.
+    Supports optional `responsible_user` (multi-value) to narrow options to:
+        Customers(request.user) ∩ Union(Customers(u) for u in selected_responsible_users)
+    Fails closed when unauthorized/invalid `responsible_user` IDs are supplied.
+    """
+    from master_data.filter_utils import (
+        parse_multi_str,
+        parse_multi_int,
+        get_visible_user_filter_data,
+        scope_customers_for_responsible_users,
+    )
+
     q = (request.GET.get('q') or request.GET.get('search') or '').strip()
     scope_model = (request.GET.get('scope_model') or '').strip().lower()
     limit = parse_search_limit(request)
@@ -2349,6 +2493,16 @@ def sales_customers_search_api(request):
         ).select_related('area', 'brick').order_by('name')
     else:
         qs = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales')
+
+    raw_resp_tokens = parse_multi_str(request.GET, 'responsible_user')
+    if raw_resp_tokens:
+        raw_resp_ids = parse_multi_int(request.GET, 'responsible_user')
+        _, visible_map, _, _ = get_visible_user_filter_data(request.user, 'sales')
+        auth_resp_users = [visible_map[uid] for uid in raw_resp_ids if uid in visible_map]
+        if not auth_resp_users:
+            return JsonResponse({'results': [], 'count': 0, 'total_count': 0})
+        qs = scope_customers_for_responsible_users(qs, auth_resp_users, 'sales')
+
     if q:
         qs = filter_by_arabic_search(
             qs,

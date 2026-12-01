@@ -93,6 +93,8 @@
         <div class="flex flex-wrap items-center justify-between gap-3">
             <form method="GET" class="flex-1 max-w-md relative">
                 {% if selected_customer %}<input type="hidden" name="customer" value="{{ selected_customer }}">{% endif %}
+                {% for cid in selected_creator_ids %}<input type="hidden" name="created_by" value="{{ cid }}">{% endfor %}
+                {% for rid in selected_responsible_ids %}<input type="hidden" name="responsible_user" value="{{ rid }}">{% endfor %}
                 {% for ps in selected_payment_statuses %}<input type="hidden" name="payment_status" value="{{ ps }}">{% endfor %}
                 {% for st in selected_statuses %}<input type="hidden" name="status" value="{{ st }}">{% endfor %}
                 {% for ma in selected_main_areas_chips %}<input type="hidden" name="main_area" value="{{ ma.id }}">{% endfor %}
@@ -135,7 +137,7 @@
                         <th data-col="warehouse" data-col-label="مخزن الصرف" class="py-3.5 px-4 whitespace-nowrap">مخزن الصرف</th>
                         <th data-col="order_date" data-col-label="تاريخ الطلب" class="py-3.5 px-4 whitespace-nowrap">تاريخ الطلب</th>
                         <th data-col="due_date" data-col-label="تاريخ الاستحقاق" class="py-3.5 px-4 font-mono whitespace-nowrap">تاريخ الاستحقاق</th>
-                        <th data-col="representative" data-col-label="المندوب" class="py-3.5 px-4 whitespace-nowrap">المندوب</th>
+                        <th data-col="created_by" data-col-label="المنشئ" class="py-3.5 px-4 whitespace-nowrap">المنشئ</th>
                         <th data-col="total" data-col-label="إجمالي القيمة" class="py-3.5 px-4 text-left whitespace-nowrap">إجمالي القيمة</th>
                         <th data-col="remaining" data-col-label="المتبقي" class="py-3.5 px-4 text-left whitespace-nowrap">المتبقي</th>
                         <th data-col="payment_status" data-col-label="حالة السداد" class="py-3.5 px-4 text-center whitespace-nowrap">حالة السداد</th>
@@ -166,8 +168,8 @@
                             <span class="inline-block w-2 h-2 rounded-full bg-rose-500 mr-1" title="متأخر"></span>
                             {% endif %}
                         </td>
-                        <td data-col="representative" class="py-3.5 px-4 text-xs text-slate-600 whitespace-nowrap">
-                            {{ order.created_by|default:"—" }}
+                        <td data-col="created_by" class="py-3.5 px-4 text-xs text-slate-600 whitespace-nowrap">
+                            {% if order.created_by %}{{ order.created_by.name|default:order.created_by.username }}{% else %}—{% endif %}
                         </td>
                         <td data-col="total" class="py-3.5 px-4 text-left font-mono font-bold text-slate-900 whitespace-nowrap">
                             {{ order.grand_total|floatformat:2 }} ج.م
@@ -251,12 +253,21 @@
         <form method="GET" class="flex-1 overflow-y-auto p-5 space-y-4 text-xs text-slate-700">
             {% if search_query %}<input type="hidden" name="search" value="{{ search_query }}">{% endif %}
 
+            {% if can_filter_users %}
+            <!-- المنشئ (اختيار متعدد) -->
+            {% include 'components/choice_multiselect.html' with component_id='sales_orders_creator' field_name='created_by' label='المنشئ' options=user_options selected_items=selected_creator_items selected_values=selected_creator_ids placeholder='اختر المنشئ...' %}
+
+            <!-- المسؤول (اختيار متعدد - حسب نطاق البيانات) -->
+            {% include 'components/choice_multiselect.html' with component_id='sales_orders_responsible' field_name='responsible_user' label='المسؤول' options=user_options selected_items=selected_responsible_items selected_values=selected_responsible_ids placeholder='اختر المسؤول...' on_change_callback='onSalesOrdersResponsibleChanged' %}
+            {% endif %}
+
             <!-- Customer -->
             <div>
                 <label class="block font-bold text-slate-700 mb-2">العميل</label>
-                <select name="customer"
+                <select id="sales_orders_customer_select"
+                        name="customer"
                         data-smart-select="true"
-                        data-search-url="{% url 'sales_customers_search_api' %}"
+                        data-search-url="{% url 'sales_customers_search_api' %}{% if selected_responsible_ids %}?{% for rid in selected_responsible_ids %}responsible_user={{ rid }}{% if not forloop.last %}&{% endif %}{% endfor %}{% endif %}"
                         data-search-placeholder="بحث عن عميل..."
                         class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-brand-500">
                     <option value="">جميع العملاء</option>
@@ -265,6 +276,17 @@
                     {% endfor %}
                 </select>
             </div>
+            <script>
+                window.onSalesOrdersResponsibleChanged = function () {
+                    if (window.ERPSmartSelect && window.ERPSmartSelect.syncCustomerSelectWithResponsible) {
+                        window.ERPSmartSelect.syncCustomerSelectWithResponsible(
+                            'sales_orders_customer_select',
+                            'sales_orders_responsible',
+                            "{% url 'sales_customers_search_api' %}"
+                        );
+                    }
+                };
+            </script>
 
             <!-- Order Workflow Status (Multi-select) -->
             {% include 'components/choice_multiselect.html' with component_id='sales_order_status' field_name='status' label='حالة الطلب (اختيار متعدد)' options=order_status_options selected_items=selected_order_status_items selected_values=selected_statuses placeholder='اختر حالة الطلب...' %}

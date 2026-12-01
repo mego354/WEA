@@ -378,10 +378,15 @@ def get_visit_eligible_contacts_queryset(queryset, user):
     """
     Filters Contact queryset for Visit creation, Planned Visit scheduling, and Visit client pickers
     strictly according to configurable scoping.
-    Delegates to ScopeResolutionService.get_scoped_queryset.
+    Non-superusers are restricted to customer contacts (is_customer=True), excluding vendor-only contacts.
+    Superusers / SuperAdmins retain access to all active contacts (including vendors).
+    Delegates geographic/module scoping to ScopeResolutionService.get_scoped_queryset.
     """
     from accounts.scope_service import ScopeResolutionService
-    return ScopeResolutionService.get_scoped_queryset(queryset, user, 'contact', 'view')
+    scoped = ScopeResolutionService.get_scoped_queryset(queryset, user, 'contact', 'view')
+    if not (user and user.is_authenticated and (getattr(user, 'is_super_admin', False) or user.is_superuser)):
+        scoped = scoped.filter(is_customer=True)
+    return scoped
 
 
 def can_user_access_contact_for_visit(user, contact) -> bool:
@@ -422,20 +427,20 @@ def get_visible_assignees_queryset(user, module: str = 'activities'):
         return UserModel.objects.none()
 
     if getattr(user, 'is_super_admin', False) or user.is_superuser:
-        return UserModel.objects.filter(is_active=True).order_by('first_name', 'username')
+        return UserModel.objects.filter(is_active=True).select_related('role').order_by('name', 'username')
 
     from accounts.scope_service import ScopeResolutionService
     scope = ScopeResolutionService.get_user_scope(user, module, 'view')
     if scope == 'all':
-        return UserModel.objects.filter(is_active=True).order_by('first_name', 'username')
+        return UserModel.objects.filter(is_active=True).select_related('role').order_by('name', 'username')
 
     if scope == 'area':
         return ScopeResolutionService.get_user_managed_subordinates(user, module=module).filter(
             is_active=True
-        ).order_by('first_name', 'username')
+        ).select_related('role').order_by('name', 'username')
 
     # 'own' or 'brick' scope: Strictly the user themselves
-    return UserModel.objects.filter(pk=user.pk)
+    return UserModel.objects.filter(pk=user.pk).select_related('role')
 
 
 def get_scoped_queryset(queryset, user, model_name: str = None, scope_type: str = 'view'):
