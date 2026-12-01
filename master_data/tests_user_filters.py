@@ -247,6 +247,41 @@ class ScopedUserFiltersComprehensiveTests(TestCase):
         resp_forged = self.client.get(reverse('visits_list'), {'responsible_user': [self.dokki_rep.id]})
         self.assertEqual(len(resp_forged.context['visits']), 0)
 
+    def test_visits_list_hides_unstarted_and_cancelled_by_default_with_toggle(self):
+        today = timezone.localdate()
+        v_planned = Visit.objects.create(
+            contact=self.c_nasr, template=self.tpl, owner=self.nasr_rep, created_by=self.nasr_rep,
+            date=today, status='planned', approval_status='approved', is_planned=True,
+        )
+        v_cancelled = Visit.objects.create(
+            contact=self.c_nasr, template=self.tpl, owner=self.nasr_rep, created_by=self.nasr_rep,
+            date=today, status='cancelled', approval_status='approved', is_planned=False,
+        )
+        v_started = Visit.objects.create(
+            contact=self.c_maadi, template=self.tpl, owner=self.maadi_rep, created_by=self.maadi_rep,
+            date=today, status='started', approval_status='approved', is_planned=True,
+        )
+
+        self.client.force_login(self.super_user)
+        # Default: only 'started' and 'finished' shown (excludes 'planned' and 'cancelled')
+        resp_default = self.client.get(reverse('visits_list'))
+        default_ids = {v.id for v in resp_default.context['visits']}
+        self.assertIn(v_started.id, default_ids)
+        self.assertIn(self.v_nasr.id, default_ids)
+        self.assertNotIn(v_planned.id, default_ids)
+        self.assertNotIn(v_cancelled.id, default_ids)
+
+        # Toggle show_other_statuses=yes: shows planned and cancelled too
+        resp_all = self.client.get(reverse('visits_list'), {'show_other_statuses': 'yes'})
+        all_ids = {v.id for v in resp_all.context['visits']}
+        self.assertIn(v_planned.id, all_ids)
+        self.assertIn(v_cancelled.id, all_ids)
+        self.assertIn(v_started.id, all_ids)
+
+        # Explicit status=planned works even without show_other_statuses=yes
+        resp_explicit = self.client.get(reverse('visits_list'), {'status': ['planned']})
+        self.assertEqual({v.id for v in resp_explicit.context['visits']}, {v_planned.id})
+
     # ------------------------------------------------------------------
     # 3. SALES ORDERS, RETURNS, COLLECTIONS & CUSTOMER SEARCH API
     # ------------------------------------------------------------------

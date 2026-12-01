@@ -2157,12 +2157,22 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
         )
         active_filters.append({'label': 'بحث', 'value': q, 'param': 'search'})
 
+    show_other_statuses = (request.GET.get('show_other_statuses') or 'no').strip().lower()
+    if show_other_statuses not in ('yes', 'no'):
+        show_other_statuses = 'no'
+
     status_labels = dict(Visit.STATUS_CHOICES)
     selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_labels]
     if selected_statuses:
         qs = qs.filter(status__in=selected_statuses)
         for s in selected_statuses:
             active_filters.append({'label': 'الحالة', 'value': status_labels.get(s, s), 'param': 'status', 'remove_value': s})
+    elif show_other_statuses != 'yes':
+        # Default: show only in-progress ('started') and completed ('finished') visits
+        qs = qs.filter(status__in=['started', 'finished'])
+
+    if show_other_statuses == 'yes':
+        active_filters.append({'label': 'إظهار غير المبدوءة والملغاة', 'value': 'نعم', 'param': 'show_other_statuses'})
     status = selected_statuses[0] if len(selected_statuses) == 1 else ''
 
     approval_labels = dict(Visit.APPROVAL_CHOICES)
@@ -2301,6 +2311,7 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
         'q': q,
         'status': status,
         'selected_statuses': selected_statuses,
+        'show_other_statuses': show_other_statuses,
         'approval_status': approval_status,
         'selected_approval_statuses': selected_approval_statuses,
         'plan_type': plan_type,
@@ -2432,6 +2443,7 @@ def visits_list(request):
         'selected_templates': f_state['selected_templates'],
         'selected_q': q,
         'selected_status': status,
+        'selected_show_other_statuses': f_state['show_other_statuses'],
         'selected_approval_status': approval_status,
         'selected_plan_type': plan_type,
         'selected_owner': rep_id,

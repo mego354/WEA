@@ -1042,13 +1042,13 @@ class Phase3VisitsAgreementsAndNavTests(TestCase):
 
         # Filter as Cairo Rep: sees only own matching edited visit, never peer or Giza
         self.client.force_login(self.rep_cairo)
-        res_yes_rep = self.client.get(reverse('visits_list'), {'edited_by_creator': 'yes'})
+        res_yes_rep = self.client.get(reverse('visits_list'), {'edited_by_creator': 'yes', 'show_other_statuses': 'yes'})
         yes_ids_rep = {v.id for v in res_yes_rep.context['visits']}
         self.assertEqual(yes_ids_rep, {v_creator_edited.id})
         self.assertNotIn(v_peer_edited.id, yes_ids_rep)
         self.assertNotIn(v_giza_edited.id, yes_ids_rep)
 
-        res_no_rep = self.client.get(reverse('visits_list'), {'edited_by_creator': 'no'})
+        res_no_rep = self.client.get(reverse('visits_list'), {'edited_by_creator': 'no', 'show_other_statuses': 'yes'})
         no_ids_rep = {v.id for v in res_no_rep.context['visits']}
         self.assertEqual(no_ids_rep, {v_creator_untouched.id})
 
@@ -1058,7 +1058,7 @@ class Phase3VisitsAgreementsAndNavTests(TestCase):
 
         # Filter as Cairo Manager: sees Cairo creator-edited (Nasr + Maadi), never Giza
         self.client.force_login(self.mgr_cairo)
-        res_yes_mgr = self.client.get(reverse('visits_list'), {'edited_by_creator': 'yes'})
+        res_yes_mgr = self.client.get(reverse('visits_list'), {'edited_by_creator': 'yes', 'show_other_statuses': 'yes'})
         yes_ids_mgr = {v.id for v in res_yes_mgr.context['visits']}
         self.assertIn(v_creator_edited.id, yes_ids_mgr)
         self.assertIn(v_peer_edited.id, yes_ids_mgr)
@@ -1067,7 +1067,7 @@ class Phase3VisitsAgreementsAndNavTests(TestCase):
         # Export also respects edited_by_creator & scope
         from io import BytesIO
         import openpyxl
-        res_exp_yes = self.client.get(reverse('visits_export'), {'edited_by_creator': 'yes'})
+        res_exp_yes = self.client.get(reverse('visits_export'), {'edited_by_creator': 'yes', 'show_other_statuses': 'yes'})
         self.assertEqual(res_exp_yes.status_code, 200)
         wb = openpyxl.load_workbook(BytesIO(res_exp_yes.content))
         exp_text = ' '.join(str(c or '') for r in wb.active.iter_rows(values_only=True) for c in r)
