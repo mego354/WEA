@@ -463,9 +463,17 @@
                 if (item.subtext) {
                     opt.setAttribute('data-subtext', item.subtext);
                 }
+                if (item.balance !== undefined && item.balance !== null && item.balance !== '') {
+                    opt.setAttribute('data-balance', String(item.balance));
+                }
                 this.select.add(opt);
-            } else if (item.text && opt.textContent.trim() !== item.text) {
-                opt.textContent = item.text;
+            } else {
+                if (item.text && opt.textContent.trim() !== item.text) {
+                    opt.textContent = item.text;
+                }
+                if (item.balance !== undefined && item.balance !== null && item.balance !== '') {
+                    opt.setAttribute('data-balance', String(item.balance));
+                }
             }
 
             const prevValue = this.select.value;
@@ -599,6 +607,7 @@
                     id: key,
                     text: item.text || item.name || '',
                     subtext: item.subtext || '',
+                    balance: item.balance !== undefined ? item.balance : undefined,
                     disabled: false,
                 });
             });

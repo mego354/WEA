@@ -29,7 +29,8 @@ This document specifies the enterprise authorization model, organizational data 
 ### Role-Exclusive Authority (Single Source of Truth)
 
 - **Role Settings (`settings/roles/`)** is the sole UI and authority for managing permissions, `RoleModuleScope` (`view_scope` / `manage_scope`), and `RoleNotificationRule` (3-tab interface).
-- Individual per-user permission overrides (`/settings/users/<pk>/effective-permissions/`) have been completely removed. `User.get_effective_permission_codenames()` and `ScopeResolutionService.get_user_scope()` resolve permissions and scopes strictly from the user's assigned `Role` (with SuperAdmin/superuser explicit bypasses).
+- Individual per-user permission overrides (`/settings/users/<pk>/effective-permissions/`) have been completely removed. `User.get_effective_permission_codenames()` and `ScopeResolutionService.get_user_scope()` resolve permissions and scopes strictly from the user's assigned `Role` (with SuperAdmin/superuser explicit bypasses for standard permissions).
+- **Explicit Role-Only Sensitive Permissions (`EXPLICIT_ROLE_ONLY_PERMISSIONS`)**: High-impact financial exception permissions registered in `EXPLICIT_ROLE_ONLY_PERMISSIONS` (currently `treasury:payments/allow_vault_balance_exceeding`) are **never** auto-granted via `is_superuser` or `is_super_admin`. They are evaluated strictly via `accounts.permissions.has_explicit_role_permission()` against the user's active role in Role Settings (and when `is_superuser=True, role=None`, fall back to the active canonical `superadmin` role, failing closed if missing or inactive).
 
 ---
 
@@ -172,9 +173,8 @@ if not can_user_access_object(request.user, visit, 'edit'):
 | Purchase Order Payment Status | Yes (`purchases:orders/manage_payment_status`) | If granted (`purchases:orders/manage_payment_status`) | If granted (`purchases:orders/manage_payment_status`) | No |
 | Purchase Return Creation | Yes (`purchases:returns/create`) | Yes (Immediate stock deduction + vendor debit) | If granted | No |
 | Purchase Return Deletion | Yes (`purchases:returns/delete`) | If granted | If granted | No |
-| Vendor Payment Request Creation | Redirects to Treasury Payment (`treasury:payments/create`) | Redirects | Redirects | No |
-| Vendor Payment Request Approval | Yes | Subordinates (Not Self) | View Only | No |
-| Vendor Payment Request Execution | Yes | No | Yes | No |
+| Vendor Payment Creation (`/treasury/payments/create/`, `/vendor-payments/create/`) | Yes (`treasury:payments/create`) | If granted (Scoped) | Yes (`treasury:payments/create`) | No |
+| Exceed Vault Balance on Vendor Payment (`treasury:payments/allow_vault_balance_exceeding`) | Explicit Role Settings only (no SuperAdmin bypass; initially enabled) | Disabled by default (configurable in Role Settings) | Initially enabled (configurable in Role Settings) | Disabled by default (configurable in Role Settings) |
 | Warehouse Creation & Editing | Yes (`inventory:warehouses/manage`) | If granted (Assigned Main Area / Subareas) | No | No |
 | Warehouse Deletion | Yes (`inventory:warehouses/delete`) | If granted (Blocked if stock > 0, memos, or orders exist) | No | No |
 | Vault Creation & Editing | Yes (`treasury:vaults/manage`) | If granted (Assigned Main Area / Subareas) | If granted (`treasury:vaults/manage`) | No |

@@ -25,8 +25,9 @@
             </a>
         </div>
 
-        <form method="POST" enctype="multipart/form-data" action="{% url 'vendor_payment_create' %}" class="space-y-4">
+        <form method="POST" enctype="multipart/form-data" action="{% url 'vendor_payment_create' %}" id="vendorPaymentForm" class="space-y-4">
             {% csrf_token %}
+            <input type="hidden" name="idempotency_token" value="{{ idempotency_token }}">
 
             <div>
                 <label class="block text-xs font-bold text-slate-700 mb-1">المورد المستفيد *</label>
@@ -73,15 +74,15 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                     <label class="block text-xs font-bold text-slate-700 mb-1">الخزنة المسدد منها *</label>
-                    <select name="vault" required
+                    <select name="vault" id="vaultSelect" required onchange="updateVaultBalancePreview()"
                             data-smart-select="true"
                             data-search-url="{% url 'purchases_vaults_search_api' %}"
                             data-search-placeholder="ابحث باسم الخزنة أو الرقم..."
                             class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-brand-500 text-slate-900">
                         <option value="">-- اختر الخزنة --</option>
                         {% for v in vaults %}
-                        <option value="{{ v.id }}" data-subtext="#{{ v.serial_num }} | {{ v.current_balance|intcomma }} ج.م" data-search="{{ v.serial_num }}">
-                            {{ v.name }} (الرصيد المتاح: {{ v.current_balance|intcomma }} ج.م)
+                        <option value="{{ v.id }}" data-balance="{{ v.current_balance|stringformat:'.2f' }}" data-subtext="#{{ v.serial_num }} | {{ v.current_balance|intcomma }} ج.م" data-search="{{ v.serial_num }}">
+                            {{ v.name }} (الرصيد: {{ v.current_balance|intcomma }} ج.م)
                         </option>
                         {% endfor %}
                     </select>
@@ -90,6 +91,31 @@
                     <label class="block text-xs font-bold text-slate-700 mb-1">تاريخ الصرف والسداد</label>
                     <input type="date" name="payment_date" value="{% now 'Y-m-d' %}" required
                            class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-brand-500 text-slate-900">
+                </div>
+            </div>
+
+            <!-- Live Vault Balance Preview -->
+            <div id="vaultBalancePreview" class="hidden rounded-xl border border-slate-200 bg-slate-50/80 p-3 space-y-2 text-xs">
+                <div class="grid grid-cols-3 gap-2 text-center">
+                    <div class="bg-white rounded-lg p-2 border border-slate-100 min-w-0">
+                        <span class="block text-[10px] font-bold text-slate-400">الرصيد الحالي</span>
+                        <span id="vaultCurrBalVal" dir="ltr" class="inline-block font-mono font-black text-xs sm:text-sm text-slate-800 mt-0.5">0.00</span>
+                        <span class="text-[10px] text-slate-400">ج.م</span>
+                    </div>
+                    <div class="bg-white rounded-lg p-2 border border-slate-100 min-w-0">
+                        <span class="block text-[10px] font-bold text-slate-400">مبلغ الصرف</span>
+                        <span id="vaultPayAmtVal" dir="ltr" class="inline-block font-mono font-black text-xs sm:text-sm text-slate-800 mt-0.5">0.00</span>
+                        <span class="text-[10px] text-slate-400">ج.م</span>
+                    </div>
+                    <div class="bg-white rounded-lg p-2 border border-slate-100 min-w-0">
+                        <span class="block text-[10px] font-bold text-slate-400">الرصيد بعد الصرف</span>
+                        <span id="vaultAfterBalVal" dir="ltr" class="inline-block font-mono font-black text-xs sm:text-sm text-emerald-700 mt-0.5">0.00</span>
+                        <span class="text-[10px] text-slate-400">ج.م</span>
+                    </div>
+                </div>
+                <div id="vaultOverdraftAlert" class="hidden px-3 py-2 rounded-lg border text-[11px] font-bold flex items-start gap-2">
+                    <span id="vaultOverdraftIcon" class="material-symbols-outlined text-base shrink-0 mt-0.5">warning</span>
+                    <span id="vaultOverdraftMsg" class="leading-snug"></span>
                 </div>
             </div>
 
@@ -125,18 +151,59 @@
                 <a href="{% url 'vendor_payments_list' %}" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors">
                     إلغاء
                 </a>
-                <button type="submit" class="px-6 py-2.5 bg-brand-500 hover:bg-brand-600 text-white font-bold text-xs rounded-xl shadow-lg shadow-brand-500/25 transition-all flex items-center gap-2">
+                <button type="submit" id="vendorPaymentSubmitBtn" class="px-6 py-2.5 bg-brand-500 hover:bg-brand-600 text-white font-bold text-xs rounded-xl shadow-lg shadow-brand-500/25 transition-all flex items-center gap-2 min-h-[40px]">
                     <span class="material-symbols-outlined text-base">check</span>
-                    <span>تأكيد وتسجيل الصرف</span>
+                    <span id="vendorPaymentSubmitText">تأكيد وتسجيل الصرف</span>
                 </button>
             </div>
         </form>
     </div>
 </div>
 
+{% if can_exceed_vault_balance %}
+<!-- Explicit Overdraft Confirmation Modal (Authorized Users Only) -->
+<div id="vaultOverdraftConfirmModal" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center z-[120] p-4" role="dialog" aria-modal="true">
+    <div class="bg-white rounded-2xl max-w-sm w-full shadow-2xl overflow-hidden p-5 text-center text-xs">
+        <div class="w-12 h-12 rounded-full bg-amber-50 text-amber-600 flex items-center justify-center mx-auto mb-3">
+            <span class="material-symbols-outlined text-2xl">warning</span>
+        </div>
+        <h3 class="font-bold text-slate-900 text-base mb-1.5">تأكيد تجاوز رصيد الخزنة</h3>
+        <p class="text-slate-600 mb-3 leading-relaxed">
+            سيؤدي هذا السداد إلى جعل رصيد الخزنة <strong id="odModalVaultName" class="text-slate-900"></strong> سالباً. هل تريد المتابعة؟
+        </p>
+        <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-3 mb-4 space-y-1.5 text-right">
+            <div class="flex items-center justify-between">
+                <span class="text-slate-600">الرصيد الحالي:</span>
+                <span id="odModalCurrBal" dir="ltr" class="font-mono font-bold text-slate-900">0.00 ج.م</span>
+            </div>
+            <div class="flex items-center justify-between">
+                <span class="text-slate-600">مبلغ السداد:</span>
+                <span id="odModalPayAmt" dir="ltr" class="font-mono font-bold text-slate-900">0.00 ج.م</span>
+            </div>
+            <div class="flex items-center justify-between pt-1.5 border-t border-rose-200/80">
+                <span class="font-bold text-rose-700">الرصيد المتوقع بعد الصرف:</span>
+                <span id="odModalAfterBal" dir="ltr" class="font-mono font-black text-rose-700">0.00 ج.م</span>
+            </div>
+        </div>
+        <div class="flex items-center justify-center gap-2.5">
+            <button type="button" onclick="closeOverdraftModal()" class="px-4 py-2.5 border border-slate-200 rounded-xl text-slate-600 font-bold hover:bg-slate-50 min-h-[40px] flex-1 transition-colors">
+                إلغاء
+            </button>
+            <button type="button" id="odModalConfirmBtn" onclick="confirmOverdraftSubmit()" class="px-4 py-2.5 bg-amber-600 hover:bg-amber-700 text-white font-bold rounded-xl shadow-xs transition-colors min-h-[40px] flex-1 flex items-center justify-center gap-1.5">
+                <span class="material-symbols-outlined text-base">check</span>
+                <span>تأكيد الصرف بالسالب</span>
+            </button>
+        </div>
+    </div>
+</div>
+{% endif %}
+
 <script>
 const PO_SEARCH_API = "{% url 'purchases_orders_search_api' %}";
 const VENDOR_BALANCE_API_TPL = "{% url 'treasury_vendor_balance_api' 0 %}";
+const CAN_EXCEED_VAULT_BALANCE = {% if can_exceed_vault_balance %}true{% else %}false{% endif %};
+let overdraftConfirmed = false;
+let isPaymentSubmitting = false;
 
 function fetchVendorBalance(suppId) {
     const banner = document.getElementById('vendorBalanceBanner');
@@ -259,16 +326,160 @@ function fillFullBalance() {
         if (parsed !== null && !isNaN(parsed) && parsed > 0) {
             document.getElementById('amountInput').value = parsed.toFixed(2);
             validateAmountAgainstOrder();
+            updateVaultBalancePreview();
         }
     }
 }
 
+function fmtMoneySigned(num) {
+    const absNum = Math.abs(num);
+    const formatted = window.erpFormatMoney ? window.erpFormatMoney(absNum, '0.00') : absNum.toFixed(2);
+    return (num < -0.0001 ? '-' : '') + formatted;
+}
+
+function getSelectedVaultInfo() {
+    const vaultSelect = document.getElementById('vaultSelect');
+    if (!vaultSelect || !vaultSelect.value) return null;
+    const opt = vaultSelect.selectedOptions[0];
+    if (!opt) return null;
+    const rawBal = opt.getAttribute('data-balance');
+    const bal = rawBal !== null && rawBal !== '' ? parseFloat(rawBal) : NaN;
+    const nameText = (opt.textContent || '').split('(الرصيد')[0].split('(رصيد')[0].trim();
+    return { balance: bal, name: nameText || opt.textContent.trim() };
+}
+
+function updateVaultBalancePreview() {
+    const preview = document.getElementById('vaultBalancePreview');
+    const currEl = document.getElementById('vaultCurrBalVal');
+    const amtEl = document.getElementById('vaultPayAmtVal');
+    const afterEl = document.getElementById('vaultAfterBalVal');
+    const alertBox = document.getElementById('vaultOverdraftAlert');
+    const alertIcon = document.getElementById('vaultOverdraftIcon');
+    const alertMsg = document.getElementById('vaultOverdraftMsg');
+    const amountInput = document.getElementById('amountInput');
+    if (!preview) return;
+
+    const info = getSelectedVaultInfo();
+    if (!info || isNaN(info.balance)) {
+        preview.classList.add('hidden');
+        return;
+    }
+
+    const entered = parseFloat(amountInput ? (amountInput.value || '0') : '0');
+    const payAmt = (!isNaN(entered) && entered > 0) ? entered : 0;
+    const afterBal = info.balance - payAmt;
+
+    currEl.textContent = fmtMoneySigned(info.balance);
+    currEl.className = 'inline-block font-mono font-black text-xs sm:text-sm mt-0.5 ' + (info.balance < 0 ? 'text-rose-700' : 'text-slate-800');
+    amtEl.textContent = fmtMoneySigned(payAmt);
+    afterEl.textContent = fmtMoneySigned(afterBal);
+    afterEl.className = 'inline-block font-mono font-black text-xs sm:text-sm mt-0.5 ' + (afterBal < -0.0001 ? 'text-rose-700' : 'text-emerald-700');
+
+    preview.classList.remove('hidden');
+
+    if (payAmt > 0 && afterBal < -0.0001) {
+        alertBox.classList.remove('hidden');
+        if (CAN_EXCEED_VAULT_BALANCE) {
+            alertBox.className = 'px-3 py-2 rounded-lg border text-[11px] font-bold flex items-start gap-2 bg-amber-50 border-amber-200 text-amber-800';
+            alertIcon.textContent = 'warning';
+            alertMsg.textContent = `تنبيه: سيتجاوز هذا السداد رصيد الخزنة وسيصبح الرصيد سالباً (${fmtMoneySigned(afterBal)} ج.م). سيُطلب تأكيدك قبل الحفظ.`;
+        } else {
+            alertBox.className = 'px-3 py-2 rounded-lg border text-[11px] font-bold flex items-start gap-2 bg-rose-50 border-rose-200 text-rose-700';
+            alertIcon.textContent = 'error';
+            alertMsg.textContent = `رصيد الخزنة الحالي (${fmtMoneySigned(info.balance)} ج.م) غير كافٍ لسداد ${fmtMoneySigned(payAmt)} ج.م.`;
+        }
+    } else {
+        alertBox.classList.add('hidden');
+    }
+}
+
+function openOverdraftModal(info, payAmt, afterBal) {
+    const modal = document.getElementById('vaultOverdraftConfirmModal');
+    if (!modal) return false;
+    document.getElementById('odModalVaultName').textContent = info.name;
+    document.getElementById('odModalCurrBal').textContent = fmtMoneySigned(info.balance) + ' ج.م';
+    document.getElementById('odModalPayAmt').textContent = fmtMoneySigned(payAmt) + ' ج.م';
+    document.getElementById('odModalAfterBal').textContent = fmtMoneySigned(afterBal) + ' ج.م';
+    const confirmBtn = document.getElementById('odModalConfirmBtn');
+    if (confirmBtn) confirmBtn.disabled = false;
+    modal.classList.remove('hidden');
+    return true;
+}
+
+function closeOverdraftModal() {
+    const modal = document.getElementById('vaultOverdraftConfirmModal');
+    if (modal) modal.classList.add('hidden');
+}
+
+function lockSubmitButton() {
+    isPaymentSubmitting = true;
+    const btn = document.getElementById('vendorPaymentSubmitBtn');
+    const txt = document.getElementById('vendorPaymentSubmitText');
+    if (btn) {
+        btn.disabled = true;
+        btn.classList.add('opacity-60', 'cursor-not-allowed');
+    }
+    if (txt) txt.textContent = 'جاري التسجيل...';
+}
+
+function confirmOverdraftSubmit() {
+    if (isPaymentSubmitting) return;
+    const confirmBtn = document.getElementById('odModalConfirmBtn');
+    if (confirmBtn) confirmBtn.disabled = true;
+    overdraftConfirmed = true;
+    closeOverdraftModal();
+    lockSubmitButton();
+    const form = document.getElementById('vendorPaymentForm');
+    if (form) form.submit();
+}
+
 document.addEventListener('DOMContentLoaded', () => {
     const amountInput = document.getElementById('amountInput');
+    const vaultSelect = document.getElementById('vaultSelect');
+    const form = document.getElementById('vendorPaymentForm');
+
     if (amountInput) {
-        amountInput.addEventListener('input', validateAmountAgainstOrder);
+        amountInput.addEventListener('input', () => {
+            validateAmountAgainstOrder();
+            updateVaultBalancePreview();
+        });
+    }
+    if (vaultSelect) {
+        vaultSelect.addEventListener('change', updateVaultBalancePreview);
+    }
+    if (form) {
+        form.addEventListener('submit', (e) => {
+            if (isPaymentSubmitting) {
+                e.preventDefault();
+                return;
+            }
+            if (!validateAmountAgainstOrder()) {
+                e.preventDefault();
+                return;
+            }
+            const info = getSelectedVaultInfo();
+            const payAmt = parseFloat(amountInput ? (amountInput.value || '0') : '0');
+            if (info && !isNaN(info.balance) && !isNaN(payAmt) && payAmt > 0 && (info.balance - payAmt) < -0.0001) {
+                if (CAN_EXCEED_VAULT_BALANCE && !overdraftConfirmed) {
+                    e.preventDefault();
+                    openOverdraftModal(info, payAmt, info.balance - payAmt);
+                    return;
+                }
+            }
+            lockSubmitButton();
+        });
+    }
+    document.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') closeOverdraftModal();
+    });
+    const odModal = document.getElementById('vaultOverdraftConfirmModal');
+    if (odModal) {
+        odModal.addEventListener('click', (e) => {
+            if (e.target === odModal) closeOverdraftModal();
+        });
     }
     filterPurchaseOrders();
+    updateVaultBalancePreview();
 });
 </script>
 {% endblock %}

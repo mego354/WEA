@@ -32,19 +32,40 @@ def is_manager_or_higher(user) -> bool:
     return any(k in name_l or k in disp_l for k in ['manager', 'director', 'supervisor', 'مدير', 'مشرف', 'رئيس'])
 
 
+def has_explicit_role_permission(user, perm_codename: str) -> bool:
+    """
+    Strictly checks whether a user holds a sensitive permission via Role Settings,
+    with ZERO automatic bypass for is_superuser or is_super_admin.
+    For superusers without an assigned role (role=None), resolves from the active
+    canonical 'superadmin' role (failing closed if missing or inactive).
+    """
+    if not user or not user.is_authenticated or not user.is_active:
+        return False
+    if isinstance(perm_codename, (list, tuple, set)):
+        return any(has_explicit_role_permission(user, p) for p in perm_codename)
+    if hasattr(user, '_has_explicit_role_permission'):
+        return user._has_explicit_role_permission(perm_codename)
+    return False
+
+
 def has_perm_or_admin(user, perm_codename: str) -> bool:
     """
     Checks if a user has a specific permission codename,
     with SuperAdmin automatic override and module inheritance.
-    Permissions are strictly managed via Role Settings (plus explicit system-level
-    feature flags where configured).
+    Permissions in EXPLICIT_ROLE_ONLY_PERMISSIONS are NEVER auto-bypassed
+    for SuperAdmin/superuser and are always resolved strictly via Role Settings.
     """
     if not user or not user.is_authenticated or not user.is_active:
         return False
-    if user.is_superuser or getattr(user, 'is_super_admin', False):
-        return True
     if isinstance(perm_codename, (list, tuple, set)):
         return any(has_perm_or_admin(user, p) for p in perm_codename)
+
+    from accounts.permission_registry import EXPLICIT_ROLE_ONLY_PERMISSIONS
+    if perm_codename in EXPLICIT_ROLE_ONLY_PERMISSIONS:
+        return has_explicit_role_permission(user, perm_codename)
+
+    if user.is_superuser or getattr(user, 'is_super_admin', False):
+        return True
 
     # Normalize redundant alias codenames for single source of truth
     perm_aliases = {

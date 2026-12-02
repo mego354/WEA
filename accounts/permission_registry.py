@@ -5,6 +5,12 @@ Defines all enterprise modules, pages, actions, and their hierarchical codenames
 
 from typing import Dict, List, Any
 
+# Sensitive permissions that must ALWAYS be resolved explicitly from Role Settings
+# (never auto-granted via is_superuser or is_super_admin bypass).
+EXPLICIT_ROLE_ONLY_PERMISSIONS = frozenset({
+    'treasury:payments/allow_vault_balance_exceeding',
+})
+
 # Hierarchy: Module -> Submodule/Page -> Actions
 ERP_PERMISSIONS_CATALOG = {
     'accounts': {
@@ -298,6 +304,7 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('treasury:payments/list', 'عرض قائمة مدفوعات وسندات صرف الموردين', 'read'),
                     ('treasury:payments/create', 'تسجيل مدفوعة نقدية/بنكية لمورد', 'financial'),
+                    ('treasury:payments/allow_vault_balance_exceeding', 'السماح بتجاوز رصيد الخزنة عند إنشاء دفعة', 'financial'),
                     ('treasury:payments/reverse', 'عكس وإلغاء سند صرف مورد', 'financial'),
                     ('treasury:payments/export', 'تصدير مدفوعات الموردين إلى Excel', 'export'),
                     ('treasury:payments/import', 'استيراد مدفوعات الموردين من Excel', 'financial'),

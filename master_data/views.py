@@ -35,12 +35,14 @@ def _format_metric_amount(val):
     if not val:
         return '0 جنيه'
     v = float(val)
-    if v >= 1_000_000:
-        return f"{v / 1_000_000:.1f}".rstrip('0').rstrip('.') + "M جنيه"
-    if v >= 10_000:
-        return f"{v / 1_000:.0f}k جنيه"
-    if v >= 1_000:
-        return f"{v / 1_000:.1f}".rstrip('0').rstrip('.') + "k جنيه"
+    sign = '-' if v < 0 else ''
+    abs_v = abs(v)
+    if abs_v >= 1_000_000:
+        return sign + f"{abs_v / 1_000_000:.1f}".rstrip('0').rstrip('.') + "M جنيه"
+    if abs_v >= 10_000:
+        return sign + f"{abs_v / 1_000:.0f}k جنيه"
+    if abs_v >= 1_000:
+        return sign + f"{abs_v / 1_000:.1f}".rstrip('0').rstrip('.') + "k جنيه"
     return f"{int(round(v)):,} جنيه"
 
 

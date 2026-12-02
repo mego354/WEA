@@ -444,10 +444,14 @@ def build_arabic_notification(
     # --- 3. TREASURY ---
     elif event_code == 'treasury.vendor_payment_recorded':
         sup_name = getattr(getattr(target_obj, 'supplier', None), 'name', '') or ''
-        vault_name = getattr(getattr(target_obj, 'vault', None), 'name', '') or ''
+        vault_obj = getattr(target_obj, 'vault', None)
+        vault_name = getattr(vault_obj, 'name', '') or ''
         amt_str = format_egp(getattr(target_obj, 'amount', None)) if target_obj is not None else ''
         title = f"سداد مورد بقيمة {amt_str}" if amt_str else "تسجيل سداد لمورد"
         body = f"سجّل {actor_name} سداداً" + (f" للمورد {sup_name}" if sup_name else "") + (f" بمبلغ {amt_str}" if amt_str else "") + (f" من خزنة {vault_name}" if vault_name else "") + "."
+        vault_bal = getattr(vault_obj, 'current_balance', None)
+        if vault_bal is not None and vault_bal < 0:
+            body += f" (تنبيه: رصيد الخزنة أصبح سالباً: {format_egp(vault_bal)})"
 
     elif event_code == 'treasury.vault_transfer':
         vault_name = getattr(target_obj, 'name', '') or record_name or ''

@@ -186,10 +186,52 @@ class User(AbstractUser):
         if hasattr(self, '_cached_perm_codenames'):
             del self._cached_perm_codenames
 
+    def _has_explicit_role_permission(self, perm_codename: str) -> bool:
+        """
+        Evaluates an explicit-role-only permission strictly from Role Settings,
+        never auto-granting via is_superuser or is_super_admin.
+        - If user has an assigned role, that role must be active and hold the permission
+          (plus parent module root for non-super roles).
+        - If user is_superuser=True with role=None, resolves from the active canonical
+          'superadmin' role (failing closed if missing or inactive).
+        """
+        if not self.is_authenticated or not self.is_active:
+            return False
+
+        target_role = None
+        if self.role_id:
+            if not self.role or not self.role.is_active:
+                return False
+            target_role = self.role
+        elif self.is_superuser:
+            target_role = Role.objects.filter(
+                name__iexact=Role.ROLE_SUPERADMIN,
+                is_active=True,
+            ).order_by('id').first()
+            if not target_role:
+                return False
+        else:
+            return False
+
+        role_codenames = set(target_role.permissions.values_list('codename', flat=True))
+        if perm_codename not in role_codenames:
+            return False
+
+        # For non-super roles, enforce module-level inheritance (parent module:* must be enabled).
+        is_super_role = bool(target_role.is_super or (target_role.name or '').lower() == Role.ROLE_SUPERADMIN)
+        if not is_super_role:
+            from .permission_registry import get_module_for_permission
+            mod_key = get_module_for_permission(perm_codename)
+            if mod_key and f"module:{mod_key}" not in role_codenames:
+                return False
+
+        return True
+
     def get_effective_permission_codenames(self):
         """
         Returns a set of all effective permission codenames for this user.
-        Merges role permissions and direct user_permissions with module-level inheritance.
+        Permissions are governed by Role Settings with module-level inheritance.
+        Explicit-role-only permissions are never auto-granted via SuperAdmin bypass.
         Cached per user instance for high-performance requests.
         """
         if hasattr(self, '_cached_perm_codenames'):
@@ -199,9 +241,21 @@ class User(AbstractUser):
             self._cached_perm_codenames = set()
             return self._cached_perm_codenames
 
+        from .permission_registry import (
+            EXPLICIT_ROLE_ONLY_PERMISSIONS,
+            get_all_registered_permissions,
+            get_module_for_permission,
+        )
+
         if self.is_super_admin:
-            from .permission_registry import get_all_registered_permissions
-            all_codenames = {p['codename'] for p in get_all_registered_permissions()}
+            all_codenames = {
+                p['codename']
+                for p in get_all_registered_permissions()
+                if p['codename'] not in EXPLICIT_ROLE_ONLY_PERMISSIONS
+            }
+            for explicit_perm in EXPLICIT_ROLE_ONLY_PERMISSIONS:
+                if self._has_explicit_role_permission(explicit_perm):
+                    all_codenames.add(explicit_perm)
             self._cached_perm_codenames = all_codenames
             return self._cached_perm_codenames
 
@@ -211,10 +265,9 @@ class User(AbstractUser):
             if (self.role and self.role.is_active)
             else set()
         )
-        
+
         # Enforce Module-Level Inheritance:
         # A child permission is effective IF AND ONLY IF its parent module root permission is enabled!
-        from .permission_registry import get_module_for_permission
         effective = set()
         for codename in all_assigned:
             if codename.startswith('module:'):
@@ -235,14 +288,13 @@ class User(AbstractUser):
     def has_permission(self, perm_codename):
         """
         Backend authorization method enforcing:
-        1. SuperAdmin override.
-        2. Module-level permission inheritance (disabling a module disables child actions).
-        3. Request-level caching for high performance.
+        1. Explicit-role-only permissions (never bypassed by SuperAdmin/superuser).
+        2. SuperAdmin override for standard permissions.
+        3. Module-level permission inheritance (disabling a module disables child actions).
+        4. Request-level caching for high performance.
         """
         if not self.is_authenticated or not self.is_active:
             return False
-        if self.is_super_admin:
-            return True
 
         if isinstance(perm_codename, (list, tuple, set)):
             return any(self.has_permission(p) for p in perm_codename)
@@ -250,6 +302,13 @@ class User(AbstractUser):
         # Normalize redundant alias codenames for single source of truth
         if perm_codename == 'treasury:vaults/transactions':
             perm_codename = 'treasury:transactions/list'
+
+        from .permission_registry import EXPLICIT_ROLE_ONLY_PERMISSIONS
+        if perm_codename in EXPLICIT_ROLE_ONLY_PERMISSIONS:
+            return self._has_explicit_role_permission(perm_codename)
+
+        if self.is_super_admin:
+            return True
 
         effective_perms = self.get_effective_permission_codenames()
         return perm_codename in effective_perms

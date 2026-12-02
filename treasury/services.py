@@ -263,14 +263,21 @@ class TreasuryService:
 
         return rev_tx
 
+    VAULT_BALANCE_EXCEEDING_PERM = 'treasury:payments/allow_vault_balance_exceeding'
+
     @staticmethod
     @transaction.atomic
     def record_vendor_payment(supplier: Contact, vault: Vault, amount: Decimal, user,
                               purchase_order: PurchaseOrder = None, payment_date=None,
-                              payment_method='cash', reference_number='', notes=''):
+                              payment_method='cash', reference_number='', notes='',
+                              allow_negative_vault_balance: bool = False):
         """
         Executes a vendor payment:
         1. Checks sufficient vault balance using row-level locking (select_for_update).
+           Exceeding the vault balance is strictly rejected unless BOTH:
+           - caller explicitly opts in via allow_negative_vault_balance=True, AND
+           - user holds the explicit Role Settings permission
+             'treasury:payments/allow_vault_balance_exceeding' (no SuperAdmin bypass).
         2. Deducts amount from Vault and records VaultTransaction (outflow).
         3. Debits VendorAccount and posts VendorTransaction (debit purchase_payments).
         4. Matches open VendorInstallment records or specific order installment and creates Settlement records.
@@ -285,8 +292,18 @@ class TreasuryService:
         vault_locked = Vault.objects.select_for_update().get(id=vault.id)
         if not vault_locked.is_active:
             raise ValidationError(f"الخزنة ({vault_locked.name}) معطلة حالياً ولا يمكن الصرف منها.")
-        if vault_locked.current_balance < amount:
-            raise ValidationError(f"رصيد الخزنة ({vault_locked.name}: {vault_locked.current_balance:,.2f} ج.م) غير كافٍ لسداد {amount:,.2f} ج.م.")
+
+        previous_vault_balance = vault_locked.current_balance
+        vault_balance_exceeded = previous_vault_balance < amount
+        if vault_balance_exceeded:
+            from accounts.permissions import has_explicit_role_permission
+            if not (
+                allow_negative_vault_balance
+                and has_explicit_role_permission(user, TreasuryService.VAULT_BALANCE_EXCEEDING_PERM)
+            ):
+                raise ValidationError(
+                    f"رصيد الخزنة ({vault_locked.name}: {vault_locked.current_balance:,.2f} ج.م) غير كافٍ لسداد {amount:,.2f} ج.م."
+                )
 
         # If linked to a purchase order, lock and validate ownership, status & authoritative remaining balance
         if purchase_order:
@@ -332,7 +349,8 @@ class TreasuryService:
         )
 
         # 3. Post Vendor Debit Transaction
-        new_vendor_balance = account.current_balance - amount
+        previous_supplier_balance = account.current_balance
+        new_vendor_balance = previous_supplier_balance - amount
         vendor_tx = VendorTransaction.objects.create(
             account=account,
             purchase_order=purchase_order,
@@ -421,13 +439,31 @@ class TreasuryService:
         account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
 
         # 7. Audit Logging
+        overdraft_amount = (
+            abs(vault_locked.current_balance)
+            if vault_locked.current_balance < Decimal('0.00')
+            else Decimal('0.00')
+        )
+        audit_desc = (
+            f"تسجيل سند صرف للمورد {supplier.name} بمبلغ {amount:,.2f} ج.م من خزنة {vault_locked.name}"
+            + (f" لأمر الشراء {purchase_order.order_number}" if purchase_order else "")
+        )
+        if vault_balance_exceeded:
+            audit_desc += (
+                f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {previous_vault_balance:,.2f} "
+                f"إلى {vault_locked.current_balance:,.2f} ج.م]"
+            )
         AuditLogService.log(
             action_type='VENDOR_PAYMENT_CREATED',
             module='purchases',
             actor=user,
             record_id=payment.serial_num,
             record_name=f"سند صرف #{payment.serial_num} ({supplier.name})",
-            description=f"تسجيل سند صرف للمورد {supplier.name} بمبلغ {amount:,.2f} ج.م من خزنة {vault_locked.name}" + (f" لأمر الشراء {purchase_order.order_number}" if purchase_order else ""),
+            description=audit_desc,
+            previous_values={
+                'vault_balance': str(previous_vault_balance),
+                'supplier_balance': str(previous_supplier_balance),
+            },
             new_values={
                 'serial_num': payment.serial_num,
                 'supplier': supplier.name,
@@ -436,8 +472,14 @@ class TreasuryService:
                 'purchase_order': purchase_order.order_number if purchase_order else None,
                 'payment_method': payment_method,
                 'payment_date': str(p_date),
+                'previous_vault_balance': str(previous_vault_balance),
                 'new_vault_balance': str(vault_locked.current_balance),
                 'new_supplier_balance': str(new_vendor_balance),
+                'vault_balance_exceeded': vault_balance_exceeded,
+                'overdraft_amount': str(overdraft_amount),
+                'override_permission_used': (
+                    TreasuryService.VAULT_BALANCE_EXCEEDING_PERM if vault_balance_exceeded else None
+                ),
             }
         )
 

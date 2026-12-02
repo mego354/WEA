@@ -169,7 +169,7 @@
                         <td data-col="amount" class="py-3.5 px-4 font-mono font-black text-sm {% if tx.transaction_type == 'inflow' %}text-emerald-700{% else %}text-red-700{% endif %}">
                             {{ tx.amount|intcomma }} ج.م
                         </td>
-                        <td data-col="running_balance" class="py-3.5 px-4 font-mono font-bold text-slate-900">{{ tx.running_balance|intcomma }} ج.م</td>
+                        <td data-col="running_balance" class="py-3.5 px-4 font-mono font-bold {% if tx.running_balance < 0 %}text-rose-700{% else %}text-slate-900{% endif %} whitespace-nowrap"><span dir="ltr" class="inline-block">{{ tx.running_balance|intcomma }}</span> ج.م</td>
                         <td data-col="description" class="py-3.5 px-4 text-slate-700 max-w-sm">
                             <div>{{ tx.description }}</div>
                             {% if tx.is_reversed %}

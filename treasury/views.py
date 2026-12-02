@@ -1,4 +1,6 @@
+import uuid
 from decimal import Decimal
+from django.core.cache import cache
 from django.shortcuts import render, redirect, get_object_or_404
 from django.urls import reverse
 from django.contrib.auth.decorators import login_required
@@ -22,6 +24,7 @@ from accounts.permissions import (
     can_user_access_object,
     render_forbidden_response,
     has_perm_or_admin,
+    has_explicit_role_permission,
     get_visible_assignees_queryset,
 )
 from accounts.scope_service import ScopeResolutionService
@@ -192,7 +195,40 @@ def vendor_payment_reverse(request, pk):
 
 @require_permission('treasury:payments/create')
 def vendor_payment_create(request):
+    can_exceed_vault_balance = has_explicit_role_permission(
+        request.user,
+        TreasuryService.VAULT_BALANCE_EXCEEDING_PERM,
+    )
+
+    def _issue_payment_token():
+        tok = uuid.uuid4().hex
+        tokens = list(request.session.get('vendor_payment_tokens', []))[-10:]
+        tokens.append(tok)
+        request.session['vendor_payment_tokens'] = tokens
+        request.session.modified = True
+        return tok
+
     if request.method == 'POST':
+        submitted_token = (request.POST.get('idempotency_token') or '').strip()
+        cache_lock_key = None
+        if submitted_token:
+            consumed_map = request.session.get('vendor_payment_consumed', {})
+            if submitted_token in consumed_map:
+                existing_serial = consumed_map[submitted_token]
+                messages.info(
+                    request,
+                    f"تم تسجيل سند الصرف #{existing_serial} مسبقاً — تم منع تكرار العملية لحماية رصيد الخزنة."
+                )
+                return redirect('vendor_payments_list')
+            cache_lock_key = f"vp_idem:{request.user.id}:{submitted_token}"
+            if not cache.add(cache_lock_key, '1', timeout=30):
+                messages.info(request, "جاري معالجة هذا السند بالفعل — تم منع تكرار العملية.")
+                return redirect('vendor_payments_list')
+
+        def _release_lock():
+            if cache_lock_key:
+                cache.delete(cache_lock_key)
+
         supplier_id = request.POST.get('supplier')
         vault_id = request.POST.get('vault')
         amount = request.POST.get('amount')
@@ -203,35 +239,42 @@ def vendor_payment_create(request):
         notes = request.POST.get('notes', '').strip()
 
         if not supplier_id or not vault_id or not amount:
+            _release_lock()
             messages.error(request, "يرجى ملء جميع الحقول المطلوبة (المورد، الخزنة، والمبلغ).")
             return redirect('vendor_payment_create')
 
-        supplier = get_object_or_404(Contact, id=supplier_id)
-        vault = get_object_or_404(Vault, id=vault_id)
-
-        if not ScopeResolutionService.can_user_access_supplier(request.user, supplier):
-            return render_forbidden_response(request, "لا يمكنك تسجيل سداد لمورد خارج نطاقك الجغرافي أو صلاحياتك.")
-        if not supplier.is_supplier or supplier.status == 'inactive':
-            messages.error(request, "جهة الاتصال المحددة غير مصنفة كمورد نشط.")
-            return redirect('vendor_payment_create')
-        if not can_user_access_object(request.user, vault, 'withdraw'):
-            return render_forbidden_response(request, "لا يمكنك الصرف من خزنة غير مخصصة لك أو بدون صلاحية صرف.")
-
-        purchase_order = None
-        if purchase_order_id:
-            purchase_order = get_object_or_404(PurchaseOrder, id=purchase_order_id)
-            if not can_user_access_object(request.user, purchase_order, 'manage'):
-                return render_forbidden_response(request, "لا يمكنك تسجيل سداد لأمر شراء خارج نطاق صلاحياتك.")
-            if purchase_order.supplier_id != supplier.id:
-                messages.error(request, "أمر الشراء المحدد لا يتبع هذا المورد.")
-                return redirect('vendor_payment_create')
-
         try:
+            supplier = get_object_or_404(Contact, id=supplier_id)
+            vault = get_object_or_404(Vault, id=vault_id)
+
+            if not ScopeResolutionService.can_user_access_supplier(request.user, supplier):
+                _release_lock()
+                return render_forbidden_response(request, "لا يمكنك تسجيل سداد لمورد خارج نطاقك الجغرافي أو صلاحياتك.")
+            if not supplier.is_supplier or supplier.status == 'inactive':
+                _release_lock()
+                messages.error(request, "جهة الاتصال المحددة غير مصنفة كمورد نشط.")
+                return redirect('vendor_payment_create')
+            if not can_user_access_object(request.user, vault, 'withdraw'):
+                _release_lock()
+                return render_forbidden_response(request, "لا يمكنك الصرف من خزنة غير مخصصة لك أو بدون صلاحية صرف.")
+
+            purchase_order = None
+            if purchase_order_id:
+                purchase_order = get_object_or_404(PurchaseOrder, id=purchase_order_id)
+                if not can_user_access_object(request.user, purchase_order, 'manage'):
+                    _release_lock()
+                    return render_forbidden_response(request, "لا يمكنك تسجيل سداد لأمر شراء خارج نطاق صلاحياتك.")
+                if purchase_order.supplier_id != supplier.id:
+                    _release_lock()
+                    messages.error(request, "أمر الشراء المحدد لا يتبع هذا المورد.")
+                    return redirect('vendor_payment_create')
+
             from decimal import InvalidOperation
             try:
                 amount_dec = Decimal(str(amount).strip())
             except (InvalidOperation, ValueError, TypeError):
                 raise ValidationError("يرجى إدخال مبلغ سداد رقمي صالح.")
+
             payment = TreasuryService.record_vendor_payment(
                 supplier=supplier,
                 vault=vault,
@@ -241,17 +284,32 @@ def vendor_payment_create(request):
                 payment_date=payment_date,
                 payment_method=payment_method,
                 reference_number=reference_number,
-                notes=notes
+                notes=notes,
+                allow_negative_vault_balance=can_exceed_vault_balance,
             )
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request
                 store_attachments_from_request(payment, request)
+
+            if submitted_token:
+                consumed_map = dict(request.session.get('vendor_payment_consumed', {}))
+                if len(consumed_map) > 20:
+                    for old_k in list(consumed_map.keys())[:-15]:
+                        consumed_map.pop(old_k, None)
+                consumed_map[submitted_token] = payment.serial_num
+                request.session['vendor_payment_consumed'] = consumed_map
+                request.session.modified = True
+
             po_info = f" لأمر الشراء {purchase_order.order_number}" if purchase_order else ""
             messages.success(request, f"تم تسجيل سند الصرف #{payment.serial_num} بنجاح بمبلغ {payment.amount:,.2f} ج.م للمورد {supplier.name}{po_info}.")
             return redirect('vendor_payments_list')
         except ValidationError as e:
+            _release_lock()
             messages.error(request, str(e.message if hasattr(e, 'message') else e))
             return redirect('vendor_payment_create')
+        except Exception:
+            _release_lock()
+            raise
 
     initial_supplier = request.GET.get('supplier_id') or request.GET.get('supplier')
     initial_order = request.GET.get('order_id') or request.GET.get('po')
@@ -286,6 +344,8 @@ def vendor_payment_create(request):
         'orders': orders_qs,
         'selected_supplier_id': int(initial_supplier) if initial_supplier and str(initial_supplier).isdigit() else None,
         'selected_order_id': int(initial_order) if initial_order and str(initial_order).isdigit() else None,
+        'can_exceed_vault_balance': can_exceed_vault_balance,
+        'idempotency_token': _issue_payment_token(),
     }
     return render(request, 'treasury/vendor_payment_create.html', context)
 

@@ -1010,5 +1010,532 @@ class VaultCrudAndScopingTests(TestCase):
         self.assertFalse(VendorPayment.objects.filter(purchase_order=po_giza).exists())
 
 
+class VaultBalanceExceedingPaymentTestCase(TestCase):
+    """
+    Comprehensive tests for controlled vault balance limit exceeding
+    (`treasury:payments/allow_vault_balance_exceeding`) exclusively on
+    `/treasury/payments/create/` and `/vendor-payments/create/`.
+    """
+
+    PERM_CODENAME = 'treasury:payments/allow_vault_balance_exceeding'
+
+    def setUp(self):
+        from django.contrib.contenttypes.models import ContentType
+        from accounts.models import RoleModuleScope
+        from accounts.permission_registry import get_all_registered_permissions
+
+        self.cairo = Area.objects.create(name='القاهرة - تجاوز', code='CAIRO-EX')
+        self.giza = Area.objects.create(name='الجيزة - تجاوز', code='GIZA-EX')
+
+        # Ensure all registered permissions exist in test DB
+        vault_ct = ContentType.objects.get_for_model(Vault)
+        self.perm_map = {}
+        for p in get_all_registered_permissions():
+            obj, _ = Permission.objects.get_or_create(
+                codename=p['codename'],
+                defaults={'name': p['name'], 'content_type': vault_ct},
+            )
+            self.perm_map[p['codename']] = obj
+
+        self.exceed_perm = self.perm_map[self.PERM_CODENAME]
+
+        # Canonical roles
+        self.superadmin_role, _ = Role.objects.get_or_create(
+            name=Role.ROLE_SUPERADMIN,
+            defaults={'display_name': 'مدير النظام الأعلى', 'is_super': True, 'is_active': True, 'is_system': True},
+        )
+        self.superadmin_role.is_super = True
+        self.superadmin_role.is_active = True
+        self.superadmin_role.save()
+        self.superadmin_role.permissions.add(
+            self.perm_map['module:treasury'],
+            self.perm_map['treasury:payments/create'],
+            self.perm_map['treasury:payments/list'],
+            self.perm_map['treasury:vaults/view'],
+            self.exceed_perm,
+        )
+
+        self.accountant_role, _ = Role.objects.get_or_create(
+            name=Role.ROLE_ACCOUNTANT,
+            defaults={'display_name': 'محاسب', 'is_active': True, 'is_system': True},
+        )
+        self.accountant_role.is_active = True
+        self.accountant_role.save()
+        self.accountant_role.permissions.set([
+            self.perm_map['module:treasury'],
+            self.perm_map['treasury:payments/list'],
+            self.perm_map['treasury:payments/create'],
+            self.perm_map['treasury:payments/reverse'],
+            self.perm_map['treasury:payments/import'],
+            self.perm_map['treasury:vaults/view'],
+            self.perm_map['treasury:vaults/transfer'],
+            self.perm_map['treasury:transactions/list'],
+            self.perm_map['treasury:transactions/create'],
+            self.perm_map['treasury:transactions/reverse'],
+            self.perm_map['module:purchases'],
+            self.perm_map['purchases:orders/list'],
+            self.perm_map['module:sales'],
+            self.perm_map['sales:collections/create'],
+            self.perm_map['sales:collections/reverse'],
+            self.exceed_perm,
+        ])
+        for mod in ('treasury', 'contacts', 'purchases', 'sales'):
+            RoleModuleScope.objects.update_or_create(
+                role=self.accountant_role, module=mod,
+                defaults={'view_scope': 'all', 'manage_scope': 'all'},
+            )
+
+        self.manager_role, _ = Role.objects.get_or_create(
+            name=Role.ROLE_MANAGER,
+            defaults={'display_name': 'مدير', 'is_area_manager': True, 'is_active': True, 'is_system': True},
+        )
+        self.manager_role.is_area_manager = True
+        self.manager_role.is_active = True
+        self.manager_role.save()
+        self.manager_role.permissions.set([
+            self.perm_map['module:treasury'],
+            self.perm_map['treasury:payments/list'],
+            self.perm_map['treasury:payments/create'],
+            self.perm_map['treasury:vaults/view'],
+            self.perm_map['module:contacts'],
+            self.perm_map['contacts:contacts/list'],
+            self.perm_map['module:purchases'],
+            self.perm_map['purchases:orders/list'],
+        ])
+        for mod in ('treasury', 'contacts', 'purchases'):
+            RoleModuleScope.objects.update_or_create(
+                role=self.manager_role, module=mod,
+                defaults={'view_scope': 'area', 'manage_scope': 'area'},
+            )
+
+        self.only_exceed_role = Role.objects.create(
+            name='only_exceed_test', display_name='تجاوز فقط', is_active=True
+        )
+        self.only_exceed_role.permissions.set([
+            self.perm_map['module:treasury'],
+            self.exceed_perm,
+        ])
+        RoleModuleScope.objects.update_or_create(
+            role=self.only_exceed_role, module='treasury',
+            defaults={'view_scope': 'all', 'manage_scope': 'all'},
+        )
+
+        # Users
+        self.superadmin_user = User.objects.create_superuser(
+            username='sa_exceed@wea.com', email='sa_exceed@wea.com',
+            password='Password123!', name='سوبر أدمن', role=self.superadmin_role,
+        )
+        self.superuser_no_role = User.objects.create_superuser(
+            username='su_norole@wea.com', email='su_norole@wea.com',
+            password='Password123!', name='سوبر بدون دور', role=None,
+        )
+        self.accountant_user = User.objects.create_user(
+            username='acc_exceed@wea.com', email='acc_exceed@wea.com',
+            password='Password123!', name='محاسب معتمد', role=self.accountant_role,
+        )
+        self.manager_cairo = User.objects.create_user(
+            username='mgr_cairo_ex@wea.com', email='mgr_cairo_ex@wea.com',
+            password='Password123!', name='مدير القاهرة', role=self.manager_role,
+        )
+        self.manager_cairo.assigned_areas.add(self.cairo)
+
+        self.only_exceed_user = User.objects.create_user(
+            username='only_ex@wea.com', email='only_ex@wea.com',
+            password='Password123!', name='تجاوز فقط', role=self.only_exceed_role,
+        )
+
+        # Master data
+        self.supplier_cairo = Contact.objects.create(
+            serial_num=88101, name='مورد القاهرة للتجاوز', is_supplier=True, status='customer', area=self.cairo
+        )
+        self.supplier_giza = Contact.objects.create(
+            serial_num=88102, name='مورد الجيزة للتجاوز', is_supplier=True, status='customer', area=self.giza
+        )
+        self.vault_cairo = Vault.objects.create(
+            serial_num=8811, name='خزنة القاهرة للتجاوز', vault_type='cash',
+            area=self.cairo, current_balance=Decimal('1000.00'), is_active=True
+        )
+        self.vault_giza = Vault.objects.create(
+            serial_num=8812, name='خزنة الجيزة للتجاوز', vault_type='cash',
+            area=self.giza, current_balance=Decimal('1000.00'), is_active=True
+        )
+        self.client = Client()
+
+    def _post_payment(self, user, url_name='vendor_payment_create', vault=None, supplier=None, amount='1500.00', po=None, token=None):
+        self.client.force_login(user)
+        payload = {
+            'supplier': (supplier or self.supplier_cairo).id,
+            'vault': (vault or self.vault_cairo).id,
+            'amount': str(amount),
+            'payment_date': '2026-12-02',
+            'payment_method': 'cash',
+            'reference_number': 'REF-EX-1',
+            'notes': 'اختبار تجاوز',
+        }
+        if po:
+            payload['purchase_order'] = po.id
+        if token is not None:
+            payload['idempotency_token'] = token
+        return self.client.post(reverse(url_name), payload)
+
+    # --- A. Unauthorized payment creation ---
+    def test_unauthorized_user_cannot_exceed_vault_balance(self):
+        from treasury.models import VendorTransaction
+        resp = self._post_payment(self.manager_cairo, amount='1500.00')
+        self.assertEqual(resp.status_code, 302)
+        self.vault_cairo.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('1000.00'))
+        self.assertEqual(VendorPayment.objects.count(), 0)
+        self.assertEqual(VaultTransaction.objects.count(), 0)
+        self.assertEqual(VendorTransaction.objects.count(), 0)
+
+    def test_only_exceed_permission_without_payments_create_returns_403(self):
+        resp = self._post_payment(self.only_exceed_user, amount='500.00')
+        self.assertEqual(resp.status_code, 403)
+        self.assertEqual(VendorPayment.objects.count(), 0)
+
+    # --- B. Authorized payment creation (Accountant & Superadmin, both URL aliases, consecutive negative) ---
+    def test_accountant_can_exceed_balance_with_audit_and_consecutive_overdraft(self):
+        resp = self._post_payment(self.accountant_user, url_name='vendor_payment_create', amount='1500.00')
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(resp.url, reverse('vendor_payments_list'))
+
+        self.vault_cairo.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('-500.00'))
+        payment = VendorPayment.objects.get()
+        self.assertEqual(payment.amount, Decimal('1500.00'))
+        vtx = VaultTransaction.objects.get(vault=self.vault_cairo)
+        self.assertEqual(vtx.running_balance, Decimal('-500.00'))
+        self.assertEqual(vtx.transaction_type, 'outflow')
+
+        acc = VendorAccount.objects.get(supplier=self.supplier_cairo)
+        self.assertEqual(acc.current_balance, Decimal('-1500.00'))
+
+        log = SecurityAuditLog.objects.filter(action_type='VENDOR_PAYMENT_CREATED', record_id=payment.serial_num).first()
+        self.assertIsNotNone(log)
+        self.assertEqual(log.actor_id, self.accountant_user.id)
+        self.assertEqual(log.previous_values.get('vault_balance'), '1000.00')
+        self.assertEqual(log.new_values.get('previous_vault_balance'), '1000.00')
+        self.assertEqual(log.new_values.get('new_vault_balance'), '-500.00')
+        self.assertTrue(log.new_values.get('vault_balance_exceeded'))
+        self.assertEqual(log.new_values.get('overdraft_amount'), '500.00')
+        self.assertEqual(log.new_values.get('override_permission_used'), self.PERM_CODENAME)
+
+        # Second payment against already-negative vault (-500 -> -700) via alias URL
+        resp2 = self._post_payment(self.accountant_user, url_name='vendor_payment_create_alias', amount='200.00')
+        self.assertEqual(resp2.status_code, 302)
+        self.vault_cairo.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('-700.00'))
+
+    def test_superadmin_can_exceed_balance_when_enabled(self):
+        resp = self._post_payment(self.superadmin_user, amount='1200.00')
+        self.assertEqual(resp.status_code, 302)
+        self.vault_cairo.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('-200.00'))
+
+    # --- C. Normal payment with sufficient balance ---
+    def test_normal_payment_works_for_unauthorized_and_authorized_users(self):
+        resp = self._post_payment(self.manager_cairo, amount='400.00')
+        self.assertEqual(resp.status_code, 302)
+        self.vault_cairo.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('600.00'))
+        payment = VendorPayment.objects.get()
+        log = SecurityAuditLog.objects.filter(action_type='VENDOR_PAYMENT_CREATED', record_id=payment.serial_num).first()
+        self.assertFalse(log.new_values.get('vault_balance_exceeded'))
+        self.assertEqual(log.new_values.get('overdraft_amount'), '0.00')
+        self.assertIsNone(log.new_values.get('override_permission_used'))
+
+    # --- D & E. Role Settings, Superuser non-bypass, role=None fallback, and regression ---
+    def test_superadmin_disabling_permission_in_role_settings_blocks_superadmin_and_superuser_no_role(self):
+        from accounts.permissions import has_perm_or_admin, has_explicit_role_permission
+        from master_data.templatetags.erp_tags import has_permission_filter
+        from accounts.permission_registry import get_preset_codenames
+
+        # Presets must not accidentally grant it in readonly/default
+        self.assertNotIn(self.PERM_CODENAME, get_preset_codenames('readonly'))
+        self.assertNotIn(self.PERM_CODENAME, get_preset_codenames('default'))
+
+        # Initially enabled for superadmin & superuser(role=None)
+        self.assertTrue(has_explicit_role_permission(self.superadmin_user, self.PERM_CODENAME))
+        self.assertTrue(has_explicit_role_permission(self.superuser_no_role, self.PERM_CODENAME))
+        self.assertTrue(has_perm_or_admin(self.superadmin_user, self.PERM_CODENAME))
+        self.assertTrue(self.superadmin_user.has_permission(self.PERM_CODENAME))
+        self.assertTrue(has_permission_filter(self.superadmin_user, self.PERM_CODENAME))
+
+        # Disable via Role Settings POST on superadmin role (keeping other perms)
+        self.client.force_login(self.superadmin_user)
+        remaining_perm_ids = list(
+            self.superadmin_role.permissions.exclude(codename=self.PERM_CODENAME).values_list('id', flat=True)
+        )
+        post_data = {
+            'display_name': self.superadmin_role.display_name,
+            'description': self.superadmin_role.description,
+            'permissions': [str(pid) for pid in remaining_perm_ids],
+        }
+        res_edit = self.client.post(reverse('role_edit', args=[self.superadmin_role.pk]), post_data)
+        self.assertEqual(res_edit.status_code, 302)
+
+        self.superadmin_user.clear_perm_cache()
+        self.superuser_no_role.clear_perm_cache()
+
+        # Both superadmin_user AND superuser_no_role are now denied!
+        for u in (self.superadmin_user, self.superuser_no_role):
+            self.assertFalse(has_explicit_role_permission(u, self.PERM_CODENAME))
+            self.assertFalse(has_perm_or_admin(u, self.PERM_CODENAME))
+            self.assertFalse(u.has_permission(self.PERM_CODENAME))
+            self.assertNotIn(self.PERM_CODENAME, u.get_effective_permission_codenames())
+            self.assertFalse(has_permission_filter(u, self.PERM_CODENAME))
+            # Unrelated standard permissions STILL bypass for superuser/superadmin!
+            self.assertTrue(has_perm_or_admin(u, 'sales:orders/create'))
+            self.assertTrue(u.has_permission('sales:orders/create'))
+            self.assertIn('sales:orders/create', u.get_effective_permission_codenames())
+            self.assertTrue(has_permission_filter(u, 'sales:orders/create'))
+
+        # Actual HTTP POST now fails to exceed balance for superadmin & superuser_no_role
+        self._post_payment(self.superadmin_user, amount='1500.00')
+        self._post_payment(self.superuser_no_role, amount='1500.00')
+        self.vault_cairo.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('1000.00'))
+        self.assertEqual(VendorPayment.objects.count(), 0)
+
+        # Missing / inactive canonical superadmin role fails closed for role=None superuser
+        self.superadmin_role.permissions.add(self.exceed_perm)
+        Role.objects.filter(pk=self.superadmin_role.pk).update(is_active=False)
+        self.superuser_no_role.clear_perm_cache()
+        self.assertFalse(has_explicit_role_permission(self.superuser_no_role, self.PERM_CODENAME))
+
+    def test_role_settings_renders_permission_label_and_superadmin_note(self):
+        self.client.force_login(self.superadmin_user)
+        resp = self.client.get(reverse('role_edit', args=[self.superadmin_role.pk]))
+        self.assertEqual(resp.status_code, 200)
+        self.assertContains(resp, 'السماح بتجاوز رصيد الخزنة عند إنشاء دفعة')
+        self.assertContains(resp, self.PERM_CODENAME)
+
+    def test_migration_0015_adds_permission_only_to_superadmin_and_accountant_preserving_existing(self):
+        import importlib
+        from django.apps import apps
+        mig = importlib.import_module('accounts.migrations.0015_seed_vault_balance_exceeding_permission')
+
+        # Remove permission from superadmin & accountant, add a sentinel perm on manager & accountant
+        sentinel_perm = self.perm_map['contacts:contacts/list']
+        self.superadmin_role.permissions.remove(self.exceed_perm)
+        self.accountant_role.permissions.remove(self.exceed_perm)
+        self.accountant_role.permissions.add(sentinel_perm)
+        self.manager_role.permissions.remove(self.exceed_perm)
+        self.manager_role.permissions.add(sentinel_perm)
+
+        # Run forward migration function
+        mig.seed_vault_balance_exceeding_permission_forward(apps, None)
+
+        self.assertTrue(self.superadmin_role.permissions.filter(codename=self.PERM_CODENAME).exists())
+        self.assertTrue(self.accountant_role.permissions.filter(codename=self.PERM_CODENAME).exists())
+        # Existing unrelated permissions preserved
+        self.assertTrue(self.accountant_role.permissions.filter(pk=sentinel_perm.pk).exists())
+        self.assertTrue(self.manager_role.permissions.filter(pk=sentinel_perm.pk).exists())
+        # Other roles untouched (do NOT receive exceed_perm)
+        self.assertFalse(self.manager_role.permissions.filter(codename=self.PERM_CODENAME).exists())
+        rep_role = Role.objects.filter(name=Role.ROLE_REP).first()
+        if rep_role:
+            self.assertFalse(rep_role.permissions.filter(codename=self.PERM_CODENAME).exists())
+
+    # --- F. Strict workflow isolation ---
+    def test_strict_workflow_isolation_blocks_negative_in_all_other_workflows(self):
+        from master_data.excel_importers import VendorPaymentsExcelImporter
+        from sales.services import CollectionService
+
+        # 1. Direct record_vendor_payment with default allow_negative_vault_balance=False
+        with self.assertRaises(ValidationError):
+            TreasuryService.record_vendor_payment(
+                supplier=self.supplier_cairo, vault=self.vault_cairo,
+                amount=Decimal('1500.00'), user=self.accountant_user,
+            )
+
+        # 2. Direct record_vendor_payment with allow_negative_vault_balance=True for unauthorized user
+        with self.assertRaises(ValidationError):
+            TreasuryService.record_vendor_payment(
+                supplier=self.supplier_cairo, vault=self.vault_cairo,
+                amount=Decimal('1500.00'), user=self.manager_cairo,
+                allow_negative_vault_balance=True,
+            )
+
+        # 3. Excel VendorPaymentsExcelImporter blocks overdraft even for authorized accountant
+        importer = VendorPaymentsExcelImporter(self.accountant_user)
+        importer.prepare_context()
+        cleaned, status_tag, errors = importer.validate_row(2, {
+            'supplier': self.supplier_cairo.name,
+            'vault': self.vault_cairo.name,
+            'amount': '1500.00',
+        }, set())
+        self.assertEqual(status_tag, 'error')
+        self.assertTrue(any('غير كافٍ' in e for e in errors))
+
+        # 4. Manual withdrawal
+        with self.assertRaises(ValidationError):
+            TreasuryService.withdraw_funds(
+                vault=self.vault_cairo, amount=Decimal('1500.00'),
+                user=self.accountant_user, description='سحب اختبار'
+            )
+
+        # 5. Manual outflow
+        with self.assertRaises(ValidationError):
+            TreasuryService.record_vault_manual_transaction(
+                vault=self.vault_cairo, tx_type='outflow', amount=Decimal('1500.00'),
+                user=self.accountant_user, description='مصروف اختبار'
+            )
+
+        # 6. Vault transfer
+        with self.assertRaises(ValidationError):
+            TreasuryService.transfer_funds(
+                source_vault=self.vault_cairo, destination_vault=self.vault_giza,
+                amount=Decimal('1500.00'), user=self.accountant_user,
+            )
+
+        # 7. Collection reversal blocked if vault lacks funds after overdraft payment
+        cust = Contact.objects.create(
+            serial_num=88109, name='عميل عكس تحصيل', is_customer=True, status='customer', area=self.cairo
+        )
+        col = CollectionService.record_collection(
+            customer=cust, vault=self.vault_cairo, amount=Decimal('500.00'), user=self.accountant_user
+        )
+        # Vault now 1500; authorized payment of 2000 pushes vault to -500
+        TreasuryService.record_vendor_payment(
+            supplier=self.supplier_cairo, vault=self.vault_cairo, amount=Decimal('2000.00'),
+            user=self.accountant_user, allow_negative_vault_balance=True,
+        )
+        with self.assertRaises(ValidationError):
+            CollectionService.reverse_collection(col, self.accountant_user, reason='عكس اختبار')
+
+    # --- G. Financial integrity: reversal, PO cap rollback, idempotency ---
+    def test_overdraft_reversal_after_deposit_and_po_cap_rollback(self):
+        cat = ProductCategory.objects.create(name='أدوية تجاوز')
+        prod = Product.objects.create(
+            name='دواء تجاوز', sku_code='EX-PROD-1', retail_price=Decimal('100.00'),
+            default_purchase_cost=Decimal('50.00'), category=cat
+        )
+        wh = Warehouse.objects.create(name='مخزن تجاوز', code='WH-EX-1', area=self.cairo, is_active=True)
+        po = PurchaseOrderService.create_order(
+            supplier=self.supplier_cairo, target_warehouse=wh, order_date=timezone.now().date(),
+            items_data=[{'product': prod, 'quantity': Decimal('15'), 'unit_price': Decimal('100.00')}],
+            user=self.superadmin_user
+        )
+        # PO grand_total = 1500; overpayment of 1800 must fail and roll back vault completely
+        resp_over = self._post_payment(self.accountant_user, amount='1800.00', po=po)
+        self.assertEqual(resp_over.status_code, 302)
+        self.vault_cairo.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('1000.00'))
+        self.assertEqual(VendorPayment.objects.count(), 0)
+
+        # Valid PO payment of 1500 exceeds vault (1000 -> -500)
+        self._post_payment(self.accountant_user, amount='1500.00', po=po)
+        self.vault_cairo.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('-500.00'))
+        payment = VendorPayment.objects.get()
+
+        # Subsequent deposit of 200 (-500 -> -300)
+        TreasuryService.deposit_funds(self.vault_cairo, Decimal('200.00'), self.accountant_user, 'إيداع تغطية')
+        self.vault_cairo.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('-300.00'))
+
+        # Reverse the 1500 payment (-300 + 1500 = +1200)
+        TreasuryService.reverse_vendor_payment(payment, self.accountant_user, reason='تصحيح سند')
+        self.vault_cairo.refresh_from_db()
+        po.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('1200.00'))
+        self.assertEqual(po.outstanding_balance, Decimal('1500.00'))
+
+    def test_idempotency_token_prevents_duplicate_payment_and_survives_validation_error(self):
+        self.client.force_login(self.accountant_user)
+        get_resp = self.client.get(reverse('vendor_payment_create'))
+        token = get_resp.context['idempotency_token']
+        self.assertTrue(token)
+
+        # 1. Failed validation (negative amount) should NOT permanently consume token
+        self._post_payment(self.accountant_user, amount='-10.00', token=token)
+        self.assertEqual(VendorPayment.objects.count(), 0)
+
+        # 2. Valid submission with same token succeeds
+        self._post_payment(self.accountant_user, amount='1500.00', token=token)
+        self.assertEqual(VendorPayment.objects.count(), 1)
+        self.vault_cairo.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('-500.00'))
+
+        # 3. Duplicate submission with same token is blocked
+        self._post_payment(self.accountant_user, amount='1500.00', token=token)
+        self.assertEqual(VendorPayment.objects.count(), 1)
+        self.vault_cairo.refresh_from_db()
+        self.assertEqual(self.vault_cairo.current_balance, Decimal('-500.00'))
+
+    # --- H. Data scope enforcement ---
+    def test_exceed_permission_does_not_bypass_vault_or_supplier_scope(self):
+        # Grant exceed permission to manager_cairo (scoped to Cairo only)
+        self.manager_role.permissions.add(self.exceed_perm)
+        self.manager_cairo.clear_perm_cache()
+
+        # Out-of-scope Giza vault -> 403
+        resp_v = self._post_payment(self.manager_cairo, vault=self.vault_giza, amount='1500.00')
+        self.assertEqual(resp_v.status_code, 403)
+        self.assertEqual(VendorPayment.objects.count(), 0)
+
+        # Out-of-scope Giza supplier -> 403
+        resp_s = self._post_payment(self.manager_cairo, supplier=self.supplier_giza, amount='1500.00')
+        self.assertEqual(resp_s.status_code, 403)
+        self.assertEqual(VendorPayment.objects.count(), 0)
+
+        # AJAX vault search excludes Giza vault for Cairo manager
+        self.client.force_login(self.manager_cairo)
+        api_resp = self.client.get(reverse('purchases_vaults_search_api'))
+        self.assertEqual(api_resp.status_code, 200)
+        returned_ids = [r['id'] for r in api_resp.json()['results']]
+        self.assertIn(self.vault_cairo.id, returned_ids)
+        self.assertNotIn(self.vault_giza.id, returned_ids)
+
+    # --- I. UI, Negative Balance Display & Dashboard Formatting ---
+    def test_ui_preview_modal_and_negative_balance_displays(self):
+        from master_data.views import _format_metric_amount
+
+        # Dashboard negative formatting
+        self.assertEqual(_format_metric_amount(Decimal('1500000')), '1.5M جنيه')
+        self.assertEqual(_format_metric_amount(Decimal('-1500000')), '-1.5M جنيه')
+        self.assertEqual(_format_metric_amount(Decimal('-25000')), '-25k جنيه')
+        self.assertEqual(_format_metric_amount(Decimal('-1500')), '-1.5k جنيه')
+        self.assertEqual(_format_metric_amount(Decimal('-500')), '-500 جنيه')
+
+        # Authorized user GET on both URL aliases sees overdraft modal & flag
+        self.client.force_login(self.accountant_user)
+        for url_name in ('vendor_payment_create', 'vendor_payment_create_alias'):
+            r_auth = self.client.get(reverse(url_name))
+            self.assertEqual(r_auth.status_code, 200)
+            self.assertContains(r_auth, 'CAN_EXCEED_VAULT_BALANCE = true')
+            self.assertContains(r_auth, 'id="vaultOverdraftConfirmModal"')
+            self.assertContains(r_auth, 'data-balance="1000.00"')
+
+        # Unauthorized user GET sees false flag, no modal, and no internal codename leak
+        self.client.force_login(self.manager_cairo)
+        r_unauth = self.client.get(reverse('vendor_payment_create'))
+        self.assertEqual(r_unauth.status_code, 200)
+        self.assertContains(r_unauth, 'CAN_EXCEED_VAULT_BALANCE = false')
+        self.assertNotContains(r_unauth, 'id="vaultOverdraftConfirmModal"')
+        self.assertNotContains(r_unauth, self.PERM_CODENAME)
+
+        # Create negative balance and verify all treasury display pages render cleanly
+        self._post_payment(self.accountant_user, amount='1500.00')
+        self.client.force_login(self.accountant_user)
+
+        r_list = self.client.get(reverse('vaults_list'))
+        self.assertEqual(r_list.status_code, 200)
+        self.assertContains(r_list, 'text-rose-700')
+        self.assertContains(r_list, 'عجز')
+
+        r_detail = self.client.get(reverse('vault_detail', args=[self.vault_cairo.pk]))
+        self.assertEqual(r_detail.status_code, 200)
+        self.assertContains(r_detail, 'رصيد مكشوف (سالب)')
+        self.assertContains(r_detail, '-500')
+
+        r_txs = self.client.get(reverse('vault_transactions_list'))
+        self.assertEqual(r_txs.status_code, 200)
+        self.assertContains(r_txs, 'text-rose-700')
+
+
+
 
 
