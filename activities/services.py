@@ -1105,7 +1105,7 @@ def can_end_visit(visit, user, answers=None):
 
 def end_visit(visit, user, request=None, answers=None, detailed_product_ids=None,
               lat=None, lng=None, accuracy=None, force_bypass=False, bypass_reason='',
-              request_distance_exception=False, **kwargs):
+              request_distance_exception=False, allow_bypass=None, **kwargs):
     """
     Executes explicit End Visit / Check-out transition:
     started -> finished
@@ -1190,6 +1190,7 @@ def end_visit(visit, user, request=None, answers=None, detailed_product_ids=None
             device_accuracy=accuracy if accuracy is not None else visit.device_accuracy,
             force_bypass=force_bypass, bypass_reason=bypass_reason,
             stage='end',
+            allow_bypass=allow_bypass,
             strict_distance=bool(LocationSettings.get_settings().verify_visits and LocationSettings.get_settings().verify_end_visit_distance),
             contact_address=visit.contact_address,
         )

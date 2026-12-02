@@ -2493,7 +2493,7 @@ def visit_detail(request, pk):
 
     from master_data.models import LocationSettings
     location_settings = LocationSettings.get_settings()
-    can_bypass_gps = location_settings.can_user_bypass_without_approval(request.user, stage='end')
+    can_bypass_gps = has_perm_or_admin(request.user, 'activities:visits/gps_request_exception')
     template = visit.template
     supports_detailing = template.is_product_detailing_supported() if template else False
 
@@ -2615,6 +2615,7 @@ def visit_detail(request, pk):
                         visit_lat=lat, visit_lng=lng, device_accuracy=acc,
                         force_bypass=force_bypass,
                         bypass_reason=bypass_reason, stage='end',
+                        allow_bypass=can_bypass_gps,
                         strict_distance=bool(location_settings.verify_visits and location_settings.verify_end_visit_distance),
                         contact_address=visit.contact_address,
                     )
@@ -3939,9 +3940,7 @@ def visit_action(request, pk, action):
     elif action == 'end':
         if not has_perm_or_admin(request.user, ['activities:visits/create', 'activities:visits/list']):
             return render_forbidden_response(request, "ليس لديك صلاحية إنهاء الزيارات.")
-        from master_data.models import LocationSettings
-        loc_settings = LocationSettings.get_settings()
-        can_bypass_gps = loc_settings.can_user_bypass_without_approval(request.user, stage='end')
+        can_bypass_gps = has_perm_or_admin(request.user, 'activities:visits/gps_request_exception')
         force_bypass_raw = request.POST.get('force_bypass_location') in ('1', 'true', 'True', 'on')
         if force_bypass_raw and not can_bypass_gps:
             msg = "عذراً، لا تملك صلاحية تجاوز التحقق الجغرافي (GPS)."
@@ -3957,7 +3956,8 @@ def visit_action(request, pk, action):
                 lng=request.POST.get('longitude'),
                 accuracy=request.POST.get('device_accuracy'),
                 force_bypass=force_bypass,
-                bypass_reason=request.POST.get('bypass_reason', '')
+                bypass_reason=request.POST.get('bypass_reason', ''),
+                allow_bypass=can_bypass_gps,
             )
             msg = f"تم إنهاء وتوثيق الزيارة #{visit.serial_num} بنجاح. استغرقت الزيارة {visit.duration_formatted}."
             if is_ajax:
