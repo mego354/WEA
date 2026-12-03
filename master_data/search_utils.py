@@ -231,6 +231,7 @@ def serialize_contact_option(contact) -> dict:
         'mobile': contact.mobile or '',
         'area': area_name,
         'brick': brick_name,
+        'is_gold': bool(getattr(contact, 'is_gold', False)),
         'subtext': subtext,
     }
 
@@ -256,17 +257,20 @@ def serialize_warehouse_option(warehouse) -> dict:
 def serialize_vault_option(vault) -> dict:
     """Serialize a scoped Vault record for smart-search dropdown JSON responses."""
     type_label = vault.get_vault_type_display() if hasattr(vault, 'get_vault_type_display') else vault.vault_type
-    sub_parts = [f"#{vault.serial_num}", f"{vault.current_balance:,.2f} ج.م"]
+    bal = vault.current_balance or 0
+    bal_label = f"{bal:,.2f} ج.م عجز" if bal < 0 else f"{bal:,.2f} ج.م"
+    sub_parts = [f"#{vault.serial_num}", bal_label]
     if type_label:
         sub_parts.append(type_label.split('(')[0].strip())
     if getattr(vault, 'assigned_user', None):
         sub_parts.append(vault.assigned_user.name or vault.assigned_user.username)
     return {
         'id': vault.id,
-        'text': f"{vault.name} (رصيد: {vault.current_balance:,.2f} ج.م)",
+        'text': f"{vault.name} (رصيد: {bal_label})",
         'name': vault.name,
         'serial_num': vault.serial_num,
         'balance': str(vault.current_balance),
+        'is_deficit': bool(bal < 0),
         'subtext': " | ".join(sub_parts),
     }
 

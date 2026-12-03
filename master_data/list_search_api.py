@@ -216,10 +216,11 @@ def list_suggestions_api(request):
         qs = get_scoped_queryset(Vault.objects.select_related('assigned_user').order_by('name'), request.user, 'vault')
         qs = filter_by_arabic_search(qs, ['name'], q, numeric_id_field='serial_num')
         for obj in qs[:limit]:
+            bal = obj.current_balance or 0
             results.append({
                 'value': obj.name,
                 'label': obj.name,
-                'subtext': f"{obj.current_balance:,.2f} ج.م",
+                'subtext': f"{bal:,.2f} ج.م عجز" if bal < 0 else f"{bal:,.2f} ج.م",
             })
 
     elif module == 'visits':

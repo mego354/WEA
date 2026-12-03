@@ -799,8 +799,15 @@ def vaults_list(request):
     can_transfer = has_perm_or_admin(request.user, 'treasury:vaults/transfer')
     can_manage = has_perm_or_admin(request.user, 'treasury:vaults/manage')
     can_create_tx = has_perm_or_admin(request.user, 'treasury:transactions/create')
+    can_settle_vault = has_explicit_role_permission(request.user, TreasuryService.VAULT_SETTLE_PERM)
 
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
+    for v_obj in page_obj.object_list:
+        v_obj.can_settle = bool(
+            can_settle_vault
+            and (v_obj.current_balance or Decimal('0.00')) != Decimal('0.00')
+            and can_user_access_object(request.user, v_obj, 'settle')
+        )
 
     areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'treasury')
 
@@ -832,6 +839,7 @@ def vaults_list(request):
         'can_transfer': can_transfer,
         'can_manage': can_manage,
         'can_create_tx': can_create_tx,
+        'can_settle_vault': can_settle_vault,
     }
     return render(request, 'treasury/vaults_list.html', context)
 
@@ -933,6 +941,10 @@ def vault_detail(request, pk):
     can_create_tx = has_perm_or_admin(request.user, 'treasury:transactions/create')
     can_manage = has_perm_or_admin(request.user, 'treasury:vaults/manage') and can_user_access_object(request.user, vault, 'edit')
     can_delete = (has_perm_or_admin(request.user, 'treasury:vaults/manage') or has_perm_or_admin(request.user, 'treasury:vaults/delete')) and can_user_access_object(request.user, vault, 'delete')
+    can_settle_vault = (
+        has_explicit_role_permission(request.user, TreasuryService.VAULT_SETTLE_PERM)
+        and can_user_access_object(request.user, vault, 'settle')
+    )
 
     recent_transactions = tx_qs[:20]
 
@@ -944,6 +956,7 @@ def vault_detail(request, pk):
         'can_create_tx': can_create_tx,
         'can_manage': can_manage,
         'can_delete': can_delete,
+        'can_settle_vault': can_settle_vault,
     }
     return render(request, 'treasury/vault_detail.html', context)
 
@@ -969,9 +982,9 @@ def vault_transactions_list(request):
         v_obj = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury').filter(id=vault_id).first()
         active_filters.append({'label': 'الخزنة', 'value': v_obj.name if v_obj else vault_id, 'param': 'vault_id'})
 
-    if tx_type in ['inflow', 'outflow']:
+    if tx_type in ['inflow', 'outflow', 'settlement']:
         qs = qs.filter(transaction_type=tx_type)
-        type_label = 'إيداع' if tx_type == 'inflow' else 'صرف'
+        type_label = {'inflow': 'إيداع', 'outflow': 'صرف', 'settlement': 'تسوية رصيد'}.get(tx_type, tx_type)
         active_filters.append({'label': 'نوع الحركة', 'value': type_label, 'param': 'type'})
 
     if parsed_from:
@@ -1006,6 +1019,7 @@ def vault_transactions_list(request):
         limit=100,
     )
     can_reverse = has_perm_or_admin(request.user, 'treasury:transactions/reverse')
+    can_settle_vault = has_explicit_role_permission(request.user, TreasuryService.VAULT_SETTLE_PERM)
     can_create_tx = has_perm_or_admin(request.user, 'treasury:transactions/create')
     can_transfer = has_perm_or_admin(request.user, 'treasury:vaults/transfer')
 
@@ -1029,6 +1043,7 @@ def vault_transactions_list(request):
         'total_count': paginator.count,
         'stats': stats,
         'can_reverse': can_reverse,
+        'can_settle_vault': can_settle_vault,
         'can_create_tx': can_create_tx,
         'can_transfer': can_transfer,
     }
@@ -1048,7 +1063,7 @@ def vault_transactions_export(request):
     qs = get_scoped_queryset(qs, request.user, 'vaulttransaction')
     if vault_id:
         qs = qs.filter(vault_id=vault_id)
-    if tx_type in ['inflow', 'outflow']:
+    if tx_type in ['inflow', 'outflow', 'settlement']:
         qs = qs.filter(transaction_type=tx_type)
     if parsed_from:
         qs = qs.filter(created_at__date__gte=parsed_from)
@@ -1057,11 +1072,18 @@ def vault_transactions_export(request):
     if search:
         qs = filter_by_arabic_search(qs, search, ['description', 'vault__name'])
 
+    tx_type_export_map = {
+        'inflow': 'إيداع (Inflow)',
+        'outflow': 'صرف (Outflow)',
+        'settlement': 'تسوية رصيد (Settlement)',
+    }
     columns = [
         {'header': 'التاريخ والوقت', 'key': lambda t: t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else '', 'width': 20, 'align': 'center'},
         {'header': 'الخزنة', 'key': lambda t: t.vault.name if t.vault else '', 'width': 24, 'align': 'right'},
-        {'header': 'نوع الحركة', 'key': lambda t: 'إيداع (Inflow)' if t.transaction_type == 'inflow' else 'صرف (Outflow)', 'width': 18, 'align': 'center'},
+        {'header': 'نوع الحركة', 'key': lambda t: tx_type_export_map.get(t.transaction_type, t.transaction_type), 'width': 22, 'align': 'center'},
         {'header': 'المبلغ (ج.م)', 'key': lambda t: float(t.amount or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
+        {'header': 'الرصيد قبل التسوية', 'key': lambda t: float(t.previous_balance) if t.previous_balance is not None else '', 'format': '#,##0.00', 'width': 18, 'align': 'right'},
+        {'header': 'الرصيد بعد الحركة', 'key': lambda t: float(t.running_balance or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'البيان', 'key': lambda t: t.description or '', 'width': 36, 'align': 'right'},
         {'header': 'المسئول', 'key': lambda t: (t.created_by.name or t.created_by.username) if t.created_by else '', 'width': 22, 'align': 'right'},
     ]
@@ -1136,8 +1158,13 @@ def vault_transaction_reverse(request, pk):
     if request.method != 'POST':
         return JsonResponse({'error': 'MethodNotAllowed', 'detail': 'يجب استخدام طلب POST.'}, status=405)
 
-    tx = get_object_or_404(VaultTransaction, pk=pk)
-    if not can_user_access_object(request.user, tx.vault, 'withdraw'):
+    tx = get_object_or_404(VaultTransaction.objects.select_related('vault'), pk=pk)
+    if tx.transaction_type == 'settlement':
+        if not has_explicit_role_permission(request.user, TreasuryService.VAULT_SETTLE_PERM):
+            return render_forbidden_response(request, "عكس تسوية تصفير رصيد الخزنة يتطلب صلاحية تصفير رصيد الخزنة.")
+        if not can_user_access_object(request.user, tx.vault, 'settle'):
+            return render_forbidden_response(request, "لا يمكنك عكس تسوية خزنة خارج نطاق صلاحياتك.")
+    elif not can_user_access_object(request.user, tx.vault, 'withdraw'):
         return render_forbidden_response(request, "لا يمكنك إجراء عكس لحركة خزنة خارج نطاق صلاحياتك.")
 
     reason = request.POST.get('reason', '').strip() or 'عكس حركة خاطئة من قبل الإدارة'
@@ -1220,12 +1247,81 @@ def vault_edit(request, pk):
 
     areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'treasury')
     assignees = get_visible_assignees_queryset(request.user, 'treasury')
+    can_settle_vault = (
+        has_explicit_role_permission(request.user, TreasuryService.VAULT_SETTLE_PERM)
+        and can_user_access_object(request.user, vault, 'settle')
+    )
     return render(request, 'treasury/vault_form.html', {
         'is_create': False,
         'vault': vault,
         'areas': areas,
         'users': assignees,
+        'can_settle_vault': can_settle_vault,
     })
+
+
+@login_required
+def vault_settle(request, pk):
+    """
+    Zero-balance settlement endpoint for a Vault (`treasury:vaults/settle`).
+    Confirmed Decision 1:
+    - Strictly zeroes vault balance to 0.00 only (rejects arbitrary target balances).
+    - Enforces explicit Role Settings permission `treasury:vaults/settle` + vault manage DataScope.
+    - POST-only (returns 405 on GET).
+    """
+    is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+    if request.method != 'POST':
+        return JsonResponse({'success': False, 'error': 'MethodNotAllowed', 'message': 'يجب استخدام طلب POST.'}, status=405)
+
+    if not has_explicit_role_permission(request.user, TreasuryService.VAULT_SETTLE_PERM):
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': 'عذراً، لا تمتلك صلاحية تصفير رصيد الخزنة.'}, status=403)
+        return render_forbidden_response(request, "عذراً، لا تمتلك صلاحية تصفير رصيد الخزنة (تسوية الرصيد).")
+
+    vault = get_object_or_404(Vault, pk=pk)
+    if not can_user_access_object(request.user, vault, 'settle'):
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': 'غير مصرح لك بتصفير رصيد خزنة خارج نطاق اختصاصك.'}, status=403)
+        return render_forbidden_response(request, "غير مصرح لك بتصفير رصيد خزنة خارج نطاق اختصاصك.")
+
+    # Reject any forged arbitrary target-balance parameters
+    for forbidden_key in ('target_balance', 'new_balance', 'balance', 'current_balance', 'amount'):
+        raw_val = (request.POST.get(forbidden_key) or '').strip()
+        if raw_val != '':
+            msg = "تصفير رصيد الخزنة يضبط الرصيد إلى 0.00 ج.م فقط ولا يسمح بإدخال رصيد مخصص."
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': msg}, status=400)
+            messages.error(request, msg)
+            return redirect('vault_detail', pk=vault.pk)
+
+    reason_note = (request.POST.get('reason') or '').strip()
+    try:
+        tx, prev_bal = TreasuryService.settle_vault_to_zero(
+            vault=vault,
+            user=request.user,
+            reason_note=reason_note,
+            request=request,
+        )
+        msg = f"تم تصفير رصيد الخزنة ({vault.name}) من {prev_bal:,.2f} ج.م إلى 0.00 ج.م بنجاح (حركة تسوية #{tx.id})."
+        if is_ajax:
+            return JsonResponse({
+                'success': True,
+                'message': msg,
+                'previous_balance': str(prev_bal),
+                'new_balance': '0.00',
+                'transaction_id': tx.id,
+            })
+        messages.success(request, msg)
+    except ValidationError as e:
+        err_msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': err_msg}, status=400)
+        messages.error(request, err_msg)
+
+    next_url = (request.POST.get('next') or request.META.get('HTTP_REFERER') or '').strip()
+    if next_url.startswith('/'):
+        return redirect(next_url)
+    return redirect('vault_detail', pk=vault.pk)
 
 
 @require_permission(['treasury:vaults/manage', 'treasury:vaults/delete'])

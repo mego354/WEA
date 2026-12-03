@@ -186,9 +186,9 @@
                         <td class="p-3">
                             {% with v=rep.get_default_treasury %}
                             {% if v %}
-                            <div class="flex items-center gap-1.5 text-emerald-800 font-bold">
-                                <span class="material-symbols-outlined text-sm text-emerald-600">check_circle</span>
-                                <span>{{ v.name }} (رصيد: {{ v.current_balance|floatformat:2 }} ج.م)</span>
+                            <div class="flex items-center gap-1.5 {% if v.current_balance < 0 %}text-rose-700{% else %}text-emerald-800{% endif %} font-bold">
+                                <span class="material-symbols-outlined text-sm {% if v.current_balance < 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">{% if v.current_balance < 0 %}warning{% else %}check_circle{% endif %}</span>
+                                <span>{{ v.name }} (رصيد: <span dir="ltr" class="inline-block">{{ v.current_balance|floatformat:2 }}</span> ج.م{% if v.current_balance < 0 %} عجز{% endif %})</span>
                             </div>
                             {% else %}
                             <span class="text-rose-600 font-bold bg-rose-50 border border-rose-200 px-2 py-0.5 rounded">غير مخصص</span>

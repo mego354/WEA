@@ -63,13 +63,13 @@
     <!-- Compact Quick Period Switcher + Active Filter Chips -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 bg-white p-2.5 rounded-2xl border border-slate-200/80 shadow-2xs">
         <div class="flex items-center gap-1.5 overflow-x-auto pb-0.5 sm:pb-0 no-scrollbar">
-            <a href="?{% url_replace period='today' preset=None start_date=None end_date=None date_from=None date_to=None page=1 %}"
+            <a href="{% url_replace period='today' preset=None start_date=None end_date=None date_from=None date_to=None page=1 %}"
                class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors {% if period == 'today' %}bg-[#27bebe] text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">اليوم</a>
-            <a href="?{% url_replace period='this_week' preset=None start_date=None end_date=None date_from=None date_to=None page=1 %}"
+            <a href="{% url_replace period='this_week' preset=None start_date=None end_date=None date_from=None date_to=None page=1 %}"
                class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors {% if period == 'this_week' %}bg-[#27bebe] text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">هذا الأسبوع</a>
-            <a href="?{% url_replace period='this_month' preset=None start_date=None end_date=None date_from=None date_to=None page=1 %}"
+            <a href="{% url_replace period='this_month' preset=None start_date=None end_date=None date_from=None date_to=None page=1 %}"
                class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors {% if period == 'this_month' %}bg-[#27bebe] text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">الشهر الحالي</a>
-            <a href="?{% url_replace period='last_month' preset=None start_date=None end_date=None date_from=None date_to=None page=1 %}"
+            <a href="{% url_replace period='last_month' preset=None start_date=None end_date=None date_from=None date_to=None page=1 %}"
                class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition-colors {% if period == 'last_month' %}bg-[#27bebe] text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">الشهر الماضي</a>
             <button type="button" onclick="openPerfFilterDrawer(true)"
                     class="px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap inline-flex items-center gap-1 transition-colors {% if period == 'custom' %}bg-[#27bebe] text-white{% else %}bg-slate-100 text-slate-700 hover:bg-slate-200{% endif %}">
@@ -80,12 +80,12 @@
 
         <!-- Account Status Quick Pills -->
         <div class="flex items-center gap-1 shrink-0">
-            <a href="?{% url_replace account_status='all' page=1 %}"
-               class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors {% if selected_account_status == 'all' %}bg-slate-800 text-white{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">الكل</a>
-            <a href="?{% url_replace account_status='customer' page=1 %}"
+            <a href="{% url_replace account_status='customer' page=1 %}"
                class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors {% if selected_account_status == 'customer' %}bg-emerald-600 text-white{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">عملاء فعليون</a>
-            <a href="?{% url_replace account_status='lead' page=1 %}"
+            <a href="{% url_replace account_status='lead' page=1 %}"
                class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors {% if selected_account_status == 'lead' %}bg-amber-500 text-white{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">محتملون</a>
+            <a href="{% url_replace account_status='all' page=1 %}"
+               class="px-2.5 py-1 rounded-lg text-[11px] font-bold transition-colors {% if selected_account_status == 'all' %}bg-slate-800 text-white{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">الكل</a>
         </div>
     </div>
 
@@ -96,7 +96,7 @@
         <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-teal-50 text-teal-800 border border-teal-200/80 text-[11px] font-bold">
             <span class="text-teal-600">{{ f.label }}:</span>
             <span>{{ f.value }}</span>
-            <a href="?{% if f.remove_value %}{% url_remove_param f.param value=f.remove_value page=1 %}{% else %}{% url_remove_param f.param page=1 %}{% endif %}"
+            <a href="{% if f.remove_value %}{% url_remove_param f.param value=f.remove_value page=1 %}{% else %}{% url_remove_param f.param page=1 %}{% endif %}"
                class="text-teal-500 hover:text-rose-600 leading-none" title="إزالة">×</a>
         </span>
         {% endfor %}
@@ -105,7 +105,7 @@
     {% endif %}
 
     <!-- ROW 1: CORE VISIT & FIELD KPI STRIP -->
-    <div class="grid grid-cols-2 sm:grid-cols-3 xl:grid-cols-6 gap-2.5">
+    <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7 gap-2.5">
         <!-- 1. Working Days -->
         <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-2xs">
             <div class="flex items-center justify-between gap-1 mb-1">
@@ -182,6 +182,16 @@
             <div class="text-[10px] text-rose-600 font-semibold mt-1 truncate">غير مزارة: {{ analytics.accounts_summary.unvisited_accounts }}</div>
             {% endif %}
         </div>
+
+        <!-- 7. Unsuccessful Finished Visits (Separate Statistic) -->
+        <div class="bg-rose-50/40 p-3.5 rounded-2xl border border-rose-200/80 shadow-2xs">
+            <div class="flex items-center justify-between gap-1 mb-1">
+                <span class="text-[11px] font-bold text-rose-700 truncate">المنتهية غير الناجحة</span>
+                <span class="material-symbols-outlined text-base text-rose-600">cancel</span>
+            </div>
+            <div class="text-xl sm:text-2xl font-black text-rose-700 font-mono leading-tight">{{ analytics.unsuccessful_finished_visits }}</div>
+            <div class="text-[10px] text-rose-600/80 font-semibold mt-1 truncate">غير محتسبة في التغطية</div>
+        </div>
     </div>
 
     <!-- ROW 2: CONFIGURABLE ACCOUNT-TYPE GROUP CARDS -->
@@ -200,7 +210,7 @@
         <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
             {% for g in analytics.all_group_rows %}
             {% with g_param=g.id|default:g.code %}
-            <a href="?{% url_replace group=g_param page=1 %}"
+            <a href="{% url_replace group=g_param page=1 %}"
                class="block bg-white rounded-2xl border {% if selected_group_code == g_param|stringformat:'s' %}border-[#27bebe] ring-2 ring-teal-500/20{% else %}border-slate-200/80 hover:border-[#27bebe]/70{% endif %} p-3.5 shadow-2xs transition-all">
                 <div class="flex items-center justify-between gap-2 pb-2.5 border-b border-slate-100">
                     <div class="flex items-center gap-2 min-w-0">

@@ -66,8 +66,12 @@
                     </span>
                     {% endif %}
                 </div>
-                <p class="text-xs text-slate-500 font-medium mt-1">
-                    {{ visit.contact.name }} • {{ visit.date|date:"d/m/Y" }} • المسؤول: {{ visit.owner.get_full_name|default:visit.owner.username }}
+                <p class="text-xs text-slate-500 font-medium mt-1 flex items-center gap-1.5 flex-wrap">
+                    <span>{{ visit.contact.name }}</span>
+                    {% if visit.contact.is_gold %}
+                    <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-300"><span class="material-symbols-outlined text-[12px]">workspace_premium</span>Gold</span>
+                    {% endif %}
+                    <span>• {{ visit.date|date:"d/m/Y" }} • المسؤول: {{ visit.owner.get_full_name|default:visit.owner.username }}</span>
                 </p>
             </div>
         </div>

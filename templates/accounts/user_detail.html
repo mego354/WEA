@@ -163,7 +163,7 @@
                             {% for v in vaults %}
                             <li class="font-semibold text-slate-800 flex items-center justify-between">
                                 <span>{{ v.name }}</span>
-                                <span class="font-mono text-emerald-700 font-bold">{{ v.current_balance|floatformat:2 }} ج.م</span>
+                                <span class="font-mono {% if v.current_balance < 0 %}text-rose-700{% else %}text-emerald-700{% endif %} font-bold"><span dir="ltr" class="inline-block">{{ v.current_balance|floatformat:2 }}</span> ج.م{% if v.current_balance < 0 %} <span class="px-1 py-0.5 rounded text-[9px] font-bold bg-rose-50 text-rose-700 border border-rose-200 font-sans">عجز</span>{% endif %}</span>
                             </li>
                             {% endfor %}
                         </ul>

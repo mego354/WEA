@@ -372,6 +372,14 @@ class VisitTemplateQuestion(models.Model):
     conditional_trigger_value = models.CharField(max_length=255, blank=True, default='', verbose_name="قيمة الإجابة المشروطة")
     stage = models.CharField(max_length=50, choices=STAGES, default='end_only', verbose_name="مرحلة السؤال")
     order = models.PositiveIntegerField(default=1, verbose_name="الترتيب")
+    system_key = models.CharField(
+        max_length=50,
+        blank=True,
+        default='',
+        db_index=True,
+        verbose_name="المفتاح النظامي للسؤال",
+        help_text="معرّف ثابت للسؤال (مثل visit_outcome) لربط التحليلات بغض النظر عن تعديل النص أو الترتيب.",
+    )
     is_active = models.BooleanField(default=True, verbose_name="نشط")
     restrict_products = models.BooleanField(
         default=False,
@@ -390,6 +398,25 @@ class VisitTemplateQuestion(models.Model):
         verbose_name = "سؤال استبيان الزيارة"
         verbose_name_plural = "أسئلة استبيانات الزيارات"
         ordering = ['order', 'id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['template', 'system_key'],
+                condition=~models.Q(system_key=''),
+                name='unique_template_question_system_key',
+            ),
+        ]
+
+    def clean(self):
+        super().clean()
+        if self.system_key and self.template_id:
+            dup = VisitTemplateQuestion.objects.filter(
+                template_id=self.template_id,
+                system_key=self.system_key,
+            ).exclude(pk=self.pk).exists()
+            if dup:
+                raise ValidationError({
+                    'system_key': f"يوجد بالفعل سؤال آخر بالمفتاح النظامي '{self.system_key}' في هذا النموذج."
+                })
 
     def __str__(self):
         return f"{self.template.display_name_ar} - {self.text_ar}"
@@ -458,6 +485,11 @@ class VisitPlan(models.Model):
         ('approved', 'Approved'),
         ('disapproved', 'Disapproved'),
     ]
+    EDIT_STATUS_CHOICES = [
+        ('none', 'عادي'),
+        ('edit_requested', 'بانتظار موافقة التعديل'),
+        ('editing', 'قيد التعديل — الخطة غير نشطة'),
+    ]
 
     plan_id = models.CharField(max_length=50, unique=True, db_index=True, verbose_name="رقم الخطة")
     assignee = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='visit_plans', verbose_name="المسؤول")
@@ -468,6 +500,14 @@ class VisitPlan(models.Model):
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_visit_plans', verbose_name="معتمد بواسطة")
     approved_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الاعتماد")
     approval_notes = models.TextField(blank=True, default='', verbose_name="ملاحظات الاعتماد / الرفض")
+
+    edit_status = models.CharField(max_length=25, choices=EDIT_STATUS_CHOICES, default='none', db_index=True, verbose_name="حالة التعديل")
+    editing_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='active_editing_plans', verbose_name="المستخدم القائم بالتعديل")
+    editing_started_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ بدء التعديل")
+    revision = models.PositiveIntegerField(default=1, verbose_name="رقم الإصدار")
+    filter_snapshot = models.JSONField(default=dict, blank=True, verbose_name="فلاتر إنشاء الخطة")
+    templates_snapshot = models.JSONField(default=dict, blank=True, verbose_name="قوالب إنشاء الخطة")
+    copied_from = models.ForeignKey('self', on_delete=models.SET_NULL, null=True, blank=True, related_name='copied_plans', verbose_name="منسوخة من الخطة")
 
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_visit_plans', verbose_name="أنشئ بواسطة")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -542,6 +582,57 @@ class VisitPlan(models.Model):
         }
         return mapping.get(self.approval_status, 'bg-slate-100 text-slate-700')
 
+    @property
+    def is_editing(self):
+        return self.edit_status == 'editing'
+
+    @property
+    def is_edit_requested(self):
+        return self.edit_status == 'edit_requested'
+
+    @property
+    def is_editable_date(self):
+        return self.date >= timezone.localdate()
+
+    @property
+    def edit_status_display_ar(self):
+        return dict(self.EDIT_STATUS_CHOICES).get(self.edit_status, '')
+
+
+class VisitPlanEditRequest(models.Model):
+    STATUS_CHOICES = [
+        ('pending', 'بانتظار موافقة التعديل'),
+        ('approved', 'تمت الموافقة (قيد التعديل)'),
+        ('rejected', 'مرفوض'),
+        ('completed', 'مكتمل'),
+        ('cancelled', 'ملغى'),
+    ]
+
+    plan = models.ForeignKey(VisitPlan, on_delete=models.CASCADE, related_name='edit_requests', verbose_name="خطة الزيارات")
+    requested_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.PROTECT, related_name='visit_plan_edit_requests', verbose_name="مقدم الطلب")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_index=True, verbose_name="حالة الطلب")
+    request_reason = models.TextField(blank=True, default='', verbose_name="سبب طلب التعديل")
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='reviewed_visit_plan_edit_requests', verbose_name="تمت المراجعة بواسطة")
+    reviewed_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ المراجعة")
+    decision_notes = models.TextField(blank=True, default='', verbose_name="ملاحظات الموافقة / الرفض")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الطلب")
+    completed_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ إنهاء التعديل")
+
+    class Meta:
+        verbose_name = "طلب تعديل خطة زيارات"
+        verbose_name_plural = "طلبات تعديل خطط الزيارات"
+        ordering = ['-created_at', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['plan'],
+                condition=models.Q(status='pending'),
+                name='unique_pending_edit_req_per_plan',
+            ),
+        ]
+
+    def __str__(self):
+        return f"طلب تعديل #{self.pk} - {self.plan.plan_id} ({self.get_status_display()})"
+
 
 class Visit(models.Model):
     STATUS_CHOICES = [
@@ -594,7 +685,20 @@ class Visit(models.Model):
     status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='finished', db_index=True, verbose_name="الحالة")
     approval_status = models.CharField(max_length=30, choices=APPROVAL_CHOICES, default='pending', db_index=True, verbose_name="حالة الاعتماد")
     
+    OUTCOME_ELIGIBILITY_CHOICES = [
+        ('counted', 'محتسبة (زيارة ناجحة)'),
+        ('unsuccessful', 'غير محتسبة (زيارة غير ناجحة)'),
+        ('unknown', 'غير محددة (محتسبة افتراضياً)'),
+    ]
+
     is_successful = models.BooleanField(default=True, verbose_name="زيارة ناجحة")
+    outcome_eligibility = models.CharField(
+        max_length=16,
+        choices=OUTCOME_ELIGIBILITY_CHOICES,
+        default='unknown',
+        db_index=True,
+        verbose_name="أهلية الاحتساب التحليلي",
+    )
     doubled = models.BooleanField(default=False, verbose_name="زيارة مزدوجة")
     mode = models.CharField(max_length=50, default='checkin_checkout', verbose_name="الوضع")
     
@@ -668,11 +772,25 @@ class Visit(models.Model):
     class Meta:
         verbose_name = "زيارة"
         verbose_name_plural = "الزيارات"
-        ordering = ['-date', '-serial_num']
+        ordering = [
+            '-date',
+            models.F('ended_at').desc(nulls_last=True),
+            models.F('started_at').desc(nulls_last=True),
+            '-id',
+        ]
         indexes = [
             models.Index(fields=['date', 'status', 'is_planned'], name='visit_date_stat_plan_idx'),
             models.Index(fields=['owner', 'date', 'status'], name='visit_owner_date_stat_idx'),
             models.Index(fields=['contact', 'date', 'status'], name='visit_cont_date_stat_idx'),
+            models.Index(fields=['-date', '-ended_at'], name='visit_date_ended_idx'),
+            models.Index(
+                fields=['date', 'status', 'approval_status', 'outcome_eligibility'],
+                name='visit_analytics_period_idx',
+            ),
+            models.Index(
+                fields=['contact', 'status', 'approval_status', 'outcome_eligibility', '-date'],
+                name='visit_contact_last_qual_idx',
+            ),
         ]
         constraints = [
             models.UniqueConstraint(

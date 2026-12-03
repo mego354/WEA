@@ -1,4 +1,4 @@
-﻿import datetime
+import datetime
 from decimal import Decimal
 from django.db import models
 from django.db.models import Sum, Count, Max, Min, Q, Avg, F, Case, When, Value, DecimalField, IntegerField
@@ -172,9 +172,9 @@ def _normalize_legacy_filters(user, start_date, end_date, filters=None):
         account_types.append(str(filters['account_type']).strip())
     account_types = [t for t in account_types if t and t.lower() not in ('all', 'nan', 'none')]
 
-    account_status = (filters.get('account_status') or 'all').strip().lower()
+    account_status = (filters.get('account_status') or 'customer').strip().lower()
     if account_status not in ('all', 'customer', 'lead'):
-        account_status = 'all'
+        account_status = 'customer'
 
     contact_id = None
     if filters.get('contact_id'):
@@ -214,8 +214,19 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
     rf_cur = _normalize_legacy_filters(user, start_date, end_date, filters)
     rf_prior = dict(rf_cur, start_date=prior_start, end_date=prior_end)
 
-    cur_bundle = VisitAnalyticsService.get_analytics_bundle(user, rf_cur, include_daily_series=True)
-    prior_bundle = VisitAnalyticsService.get_analytics_bundle(user, rf_prior, include_daily_series=False)
+    cur_scoped = VisitAnalyticsService.build_scoped_querysets(user, rf_cur)
+    prior_scoped = VisitAnalyticsService.build_scoped_querysets(user, rf_prior)
+
+    cur_bundle = VisitAnalyticsService.get_analytics_bundle(
+        user, rf_cur, include_daily_series=True, include_groups=True, precomputed_scoped=cur_scoped
+    )
+    prior_bundle = VisitAnalyticsService.get_analytics_bundle(
+        user, rf_prior, include_daily_series=False, include_groups=False, precomputed_scoped=prior_scoped
+    )
+
+    from accounts.permissions import has_perm_or_admin
+    can_view_orders = has_perm_or_admin(user, 'sales:orders/list')
+    can_view_collections = has_perm_or_admin(user, 'sales:collections/list')
 
     # Commercial & Coaching scoped querysets
     if rf_cur.get('unauthorized_filter'):
@@ -226,15 +237,24 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
         cur_completed_visits_qs = Visit.objects.none()
         prior_completed_visits_qs = Visit.objects.none()
     else:
-        _, cur_period_visits, _, _ = VisitAnalyticsService.build_scoped_querysets(user, rf_cur)
-        _, prior_period_visits, _, _ = VisitAnalyticsService.build_scoped_querysets(user, rf_prior)
-        cur_completed_visits_qs = Visit.objects.filter(id__in=cur_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
-        prior_completed_visits_qs = Visit.objects.filter(id__in=prior_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
+        _, cur_period_visits, _, _ = cur_scoped
+        _, prior_period_visits, _, _ = prior_scoped
+        has_m2m_geo = bool(rf_cur.get('area_ids') or rf_cur.get('brick_ids') or rf_cur.get('rep_id'))
+        if has_m2m_geo:
+            cur_completed_visits_qs = Visit.objects.filter(id__in=cur_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
+            prior_completed_visits_qs = Visit.objects.filter(id__in=prior_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
+        else:
+            cur_completed_visits_qs = cur_period_visits.filter(COMPLETED_VISIT_Q)
+            prior_completed_visits_qs = prior_period_visits.filter(COMPLETED_VISIT_Q)
 
-        orders_qs = get_scoped_queryset(
-            SalesOrder.objects.exclude(status__in=['cancelled', 'rejected']), user, 'salesorder'
+        orders_qs = (
+            get_scoped_queryset(SalesOrder.objects.exclude(status__in=['cancelled', 'rejected']), user, 'salesorder')
+            if can_view_orders else SalesOrder.objects.none()
         )
-        collections_qs = get_scoped_queryset(Collection.objects.all(), user, 'collection')
+        collections_qs = (
+            get_scoped_queryset(Collection.objects.all(), user, 'collection')
+            if can_view_collections else Collection.objects.none()
+        )
         expenses_qs = get_scoped_queryset(VisitExpense.objects.all(), user, 'visitexpense')
         coaching_qs = get_scoped_queryset(CoachingEvaluation.objects.all(), user, 'coachingevaluation')
 
@@ -274,12 +294,20 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
         visits_with_detailing = det_agg['det_vis'] or 0
         avg_detailing = safe_div(detailing_count, visits_with_detailing, 1)
 
-        o_agg = orders_qs.filter(order_date__gte=s_date, order_date__lte=e_date).aggregate(
-            cnt=Count('id', distinct=True), total=Sum('grand_total')
-        )
-        c_agg = collections_qs.filter(collection_date__gte=s_date, collection_date__lte=e_date).aggregate(
-            cnt=Count('id', distinct=True), total=Sum('amount')
-        )
+        if can_view_orders:
+            o_agg = orders_qs.filter(order_date__gte=s_date, order_date__lte=e_date).aggregate(
+                cnt=Count('id', distinct=True), total=Sum('grand_total')
+            )
+        else:
+            o_agg = {'cnt': 0, 'total': Decimal('0.00')}
+        if can_view_collections:
+            c_agg = collections_qs.filter(collection_date__gte=s_date, collection_date__lte=e_date).aggregate(
+                cnt=Count('id', distinct=True), total=Sum('amount')
+            )
+        else:
+            c_agg = {'cnt': 0, 'total': Decimal('0.00')}
+        # Visit expenses intentionally include ALL finished non-disapproved visits (including unsuccessful),
+        # because field expenses reflect actual money spent regardless of visit outcome.
         e_total = expenses_qs.filter(
             visit__date__gte=s_date, visit__date__lte=e_date, visit__status='finished'
         ).exclude(visit__approval_status='disapproved').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')

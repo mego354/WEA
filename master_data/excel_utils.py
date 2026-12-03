@@ -169,34 +169,29 @@ def export_to_excel_response(
             
             row_values.append(sanitize_excel_cell(val))
 
-        for col_idx, val in enumerate(row_values, start=1):
-            ws.cell(row=row_idx, column=col_idx, value=val)
-        ws.row_dimensions[row_idx].height = 22
-        
-        # Style Data Cells
         is_even = (row_idx % 2 == 0)
         current_fill = white_row_fill if is_even else alt_row_fill
+        ws.row_dimensions[row_idx].height = 22
 
-        for col_idx, col in enumerate(columns, start=1):
-            cell = ws.cell(row=row_idx, column=col_idx)
+        # Precompute reusable Alignment objects per horizontal preference
+        _align_cache = {}
+        for col_idx, (col, val) in enumerate(zip(columns, row_values), start=1):
+            cell = ws.cell(row=row_idx, column=col_idx, value=val)
             cell.font = regular_font
             cell.fill = current_fill
             cell.border = cell_border
 
-            # Alignment based on data type or column preference
-            align_pref = col.get('align')
-            if align_pref:
-                cell.alignment = Alignment(horizontal=align_pref, vertical="center")
-            elif isinstance(cell.value, (int, float)):
-                cell.alignment = Alignment(horizontal="right", vertical="center")
-            else:
-                cell.alignment = Alignment(horizontal="right", vertical="center")
+            align_pref = col.get('align') or 'right'
+            align_obj = _align_cache.get(align_pref)
+            if align_obj is None:
+                align_obj = Alignment(horizontal=align_pref, vertical="center")
+                _align_cache[align_pref] = align_obj
+            cell.alignment = align_obj
 
-            # Number Formatting
             num_format = col.get('format')
             if num_format:
                 cell.number_format = num_format
-            elif isinstance(cell.value, float):
+            elif isinstance(val, float):
                 cell.number_format = '#,##0.00'
 
         row_idx += 1
@@ -421,7 +416,13 @@ def export_multisheet_excel_response(
                 cell.fill = current_fill
                 cell.border = cell_border
                 align_pref = col.get('align') or 'right'
-                cell.alignment = Alignment(horizontal=align_pref, vertical="center")
+                if '_ms_align_cache' not in locals():
+                    _ms_align_cache = {}
+                align_obj = _ms_align_cache.get(align_pref)
+                if align_obj is None:
+                    align_obj = Alignment(horizontal=align_pref, vertical="center")
+                    _ms_align_cache[align_pref] = align_obj
+                cell.alignment = align_obj
                 num_fmt = col.get('format')
                 if num_fmt:
                     cell.number_format = num_fmt

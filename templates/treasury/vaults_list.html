@@ -226,6 +226,14 @@
                                         <span>تحويل</span>
                                     </a>
                                     {% endif %}
+                                    {% if v.can_settle %}
+                                    <button type="button"
+                                            onclick="openVaultZeroSettleModal('{% url 'vault_settle' v.id %}', '{{ v.name|escapejs }}', '{{ v.current_balance|stringformat:'.2f' }}')"
+                                            class="w-full text-right px-3.5 py-2 text-amber-700 hover:bg-amber-50 flex items-center gap-2">
+                                        <span class="material-symbols-outlined text-base text-amber-600">balance</span>
+                                        <span>تصفير الرصيد</span>
+                                    </button>
+                                    {% endif %}
                                     {% if can_manage %}
                                     <div class="my-1 border-t border-slate-100"></div>
                                     <a href="{% url 'vault_edit' v.id %}" class="w-full text-right px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2">
@@ -333,4 +341,7 @@
         </div>
     </form>
 </aside>
+{% if can_settle_vault %}
+{% include 'treasury/_vault_settle_modal.html' %}
+{% endif %}
 {% endblock %}

@@ -171,7 +171,7 @@ def performance_overview_accounts_api(request):
     Strictly scoped AJAX endpoint powering the Visited / Unvisited / All Eligible
     accounts drill-down table with server-side pagination, search, and sorting.
     """
-    rf = resolve_performance_filters(request, default_preset='this_month')
+    rf = resolve_performance_filters(request, default_preset='this_month', include_ui_options=False)
     tab = (request.GET.get('tab') or 'visited').strip().lower()
     if tab not in ('visited', 'unvisited', 'all'):
         tab = 'visited'
@@ -242,7 +242,7 @@ def performance_overview_export(request):
     single-sheet grouped Excel layout (Decision 1), visually grouped PDF layout,
     date-range safeguard, and SecurityAuditLog recording.
     """
-    rf = resolve_performance_filters(request, default_preset='this_month')
+    rf = resolve_performance_filters(request, default_preset='this_month', include_ui_options=False)
     span_days = (rf['end_date'] - rf['start_date']).days + 1
     if span_days > MAX_EXPORT_RANGE_DAYS:
         msg = f"لا يمكن تصدير فترة تزيد عن {MAX_EXPORT_RANGE_DAYS} يوماً في ملف واحد. يرجى تضييق النطاق الزمني."
@@ -326,6 +326,7 @@ def performance_overview_export(request):
         summary_rows = [
             _srow('أيام العمل الفعلية', analytics['working_days'], prior_an.get('working_days', 0), f"من {analytics['calendar_days']} يوم تقويمي"),
             _srow('إجمالي الزيارات المكتملة', analytics['total_completed_visits'], prior_an.get('total_completed_visits', 0), f"مخططة: {analytics['planned_completed']} ({analytics['planned_share_pct']}%) | غير مخططة: {analytics['unplanned_completed']} ({analytics['unplanned_share_pct']}%)"),
+            _srow('الزيارات المنتهية غير الناجحة', analytics.get('unsuccessful_finished_visits', 0), prior_an.get('unsuccessful_finished_visits', 0), 'إحصائية منفصلة غير محتسبة ضمن الزيارات الناجحة أو التغطية'),
             {
                 'metric': 'نسبة المخطط مقابل غير المخطط',
                 'val': f"{analytics['planned_share_pct']}% / {analytics['unplanned_share_pct']}%",

@@ -594,6 +594,15 @@
                             <option value="لا">لا</option>
                         </select>
                     </div>
+                    {% if can_manage_gold %}
+                    <div class="md:col-span-2">
+                        <label class="inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer min-h-[44px]">
+                            <input type="checkbox" name="is_gold" value="1" class="w-4 h-4 rounded text-amber-600 focus:ring-amber-500 border-amber-300">
+                            <span class="material-symbols-outlined text-base text-amber-600">workspace_premium</span>
+                            <span class="text-xs font-bold text-amber-900">تعيين كحساب ذهبي (Gold)</span>
+                        </label>
+                    </div>
+                    {% endif %}
                 </div>
             </div>
         </div>

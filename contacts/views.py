@@ -244,6 +244,16 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
     elif account_type and account_type != 'all':
         qs = qs.filter(account_type=account_type)
 
+    is_gold_filter = (request.GET.get('is_gold') or '').strip().lower()
+    if is_gold_filter in ('yes', '1', 'true', 'gold'):
+        is_gold_filter = 'yes'
+        qs = qs.filter(is_gold=True)
+    elif is_gold_filter in ('no', '0', 'false', 'non_gold'):
+        is_gold_filter = 'no'
+        qs = qs.filter(is_gold=False)
+    else:
+        is_gold_filter = ''
+
     if search:
         from master_data.search_utils import filter_by_arabic_search
         qs = filter_by_arabic_search(
@@ -276,6 +286,10 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
             active_filters.append({'label': 'نوع الحساب', 'value': at, 'param': 'account_type', 'remove_value': at})
     elif account_type and account_type != 'all':
         active_filters.append({'label': 'نوع الحساب', 'value': account_type, 'param': 'account_type'})
+    if is_gold_filter == 'yes':
+        active_filters.append({'label': 'التصنيف الذهبي', 'value': 'Gold فقط', 'param': 'is_gold'})
+    elif is_gold_filter == 'no':
+        active_filters.append({'label': 'التصنيف الذهبي', 'value': 'غير Gold', 'param': 'is_gold'})
     active_filters.extend(creator_chips)
     active_filters.extend(responsible_chips)
 
@@ -289,6 +303,7 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
         'specialty': specialty,
         'account_types_selected': account_types_selected,
         'account_type': account_type,
+        'is_gold': is_gold_filter,
         'show_inactive': show_inactive,
         'governorates': governorates,
         'scoped_bricks': scoped_bricks,
@@ -457,6 +472,8 @@ def contacts_list(request):
         'current_specialty': specialty,
         'current_account_type': account_type,
         'selected_account_types': account_types_selected,
+        'current_is_gold': f_state['is_gold'],
+        'can_manage_gold': has_perm_or_admin(request.user, 'contacts:contacts/manage_gold'),
         'current_show_inactive': show_inactive,
         'view_mode': view_mode,
         'filter_querystring': filter_querystring,
@@ -544,11 +561,16 @@ def contact_detail(request, pk):
         has_perm_or_admin(request.user, 'contacts:contacts/delete')
         and can_user_access_object(request.user, contact, 'delete')
     )
+    can_manage_gold = (
+        has_perm_or_admin(request.user, 'contacts:contacts/manage_gold')
+        and can_user_access_object(request.user, contact, 'edit')
+    )
 
     context = {
         'contact': contact,
         'can_edit_contact': can_edit_contact,
         'can_delete_contact': can_delete_contact,
+        'can_manage_gold': can_manage_gold,
         'active_tab': active_tab,
         'addresses': addresses,
         'communication_methods': communication_methods,
@@ -637,6 +659,8 @@ def contact_create(request):
         visit_timing = request.POST.get('visit_timing', '').strip()
         job_title = request.POST.get('job_title', '').strip()
         is_kol = request.POST.get('is_kol') in ['نعم', 'true', 'on']
+        can_manage_gold = has_perm_or_admin(request.user, 'contacts:contacts/manage_gold')
+        is_gold = (request.POST.get('is_gold') in ['نعم', 'true', 'on', '1']) if can_manage_gold else False
 
         # Financial Details
         credit_limit_raw = request.POST.get('credit_limit', '0.00')
@@ -719,6 +743,7 @@ def contact_create(request):
             visit_timing=visit_timing,
             job_title=job_title,
             is_kol=is_kol,
+            is_gold=is_gold,
             credit_limit=credit_limit,
             credit_period_days=credit_period_days,
             status=status_val,
@@ -862,6 +887,7 @@ def contact_create(request):
                 'contact_type': contact.contact_type,
                 'is_customer': contact.is_customer,
                 'is_supplier': contact.is_supplier,
+                'is_gold': contact.is_gold,
                 'mobile': contact.mobile,
                 'custom_values': custom_values,
             },
@@ -894,6 +920,7 @@ def render_create_form(request, errors=None):
         'specialties': SPECIALTIES,
         'account_types': ACCOUNT_TYPES,
         'country_codes': COUNTRY_CODES,
+        'can_manage_gold': has_perm_or_admin(request.user, 'contacts:contacts/manage_gold'),
         'errors': errors or {}
     }
     return render(request, 'contacts/contact_create.html', context)
@@ -926,6 +953,7 @@ def contact_edit(request, pk):
             'mobile': contact.mobile,
             'phone': contact.phone,
             'email': contact.email,
+            'is_gold': contact.is_gold,
             'custom_values': dict(contact.custom_values or {}),
         }
 
@@ -962,6 +990,10 @@ def contact_edit(request, pk):
         contact.visit_timing = request.POST.get('visit_timing', '').strip()
         contact.job_title = request.POST.get('job_title', '').strip()
         contact.is_kol = request.POST.get('is_kol') in ['نعم', 'true', 'on']
+        can_manage_gold = has_perm_or_admin(request.user, 'contacts:contacts/manage_gold')
+        prev_is_gold = contact.is_gold
+        if can_manage_gold and ('is_gold' in request.POST or 'is_gold_present' in request.POST):
+            contact.is_gold = request.POST.get('is_gold') in ['نعم', 'true', 'on', '1']
 
         # Preserve existing location if not modified or keep valid new coordinates
         old_lat = contact.latitude
@@ -1273,6 +1305,7 @@ def contact_edit(request, pk):
             'mobile': contact.mobile,
             'phone': contact.phone,
             'email': contact.email,
+            'is_gold': contact.is_gold,
             'custom_values': dict(contact.custom_values or {}),
         }
         AuditLogService.log(
@@ -1293,6 +1326,27 @@ def contact_edit(request, pk):
             notes='تم حفظ التعديلات والبيانات المخصصة بنجاح',
             performed_by=request.user
         )
+        if prev_is_gold != contact.is_gold:
+            gold_label = 'تعيين كعميل ذهبي (Gold)' if contact.is_gold else 'إلغاء تصنيف العميل الذهبي (Gold)'
+            AuditLogService.log(
+                action='update',
+                action_type='CONTACT_GOLD_UPDATED',
+                module='contacts',
+                user=request.user,
+                record_id=contact.id,
+                record_name=f"{contact.name} (#{contact.serial_num})",
+                description=f"{gold_label}: {contact.name} (#{contact.serial_num})",
+                previous_values={'is_gold': prev_is_gold},
+                new_values={'is_gold': contact.is_gold},
+                request=request,
+            )
+            ContactActivity.objects.create(
+                contact=contact,
+                activity_type='update',
+                title=gold_label,
+                notes=f"تم تغيير تصنيف Gold من {'نعم' if prev_is_gold else 'لا'} إلى {'نعم' if contact.is_gold else 'لا'}",
+                performed_by=request.user,
+            )
 
         messages.success(request, f"تم تحديث بيانات جهة الاتصال '{contact.name}' بنجاح.")
         return redirect('contact_detail', pk=contact.id)
@@ -1435,6 +1489,7 @@ def render_edit_form(request, contact, errors=None):
         'phone_code': phone_code,
         'phone_num': phone_num,
         'phone_code_known': phone_code in known_country_codes,
+        'can_manage_gold': has_perm_or_admin(request.user, 'contacts:contacts/manage_gold'),
         'errors': errors or {}
     }
     return render(request, 'contacts/contact_edit.html', context)
@@ -1530,6 +1585,72 @@ def contact_update_status(request, pk):
                 return JsonResponse({'status': 'error', 'message': 'حالة جهة الاتصال المطلوبة غير صالحة.'}, status=400)
             messages.error(request, "تعذر تغيير الحالة: القيمة المرسلة غير صالحة.")
     return redirect('contact_detail', pk=pk)
+
+
+@require_permission('contacts:contacts/manage_gold')
+def contact_toggle_gold(request, pk):
+    """
+    Toggle or explicitly set `Contact.is_gold` classification.
+    POST-only, gated by `contacts:contacts/manage_gold` + contact manage DataScope.
+    """
+    is_ajax = (
+        request.headers.get('x-requested-with') == 'XMLHttpRequest'
+        or 'application/json' in request.headers.get('accept', '')
+    )
+    if request.method != 'POST':
+        return JsonResponse({'success': False, 'error': 'MethodNotAllowed', 'message': 'يجب استخدام طلب POST.'}, status=405)
+
+    contact = get_object_or_404(Contact, pk=pk)
+    if not can_user_access_object(request.user, contact, 'edit'):
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': 'غير مصرح لك بتعديل تصنيف Gold لجهة اتصال خارج نطاقك.'}, status=403)
+        return render_forbidden_response(request, "غير مصرح لك بتعديل تصنيف Gold لجهة اتصال خارج نطاقك.")
+
+    prev_is_gold = bool(contact.is_gold)
+    raw_val = request.POST.get('is_gold')
+    if raw_val is not None and str(raw_val).strip() != '':
+        new_is_gold = str(raw_val).strip().lower() in ('1', 'true', 'yes', 'on', 'نعم')
+    else:
+        new_is_gold = not prev_is_gold
+
+    if new_is_gold != prev_is_gold:
+        contact.is_gold = new_is_gold
+        contact.save(update_fields=['is_gold', 'updated_at'])
+
+        gold_label = 'تعيين كحساب ذهبي (Gold)' if new_is_gold else 'إلغاء تصنيف الحساب الذهبي (Gold)'
+        AuditLogService.log(
+            action='update',
+            action_type='CONTACT_GOLD_UPDATED',
+            module='contacts',
+            user=request.user,
+            record_id=contact.id,
+            record_name=f"{contact.name} (#{contact.serial_num})",
+            description=f"{gold_label}: {contact.name} (#{contact.serial_num})",
+            previous_values={'is_gold': prev_is_gold},
+            new_values={'is_gold': new_is_gold},
+            request=request,
+        )
+        ContactActivity.objects.create(
+            contact=contact,
+            activity_type='update',
+            title=gold_label,
+            notes=f"تم تغيير تصنيف Gold من {'نعم' if prev_is_gold else 'لا'} إلى {'نعم' if new_is_gold else 'لا'}",
+            performed_by=request.user,
+        )
+
+    msg = f"تم تعيين '{contact.name}' كحساب ذهبي (Gold) بنجاح." if contact.is_gold else f"تم إلغاء تصنيف Gold عن '{contact.name}'."
+    if is_ajax:
+        return JsonResponse({
+            'success': True,
+            'contact_id': contact.id,
+            'is_gold': bool(contact.is_gold),
+            'message': msg,
+        })
+    messages.success(request, msg)
+    next_url = (request.POST.get('next') or request.META.get('HTTP_REFERER') or '').strip()
+    if next_url.startswith('/'):
+        return redirect(next_url)
+    return redirect('contact_detail', pk=contact.pk)
 
 
 @require_permission('contacts:contacts/edit')
@@ -2113,6 +2234,7 @@ def contacts_export(request):
         {'header': 'الموبايل', 'key': lambda c: c.mobile or '', 'width': 18, 'align': 'center'},
         {'header': 'الهاتف', 'key': lambda c: c.phone or '', 'width': 18, 'align': 'center'},
         {'header': 'تصنيف العميل', 'key': lambda c: c.customer_category or '', 'width': 18, 'align': 'center'},
+        {'header': 'ذهبي (Gold)', 'key': lambda c: 'نعم' if c.is_gold else 'لا', 'width': 14, 'align': 'center'},
         {'header': 'التخصص', 'key': lambda c: c.specialty or '', 'width': 18, 'align': 'center'},
         {'header': 'نوع الاكونت', 'key': lambda c: c.account_type or '', 'width': 18, 'align': 'center'},
         {'header': 'الكود', 'key': lambda c: c.code or '', 'width': 16, 'align': 'center'},
@@ -2244,6 +2366,7 @@ def customers_search_api(request):
             'contact_type': c.contact_type,
             'contact_type_display': 'شخص' if c.contact_type == 'person' else 'منظمة',
             'category': c.customer_category or 'A',
+            'is_gold': bool(c.is_gold),
             'specialty': c.specialty or '',
             'account_type': c.account_type or '',
             'area_name': c.area.name if c.area else (main_addr.area.name if main_addr and main_addr.area else ''),

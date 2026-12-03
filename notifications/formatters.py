@@ -173,6 +173,7 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     'treasury.vault_deposit_withdraw': 'treasury.vault_detail',
     'treasury.transaction_reversed': 'treasury.vault_transactions',
     'treasury.vendor_balance_zeroed': 'treasury.vendor_transactions',
+    'treasury.vault_balance_settled': 'treasury.vault_detail',
     # Inventory (6)
     'inventory.transfer_requested': 'inventory.transfer_detail',
     'inventory.transfer_approved': 'inventory.transfer_detail',
@@ -190,6 +191,9 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     'activities.plan_submitted': 'activities.planned_visits',
     'activities.plan_approved': 'activities.planned_visits',
     'activities.plan_rejected': 'activities.planned_visits',
+    'activities.plan_edit_requested': 'activities.planned_visits',
+    'activities.plan_edit_approved': 'activities.planned_visits',
+    'activities.plan_edit_rejected': 'activities.planned_visits',
     'activities.agreement_created': 'activities.agreement_detail',
     'activities.agreement_approved': 'activities.agreement_detail',
     'activities.agreement_rejected': 'activities.agreement_detail',
@@ -476,6 +480,11 @@ def build_arabic_notification(
         title = f"تصفير رصيد المورد {sup_name}".strip()
         body = fallback_body or f"صفّر {actor_name} رصيد حساب المورد {sup_name} (تسوية غير نقدية)."
 
+    elif event_code == 'treasury.vault_balance_settled':
+        vault_name = getattr(target_obj, 'name', '') or record_name or ''
+        title = f"تصفير رصيد خزنة {vault_name}".strip() if vault_name else "تصفير رصيد خزنة نقدية"
+        body = fallback_body or f"قام {actor_name} بتصفير رصيد خزنة {vault_name} إلى 0.00 ج.م (تسوية رصيد)."
+
     # --- 4. INVENTORY ---
     elif event_code.startswith('inventory.transfer_'):
         ref = getattr(target_obj, 'reference_number', None) or record_name or ''
@@ -560,6 +569,16 @@ def build_arabic_notification(
         elif event_code == 'activities.plan_rejected':
             title = f"تم رفض خطة الزيارات #{plan_id}" if plan_id else "تم رفض خطة الزيارات"
             body = f"رفض {actor_name} خطة الزيارات" + (f" #{plan_id}" if plan_id else "") + ". يرجى مراجعة الخطة وتعديلها."
+        elif event_code == 'activities.plan_edit_requested':
+            meta['requires_action'] = True
+            title = f"طلب تعديل خطة الزيارات #{plan_id}" if plan_id else "طلب تعديل خطة زيارات"
+            body = fallback_body or (f"طلب {actor_name} تعديل خطة الزيارات" + (f" #{plan_id}" if plan_id else "") + "، يرجى المراجعة والموافقة أو الرفض.")
+        elif event_code == 'activities.plan_edit_approved':
+            title = f"تمت الموافقة على طلب تعديل الخطة #{plan_id}" if plan_id else "تمت الموافقة على تعديل خطة الزيارات"
+            body = fallback_body or (f"وافق {actor_name} على طلب تعديل خطة الزيارات" + (f" #{plan_id}" if plan_id else "") + ". يمكنك الآن التعديل ثم الضغط على «إنهاء التعديل وإرسال للاعتماد».")
+        elif event_code == 'activities.plan_edit_rejected':
+            title = f"تم رفض طلب تعديل الخطة #{plan_id}" if plan_id else "تم رفض طلب تعديل خطة الزيارات"
+            body = fallback_body or (f"رفض {actor_name} طلب تعديل خطة الزيارات" + (f" #{plan_id}" if plan_id else "") + ".")
 
     elif event_code.startswith('activities.agreement_'):
         agr_serial = getattr(target_obj, 'serial_num', None) or getattr(target_obj, 'pk', None) or ''

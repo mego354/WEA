@@ -106,6 +106,12 @@ def _handle_visit_kpis(user, rf, ctx):
             'tone': 'emerald',
         },
         {
+            'label': 'الزيارات المنتهية غير الناجحة',
+            'value': an.get('unsuccessful_finished_visits', 0),
+            'sub': 'غير محتسبة ضمن الزيارات الناجحة أو التغطية',
+            'tone': 'rose',
+        },
+        {
             'label': 'نسبة المخطط مقابل غير المخطط',
             'value': f"{an['planned_share_pct']}% / {an['unplanned_share_pct']}%",
             'sub': f"مخططة {an['planned_share_pct']}% | غير مخططة {an['unplanned_share_pct']}%",

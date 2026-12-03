@@ -84,12 +84,27 @@
                     <span class="text-[11px] text-slate-400 mt-1 block">سيتم إنشاء قيد رصيد افتتاحي رسمي تلقائياً عند إدخال قيمة أكبر من صفر.</span>
                 </div>
                 {% else %}
-                <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200 flex items-center justify-between">
+                <div class="p-3.5 {% if vault.current_balance < 0 %}bg-rose-50/60 border-rose-200{% else %}bg-slate-50 border-slate-200{% endif %} rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                     <div>
                         <span class="text-xs font-bold text-slate-500 block">الرصيد الحالي للخزنة:</span>
-                        <span class="text-lg font-black font-mono text-emerald-700">{{ vault.current_balance|floatformat:2 }} ج.م</span>
+                        <div class="flex items-center gap-1.5 flex-wrap mt-0.5">
+                            <span class="text-lg font-black font-mono {% if vault.current_balance < 0 %}text-rose-700{% else %}text-emerald-700{% endif %}">
+                                <span dir="ltr" class="inline-block">{{ vault.current_balance|floatformat:2 }}</span> ج.م{% if vault.current_balance < 0 %} <span class="px-1.5 py-0.5 rounded text-[11px] font-bold bg-rose-100 text-rose-700 border border-rose-200 font-sans align-middle">عجز</span>{% endif %}
+                            </span>
+                        </div>
                     </div>
-                    <span class="text-[11px] text-slate-400 font-medium">يتم تعديل الرصيد حصراً عبر القيود المالية وسندات القبض والصرف.</span>
+                    <div class="flex flex-col sm:items-end gap-1.5">
+                        {% if can_settle_vault and vault.current_balance != 0 %}
+                        <button type="button"
+                                onclick="openVaultZeroSettleModal('{% url 'vault_settle' vault.pk %}', '{{ vault.name|escapejs }}', '{{ vault.current_balance|stringformat:'.2f' }}')"
+                                class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[38px]">
+                            <span class="material-symbols-outlined text-base">balance</span>
+                            <span>تصفير الرصيد (تسوية إلى 0.00)</span>
+                        </button>
+                        {% else %}
+                        <span class="text-[11px] text-slate-400 font-medium">يتم تعديل الرصيد حصراً عبر القيود المالية وسندات القبض والصرف.</span>
+                        {% endif %}
+                    </div>
                 </div>
                 {% endif %}
 
@@ -120,4 +135,7 @@
         </form>
     </div>
 </div>
+{% if not is_create and can_settle_vault %}
+{% include 'treasury/_vault_settle_modal.html' %}
+{% endif %}
 {% endblock %}

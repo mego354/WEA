@@ -140,6 +140,7 @@
                 {% for a in selected_main_areas_chips %}<input type="hidden" name="area_id" value="{{ a.id }}">{% endfor %}
                 {% for b in selected_bricks_chips %}<input type="hidden" name="brick_id" value="{{ b.id }}">{% endfor %}
                 {% for at in selected_account_types %}<input type="hidden" name="account_type" value="{{ at }}">{% endfor %}
+                {% if current_is_gold %}<input type="hidden" name="is_gold" value="{{ current_is_gold }}">{% endif %}
                 <input type="text" name="search" value="{{ search_query }}" data-smart-search-module="contacts" placeholder="بحث"
                        class="w-full min-h-[40px] pl-9 pr-3 py-1.5 bg-white border border-slate-300 rounded-xl text-xs focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 text-slate-800">
                 <button type="submit" class="absolute left-2.5 top-2.5 text-slate-400 hover:text-brand-600" aria-label="بحث">
@@ -290,9 +291,14 @@
                                         {{ c.initials }}
                                     </div>
                                     <div class="min-w-0">
-                                        <a href="{% url 'contact_detail_overview' c.id %}" class="text-xs font-bold text-slate-900 hover:text-[#27bebe] truncate block transition-colors">
-                                            {{ c.name }}
-                                        </a>
+                                        <div class="flex items-center gap-1.5 flex-wrap">
+                                            <a href="{% url 'contact_detail_overview' c.id %}" class="text-xs font-bold text-slate-900 hover:text-[#27bebe] truncate transition-colors">
+                                                {{ c.name }}
+                                            </a>
+                                            {% if c.is_gold %}
+                                            <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-300 shrink-0" title="حساب ذهبي (Gold)"><span class="material-symbols-outlined text-[11px]">workspace_premium</span>Gold</span>
+                                            {% endif %}
+                                        </div>
                                         <span class="text-[10px] text-slate-400 font-mono block">[{{ c.formatted_number }}]</span>
                                     </div>
                                 </div>
@@ -391,9 +397,14 @@
                                     {{ c.initials }}
                                 </div>
                                 <div>
-                                    <a href="{% url 'contact_detail_overview' c.id %}" class="font-bold text-[#1e40af] hover:text-brand-600 hover:underline transition-colors block text-sm">
-                                        [{{ c.formatted_number }}] {{ c.name }}
-                                    </a>
+                                    <div class="flex items-center gap-1.5 flex-wrap">
+                                        <a href="{% url 'contact_detail_overview' c.id %}" class="font-bold text-[#1e40af] hover:text-brand-600 hover:underline transition-colors text-sm">
+                                            [{{ c.formatted_number }}] {{ c.name }}
+                                        </a>
+                                        {% if c.is_gold %}
+                                        <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-300 shrink-0" title="حساب ذهبي (Gold)"><span class="material-symbols-outlined text-[12px]">workspace_premium</span>Gold</span>
+                                        {% endif %}
+                                    </div>
                                     {% if c.parent_org %}
                                     <span class="text-[10px] text-slate-400">تابع لـ: {{ c.parent_org.name }}</span>
                                     {% endif %}
@@ -473,6 +484,16 @@
                                         <span>تعديل</span>
                                     </a>
                                     {% endif %}
+                                    {% if can_manage_gold %}
+                                    <form method="POST" action="{% url 'contact_toggle_gold' c.id %}" class="w-full">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                        <button type="submit" class="w-full flex items-center gap-2 px-3 py-2 text-xs text-amber-700 hover:bg-amber-50 text-right">
+                                            <span class="material-symbols-outlined text-base text-amber-600">workspace_premium</span>
+                                            <span>{% if c.is_gold %}إلغاء تصنيف Gold{% else %}تعيين كـ Gold{% endif %}</span>
+                                        </button>
+                                    </form>
+                                    {% endif %}
                                     {% if c.is_supplier and request.user|has_permission:'treasury:vendors/transactions' %}
                                     <a href="{% url 'vendor_transactions_list' %}?vendor_id={{ c.id }}" class="flex items-center gap-2 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">
                                         <span class="material-symbols-outlined text-base text-brand-600">receipt_long</span>
@@ -524,9 +545,14 @@
                         {{ c.initials }}
                     </div>
                     <div class="min-w-0">
-                        <a href="{% url 'contact_detail_overview' c.id %}" class="font-bold text-slate-900 hover:text-brand-600 block text-sm truncate">
-                            [{{ c.formatted_number }}] {{ c.name }}
-                        </a>
+                        <div class="flex items-center gap-1.5 flex-wrap">
+                            <a href="{% url 'contact_detail_overview' c.id %}" class="font-bold text-slate-900 hover:text-brand-600 text-sm truncate">
+                                [{{ c.formatted_number }}] {{ c.name }}
+                            </a>
+                            {% if c.is_gold %}
+                            <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-300 shrink-0"><span class="material-symbols-outlined text-[12px]">workspace_premium</span>Gold</span>
+                            {% endif %}
+                        </div>
                         <span class="text-xs text-slate-500">{{ c.relation_display }}</span>
                     </div>
                 </div>
@@ -551,6 +577,16 @@
                                 <span class="material-symbols-outlined text-base text-brand-600">edit</span>
                                 <span>تعديل</span>
                             </a>
+                            {% endif %}
+                            {% if can_manage_gold %}
+                            <form method="POST" action="{% url 'contact_toggle_gold' c.id %}" class="w-full">
+                                {% csrf_token %}
+                                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                <button type="submit" class="w-full flex items-center gap-2 px-3 py-2 text-xs text-amber-700 hover:bg-amber-50 text-right">
+                                    <span class="material-symbols-outlined text-base text-amber-600">workspace_premium</span>
+                                    <span>{% if c.is_gold %}إلغاء تصنيف Gold{% else %}تعيين كـ Gold{% endif %}</span>
+                                </button>
+                            </form>
                             {% endif %}
                             {% if c.is_supplier and request.user|has_permission:'treasury:vendors/transactions' %}
                             <a href="{% url 'vendor_transactions_list' %}?vendor_id={{ c.id }}" class="flex items-center gap-2 px-3 py-2 text-xs text-slate-700 hover:bg-slate-50">
@@ -696,6 +732,16 @@
 
         <!-- نوع الاكونت (اختيار متعدد) -->
         {% include 'components/account_type_multiselect.html' with component_id='contacts' field_name='account_type' available_account_types=account_types selected_account_types=selected_account_types label='نوع الاكونت (اختيار متعدد)' %}
+
+        <!-- تصنيف Gold -->
+        <div>
+            <label class="mat-like-label">التصنيف الذهبي (Gold)</label>
+            <select name="is_gold" class="mat-like-control">
+                <option value="" {% if not current_is_gold %}selected{% endif %}>الكل</option>
+                <option value="yes" {% if current_is_gold == 'yes' %}selected{% endif %}>Gold فقط</option>
+                <option value="no" {% if current_is_gold == 'no' %}selected{% endif %}>غير Gold</option>
+            </select>
+        </div>
 
         <!-- Buttons -->
         <div class="pt-4 flex items-center gap-3">

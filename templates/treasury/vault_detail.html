@@ -74,6 +74,14 @@
                         <span>تعديل الخزنة</span>
                     </a>
                     {% endif %}
+                    {% if can_settle_vault and vault.current_balance != 0 %}
+                    <button type="button"
+                            onclick="openVaultZeroSettleModal('{% url 'vault_settle' vault.pk %}', '{{ vault.name|escapejs }}', '{{ vault.current_balance|stringformat:'.2f' }}')"
+                            class="w-full text-right px-3.5 py-2 text-amber-700 hover:bg-amber-50 flex items-center gap-2">
+                        <span class="material-symbols-outlined text-base text-amber-600">balance</span>
+                        <span>تصفير رصيد الخزنة</span>
+                    </button>
+                    {% endif %}
                     {% if can_delete %}
                     <button type="button"
                             onclick="showConfirmDeleteModal({ action: '{% url 'vault_delete' vault.id %}', title: 'حذف الخزنة', itemName: '{{ vault.name|escapejs }}', message: 'هل أنت متأكد من رغبتك في حذف الخزنة {{ vault.name|escapejs }} نهائياً؟', relatedText: 'ملاحظة: لا يمكن حذف الخزنة إذا كانت بها حركات مالية مسجلة أو رصيد غير صفري.' })"
@@ -101,8 +109,8 @@
                 <span class="p-1.5 sm:p-2 {% if stats.current_balance < 0 %}bg-rose-50 text-rose-600{% else %}bg-emerald-50 text-emerald-600{% endif %} rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">payments</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black {% if stats.current_balance < 0 %}text-rose-700{% else %}text-emerald-700{% endif %} font-mono tracking-tight break-words leading-snug block" title="{{ stats.current_balance|floatformat:2|intcomma }} ج.م">
-                    <span dir="ltr" class="inline-block">{{ stats.current_balance|floatformat:2|intcomma }}</span> <span class="text-[10px] sm:text-xs font-normal">ج.م</span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black {% if stats.current_balance < 0 %}text-rose-700{% else %}text-emerald-700{% endif %} font-mono tracking-tight break-words leading-snug block" title="{{ stats.current_balance|floatformat:2|intcomma }} ج.م{% if stats.current_balance < 0 %} عجز{% endif %}">
+                    <span dir="ltr" class="inline-block">{{ stats.current_balance|floatformat:2|intcomma }}</span> <span class="text-[10px] sm:text-xs font-normal">ج.م</span>{% if stats.current_balance < 0 %} <span class="mr-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 align-middle font-sans">عجز</span>{% endif %}
                 </span>
                 <span class="text-[10px] sm:text-xs {% if stats.current_balance < 0 %}text-rose-600{% else %}text-emerald-600{% endif %} font-semibold block leading-tight mt-0.5">{% if stats.current_balance < 0 %}رصيد مكشوف (سالب){% else %}السيولة المتاحة{% endif %}</span>
             </div>
@@ -242,6 +250,11 @@
                                 <span class="material-symbols-outlined text-xs">arrow_downward</span>
                                 <span>إيداع</span>
                             </span>
+                            {% elif tx.transaction_type == 'settlement' %}
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                                <span class="material-symbols-outlined text-xs">balance</span>
+                                <span>تسوية رصيد</span>
+                            </span>
                             {% else %}
                             <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
                                 <span class="material-symbols-outlined text-xs">arrow_upward</span>
@@ -249,11 +262,11 @@
                             </span>
                             {% endif %}
                         </td>
-                        <td class="py-3 px-4 font-bold font-mono text-sm {% if tx.transaction_type == 'inflow' %}text-emerald-700{% else %}text-rose-600{% endif %}">
-                            {% if tx.transaction_type == 'inflow' %}+{% else %}-{% endif %}{{ tx.amount|floatformat:2|intcomma }} ج.م
+                        <td class="py-3 px-4 font-bold font-mono text-sm {% if tx.transaction_type == 'inflow' %}text-emerald-700{% elif tx.transaction_type == 'settlement' %}text-indigo-700{% else %}text-rose-600{% endif %}">
+                            {% if tx.transaction_type == 'inflow' %}+{{ tx.amount|floatformat:2|intcomma }} ج.م{% elif tx.transaction_type == 'settlement' %}{{ tx.amount|floatformat:2|intcomma }} ج.م{% if tx.previous_balance is not None %}<span class="block text-[10px] font-normal text-slate-500">قبل التسوية: <span dir="ltr" class="inline-block">{{ tx.previous_balance|floatformat:2|intcomma }}</span> ج.م</span>{% endif %}{% else %}-{{ tx.amount|floatformat:2|intcomma }} ج.م{% endif %}
                         </td>
                         <td class="py-3 px-4 font-mono font-bold {% if tx.running_balance < 0 %}text-rose-700{% else %}text-slate-900{% endif %} text-xs whitespace-nowrap">
-                            <span dir="ltr" class="inline-block">{{ tx.running_balance|floatformat:2|intcomma }}</span> ج.م
+                            <span dir="ltr" class="inline-block">{{ tx.running_balance|floatformat:2|intcomma }}</span> ج.م{% if tx.running_balance < 0 %} <span class="px-1 py-0.5 rounded text-[9px] font-bold bg-rose-50 text-rose-700 border border-rose-200 font-sans">عجز</span>{% endif %}
                         </td>
                         <td class="py-3 px-4 max-w-xs truncate" title="{{ tx.description }}">
                             {{ tx.description }}
@@ -285,5 +298,8 @@
     </div>
 
 </div>
+{% if can_settle_vault %}
+{% include 'treasury/_vault_settle_modal.html' %}
+{% endif %}
 {% endblock %}
 

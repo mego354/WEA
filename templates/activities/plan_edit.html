@@ -1,0 +1,545 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}تعديل خطة الزيارات {{ plan.plan_id }}{% endblock %}
+
+{% block breadcrumb %}
+    <a href="{% url 'home' %}" class="text-slate-400 hover:text-slate-600 transition-colors">الرئيسية</a>
+    <span class="material-symbols-outlined text-sm text-slate-300">chevron_left</span>
+    <a href="{% url 'planned_visits_list' %}" class="text-slate-400 hover:text-slate-600 transition-colors">خطة الزيارات</a>
+    <span class="material-symbols-outlined text-sm text-slate-300">chevron_left</span>
+    <span class="font-bold text-slate-800">تعديل الخطة {{ plan.plan_id }}</span>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto space-y-5">
+
+    <!-- Header Card -->
+    <div class="bg-white rounded-2xl border {% if is_controlled_session %}border-indigo-300{% else %}border-slate-200{% endif %} p-4 sm:p-5 shadow-xs space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div class="space-y-1.5">
+                <div class="flex items-center gap-2 flex-wrap">
+                    <h1 class="text-xl font-black text-slate-900 flex items-center gap-2">
+                        <span class="material-symbols-outlined text-[#27bebe]">edit_calendar</span>
+                        <span>تعديل خطة الزيارات</span>
+                    </h1>
+                    <span class="px-2.5 py-0.5 rounded-lg bg-teal-50 text-teal-800 border border-teal-200 text-xs font-bold font-mono">{{ plan.plan_id }}</span>
+                    {% if is_controlled_session %}
+                    <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-indigo-100 text-indigo-800 border border-indigo-300">
+                        <span class="material-symbols-outlined text-xs">edit_note</span>
+                        <span>قيد التعديل — الخطة غير نشطة</span>
+                    </span>
+                    {% else %}
+                    <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold border {% if plan.approval_status == 'approved' %}bg-emerald-50 text-emerald-700 border-emerald-200{% elif plan.approval_status == 'disapproved' %}bg-rose-50 text-rose-700 border-rose-200{% else %}bg-amber-50 text-amber-700 border-amber-200{% endif %}">
+                        {% if plan.approval_status == 'approved' %}معتمدة{% elif plan.approval_status == 'disapproved' %}مرفوضة{% else %}بانتظار الاعتماد{% endif %}
+                    </span>
+                    {% endif %}
+                </div>
+                <div class="flex flex-wrap items-center gap-3 text-xs text-slate-600">
+                    <span class="inline-flex items-center gap-1">
+                        <span class="material-symbols-outlined text-sm text-slate-400">person</span>
+                        <span>المسؤول: <strong class="text-slate-900">{{ plan.assignee.get_full_name|default:plan.assignee.username }}</strong></span>
+                    </span>
+                    <span class="inline-flex items-center gap-1 font-mono">
+                        <span class="material-symbols-outlined text-sm text-slate-400">calendar_today</span>
+                        <span>{{ plan.date|date:'Y-m-d' }}</span>
+                    </span>
+                    <span class="inline-flex items-center gap-1 font-mono text-slate-500">
+                        <span>المراجعة #{{ plan.revision }}</span>
+                    </span>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2 flex-wrap">
+                <a href="{{ back_url }}" class="inline-flex items-center gap-1 px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors min-h-[38px]">
+                    <span class="material-symbols-outlined text-sm">arrow_forward</span>
+                    <span>العودة للخطط</span>
+                </a>
+                <button type="button" onclick="openAddPlanCustomerModal()" class="inline-flex items-center gap-1 px-3 py-2 bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-xs font-bold rounded-xl transition-colors min-h-[38px]">
+                    <span class="material-symbols-outlined text-sm">person_add</span>
+                    <span>إضافة عميل للخطة</span>
+                </button>
+                {% if is_controlled_session %}
+                <form method="POST" action="{% url 'plan_finish_editing' plan.pk %}" class="inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ back_url }}">
+                    <button type="submit" class="inline-flex items-center gap-1 px-3.5 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[38px]">
+                        <span class="material-symbols-outlined text-sm">task_alt</span>
+                        <span>إنهاء التعديل وإرسال للاعتماد</span>
+                    </button>
+                </form>
+                {% endif %}
+                {% if can_cancel_editing and not is_controlled_session %}
+                <form method="POST" action="{% url 'plan_cancel_editing' plan.pk %}" class="inline" onsubmit="return confirm('إغلاق جلسة التعديل وإعادة الخطة لحالة قيد الاعتماد؟');">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ back_url }}">
+                    <button type="submit" class="inline-flex items-center gap-1 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl transition-colors min-h-[38px]">
+                        <span class="material-symbols-outlined text-sm">lock_reset</span>
+                        <span>إغلاق جلسة التعديل</span>
+                    </button>
+                </form>
+                {% endif %}
+            </div>
+        </div>
+
+        {% if is_controlled_session %}
+        <div class="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-900 flex items-center gap-2">
+            <span class="material-symbols-outlined text-base text-indigo-600 shrink-0">info</span>
+            <span>الخطة حالياً في وضع التعديل (غير نشطة ولا يمكن تنفيذ زياراتها). احفظ التعديلات ثم اضغط <strong>إنهاء التعديل وإرسال للاعتماد</strong>.</span>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Plan Comment Form -->
+    <form method="POST" action="{% url 'plan_edit_page' plan.pk %}" class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
+        {% csrf_token %}
+        <input type="hidden" name="expected_revision" value="{{ plan.revision }}">
+        <div class="flex flex-col sm:flex-row sm:items-end gap-3">
+            <div class="flex-1">
+                <label for="edit_plan_comment" class="block text-xs font-bold text-slate-700 mb-1">ملاحظات الخطة (Start) *</label>
+                <textarea id="edit_plan_comment" name="comment" rows="2" required
+                          class="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">{{ plan.comment }}</textarea>
+            </div>
+            <button type="submit" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px] shrink-0">
+                <span class="material-symbols-outlined text-base">save</span>
+                <span>حفظ الملاحظات</span>
+            </button>
+        </div>
+    </form>
+
+    <!-- Plan-Scoped Customer Filter Bar (STRICTLY plan_customers ∩ filters) -->
+    {% url 'plan_edit_page' plan.pk as edit_reset_url %}
+    {% include 'activities/_plan_customers_filter_bar.html' with filter_title='تنقية عملاء هذه الخطة فقط' reset_url=edit_reset_url %}
+
+    <!-- Plan Customers / Visits List -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+            <h2 class="text-sm font-black text-slate-900 flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-[#27bebe] text-lg">fact_check</span>
+                <span>زيارات الخطة ({{ visible_count }} من {{ total_plan_count }})</span>
+            </h2>
+            <div class="flex items-center gap-1.5 flex-wrap">
+                {% if rows %}
+                <button type="button" onclick="selectAllVisibleEditRows()" class="px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-teal-800 border border-teal-200 text-[11px] font-bold transition-colors">
+                    تحديد الكل (الظاهرين)
+                </button>
+                <button type="button" onclick="clearEditSelection()" class="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 text-[11px] font-bold transition-colors">
+                    مسح التحديد
+                </button>
+                {% endif %}
+                {% if not filter_state.has_active_filters and rows|length > 1 %}
+                <button type="button" id="save-order-btn" onclick="submitPlanItemsOrder()" class="hidden inline-flex items-center gap-1 px-3 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded-lg shadow-2xs transition-colors">
+                    <span class="material-symbols-outlined text-sm">swap_vert</span>
+                    <span>حفظ الترتيب الجديد</span>
+                </button>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- Bulk Action Toolbar (appears when >= 1 visit is selected) -->
+        <div id="edit-bulk-toolbar" class="hidden flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-rose-50/80 border border-rose-200 text-xs">
+            <div class="flex items-center gap-2 font-bold text-rose-900">
+                <span class="material-symbols-outlined text-base text-rose-600">checklist</span>
+                <span>تم تحديد <strong id="edit-selected-count" class="font-mono">0</strong> زيارة من النتائج الظاهرة</span>
+            </div>
+            <div class="flex items-center gap-1.5">
+                <button type="button" onclick="clearEditSelection()" class="px-2.5 py-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold transition-colors">
+                    مسح التحديد
+                </button>
+                <button type="button" onclick="confirmBulkDeleteEditVisits()" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-[11px] font-bold shadow-2xs transition-colors">
+                    <span class="material-symbols-outlined text-sm">delete_sweep</span>
+                    <span>حذف الزيارات المحددة</span>
+                </button>
+            </div>
+        </div>
+
+        {% if rows %}
+        <div id="plan-edit-items-container" class="space-y-2">
+            {% for r in rows %}
+            <div class="plan-edit-row flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/80 hover:border-[#27bebe]/50 transition-colors"
+                 data-item-id="{{ r.item_id }}">
+                <div class="flex items-center gap-3 min-w-0">
+                    {% if r.can_remove %}
+                    <input type="checkbox" value="{{ r.item_id }}" onchange="onEditRowCheckboxChanged(this)"
+                           aria-label="تحديد زيارة {{ r.contact_name }}"
+                           class="edit-visit-checkbox w-4 h-4 rounded border-slate-300 text-rose-600 focus:ring-rose-500 shrink-0 cursor-pointer">
+                    {% else %}
+                    <input type="checkbox" disabled title="زيارة مقفلة (بدأت أو اكتملت)"
+                           class="w-4 h-4 rounded border-slate-200 bg-slate-100 text-slate-300 shrink-0 cursor-not-allowed">
+                    {% endif %}
+                    <span class="row-order-badge w-6 h-6 rounded-full bg-slate-200 text-slate-700 flex items-center justify-center font-bold text-xs font-mono shrink-0">
+                        {{ r.order }}
+                    </span>
+                    <div class="min-w-0">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <span class="font-bold text-slate-900 text-xs">{{ r.contact_name }}</span>
+                            {% if r.is_gold %}
+                            <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-300">
+                                <span class="material-symbols-outlined text-[11px]">workspace_premium</span>Gold
+                            </span>
+                            {% endif %}
+                            {% if r.customer_category %}
+                            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">{{ r.customer_category }}</span>
+                            {% endif %}
+                        </div>
+                        <div class="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500 mt-0.5">
+                            <span>{{ r.account_type }}</span>
+                            {% if r.area_name %}• <span>{{ r.area_name }}</span>{% endif %}
+                            {% if r.brick_name %}• <span>{{ r.brick_name }}</span>{% endif %}
+                            {% if r.template_name %}• <span class="text-[#27bebe] font-medium">{{ r.template_name }}</span>{% endif %}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-center gap-1.5 flex-wrap shrink-0">
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border {{ r.visit_status_badge_class }}">{{ r.visit_status_display }}</span>
+                    {% if r.visit %}
+                    <a href="{% url 'visit_detail' r.visit.pk %}" class="inline-flex items-center gap-1 px-2 py-1 rounded-lg bg-white hover:bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold transition-colors" title="معاينة الزيارة">
+                        <span class="material-symbols-outlined text-xs">open_in_new</span>
+                        <span>#{{ r.visit.serial_num }}</span>
+                    </a>
+                    {% endif %}
+
+                    {% if not filter_state.has_active_filters and rows|length > 1 %}
+                    <button type="button" onclick="moveEditRow(this, -1)" class="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors" title="تحريك لأعلى" aria-label="تحريك لأعلى">
+                        <span class="material-symbols-outlined text-sm">arrow_upward</span>
+                    </button>
+                    <button type="button" onclick="moveEditRow(this, 1)" class="p-1.5 rounded-lg bg-white border border-slate-200 text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors" title="تحريك لأسفل" aria-label="تحريك لأسفل">
+                        <span class="material-symbols-outlined text-sm">arrow_downward</span>
+                    </button>
+                    {% endif %}
+
+                    {% if r.can_remove %}
+                    <form method="POST" action="{% url 'plan_edit_page' plan.pk %}" class="inline" onsubmit="return confirm('حذف زيارة العميل {{ r.contact_name|escapejs }} من هذه الخطة؟');">
+                        {% csrf_token %}
+                        <input type="hidden" name="expected_revision" value="{{ plan.revision }}">
+                        <input type="hidden" name="remove_item_ids" value="{{ r.item_id }}">
+                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                        <button type="submit" class="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-colors" title="إزالة من الخطة" aria-label="إزالة من الخطة">
+                            <span class="material-symbols-outlined text-sm">delete</span>
+                        </button>
+                    </form>
+                    {% else %}
+                    <span class="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-slate-100 text-slate-400 text-[10px] font-bold" title="زيارة بدأت أو اكتملت ولا يمكن حذفها">
+                        <span class="material-symbols-outlined text-xs">lock</span>
+                        <span>مقفلة</span>
+                    </span>
+                    {% endif %}
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+        {% else %}
+        <div class="p-6 text-center text-xs text-slate-400 bg-slate-50/50 rounded-xl border border-dashed border-slate-200">
+            <span class="material-symbols-outlined text-2xl text-slate-300 block mb-1">search_off</span>
+            <span>{% if filter_state.has_active_filters %}لا يوجد عملاء ضمن هذه الخطة يطابقون الفلتر المحدد.{% else %}لا توجد زيارات في هذه الخطة حالياً.{% endif %}</span>
+        </div>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Explicit Separate Modal: Add Eligible Customer to Plan (never mixed into plan-customer filters) -->
+<div id="addPlanCustomerModal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="addPlanCustTitle">
+    <div class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs" onclick="closeAddPlanCustomerModal()"></div>
+    <div class="fixed inset-0 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full p-5 space-y-4 relative z-10 max-h-[90vh] overflow-y-auto">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div class="flex items-center gap-2">
+                    <span class="w-9 h-9 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center material-symbols-outlined">person_add</span>
+                    <h3 id="addPlanCustTitle" class="text-sm font-black text-slate-900">إضافة عملاء جدد إلى الخطة {{ plan.plan_id }}</h3>
+                </div>
+                <button type="button" onclick="closeAddPlanCustomerModal()" class="p-1 text-slate-400 hover:text-slate-600 rounded-lg" aria-label="إغلاق">
+                    <span class="material-symbols-outlined">close</span>
+                </button>
+            </div>
+
+            <div class="flex gap-2">
+                <input type="text" id="add-modal-search-input" placeholder="ابحث عن عميل مؤهل بالاسم أو الكود..."
+                       oninput="searchAddableContacts()"
+                       class="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">
+                <select id="add-modal-gold-filter" onchange="searchAddableContacts()" class="rounded-xl border border-slate-200 px-2.5 py-2 text-xs bg-white">
+                    <option value="">الكل</option>
+                    <option value="yes">Gold فقط</option>
+                    <option value="no">غير Gold</option>
+                </select>
+            </div>
+
+            <div id="add-modal-results" class="space-y-1.5 max-h-[220px] overflow-y-auto pr-0.5">
+                <p class="text-xs text-slate-400 text-center py-4">جاري تحميل العملاء المؤهلين للإضافة...</p>
+            </div>
+
+            <div id="add-modal-templates-container" class="space-y-2"></div>
+
+            <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button type="button" onclick="closeAddPlanCustomerModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl">إلغاء</button>
+                <button type="button" id="add-modal-submit-btn" onclick="submitAddCustomersToPlan()" disabled
+                        class="px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] disabled:opacity-40 text-white text-xs font-bold rounded-xl shadow-xs">
+                    إضافة المحددين إلى الخطة
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+const EDIT_PLAN_URL = "{% url 'plan_edit_page' plan.pk %}";
+const EDIT_PLAN_REVISION = "{{ plan.revision }}";
+const CSRF_TOKEN = "{{ csrf_token }}";
+const addSelectedIds = new Set();
+const addContactTypeMap = new Map();
+const selectedEditItemIds = new Set();
+let addSearchTimer = null;
+
+function syncEditSelectionUI() {
+    document.querySelectorAll('.edit-visit-checkbox').forEach(cb => {
+        const checked = selectedEditItemIds.has(String(cb.value));
+        cb.checked = checked;
+        const row = cb.closest('.plan-edit-row');
+        if (row) {
+            row.classList.toggle('border-rose-300', checked);
+            row.classList.toggle('bg-rose-50/40', checked);
+        }
+    });
+    const toolbar = document.getElementById('edit-bulk-toolbar');
+    const countEl = document.getElementById('edit-selected-count');
+    if (countEl) countEl.textContent = String(selectedEditItemIds.size);
+    if (toolbar) toolbar.classList.toggle('hidden', selectedEditItemIds.size === 0);
+}
+
+function onEditRowCheckboxChanged(cb) {
+    const id = String(cb.value);
+    if (cb.checked) selectedEditItemIds.add(id);
+    else selectedEditItemIds.delete(id);
+    syncEditSelectionUI();
+}
+
+function selectAllVisibleEditRows() {
+    document.querySelectorAll('.edit-visit-checkbox').forEach(cb => {
+        if (!cb.disabled) selectedEditItemIds.add(String(cb.value));
+    });
+    syncEditSelectionUI();
+}
+
+function clearEditSelection() {
+    selectedEditItemIds.clear();
+    syncEditSelectionUI();
+}
+
+async function confirmBulkDeleteEditVisits() {
+    const count = selectedEditItemIds.size;
+    if (count === 0) return;
+    if (!confirm(`هل أنت متأكد من حذف ${count} زيارة محددة من الخطة؟ (لن تتأثر الزيارات غير المحددة أو المخفية بالفلتر)`)) {
+        return;
+    }
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
+    fd.append('expected_revision', EDIT_PLAN_REVISION);
+    selectedEditItemIds.forEach(id => fd.append('remove_item_ids', id));
+
+    try {
+        const resp = await fetch(EDIT_PLAN_URL, {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            body: fd,
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.success) {
+            window.ERPToast.error(data.message || 'تعذر حذف الزيارات المحددة.');
+            return;
+        }
+        window.ERPToast.success(data.message || `تم حذف ${data.removed_count} زيارة من الخطة.`);
+        window.location.reload();
+    } catch (e) {
+        window.ERPToast.error('حدث خطأ أثناء حذف الزيارات المحددة.');
+    }
+}
+
+function moveEditRow(btn, delta) {
+    const row = btn.closest('.plan-edit-row');
+    const container = document.getElementById('plan-edit-items-container');
+    if (!row || !container) return;
+    if (delta < 0 && row.previousElementSibling) {
+        container.insertBefore(row, row.previousElementSibling);
+    } else if (delta > 0 && row.nextElementSibling) {
+        container.insertBefore(row.nextElementSibling, row);
+    }
+    container.querySelectorAll('.plan-edit-row').forEach((el, idx) => {
+        const badge = el.querySelector('.row-order-badge');
+        if (badge) badge.textContent = String(idx + 1);
+    });
+    document.getElementById('save-order-btn')?.classList.remove('hidden');
+}
+
+async function submitPlanItemsOrder() {
+    const container = document.getElementById('plan-edit-items-container');
+    if (!container) return;
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
+    fd.append('expected_revision', EDIT_PLAN_REVISION);
+    container.querySelectorAll('.plan-edit-row').forEach(el => {
+        fd.append('ordered_item_ids', el.getAttribute('data-item-id'));
+    });
+    try {
+        const resp = await fetch(EDIT_PLAN_URL, {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            body: fd,
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.success) {
+            window.ERPToast.error(data.message || 'تعذر حفظ الترتيب.');
+            return;
+        }
+        window.ERPToast.success('تم حفظ ترتيب الزيارات بنجاح.');
+        window.location.reload();
+    } catch (e) {
+        window.ERPToast.error('حدث خطأ أثناء حفظ الترتيب.');
+    }
+}
+
+function openAddPlanCustomerModal() {
+    addSelectedIds.clear();
+    document.getElementById('add-modal-templates-container').innerHTML = '';
+    document.getElementById('add-modal-submit-btn').disabled = true;
+    document.getElementById('addPlanCustomerModal').classList.remove('hidden');
+    searchAddableContacts();
+}
+
+function closeAddPlanCustomerModal() {
+    document.getElementById('addPlanCustomerModal').classList.add('hidden');
+}
+
+function searchAddableContacts() {
+    clearTimeout(addSearchTimer);
+    addSearchTimer = setTimeout(async () => {
+        const q = (document.getElementById('add-modal-search-input')?.value || '').trim();
+        const isGold = (document.getElementById('add-modal-gold-filter')?.value || '').trim();
+        const params = new URLSearchParams({ action: 'search_add_contacts' });
+        if (q) params.set('contact_search', q);
+        if (isGold) params.set('is_gold', isGold);
+        const listEl = document.getElementById('add-modal-results');
+        try {
+            const resp = await fetch(`${EDIT_PLAN_URL}?${params.toString()}`, {
+                headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            });
+            const data = await resp.json();
+            const contacts = data.contacts || [];
+            if (!contacts.length) {
+                listEl.innerHTML = '<p class="text-xs text-slate-400 text-center py-4">لا يوجد عملاء مؤهلون متاحون للإضافة.</p>';
+                return;
+            }
+            const esc = window.erpEscapeHtml || (s => String(s ?? ''));
+            listEl.innerHTML = contacts.map(c => {
+                addContactTypeMap.set(String(c.id), c.account_type || 'عميل');
+                const checked = addSelectedIds.has(String(c.id)) ? 'checked' : '';
+                return `
+                    <label class="flex items-center gap-2.5 p-2 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-teal-50/40 cursor-pointer text-xs">
+                        <input type="checkbox" value="${esc(c.id)}" ${checked} onchange="toggleAddModalContact(this)"
+                               class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                        <div class="min-w-0 flex-1">
+                            <div class="flex items-center gap-1.5">
+                                <span class="font-bold text-slate-800 truncate">${esc(c.name)}</span>
+                                ${c.is_gold ? '<span class="px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-amber-100 text-amber-800 border border-amber-300">Gold</span>' : ''}
+                            </div>
+                            <div class="text-[10px] text-slate-500">${esc(c.account_type || 'عميل')}${c.brick_name ? ' • ' + esc(c.brick_name) : (c.area_name ? ' • ' + esc(c.area_name) : '')}</div>
+                        </div>
+                    </label>
+                `;
+            }).join('');
+        } catch (e) {
+            listEl.innerHTML = '<p class="text-xs text-rose-500 text-center py-4">تعذر تحميل قائمة العملاء.</p>';
+        }
+    }, 200);
+}
+
+async function toggleAddModalContact(cb) {
+    const id = String(cb.value);
+    if (cb.checked) addSelectedIds.add(id);
+    else addSelectedIds.delete(id);
+    await refreshAddModalTemplates();
+}
+
+async function refreshAddModalTemplates() {
+    const container = document.getElementById('add-modal-templates-container');
+    const submitBtn = document.getElementById('add-modal-submit-btn');
+    if (addSelectedIds.size === 0) {
+        container.innerHTML = '';
+        submitBtn.disabled = true;
+        return;
+    }
+    const groups = {};
+    addSelectedIds.forEach(id => {
+        const t = addContactTypeMap.get(id) || 'عميل';
+        if (!groups[t]) groups[t] = [];
+        groups[t].push(id);
+    });
+    const esc = window.erpEscapeHtml || (s => String(s ?? ''));
+    const blocks = [];
+    for (const [accType, ids] of Object.entries(groups)) {
+        const resp = await fetch(`{% url 'visit_templates_api' %}?account_type=${encodeURIComponent(accType)}&contact_ids=${ids.slice(0, 50).join(',')}`, {
+            headers: { 'X-Skip-Global-Loader': '1' },
+        });
+        const data = await resp.json();
+        const templates = data.templates || [];
+        let opts = `<option value="">-- اختر قالب الزيارة (${esc(accType)}) * --</option>`;
+        templates.forEach(t => {
+            opts += `<option value="${esc(t.id)}">${esc(t.display_name_ar || t.name)}</option>`;
+        });
+        blocks.push(`
+            <div class="p-2.5 rounded-xl bg-teal-50/50 border border-teal-200 space-y-1">
+                <div class="text-[11px] font-bold text-teal-900">قالب الزيارة لنوع (${esc(accType)}) — ${ids.length} عميل</div>
+                <select class="add-modal-template-select w-full rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs"
+                        data-type="${esc(accType)}" onchange="validateAddModalSubmit()">${opts}</select>
+            </div>
+        `);
+    }
+    container.innerHTML = blocks.join('');
+    validateAddModalSubmit();
+}
+
+function validateAddModalSubmit() {
+    const selects = document.querySelectorAll('.add-modal-template-select');
+    let ok = addSelectedIds.size > 0 && selects.length > 0;
+    selects.forEach(s => { if (!s.value) ok = false; });
+    document.getElementById('add-modal-submit-btn').disabled = !ok;
+}
+
+async function submitAddCustomersToPlan() {
+    const selects = document.querySelectorAll('.add-modal-template-select');
+    const templatesByType = {};
+    let missing = null;
+    selects.forEach(s => {
+        const k = s.getAttribute('data-type');
+        if (!s.value) missing = k;
+        else templatesByType[k] = s.value;
+    });
+    if (missing) {
+        window.ERPToast.warning(`يرجى اختيار قالب الزيارة للعملاء من نوع (${missing}).`);
+        return;
+    }
+    const fd = new FormData();
+    fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
+    fd.append('expected_revision', EDIT_PLAN_REVISION);
+    fd.append('templates_by_type', JSON.stringify(templatesByType));
+    if (selects.length > 0) fd.append('template_id', selects[0].value);
+    addSelectedIds.forEach(id => fd.append('add_contact_ids', id));
+
+    try {
+        const resp = await fetch(EDIT_PLAN_URL, {
+            method: 'POST',
+            headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+            body: fd,
+        });
+        const data = await resp.json();
+        if (!resp.ok || !data.success) {
+            window.ERPToast.error(data.message || 'تعذر إضافة العملاء إلى الخطة.');
+            return;
+        }
+        window.ERPToast.success(data.message || 'تمت إضافة العملاء بنجاح.');
+        window.location.reload();
+    } catch (e) {
+        window.ERPToast.error('حدث خطأ أثناء إضافة العملاء.');
+    }
+}
+</script>
+{% endblock %}

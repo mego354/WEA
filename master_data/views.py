@@ -141,50 +141,83 @@ def _build_visits_sunburst(queryset):
     )
 
 
-def _build_reps_sunburst(amount_field='current_balance', user=None, base_qs=None):
+def _build_reps_sunburst_pair(base_qs):
     """
-    Build a 2-ring ECharts Sunburst grouped accurately by Representative (inner ring)
-    -> Governorate/Account area (outer ring) with zero double-counting for multi-rep contacts.
+    Build BOTH 2-ring ECharts Sunbursts (current_balance & overdue_balance) grouped by
+    Representative -> Area in a single lightweight .values() pass + 1 M2M lookup.
     """
-    if base_qs is not None:
-        qs = base_qs.filter(**{f"{amount_field}__gt": 0})
-    else:
-        qs = CustomerAccount.objects.filter(**{f"{amount_field}__gt": 0})
-        if user:
-            qs = get_scoped_queryset(qs, user, 'customeraccount')
-
-    accounts = list(
-        qs.select_related(
-            'customer', 'customer__created_by', 'customer__area', 'customer__brick', 'customer__brick__parent'
-        ).prefetch_related('customer__assigned_team')
-    )
-
-    tree = {}
-    for acc in accounts:
-        val = float(getattr(acc, amount_field, 0) or 0)
-        if val <= 0:
-            continue
-        cust = acc.customer
-        team = list(cust.assigned_team.all())
-        primary_rep = team[0] if team else cust.created_by
-        rep_name = (primary_rep.name or primary_rep.username) if primary_rep else 'غير معين لمندوب'
-        area_name = (
-            cust.brick.name if cust.brick
-            else (cust.area.name if cust.area else 'منطقة عامة')
+    rows = list(
+        base_qs.filter(Q(current_balance__gt=0) | Q(overdue_balance__gt=0)).values(
+            'customer_id',
+            'current_balance',
+            'overdue_balance',
+            'customer__created_by__name',
+            'customer__created_by__username',
+            'customer__brick__name',
+            'customer__area__name',
         )
+    )
+    if not rows:
+        return [], []
 
-        node = tree.setdefault(rep_name, {'name': rep_name, 'children_map': {}})
-        node['children_map'][area_name] = node['children_map'].get(area_name, 0.0) + val
+    cust_ids = [r['customer_id'] for r in rows]
+    team_rep_map = {}
+    through_model = Contact.assigned_team.through
+    for i in range(0, len(cust_ids), 900):
+        chunk = cust_ids[i:i + 900]
+        for tr in (
+            through_model.objects.filter(contact_id__in=chunk)
+            .select_related('user')
+            .values('contact_id', 'user__name', 'user__username')
+            .order_by('id')
+        ):
+            cid = tr['contact_id']
+            if cid not in team_rep_map:
+                team_rep_map[cid] = tr['user__name'] or tr['user__username']
 
-    result = []
-    sorted_reps = sorted(tree.values(), key=lambda n: sum(n['children_map'].values()), reverse=True)[:8]
-    for node in sorted_reps:
-        children = [
-            {'name': a_name, 'value': round(a_val, 2)}
-            for a_name, a_val in sorted(node['children_map'].items(), key=lambda kv: kv[1], reverse=True)[:8]
-        ]
-        result.append({'name': node['name'], 'children': children})
-    return result
+    bal_tree = {}
+    ovd_tree = {}
+    for r in rows:
+        cid = r['customer_id']
+        rep_name = (
+            team_rep_map.get(cid)
+            or r['customer__created_by__name']
+            or r['customer__created_by__username']
+            or 'غير معين لمندوب'
+        )
+        area_name = r['customer__brick__name'] or r['customer__area__name'] or 'منطقة عامة'
+
+        bal = float(r['current_balance'] or 0)
+        if bal > 0:
+            node = bal_tree.setdefault(rep_name, {'name': rep_name, 'children_map': {}})
+            node['children_map'][area_name] = node['children_map'].get(area_name, 0.0) + bal
+
+        ovd = float(r['overdue_balance'] or 0)
+        if ovd > 0:
+            node = ovd_tree.setdefault(rep_name, {'name': rep_name, 'children_map': {}})
+            node['children_map'][area_name] = node['children_map'].get(area_name, 0.0) + ovd
+
+    def _finalize(tree):
+        out = []
+        for node in sorted(tree.values(), key=lambda n: sum(n['children_map'].values()), reverse=True)[:8]:
+            children = [
+                {'name': a_name, 'value': round(a_val, 2)}
+                for a_name, a_val in sorted(node['children_map'].items(), key=lambda kv: kv[1], reverse=True)[:8]
+            ]
+            out.append({'name': node['name'], 'children': children})
+        return out
+
+    return _finalize(bal_tree), _finalize(ovd_tree)
+
+
+def _build_reps_sunburst(amount_field='current_balance', user=None, base_qs=None):
+    """Backward-compatible wrapper for single-field rep sunburst."""
+    if base_qs is None:
+        base_qs = CustomerAccount.objects.all()
+        if user:
+            base_qs = get_scoped_queryset(base_qs, user, 'customeraccount')
+    bal, ovd = _build_reps_sunburst_pair(base_qs)
+    return bal if amount_field == 'current_balance' else ovd
 
 
 def _get_dashboard_visible_modules(user):
@@ -510,8 +543,12 @@ def home_view(request):
 
     if can_view_contacts:
         new_customers_count = cont_qs.count()
-        customers_count = all_contacts_scoped.filter(is_customer=True, status='customer').count()
-        leads_count = all_contacts_scoped.filter(is_customer=True, status='lead').count()
+        cont_counts = all_contacts_scoped.filter(is_customer=True).aggregate(
+            customers_count=Count('id', filter=Q(status='customer'), distinct=True),
+            leads_count=Count('id', filter=Q(status='lead'), distinct=True),
+        )
+        customers_count = cont_counts['customers_count'] or 0
+        leads_count = cont_counts['leads_count'] or 0
         kpi_cards.extend([
             {'id': 'customers_count_stats', 'title': 'العملاء المعتمدين', 'amount': f"{customers_count}", 'subtitle': 'حساب نشط'},
             {'id': 'merchants_to_customers_stats', 'title': 'الحسابات الجديدة بالفترة', 'amount': f"{new_customers_count}", 'subtitle': 'عملاء ومحتملون'},
@@ -538,8 +575,9 @@ def home_view(request):
             scoped_vaults = scoped_vaults.filter(Q(area_id__in=main_area_ids) | Q(area__parent_id__in=main_area_ids))
         if brick_ids:
             scoped_vaults = scoped_vaults.filter(area_id__in=brick_ids)
-        vaults_total = scoped_vaults.aggregate(total=Sum('current_balance'))['total'] or Decimal('0.00')
-        kpi_cards.append({'id': 'vaults_total_stats', 'title': 'إجمالي أرصدة الخزن', 'amount': _format_metric_amount(vaults_total), 'subtitle': f"{scoped_vaults.count()} خزنة وحساب"})
+        v_agg = scoped_vaults.aggregate(total=Sum('current_balance'), cnt=Count('id', distinct=True))
+        vaults_total = v_agg['total'] or Decimal('0.00')
+        kpi_cards.append({'id': 'vaults_total_stats', 'title': 'إجمالي أرصدة الخزن', 'amount': _format_metric_amount(vaults_total), 'subtitle': f"{v_agg['cnt'] or 0} خزنة وحساب"})
 
     if can_view_treasury_vendors:
         scoped_vendors = get_scoped_queryset(VendorAccount.objects.all(), user, 'vendoraccount')
@@ -547,8 +585,9 @@ def home_view(request):
             scoped_vendors = scoped_vendors.filter(build_contact_area_q(main_area_ids, prefix='supplier'))
         if brick_ids:
             scoped_vendors = scoped_vendors.filter(build_contact_brick_q(brick_ids, prefix='supplier'))
-        vendors_total = scoped_vendors.aggregate(total=Sum('current_balance'))['total'] or Decimal('0.00')
-        kpi_cards.append({'id': 'vendors_total_stats', 'title': 'إجمالي مستحقات الموردين', 'amount': _format_metric_amount(vendors_total), 'subtitle': f"{scoped_vendors.count()} مورد"})
+        vend_agg = scoped_vendors.aggregate(total=Sum('current_balance'), cnt=Count('id', distinct=True))
+        vendors_total = vend_agg['total'] or Decimal('0.00')
+        kpi_cards.append({'id': 'vendors_total_stats', 'title': 'إجمالي مستحقات الموردين', 'amount': _format_metric_amount(vendors_total), 'subtitle': f"{vend_agg['cnt'] or 0} مورد"})
 
     if can_view_inventory:
         scoped_whs = get_scoped_queryset(Warehouse.objects.filter(is_active=True), user, 'warehouse')
@@ -613,8 +652,9 @@ def home_view(request):
         available_chart_keys.append('orders_delivered_by_area')
 
     if can_view_customer_acc and can_view_cross_rep_charts:
-        charts_dict['reps_balance'] = _build_reps_sunburst('current_balance', base_qs=cust_acc_qs)
-        charts_dict['reps_overdue'] = _build_reps_sunburst('overdue_balance', base_qs=cust_acc_qs)
+        reps_bal, reps_ovd = _build_reps_sunburst_pair(cust_acc_qs)
+        charts_dict['reps_balance'] = reps_bal
+        charts_dict['reps_overdue'] = reps_ovd
         available_chart_keys.extend(['reps_balance', 'reps_overdue'])
 
     charts_json = json.dumps(charts_dict, ensure_ascii=False)
@@ -728,9 +768,9 @@ def geofence_settings_api(request):
             'verify_end_visit_distance': loc_settings.verify_end_visit_distance,
             'bypass_reason_mandatory': loc_settings.bypass_reason_mandatory,
             'distance_bypass_requires_approval': loc_settings.distance_bypass_requires_approval,
-            'can_user_bypass_creation': loc_settings.can_user_bypass_without_approval(request.user, stage='create'),
-            'can_user_bypass_starting': loc_settings.can_user_bypass_without_approval(request.user, stage='start'),
-            'can_user_bypass_ending': loc_settings.can_user_bypass_without_approval(request.user, stage='end'),
+            'can_user_bypass_creation': loc_settings.can_user_bypass_gps(request.user, 'start_unplanned'),
+            'can_user_bypass_starting': loc_settings.can_user_bypass_gps(request.user, 'start_planned'),
+            'can_user_bypass_ending': loc_settings.can_user_bypass_gps(request.user, 'end'),
         }
     })
 

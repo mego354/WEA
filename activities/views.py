@@ -9,7 +9,7 @@ from django.contrib import messages
 from django.core.paginator import Paginator
 from master_data.pagination_utils import paginate_queryset
 from django.db import transaction
-from django.db.models import Q, Sum, Count, Max
+from django.db.models import Q, Sum, Count, Max, F
 from django.utils import timezone
 from django.http import HttpResponse, JsonResponse, FileResponse, Http404, HttpResponseForbidden
 from django.contrib.auth import get_user_model
@@ -20,14 +20,14 @@ from django.urls import reverse
 
 from .models import (
     Agreement, AgreementType, VisitTemplate, VisitTemplateQuestion,
-    PlannedVisitDay, PlannedVisitItem, Visit, VisitPlan,
+    PlannedVisitDay, PlannedVisitItem, Visit, VisitPlan, VisitPlanEditRequest,
     VisitSampleItem, VisitExpense, ApprovalAuditLog, AgendaTodo
 )
 from .forms import (
     AgreementForm, PlannedVisitItemForm, VisitForm,
     VisitTemplateForm, VisitTemplateQuestionForm
 )
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from contacts.models import Contact
 from contacts.constants import ACCOUNT_TYPES, CUSTOMER_CATEGORIES, SPECIALTIES
 from master_data.models import Area
@@ -998,9 +998,10 @@ def planned_visits_list(request):
     # Scoped VisitPlan query for grouping visits by plan under each day (Requirement 4)
     scoped_plans_qs = get_scoped_queryset(VisitPlan.objects.all(), request.user, 'visitplan', 'view').filter(
         date__range=[start_date, end_date]
-    ).select_related('assignee', 'created_by', 'approved_by').prefetch_related(
+    ).select_related('assignee', 'created_by', 'approved_by', 'editing_by', 'copied_from').prefetch_related(
         'planned_items__contact', 'planned_items__template', 'planned_items__visit',
-        'planned_items__contact__area', 'planned_items__contact__brick', 'visits'
+        'planned_items__contact__area', 'planned_items__contact__brick', 'visits',
+        'edit_requests__requested_by', 'edit_requests__reviewed_by',
     )
     if not is_all_reps_view:
         scoped_plans_qs = scoped_plans_qs.filter(assignee=selected_rep)
@@ -1028,6 +1029,27 @@ def planned_visits_list(request):
     can_manage_planned = has_perm_or_admin(request.user, 'activities:planned/manage')
     user_can_delete_visits = has_perm_or_admin(request.user, 'activities:visits/delete')
 
+    from .plan_service import (
+        can_user_copy_plan,
+        can_user_delete_plan,
+        can_user_direct_edit_plan,
+        can_user_edit_active_session,
+        can_user_request_plan_edit,
+        can_user_review_plan_edit_request,
+        resolve_planned_drawer_contacts_queryset,
+    )
+    user_can_copy_plans = has_perm_or_admin(request.user, 'activities:planned/copy')
+    copy_eligible_contact_ids = (
+        set(
+            get_visit_eligible_contacts_queryset(
+                Contact.objects.exclude(status='inactive'),
+                request.user,
+            ).values_list('id', flat=True)
+        )
+        if user_can_copy_plans
+        else set()
+    )
+
     while current_date <= end_date:
         day_plans = plans_by_date.get(current_date, [])
         plan_groups = []
@@ -1041,25 +1063,44 @@ def planned_visits_list(request):
             all_day_items.extend(pl_items)
             for it in pl_items:
                 covered_item_ids.add(it.id)
-                requires_visit_del = bool(
-                    it.visit and (it.visit.status != 'planned' or it.visit.ended_at is not None)
-                )
-                it.can_delete_item = (
-                    can_manage_planned
+                it.can_delete_item = bool(
+                    user_can_delete_visits
                     and can_user_access_object(request.user, it, 'manage')
-                    and (
-                        not requires_visit_del
-                        or (user_can_delete_visits and can_user_access_object(request.user, it.visit, 'delete'))
-                    )
+                    and (it.visit is None or can_user_access_object(request.user, it.visit, 'delete'))
                 )
-            can_approve_pl = can_manage_approvals(request.user) and can_user_access_object(request.user, pl, 'approve')
+            can_approve_pl = (
+                pl.edit_status != 'editing'
+                and can_manage_approvals(request.user)
+                and can_user_access_object(request.user, pl, 'approve')
+            )
+            edit_reqs = list(pl.edit_requests.all())
+            pending_edit_req = next((r for r in edit_reqs if r.status == 'pending'), None)
+            latest_edit_req = edit_reqs[0] if edit_reqs else None
+            can_cancel_edit_pl = bool(
+                pl.edit_status == 'editing'
+                and can_manage_approvals(request.user)
+                and can_user_access_object(request.user, pl, 'approve')
+            )
             plan_groups.append({
                 'plan': pl,
                 'plan_id': pl.plan_id,
                 'comment': pl.comment,
                 'approval_status': pl.approval_status,
+                'edit_status': pl.edit_status,
+                'editing_by': pl.editing_by,
+                'is_editable_date': pl.date >= today,
                 'assignee': pl.assignee,
+                'copied_from': pl.copied_from,
                 'can_approve': can_approve_pl,
+                'can_direct_edit': can_user_direct_edit_plan(request.user, pl),
+                'can_request_edit': can_user_request_plan_edit(request.user, pl),
+                'can_edit_session': can_user_edit_active_session(request.user, pl),
+                'can_review_edit_request': can_user_review_plan_edit_request(request.user, pl),
+                'can_cancel_editing': can_cancel_edit_pl,
+                'can_copy': can_user_copy_plan(request.user, pl, eligible_contact_ids=copy_eligible_contact_ids),
+                'can_delete': can_user_delete_plan(request.user, pl),
+                'pending_edit_request': pending_edit_req,
+                'latest_edit_request': latest_edit_req,
                 'items': pl_items,
                 'items_count': len(pl_items),
             })
@@ -1070,16 +1111,10 @@ def planned_visits_list(request):
         for pvd in legacy_days:
             for it in pvd.items.all():
                 if it.id not in covered_item_ids:
-                    requires_visit_del = bool(
-                        it.visit and (it.visit.status != 'planned' or it.visit.ended_at is not None)
-                    )
-                    it.can_delete_item = (
-                        can_manage_planned
+                    it.can_delete_item = bool(
+                        user_can_delete_visits
                         and can_user_access_object(request.user, it, 'manage')
-                        and (
-                            not requires_visit_del
-                            or (user_can_delete_visits and can_user_access_object(request.user, it.visit, 'delete'))
-                        )
+                        and (it.visit is None or can_user_access_object(request.user, it.visit, 'delete'))
                     )
                     unlinked_items.append(it)
                     all_day_items.append(it)
@@ -1111,101 +1146,23 @@ def planned_visits_list(request):
         })
         current_date += datetime.timedelta(days=1)
 
-    # Contacts for drawer & bulk planner (scoped strictly to user's permitted geographical scope)
-    base_contacts_qs = get_visit_eligible_contacts_queryset(
-        Contact.objects.select_related('area', 'brick', 'area__parent', 'brick__parent').prefetch_related('addresses__area', 'addresses__brick').exclude(status='inactive'),
-        request.user
+    # Contacts for drawer & bulk planner (Create mode only — Edit and Copy use dedicated pages)
+    contacts_qs, drawer_filter_state = resolve_planned_drawer_contacts_queryset(
+        request.user,
+        request.GET,
+        mode='create',
     )
-    contacts_qs = base_contacts_qs
-
-    # Parse multi-select areas and bricks (Requirement I & Additional Requirement A)
-    raw_main_areas = request.GET.getlist('main_area') or request.GET.getlist('main_area[]')
-    submitted_main_area_ids = []
-    for ma in raw_main_areas:
-        for p in str(ma).split(','):
-            if p.strip().isdigit():
-                submitted_main_area_ids.append(int(p.strip()))
-
-    raw_bricks = request.GET.getlist('brick') or request.GET.getlist('brick[]') or request.GET.getlist('area') or request.GET.getlist('area[]')
-    submitted_brick_ids = []
-    for br in raw_bricks:
-        for p in str(br).split(','):
-            if p.strip().isdigit():
-                submitted_brick_ids.append(int(p.strip()))
-
-    # Security & Scope Validation: Reject forged, unrelated, or unauthorized IDs
-    if is_super:
-        auth_main_areas_qs = Area.objects.filter(parent__isnull=True)
-        auth_bricks_qs = Area.objects.filter(parent__isnull=False).select_related('parent')
-    else:
-        auth_main_areas_qs = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'activities')
-        auth_bricks_qs = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'activities')
-
-    auth_main_area_ids = set(auth_main_areas_qs.values_list('id', flat=True))
-    auth_brick_map = dict(auth_bricks_qs.values_list('id', 'parent_id'))
-
-    # Reject unauthorized main area IDs
-    main_area_ids = [aid for aid in submitted_main_area_ids if aid in auth_main_area_ids]
-
-    # Reject unauthorized brick IDs, and verify every selected brick belongs to one of the selected areas
-    brick_ids = []
-    for bid in submitted_brick_ids:
-        if bid in auth_brick_map:
-            p_id = auth_brick_map[bid]
-            if not main_area_ids or p_id in main_area_ids:
-                brick_ids.append(bid)
-
+    main_area_ids = drawer_filter_state['main_area_ids']
+    brick_ids = drawer_filter_state['brick_ids']
     main_area_filter = str(main_area_ids[0]) if len(main_area_ids) == 1 else ''
     area_filter = str(brick_ids[0]) if len(brick_ids) == 1 else ''
-
-    # Parse multi-select Account Type (Requirement 5)
-    raw_account_types = request.GET.getlist('account_type') or request.GET.getlist('account_type[]')
-    selected_account_types = []
-    for at in raw_account_types:
-        for p in str(at).split(','):
-            p = p.strip()
-            if p and p != 'all' and p not in selected_account_types:
-                selected_account_types.append(p)
-
+    selected_account_types = drawer_filter_state['account_types']
     account_type_filter = selected_account_types[0] if selected_account_types else ''
-    category_filter = (request.GET.get('customer_category') or '').strip()
-    specialty_filter = (request.GET.get('specialty') or '').strip()
-    contact_status_filter = (request.GET.get('contact_status') or '').strip().lower()
-    if contact_status_filter not in ('customer', 'lead'):
-        contact_status_filter = ''
-    search_contact = (request.GET.get('contact_search') or '').strip()
-
-    if main_area_ids:
-        contacts_qs = contacts_qs.filter(
-            Q(area_id__in=main_area_ids) |
-            Q(area__parent_id__in=main_area_ids) |
-            Q(brick_id__in=main_area_ids) |
-            Q(brick__parent_id__in=main_area_ids) |
-            Q(addresses__area_id__in=main_area_ids) |
-            Q(addresses__brick__parent_id__in=main_area_ids)
-        ).distinct()
-
-    if brick_ids:
-        contacts_qs = contacts_qs.filter(
-            Q(brick_id__in=brick_ids) |
-            Q(addresses__brick_id__in=brick_ids)
-        ).distinct()
-
-    if selected_account_types:
-        contacts_qs = contacts_qs.filter(account_type__in=selected_account_types)
-    if contact_status_filter:
-        contacts_qs = contacts_qs.filter(status=contact_status_filter)
-    if category_filter:
-        contacts_qs = contacts_qs.filter(customer_category__iexact=category_filter)
-    if specialty_filter:
-        contacts_qs = contacts_qs.filter(specialty__icontains=specialty_filter)
-    if search_contact:
-        contacts_qs = contacts_qs.filter(
-            Q(name__icontains=search_contact) |
-            Q(code__icontains=search_contact) |
-            Q(phone__icontains=search_contact) |
-            Q(mobile__icontains=search_contact)
-        ).distinct()
+    category_filter = drawer_filter_state['customer_category']
+    specialty_filter = drawer_filter_state['specialty']
+    contact_status_filter = drawer_filter_state['contact_status']
+    is_gold_filter = drawer_filter_state['is_gold']
+    search_contact = drawer_filter_state['contact_search']
 
     # AJAX "Select All Results" IDs endpoint (Requirement E)
     if (request.headers.get('x-requested-with') == 'XMLHttpRequest' or request.GET.get('format') == 'json') and request.GET.get('action') == 'select_all_ids':
@@ -1255,6 +1212,7 @@ def planned_visits_list(request):
                 'code': c.code or c.formatted_number or '',
                 'account_type': c.account_type or 'عميل',
                 'customer_category': c.customer_category or '',
+                'is_gold': bool(c.is_gold),
                 'specialty': c.specialty or 'عام',
                 'brick_name': brick_name,
                 'area_name': area_name,
@@ -1322,6 +1280,7 @@ def planned_visits_list(request):
         'selected_account_type': account_type_filter,
         'selected_account_types': selected_account_types,
         'selected_contact_status': contact_status_filter,
+        'selected_is_gold': is_gold_filter,
         'selected_customer_category': category_filter,
         'selected_specialty': specialty_filter,
         'selected_contact_search': search_contact,
@@ -1840,6 +1799,20 @@ def planned_visits_bulk_add(request):
             plan_approved_by = request.user
             plan_approved_at = timezone.now()
 
+        from .plan_service import normalize_drawer_filter_params, serialize_filter_snapshot
+        raw_filter_snap = request.POST.get('filter_snapshot')
+        parsed_snap_input = {}
+        if raw_filter_snap:
+            try:
+                cand = json.loads(raw_filter_snap)
+                if isinstance(cand, dict):
+                    parsed_snap_input = cand
+            except Exception:
+                parsed_snap_input = {}
+        else:
+            parsed_snap_input = request.POST
+        saved_filter_snapshot = serialize_filter_snapshot(normalize_drawer_filter_params(parsed_snap_input, request.user))
+
         plan_instance = VisitPlan.objects.create(
             assignee=assignee,
             date=target_date,
@@ -1847,6 +1820,8 @@ def planned_visits_bulk_add(request):
             approval_status=plan_approval_status,
             approved_by=plan_approved_by,
             approved_at=plan_approved_at,
+            filter_snapshot=saved_filter_snapshot,
+            templates_snapshot=templates_by_type,
             created_by=request.user
         )
 
@@ -2002,13 +1977,14 @@ def planned_visits_bulk_add(request):
     return redirect(f"{request.META.get('HTTP_REFERER', '/planned-visits/')}#day-{date_str}")
 
 
-@require_permission('activities:planned/manage')
+@require_permission('activities:visits/delete')
 def planned_visit_item_delete(request, pk):
     """
-    Remove a planned visit item (and its linked Visit, if any, plus empty parent VisitPlan)
-    regardless of pending-approval or visit lifecycle status.
-    If the linked visit has already started or ended, also requires `activities:visits/delete`
-    and visit-level delete DataScope.
+    Direct planned-visit deletion from `/planned-visits/`.
+    SECURITY REQUIREMENT: Strictly requires `activities:visits/delete` for ALL planned visits
+    (unstarted, started, or finished) regardless of plan view/edit/copy permissions, plus
+    object-level DataScope. The narrow unstarted-visit removal exception applies ONLY inside
+    the authorized controlled editing session on `/planned-visits/plan/<pk>/edit/`.
     """
     is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
     if request.method != 'POST':
@@ -2016,6 +1992,12 @@ def planned_visit_item_delete(request, pk):
             return JsonResponse({'success': False, 'error': 'MethodNotAllowed', 'message': 'POST method required.'}, status=405)
         messages.error(request, "لا يمكن تنفيذ عملية الحذف إلا عبر طلب POST آمن.")
         return redirect('planned_visits_list')
+
+    if not has_perm_or_admin(request.user, 'activities:visits/delete'):
+        msg = "عذراً، لا تملك صلاحية حذف الزيارات المخططة من صفحة خطة الزيارات (يتطلب صلاحية حذف الزيارات)."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=403)
+        return render_forbidden_response(request, msg)
 
     item = get_object_or_404(
         PlannedVisitItem.objects.select_related('plan', 'plan_day__assignee', 'contact', 'visit', 'visit__owner', 'visit__template'),
@@ -2026,12 +2008,11 @@ def planned_visit_item_delete(request, pk):
             return JsonResponse({'success': False, 'message': "غير مصرح لك بحذف زيارة مخططة لمندوب أو منطقة خارج نطاقك."}, status=403)
         return render_forbidden_response(request, "غير مصرح لك بحذف زيارة مخططة لمندوب أو منطقة خارج نطاقك.")
 
-    if item.visit and (item.visit.status != 'planned' or item.visit.ended_at is not None):
-        if not (has_perm_or_admin(request.user, 'activities:visits/delete') and can_user_access_object(request.user, item.visit, 'delete')):
-            msg = "عذراً، حذف زيارة مخططة بدأ تنفيذها أو اكتملت يتطلب صلاحية حذف الزيارات ضمن نطاقك."
-            if is_ajax:
-                return JsonResponse({'success': False, 'message': msg}, status=403)
-            return render_forbidden_response(request, msg)
+    if item.visit and not can_user_access_object(request.user, item.visit, 'delete'):
+        msg = "غير مصرح لك بحذف هذه الزيارة خارج نطاق صلاحياتك أو منطقتك الجغرافية."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=403)
+        return render_forbidden_response(request, msg)
 
     contact_name = item.contact.name
     date_str = item.plan_day.date.strftime('%Y-%m-%d')
@@ -2303,6 +2284,19 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
     else:
         edited_by_creator = ''
 
+    # Contact Gold classification filter
+    is_gold = (request.GET.get('is_gold') or '').strip().lower()
+    if is_gold in ('yes', '1', 'true', 'gold'):
+        is_gold = 'yes'
+        qs = qs.filter(contact__is_gold=True)
+        active_filters.append({'label': 'التصنيف الذهبي', 'value': 'Gold فقط', 'param': 'is_gold'})
+    elif is_gold in ('no', '0', 'false', 'non_gold'):
+        is_gold = 'no'
+        qs = qs.filter(contact__is_gold=False)
+        active_filters.append({'label': 'التصنيف الذهبي', 'value': 'غير Gold', 'param': 'is_gold'})
+    else:
+        is_gold = ''
+
     # Permission-gated GPS Integrity filter (ignored if user lacks permission)
     gps_integrity = ''
     if can_view_gps_suspicion:
@@ -2339,9 +2333,23 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
         'active_preset': active_preset,
         'distance_ignored': distance_ignored,
         'edited_by_creator': edited_by_creator,
+        'is_gold': is_gold,
         'gps_integrity': gps_integrity,
         'active_filters': active_filters,
     }
+
+
+def _apply_visits_default_ordering(qs):
+    """
+    Canonical visits list/export ordering:
+    1. Visit date descending
+    2. Bucket 0 (ended_at present): ended_at DESC, started_at DESC (NULLS LAST), id DESC
+    3. Bucket 1 (started_at present, ended_at NULL): started_at DESC, id DESC
+    4. Bucket 2 (both timestamps NULL): id DESC
+    Delegates to centralized activities.services.apply_visits_ordering.
+    """
+    from .services import apply_visits_ordering
+    return apply_visits_ordering(qs)
 
 
 @require_permission('activities:visits/list')
@@ -2349,11 +2357,10 @@ def visits_list(request):
     """
     Visits list with table & cards views, complete filters, status indicators, and export.
     """
-    qs = (
+    qs = _apply_visits_default_ordering(
         Visit.objects.select_related('contact', 'contact__area', 'contact__brick', 'template', 'owner', 'created_by', 'last_edited_by')
         .prefetch_related('samples__product', 'template__questions', 'detailed_products')
         .all()
-        .order_by('-serial_num')
     )
     qs = get_scoped_queryset(qs, request.user, 'visit')
 
@@ -2461,6 +2468,7 @@ def visits_list(request):
         'active_preset': active_preset,
         'selected_distance_ignored': distance_ignored,
         'selected_edited_by_creator': edited_by_creator,
+        'selected_is_gold': f_state['is_gold'],
         'can_view_gps_suspicion': can_view_gps_suspicion,
         'selected_gps_integrity': gps_integrity if can_view_gps_suspicion else '',
         'gps_integrity_choices': Visit.GPS_INTEGRITY_STATUS_CHOICES if can_view_gps_suspicion else [],
@@ -2493,13 +2501,16 @@ def visit_detail(request, pk):
 
     from master_data.models import LocationSettings
     location_settings = LocationSettings.get_settings()
-    can_bypass_gps = has_perm_or_admin(request.user, 'activities:visits/gps_request_exception')
+    can_bypass_gps = location_settings.can_user_bypass_gps(request.user, 'end')
     template = visit.template
     supports_detailing = template.is_product_detailing_supported() if template else False
 
     if request.method == 'POST':
         if visit.status in ('finished', 'cancelled'):
             return render_forbidden_response(request, "لا يمكن تقديم الإجابات أو إنهاء الزيارة لأنها مكتملة أو ملغاة بالفعل.")
+
+        if visit.plan_id and getattr(visit.plan, 'edit_status', 'none') == 'editing':
+            return render_forbidden_response(request, "لا يمكن تنفيذ أو إنهاء زيارة تابعة لخطة قيد التعديل حالياً (غير نشطة).")
 
         if visit.is_planned and visit.approval_status != 'approved':
             return render_forbidden_response(request, "لا يمكن إنهاء زيارة مخططة غير معتمدة. يجب اعتماد الزيارة أولاً.")
@@ -2592,38 +2603,33 @@ def visit_detail(request, pk):
                 else:
                     answers.pop(str(q.id), None)
 
-        # Handle Location Verification
-        lat = request.POST.get('latitude') or visit.latitude
-        lng = request.POST.get('longitude') or visit.longitude
-        acc = request.POST.get('device_accuracy') or visit.device_accuracy
+        # Handle Location Verification (must validate fresh end coordinates; never reuse start coords)
+        lat = request.POST.get('latitude')
+        lng = request.POST.get('longitude')
+        acc = request.POST.get('device_accuracy')
         force_bypass_raw = request.POST.get('force_bypass_location') in ('1', 'true', 'True', 'on')
         if force_bypass_raw and not can_bypass_gps:
             validation_errors.append("عذراً، لا تملك صلاحية تجاوز التحقق الجغرافي (GPS).")
         force_bypass = bool(force_bypass_raw)
         bypass_reason = (request.POST.get('bypass_reason') or '').strip()
 
-        # Enforce GPS and Distance Validation when completing visit (Section 3.C & 3.D)
-        if action == 'complete':
-            if location_settings.verify_visits and not force_bypass and not can_bypass_gps:
-                if not lat or not lng:
-                    validation_errors.append("تحديد الموقع الجغرافي (GPS) إلزامي للمندوب لإنهاء الزيارة.")
-
-            if not validation_errors:
-                try:
-                    verify_visit_location(
-                        visit, request.user, visit.contact,
-                        visit_lat=lat, visit_lng=lng, device_accuracy=acc,
-                        force_bypass=force_bypass,
-                        bypass_reason=bypass_reason, stage='end',
-                        allow_bypass=can_bypass_gps,
-                        strict_distance=bool(location_settings.verify_visits and location_settings.verify_end_visit_distance),
-                        contact_address=visit.contact_address,
-                    )
-                except ValidationError as ve:
-                    err_text = ve.message if hasattr(ve, 'message') else (ve.messages[0] if hasattr(ve, 'messages') and ve.messages else str(ve))
-                    validation_errors.append(err_text)
-                except Exception as e:
-                    validation_errors.append(f"خطأ في معالجة الموقع: {str(e)}")
+        # Enforce GPS and Distance Validation when completing visit (unified through verify_visit_location)
+        if action == 'complete' and not validation_errors:
+            try:
+                verify_visit_location(
+                    visit, request.user, visit.contact,
+                    visit_lat=lat, visit_lng=lng, device_accuracy=acc,
+                    force_bypass=force_bypass,
+                    bypass_reason=bypass_reason, stage='end',
+                    allow_bypass=can_bypass_gps,
+                    strict_distance=bool(location_settings.verify_visits and location_settings.verify_end_visit_distance),
+                    contact_address=visit.contact_address,
+                )
+            except ValidationError as ve:
+                err_text = ve.message if hasattr(ve, 'message') else (ve.messages[0] if hasattr(ve, 'messages') and ve.messages else str(ve))
+                validation_errors.append(err_text)
+            except Exception as e:
+                validation_errors.append(f"خطأ في معالجة الموقع: {str(e)}")
 
         if validation_errors:
             # Preserve answers when a validation error occurs!
@@ -2642,14 +2648,9 @@ def visit_detail(request, pk):
             with transaction.atomic():
                 visit.questionnaire_answers = answers
 
-                # Outcome is determined by Question 1 of the template
-                if template:
-                    first_q = template.get_active_questions().order_by('order', 'id').first()
-                    if first_q:
-                        ans_q1 = answers.get(str(first_q.id))
-                        if ans_q1:
-                            ans_str = str(ans_q1).strip().lower()
-                            visit.is_successful = (('ناجح' in ans_str and 'غير' not in ans_str) or ('successful' in ans_str and 'unsuccessful' not in ans_str))
+                # Centralized visit outcome & analytics eligibility synchronization
+                from activities.visit_outcome import sync_visit_outcome_fields
+                sync_visit_outcome_fields(visit)
 
                 # Product Detailing (Requirement 8): Restricted to the three templates
                 if template and template.is_product_detailing_supported():
@@ -2912,7 +2913,9 @@ def visit_detail(request, pk):
     owner_open_visit = get_open_visit_for_owner(visit.owner_id, exclude_visit_id=visit.pk) if visit.status == 'planned' else None
     can_delete_visit_val, _ = can_delete_unended_visit(visit, request.user)
     can_edit_answers_val, _ = can_edit_visit_answers(visit, request.user)
-    can_bypass_start_gps = location_settings.can_user_bypass_without_approval(request.user, stage='start')
+    can_bypass_start_gps = location_settings.can_user_bypass_gps(
+        request.user, 'start_planned' if visit.is_planned else 'start_unplanned'
+    )
     approval_history = visit.approval_history.select_related('actor').all()
     timeline_events = build_visit_timeline(visit)
     is_in_agenda = PlannedVisitItem.objects.filter(visit=visit).exists()
@@ -3051,7 +3054,7 @@ def visit_create(request):
 
     from master_data.models import LocationSettings
     location_settings = LocationSettings.get_settings()
-    can_bypass_gps = location_settings.can_user_bypass_without_approval(request.user, stage='start')
+    can_bypass_gps = location_settings.can_user_bypass_gps(request.user, 'start_unplanned')
 
     # Planned visits must ONLY be created through the bulk planned-visits workflow
     # and executed via planned_item_id. Direct visits via /visits/create/ are strictly unplanned.
@@ -3599,7 +3602,7 @@ def visit_edit(request, pk):
     selected_contact = visit.contact
     from master_data.models import LocationSettings
     location_settings = LocationSettings.get_settings()
-    can_bypass_gps = location_settings.can_user_bypass_without_approval(request.user, stage='end')
+    can_bypass_gps = location_settings.can_user_bypass_gps(request.user, 'end')
 
     saved_detailed_products = list(visit.detailed_products.values_list('id', flat=True))
     saved_answers = visit.questionnaire_answers or {}
@@ -3768,6 +3771,13 @@ def plan_action(request, pk, action):
             messages.error(request, msg)
             return get_redirect()
 
+        if plan.edit_status == 'editing':
+            msg = "لا يمكن اعتماد أو رفض الخطة أثناء وجودها قيد التعديل. يجب إنهاء التعديل أولاً."
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': msg}, status=400)
+            messages.warning(request, msg)
+            return get_redirect()
+
         if plan.approval_status != 'pending':
             msg = "تم اتخاذ قرار الاعتماد لهذه الخطة مسبقاً ولا يمكن تغييره."
             if is_ajax:
@@ -3785,8 +3795,8 @@ def plan_action(request, pk, action):
                 plan.approval_notes = notes
                 plan.save(update_fields=['approval_status', 'approved_by', 'approved_at', 'approval_notes', 'updated_at'])
 
-                # Update all visits in this plan
-                plan.visits.update(
+                # Update unstarted planned visits in this plan (never overwrite started/finished visits)
+                plan.visits.filter(status='planned').update(
                     approval_status='approved',
                     approved_by=request.user,
                     approved_at=timezone.now()
@@ -3823,7 +3833,7 @@ def plan_action(request, pk, action):
                 plan.approval_notes = notes
                 plan.save(update_fields=['approval_status', 'approved_by', 'approved_at', 'approval_notes', 'updated_at'])
 
-                plan.visits.update(
+                plan.visits.filter(status='planned').update(
                     approval_status='disapproved',
                     approved_by=request.user,
                     approved_at=timezone.now(),
@@ -3860,6 +3870,657 @@ def plan_action(request, pk, action):
         return get_redirect()
 
     return JsonResponse({'success': False, 'message': 'إجراء غير صالح'}, status=400)
+
+
+# =====================================================================
+# PLANNED VISITS CONTROLLED EDITING & PLAN COPY ENDPOINTS
+# =====================================================================
+
+@login_required
+def plan_request_edit(request, pk):
+    """Non-approver submits an edit request for ANY eligible plan (pending/approved/disapproved, date >= today)."""
+    is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+    if request.method != 'POST':
+        return JsonResponse({'success': False, 'message': 'يجب استخدام طلب POST.'}, status=405)
+
+    from .plan_service import request_plan_edit
+    reason = (request.POST.get('reason') or '').strip()
+    try:
+        edit_req = request_plan_edit(pk, request.user, reason=reason, request=request)
+        msg = f"تم إرسال طلب تعديل الخطة #{edit_req.plan.plan_id} للمشرف بنجاح وبانتظار الموافقة."
+        if is_ajax:
+            return JsonResponse({'success': True, 'message': msg, 'edit_request_id': edit_req.pk, 'edit_status': 'edit_requested'})
+        messages.success(request, msg)
+    except PermissionDenied as e:
+        msg = str(e) or "غير مصرح لك بطلب تعديل هذه الخطة."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=403)
+        return render_forbidden_response(request, msg)
+    except VisitPlan.DoesNotExist:
+        raise Http404("خطة الزيارات غير موجودة.")
+    except ValidationError as e:
+        msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=400)
+        messages.error(request, msg)
+
+    return redirect(request.POST.get('next') or request.META.get('HTTP_REFERER') or 'planned_visits_list')
+
+
+@login_required
+def plan_review_edit_request(request, pk):
+    """Authorized approver (`activities:visits/approve` in scope) approves or rejects a pending plan edit request."""
+    is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+    if request.method != 'POST':
+        return JsonResponse({'success': False, 'message': 'يجب استخدام طلب POST.'}, status=405)
+
+    from .plan_service import review_plan_edit_request
+    decision = (request.POST.get('decision') or '').strip().lower()
+    notes = (request.POST.get('notes') or request.POST.get('reason') or '').strip()
+    try:
+        edit_req = review_plan_edit_request(pk, decision, request.user, notes=notes, request=request)
+        msg = (
+            f"تمت الموافقة على طلب تعديل الخطة #{edit_req.plan.plan_id}. الخطة الآن قيد التعديل (غير نشطة)."
+            if decision == 'approve'
+            else f"تم رفض طلب تعديل الخطة #{edit_req.plan.plan_id}."
+        )
+        if is_ajax:
+            return JsonResponse({'success': True, 'message': msg, 'edit_status': edit_req.plan.edit_status})
+        messages.success(request, msg)
+    except PermissionDenied as e:
+        msg = str(e) or "غير مصرح لك بمراجعة طلب تعديل هذه الخطة."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=403)
+        return render_forbidden_response(request, msg)
+    except VisitPlan.DoesNotExist:
+        raise Http404("خطة الزيارات غير موجودة.")
+    except ValidationError as e:
+        msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=400)
+        messages.error(request, msg)
+
+    return redirect(request.POST.get('next') or request.META.get('HTTP_REFERER') or 'planned_visits_list')
+
+
+@login_required
+def plan_edit_page(request, pk):
+    """
+    Dedicated Edit Plan page (`/planned-visits/plan/<pk>/edit/`).
+    - Enforces direct-approver OR active controlled editing session authorization.
+    - All page filters operate EXCLUSIVELY on customers already belonging to this plan
+      (`plan_customers ∩ applied_filters`), never on generally available customers.
+    - Filtering only changes displayed rows and never silently removes hidden items.
+    - Supports explicit removal, reordering, comment updates, stale-revision protection,
+      and an explicit separate modal search for adding eligible customers (`action=search_add_contacts`).
+    """
+    from .plan_service import (
+        apply_plan_edits,
+        can_user_direct_edit_plan,
+        can_user_edit_active_session,
+        filter_plan_items_queryset,
+        resolve_planned_drawer_contacts_queryset,
+    )
+
+    is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+    plan = get_object_or_404(
+        VisitPlan.objects.select_related('assignee', 'editing_by', 'created_by', 'approved_by', 'copied_from'),
+        pk=pk,
+    )
+    is_direct = can_user_direct_edit_plan(request.user, plan)
+    is_session = can_user_edit_active_session(request.user, plan)
+    if not (is_direct or is_session):
+        msg = "غير مصرح لك بتعديل هذه الخطة حالياً. يلزم وجود موافقة على طلب التعديل أو صلاحية الاعتماد ضمن نطاقك."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=403)
+        return render_forbidden_response(request, msg)
+
+    if request.method == 'POST':
+        comment = request.POST.get('comment')
+        if comment is None:
+            comment = request.POST.get('notes')
+
+        add_ids = request.POST.getlist('add_contact_ids') or request.POST.getlist('contact_ids') or request.POST.getlist('contact_ids[]')
+        remove_ids = request.POST.getlist('remove_item_ids') or request.POST.getlist('remove_item_ids[]')
+        ordered_ids = request.POST.getlist('ordered_item_ids') or request.POST.getlist('ordered_item_ids[]')
+
+        raw_rev = (request.POST.get('expected_revision') or '').strip()
+        expected_revision = int(raw_rev) if raw_rev.isdigit() else None
+
+        templates_by_type = {}
+        raw_tbt = request.POST.get('templates_by_type')
+        if raw_tbt:
+            try:
+                parsed = json.loads(raw_tbt)
+                if isinstance(parsed, dict):
+                    templates_by_type.update({str(k).strip(): str(v).strip() for k, v in parsed.items() if v})
+            except Exception:
+                pass
+        for k, v in request.POST.items():
+            if k.startswith('template_for_type_') and v:
+                tname = k[len('template_for_type_'):].strip()
+                templates_by_type[tname] = str(v).strip()
+                templates_by_type[tname.lower()] = str(v).strip()
+        fallback_template_id = (request.POST.get('template_id') or '').strip()
+
+        try:
+            res = apply_plan_edits(
+                pk,
+                request.user,
+                comment=comment,
+                add_contact_ids=add_ids,
+                templates_by_type=templates_by_type,
+                fallback_template_id=fallback_template_id,
+                remove_item_ids=remove_ids,
+                ordered_item_ids=ordered_ids,
+                expected_revision=expected_revision,
+                request=request,
+            )
+            msg = f"تم حفظ تعديلات الخطة #{res['plan'].plan_id} بنجاح."
+            if is_ajax:
+                return JsonResponse({
+                    'success': True,
+                    'message': msg,
+                    'added_count': res['added_count'],
+                    'removed_count': res['removed_count'],
+                    'remaining_count': res['remaining_count'],
+                    'approval_status': res['plan'].approval_status,
+                    'edit_status': res['plan'].edit_status,
+                    'revision': res['plan'].revision,
+                })
+            messages.success(request, msg)
+            next_url = (request.POST.get('next') or '').strip()
+            if next_url:
+                return redirect(next_url)
+            if res['plan'].edit_status == 'editing':
+                return redirect('plan_edit_page', pk=plan.pk)
+            return redirect(f"{reverse('planned_visits_list')}#day-{plan.date.strftime('%Y-%m-%d')}")
+        except PermissionDenied as e:
+            msg = str(e) or "غير مصرح لك بتعديل هذه الخطة."
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': msg}, status=403)
+            return render_forbidden_response(request, msg)
+        except ValidationError as e:
+            msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': msg}, status=400)
+            messages.error(request, msg)
+            return redirect('plan_edit_page', pk=plan.pk)
+
+    # Explicit separate search modal endpoint for adding eligible contacts NOT already in this plan
+    if request.GET.get('action') == 'search_add_contacts':
+        add_qs, _ = resolve_planned_drawer_contacts_queryset(
+            request.user,
+            request.GET,
+            mode='edit',
+            edit_plan=plan,
+        )
+        batch = list(add_qs.order_by('name')[:30])
+        return JsonResponse({
+            'success': True,
+            'total_count': add_qs.count(),
+            'contacts': [
+                {
+                    'id': c.id,
+                    'name': c.name,
+                    'code': c.code or c.formatted_number or '',
+                    'account_type': c.account_type or 'عميل',
+                    'customer_category': c.customer_category or '',
+                    'is_gold': bool(c.is_gold),
+                    'area_name': c.area.name if c.area else '',
+                    'brick_name': c.brick.name if c.brick else '',
+                }
+                for c in batch
+            ],
+        })
+
+    # Plan-scoped DB-level filtering: EXCLUSIVELY customers already belonging to `plan`
+    filtered_items_qs, all_plan_items, filter_state, available_options = filter_plan_items_queryset(
+        plan,
+        request.user,
+        request.GET,
+        intersect_user_scope=False,
+    )
+    filtered_items = list(filtered_items_qs)
+    user_can_delete_visits = has_perm_or_admin(request.user, 'activities:visits/delete')
+
+    def _serialize_edit_item(it):
+        v = it.visit
+        is_locked = bool(v and (v.status != 'planned' or v.ended_at is not None))
+        can_remove = (
+            not is_locked
+            or (user_can_delete_visits and can_user_access_object(request.user, v, 'delete'))
+        )
+        return {
+            'item': it,
+            'item_id': it.id,
+            'order': it.order,
+            'contact': it.contact,
+            'contact_id': it.contact_id,
+            'contact_name': it.contact.name,
+            'code': it.contact.code or it.contact.formatted_number or '',
+            'account_type': it.contact.account_type or 'عميل',
+            'customer_category': it.contact.customer_category or '',
+            'contact_status': it.contact.status or '',
+            'is_gold': bool(it.contact.is_gold),
+            'area_name': it.contact.area.name if it.contact.area else '',
+            'brick_name': it.contact.brick.name if it.contact.brick else '',
+            'template_id': it.template_id,
+            'template_name': it.template.display_name_ar if it.template else '',
+            'visit': v,
+            'visit_status': v.status if v else 'planned',
+            'visit_status_display': v.status_display_ar if v else 'مخططة',
+            'visit_status_badge_class': v.status_badge_class if v else 'bg-slate-100 text-slate-700 border-slate-200',
+            'visit_approval_display': v.approval_display_ar if v else 'قيد الاعتماد',
+            'visit_approval_badge_class': v.approval_badge_class if v else 'bg-amber-50 text-amber-700 border-amber-200',
+            'is_locked': is_locked,
+            'can_remove': can_remove,
+        }
+
+    filtered_rows = [_serialize_edit_item(it) for it in filtered_items]
+    all_item_ids = [it.id for it in all_plan_items]
+    hidden_count = max(0, len(all_plan_items) - len(filtered_rows))
+
+    if is_ajax and request.GET.get('action') == 'filter_items':
+        return JsonResponse({
+            'success': True,
+            'total_in_plan': len(all_plan_items),
+            'visible_count': len(filtered_rows),
+            'hidden_count': hidden_count,
+            'items': [
+                {
+                    'item_id': r['item_id'],
+                    'order': r['order'],
+                    'contact_id': r['contact_id'],
+                    'contact_name': r['contact_name'],
+                    'account_type': r['account_type'],
+                    'customer_category': r['customer_category'],
+                    'is_gold': r['is_gold'],
+                    'area_name': r['area_name'],
+                    'brick_name': r['brick_name'],
+                    'template_name': r['template_name'],
+                    'visit_status': r['visit_status'],
+                    'visit_status_display': r['visit_status_display'],
+                    'is_locked': r['is_locked'],
+                    'can_remove': r['can_remove'],
+                }
+                for r in filtered_rows
+            ],
+        })
+
+    can_cancel_editing = bool(
+        plan.edit_status == 'editing'
+        and has_perm_or_admin(request.user, 'activities:visits/approve')
+        and can_user_access_object(request.user, plan, 'approve')
+    )
+
+    context = {
+        'workflow_mode': 'edit',
+        'plan': plan,
+        'is_controlled_session': plan.edit_status == 'editing',
+        'is_direct_approver': is_direct and plan.edit_status != 'editing',
+        'can_cancel_editing': can_cancel_editing,
+        'rows': filtered_rows,
+        'total_plan_count': len(all_plan_items),
+        'visible_count': len(filtered_rows),
+        'hidden_count': hidden_count,
+        'all_item_ids': all_item_ids,
+        'filter_state': filter_state,
+        'available_options': available_options,
+        'selected_main_areas_chips': available_options['selected_main_areas_chips'],
+        'selected_bricks_chips': available_options['selected_bricks_chips'],
+        'areas_api_url': reverse('plan_edit_search_areas_api', args=[plan.pk]),
+        'bricks_api_url': reverse('plan_edit_search_bricks_api', args=[plan.pk]),
+        'filter_component_id': f'plan_edit_{plan.pk}',
+        'back_url': f"{reverse('planned_visits_list')}#day-{plan.date.strftime('%Y-%m-%d')}",
+    }
+    return render(request, 'activities/plan_edit.html', context)
+
+
+@login_required
+def plan_edit_search_areas_api(request, pk):
+    """Smart-search areas autocomplete restricted EXCLUSIVELY to customers in `plan`."""
+    from .plan_service import can_user_direct_edit_plan, can_user_edit_active_session, search_plan_scoped_areas
+    plan = get_object_or_404(VisitPlan, pk=pk)
+    if not (can_user_direct_edit_plan(request.user, plan) or can_user_edit_active_session(request.user, plan)):
+        return JsonResponse({'error': 'غير مصرح', 'results': []}, status=403)
+    q = (request.GET.get('q') or '').strip()
+    return JsonResponse({'results': search_plan_scoped_areas(plan, request.user, q, intersect_user_scope=False)})
+
+
+@login_required
+def plan_edit_search_bricks_api(request, pk):
+    """Smart-search bricks autocomplete restricted EXCLUSIVELY to customers in `plan`."""
+    from .plan_service import can_user_direct_edit_plan, can_user_edit_active_session, search_plan_scoped_bricks, _parse_int_list
+    plan = get_object_or_404(VisitPlan, pk=pk)
+    if not (can_user_direct_edit_plan(request.user, plan) or can_user_edit_active_session(request.user, plan)):
+        return JsonResponse({'error': 'غير مصرح', 'results': []}, status=403)
+    q = (request.GET.get('q') or '').strip()
+    main_area_ids = _parse_int_list(request.GET.getlist('main_area') or request.GET.getlist('main_area[]'))
+    return JsonResponse({
+        'results': search_plan_scoped_bricks(
+            plan, request.user, q, main_area_ids=main_area_ids, intersect_user_scope=False
+        )
+    })
+
+
+@login_required
+def plan_finish_editing(request, pk):
+    """Submits Finish Editing, closing the controlled editing session and returning the plan to pending approval."""
+    is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+    if request.method != 'POST':
+        return JsonResponse({'success': False, 'message': 'يجب استخدام طلب POST.'}, status=405)
+
+    from .plan_service import finish_plan_editing
+    try:
+        plan = finish_plan_editing(pk, request.user, request=request)
+        msg = f"تم إنهاء تعديل الخطة #{plan.plan_id} وإرسالها للاعتماد بنجاح."
+        if is_ajax:
+            return JsonResponse({'success': True, 'message': msg, 'approval_status': plan.approval_status, 'edit_status': plan.edit_status})
+        messages.success(request, msg)
+    except PermissionDenied as e:
+        msg = str(e) or "غير مصرح لك بإنهاء تعديل هذه الخطة."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=403)
+        return render_forbidden_response(request, msg)
+    except VisitPlan.DoesNotExist:
+        raise Http404("خطة الزيارات غير موجودة.")
+    except ValidationError as e:
+        msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=400)
+        messages.error(request, msg)
+
+    return redirect(request.POST.get('next') or request.META.get('HTTP_REFERER') or 'planned_visits_list')
+
+
+@login_required
+def plan_cancel_editing(request, pk):
+    """Authorized approver resolves an abandoned/stuck editing session safely (returns plan to pending, never active)."""
+    is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+    if request.method != 'POST':
+        return JsonResponse({'success': False, 'message': 'يجب استخدام طلب POST.'}, status=405)
+
+    from .plan_service import cancel_plan_editing
+    reason = (request.POST.get('reason') or '').strip()
+    try:
+        plan = cancel_plan_editing(pk, request.user, reason=reason, request=request)
+        msg = f"تم إغلاق جلسة التعديل للخطة #{plan.plan_id} وإعادتها لحالة قيد الاعتماد."
+        if is_ajax:
+            return JsonResponse({'success': True, 'message': msg, 'approval_status': plan.approval_status, 'edit_status': plan.edit_status})
+        messages.success(request, msg)
+    except PermissionDenied as e:
+        msg = str(e) or "غير مصرح لك بإغلاق جلسة التعديل."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=403)
+        return render_forbidden_response(request, msg)
+    except VisitPlan.DoesNotExist:
+        raise Http404("خطة الزيارات غير موجودة.")
+    except ValidationError as e:
+        msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=400)
+        messages.error(request, msg)
+
+    return redirect(request.POST.get('next') or request.META.get('HTTP_REFERER') or 'planned_visits_list')
+
+
+@require_permission('activities:planned/copy')
+def plan_copy_page(request, pk):
+    """
+    Dedicated Copy Plan page (`/planned-visits/plan/<pk>/copy/`).
+    - Validates `source_plan` server-side via `get_copyable_source_plans(request.user)`.
+    - All filters operate EXCLUSIVELY on `source_plan_customers ∩ user_eligible_contacts ∩ applied_filters`.
+    - Inaccessible contacts are NEVER fetched, filtered, or exposed in HTML/JSON/options.
+    - Never modifies the source plan. Creates a brand-new plan owned by `request.user` on POST.
+    """
+    from .plan_service import (
+        copy_visit_plan,
+        filter_plan_items_queryset,
+        get_copyable_source_plans,
+    )
+
+    is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+    source_plan = get_copyable_source_plans(request.user).select_related('assignee', 'created_by').filter(pk=pk).first()
+    if not source_plan:
+        msg = "الخطة المصدر غير متاحة للنسخ أو تقع خارج نطاق صلاحياتك الجغرافية."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=403)
+        return render_forbidden_response(request, msg)
+
+    today = timezone.localdate()
+
+    if request.method == 'POST':
+        date_str = (request.POST.get('date') or '').strip()
+        notes = (request.POST.get('notes') or request.POST.get('comment') or '').strip()
+        raw_contact_ids = request.POST.getlist('contact_ids') or request.POST.getlist('contact_ids[]')
+
+        try:
+            target_date = datetime.datetime.strptime(date_str, '%Y-%m-%d').date()
+        except ValueError:
+            msg = "صيغة التاريخ غير صالحة."
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': msg}, status=400)
+            messages.error(request, msg)
+            return redirect('plan_copy_page', pk=source_plan.pk)
+
+        templates_by_type = {}
+        raw_tbt = request.POST.get('templates_by_type')
+        if raw_tbt:
+            try:
+                parsed = json.loads(raw_tbt)
+                if isinstance(parsed, dict):
+                    templates_by_type.update({str(k).strip(): str(v).strip() for k, v in parsed.items() if v})
+            except Exception:
+                pass
+        for k, v in request.POST.items():
+            if k.startswith('template_for_type_') and v:
+                tname = k[len('template_for_type_'):].strip()
+                templates_by_type[tname] = str(v).strip()
+                templates_by_type[tname.lower()] = str(v).strip()
+        fallback_template_id = (request.POST.get('template_id') or '').strip()
+
+        try:
+            res = copy_visit_plan(
+                source_plan_pk=source_plan.pk,
+                target_date=target_date,
+                contact_ids=raw_contact_ids,
+                notes=notes,
+                templates_by_type=templates_by_type,
+                fallback_template_id=fallback_template_id,
+                user=request.user,
+                request=request,
+            )
+            msg = f"تم نسخ الخطة بنجاح وإنشاء الخطة الجديدة #{res['plan'].plan_id} ({res['created_count']} زيارة ليوم {date_str})."
+            if res['skipped_duplicates_count']:
+                msg += f" (تم تخطي {res['skipped_duplicates_count']} عميل مكرر)."
+            if is_ajax:
+                return JsonResponse({
+                    'success': True,
+                    'message': msg,
+                    'plan_id': res['plan'].plan_id,
+                    'plan_pk': res['plan'].pk,
+                    'created_count': res['created_count'],
+                    'skipped_duplicates_count': res['skipped_duplicates_count'],
+                    'redirect_url': f"{reverse('planned_visits_list')}#day-{date_str}",
+                })
+            messages.success(request, msg)
+            return redirect(f"{reverse('planned_visits_list')}#day-{date_str}")
+        except PermissionDenied as e:
+            msg = str(e) or "غير مصرح لك بنسخ هذه الخطة."
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': msg}, status=403)
+            return render_forbidden_response(request, msg)
+        except ValidationError as e:
+            msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            if is_ajax:
+                return JsonResponse({'success': False, 'message': msg}, status=400)
+            messages.error(request, msg)
+            return redirect('plan_copy_page', pk=source_plan.pk)
+
+    # Plan-scoped DB-level filtering strictly intersected with current user's eligible contacts
+    filtered_items_qs, all_eligible_items, filter_state, available_options = filter_plan_items_queryset(
+        source_plan,
+        request.user,
+        request.GET,
+        intersect_user_scope=True,
+    )
+    filtered_items = list(filtered_items_qs)
+
+    def _serialize_copy_item(it):
+        return {
+            'item': it,
+            'item_id': it.id,
+            'order': it.order,
+            'contact': it.contact,
+            'contact_id': it.contact_id,
+            'contact_name': it.contact.name,
+            'code': it.contact.code or it.contact.formatted_number or '',
+            'account_type': it.contact.account_type or 'عميل',
+            'customer_category': it.contact.customer_category or '',
+            'contact_status': it.contact.status or '',
+            'is_gold': bool(it.contact.is_gold),
+            'area_name': it.contact.area.name if it.contact.area else '',
+            'brick_name': it.contact.brick.name if it.contact.brick else '',
+            'template_id': it.template_id,
+            'template_name': it.template.display_name_ar if it.template else '',
+        }
+
+    filtered_rows = [_serialize_copy_item(it) for it in filtered_items]
+    all_eligible_meta = [
+        {
+            'contact_id': it.contact_id,
+            'contact_name': it.contact.name,
+            'account_type': it.contact.account_type or 'عميل',
+            'template_id': it.template_id,
+        }
+        for it in all_eligible_items
+    ]
+    hidden_count = max(0, len(all_eligible_items) - len(filtered_rows))
+
+    if is_ajax and request.GET.get('action') == 'filter_items':
+        return JsonResponse({
+            'success': True,
+            'total_in_plan': len(all_eligible_items),
+            'visible_count': len(filtered_rows),
+            'hidden_count': hidden_count,
+            'items': [
+                {
+                    'item_id': r['item_id'],
+                    'order': r['order'],
+                    'contact_id': r['contact_id'],
+                    'contact_name': r['contact_name'],
+                    'account_type': r['account_type'],
+                    'customer_category': r['customer_category'],
+                    'is_gold': r['is_gold'],
+                    'area_name': r['area_name'],
+                    'brick_name': r['brick_name'],
+                    'template_name': r['template_name'],
+                }
+                for r in filtered_rows
+            ],
+        })
+
+    default_target_date = source_plan.date if source_plan.date >= today else today
+    will_auto_approve = has_perm_or_admin(request.user, 'activities:visits/approve')
+
+    context = {
+        'workflow_mode': 'copy',
+        'source_plan': source_plan,
+        'rows': filtered_rows,
+        'total_plan_count': len(all_eligible_items),
+        'visible_count': len(filtered_rows),
+        'hidden_count': hidden_count,
+        'all_eligible_meta_json': json.dumps(all_eligible_meta, ensure_ascii=False),
+        'filter_state': filter_state,
+        'available_options': available_options,
+        'selected_main_areas_chips': available_options['selected_main_areas_chips'],
+        'selected_bricks_chips': available_options['selected_bricks_chips'],
+        'areas_api_url': reverse('plan_copy_search_areas_api', args=[source_plan.pk]),
+        'bricks_api_url': reverse('plan_copy_search_bricks_api', args=[source_plan.pk]),
+        'filter_component_id': f'plan_copy_{source_plan.pk}',
+        'today_str': today.strftime('%Y-%m-%d'),
+        'default_target_date': default_target_date.strftime('%Y-%m-%d'),
+        'will_auto_approve': will_auto_approve,
+        'back_url': f"{reverse('planned_visits_list')}#day-{source_plan.date.strftime('%Y-%m-%d')}",
+    }
+    return render(request, 'activities/plan_copy.html', context)
+
+
+@require_permission('activities:planned/copy')
+def plan_copy_search_areas_api(request, pk):
+    """Smart-search areas autocomplete restricted EXCLUSIVELY to eligible contacts in `source_plan`."""
+    from .plan_service import get_copyable_source_plans, search_plan_scoped_areas
+    source_plan = get_copyable_source_plans(request.user).filter(pk=pk).first()
+    if not source_plan:
+        return JsonResponse({'error': 'غير مصرح', 'results': []}, status=403)
+    q = (request.GET.get('q') or '').strip()
+    return JsonResponse({'results': search_plan_scoped_areas(source_plan, request.user, q, intersect_user_scope=True)})
+
+
+@require_permission('activities:planned/copy')
+def plan_copy_search_bricks_api(request, pk):
+    """Smart-search bricks autocomplete restricted EXCLUSIVELY to eligible contacts in `source_plan`."""
+    from .plan_service import get_copyable_source_plans, search_plan_scoped_bricks, _parse_int_list
+    source_plan = get_copyable_source_plans(request.user).filter(pk=pk).first()
+    if not source_plan:
+        return JsonResponse({'error': 'غير مصرح', 'results': []}, status=403)
+    q = (request.GET.get('q') or '').strip()
+    main_area_ids = _parse_int_list(request.GET.getlist('main_area') or request.GET.getlist('main_area[]'))
+    return JsonResponse({
+        'results': search_plan_scoped_bricks(
+            source_plan, request.user, q, main_area_ids=main_area_ids, intersect_user_scope=True
+        )
+    })
+
+
+@login_required
+def plan_delete(request, pk):
+    """
+    Atomically deletes an entire VisitPlan and all its associated unexecuted planned visits.
+    - POST-only.
+    - Requires existing `activities:visits/delete` permission + object-level `delete` DataScope.
+    - Preserves executed/started visits (rejects deletion atomically if any visit has started or finished).
+    """
+    is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+    if request.method != 'POST':
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': 'يجب استخدام طلب POST.'}, status=405)
+        messages.error(request, "لا يمكن حذف الخطة إلا عبر طلب POST آمن.")
+        return redirect('planned_visits_list')
+
+    from .plan_service import delete_visit_plan
+    reason = (request.POST.get('reason') or '').strip()
+    try:
+        snapshot = delete_visit_plan(pk, request.user, reason=reason, request=request)
+        msg = (
+            f"تم حذف خطة الزيارات #{snapshot['plan_id']} وجميع زياراتها المخططة المرتبطة "
+            f"({snapshot['deleted_visits_count']} زيارة) بنجاح."
+        )
+        if is_ajax:
+            return JsonResponse({
+                'success': True,
+                'message': msg,
+                'plan_id': snapshot['plan_id'],
+                'deleted_visits_count': snapshot['deleted_visits_count'],
+            })
+        messages.success(request, msg)
+    except PermissionDenied as e:
+        msg = str(e) or "غير مصرح لك بحذف هذه الخطة."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=403)
+        return render_forbidden_response(request, msg)
+    except VisitPlan.DoesNotExist:
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': 'خطة الزيارات غير موجودة.'}, status=404)
+        raise Http404("خطة الزيارات غير موجودة.")
+    except ValidationError as e:
+        msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': msg}, status=400)
+        messages.error(request, msg)
+
+    return redirect(request.POST.get('next') or request.META.get('HTTP_REFERER') or 'planned_visits_list')
 
 
 
@@ -3902,7 +4563,8 @@ def visit_action(request, pk, action):
 
         from master_data.models import LocationSettings
         loc_settings = LocationSettings.get_settings()
-        can_bypass_gps = loc_settings.can_user_bypass_without_approval(request.user, stage='start')
+        start_validation_point = 'start_planned' if visit.is_planned else 'start_unplanned'
+        can_bypass_gps = loc_settings.can_user_bypass_gps(request.user, start_validation_point)
         force_bypass_raw = request.POST.get('force_bypass_location') in ('1', 'true', 'True', 'on')
         if force_bypass_raw and not can_bypass_gps:
             msg = "عذراً، لا تملك صلاحية تجاوز التحقق الجغرافي (GPS)."
@@ -3940,7 +4602,9 @@ def visit_action(request, pk, action):
     elif action == 'end':
         if not has_perm_or_admin(request.user, ['activities:visits/create', 'activities:visits/list']):
             return render_forbidden_response(request, "ليس لديك صلاحية إنهاء الزيارات.")
-        can_bypass_gps = has_perm_or_admin(request.user, 'activities:visits/gps_request_exception')
+        from master_data.models import LocationSettings
+        loc_settings = LocationSettings.get_settings()
+        can_bypass_gps = loc_settings.can_user_bypass_gps(request.user, 'end')
         force_bypass_raw = request.POST.get('force_bypass_location') in ('1', 'true', 'True', 'on')
         if force_bypass_raw and not can_bypass_gps:
             msg = "عذراً، لا تملك صلاحية تجاوز التحقق الجغرافي (GPS)."
@@ -4164,11 +4828,10 @@ def visits_export(request):
     """Export visits to Excel (.xlsx) with CompanyProfile branding and full filter parity."""
     from master_data.excel_utils import export_to_excel_response
 
-    qs = (
+    qs = _apply_visits_default_ordering(
         Visit.objects.select_related('contact', 'template', 'owner', 'last_edited_by')
         .prefetch_related('samples__product', 'template__questions', 'detailed_products')
         .all()
-        .order_by('-serial_num')
     )
     qs = get_scoped_queryset(qs, request.user, 'visit')
 
@@ -4180,6 +4843,7 @@ def visits_export(request):
     columns = [
         {'header': 'رقم الزيارة', 'key': lambda v: f"#{v.serial_num}", 'width': 14, 'align': 'center'},
         {'header': 'العميل', 'key': lambda v: v.contact.name if v.contact else '', 'width': 30, 'align': 'right'},
+        {'header': 'عميل ذهبي (Gold)', 'key': lambda v: 'نعم' if (v.contact and v.contact.is_gold) else 'لا', 'width': 16, 'align': 'center'},
         {'header': 'كود العميل', 'key': lambda v: v.contact.code if v.contact else '', 'width': 14, 'align': 'center'},
         {'header': 'التاريخ', 'key': lambda v: v.date.strftime('%Y-%m-%d') if v.date else '', 'width': 14, 'align': 'center'},
         {'header': 'المسؤول', 'key': lambda v: (v.owner.name or v.owner.username) if v.owner else '', 'width': 22, 'align': 'right'},
@@ -4599,6 +5263,12 @@ def template_question_add(request, template_pk):
                             'value': val.strip()
                         })
 
+        from activities.visit_outcome import OUTCOME_SYSTEM_KEY, question_has_outcome_options
+        inferred_system_key = ''
+        if question_type == 'single_choice' and question_has_outcome_options(options):
+            if not template.questions.filter(system_key=OUTCOME_SYSTEM_KEY).exists():
+                inferred_system_key = OUTCOME_SYSTEM_KEY
+
         with transaction.atomic():
             max_order = template.questions.count() + 1
             question = VisitTemplateQuestion.objects.create(
@@ -4613,6 +5283,7 @@ def template_question_add(request, template_pk):
                 conditional_parent_id=conditional_parent_id,
                 conditional_trigger_value=conditional_trigger_value,
                 restrict_products=restrict_products,
+                system_key=inferred_system_key,
                 order=max_order
             )
             if restrict_products and allowed_product_ids:
@@ -4861,7 +5532,7 @@ def agenda_view(request):
     from activities.services import serialize_contact_addresses
     loc_settings = LocationSettings.get_settings()
     user_can_manage = can_manage_approvals(request.user)
-    can_bypass_start_gps = loc_settings.can_user_bypass_without_approval(request.user, stage='start')
+    can_bypass_start_gps = loc_settings.can_user_bypass_gps(request.user, 'start_planned')
 
     def _is_agenda_entry_finished(visit_obj=None, source_item=None):
         if visit_obj is not None:
@@ -4932,6 +5603,7 @@ def agenda_view(request):
         date=selected_date
     ).select_related('assignee', 'created_by', 'approved_by').prefetch_related(
         'planned_items__contact', 'planned_items__template', 'planned_items__visit',
+        'planned_items__visit__plan',
         'planned_items__visit__approved_by', 'planned_items__visit__template',
         'planned_items__visit__contact_address', 'planned_items__visit__contact_address__area',
         'planned_items__visit__contact_address__brick',
@@ -4952,8 +5624,8 @@ def agenda_view(request):
     for pl in scoped_plans_qs:
         pl_items = sorted(pl.planned_items.all(), key=lambda x: (x.order, x.id))
         can_approve_pl = bool(
+            pl.edit_status != 'editing' and
             user_can_manage and
-            pl.assignee_id != request.user.id and
             can_user_access_object(request.user, pl, 'approve')
         )
         unfinished_group_visits = []
@@ -5008,6 +5680,7 @@ def agenda_view(request):
                 'plan_id': pl.plan_id,
                 'comment': pl.comment,
                 'approval_status': pl.approval_status,
+                'edit_status': pl.edit_status,
                 'assignee': pl.assignee,
                 'can_approve': can_approve_pl,
                 'visits': unfinished_group_visits,

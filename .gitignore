@@ -92,3 +92,5 @@ reports/wea/
 # Source business data - keep locally, not in Git
 wea data/
 *.sqlite3-journal
+
+db.sqlite3

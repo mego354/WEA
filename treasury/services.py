@@ -264,6 +264,98 @@ class TreasuryService:
         return rev_tx
 
     VAULT_BALANCE_EXCEEDING_PERM = 'treasury:payments/allow_vault_balance_exceeding'
+    VAULT_SETTLE_PERM = 'treasury:vaults/settle'
+
+    @classmethod
+    @transaction.atomic
+    def settle_vault_to_zero(cls, vault: Vault, user, reason_note: str, request=None):
+        """
+        Directly zeroes a Vault's balance to Decimal('0.00') via a dedicated settlement record.
+        STRICT INVARIANTS (Confirmed Decision 1):
+        - Strictly zeroes to 0.00 only (no arbitrary target balance).
+        - Works for both positive and negative starting balances.
+        - Does NOT create an 'inflow' or 'outflow' cash transaction.
+        - Does NOT inflate cash inflow, outflow, or net-flow statistics.
+        - Enforces explicit Role Settings permission `treasury:vaults/settle` (defense-in-depth).
+        - Locks Vault row with select_for_update() inside @transaction.atomic.
+        - Records previous_balance, running_balance=0.00, abs(previous_balance) delta, actor, reason, and SecurityAuditLog.
+        """
+        from accounts.permissions import has_explicit_role_permission
+        if not has_explicit_role_permission(user, cls.VAULT_SETTLE_PERM):
+            raise ValidationError("عذراً، لا تمتلك صلاحية تصفير رصيد الخزنة (تسوية الرصيد).")
+
+        clean_reason = (reason_note or '').strip()
+        if not clean_reason:
+            raise ValidationError("يرجى إدخال سبب تصفير رصيد الخزنة للتوثيق المالي.")
+
+        vault_locked = Vault.objects.select_for_update().get(pk=vault.pk)
+        previous_balance = (vault_locked.current_balance or Decimal('0.00')).quantize(Decimal('0.01'))
+        if previous_balance == Decimal('0.00'):
+            raise ValidationError("رصيد الخزنة صفر بالفعل ولا يحتاج إلى تصفير.")
+
+        adjusted_amount = abs(previous_balance)
+        new_balance = Decimal('0.00')
+
+        vault_locked.current_balance = new_balance
+        vault_locked.save(update_fields=['current_balance'])
+
+        bal_dir_label = "عجز" if previous_balance < Decimal('0.00') else "رصيد"
+        desc = f"تسوية تصفير رصيد الخزنة (من {previous_balance:,.2f} ج.م {bal_dir_label} إلى 0.00 ج.م) - {clean_reason}"[:255]
+
+        tx = VaultTransaction.objects.create(
+            vault=vault_locked,
+            transaction_type='settlement',
+            previous_balance=previous_balance,
+            amount=adjusted_amount,
+            running_balance=new_balance,
+            reference_type='vault_zero_balance',
+            reference_id=vault_locked.id,
+            description=desc,
+            created_by=user,
+        )
+
+        AuditLogService.log(
+            action='update',
+            action_type='VAULT_BALANCE_SETTLED',
+            module='treasury',
+            actor=user,
+            record_id=vault_locked.id,
+            record_name=f"خزنة: {vault_locked.name}",
+            description=(
+                f"تصفير رصيد الخزنة {vault_locked.name} (#{vault_locked.serial_num}) "
+                f"من {previous_balance:,.2f} ج.م إلى 0.00 ج.م (حركة تسوية #{tx.id}) - السبب: {clean_reason}"
+            ),
+            previous_values={'current_balance': str(previous_balance)},
+            new_values={
+                'current_balance': '0.00',
+                'adjusted_amount': str(adjusted_amount),
+                'vault_transaction_id': tx.id,
+                'reason': clean_reason,
+            },
+            reason=clean_reason,
+            request=request,
+        )
+
+        try:
+            from notifications.services import NotificationService
+            from django.urls import reverse
+            NotificationService.emit(
+                event_code='treasury.vault_balance_settled',
+                target_obj=vault_locked,
+                actor=user,
+                title=f"تصفير رصيد خزنة {vault_locked.name}",
+                body=(
+                    f"تم تصفير رصيد خزنة {vault_locked.name} من {previous_balance:,.2f} ج.م إلى 0.00 ج.م "
+                    f"(تسوية رصيد #{tx.id}) - السبب: {clean_reason}"
+                ),
+                route_key='treasury.vault_detail',
+                action_url=reverse('vault_detail', kwargs={'pk': vault_locked.pk}),
+                dedupe_key=f"treasury.vault_balance_settled:{tx.id}",
+            )
+        except Exception:
+            pass
+
+        return tx, previous_balance
 
     @staticmethod
     @transaction.atomic
@@ -702,7 +794,7 @@ class TreasuryService:
         if tx.is_reversed:
             raise ValidationError(f"هذه الحركة (معرف #{tx.id}) معكوسة بالفعل مسبقاً.")
 
-        if tx.reference_type == 'reversal':
+        if tx.reference_type in ('reversal', 'settlement_reversal'):
             raise ValidationError("لا يمكن عكس حركة تسوية / عكس سابقة.")
 
         if tx.reference_type in ('vault_transfer_out', 'vault_transfer_in', 'vendor_payment', 'customer_collection'):
@@ -712,7 +804,63 @@ class TreasuryService:
 
         vault_locked = Vault.objects.select_for_update().get(id=tx.vault_id)
 
-        # Determine opposing direction
+        if tx.transaction_type == 'settlement':
+            from accounts.permissions import has_explicit_role_permission
+            if not has_explicit_role_permission(user, TreasuryService.VAULT_SETTLE_PERM):
+                raise ValidationError("عذراً، عكس تسوية تصفير رصيد الخزنة يتطلب صلاحية تصفير رصيد الخزنة.")
+            if tx.previous_balance is None:
+                raise ValidationError("تعذر تحديد الرصيد الأصلي قبل التسوية لعكس هذه الحركة.")
+
+            current_before = (vault_locked.current_balance or Decimal('0.00')).quantize(Decimal('0.01'))
+            # Restore the exact balance adjustment undone by the original settlement
+            restore_delta = (tx.previous_balance - tx.running_balance).quantize(Decimal('0.01'))
+            restored_balance = (current_before + restore_delta).quantize(Decimal('0.01'))
+
+            vault_locked.current_balance = restored_balance
+            vault_locked.save(update_fields=['current_balance'])
+
+            reversal_tx = VaultTransaction.objects.create(
+                vault=vault_locked,
+                transaction_type='settlement',
+                previous_balance=current_before,
+                amount=abs(restore_delta),
+                running_balance=restored_balance,
+                reference_type='settlement_reversal',
+                reference_id=tx.id,
+                description=(f"عكس تسوية تصفير رصيد #{tx.id} (استعادة الرصيد إلى {restored_balance:,.2f} ج.م)" + (f" [السبب: {reason}]" if reason else ""))[:255],
+                created_by=user,
+            )
+
+            tx.is_reversed = True
+            tx.reversed_by = user
+            tx.reversal_transaction = reversal_tx
+            tx.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
+
+            AuditLogService.log(
+                action='update',
+                action_type='VAULT_SETTLEMENT_REVERSED',
+                module='treasury',
+                actor=user,
+                record_id=tx.id,
+                record_name=f"عكس تسوية خزنة #{tx.id}",
+                description=(
+                    f"عكس تسوية تصفير رصيد خزنة {vault_locked.name} (#{tx.id}) "
+                    f"— الرصيد من {current_before:,.2f} ج.م إلى {restored_balance:,.2f} ج.م (حركة العكس #{reversal_tx.id})"
+                ),
+                previous_values={'current_balance': str(current_before), 'is_reversed': False},
+                new_values={
+                    'original_tx_id': tx.id,
+                    'reversal_tx_id': reversal_tx.id,
+                    'vault': vault_locked.name,
+                    'current_balance': str(restored_balance),
+                    'reason': reason,
+                    'is_reversed': True,
+                },
+                reason=reason,
+            )
+            return reversal_tx
+
+        # Determine opposing direction for cash inflow/outflow
         if tx.transaction_type == 'inflow':
             # Reversing an inflow requires deducting the amount from vault
             if vault_locked.current_balance < tx.amount:

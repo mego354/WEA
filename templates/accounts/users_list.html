@@ -200,9 +200,9 @@
                                 </span>
                                 {% endif %}
                                 {% if v %}
-                                <span class="inline-flex items-center gap-0.5 text-[10px] bg-blue-50 text-blue-800 border border-blue-200 px-1.5 py-0.5 rounded font-bold" title="خزنة العهدة: {{ v.name }}">
+                                <span class="inline-flex items-center gap-0.5 text-[10px] {% if v.current_balance < 0 %}bg-rose-50 text-rose-700 border-rose-200{% else %}bg-blue-50 text-blue-800 border-blue-200{% endif %} border px-1.5 py-0.5 rounded font-bold" title="خزنة العهدة: {{ v.name }}">
                                     <span class="material-symbols-outlined text-[11px]">account_balance_wallet</span>
-                                    <span>{{ v.current_balance|floatformat:0 }} ج.م</span>
+                                    <span><span dir="ltr" class="inline-block">{{ v.current_balance|floatformat:0 }}</span> ج.م{% if v.current_balance < 0 %} عجز{% endif %}</span>
                                 </span>
                                 {% endif %}
                             </div>

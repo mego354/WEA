@@ -403,13 +403,13 @@ class Phase2ComprehensiveVerificationTests(TestCase):
             username='user_no_gps', email='nogps@wea.com', password='Password123!', role=self.rep_role
         )
         user_no_gps.assigned_areas.add(self.nasr_city)
-        perm = Permission.objects.filter(codename='activities:visits/bypass_gps').first()
+        perm = Permission.objects.filter(codename='activities:visits/bypass_gps_start_planned').first()
         user_no_gps.user_permissions.remove(perm)
         self.rep_role.permissions.remove(perm)
 
         visit_far = Visit.objects.create(
             contact=self.contact_cairo, template=self.template, owner=user_no_gps,
-            created_by=user_no_gps, date=timezone.now().date(), status='planned', approval_status='approved'
+            created_by=user_no_gps, date=timezone.now().date(), is_planned=True, status='planned', approval_status='approved'
         )
         self.client.force_login(user_no_gps)
 

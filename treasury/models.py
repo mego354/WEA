@@ -28,7 +28,9 @@ class Vault(models.Model):
         ordering = ['serial_num']
 
     def __str__(self):
-        return f"{self.name} (رصيد: {self.current_balance:,.2f} ج.م)"
+        bal = self.current_balance or Decimal('0.00')
+        suffix = " عجز" if bal < Decimal('0.00') else ""
+        return f"{self.name} (رصيد: {bal:,.2f} ج.م{suffix})"
 
     def save(self, *args, **kwargs):
         if not self.serial_num:
@@ -194,10 +196,12 @@ class VaultTransaction(models.Model):
     TX_TYPES = [
         ('inflow', 'إيداع نقدي (Inflow)'),
         ('outflow', 'صرف نقدي (Outflow)'),
+        ('settlement', 'تسوية رصيد (Settlement)'),
     ]
 
     vault = models.ForeignKey(Vault, on_delete=models.CASCADE, related_name="transactions", verbose_name="الخزنة")
     transaction_type = models.CharField(max_length=15, choices=TX_TYPES, verbose_name="نوع الحركة")
+    previous_balance = models.DecimalField(max_digits=14, decimal_places=2, null=True, blank=True, verbose_name="الرصيد قبل التسوية (ج.م)")
     amount = models.DecimalField(max_digits=14, decimal_places=2, verbose_name="المبلغ (ج.م)")
     running_balance = models.DecimalField(max_digits=14, decimal_places=2, verbose_name="الرصيد بعد الحركة (ج.م)")
     reference_type = models.CharField(max_length=50, verbose_name="نوع العملية المرجعية")

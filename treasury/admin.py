@@ -14,8 +14,8 @@ from master_data.admin_mixins import (
 class VaultTransactionInline(admin.TabularInline):
     model = VaultTransaction
     extra = 0
-    fields = ('transaction_type', 'amount', 'running_balance', 'reference_type', 'description', 'created_at')
-    readonly_fields = ('transaction_type', 'amount', 'running_balance', 'reference_type', 'description', 'created_at')
+    fields = ('transaction_type', 'previous_balance', 'amount', 'running_balance', 'reference_type', 'description', 'created_at')
+    readonly_fields = ('transaction_type', 'previous_balance', 'amount', 'running_balance', 'reference_type', 'description', 'created_at')
 
 
 class VendorInstallmentInline(admin.TabularInline):
@@ -47,7 +47,14 @@ class VaultAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     vault_type_badge.short_description = "نوع الخزنة"
 
     def current_balance_display(self, obj):
-        return f"{obj.current_balance:,.2f} ج.م"
+        if obj.current_balance < 0:
+            return format_html(
+                '<span style="color:#be123c; font-weight:700;" dir="ltr">{}</span> '
+                '<span style="color:#be123c;">ج.م</span> '
+                '<span class="admin-pill admin-pill-danger">عجز</span>',
+                f"{obj.current_balance:,.2f}",
+            )
+        return format_html('<span dir="ltr">{}</span> ج.م', f"{obj.current_balance:,.2f}")
     current_balance_display.short_description = "الرصيد الحالي"
 
     def is_active_badge(self, obj):
@@ -158,7 +165,7 @@ class SettlementAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 @admin.register(VaultTransaction)
 class VaultTransactionAdmin(ImmutableAdminMixin, admin.ModelAdmin):
-    list_display = ('vault', 'transaction_type_badge', 'amount_display', 'running_balance_display', 'reference_type', 'reference_id', 'description', 'created_by', 'created_at')
+    list_display = ('vault', 'transaction_type_badge', 'previous_balance_display', 'amount_display', 'running_balance_display', 'reference_type', 'reference_id', 'description', 'created_by', 'created_at')
     list_select_related = ('vault', 'created_by')
     list_filter = ('transaction_type', 'reference_type', 'vault', 'created_at')
     search_fields = ('description', 'vault__name', 'reference_id')
@@ -167,14 +174,32 @@ class VaultTransactionAdmin(ImmutableAdminMixin, admin.ModelAdmin):
     def transaction_type_badge(self, obj):
         if obj.transaction_type == 'inflow':
             return format_html('<span class="admin-pill admin-pill-success">إيداع نقدي (+)</span>')
+        if obj.transaction_type == 'settlement':
+            return format_html('<span class="admin-pill admin-pill-purple">تسوية رصيد</span>')
         return format_html('<span class="admin-pill admin-pill-danger">صرف نقدي (-)</span>')
     transaction_type_badge.short_description = "نوع الحركة"
+
+    def previous_balance_display(self, obj):
+        if obj.previous_balance is None:
+            return "—"
+        if obj.previous_balance < 0:
+            return format_html(
+                '<span style="color:#be123c; font-weight:700;" dir="ltr">{}</span> ج.م <span class="admin-pill admin-pill-danger">عجز</span>',
+                f"{obj.previous_balance:,.2f}",
+            )
+        return format_html('<span dir="ltr">{}</span> ج.م', f"{obj.previous_balance:,.2f}")
+    previous_balance_display.short_description = "الرصيد السابق"
 
     def amount_display(self, obj):
         return f"{obj.amount:,.2f} ج.م"
     amount_display.short_description = "المبلغ"
 
     def running_balance_display(self, obj):
-        return f"{obj.running_balance:,.2f} ج.م"
+        if obj.running_balance < 0:
+            return format_html(
+                '<span style="color:#be123c; font-weight:700;" dir="ltr">{}</span> ج.م <span class="admin-pill admin-pill-danger">عجز</span>',
+                f"{obj.running_balance:,.2f}",
+            )
+        return format_html('<span dir="ltr">{}</span> ج.م', f"{obj.running_balance:,.2f}")
     running_balance_display.short_description = "الرصيد بعد الحركة"
 

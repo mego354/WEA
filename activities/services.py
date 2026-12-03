@@ -3,9 +3,29 @@ import uuid
 import math
 from decimal import Decimal
 from django.core.exceptions import ValidationError
+from django.db.models import F
 from django.utils import timezone
 from PIL import Image
 from master_data.models import LocationSettings
+
+
+def apply_visits_ordering(qs):
+    """
+    Canonical DB-level Visit ordering (consistent across SQLite, PostgreSQL, MySQL):
+    1. Visit date descending (`-date`)
+    2. Bucket 0 (ended_at present, including rare ended-only rows):
+       ended_at DESC, started_at DESC (NULLS LAST), id DESC
+    3. Bucket 1 (started_at present, ended_at NULL):
+       started_at DESC, id DESC
+    4. Bucket 2 (neither started_at nor ended_at):
+       id DESC
+    """
+    return qs.order_by(
+        '-date',
+        F('ended_at').desc(nulls_last=True),
+        F('started_at').desc(nulls_last=True),
+        '-id',
+    )
 
 
 def calculate_haversine_distance(lat1, lon1, lat2, lon2):
@@ -149,10 +169,19 @@ def verify_visit_location(visit, user, contact, visit_lat=None, visit_lng=None, 
     tolerance = settings.get_effective_tolerance(template)
     visit.allowed_distance = Decimal(str(round(float(tolerance), 2)))
 
+    # Resolve exact validation point server-side (never trusted from request parameters)
+    if stage == 'end':
+        validation_point = 'end'
+    elif stage == 'start':
+        validation_point = 'start_planned' if getattr(visit, 'is_planned', False) else 'start_unplanned'
+    else:
+        validation_point = stage
+
+    perm_allows_bypass = settings.can_user_bypass_gps(user, validation_point)
     can_bypass_directly = (
-        bool(allow_bypass)
-        if allow_bypass is not None
-        else settings.can_user_bypass_without_approval(user, stage=stage)
+        perm_allows_bypass
+        if allow_bypass is None
+        else (bool(allow_bypass) and perm_allows_bypass)
     )
     is_super = bool(getattr(user, 'is_superuser', False) or getattr(user, 'is_super_admin', False))
     bypass_reason_clean = (bypass_reason or '').strip()
@@ -161,7 +190,11 @@ def verify_visit_location(visit, user, contact, visit_lat=None, visit_lng=None, 
     if force_bypass and not can_bypass_directly:
         raise ValidationError("عذراً، لا تملك صلاحية تجاوز التحقق الجغرافي (GPS).")
 
-    # Convert and validate coordinates if passed
+    # Convert and validate incoming coordinates.
+    # For stage='end', NEVER reuse start-visit coordinates stored on visit.latitude/longitude
+    # when fresh end coordinates are omitted.
+    check_lat = None if stage == 'end' else visit.latitude
+    check_lng = None if stage == 'end' else visit.longitude
     if visit_lat is not None and visit_lng is not None and str(visit_lat).strip() != '' and str(visit_lng).strip() != '':
         try:
             lat_str = str(visit_lat).strip().replace(',', '.')
@@ -172,8 +205,10 @@ def verify_visit_location(visit, user, contact, visit_lat=None, visit_lng=None, 
                 raise ValidationError("إحداثيات الموقع الجغرافي غير صالحة.")
             if lat_f == 0.0 and lng_f == 0.0:
                 raise ValidationError("إحداثيات الموقع الجغرافي غير صالحة (0, 0).")
-            visit.latitude = Decimal(lat_str)
-            visit.longitude = Decimal(lng_str)
+            check_lat = Decimal(lat_str)
+            check_lng = Decimal(lng_str)
+            visit.latitude = check_lat
+            visit.longitude = check_lng
         except ValidationError:
             raise
         except Exception:
@@ -210,8 +245,8 @@ def verify_visit_location(visit, user, contact, visit_lat=None, visit_lng=None, 
 
     # Always compute actual distance and discrepancy whenever both sets of coordinates exist
     dist = None
-    if visit.latitude is not None and visit.longitude is not None and customer_lat is not None and customer_lng is not None:
-        dist = calculate_haversine_distance(visit.latitude, visit.longitude, customer_lat, customer_lng)
+    if check_lat is not None and check_lng is not None and customer_lat is not None and customer_lng is not None:
+        dist = calculate_haversine_distance(check_lat, check_lng, customer_lat, customer_lng)
         if dist is not None:
             visit.distance = Decimal(str(round(dist, 2)))
             visit.distance_discrepancy = max(Decimal('0.00'), visit.distance - visit.allowed_distance)
@@ -291,7 +326,7 @@ def verify_visit_location(visit, user, contact, visit_lat=None, visit_lng=None, 
         return visit
 
     # Case 1: Device location unavailable
-    if visit.latitude is None or visit.longitude is None:
+    if check_lat is None or check_lng is None:
         if can_bypass_directly:
             if settings.bypass_reason_mandatory and not is_super and not bypass_reason_clean:
                 raise ValidationError("تعذر تحديد موقع الجهاز، يرجى إدخال سبب التجاوز للمتابعة.")
@@ -668,6 +703,9 @@ def can_start_visit(visit, user):
 
     if visit.status != 'planned':
         return False, f"لا يمكن بدء الزيارة لأن حالتها الحالية '{visit.status_display_ar}' وليست 'مخططة'."
+
+    if visit.plan_id and getattr(visit.plan, 'edit_status', 'none') == 'editing':
+        return False, "لا يمكن بدء هذه الزيارة لأن الخطة قيد التعديل حالياً وغير نشطة."
 
     if visit.approval_status != 'approved':
         return False, "لا يمكن بدء الزيارة قبل اعتمادها رسمياً من المدير المسؤول."
@@ -1145,20 +1183,9 @@ def end_visit(visit, user, request=None, answers=None, detailed_product_ids=None
                             normalized_answers.pop(str(q.id), None)
             visit.questionnaire_answers = normalized_answers
 
-        # Derive is_successful from Question #1 in questionnaire answers
-        effective_answers = visit.questionnaire_answers or {}
-        if visit.template:
-            q1 = visit.template.questions.filter(order=1).first()
-            if q1 and str(q1.id) in effective_answers:
-                val = str(effective_answers[str(q1.id)]).strip().lower()
-                visit.is_successful = (val == 'successful' or ('ناجحة' in val and 'غير' not in val))
-            else:
-                for q in visit.template.questions.all():
-                    if 'نتيجة' in q.text_ar or 'outcome' in q.text_en.lower():
-                        if str(q.id) in effective_answers:
-                            val = str(effective_answers[str(q.id)]).strip().lower()
-                            visit.is_successful = (val == 'successful' or ('ناجحة' in val and 'غير' not in val))
-                            break
+        # Centralized visit outcome & analytics eligibility synchronization
+        from activities.visit_outcome import sync_visit_outcome_fields
+        sync_visit_outcome_fields(visit)
 
         # Product detailing
         if visit.template and visit.template.is_product_detailing_supported():
@@ -1182,16 +1209,17 @@ def end_visit(visit, user, request=None, answers=None, detailed_product_ids=None
             visit.detailed_products.clear()
 
         approval_before = visit.approval_status
-        # Location verification for completion stage (uses the same selected ContactAddress / snapshot)
+        # Location verification for completion stage (must validate fresh end coordinates; never fall back to start coords)
+        loc_settings = LocationSettings.get_settings()
         verify_visit_location(
             visit, user, visit.contact,
-            visit_lat=lat if lat is not None else visit.latitude,
-            visit_lng=lng if lng is not None else visit.longitude,
-            device_accuracy=accuracy if accuracy is not None else visit.device_accuracy,
+            visit_lat=lat,
+            visit_lng=lng,
+            device_accuracy=accuracy,
             force_bypass=force_bypass, bypass_reason=bypass_reason,
             stage='end',
             allow_bypass=allow_bypass,
-            strict_distance=bool(LocationSettings.get_settings().verify_visits and LocationSettings.get_settings().verify_end_visit_distance),
+            strict_distance=bool(loc_settings.verify_visits and loc_settings.verify_end_visit_distance),
             contact_address=visit.contact_address,
         )
 
@@ -1906,12 +1934,6 @@ def update_visit_questionnaire_answers(visit, user, post_data, request=None):
             visit.detailed_products.set(new_det_ids)
 
         prev_approval_status = visit.approval_status
-        # Sync visit.is_successful if Question 1 (outcome) changed
-        first_q = questions[0] if questions else None
-        if first_q and str(first_q.id) in new_answers:
-            q1_val = str(new_answers[str(first_q.id)]).strip().lower()
-            visit.is_successful = (q1_val == 'successful' or ('ناجح' in q1_val and 'غير' not in q1_val))
-
         now = timezone.now()
         from accounts.permissions import can_user_access_object, has_perm_or_admin
         can_auto_approve = (
@@ -1919,6 +1941,8 @@ def update_visit_questionnaire_answers(visit, user, post_data, request=None):
             and can_user_access_object(user, visit, 'approve')
         )
         visit.questionnaire_answers = new_answers
+        from activities.visit_outcome import sync_visit_outcome_fields
+        sync_visit_outcome_fields(visit, questions=questions)
         if can_auto_approve:
             visit.approval_status = 'approved'
             visit.waiting_for_reapproval = False
@@ -1934,7 +1958,7 @@ def update_visit_questionnaire_answers(visit, user, post_data, request=None):
         if visit.created_by_id and user.id == visit.created_by_id:
             visit.edited_by_creator = True
         visit.save(update_fields=[
-            'questionnaire_answers', 'is_successful', 'approval_status',
+            'questionnaire_answers', 'is_successful', 'outcome_eligibility', 'approval_status',
             'waiting_for_reapproval', 'approved_by', 'approved_at',
             'edited_by_creator', 'last_edited_by', 'last_edited_at', 'updated_at',
         ])

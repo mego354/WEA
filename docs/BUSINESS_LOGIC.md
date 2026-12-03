@@ -238,6 +238,7 @@ stateDiagram-v2
    - Any financial movements exist (`VaultTransaction`).
    - Any vendor payments (`VendorPayment`) or customer collections (`Collection`) are linked to the vault.
 4. **Advanced Filters**: The list view (`vaults_list`) includes an off-canvas filter drawer covering vault type (`cash`, `bank`), custody type (`rep`, `central`), active status, area, assigned custodian, and numerical balance range (`balance_min`, `balance_max`).
+5. **Vault Zero-Balance Settlement (`TreasuryService.settle_vault_to_zero`)**: Authorized users holding explicit Role Settings permission `treasury:vaults/settle` (in `EXPLICIT_ROLE_ONLY_PERMISSIONS`, seeded to `superadmin` only) within vault manage scope may zero any non-zero vault balance (positive or negative) directly to `Decimal('0.00')` with a mandatory reason. Arbitrary target balances are prohibited. Settlement creates `VaultTransaction(transaction_type='settlement', previous_balance=..., amount=abs(prev), running_balance=0.00, reference_type='vault_zero_balance')` without inflating cash inflow/outflow metrics, logs `VAULT_BALANCE_SETTLED`, and emits `treasury.vault_balance_settled`. Reversing a settlement (`reverse_vault_transaction`) requires `treasury:vaults/settle`, restores the exact prior delta via `settlement_reversal` without artificial inflow/outflow, and logs `VAULT_SETTLEMENT_REVERSED`. Negative vault balances display `dir="ltr"` + rose styling + `عجز` consistently across views, APIs, and Django Admin.
 
 ### 5.2 Bi-directional User Account Linked Assets Assignment (`accounts`)
 1. **Direct Profile Assignment**: From the user profile edit interface (`/settings/users/<pk>/edit/`), managers and administrators can view and assign the user's default custody warehouse and vault.
@@ -406,17 +407,22 @@ Historical and operational ERP records from the Bricks-Rep WEA exports (`wea dat
 
 All visit execution and account-coverage metrics are calculated centrally by `reports.visit_analytics.VisitAnalyticsService` and reused across `/performance/*`, `/home/`, and `/reports/customer-360/`.
 
-### 16.1 Qualifying Completed Visit Definition
-- **Qualifying Completed Visit (`COMPLETED_VISIT_Q`)**: `status == 'finished'` AND `approval_status != 'disapproved'`.
-  - Includes finished visits awaiting re-approval (`waiting_for_reapproval=True`, `approval_status='pending'`) or distance-exception review.
-  - Excludes `cancelled`, `disapproved`, unstarted `planned`, and still-open `started` visits.
-- **Planned Completed (`PLANNED_COMPLETED_Q`)**: `is_planned=True`, `status='finished'`, `approval_status!='disapproved'`.
+### 16.1 Qualifying Counted Visit Definition & Separate Unsuccessful Finished Visits
+- **Qualifying Counted Visit (`COMPLETED_VISIT_Q`)**: `status == 'finished'`, `approval_status != 'disapproved'`, AND `outcome_eligibility != 'unsuccessful'`.
+  - Evaluated centrally in `activities/visit_outcome.py` against the template outcome question (`VisitTemplateQuestion.system_key='visit_outcome'`, with structural option-value and Arabic/English text fallbacks).
+  - **Explicit successful answer** → `outcome_eligibility='counted'` (**counted**).
+  - **Explicit unsuccessful answer** (or historical finished visit with empty `questionnaire_answers` and `is_successful=False`) → `outcome_eligibility='unsuccessful'` (**excluded** from counted totals, working days, averages, and customer coverage).
+  - **Missing question, missing answer, invalid/unrecognized answer, unexpected error, or historical `is_successful=True` with empty answers** → `outcome_eligibility='unknown'` (**counted**, preserving existing behavior).
+  - Includes finished visits awaiting re-approval (`waiting_for_reapproval=True`, `approval_status='pending'`) or distance-exception review; excludes `cancelled`, `disapproved`, unstarted `planned`, and still-open `started` visits.
+- **Unsuccessful Finished Visits (`UNSUCCESSFUL_FINISHED_VISIT_Q`, `الزيارات المنتهية غير الناجحة`)**: Tracked and displayed as a separate statistic (`analytics.unsuccessful_finished_visits`) across Performance Overview, Reports Runner, and exports without inflating counted totals or customer coverage.
+- **Operational History & Visit Expenses**: Operational visit lists (`/visits/`), details, agenda, approvals, and **Visit Expenses** continue to include ALL finished non-disapproved visits (including unsuccessful ones, because expenses reflect actual field spend).
+- **Planned Completed (`PLANNED_COMPLETED_Q`)**: `is_planned=True`, `status='finished'`, `approval_status!='disapproved'`, `outcome_eligibility!='unsuccessful'`.
 - **Planned Not Completed (`PLANNED_INCOMPLETE_Q`)**: `is_planned=True`, `status in ('planned', 'started')`, `approval_status!='disapproved'`, plus legacy unlinked `PlannedVisitItem` rows (`visit__isnull=True`, excluding cancelled/disapproved plans) without double-counting linked items.
 - **Total Planned & Plan Completion %**:
   - $\text{Total Planned} = \text{Planned Completed} + \text{Planned Incomplete}$
   - $\text{Plan Completion \%} = \frac{\text{Planned Completed}}{\text{Total Planned}} \times 100$ (0% when denominator is 0).
 - **Unplanned Visits**:
-  - **Unplanned Completed (`UNPLANNED_COMPLETED_Q`)**: `is_planned=False`, `status='finished'`, `approval_status!='disapproved'`.
+  - **Unplanned Completed (`UNPLANNED_COMPLETED_Q`)**: `is_planned=False`, `status='finished'`, `approval_status!='disapproved'`, `outcome_eligibility!='unsuccessful'`.
   - **Unplanned In-Progress (`UNPLANNED_IN_PROGRESS_Q`)**: `is_planned=False`, `status='started'`, `approval_status!='disapproved'` (shown separately, never added to completed totals).
 - **Overall Completed Visits**: $\text{Planned Completed} + \text{Unplanned Completed}$.
 
@@ -433,7 +439,7 @@ All visit execution and account-coverage metrics are calculated centrally by `re
 
 ### 16.4 Eligible, Visited & Unvisited Accounts
 - **Eligible Accounts**: Scoped active customer contacts (`is_customer=True`, `status != 'inactive'`).
-  - Default `account_status='all'` includes both `customer` and `lead` accounts; users can narrow in 1 click to `customer` only or `lead` only.
+  - Default `account_status='customer'` (Customer only); users can switch in 1 click to `'all'` (active `customer` + `lead`) or `'lead'` only.
   - Filtered consistently by selected Governorate (`area`), Brick (`brick`), Account Type (`account_type`), and Representative (`rep`, matching contacts in the rep's brick/territory or visited by the rep).
 - **Visited Accounts**: Eligible accounts with ≥1 qualifying completed visit in the selected period.
 - **Unvisited Accounts**: Eligible accounts with 0 qualifying completed visits in the selected period.

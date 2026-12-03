@@ -146,12 +146,13 @@ class NewReportsAndOverviewExportTests(TestCase):
         c.force_login(self.admin)
         before_audit = SecurityAuditLog.objects.filter(action_type='REPORT_EXPORTED').count()
 
-        # Export ONLY Pharmacies & Clinics (excluding unclassified)
+        # Export ONLY Pharmacies & Clinics (explicitly account_status='all' to include lead clinic formula contact)
         resp = c.get(reverse('performance_overview_export'), {
             'selective': '1',
             'export_format': 'excel',
             'sections': 'coverage_list',
             'coverage_tab': 'all',
+            'account_status': 'all',
             'groups_selective': '1',
             'export_groups': [str(self.grp_pharm.id), str(self.grp_clinic.id)],
         })

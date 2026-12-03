@@ -45,8 +45,8 @@
                             class="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-rose-500 focus:bg-white transition-all min-h-[44px]">
                         <option value="">-- اختر الخزنة المنصرف منها --</option>
                         {% for v in vaults %}
-                        <option value="{{ v.id }}" data-subtext="#{{ v.serial_num }} | {{ v.current_balance|intcomma }} ج.م" data-search="{{ v.serial_num }}" {% if selected_vault_id == v.id %}selected{% endif %}>
-                            {{ v.name }} (الرصيد المتاح: {{ v.current_balance|intcomma }} ج.م)
+                        <option value="{{ v.id }}" data-subtext="#{{ v.serial_num }} | {{ v.current_balance|intcomma }} ج.م{% if v.current_balance < 0 %} عجز{% endif %}" data-search="{{ v.serial_num }}" {% if selected_vault_id == v.id %}selected{% endif %}>
+                            {{ v.name }} (الرصيد المتاح: {{ v.current_balance|intcomma }} ج.م{% if v.current_balance < 0 %} عجز{% endif %})
                         </option>
                         {% endfor %}
                     </select>

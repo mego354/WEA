@@ -19,6 +19,7 @@ urlpatterns = [
     path('vaults/<int:pk>/', views.vault_detail, name='vault_detail'),
     path('vaults/create/', views.vault_create, name='vault_create'),
     path('vaults/<int:pk>/edit/', views.vault_edit, name='vault_edit'),
+    path('vaults/<int:pk>/settle/', views.vault_settle, name='vault_settle'),
     path('vaults/<int:pk>/delete/', views.vault_delete, name='vault_delete'),
     path('vault-transactions/', views.vault_transactions_list, name='vault_transactions_list'),
     path('vault-transactions/export/', views.vault_transactions_export, name='vault_transactions_export'),

@@ -126,7 +126,7 @@
                             <option value="">-- بدون خزينة مسندة --</option>
                             {% for v in scoped_vaults %}
                             <option value="{{ v.id }}" {% if current_vault and current_vault.id == v.id %}selected{% endif %}>
-                                {{ v.name }} (#{{ v.serial_num }}) - رصيد: {{ v.current_balance|floatformat:2 }} ج.م
+                                {{ v.name }} (#{{ v.serial_num }}) - رصيد: {{ v.current_balance|floatformat:2 }} ج.م{% if v.current_balance < 0 %} عجز{% endif %}
                             </option>
                             {% endfor %}
                         </select>

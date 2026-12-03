@@ -169,9 +169,15 @@
                                 <span>{{ pl_group.assignee.get_full_name|default:pl_group.assignee.username }}</span>
                             </span>
                             {% endif %}
+                            {% if pl_group.edit_status == 'editing' %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border bg-indigo-50 text-indigo-700 border-indigo-200">
+                                قيد التعديل — الخطة غير نشطة
+                            </span>
+                            {% else %}
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border {% if pl_group.approval_status == 'approved' %}bg-emerald-50 text-emerald-700 border-emerald-200{% elif pl_group.approval_status == 'disapproved' %}bg-rose-50 text-rose-700 border-rose-200{% else %}bg-amber-50 text-amber-700 border-amber-200{% endif %}">
                                 {% if pl_group.approval_status == 'approved' %}معتمدة{% elif pl_group.approval_status == 'disapproved' %}مرفوضة{% else %}قيد الاعتماد{% endif %}
                             </span>
+                            {% endif %}
                         </div>
 
                         <!-- Plan-Level Approval Actions -->

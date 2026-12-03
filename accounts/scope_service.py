@@ -15,6 +15,7 @@ class ScopeResolutionService:
         'contactactivity': 'contacts',
         'visit': 'activities',
         'visitplan': 'activities',
+        'visitplaneditrequest': 'activities',
         'plannedvisitday': 'activities',
         'plannedvisititem': 'activities',
         'agreement': 'activities',
@@ -119,6 +120,47 @@ class ScopeResolutionService:
         return curr
 
     @classmethod
+    def _get_user_cache(cls, user):
+        """Per-User-instance request-scoped cache (never shared across requests or users)."""
+        cache = getattr(user, '_scope_data_cache', None)
+        if cache is None:
+            cache = {}
+            try:
+                user._scope_data_cache = cache
+            except Exception:
+                pass
+        return cache
+
+    @classmethod
+    def get_user_main_area_ids(cls, user):
+        cache = cls._get_user_cache(user)
+        if 'main_area_ids' in cache:
+            return cache['main_area_ids']
+        if not user or not user.is_authenticated or not user.is_active:
+            cache['main_area_ids'] = []
+            return []
+        if getattr(user, 'is_super_admin', False) or user.is_superuser:
+            from master_data.models import Area
+            ids = list(Area.objects.filter(parent__isnull=True).values_list('id', flat=True))
+            cache['main_area_ids'] = ids
+            return ids
+
+        assigned_areas = list(user.assigned_areas.select_related('parent', 'parent__parent').all())
+        if not assigned_areas:
+            cache['main_area_ids'] = []
+            return []
+
+        main_area_ids = []
+        seen = set()
+        for a in assigned_areas:
+            root = cls.get_main_area(a)
+            if root and root.id not in seen:
+                seen.add(root.id)
+                main_area_ids.append(root.id)
+        cache['main_area_ids'] = main_area_ids
+        return main_area_ids
+
+    @classmethod
     def get_user_main_areas(cls, user):
         """
         Returns a distinct QuerySet of canonical root Area objects (Main Areas / Governorates)
@@ -127,21 +169,43 @@ class ScopeResolutionService:
         from master_data.models import Area
         if not user or not user.is_authenticated or not user.is_active:
             return Area.objects.none()
-
         if getattr(user, 'is_super_admin', False) or user.is_superuser:
             return Area.objects.filter(parent__isnull=True)
-
-        assigned_areas = user.assigned_areas.all()
-        if not assigned_areas.exists():
+        main_area_ids = cls.get_user_main_area_ids(user)
+        if not main_area_ids:
             return Area.objects.none()
-
-        main_area_ids = set()
-        for a in assigned_areas:
-            root = cls.get_main_area(a)
-            if root:
-                main_area_ids.add(root.id)
-
         return Area.objects.filter(id__in=main_area_ids)
+
+    @classmethod
+    def get_user_brick_ids(cls, user):
+        cache = cls._get_user_cache(user)
+        if 'brick_ids' in cache:
+            return cache['brick_ids']
+        from master_data.models import Area
+        if not user or not user.is_authenticated or not user.is_active:
+            cache['brick_ids'] = []
+            return []
+        if getattr(user, 'is_super_admin', False) or user.is_superuser:
+            ids = list(Area.objects.filter(parent__isnull=False).values_list('id', flat=True))
+            cache['brick_ids'] = ids
+            return ids
+
+        assigned = list(user.assigned_areas.values_list('id', 'parent_id'))
+        if not assigned:
+            cache['brick_ids'] = []
+            return []
+        brick_ids = [aid for aid, pid in assigned if pid is not None]
+        if brick_ids:
+            cache['brick_ids'] = brick_ids
+            return brick_ids
+        assigned_ids = [aid for aid, _ in assigned]
+        ids = list(
+            Area.objects.filter(Q(id__in=assigned_ids) | Q(parent_id__in=assigned_ids))
+            .distinct()
+            .values_list('id', flat=True)
+        )
+        cache['brick_ids'] = ids
+        return ids
 
     @classmethod
     def get_user_bricks(cls, user):
@@ -153,20 +217,54 @@ class ScopeResolutionService:
         from master_data.models import Area
         if not user or not user.is_authenticated or not user.is_active:
             return Area.objects.none()
-
         if getattr(user, 'is_super_admin', False) or user.is_superuser:
             return Area.objects.filter(parent__isnull=False)
+        brick_ids = cls.get_user_brick_ids(user)
+        if not brick_ids:
+            return Area.objects.none()
+        return Area.objects.filter(id__in=brick_ids)
 
-        assigned = user.assigned_areas.all()
-        if not assigned.exists():
-            return assigned
+    @classmethod
+    def get_user_managed_area_ids(cls, user, scope: str = 'area'):
+        cache = cls._get_user_cache(user)
+        cache_key = f'managed_area_ids:{scope}'
+        if cache_key in cache:
+            return cache[cache_key]
+        from master_data.models import Area
+        if not user or not user.is_authenticated or not user.is_active:
+            cache[cache_key] = []
+            return []
+        if getattr(user, 'is_super_admin', False) or user.is_superuser or scope == 'all':
+            ids = list(Area.objects.values_list('id', flat=True))
+            cache[cache_key] = ids
+            return ids
 
-        bricks = assigned.filter(parent__isnull=False)
-        if bricks.exists():
-            return bricks
-        return Area.objects.filter(
-            Q(id__in=assigned.values('id')) | Q(parent__in=assigned)
-        ).distinct()
+        if scope == 'area':
+            main_area_ids = cls.get_user_main_area_ids(user)
+            if not main_area_ids:
+                cache[cache_key] = []
+                return []
+            ids = list(
+                Area.objects.filter(
+                    Q(id__in=main_area_ids)
+                    | Q(parent_id__in=main_area_ids)
+                    | Q(parent__parent_id__in=main_area_ids)
+                ).distinct().values_list('id', flat=True)
+            )
+            cache[cache_key] = ids
+            return ids
+
+        assigned_ids = list(user.assigned_areas.values_list('id', flat=True))
+        if not assigned_ids:
+            cache[cache_key] = []
+            return []
+        ids = list(
+            Area.objects.filter(
+                Q(id__in=assigned_ids) | Q(parent_id__in=assigned_ids)
+            ).distinct().values_list('id', flat=True)
+        )
+        cache[cache_key] = ids
+        return ids
 
     @classmethod
     def get_user_managed_areas(cls, user, scope: str = 'area'):
@@ -179,33 +277,67 @@ class ScopeResolutionService:
         from master_data.models import Area
         if not user or not user.is_authenticated or not user.is_active:
             return Area.objects.none()
+        if getattr(user, 'is_super_admin', False) or user.is_superuser or scope == 'all':
+            return Area.objects.all()
+        ids = cls.get_user_managed_area_ids(user, scope)
+        if not ids:
+            return Area.objects.none()
+        return Area.objects.filter(id__in=ids)
 
+    @classmethod
+    def get_user_managed_subordinate_ids(cls, user, module: str = 'accounts'):
+        cache = cls._get_user_cache(user)
+        cache_key = f'sub_ids:{module}'
+        if cache_key in cache:
+            return cache[cache_key]
+        UserModel = get_user_model()
+        if not user or not user.is_authenticated or not user.is_active:
+            cache[cache_key] = []
+            return []
         if getattr(user, 'is_super_admin', False) or user.is_superuser:
-            return Area.objects.all()
+            ids = list(UserModel.objects.filter(is_active=True).values_list('id', flat=True))
+            cache[cache_key] = ids
+            return ids
 
+        scope = cls.get_user_scope(user, module, 'view')
+        if scope == 'own' and module == 'accounts':
+            act_scope = cls.get_user_scope(user, 'activities', 'view')
+            if act_scope in ('area', 'all', 'brick'):
+                scope = act_scope
         if scope == 'all':
-            return Area.objects.all()
+            ids = list(UserModel.objects.filter(is_active=True).values_list('id', flat=True))
+            cache[cache_key] = ids
+            return ids
 
         if scope == 'area':
-            main_areas = cls.get_user_main_areas(user)
-            main_area_ids = list(main_areas.values_list('id', flat=True))
-            if not main_area_ids:
-                return Area.objects.none()
-            return Area.objects.filter(
-                Q(id__in=main_area_ids) |
-                Q(parent_id__in=main_area_ids) |
-                Q(parent__parent_id__in=main_area_ids)
-            ).distinct()
+            area_ids = cls.get_user_managed_area_ids(user, 'area')
+            if not area_ids:
+                ids = [user.pk]
+            else:
+                ids = list(
+                    UserModel.objects.filter(
+                        Q(assigned_areas__id__in=area_ids) | Q(id=user.id)
+                    ).filter(is_active=True).distinct().values_list('id', flat=True)
+                )
+            cache[cache_key] = ids
+            return ids
 
-        # 'brick' or 'own': assigned areas
-        assigned_ids = list(user.assigned_areas.values_list('id', flat=True))
-        
-        if not assigned_ids:
-            return Area.objects.none()
-        return Area.objects.filter(
-            Q(id__in=assigned_ids) |
-            Q(parent_id__in=assigned_ids)
-        ).distinct()
+        if scope == 'brick':
+            brick_ids = cls.get_user_brick_ids(user)
+            if not brick_ids:
+                ids = [user.pk]
+            else:
+                ids = list(
+                    UserModel.objects.filter(
+                        Q(assigned_areas__id__in=brick_ids) | Q(id=user.id)
+                    ).filter(is_active=True).distinct().values_list('id', flat=True)
+                )
+            cache[cache_key] = ids
+            return ids
+
+        ids = [user.pk]
+        cache[cache_key] = ids
+        return ids
 
     @classmethod
     def get_user_managed_subordinates(cls, user, module: str = 'accounts'):
@@ -220,36 +352,12 @@ class ScopeResolutionService:
         UserModel = get_user_model()
         if not user or not user.is_authenticated or not user.is_active:
             return UserModel.objects.none()
-
         if getattr(user, 'is_super_admin', False) or user.is_superuser:
             return UserModel.objects.filter(is_active=True)
-
-        scope = cls.get_user_scope(user, module, 'view')
-        if scope == 'own' and module == 'accounts':
-            act_scope = cls.get_user_scope(user, 'activities', 'view')
-            if act_scope in ('area', 'all', 'brick'):
-                scope = act_scope
-        if scope == 'all':
-            return UserModel.objects.filter(is_active=True)
-
-        if scope == 'area':
-            managed_areas = cls.get_user_managed_areas(user, 'area')
-            if not managed_areas.exists():
-                return UserModel.objects.filter(pk=user.pk)
-            return UserModel.objects.filter(
-                Q(assigned_areas__in=managed_areas) | Q(id=user.id)
-            ).filter(is_active=True).distinct()
-
-        if scope == 'brick':
-            user_bricks = cls.get_user_bricks(user)
-            if not user_bricks.exists():
-                return UserModel.objects.filter(pk=user.pk)
-            return UserModel.objects.filter(
-                Q(assigned_areas__in=user_bricks) | Q(id=user.id)
-            ).filter(is_active=True).distinct()
-
-        # 'own'
-        return UserModel.objects.filter(pk=user.pk)
+        sub_ids = cls.get_user_managed_subordinate_ids(user, module)
+        if not sub_ids:
+            return UserModel.objects.none()
+        return UserModel.objects.filter(id__in=sub_ids)
 
     @classmethod
     def is_manager_eligible_for_user(cls, manager, target_user) -> bool:
@@ -328,53 +436,44 @@ class ScopeResolutionService:
         if scope == 'all':
             return queryset
 
-        managed_areas = cls.get_user_managed_areas(user, 'area')
-        user_bricks = cls.get_user_bricks(user)
-        managed_subordinates = cls.get_user_managed_subordinates(user, module)
-
-        # 1. Activities: Visit
+        # 1. Activities: Visit (fast path using cached materialized IDs — zero redundant nested subqueries)
         if m_name == 'visit':
             if scope == 'own':
                 qs = queryset.filter(Q(owner=user) | Q(created_by=user))
-                if user_bricks.exists():
+                brick_ids = cls.get_user_brick_ids(user)
+                if brick_ids:
                     return qs.filter(
-                        Q(contact__brick__in=user_bricks) |
-                        Q(contact__area__in=user_bricks)
+                        Q(contact__brick_id__in=brick_ids) |
+                        Q(contact__area_id__in=brick_ids)
                     ).distinct()
                 return qs.distinct()
 
             elif scope == 'brick':
-                if not user_bricks.exists():
+                brick_ids = cls.get_user_brick_ids(user)
+                if not brick_ids:
                     return queryset.none()
                 return queryset.filter(
-                    Q(owner__in=managed_subordinates) |
-                    Q(created_by__in=managed_subordinates) |
-                    Q(owner=user) |
-                    Q(created_by=user) |
-                    Q(contact__brick__in=user_bricks) |
-                    Q(contact__area__in=user_bricks)
-                ).filter(
-                    Q(contact__brick__in=user_bricks) |
-                    Q(contact__area__in=user_bricks)
+                    Q(contact__brick_id__in=brick_ids) |
+                    Q(contact__area_id__in=brick_ids)
                 ).distinct()
 
             elif scope == 'area':
-                if not managed_areas.exists():
+                area_ids = cls.get_user_managed_area_ids(user, 'area')
+                if not area_ids:
                     return queryset.none()
                 return queryset.filter(
-                    Q(owner__in=managed_subordinates) |
-                    Q(created_by__in=managed_subordinates) |
-                    Q(owner=user) |
-                    Q(created_by=user) |
-                    Q(contact__brick__in=managed_areas) |
-                    Q(contact__area__in=managed_areas)
-                ).filter(
-                    Q(contact__brick__in=managed_areas) |
-                    Q(contact__area__in=managed_areas)
+                    Q(contact__brick_id__in=area_ids) |
+                    Q(contact__area_id__in=area_ids)
                 ).distinct()
 
-        # 2. Activities: VisitPlan, PlannedVisitDay & PlannedVisitItem
-        elif m_name == 'visitplan':
+        from master_data.models import Area
+        UserModel = get_user_model()
+        managed_areas = cls.get_user_managed_areas(user, 'area') if scope == 'area' else Area.objects.none()
+        user_bricks = cls.get_user_bricks(user) if scope in ('brick', 'own') else Area.objects.none()
+        managed_subordinates = cls.get_user_managed_subordinates(user, module) if scope in ('area', 'brick') else UserModel.objects.none()
+
+        # 2. Activities: VisitPlan, VisitPlanEditRequest, PlannedVisitDay & PlannedVisitItem
+        if m_name == 'visitplan':
             if scope == 'own':
                 return queryset.filter(Q(assignee=user) | Q(created_by=user)).distinct()
             elif scope == 'brick':
@@ -382,26 +481,35 @@ class ScopeResolutionService:
                     return queryset.none()
                 return queryset.filter(
                     Q(assignee=user) | Q(created_by=user) |
-                    Q(assignee__assigned_areas__in=user_bricks) |
                     Q(planned_items__contact__brick__in=user_bricks) |
-                    Q(visits__contact__brick__in=user_bricks)
+                    Q(planned_items__contact__area__in=user_bricks) |
+                    Q(visits__contact__brick__in=user_bricks) |
+                    Q(visits__contact__area__in=user_bricks) |
+                    (Q(planned_items__isnull=True, visits__isnull=True) & Q(assignee__assigned_areas__in=user_bricks))
                 ).distinct()
             elif scope == 'area':
                 if not managed_areas.exists():
                     return queryset.none()
                 return queryset.filter(
                     Q(assignee=user) | Q(created_by=user) |
-                    Q(assignee__in=managed_subordinates) |
-                    Q(created_by__in=managed_subordinates) |
                     Q(planned_items__contact__brick__in=managed_areas) |
                     Q(planned_items__contact__area__in=managed_areas) |
                     Q(visits__contact__brick__in=managed_areas) |
-                    Q(visits__contact__area__in=managed_areas)
+                    Q(visits__contact__area__in=managed_areas) |
+                    (
+                        Q(planned_items__isnull=True, visits__isnull=True) &
+                        (Q(assignee__in=managed_subordinates) | Q(created_by__in=managed_subordinates))
+                    )
                 ).distinct()
             return queryset.filter(
                 Q(assignee__in=managed_subordinates) |
                 Q(created_by__in=managed_subordinates)
             ).distinct()
+
+        elif m_name == 'visitplaneditrequest':
+            from activities.models import VisitPlan
+            scoped_plans = cls.get_scoped_queryset(VisitPlan.objects.all(), user, 'visitplan', scope_type)
+            return queryset.filter(plan__in=scoped_plans)
 
         elif m_name == 'plannedvisitday':
             if scope == 'own':
@@ -952,8 +1060,11 @@ class ScopeResolutionService:
 
         # 2. Vault: transacting requires treasury/collection permissions and ownership/manage scope
         elif m_name == 'vault':
-            from accounts.permissions import has_perm_or_admin
-            if action in ['edit', 'manage']:
+            from accounts.permissions import has_perm_or_admin, has_explicit_role_permission
+            if action == 'settle':
+                if not has_explicit_role_permission(user, 'treasury:vaults/settle'):
+                    return False
+            elif action in ['edit', 'manage']:
                 if not has_perm_or_admin(user, 'treasury:vaults/manage'):
                     return False
             elif action == 'delete':

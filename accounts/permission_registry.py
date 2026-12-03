@@ -9,6 +9,7 @@ from typing import Dict, List, Any
 # (never auto-granted via is_superuser or is_super_admin bypass).
 EXPLICIT_ROLE_ONLY_PERMISSIONS = frozenset({
     'treasury:payments/allow_vault_balance_exceeding',
+    'treasury:vaults/settle',
 })
 
 # Hierarchy: Module -> Submodule/Page -> Actions
@@ -94,6 +95,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('contacts:contacts/view', 'عرض ملف العميل/المورد الشامل والمعاملات', 'read'),
                     ('contacts:contacts/create', 'إنشاء عميل أو مورد جديد', 'write'),
                     ('contacts:contacts/edit', 'تعديل بيانات العميل أو المورد والحد الائتماني', 'write'),
+                    ('contacts:contacts/manage_gold', 'تعيين أو إلغاء تصنيف الحساب الذهبي (Gold)', 'write'),
                     ('contacts:contacts/delete', 'حذف جهة اتصال', 'delete'),
                     ('contacts:contacts/export', 'تصدير جهات الاتصال إلى Excel', 'export'),
                     ('contacts:contacts/import', 'استيراد جهات الاتصال من Excel', 'write'),
@@ -132,7 +134,6 @@ ERP_PERMISSIONS_CATALOG = {
                     ('purchases:returns/list', 'عرض قائمة مرتجعات المشتريات', 'read'),
                     ('purchases:returns/view', 'عرض تفاصيل إذن مرتجع المشتريات', 'read'),
                     ('purchases:returns/create', 'إنشاء إذن مرتجع مشتريات جديد', 'write'),
-                    ('purchases:returns/edit', 'تعديل أمر مرتجع المشتريات', 'write'),
                     ('purchases:returns/edit', 'تعديل أمر مرتجع المشتريات', 'write'),
                     ('purchases:returns/delete', 'حذف أمر مرتجع المشتريات وعكس القيود', 'delete'),
                     ('purchases:returns/approve', 'اعتماد أو رفض أمر مرتجع المشتريات', 'workflow'),
@@ -179,7 +180,6 @@ ERP_PERMISSIONS_CATALOG = {
                     ('sales:returns/list', 'عرض قائمة مرتجعات المبيعات', 'read'),
                     ('sales:returns/view', 'عرض تفاصيل وأمر مرتجع المبيعات', 'read'),
                     ('sales:returns/create', 'إنشاء أمر مرتجع مبيعات جديد', 'write'),
-                    ('sales:returns/edit', 'تعديل أمر مرتجع المبيعات', 'write'),
                     ('sales:returns/edit', 'تعديل أمر مرتجع المبيعات', 'write'),
                     ('sales:returns/delete', 'حذف أمر مرتجع المبيعات وعكس القيود', 'delete'),
                     ('sales:returns/approve', 'اعتماد أو رفض أمر مرتجع المبيعات', 'workflow'),
@@ -285,6 +285,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('treasury:vaults/manage', 'إدارة وإنشاء وتعديل وتفعيل الخزن النقدية', 'admin'),
                     ('treasury:vaults/delete', 'حذف الخزن النقدية الخالية من الحركات والأرصدة', 'admin'),
                     ('treasury:vaults/transfer', 'إجراء تحويلات نقدية بين الخزن والحسابات المصرح بها', 'financial'),
+                    ('treasury:vaults/settle', 'تصفير رصيد الخزنة (تسوية رصيد إلى صفر)', 'financial'),
                     ('treasury:vaults/export', 'تصدير الخزن النقدية وأرصدتها إلى Excel', 'export'),
                 ]
             },
@@ -340,8 +341,9 @@ ERP_PERMISSIONS_CATALOG = {
                     ('activities:visits/delete', 'حذف الزيارات', 'delete'),
                     ('activities:visits/approve', 'اعتماد أو رفض الزيارة الميدانية من المشرف', 'workflow'),
                     ('activities:visits/export', 'تصدير تقارير الزيارات الميدانية إلى Excel', 'export'),
-                    ('activities:visits/bypass_gps', 'تجاوز قيد المسافة (صلاحية مدير / مشرف)', 'workflow'),
-                    ('activities:visits/gps_request_exception', 'طلب استثناء تجاوز المسافة الجغرافية (GBS)', 'workflow'),
+                    ('activities:visits/bypass_gps_start_unplanned', 'تجاوز قيد المسافة عند بدء زيارة غير مخططة', 'workflow'),
+                    ('activities:visits/bypass_gps_start_planned', 'تجاوز قيد المسافة عند بدء زيارة مخططة', 'workflow'),
+                    ('activities:visits/bypass_gps_end', 'تجاوز قيد المسافة عند إنهاء الزيارة', 'workflow'),
                     ('activities:visits/view_gps_suspicion', 'عرض وفلترة تنبيهات الموقع المشبوه أو المزيف (GBS)', 'admin'),
                 ]
             },
@@ -350,6 +352,7 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('activities:planned/list', 'عرض خطط الزيارات المجدولة للمناديب', 'read'),
                     ('activities:planned/manage', 'إنشاء وإضافة وحذف مواعيد خطة الزيارات', 'write'),
+                    ('activities:planned/copy', 'نسخ خطة زيارات مستخدم آخر ضمن النطاق المصرح به', 'write'),
                     ('activities:planned/export', 'تصدير خطة الزيارات إلى Excel', 'export'),
                     ('activities:planned/import', 'استيراد خطط الزيارات من Excel', 'write'),
                 ]

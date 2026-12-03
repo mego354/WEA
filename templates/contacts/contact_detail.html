@@ -118,9 +118,15 @@
                     </div>
 
                     <!-- Contact Name & Serial -->
-                    <h1 class="text-xl md:text-2xl font-bold text-slate-900 flex items-center gap-2">
+                    <h1 class="text-xl md:text-2xl font-bold text-slate-900 flex items-center gap-2 flex-wrap">
                         <span>[{{ contact.formatted_number }}]</span>
                         <span>{{ contact.name }}</span>
+                        {% if contact.is_gold %}
+                        <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-300 shadow-2xs">
+                            <span class="material-symbols-outlined text-sm">workspace_premium</span>
+                            <span>Gold</span>
+                        </span>
+                        {% endif %}
                     </h1>
 
                     <!-- Badges / Chips Row -->
@@ -189,6 +195,17 @@
                 <span class="px-3.5 py-2 rounded-xl bg-slate-100 text-slate-700 text-xs font-bold min-h-[40px] inline-flex items-center">
                     {{ contact.status_label }}
                 </span>
+                {% endif %}
+
+                {% if can_manage_gold %}
+                <form method="POST" action="{% url 'contact_toggle_gold' contact.id %}" class="inline">
+                    {% csrf_token %}
+                    <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                    <button type="submit" class="px-3 py-2 rounded-xl {% if contact.is_gold %}bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300{% else %}bg-white hover:bg-amber-50 text-slate-700 border border-slate-200{% endif %} text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors min-h-[40px]" title="{% if contact.is_gold %}إلغاء تصنيف Gold{% else %}تعيين كحساب Gold{% endif %}">
+                        <span class="material-symbols-outlined text-sm {% if contact.is_gold %}text-amber-600{% else %}text-slate-400{% endif %}">workspace_premium</span>
+                        <span>{% if contact.is_gold %}إلغاء Gold{% else %}تعيين Gold{% endif %}</span>
+                    </button>
+                </form>
                 {% endif %}
 
                 {% if contact.is_customer and request.user|has_permission:'activities:visits/create' %}

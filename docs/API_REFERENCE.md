@@ -450,7 +450,7 @@ All performance and reporting views provide standard OpenXML Excel downloads (`.
 ### 6.1 Performance Overview AJAX & Selective Export Endpoints
 - **Scoped Accounts Drill-Down API**: `GET /performance/overview/accounts-api/` (`performance_overview_accounts_api`)
   - **Permission**: `performance:overview/view`
-  - **Query Parameters**: Standard performance filters (`period`, `start_date`, `end_date`, `rep`, `area`, `brick`, `account_status`, `account_type`, `group`, `contact`) plus `tab` (`visited` | `unvisited` | `all`), `q` (Arabic-normalized search), `sort` (`visits_desc` | `visits_asc` | `name_asc` | `name_desc` | `last_visit_desc`), `page`, `per_page` (max `100`).
+  - **Query Parameters**: Standard performance filters (`period`, `start_date`, `end_date`, `rep`, `area`, `brick`, `account_status` [default `'customer'`, supports `'all'` | `'customer'` | `'lead'`], `account_type`, `group`, `contact`) plus `tab` (`visited` | `unvisited` | `all`), `q` (Arabic-normalized search), `sort` (`visits_desc` | `visits_asc` | `name_asc` | `name_desc` | `last_visit_desc`), `page`, `per_page` (max `100`).
   - **Response**: `{ "success": true, "tab": "...", "page": 1, "num_pages": P, "per_page": 25, "total_count": C, "has_previous": false, "has_next": true, "rows": [...] }`.
 - **Scoped Performance Contact Smart Search**: `GET /performance/overview/contacts-search/?q=...` (`performance_contacts_search_api`)
   - **Permission**: `performance:overview/view`
@@ -605,3 +605,23 @@ Base paths: `/api/v1/notifications/` (versioned mobile/Capacitor API) and `/noti
 - `GET /reports/<slug>/export/?export_format=pdf|excel&download=0|1` (`report_export`, perm `reports:hub/export`) — Unified PDF/Excel export with `MAX_EXPORT_RANGE_DAYS=732` guardrail and `REPORT_EXPORTED` audit log.
 - `GET /performance/overview/export/?export_format=excel|pdf&sections=...&coverage_tab=all|visited|unvisited&export_groups=...` (`performance_overview_export`, perm `performance:overview/export`) — Upgraded selective Excel & PDF export with Account Group selection.
 - `/settings/reports/` (`reports_settings_list`, `create`, `edit`, `toggle`, `delete`, perm `settings:reports/manage`) — Global report definition management.
+
+---
+
+## Phase 2 Endpoints (Vault Settlement, Gold Contacts, Controlled Plan Editing & Plan Copy)
+
+### Vault Zero-Balance Settlement (`POST` only)
+- `POST /treasury/vaults/<int:pk>/settle/` (`vault_settle`) — Requires explicit Role Settings permission `treasury:vaults/settle` + vault `settle` manage DataScope. Accepts `reason` (mandatory). Strictly zeroes balance to `0.00` (`VaultTransaction(transaction_type='settlement', reference_type='vault_zero_balance')`); rejects any forged target-balance parameter (`target_balance`, `new_balance`, `balance`, `current_balance`, `amount`) with HTTP `400` (AJAX) / error redirect (HTML).
+
+### Contact Gold Toggle (`POST` only)
+- `POST /contacts/<int:pk>/toggle-gold/` (`contact_toggle_gold`) — Requires `contacts:contacts/manage_gold` + contact manage DataScope. Toggles `Contact.is_gold`, writes `CONTACT_GOLD_UPDATED` audit log and `ContactActivity`. Returns JSON `{success, is_gold, message}` on AJAX.
+
+### Controlled Plan Editing & Plan Copy (`activities` — Dedicated Pages)
+- `POST /planned-visits/plan/<int:pk>/request-edit/` (`plan_request_edit`) — Non-approver submits `VisitPlanEditRequest` for any future/today plan (`approved`, `pending`, or `disapproved`).
+- `POST /planned-visits/plan/<int:pk>/review-edit/` (`plan_review_edit_request`) — Approver (`activities:visits/approve` within scope) approves (`decision=approve`, disabling plan into `edit_status='editing'`) or rejects (`decision=reject`) a pending edit request.
+- `GET/POST /planned-visits/plan/<int:pk>/edit/` (`plan_edit_page`) — Dedicated Edit Plan page (requires direct approver OR active controlled editing session). Reuses `area_brick_multiselect` and `account_type_multiselect` backed by plan-scoped autocomplete endpoints `GET /planned-visits/plan/<int:pk>/edit/api/search-areas/` (`plan_edit_search_areas_api`) and `.../search-bricks/` (`plan_edit_search_bricks_api`). All page filters operate **exclusively** on customers already belonging to that plan (`plan_customers ∩ applied_filters`, DB-level via `filter_plan_items_queryset`); hidden filtered-out items are never removed. Supports stale-revision protection (`expected_revision`), comment updates, atomic bulk removal/reordering, and an explicit separate modal search (`?action=search_add_contacts`) for adding eligible customers.
+- `POST /planned-visits/plan/<int:pk>/finish-editing/` (`plan_finish_editing`) — Ends controlled edit session, increments `revision`, and returns plan to `approval_status='pending'`.
+- `POST /planned-visits/plan/<int:pk>/cancel-editing/` (`plan_cancel_editing`) — Approver cancels an abandoned editing session.
+- `GET/POST /planned-visits/plan/<int:pk>/copy/` (`plan_copy_page`, perm `activities:planned/copy`) — Dedicated Copy Plan page. Validates `source_plan` server-side within `activities` view scope; reuses `area_brick_multiselect` and `account_type_multiselect` backed by dual-scoped autocomplete endpoints `GET /planned-visits/plan/<int:pk>/copy/api/search-areas/` (`plan_copy_search_areas_api`) and `.../search-bricks/` (`plan_copy_search_bricks_api`). All filters operate **exclusively** on `source_plan_customers ∩ user_eligible_contacts ∩ applied_filters` (never exposing inaccessible customer names/IDs). Selection operates strictly on the currently filtered working set (no hidden cross-filter selections), supports bulk draft removal (without touching `source_plan`), and creates a brand-new plan owned by `request.user` (`copied_from=source_plan`) containing ONLY the explicitly selected visits.
+- `POST /planned-visits/plan/<int:pk>/delete/` (`plan_delete`, perm `activities:visits/delete`) — Atomically deletes an entire `VisitPlan` and all its unexecuted planned visits within `delete` DataScope (`delete_visit_plan`), rejecting deletion atomically (`400`) if any associated visit has started or finished so historical execution records are preserved, and recording `VISIT_PLAN_DELETED` in `SecurityAuditLog`.
+- `POST /planned-visits/item/<int:pk>/delete/` (`planned_visit_item_delete`, perm `activities:visits/delete`) — Direct planned-visit deletion from `/planned-visits/`; unconditionally requires `activities:visits/delete` + object-level DataScope for all planned visits (unstarted, started, or finished).

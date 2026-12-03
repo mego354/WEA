@@ -109,10 +109,9 @@ erDiagram
    - Strictly standardized status choices (`customer`, `lead`, `inactive`) with English display labels (`Customer`, `Lead`, `Inactive`), synchronized from workbook sources via `python manage.py sync_contact_statuses [--add-missing]`.
    - Support for dynamic User-Defined Fields (UDF), customer todos, and interaction timeline.
 
-4. **Visit Plan (`activities.VisitPlan`)**:
-   - Represents a distinct bulk visit planning submission with a unique auto-generated `plan_id` (e.g. `PLAN-YYYYMMDD-0001`).
-   - Links all visits generated during the bulk submission to the plan (`visit.plan_id`).
-   - Bulk creation comment is stored strictly at plan-level (`comment`) and displayed in `planned-visits/` and `agenda/` directly above each plan below the day name.
+4. **Visit Plan (`activities.VisitPlan` & `activities.VisitPlanEditRequest`)**:
+   - Represents a distinct bulk visit planning submission with a unique auto-generated `plan_id` (e.g. `PLAN-YYYYMMDD-0001`), revision counter (`revision`), controlled edit session fields (`edit_status`, `editing_by`, `editing_started_at`), saved `filter_snapshot` / `templates_snapshot`, and `copied_from` lineage.
+   - Dedicated workflows live in `activities/plan_service.py`: Edit Plan (`/planned-visits/plan/<pk>/edit/`), Copy Plan (`/planned-visits/plan/<pk>/copy/`), Entire Plan Deletion (`/planned-visits/plan/<pk>/delete/`), and plan-scoped smart-search autocomplete endpoints (`.../edit/api/search-areas|bricks/`, `.../copy/api/search-areas|bricks/`).
    - Enforces approval workflow: plans created by representatives lacking `activities:visits/approve` are created as `pending` approval and can be approved/rejected at the plan level (`/planned-visits/plan/<pk>/action/<action>/`).
 
 5. **Visit (`activities.Visit`)**:

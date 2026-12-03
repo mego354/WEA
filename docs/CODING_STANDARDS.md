@@ -43,12 +43,8 @@ This document establishes the mandatory software engineering standards, patterns
 2. **Access Control**:
    - Every view must enforce action permissions via `@require_permission('module:entity/action')`.
    - Every mutation must verify object authorization with `can_user_access_object(request.user, obj, action)`.
-3. **Anti-Self-Approval**:
-   - Workflows must programmatically reject self-approval:
-     ```python
-     if obj.created_by == request.user and not request.user.is_superuser:
-         raise PermissionDenied("لا يمكن للمستخدم اعتماد طلبه الخاص.")
-     ```
+3. **Permission-Driven Approval (No Anti-Self-Approval)**:
+   - Anti-self-approval has been removed across all models. Any user holding the required `*:approve` permission within their authorized `ScopeResolutionService` data scope may approve records (including their own), while users lacking `*:approve` remain strictly blocked in `can_user_access_object(..., 'approve')` and domain services.
 4. **Input Validation**:
    - Always validate numbers (e.g. positive quantities, 0-100% discount limits, non-negative shipping).
    - Never trust frontend role or scope parameters.

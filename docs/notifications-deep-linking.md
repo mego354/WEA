@@ -26,7 +26,7 @@ Domain Mutation (Sales / Purchases / Treasury / Inventory / Activities / Contact
 
 | Layer | Current Status | Where It Lives |
 |---|---|---|
-| Arabic message formatting (61 events) & `route_key` routing | **Implemented & Tested** | `notifications/formatters.py`, `hooks.py`, `signals.py` |
+| Arabic message formatting (65 events) & `route_key` routing | **Implemented & Tested** | `notifications/formatters.py`, `hooks.py`, `signals.py` |
 | Persistent inbox, 4-layer DataScope/RBAC, `/api/v1/notifications/*` | **Implemented & Tested** | `notifications/models.py`, `services.py`, `views.py` |
 | Device registration, `device_uid` token rotation & logout unregister | **Implemented & Tested** | `notifications/views.py`, `accounts/views.py`, `static/js/notifications_client.js` |
 | FCM HTTP v1 backend sender & delivery diagnostics | **Implemented & Tested** (requires live Firebase credentials in server env) | `notifications/fcm_provider.py`, `notifications/channels.py` |

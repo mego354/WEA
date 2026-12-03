@@ -189,34 +189,42 @@ class LocationSettings(models.Model):
                 return int(special)
         return default_tol
 
-    def can_user_bypass_without_approval(self, user, stage: str = 'end') -> bool:
-        """
-        Check if user is authorized to bypass distance validation without requiring manager approval.
-        Controlled strictly via Role Settings (`activities:visits/bypass_gps`) and SuperAdmin status
-        per AGENTS.md Rule C.15 (single source of truth).
-        """
-        if not user or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', True):
-            return False
-        if getattr(user, 'is_superuser', False) or getattr(user, 'is_super_admin', False):
-            return True
-        from accounts.permissions import has_perm_or_admin
-        return has_perm_or_admin(user, 'activities:visits/bypass_gps')
+    GPS_VALIDATION_PERMISSION_MAP = {
+        'start_unplanned': 'activities:visits/bypass_gps_start_unplanned',
+        'create': 'activities:visits/bypass_gps_start_unplanned',
+        'start_planned': 'activities:visits/bypass_gps_start_planned',
+        'start': 'activities:visits/bypass_gps_start_planned',
+        'end': 'activities:visits/bypass_gps_end',
+    }
 
-    def can_user_request_distance_exception(self, user) -> bool:
+    def can_user_bypass_gps(self, user, validation_point: str) -> bool:
         """
-        Check if user is authorized to request a GPS distance exception.
-        Controlled by RBAC permissions (`activities:visits/gps_request_exception` or
-        `activities:visits/bypass_gps`) and SuperAdmin status.
+        Check if user is authorized to bypass GPS distance validation for one specific
+        validation point: 'start_unplanned', 'start_planned', or 'end'.
+        Fails closed on unknown validation points.
         """
         if not user or not getattr(user, 'is_authenticated', False) or not getattr(user, 'is_active', True):
+            return False
+        perm_codename = self.GPS_VALIDATION_PERMISSION_MAP.get(validation_point)
+        if not perm_codename:
             return False
         if getattr(user, 'is_superuser', False) or getattr(user, 'is_super_admin', False):
             return True
         from accounts.permissions import has_perm_or_admin
-        return (
-            has_perm_or_admin(user, 'activities:visits/gps_request_exception')
-            or has_perm_or_admin(user, 'activities:visits/bypass_gps')
-        )
+        return has_perm_or_admin(user, perm_codename)
+
+    def can_user_bypass_without_approval(self, user, stage: str = 'end', is_planned: bool = True) -> bool:
+        """
+        Backward-compatible wrapper around can_user_bypass_gps().
+        Maps (stage, is_planned) strictly to one of the 3 independent GPS bypass permissions.
+        """
+        if stage in ('start_unplanned', 'create') or (stage == 'start' and not is_planned):
+            return self.can_user_bypass_gps(user, 'start_unplanned')
+        if stage in ('start_planned', 'start'):
+            return self.can_user_bypass_gps(user, 'start_planned')
+        if stage == 'end':
+            return self.can_user_bypass_gps(user, 'end')
+        return False
 
     def can_user_delete_visit(self, user) -> bool:
         """

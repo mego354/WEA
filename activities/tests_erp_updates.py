@@ -493,22 +493,20 @@ class ApprovedErpUpdatesTests(TestCase):
     # ------------------------------------------------------------------
     def test_req_e_gps_bypass_permission_tolerance_and_ui(self):
         today = timezone.localdate()
-        exc_perm = ErpPermission.objects.filter(codename='activities:visits/gps_request_exception').first()
-        bypass_perm = ErpPermission.objects.get(codename='activities:visits/bypass_gps')
-        if exc_perm:
-            self.rep_role.permissions.add(exc_perm)
-        self.rep_role.permissions.remove(bypass_perm)
+        bypass_unplanned = ErpPermission.objects.get(codename='activities:visits/bypass_gps_start_unplanned')
+        bypass_planned = ErpPermission.objects.get(codename='activities:visits/bypass_gps_start_planned')
+        self.rep_role.permissions.remove(bypass_unplanned, bypass_planned)
         self.rep_nasr.clear_perm_cache()
 
-        # Non-bypass user gets NO bypass container on create/detail/agenda even with gps_request_exception
+        # Non-bypass user gets NO bypass container on create/detail/agenda
         self.client.force_login(self.rep_nasr)
         res_form = self.client.get(reverse('visit_create'))
         self.assertEqual(res_form.status_code, 200)
         self.assertNotIn('id="distance-bypass-container"', res_form.content.decode('utf-8'))
         self.assertIn('id="distance-error-banner"', res_form.content.decode('utf-8'))
 
-        # Grant bypass permission -> container exists and starts hidden
-        self.rep_role.permissions.add(bypass_perm)
+        # Grant bypass permissions -> container exists and starts hidden
+        self.rep_role.permissions.add(bypass_unplanned, bypass_planned)
         self.rep_nasr.clear_perm_cache()
         res_form_bp = self.client.get(reverse('visit_create'))
         form_bp_html = res_form_bp.content.decode('utf-8')
@@ -573,7 +571,10 @@ class ApprovedErpUpdatesTests(TestCase):
         )
 
         self.client.force_login(self.rep_nasr)
-        self.rep_role.permissions.remove(ErpPermission.objects.get(codename='activities:visits/bypass_gps'))
+        self.rep_role.permissions.remove(
+            ErpPermission.objects.get(codename='activities:visits/bypass_gps_start_unplanned'),
+            ErpPermission.objects.get(codename='activities:visits/bypass_gps_start_planned'),
+        )
         self.rep_nasr.clear_perm_cache()
 
         # 1. Missing required start_only answer -> full rollback (0 visits, 0 notifications)

@@ -32,6 +32,17 @@ urlpatterns = [
     path('planned-visits/item/<int:pk>/execute/', views.planned_visit_item_execute, name='planned_visit_item_execute'),
     path('planned-visits/plan/<int:pk>/action/<str:action>/', views.plan_action, name='plan_action'),
     path('plans/<int:pk>/action/<str:action>/', views.plan_action, name='plan_action_alias'),
+    path('planned-visits/plan/<int:pk>/request-edit/', views.plan_request_edit, name='plan_request_edit'),
+    path('planned-visits/plan/<int:pk>/review-edit/', views.plan_review_edit_request, name='plan_review_edit_request'),
+    path('planned-visits/plan/<int:pk>/edit/', views.plan_edit_page, name='plan_edit_page'),
+    path('planned-visits/plan/<int:pk>/edit/api/search-areas/', views.plan_edit_search_areas_api, name='plan_edit_search_areas_api'),
+    path('planned-visits/plan/<int:pk>/edit/api/search-bricks/', views.plan_edit_search_bricks_api, name='plan_edit_search_bricks_api'),
+    path('planned-visits/plan/<int:pk>/copy/', views.plan_copy_page, name='plan_copy_page'),
+    path('planned-visits/plan/<int:pk>/copy/api/search-areas/', views.plan_copy_search_areas_api, name='plan_copy_search_areas_api'),
+    path('planned-visits/plan/<int:pk>/copy/api/search-bricks/', views.plan_copy_search_bricks_api, name='plan_copy_search_bricks_api'),
+    path('planned-visits/plan/<int:pk>/delete/', views.plan_delete, name='plan_delete'),
+    path('planned-visits/plan/<int:pk>/finish-editing/', views.plan_finish_editing, name='plan_finish_editing'),
+    path('planned-visits/plan/<int:pk>/cancel-editing/', views.plan_cancel_editing, name='plan_cancel_editing'),
 
     # Visits
     path('visits/', views.visits_list, name='visits_list'),

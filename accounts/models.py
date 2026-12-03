@@ -137,7 +137,11 @@ class User(AbstractUser):
             return False
         if self.is_superuser or self.is_super_admin:
             return True
-        if self.has_permission('activities:visits/bypass_gps'):
+        if (
+            self.has_permission('activities:visits/bypass_gps_start_unplanned')
+            or self.has_permission('activities:visits/bypass_gps_start_planned')
+            or self.has_permission('activities:visits/bypass_gps_end')
+        ):
             return True
         if self.role and self.role.is_active and self.role.tags.filter(tag='customers:customers/bypassLocation').exists():
             return True
@@ -454,6 +458,7 @@ class SecurityAuditLog(models.Model):
         'CONTACT_UPDATED': {'ar': 'تعديل بيانات جهة الاتصال', 'en': 'Contact Updated'},
         'CONTACT_DELETED': {'ar': 'حذف جهة اتصال', 'en': 'Contact Deleted'},
         'CONTACT_UDF_UPDATED': {'ar': 'تعديل الحقول المخصصة', 'en': 'Custom Fields Updated'},
+        'CONTACT_GOLD_UPDATED': {'ar': 'تحديث تصنيف الحساب الذهبي (Gold)', 'en': 'Contact Gold Status Updated'},
 
         # Todos
         'TODO_CREATED': {'ar': 'إنشاء مهمة (Todo)', 'en': 'Todo Created'},
@@ -475,6 +480,18 @@ class SecurityAuditLog(models.Model):
         'TEMPLATE_CREATED': {'ar': 'إنشاء قالب زيارة', 'en': 'Visit Template Created'},
         'TEMPLATE_UPDATED': {'ar': 'تعديل قالب زيارة', 'en': 'Visit Template Updated'},
         'TEMPLATE_DELETED': {'ar': 'حذف قالب زيارة', 'en': 'Visit Template Deleted'},
+        'VISIT_PLAN_CREATED': {'ar': 'إنشاء خطة زيارات', 'en': 'Visit Plan Created'},
+        'VISIT_PLAN_APPROVED': {'ar': 'اعتماد خطة زيارات', 'en': 'Visit Plan Approved'},
+        'VISIT_PLAN_DISAPPROVED': {'ar': 'رفض خطة زيارات', 'en': 'Visit Plan Rejected'},
+        'VISIT_PLAN_UPDATED': {'ar': 'تعديل خطة زيارات', 'en': 'Visit Plan Updated'},
+        'VISIT_PLAN_EDIT_REQUESTED': {'ar': 'طلب تعديل خطة زيارات', 'en': 'Plan Edit Requested'},
+        'VISIT_PLAN_EDIT_APPROVED': {'ar': 'الموافقة على طلب تعديل خطة زيارات', 'en': 'Plan Edit Request Approved'},
+        'VISIT_PLAN_EDIT_REJECTED': {'ar': 'رفض طلب تعديل خطة زيارات', 'en': 'Plan Edit Request Rejected'},
+        'VISIT_PLAN_EDIT_FINISHED': {'ar': 'إنهاء تعديل خطة زيارات وإرسالها للاعتماد', 'en': 'Plan Editing Finished'},
+        'VISIT_PLAN_EDIT_CANCELLED': {'ar': 'إلغاء جلسة تعديل خطة زيارات', 'en': 'Plan Editing Cancelled'},
+        'VISIT_PLAN_COPIED': {'ar': 'نسخ خطة زيارات', 'en': 'Visit Plan Copied'},
+        'VISIT_PLAN_DELETED': {'ar': 'حذف خطة زيارات', 'en': 'Visit Plan Deleted'},
+        'VISIT_PLAN_ITEMS_BULK_DELETED': {'ar': 'حذف جماعي لزيارات خطة', 'en': 'Bulk Plan Visits Deleted'},
 
         # Products & Catalog
         'PRODUCT_CREATED': {'ar': 'إنشاء منتج جديد', 'en': 'Product Created'},
@@ -515,6 +532,8 @@ class SecurityAuditLog(models.Model):
         'VENDOR_PAYMENT_CREATED': {'ar': 'تسجيل سند صرف لمورد', 'en': 'Vendor Payment Created'},
         'COLLECTION_CREATED': {'ar': 'تسجيل سند تحصيل من عميل', 'en': 'Customer Collection Created'},
         'TREASURY_TRANSFER': {'ar': 'تحويل بين الخزن', 'en': 'Treasury Transfer'},
+        'VAULT_BALANCE_SETTLED': {'ar': 'تصفير رصيد خزنة (تسوية رصيد)', 'en': 'Vault Balance Zeroed'},
+        'VAULT_SETTLEMENT_REVERSED': {'ar': 'عكس تسوية تصفير رصيد خزنة', 'en': 'Vault Settlement Reversed'},
 
         # Areas
         'AREA_CREATED': {'ar': 'إنشاء منطقة جغرافية', 'en': 'Area Created'},

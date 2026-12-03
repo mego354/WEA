@@ -26,9 +26,14 @@
                 {{ item.contact.name|slice:":2" }}
             </div>
             <div class="flex-1 min-w-0">
-                <h3 class="text-sm font-bold text-slate-900 truncate">
-                    {{ item.contact.name }}
-                </h3>
+                <div class="flex items-center gap-1.5 flex-wrap">
+                    <h3 class="text-sm font-bold text-slate-900 truncate">
+                        {{ item.contact.name }}
+                    </h3>
+                    {% if item.contact.is_gold %}
+                    <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-300 shrink-0"><span class="material-symbols-outlined text-[11px]">workspace_premium</span>Gold</span>
+                    {% endif %}
+                </div>
                 <div class="flex items-center gap-2 text-xs text-slate-500 mt-0.5 flex-wrap">
                     {% if item.visit and item.visit.resolved_address_title %}
                     <span class="flex items-center gap-0.5 text-teal-700 font-medium">

@@ -159,6 +159,11 @@
                                 <span class="material-symbols-outlined text-sm">arrow_downward</span>
                                 <span>إيداع</span>
                             </span>
+                            {% elif tx.transaction_type == 'settlement' %}
+                            <span class="text-indigo-700 flex items-center gap-1 font-semibold">
+                                <span class="material-symbols-outlined text-sm">balance</span>
+                                <span>تسوية رصيد</span>
+                            </span>
                             {% else %}
                             <span class="text-red-700 flex items-center gap-1 font-semibold">
                                 <span class="material-symbols-outlined text-sm">arrow_upward</span>
@@ -166,17 +171,20 @@
                             </span>
                             {% endif %}
                         </td>
-                        <td data-col="amount" class="py-3.5 px-4 font-mono font-black text-sm {% if tx.transaction_type == 'inflow' %}text-emerald-700{% else %}text-red-700{% endif %}">
+                        <td data-col="amount" class="py-3.5 px-4 font-mono font-black text-sm {% if tx.transaction_type == 'inflow' %}text-emerald-700{% elif tx.transaction_type == 'settlement' %}text-indigo-700{% else %}text-red-700{% endif %}">
                             {{ tx.amount|intcomma }} ج.م
+                            {% if tx.transaction_type == 'settlement' and tx.previous_balance is not None %}
+                            <span class="block text-[10px] font-normal text-slate-500">قبل التسوية: <span dir="ltr" class="inline-block">{{ tx.previous_balance|intcomma }}</span> ج.م</span>
+                            {% endif %}
                         </td>
-                        <td data-col="running_balance" class="py-3.5 px-4 font-mono font-bold {% if tx.running_balance < 0 %}text-rose-700{% else %}text-slate-900{% endif %} whitespace-nowrap"><span dir="ltr" class="inline-block">{{ tx.running_balance|intcomma }}</span> ج.م</td>
+                        <td data-col="running_balance" class="py-3.5 px-4 font-mono font-bold {% if tx.running_balance < 0 %}text-rose-700{% else %}text-slate-900{% endif %} whitespace-nowrap"><span dir="ltr" class="inline-block">{{ tx.running_balance|intcomma }}</span> ج.م{% if tx.running_balance < 0 %} <span class="px-1 py-0.5 rounded text-[9px] font-bold bg-rose-50 text-rose-700 border border-rose-200 font-sans">عجز</span>{% endif %}</td>
                         <td data-col="description" class="py-3.5 px-4 text-slate-700 max-w-sm">
                             <div>{{ tx.description }}</div>
                             {% if tx.is_reversed %}
                             <span class="inline-block mt-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                                 تم عكسها بواسطة {% if tx.reversed_by %}{{ tx.reversed_by.get_full_name|default:tx.reversed_by.username }}{% else %}النظام{% endif %}
                             </span>
-                            {% elif tx.reference_type == 'reversal' %}
+                            {% elif tx.reference_type == 'reversal' or tx.reference_type == 'settlement_reversal' %}
                             <span class="inline-block mt-1 text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
                                 حركة تسوية / عكس مالية
                             </span>
@@ -187,7 +195,12 @@
                         <td data-col="status" class="py-3.5 px-4 text-center">
                             {% if tx.is_reversed %}
                             <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500 border border-slate-200">معكوسة</span>
-                            {% elif can_reverse and tx.reference_type != 'reversal' %}
+                            {% elif tx.transaction_type == 'settlement' and tx.reference_type != 'settlement_reversal' and can_reverse and can_settle_vault %}
+                            <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'vault_transaction_reverse' tx.id %}', title: 'عكس تسوية تصفير الرصيد', itemName: '#{{ tx.id }}', message: 'هل أنت متأكد من رغبتك في عكس تسوية تصفير الرصيد رقم #{{ tx.id }}؟ سيتم استعادة الرصيد الأصلي للخزينة.', submitText: 'نعم، عكس التسوية', submitColor: 'bg-amber-600 hover:bg-amber-700', icon: 'undo', iconColor: 'text-amber-600 bg-amber-50' })" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold rounded-lg border border-rose-200 transition-colors inline-flex items-center gap-1 min-h-[32px]" title="عكس هذه التسوية واستعادة الرصيد">
+                                <span class="material-symbols-outlined text-sm">undo</span>
+                                <span>عكس</span>
+                            </button>
+                            {% elif tx.transaction_type != 'settlement' and can_reverse and tx.reference_type != 'reversal' %}
                             <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'vault_transaction_reverse' tx.id %}', title: 'عكس الحركة النقدية', itemName: '#{{ tx.id }}', message: 'هل أنت متأكد من رغبتك في عكس الحركة النقدية رقم #{{ tx.id }} مالياً؟ سيتم إنشاء قيد عكسي مطابق وموازنة رصيد الخزينة.', submitText: 'نعم، عكس الحركة', submitColor: 'bg-amber-600 hover:bg-amber-700', icon: 'undo', iconColor: 'text-amber-600 bg-amber-50' })" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold rounded-lg border border-rose-200 transition-colors inline-flex items-center gap-1 min-h-[32px]" title="عكس هذه الحركة مالياً">
                                 <span class="material-symbols-outlined text-sm">undo</span>
                                 <span>عكس</span>
@@ -239,7 +252,7 @@
                     class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500">
                 <option value="">كافة الخزن المتاحة</option>
                 {% for v in vaults %}
-                <option value="{{ v.id }}" data-subtext="#{{ v.serial_num }} | {{ v.current_balance|floatformat:2 }} ج.م" data-search="{{ v.serial_num }}" {% if selected_vault_id|stringformat:"s" == v.id|stringformat:"s" %}selected{% endif %}>{{ v.name }}</option>
+                <option value="{{ v.id }}" data-subtext="#{{ v.serial_num }} | {{ v.current_balance|floatformat:2 }} ج.م{% if v.current_balance < 0 %} عجز{% endif %}" data-search="{{ v.serial_num }}" {% if selected_vault_id|stringformat:"s" == v.id|stringformat:"s" %}selected{% endif %}>{{ v.name }}</option>
                 {% endfor %}
             </select>
         </div>
@@ -250,6 +263,7 @@
                 <option value="">كافة أنواع الحركات</option>
                 <option value="inflow" {% if selected_tx_type == 'inflow' %}selected{% endif %}>إيداع</option>
                 <option value="outflow" {% if selected_tx_type == 'outflow' %}selected{% endif %}>صرف</option>
+                <option value="settlement" {% if selected_tx_type == 'settlement' %}selected{% endif %}>تسوية رصيد</option>
             </select>
         </div>
 

@@ -387,6 +387,8 @@
                 if (areaDropdown) areaDropdown.classList.add('hidden');
                 if (brickDropdown) brickDropdown.classList.add('hidden');
             },
+            addAreaChip,
+            addBrickChip,
             getSelectedAreaIds,
             getSelectedBrickIds,
         };

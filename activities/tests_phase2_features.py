@@ -236,7 +236,7 @@ class VisitAddressSelectionAndAgendaTests(TestCase):
         self.assertIsNone(self.addr_no_gps.longitude)
 
         # Authorized bypass starts visit WITHOUT modifying addr_no_gps or addr_a
-        bypass_perm = Permission.objects.get(codename='activities:visits/bypass_gps')
+        bypass_perm = Permission.objects.get(codename='activities:visits/bypass_gps_start_unplanned')
         self.rep.role.permissions.add(bypass_perm)
         self.rep.clear_perm_cache()
 

@@ -151,7 +151,18 @@ def dispatch_from_audit_log(log_entry) -> None:
             **formatted['metadata'],
         }
 
-        dedupe_key = f"audit:{action_type}:{log_entry.record_id or log_entry.pk}"
+        # Repeatable plan lifecycle actions (e.g. plan approved -> edited -> re-approved)
+        # must include log_entry.pk so a later approval/rejection is never suppressed by
+        # the 90-day Notification dedupe_key check from an earlier cycle.
+        if action_type in (
+            'VISIT_PLAN_APPROVED',
+            'VISIT_PLAN_DISAPPROVED',
+            'VISIT_PLAN_EDIT_FINISHED',
+            'VISIT_PLAN_COPIED',
+        ):
+            dedupe_key = f"audit:{action_type}:{log_entry.record_id or log_entry.pk}:log{log_entry.pk}"
+        else:
+            dedupe_key = f"audit:{action_type}:{log_entry.record_id or log_entry.pk}"
 
         NotificationService.emit(
             event_code=event_code,

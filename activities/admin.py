@@ -4,7 +4,7 @@ from django.utils import timezone
 from .models import (
     AgreementType, Agreement, VisitTemplate,
     VisitTemplateQuestion, PlannedVisitDay, PlannedVisitItem,
-    VisitPlan, Visit, VisitSampleItem, VisitExpense,
+    VisitPlan, VisitPlanEditRequest, Visit, VisitSampleItem, VisitExpense,
     ApprovalAuditLog, AgendaTodo
 )
 from master_data.admin_mixins import (
@@ -71,7 +71,7 @@ class AgreementAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 class VisitTemplateQuestionInline(admin.TabularInline):
     model = VisitTemplateQuestion
     extra = 0
-    fields = ('order', 'text_ar', 'question_type', 'stage', 'is_required', 'is_active')
+    fields = ('order', 'text_ar', 'question_type', 'system_key', 'stage', 'is_required', 'is_active')
     ordering = ('order',)
 
 
@@ -99,8 +99,8 @@ class VisitTemplateAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 @admin.register(VisitTemplateQuestion)
 class VisitTemplateQuestionAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
-    list_display = ('template', 'order', 'text_ar', 'question_type', 'stage', 'is_required', 'restrict_products', 'is_conditional', 'is_active')
-    list_filter = ('template', 'question_type', 'stage', 'is_required', 'restrict_products', 'is_active')
+    list_display = ('template', 'order', 'text_ar', 'question_type', 'system_key', 'stage', 'is_required', 'restrict_products', 'is_conditional', 'is_active')
+    list_filter = ('template', 'question_type', 'system_key', 'stage', 'is_required', 'restrict_products', 'is_active')
     search_fields = ('text_ar', 'text_en', 'template__name', 'template__display_name_ar')
     filter_horizontal = ('allowed_products',)
     ordering = ('template', 'order')
@@ -170,11 +170,11 @@ class VisitAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
         'serial_num', 'contact', 'owner', 'template', 'date', 'time',
         'status_badge', 'approval_badge', 'location_status_badge',
         'distance', 'allowed_distance', 'requires_approval_due_to_distance',
-        'waiting_for_reapproval', 'is_successful', 'doubled', 'edited_by_creator'
+        'waiting_for_reapproval', 'is_successful', 'outcome_eligibility', 'doubled', 'edited_by_creator'
     )
     list_filter = (
         'status', 'approval_status', 'is_planned', 'doubled', 'edited_by_creator',
-        'is_successful', 'location_verified', 'requires_approval_due_to_distance',
+        'is_successful', 'outcome_eligibility', 'location_verified', 'requires_approval_due_to_distance',
         'waiting_for_reapproval', 'gps_integrity_status', 'template', 'date'
     )
     search_fields = (
@@ -191,6 +191,7 @@ class VisitAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
         'gps_integrity_status', 'gps_integrity_checked_at',
         'gps_suspicion_signals', 'gps_suspicion_reason',
         'gps_integrity_context', 'gps_detector_version',
+        'outcome_eligibility',
     )
     inlines = [VisitSampleItemInline, VisitExpenseInline]
     actions = ['approve_selected_visits', 'disapprove_selected_visits']
@@ -206,7 +207,7 @@ class VisitAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
         }),
         ('النتائج والاستبيان', {
             'fields': (
-                ('is_successful', 'doubled', 'mode'),
+                ('is_successful', 'outcome_eligibility', 'doubled', 'mode'),
                 ('plan',),
                 'detailed_products',
                 'questionnaire_answers',
@@ -314,10 +315,14 @@ class VisitAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 @admin.register(VisitPlan)
 class VisitPlanAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
-    list_display = ('plan_id', 'assignee', 'date', 'approval_status_badge', 'created_by', 'created_at')
-    list_filter = ('approval_status', 'date')
+    list_display = (
+        'plan_id', 'assignee', 'date', 'approval_status_badge',
+        'edit_status_badge', 'editing_by', 'revision', 'copied_from',
+        'created_by', 'created_at'
+    )
+    list_filter = ('approval_status', 'edit_status', 'date')
     search_fields = ('plan_id', 'assignee__username', 'assignee__first_name', 'comment')
-    readonly_fields = ('created_at', 'updated_at')
+    readonly_fields = ('created_at', 'updated_at', 'editing_started_at', 'revision')
 
     def approval_status_badge(self, obj):
         colors = {
@@ -331,6 +336,39 @@ class VisitPlanAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
             bg_color, text_color, label
         )
     approval_status_badge.short_description = "حالة الاعتماد"
+
+    def edit_status_badge(self, obj):
+        if obj.edit_status == 'editing':
+            return format_html(
+                '<span style="background-color:#e0e7ff; color:#4338ca; padding:3px 8px; border-radius:10px; font-weight:600; font-size:11px;">قيد التعديل</span>'
+            )
+        return format_html(
+            '<span style="background-color:#f1f5f9; color:#475569; padding:3px 8px; border-radius:10px; font-weight:600; font-size:11px;">نشطة</span>'
+        )
+    edit_status_badge.short_description = "حالة التعديل"
+
+
+@admin.register(VisitPlanEditRequest)
+class VisitPlanEditRequestAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+    list_display = ('id', 'plan', 'requested_by', 'status_badge', 'reviewed_by', 'created_at', 'reviewed_at')
+    list_select_related = ('plan', 'requested_by', 'reviewed_by')
+    list_filter = ('status', 'created_at')
+    search_fields = ('plan__plan_id', 'requested_by__username', 'reason', 'review_comment')
+    date_hierarchy = 'created_at'
+
+    def status_badge(self, obj):
+        colors = {
+            'pending': ('#d97706', '#fef3c7', 'قيد المراجعة'),
+            'approved': ('#059669', '#d1fae5', 'تمت الموافقة'),
+            'rejected': ('#dc2626', '#fee2e2', 'مرفوض'),
+            'cancelled': ('#475569', '#f1f5f9', 'ملغي'),
+        }
+        text_color, bg_color, label = colors.get(obj.status, ('#475569', '#f1f5f9', obj.status))
+        return format_html(
+            '<span style="background-color:{}; color:{}; padding:3px 8px; border-radius:10px; font-weight:600; font-size:11px;">{}</span>',
+            bg_color, text_color, label
+        )
+    status_badge.short_description = "الحالة"
 
 
 @admin.register(ApprovalAuditLog)

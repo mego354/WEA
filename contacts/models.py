@@ -56,6 +56,7 @@ class Contact(models.Model):
     visit_timing = models.CharField(max_length=10, blank=True, choices=[('AM', 'AM'), ('PM', 'PM')], verbose_name="AM/PM")
     job_title = models.CharField(max_length=150, blank=True, verbose_name="المسمي الوظيفي")
     is_kol = models.BooleanField(default=False, verbose_name="KOL")
+    is_gold = models.BooleanField(default=False, db_index=True, verbose_name="عميل ذهبي (Gold)")
 
     credit_limit = models.DecimalField(max_digits=14, decimal_places=2, default=0.00, verbose_name="حد الائتمان (ج.م)")
     credit_period_days = models.PositiveIntegerField(default=30, verbose_name="فترة الائتمان (أيام)")

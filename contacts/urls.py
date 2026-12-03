@@ -18,6 +18,7 @@ urlpatterns = [
     path('<int:pk>/edit/', views.contact_edit, name='contact_edit'),
     path('<int:pk>/delete/', views.contact_delete, name='contact_delete'),
     path('<int:pk>/status/', views.contact_update_status, name='contact_update_status'),
+    path('<int:pk>/toggle-gold/', views.contact_toggle_gold, name='contact_toggle_gold'),
     
     # Detail sub-actions
     path('<int:pk>/comments/', views.contact_add_comment, name='contact_add_comment'),

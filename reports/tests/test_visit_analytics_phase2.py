@@ -215,9 +215,16 @@ class Phase2VisitAnalyticsAndSettingsTests(TestCase):
         SettingsService.clear_cache()
 
     def test_confirmed_business_rules_analytics_bundle(self):
+        # Explicitly pass account_status='all' to test full customer+lead reconciliation
         req = self.rf_factory.get(
             '/performance/overview/',
-            {'period': 'custom', 'start_date': '2026-06-01', 'end_date': '2026-06-30', 'rep': str(self.rep_cai.id)},
+            {
+                'period': 'custom',
+                'start_date': '2026-06-01',
+                'end_date': '2026-06-30',
+                'rep': str(self.rep_cai.id),
+                'account_status': 'all',
+            },
         )
         req.user = self.cairo_mgr
         rf = resolve_performance_filters(req)
@@ -271,6 +278,40 @@ class Phase2VisitAnalyticsAndSettingsTests(TestCase):
         self.assertEqual(sum(g['unvisited_accounts'] for g in all_groups), acc['unvisited_accounts'])
 
     def test_account_status_filter_narrowing(self):
+        # Default account_status is now 'customer' (Customer-only)
+        req_default = self.rf_factory.get(
+            '/performance/overview/',
+            {'period': 'custom', 'start_date': '2026-06-01', 'end_date': '2026-06-30', 'rep': str(self.rep_cai.id)},
+        )
+        req_default.user = self.cairo_mgr
+        rf_default = resolve_performance_filters(req_default)
+        self.assertEqual(rf_default['account_status'], 'customer')
+        # Default 'customer' should NOT appear as a removable active filter chip
+        self.assertFalse(any(f['param'] == 'account_status' for f in rf_default['active_filters']))
+
+        # Explicit 'all' appears as a removable active filter chip
+        req_all = self.rf_factory.get(
+            '/performance/overview/',
+            {'period': 'custom', 'start_date': '2026-06-01', 'end_date': '2026-06-30', 'account_status': 'all'},
+        )
+        req_all.user = self.cairo_mgr
+        rf_all = resolve_performance_filters(req_all)
+        self.assertEqual(rf_all['account_status'], 'all')
+        self.assertTrue(any(f['param'] == 'account_status' for f in rf_all['active_filters']))
+
+        # Group filter first-click regression: overview.html must have zero 'href="??' links
+        self.client.force_login(self.cairo_mgr)
+        resp_init = self.client.get(reverse('performance_overview'))
+        self.assertEqual(resp_init.status_code, 200)
+        html_init = resp_init.content.decode('utf-8')
+        self.assertNotIn('href="??', html_init)
+        self.assertIn(f'href="?group={self.grp_pharm.id}&amp;page=1"', html_init)
+
+        # Clicking group once filters immediately with a single group parameter
+        resp_g1 = self.client.get(reverse('performance_overview'), {'group': str(self.grp_pharm.id), 'page': '1'})
+        self.assertEqual(resp_g1.status_code, 200)
+        self.assertEqual(resp_g1.context['selected_group_code'], str(self.grp_pharm.id))
+
         # Customer only -> excludes c_clinic_lead
         req_cust = self.rf_factory.get(
             '/performance/overview/',

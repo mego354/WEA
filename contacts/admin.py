@@ -35,16 +35,16 @@ class ContactTodoInline(admin.TabularInline):
 @admin.register(Contact)
 class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     list_display = (
-        'serial_num', 'name', 'contact_type_badge', 'business_relation_badges',
+        'serial_num', 'name', 'gold_badge', 'contact_type_badge', 'business_relation_badges',
         'account_type', 'area', 'brick', 'mobile', 'credit_limit_display',
         'status_badge', 'created_at'
     )
-    list_filter = ('contact_type', 'is_customer', 'is_supplier', 'status', 'area', 'brick', 'account_type', 'is_kol')
+    list_filter = ('contact_type', 'is_customer', 'is_supplier', 'is_gold', 'status', 'area', 'brick', 'account_type', 'is_kol')
     search_fields = ('name', 'serial_num', 'code', 'mobile', 'phone', 'email', 'tax_id', 'contact_person')
     filter_horizontal = ('assigned_team',)
     inlines = [ContactCommunicationMethodInline, ContactAddressInline, ContactCommentInline, ContactTodoInline]
     date_hierarchy = 'created_at'
-    actions = ['mark_customer', 'mark_lead', 'mark_inactive']
+    actions = ['mark_customer', 'mark_lead', 'mark_inactive', 'mark_gold', 'unmark_gold']
 
     fieldsets = (
         ('المعلومات الأساسية', {
@@ -54,7 +54,7 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
             'fields': ('mobile', 'phone', 'email', 'website', 'contact_person', 'job_title', 'visit_timing')
         }),
         ('بيانات تصنيف العميل والحد الائتماني', {
-            'fields': ('account_type', 'customer_category', 'specialty', 'is_kol', 'credit_limit', 'credit_period_days')
+            'fields': ('account_type', 'customer_category', 'specialty', 'is_kol', 'is_gold', 'credit_limit', 'credit_period_days')
         }),
         ('البيانات الضريبية والتجارية', {
             'fields': ('tax_id', 'tax_card', 'commercial_registry')
@@ -64,6 +64,19 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
         }),
     )
     readonly_fields = ('serial_num', 'location_coords_display')
+
+    def get_readonly_fields(self, request, obj=None):
+        ro = list(super().get_readonly_fields(request, obj))
+        from accounts.permissions import has_perm_or_admin
+        if not has_perm_or_admin(request.user, 'contacts:contacts/manage_gold') and 'is_gold' not in ro:
+            ro.append('is_gold')
+        return tuple(ro)
+
+    def gold_badge(self, obj):
+        if obj.is_gold:
+            return format_html('<span class="admin-pill admin-pill-warning">★ Gold</span>')
+        return "—"
+    gold_badge.short_description = "Gold"
 
     def location_coords_display(self, obj):
         if obj.latitude is not None and obj.longitude is not None:
@@ -113,6 +126,52 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     @admin.action(description="تعيين الحالة إلى Inactive")
     def mark_inactive(self, request, queryset):
         queryset.update(status='inactive')
+
+    @admin.action(description="تعيين كعميل ذهبي (Gold)")
+    def mark_gold(self, request, queryset):
+        from accounts.permissions import has_perm_or_admin
+        from accounts.audit import AuditLogService
+        from django.contrib import messages
+        if not has_perm_or_admin(request.user, 'contacts:contacts/manage_gold'):
+            self.message_user(request, "ليس لديك صلاحية إدارة تصنيف العملاء الذهبيين (Gold).", level=messages.ERROR)
+            return
+        updated = 0
+        for c in queryset.filter(is_gold=False):
+            c.is_gold = True
+            c.save(update_fields=['is_gold', 'updated_at'])
+            AuditLogService.log(
+                actor=request.user,
+                action='CONTACT_GOLD_UPDATED',
+                module='contacts',
+                target_object=c,
+                details={'old_is_gold': False, 'new_is_gold': True, 'source': 'django_admin'},
+                request=request,
+            )
+            updated += 1
+        self.message_user(request, f"تم تصنيف {updated} جهة اتصال كـ Gold.")
+
+    @admin.action(description="إزالة تصنيف العميل الذهبي (Gold)")
+    def unmark_gold(self, request, queryset):
+        from accounts.permissions import has_perm_or_admin
+        from accounts.audit import AuditLogService
+        from django.contrib import messages
+        if not has_perm_or_admin(request.user, 'contacts:contacts/manage_gold'):
+            self.message_user(request, "ليس لديك صلاحية إدارة تصنيف العملاء الذهبيين (Gold).", level=messages.ERROR)
+            return
+        updated = 0
+        for c in queryset.filter(is_gold=True):
+            c.is_gold = False
+            c.save(update_fields=['is_gold', 'updated_at'])
+            AuditLogService.log(
+                actor=request.user,
+                action='CONTACT_GOLD_UPDATED',
+                module='contacts',
+                target_object=c,
+                details={'old_is_gold': True, 'new_is_gold': False, 'source': 'django_admin'},
+                request=request,
+            )
+            updated += 1
+        self.message_user(request, f"تمت إزالة تصنيف Gold من {updated} جهة اتصال.")
 
 
 @admin.register(ContactAddress)

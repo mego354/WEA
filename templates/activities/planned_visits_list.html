@@ -95,7 +95,7 @@
                 <div id="day-body-{{ forloop.counter }}" class="p-4 sm:p-6 space-y-4">
                     {% if day.plans %}
                         {% for pl_group in day.plans %}
-                        <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-3 shadow-2xs">
+                        <div class="bg-white rounded-2xl border {% if pl_group.edit_status == 'editing' %}border-indigo-300 bg-indigo-50/20{% elif pl_group.edit_status == 'edit_requested' %}border-amber-300{% else %}border-slate-200{% endif %} p-4 space-y-3 shadow-2xs">
                             <!-- Plan Header: ID, Assignee, Status, and Actions -->
                             <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
                                 <div class="flex items-center gap-2 flex-wrap">
@@ -109,14 +109,119 @@
                                         <span>{{ pl_group.assignee.get_full_name|default:pl_group.assignee.username }}</span>
                                     </span>
                                     {% endif %}
-                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border {% if pl_group.approval_status == 'approved' %}bg-emerald-50 text-emerald-700 border-emerald-200{% elif pl_group.approval_status == 'disapproved' %}bg-rose-50 text-rose-700 border-rose-200{% else %}bg-amber-50 text-amber-700 border-amber-200{% endif %}">
-                                        {% if pl_group.approval_status == 'approved' %}معتمدة{% elif pl_group.approval_status == 'disapproved' %}مرفوضة{% else %}قيد الاعتماد{% endif %}
+                                    {% if pl_group.edit_status == 'editing' %}
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-indigo-100 text-indigo-800 border-indigo-300">
+                                        <span class="material-symbols-outlined text-[12px]">edit_note</span>
+                                        <span>قيد التعديل — الخطة غير نشطة</span>
                                     </span>
+                                    {% else %}
+                                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold border {% if pl_group.approval_status == 'approved' %}bg-emerald-50 text-emerald-700 border-emerald-200{% elif pl_group.approval_status == 'disapproved' %}bg-rose-50 text-rose-700 border-rose-200{% else %}bg-amber-50 text-amber-700 border-amber-200{% endif %}">
+                                        {% if pl_group.approval_status == 'approved' %}معتمدة{% elif pl_group.approval_status == 'disapproved' %}مرفوضة{% else %}بانتظار اعتماد الخطة{% endif %}
+                                    </span>
+                                    {% endif %}
+                                    {% if pl_group.edit_status == 'edit_requested' %}
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border bg-amber-100 text-amber-900 border-amber-300">
+                                        <span class="material-symbols-outlined text-[12px]">pending_actions</span>
+                                        <span>بانتظار موافقة التعديل</span>
+                                    </span>
+                                    {% endif %}
+                                    {% if pl_group.copied_from %}
+                                    <span class="inline-flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-medium bg-slate-100 text-slate-600 border border-slate-200">
+                                        <span class="material-symbols-outlined text-[11px]">content_copy</span>
+                                        <span>منسوخة من {{ pl_group.copied_from.plan_id }}</span>
+                                    </span>
+                                    {% endif %}
                                 </div>
 
-                                <!-- Plan-Level Approval Actions -->
-                                {% if pl_group.can_approve and pl_group.plan and pl_group.approval_status == 'pending' %}
-                                <div class="flex items-center gap-1.5">
+                                <!-- Plan-Level Approval & Controlled Edit Actions -->
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                    {% if pl_group.can_review_edit_request and pl_group.plan %}
+                                    <form method="POST" action="{% url 'plan_review_edit_request' pl_group.plan.pk %}" class="inline">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="decision" value="approve">
+                                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                        <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white text-[11px] font-bold rounded-lg shadow-2xs transition-colors">
+                                            <span class="material-symbols-outlined text-xs">thumb_up</span>
+                                            <span>موافقة على التعديل</span>
+                                        </button>
+                                    </form>
+                                    <form method="POST" action="{% url 'plan_review_edit_request' pl_group.plan.pk %}" class="inline">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="decision" value="reject">
+                                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                        <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold rounded-lg transition-colors">
+                                            <span class="material-symbols-outlined text-xs">thumb_down</span>
+                                            <span>رفض التعديل</span>
+                                        </button>
+                                    </form>
+                                    {% endif %}
+
+                                    <!-- Dedicated Icon-Only Edit & Copy Actions (Directly Beside Each Other) -->
+                                    {% if pl_group.plan %}
+                                    <div class="inline-flex items-center gap-1">
+                                        {% if pl_group.can_edit_session %}
+                                        <a href="{% url 'plan_edit_page' pl_group.plan.pk %}"
+                                           class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-indigo-600 hover:bg-indigo-700 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-white shadow-2xs transition-colors"
+                                           title="مواصلة تعديل الخطة" aria-label="مواصلة تعديل الخطة {{ pl_group.plan_id }}">
+                                            <span class="material-symbols-outlined text-base">edit</span>
+                                        </a>
+                                        {% elif pl_group.can_direct_edit %}
+                                        <a href="{% url 'plan_edit_page' pl_group.plan.pk %}"
+                                           class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-slate-100 hover:bg-teal-50 focus:outline-none focus:ring-2 focus:ring-[#27bebe] text-slate-700 hover:text-[#27bebe] border border-slate-200 transition-colors"
+                                           title="تعديل الخطة" aria-label="تعديل الخطة {{ pl_group.plan_id }}">
+                                            <span class="material-symbols-outlined text-base">edit</span>
+                                        </a>
+                                        {% elif pl_group.can_request_edit %}
+                                        <button type="button"
+                                                onclick="openPlanEditRequestModal('{% url 'plan_request_edit' pl_group.plan.pk %}', '{{ pl_group.plan_id|escapejs }}')"
+                                                class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-amber-50 hover:bg-amber-100 focus:outline-none focus:ring-2 focus:ring-amber-500 text-amber-800 border border-amber-300 transition-colors"
+                                                title="طلب تعديل الخطة" aria-label="طلب تعديل الخطة {{ pl_group.plan_id }}">
+                                            <span class="material-symbols-outlined text-base">edit_note</span>
+                                        </button>
+                                        {% endif %}
+
+                                        {% if pl_group.can_copy %}
+                                        <a href="{% url 'plan_copy_page' pl_group.plan.pk %}"
+                                           class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-indigo-50 hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 text-indigo-700 border border-indigo-200 transition-colors"
+                                           title="نسخ الخطة" aria-label="نسخ الخطة {{ pl_group.plan_id }}">
+                                            <span class="material-symbols-outlined text-base">content_copy</span>
+                                        </a>
+                                        {% endif %}
+
+                                        {% if pl_group.can_delete %}
+                                        <button type="button"
+                                                onclick="openDeletePlanModal('{% url 'plan_delete' pl_group.plan.pk %}', '{{ pl_group.plan_id|escapejs }}', '{{ day.date|date:'Y-m-d' }}', {{ pl_group.items_count }})"
+                                                class="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-rose-50 hover:bg-rose-100 focus:outline-none focus:ring-2 focus:ring-rose-500 text-rose-600 hover:text-rose-700 border border-rose-200 transition-colors"
+                                                title="حذف الخطة بالكامل" aria-label="حذف الخطة {{ pl_group.plan_id }}">
+                                            <span class="material-symbols-outlined text-base">delete</span>
+                                        </button>
+                                        {% endif %}
+                                    </div>
+                                    {% endif %}
+
+                                    {% if pl_group.can_edit_session and pl_group.plan %}
+                                    <form method="POST" action="{% url 'plan_finish_editing' pl_group.plan.pk %}" class="inline">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                        <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1 bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold rounded-lg shadow-2xs transition-colors">
+                                            <span class="material-symbols-outlined text-xs">task_alt</span>
+                                            <span>إنهاء التعديل وإرسال للاعتماد</span>
+                                        </button>
+                                    </form>
+                                    {% endif %}
+
+                                    {% if pl_group.can_cancel_editing and pl_group.plan and not pl_group.can_edit_session %}
+                                    <form method="POST" action="{% url 'plan_cancel_editing' pl_group.plan.pk %}" class="inline" onsubmit="return confirm('إغلاق جلسة التعديل المعلقة وإعادة الخطة لحالة قيد الاعتماد؟');">
+                                        {% csrf_token %}
+                                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                                        <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 text-[11px] font-bold rounded-lg transition-colors">
+                                            <span class="material-symbols-outlined text-xs">lock_reset</span>
+                                            <span>إغلاق جلسة التعديل</span>
+                                        </button>
+                                    </form>
+                                    {% endif %}
+
+                                    {% if pl_group.can_approve and pl_group.plan and pl_group.approval_status == 'pending' and pl_group.edit_status != 'editing' %}
                                     <form method="POST" action="{% url 'plan_action' pl_group.plan.pk 'approve' %}" class="inline">
                                         {% csrf_token %}
                                         <input type="hidden" name="next" value="{{ request.get_full_path }}">
@@ -133,8 +238,8 @@
                                             <span>رفض الخطة</span>
                                         </button>
                                     </form>
+                                    {% endif %}
                                 </div>
-                                {% endif %}
                             </div>
 
                             <!-- Plan Comment (Requirement 4.C: Directly above each plan and below day name) -->
@@ -159,6 +264,9 @@
                                         <div>
                                             <div class="flex flex-wrap items-center gap-2">
                                                 <span class="font-bold text-slate-900 text-xs">{{ it.contact.name }}</span>
+                                                {% if it.contact.is_gold %}
+                                                <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-300"><span class="material-symbols-outlined text-[11px]">workspace_premium</span>Gold</span>
+                                                {% endif %}
                                                 {% if it.contact.customer_category %}
                                                 <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">{{ it.contact.customer_category }}</span>
                                                 {% endif %}
@@ -233,7 +341,7 @@
             <div class="flex items-center justify-between border-b border-slate-100 pb-3">
                 <h3 class="text-xs font-bold text-slate-900 flex items-center gap-1.5">
                     <span class="material-symbols-outlined text-[#27bebe] text-base">tune</span>
-                    <span>تنقية وتخطيط العملاء</span>
+                    <span id="drawer-header-title">تنقية وتخطيط العملاء</span>
                 </h3>
                 <div class="flex items-center gap-2">
                     <span class="text-[10px] font-bold text-teal-700 bg-teal-50 px-2 py-0.5 rounded border border-teal-200">
@@ -282,6 +390,15 @@
                     </select>
                 </div>
 
+                <div>
+                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">التصنيف الذهبي (Gold)</label>
+                    <select name="is_gold" id="filter_is_gold" onchange="applyDrawerFilterAjax(event)" class="w-full rounded-xl border border-slate-200 px-2 py-1 text-xs font-medium">
+                        <option value="">الكل</option>
+                        <option value="yes" {% if selected_is_gold == 'yes' %}selected{% endif %}>Gold فقط</option>
+                        <option value="no" {% if selected_is_gold == 'no' %}selected{% endif %}>غير Gold</option>
+                    </select>
+                </div>
+
                 <div class="flex items-center gap-2">
                     <button type="submit" id="drawer-filter-submit-btn" class="flex-1 py-1.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center justify-center gap-1.5">
                         <span class="material-symbols-outlined text-sm">filter_alt</span>
@@ -326,9 +443,14 @@
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center justify-between gap-1">
                                 <p class="font-bold text-slate-800 truncate" title="{{ c.name }}">{{ c.name }}</p>
-                                {% if c.customer_category %}
-                                <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 shrink-0">فئة {{ c.customer_category }}</span>
-                                {% endif %}
+                                <div class="flex items-center gap-1 shrink-0">
+                                    {% if c.is_gold %}
+                                    <span class="inline-flex items-center gap-0.5 px-1 py-0.2 rounded-full text-[9px] font-bold bg-amber-50 text-amber-700 border border-amber-300">Gold</span>
+                                    {% endif %}
+                                    {% if c.customer_category %}
+                                    <span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200">فئة {{ c.customer_category }}</span>
+                                    {% endif %}
+                                </div>
                             </div>
                             <div class="text-[10px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-1">
                                 <span>{{ c.account_type|default:"عميل" }}</span>
@@ -811,6 +933,7 @@ function updateActiveFilterBadge() {
     const accTypesCount = document.querySelectorAll('#drawer-filter-form input[name="account_type"]').length;
     const contactStatus = document.getElementById('filter_contact_status')?.value?.trim();
     const cat = document.getElementById('filter_customer_category')?.value?.trim();
+    const isGold = document.getElementById('filter_is_gold')?.value?.trim();
     const mainAreasCount = document.querySelectorAll('#planned_selected_main_areas_chips input[name="main_area"]').length;
     const areasCount = document.querySelectorAll('#planned_selected_bricks_chips input[name="area"]').length;
 
@@ -819,6 +942,7 @@ function updateActiveFilterBadge() {
     if (accTypesCount > 0) activeCount += accTypesCount;
     if (contactStatus) activeCount++;
     if (cat) activeCount++;
+    if (isGold) activeCount++;
     if (mainAreasCount > 0) activeCount += mainAreasCount;
     if (areasCount > 0) activeCount += areasCount;
 
@@ -958,7 +1082,10 @@ function renderDrawerClientsList(contacts, replace = false) {
                    class="drawer-client-checkbox mt-0.5 w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe] shrink-0">
             <div class="min-w-0 flex-1">
                 <div class="flex items-center justify-between gap-1">
-                    <p class="font-bold text-slate-800 truncate" title="${esc(c.name)}">${esc(c.name)}</p>
+                    <p class="font-bold text-slate-800 truncate flex items-center gap-1" title="${esc(c.name)}">
+                        <span class="truncate">${esc(c.name)}</span>
+                        ${c.is_gold ? `<span class="inline-flex items-center gap-0.5 text-[9px] font-bold px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 border border-amber-300 shrink-0"><span class="material-symbols-outlined text-[10px]">workspace_premium</span>Gold</span>` : ''}
+                    </p>
                     ${c.customer_category ? `<span class="text-[9px] font-bold px-1.5 py-0.2 rounded bg-amber-50 text-amber-800 border border-amber-200 shrink-0">فئة ${esc(c.customer_category)}</span>` : ''}
                 </div>
                 <div class="text-[10px] text-slate-400 mt-0.5 flex flex-wrap items-center gap-1">
@@ -1055,6 +1182,7 @@ async function submitBulkPlanFromDrawer() {
     formData.append('csrfmiddlewaretoken', '{{ csrf_token }}');
     formData.append('date', dateVal);
     formData.append('templates_by_type', JSON.stringify(templatesByType));
+    formData.append('filter_snapshot', JSON.stringify(collectCurrentFilterSnapshot()));
     if (typeSelects.length > 0) {
         formData.append('template_id', typeSelects[0].value);
     }
@@ -1151,5 +1279,114 @@ window.addEventListener('DOMContentLoaded', () => {
         }
     }
 });
+
+function collectCurrentFilterSnapshot() {
+    const form = document.getElementById('drawer-filter-form');
+    if (!form) return {};
+    const snap = { main_area: [], brick: [], account_type: [], contact_status: '', customer_category: '', is_gold: '', contact_search: '' };
+    const fd = new FormData(form);
+    for (const [k, v] of fd.entries()) {
+        const val = String(v || '').trim();
+        if (!val) continue;
+        if (k === 'main_area') snap.main_area.push(val);
+        else if (k === 'area' || k === 'brick') snap.brick.push(val);
+        else if (k === 'account_type') snap.account_type.push(val);
+        else if (k in snap) snap[k] = val;
+    }
+    return snap;
+}
+
+function openPlanEditRequestModal(actionUrl, planCode) {
+    document.getElementById('planEditRequestForm').action = actionUrl;
+    document.getElementById('perPlanCode').textContent = planCode;
+    document.getElementById('perReasonInput').value = '';
+    document.getElementById('planEditRequestModal').classList.remove('hidden');
+}
+function closePlanEditRequestModal() {
+    document.getElementById('planEditRequestModal').classList.add('hidden');
+}
+
+function openDeletePlanModal(actionUrl, planCode, planDate, itemsCount) {
+    document.getElementById('deletePlanForm').action = actionUrl;
+    document.getElementById('dpPlanCode').textContent = planCode;
+    document.getElementById('dpPlanDate').textContent = planDate;
+    document.getElementById('dpItemsCount').textContent = String(itemsCount);
+    document.getElementById('dpReasonInput').value = '';
+    document.getElementById('deletePlanModal').classList.remove('hidden');
+}
+function closeDeletePlanModal() {
+    document.getElementById('deletePlanModal').classList.add('hidden');
+}
 </script>
+
+<!-- Delete Entire Plan Confirmation Modal -->
+<div id="deletePlanModal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true" aria-labelledby="dpModalTitle">
+    <div class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs" onclick="closeDeletePlanModal()"></div>
+    <div class="fixed inset-0 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl border border-rose-200 max-w-md w-full p-5 space-y-4 relative z-10">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div class="flex items-center gap-2">
+                    <span class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center material-symbols-outlined">delete_forever</span>
+                    <h3 id="dpModalTitle" class="text-sm font-black text-slate-900">تأكيد حذف خطة الزيارات بالكامل</h3>
+                </div>
+                <button type="button" onclick="closeDeletePlanModal()" class="p-1 text-slate-400 hover:text-slate-600 rounded-lg" aria-label="إغلاق">
+                    <span class="material-symbols-outlined">close</span>
+                </button>
+            </div>
+            <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-3 text-xs text-rose-900 space-y-1">
+                <p>الخطة: <strong id="dpPlanCode" class="font-mono text-slate-900"></strong> — <span id="dpPlanDate" class="font-mono"></span></p>
+                <p class="font-bold">سيتم حذف هذه الخطة وجميع الزيارات المخططة المرتبطة بها (<span id="dpItemsCount" class="font-mono"></span> زيارة) بشكل نهائي.</p>
+                <p class="text-[11px] text-rose-700">ملاحظة: إذا كانت الخطة تحتوي على زيارات بدأ تنفيذها أو اكتملت، فسيتم منع الحذف تلقائياً للحفاظ على السجل التاريخي.</p>
+            </div>
+            <form id="deletePlanForm" method="POST" action="" class="space-y-3">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <div>
+                    <label for="dpReasonInput" class="block text-xs font-bold text-slate-700 mb-1">سبب الحذف (اختياري)</label>
+                    <input type="text" id="dpReasonInput" name="reason" placeholder="مثال: إعادة جدولة خطة اليوم..."
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-rose-500">
+                </div>
+                <div class="flex items-center justify-end gap-2 pt-2">
+                    <button type="button" onclick="closeDeletePlanModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl min-h-[40px]">إلغاء</button>
+                    <button type="submit" class="px-5 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">تأكيد حذف الخطة</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+
+<!-- Plan Edit Request Modal (For Users Without Approval Permission) -->
+<div id="planEditRequestModal" class="fixed inset-0 z-50 hidden" role="dialog" aria-modal="true">
+    <div class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs" onclick="closePlanEditRequestModal()"></div>
+    <div class="fixed inset-0 flex items-center justify-center p-4">
+        <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 relative z-10">
+            <div class="flex items-center justify-between pb-3 border-b border-slate-100">
+                <div class="flex items-center gap-2">
+                    <span class="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center material-symbols-outlined">edit_note</span>
+                    <h3 class="text-sm font-black text-slate-900">طلب موافقة على تعديل الخطة</h3>
+                </div>
+                <button type="button" onclick="closePlanEditRequestModal()" class="p-1 text-slate-400 hover:text-slate-600 rounded-lg">
+                    <span class="material-symbols-outlined">close</span>
+                </button>
+            </div>
+            <div class="bg-amber-50/70 border border-amber-200 rounded-xl p-3 text-xs text-amber-900 space-y-1">
+                <p>الخطة: <strong id="perPlanCode" class="font-mono text-slate-900"></strong></p>
+                <p class="text-[11px]">بعد موافقة المشرف ستتحول الخطة مؤقتاً لحالة «قيد التعديل — غير نشطة» حتى تنهي التعديل وتُرسل للاعتماد مجدداً.</p>
+            </div>
+            <form id="planEditRequestForm" method="POST" action="" class="space-y-3">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <div>
+                    <label for="perReasonInput" class="block text-xs font-bold text-slate-700 mb-1">سبب طلب التعديل (اختياري)</label>
+                    <textarea id="perReasonInput" name="reason" rows="2" placeholder="مثال: إضافة عملاء جدد أو تعديل ترتيب الزيارات..."
+                              class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
+                </div>
+                <div class="flex items-center justify-end gap-2 pt-2">
+                    <button type="button" onclick="closePlanEditRequestModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl min-h-[40px]">إلغاء</button>
+                    <button type="submit" class="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">إرسال طلب التعديل</button>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
 {% endblock %}

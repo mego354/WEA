@@ -441,9 +441,9 @@ class VisitAndLocationParityTestCase(TestCase):
         visit.refresh_from_db()
         self.assertEqual(visit.status, 'planned')
 
-        # 3. With bypass permission on role and force_bypass -> starts visit, does NOT make visit need approval
+        # 3. With bypass_gps_start_planned permission on role and force_bypass -> starts visit, does NOT make visit need approval
         from django.contrib.auth.models import Permission
-        bypass_perm = Permission.objects.filter(codename='activities:visits/bypass_gps').first()
+        bypass_perm = Permission.objects.filter(codename='activities:visits/bypass_gps_start_planned').first()
         self.rep.role.permissions.add(bypass_perm)
         self.rep.clear_perm_cache()
 
@@ -543,12 +543,12 @@ class VisitAndLocationParityTestCase(TestCase):
         self.rep.refresh_from_db()
         self.assertFalse(self.rep.bypass_location_verification)
 
-        # GPS bypass is controlled via Role Settings (`activities:visits/bypass_gps`)
+        # GPS bypass is controlled via Role Settings (`activities:visits/bypass_gps_end`)
         from master_data.models import LocationSettings
         from django.contrib.auth.models import Permission
         loc = LocationSettings.get_settings()
         self.assertFalse(loc.can_user_bypass_without_approval(self.rep, stage='end'))
-        bypass_perm = Permission.objects.filter(codename='activities:visits/bypass_gps').first()
+        bypass_perm = Permission.objects.filter(codename='activities:visits/bypass_gps_end').first()
         if bypass_perm:
             self.rep.role.permissions.add(bypass_perm)
             self.rep.clear_perm_cache()
@@ -2271,9 +2271,9 @@ class VisitManagementImprovementsTestCase(TestCase):
         v_rep.refresh_from_db()
         self.assertEqual(v_rep.status, 'started')
 
-        # 2. Grant rep role bypass permission
+        # 2. Grant rep role end-visit bypass permission
         from django.contrib.auth.models import Permission
-        bypass_perm = Permission.objects.filter(codename='activities:visits/bypass_gps').first()
+        bypass_perm = Permission.objects.filter(codename='activities:visits/bypass_gps_end').first()
         self.nasr_rep.role.permissions.add(bypass_perm)
         self.nasr_rep.clear_perm_cache()
 
