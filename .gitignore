@@ -1,4 +1,4 @@
-# Byte-compiled / optimized / DLL files
+﻿# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
 *$py.class
@@ -93,4 +93,3 @@ reports/wea/
 wea data/
 *.sqlite3-journal
 
-db.sqlite3
