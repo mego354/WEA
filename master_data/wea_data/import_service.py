@@ -582,19 +582,51 @@ class WeaImportService:
                         address_specs[serial].append(row_addr_spec)
                     skipped_rows.append({'section': 'contacts', 'row': row_num, 'serial': serial, 'reason': 'Already exists (skip scalar; merge missing addresses)'})
                     continue
+                from master_data.classification_service import (
+                    canonicalize_account_type_for_import,
+                    canonicalize_specialty_for_import,
+                )
+                raw_spec = clean_str(row.get('التخصص'))[:150]
+                raw_at = clean_str(row.get('نوع الاكونت'))[:100]
+                canon_spec, spec_err = canonicalize_specialty_for_import(raw_spec, allow_blank=True)
+                canon_at, at_err = canonicalize_account_type_for_import(raw_at, allow_blank=True)
+                if spec_err or at_err:
+                    skipped_rows.append({
+                        'section': 'contacts',
+                        'row': row_num,
+                        'serial': serial,
+                        'reason': "; ".join(e for e in (spec_err, at_err) if e),
+                    })
+                    continue
                 existing.name = name[:255]
                 existing.code = clean_str(row.get('الكود'))[:100]
                 existing.status = status_val
                 existing.mobile = clean_str(row.get('الموبايل'))[:30]
                 existing.customer_category = clean_str(row.get('تصنيف العميل'))[:10]
-                existing.specialty = clean_str(row.get('التخصص'))[:150]
-                existing.account_type = clean_str(row.get('نوع الاكونت'))[:100]
+                existing.specialty = canon_spec
+                existing.account_type = canon_at
                 existing.area = area_obj
                 existing.brick = brick_obj
                 existing.is_supplier = is_supplier
                 existing.is_customer = is_customer
                 to_update.append(existing)
             else:
+                from master_data.classification_service import (
+                    canonicalize_account_type_for_import,
+                    canonicalize_specialty_for_import,
+                )
+                raw_spec = clean_str(row.get('التخصص'))[:150]
+                raw_at = clean_str(row.get('نوع الاكونت'))[:100]
+                canon_spec, spec_err = canonicalize_specialty_for_import(raw_spec, allow_blank=True)
+                canon_at, at_err = canonicalize_account_type_for_import(raw_at, allow_blank=True)
+                if spec_err or at_err:
+                    skipped_rows.append({
+                        'section': 'contacts',
+                        'row': row_num,
+                        'serial': serial,
+                        'reason': "; ".join(e for e in (spec_err, at_err) if e),
+                    })
+                    continue
                 to_create.append(Contact(
                     serial_num=serial,
                     name=name[:255],
@@ -603,8 +635,8 @@ class WeaImportService:
                     status=status_val,
                     mobile=clean_str(row.get('الموبايل'))[:30],
                     customer_category=clean_str(row.get('تصنيف العميل'))[:10],
-                    specialty=clean_str(row.get('التخصص'))[:150],
-                    account_type=clean_str(row.get('نوع الاكونت'))[:100],
+                    specialty=canon_spec,
+                    account_type=canon_at,
                     area=area_obj,
                     brick=brick_obj,
                     is_supplier=is_supplier,

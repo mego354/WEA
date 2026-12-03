@@ -224,7 +224,7 @@
                     <select name="specialty" class="mat-like-select bg-white">
                         <option value="">اختر التخصص...</option>
                         {% if contact.specialty and contact.specialty not in specialties %}
-                        <option value="{{ contact.specialty }}" selected>{{ contact.specialty }}</option>
+                        <option value="{{ contact.specialty }}" selected>{{ contact.specialty }} (غير مفعل)</option>
                         {% endif %}
                         {% for spec in specialties %}
                         <option value="{{ spec }}" {% if contact.specialty == spec %}selected{% endif %}>{{ spec }}</option>
@@ -238,7 +238,7 @@
                     <select name="account_type" class="mat-like-select bg-white">
                         <option value="">اختر نوع الاكونت...</option>
                         {% if contact.account_type and contact.account_type not in account_types %}
-                        <option value="{{ contact.account_type }}" selected>{{ contact.account_type }}</option>
+                        <option value="{{ contact.account_type }}" selected>{{ contact.account_type }} (غير مفعل)</option>
                         {% endif %}
                         {% for at in account_types %}
                         <option value="{{ at }}" {% if contact.account_type == at %}selected{% endif %}>{{ at }}</option>

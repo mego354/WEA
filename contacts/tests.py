@@ -746,7 +746,7 @@ class ContactEditPrepopulationGPSAndMultiselectTests(TestCase):
             'relations': ['عميل'],
             'status': 'customer',
             'customer_category': 'A',
-            'specialty': 'صيدلية',
+            'specialty': 'N/A',
             'account_type': 'Pharmacy',
             'name': 'عيادة الإحداثيات',
             'address_title[]': ['الرئيسي', 'الفرعي'],
@@ -1069,7 +1069,7 @@ class ContactStatusSyncCommandTests(TestCase):
         ws.append(['uuid-003', 'صيدليه احمد', 90003, 'T-03', 'Customers:status:lead', 'Lead', '', '', '', '', '', '', '', '', '', '', '', 'Pharmacy'])
         ws.append(['uuid-004', 'اسم إكسل متصادم', 90004, 'X-99', 'Customers:status:lead', 'Lead', '', '', '', '', '', '', '', '', '', '', '', 'Clinic'])
         ws.append(['uuid-005', 'مورد غير نشط', 90005, '', '', '', '', '', '', '', '', '', '', '', '', '', '', ''])
-        ws.append(['uuid-new-999', 'عميل جديد مضاف', 99999, 'N-999', 'Customers:status:lead', 'Lead', 'Senro', 'سنرو', '15', 'محافظة الفيوم', 'Fayoum', 'سنرو', 'بجوار الوحدة', '29.360775,30.752617', '201012345678', 'B', 'Clinic', 'Clinic'])
+        ws.append(['uuid-new-999', 'عميل جديد مضاف', 99999, 'N-999', 'Customers:status:lead', 'Lead', 'Senro', 'سنرو', '15', 'محافظة الفيوم', 'Fayoum', 'سنرو', 'بجوار الوحدة', '29.360775,30.752617', '201012345678', 'B', 'Pediatrics', 'Clinic'])
         ws.append(['uuid-new-blank', 'عميل جديد بدون حالة', 99998, '', '', '', '', '', '15', 'محافظة الفيوم', '', '', '', '', '', '', '', 'Pharmacy'])
 
         tmp_fd, tmp_path = tempfile.mkstemp(suffix='.xlsx')
@@ -1171,7 +1171,7 @@ class PerAddressGPSTests(TestCase):
             'relations': ['عميل'],
             'status': 'customer',
             'customer_category': 'A',
-            'specialty': 'Hospital',
+            'specialty': 'N/A',
             'account_type': 'Hospital',
             'address_title[]': ['الفرع الرئيسي', 'فرع الدقي', 'مخزن بدون موقع'],
             'address_area[]': [str(self.gov1.id), str(self.gov2.id), str(self.gov1.id)],

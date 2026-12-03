@@ -190,6 +190,7 @@ if not can_user_access_object(request.user, visit, 'edit'):
 | Performance Overview Export (Selective Multi-Sheet) | Yes (`performance:overview/export`) | Assigned Main Area (`performance:overview/export`) | If granted | If granted (Own Scoped) |
 | Performance Daily & Detailed | Yes | Assigned Main Area (`performance:daily/view`, `performance:detailed/view`) | If granted | Own Daily Activity (`performance:daily/view`) |
 | Account-Type Report Groups Settings (`/settings/report-groups/`) | Yes (`settings:reportGroups/manage`) | If granted | If granted | No |
+| Contact Classifications Settings — Specialties & Account Types (`/settings/contact-classifications/`) | Yes (`settings:contactClassifications/manage`, seeded to `superadmin` only) | If granted | If granted | No |
 | Reports Hub & Financial / Profitability Reports (`ar-aging`, `trial-balance`, `net-sales`) | Yes | Assigned Main Area (`reports:financial/view`, `reports:financial/export`) | All Financials (`reports:financial/view`, `reports:financial/export`) | No (COGS/margin strictly restricted from reps) |
 | Sales & Inventory Reports (`customer-360`, `item-sales-by-customer`, `delivery-stock`, `item-purchases`) | Yes | Assigned Main Area | All Supply Chain & Sales (`reports:inventory/view`, `reports:sales/view`) | Own Sales (`reports:sales/view`) |
 | Activities & Agreements Reports | Yes | Assigned Main Area | If granted | Own Activities (`reports:activities/view`) |

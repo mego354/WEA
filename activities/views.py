@@ -29,7 +29,8 @@ from .forms import (
 )
 from django.core.exceptions import PermissionDenied, ValidationError
 from contacts.models import Contact
-from contacts.constants import ACCOUNT_TYPES, CUSTOMER_CATEGORIES, SPECIALTIES
+from contacts.constants import CUSTOMER_CATEGORIES
+from master_data.services import SettingsService
 from master_data.models import Area
 from catalog.models import Product
 from .services import (
@@ -418,7 +419,7 @@ def agreements_list(request):
         'bricks': bricks,
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
-        'account_types': ACCOUNT_TYPES,
+        'account_types': SettingsService.get_account_type_names(request=request),
         'selected_account_types': selected_account_types,
         'customers': customers,
         'can_filter_creator': can_filter_creator,
@@ -1267,9 +1268,9 @@ def planned_visits_list(request):
         'drawer_contacts': initial_contacts,
         'total_clients_count': total_clients_count,
         'has_more_clients': has_more_clients,
-        'account_types': ACCOUNT_TYPES,
+        'account_types': SettingsService.get_account_type_names(request=request),
         'customer_categories': CUSTOMER_CATEGORIES,
-        'specialties': SPECIALTIES,
+        'specialties': SettingsService.get_specialty_names(request=request),
         'visit_templates': visit_templates,
         'selected_main_area': main_area_filter,
         'selected_area': area_filter,
@@ -2437,7 +2438,7 @@ def visits_list(request):
         'can_filter_owner': f_state['can_filter_users'],
         'can_filter_users': f_state['can_filter_users'],
         'templates': templates,
-        'account_types': ACCOUNT_TYPES,
+        'account_types': SettingsService.get_account_type_names(request=request),
         'selected_account_types': f_state['selected_account_types'],
         'selected_main_areas_chips': f_state['selected_main_areas_chips'],
         'selected_bricks_chips': f_state['selected_bricks_chips'],

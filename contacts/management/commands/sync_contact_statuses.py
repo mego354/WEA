@@ -349,6 +349,24 @@ class Command(BaseCommand):
                         )
                         is_supplier = (rec['account_type'] == 'مورد')
                         is_customer = not is_supplier
+                        from master_data.classification_service import (
+                            canonicalize_account_type_for_import,
+                            canonicalize_specialty_for_import,
+                        )
+                        if is_supplier:
+                            canon_at, at_err = '', None
+                            canon_spec, spec_err = '', None
+                        else:
+                            canon_at, at_err = canonicalize_account_type_for_import(rec['account_type'], allow_blank=True)
+                            canon_spec, spec_err = canonicalize_specialty_for_import(rec['specialty'], allow_blank=True)
+                        if at_err or spec_err:
+                            self.stdout.write(
+                                self.style.WARNING(
+                                    f"Skipping contact #{rec['serial_num']} due to unapproved classification: "
+                                    + "; ".join(e for e in (at_err, spec_err) if e)
+                                )
+                            )
+                            continue
                         cv_payload = {}
                         if rec['uuid']:
                             cv_payload['source_uuid'] = rec['uuid']
@@ -362,9 +380,9 @@ class Command(BaseCommand):
                             contact_type='organization',
                             is_customer=is_customer,
                             is_supplier=is_supplier,
-                            account_type=rec['account_type'],
+                            account_type=canon_at,
                             customer_category=rec['customer_category'],
-                            specialty=rec['specialty'],
+                            specialty=canon_spec,
                             mobile=rec['mobile'],
                             area=gov,
                             brick=brick,

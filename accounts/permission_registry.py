@@ -446,6 +446,12 @@ ERP_PERMISSIONS_CATALOG = {
                     ('settings:contactsUdf/manage', 'إدارة الحقول المخصصة لجهات الاتصال', 'admin'),
                 ]
             },
+            'contact_classifications': {
+                'name_ar': 'تصنيفات جهات الاتصال (التخصصات وأنواع الحسابات)',
+                'actions': [
+                    ('settings:contactClassifications/manage', 'إدارة التخصصات وأنواع الحسابات لجهات الاتصال', 'admin'),
+                ]
+            },
             'visits_templates': {
                 'name_ar': 'قوالب واستبيانات الزيارات الميدانية',
                 'actions': [

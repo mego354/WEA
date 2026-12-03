@@ -71,6 +71,14 @@ urlpatterns = [
     path('settings/purchase/', views.purchase_settings_view, name='purchase_settings'),
     path('settings/inventory/', views.inventory_settings_view, name='inventory_settings'),
 
+    # Contact Classifications Settings (Specialties & Account Types — Hub 4)
+    path('settings/contact-classifications/', views.contact_classifications_settings_view, name='contact_classifications_settings'),
+    path('settings/contact-classifications/<str:kind>/add/', views.contact_classification_create, name='contact_classification_create'),
+    path('settings/contact-classifications/<str:kind>/<int:pk>/edit/', views.contact_classification_edit, name='contact_classification_edit'),
+    path('settings/contact-classifications/<str:kind>/<int:pk>/toggle/', views.contact_classification_toggle, name='contact_classification_toggle'),
+    path('settings/contact-classifications/<str:kind>/<int:pk>/reorder/', views.contact_classification_reorder, name='contact_classification_reorder'),
+    path('settings/contact-classifications/<str:kind>/<int:pk>/delete/', views.contact_classification_delete, name='contact_classification_delete'),
+
     # Configurable Account-Type Report Groups
     path('settings/report-groups/', views.report_groups_settings_view, name='report_groups_settings'),
     path('settings/report-groups/add/', views.report_group_create, name='report_group_create'),

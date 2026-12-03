@@ -18,7 +18,9 @@ from django.utils import timezone
 from treasury.models import VendorAccount
 from sales.models import CustomerAccount
 from accounts.models import User
-from .constants import CUSTOMER_CATEGORIES, SPECIALTIES, ACCOUNT_TYPES, COUNTRY_CODES
+from .constants import CUSTOMER_CATEGORIES, COUNTRY_CODES
+from master_data.services import SettingsService
+from master_data.classification_service import validate_account_type, validate_specialty
 from accounts.permissions import (
     require_permission, has_perm_or_admin, render_forbidden_response,
     get_scoped_queryset, can_user_access_object
@@ -482,8 +484,8 @@ def contacts_list(request):
         'kanban_counts': kanban_counts,
         'governorates': governorates,
         'customer_categories': CUSTOMER_CATEGORIES,
-        'specialties': SPECIALTIES,
-        'account_types': ACCOUNT_TYPES,
+        'specialties': SettingsService.get_specialty_names(request=request),
+        'account_types': SettingsService.get_account_type_names(request=request),
         'users_list': f_state['visible_users'],
         'user_options': f_state['user_options'],
         'can_filter_users': f_state['can_filter_users'],
@@ -635,10 +637,29 @@ def contact_create(request):
             messages.error(request, "اسم جهة الاتصال مطلوب.")
             return render_create_form(request, errors={'name': 'هذا الحقل مطلوب'})
 
-        # Conditional customer fields
+        # Conditional customer fields (strictly validated against central lookup registry)
         customer_category = request.POST.get('customer_category', '').strip() if is_customer else ''
-        specialty = request.POST.get('specialty', '').strip() if is_customer else ''
-        account_type = request.POST.get('account_type', '').strip() if is_customer else ''
+        raw_specialty = request.POST.get('specialty', '').strip() if is_customer else ''
+        raw_account_type = request.POST.get('account_type', '').strip() if is_customer else ''
+
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        cls_errors = {}
+        try:
+            specialty = validate_specialty(raw_specialty, allow_blank=True, request=request)
+        except DjangoValidationError as ve:
+            msg = next(iter(ve.message_dict.values()))[0] if hasattr(ve, 'message_dict') else str(ve)
+            cls_errors['specialty'] = msg
+            specialty = ''
+        try:
+            account_type = validate_account_type(raw_account_type, allow_blank=True, request=request)
+        except DjangoValidationError as ve:
+            msg = next(iter(ve.message_dict.values()))[0] if hasattr(ve, 'message_dict') else str(ve)
+            cls_errors['account_type'] = msg
+            account_type = ''
+        if cls_errors:
+            for err_msg in cls_errors.values():
+                messages.error(request, err_msg)
+            return render_create_form(request, errors=cls_errors)
 
         # Phone numbers
         mobile_code = request.POST.get('mobile_country_code', '+20').strip()
@@ -888,6 +909,8 @@ def contact_create(request):
                 'is_customer': contact.is_customer,
                 'is_supplier': contact.is_supplier,
                 'is_gold': contact.is_gold,
+                'specialty': contact.specialty,
+                'account_type': contact.account_type,
                 'mobile': contact.mobile,
                 'custom_values': custom_values,
             },
@@ -917,8 +940,8 @@ def render_create_form(request, errors=None):
         'governorates': governorates,
         'bricks': bricks,
         'customer_categories': CUSTOMER_CATEGORIES,
-        'specialties': SPECIALTIES,
-        'account_types': ACCOUNT_TYPES,
+        'specialties': SettingsService.get_specialty_names(request=request),
+        'account_types': SettingsService.get_account_type_names(request=request),
         'country_codes': COUNTRY_CODES,
         'can_manage_gold': has_perm_or_admin(request.user, 'contacts:contacts/manage_gold'),
         'errors': errors or {}
@@ -950,12 +973,46 @@ def contact_edit(request, pk):
             'contact_type': contact.contact_type,
             'is_customer': contact.is_customer,
             'is_supplier': contact.is_supplier,
+            'specialty': contact.specialty,
+            'account_type': contact.account_type,
             'mobile': contact.mobile,
             'phone': contact.phone,
             'email': contact.email,
             'is_gold': contact.is_gold,
             'custom_values': dict(contact.custom_values or {}),
         }
+
+        raw_specialty = request.POST.get('specialty', '').strip() if is_customer else ''
+        raw_account_type = request.POST.get('account_type', '').strip() if is_customer else ''
+
+        from django.core.exceptions import ValidationError as DjangoValidationError
+        cls_errors = {}
+        try:
+            validated_specialty = validate_specialty(
+                raw_specialty,
+                allow_blank=True,
+                current_value=contact.specialty,
+                request=request,
+            )
+        except DjangoValidationError as ve:
+            msg = next(iter(ve.message_dict.values()))[0] if hasattr(ve, 'message_dict') else str(ve)
+            cls_errors['specialty'] = msg
+            validated_specialty = contact.specialty
+        try:
+            validated_account_type = validate_account_type(
+                raw_account_type,
+                allow_blank=True,
+                current_value=contact.account_type,
+                request=request,
+            )
+        except DjangoValidationError as ve:
+            msg = next(iter(ve.message_dict.values()))[0] if hasattr(ve, 'message_dict') else str(ve)
+            cls_errors['account_type'] = msg
+            validated_account_type = contact.account_type
+        if cls_errors:
+            for err_msg in cls_errors.values():
+                messages.error(request, err_msg)
+            return render_edit_form(request, contact, errors=cls_errors)
 
         contact.name = name
         contact.contact_type = contact_type
@@ -964,8 +1021,8 @@ def contact_edit(request, pk):
         contact.is_other = is_other
 
         contact.customer_category = request.POST.get('customer_category', '').strip() if is_customer else ''
-        contact.specialty = request.POST.get('specialty', '').strip() if is_customer else ''
-        contact.account_type = request.POST.get('account_type', '').strip() if is_customer else ''
+        contact.specialty = validated_specialty
+        contact.account_type = validated_account_type
 
         mobile_code = request.POST.get('mobile_country_code', '+20').strip()
         mobile_num = request.POST.get('mobile_number', '').strip()
@@ -1302,6 +1359,8 @@ def contact_edit(request, pk):
             'contact_type': contact.contact_type,
             'is_customer': contact.is_customer,
             'is_supplier': contact.is_supplier,
+            'specialty': contact.specialty,
+            'account_type': contact.account_type,
             'mobile': contact.mobile,
             'phone': contact.phone,
             'email': contact.email,
@@ -1480,8 +1539,8 @@ def render_edit_form(request, contact, errors=None):
         'statuses': Contact.STATUS_CHOICES,
         'organizations': organizations,
         'customer_categories': CUSTOMER_CATEGORIES,
-        'specialties': SPECIALTIES,
-        'account_types': ACCOUNT_TYPES,
+        'specialties': SettingsService.get_specialty_names(request=request),
+        'account_types': SettingsService.get_account_type_names(request=request),
         'country_codes': COUNTRY_CODES,
         'mobile_code': mobile_code,
         'mobile_num': mobile_num,

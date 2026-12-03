@@ -208,11 +208,24 @@ class VisitTemplate(models.Model):
         if not self.restrict_account_types:
             return True
 
-        allowed = {str(t).strip().lower() for t in self.restrict_account_types if t}
+        from master_data.classification_service import (
+            LEGACY_ACCOUNT_TYPE_MAP,
+            normalize_classification_key,
+        )
+
+        def _canon_key(raw):
+            k = normalize_classification_key(raw)
+            if not k:
+                return ''
+            mapped = LEGACY_ACCOUNT_TYPE_MAP.get(k)
+            return normalize_classification_key(mapped) if mapped else k
+
+        allowed = {_canon_key(t) for t in self.restrict_account_types if t}
+        allowed.discard('')
         if not allowed:
             return True
 
-        contact_type = (getattr(contact, 'account_type', '') or '').strip().lower()
+        contact_type = _canon_key(getattr(contact, 'account_type', ''))
         if not contact_type:
             name_l = (getattr(contact, 'name', '') or '').lower()
             if getattr(contact, 'specialty', None) or any(d in name_l for d in ['د.', 'دكتور', 'طبيب', 'dr.', 'dr ']):
@@ -222,73 +235,42 @@ class VisitTemplate(models.Model):
             elif any(h in name_l for h in ['مستشفى', 'hospital']):
                 contact_type = 'hospital'
             elif any(s in name_l for s in ['مخزن', 'store']):
-                contact_type = 'store'
+                contact_type = 'drug store'
             elif any(c in name_l for c in ['مركز', 'عيادة', 'clinic']):
                 contact_type = 'clinic'
             else:
-                # If account type cannot be determined, allow the rep to proceed
                 return True
 
-        if contact_type and contact_type in allowed:
+        if contact_type in allowed:
             return True
 
-        alias_map = {
-            'store': ['drug store', 'store', 'warehouse'],
-            'drug store': ['drug store', 'store'],
-            'clinic': ['clinic', 'physician', 'doctor'],
-            'pharmacy': ['pharmacy', 'pharmacist'],
-            'center': ['center', 'medical center'],
-            'polyclinic': ['polyclinic'],
-            'hospital': ['hospital'],
-            'distributor': ['distributor'],
-            'health unit': ['health unit'],
-            'dispensary': ['dispensary'],
-            'physician': ['clinic', 'physician', 'doctor'],
-            'pharmacist': ['pharmacy', 'pharmacist'],
-        }
-        for al in allowed:
-            aliases = alias_map.get(al, [al])
-            if contact_type in aliases:
-                return True
-
-        # Fallback to customer_category if account_type matches
-        cust_cat = (getattr(contact, 'customer_category', '') or '').strip().lower()
-        if cust_cat and (cust_cat in allowed or any(cust_cat in alias_map.get(al, [al]) for al in allowed)):
+        cust_cat = _canon_key(getattr(contact, 'customer_category', ''))
+        if cust_cat and cust_cat in allowed:
             return True
 
         return False
 
     def is_account_type_eligible(self, account_type):
-        """Check whether an account type string is eligible."""
+        """Check whether an account type string is eligible against canonical restrict_account_types."""
         if not self.restrict_account_types:
             return True
-        allowed = {str(t).strip().lower() for t in self.restrict_account_types if t}
-        if not allowed:
+        from master_data.classification_service import (
+            LEGACY_ACCOUNT_TYPE_MAP,
+            normalize_classification_key,
+        )
+
+        def _canon_key(raw):
+            k = normalize_classification_key(raw)
+            if not k:
+                return ''
+            mapped = LEGACY_ACCOUNT_TYPE_MAP.get(k)
+            return normalize_classification_key(mapped) if mapped else k
+
+        allowed = {_canon_key(t) for t in self.restrict_account_types if t}
+        allowed.discard('')
+        if not allowed or not account_type:
             return True
-        if not account_type:
-            return True
-        clean_type = str(account_type).strip().lower()
-        if clean_type in allowed:
-            return True
-        alias_map = {
-            'store': ['drug store', 'store', 'warehouse'],
-            'drug store': ['drug store', 'store'],
-            'clinic': ['clinic', 'physician'],
-            'pharmacy': ['pharmacy', 'pharmacist'],
-            'center': ['center', 'medical center'],
-            'polyclinic': ['polyclinic'],
-            'hospital': ['hospital'],
-            'distributor': ['distributor'],
-            'health unit': ['health unit'],
-            'dispensary': ['dispensary'],
-            'physician': ['clinic', 'physician'],
-            'pharmacist': ['pharmacy', 'pharmacist'],
-        }
-        for al in allowed:
-            aliases = alias_map.get(al, [al])
-            if clean_type in aliases:
-                return True
-        return False
+        return _canon_key(account_type) in allowed
 
     def is_product_detailing_supported(self):
         """

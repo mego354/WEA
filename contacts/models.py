@@ -28,7 +28,7 @@ class Contact(models.Model):
 
     # Customer Specific Fields (when is_customer=True)
     customer_category = models.CharField(max_length=10, blank=True, verbose_name="تصنيف العميل")
-    specialty = models.CharField(max_length=150, blank=True, verbose_name="التخصص")
+    specialty = models.CharField(max_length=150, blank=True, db_index=True, verbose_name="التخصص")
     account_type = models.CharField(max_length=100, blank=True, verbose_name="نوع الاكونت")
 
     mobile = models.CharField(max_length=30, blank=True, verbose_name="رقم الموبايل")
@@ -148,10 +148,40 @@ class Contact(models.Model):
 
     def clean(self):
         super().clean()
+        errors = {}
         if self.status not in ('customer', 'lead', 'inactive'):
-            raise ValidationError({
-                'status': "Invalid contact status. Allowed values are: Customer, Lead, Inactive."
-            })
+            errors['status'] = "Invalid contact status. Allowed values are: Customer, Lead, Inactive."
+
+        from master_data.classification_service import validate_account_type, validate_specialty
+
+        prev_specialty = None
+        prev_account_type = None
+        if self.pk:
+            prev = Contact.objects.filter(pk=self.pk).values('specialty', 'account_type').first()
+            if prev:
+                prev_specialty = prev['specialty']
+                prev_account_type = prev['account_type']
+
+        try:
+            self.specialty = validate_specialty(
+                self.specialty,
+                allow_blank=True,
+                current_value=prev_specialty,
+            )
+        except ValidationError as ve:
+            errors.update(ve.message_dict)
+
+        try:
+            self.account_type = validate_account_type(
+                self.account_type,
+                allow_blank=True,
+                current_value=prev_account_type,
+            )
+        except ValidationError as ve:
+            errors.update(ve.message_dict)
+
+        if errors:
+            raise ValidationError(errors)
 
     @property
     def relation_display(self):

@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib import admin
 from django.utils.html import format_html
 from .models import (
@@ -5,6 +6,46 @@ from .models import (
     ContactAttachment, ContactTodo, ContactActivity, ContactCommunicationMethod
 )
 from master_data.admin_mixins import ProtectedMasterAdminMixin, SafeCascadeAdminMixin
+
+
+class ContactAdminForm(forms.ModelForm):
+    specialty = forms.ChoiceField(required=False, label="التخصص")
+    account_type = forms.ChoiceField(required=False, label="نوع الاكونت")
+
+    class Meta:
+        model = Contact
+        fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from master_data.services import SettingsService
+
+        spec_names = SettingsService.get_specialty_names(active_only=True)
+        at_names = SettingsService.get_account_type_names(active_only=True)
+
+        spec_choices = [('', '---------')] + [(s, s) for s in spec_names]
+        at_choices = [('', '---------')] + [(a, a) for a in at_names]
+
+        if self.instance and self.instance.pk:
+            if self.instance.specialty and self.instance.specialty not in spec_names:
+                spec_choices.append((self.instance.specialty, f"{self.instance.specialty} (غير مفعل)"))
+            if self.instance.account_type and self.instance.account_type not in at_names:
+                at_choices.append((self.instance.account_type, f"{self.instance.account_type} (غير مفعل)"))
+
+        self.fields['specialty'].choices = spec_choices
+        self.fields['account_type'].choices = at_choices
+
+    def clean_specialty(self):
+        from master_data.classification_service import validate_specialty
+        val = self.cleaned_data.get('specialty', '')
+        curr = self.instance.specialty if (self.instance and self.instance.pk) else None
+        return validate_specialty(val, allow_blank=True, current_value=curr)
+
+    def clean_account_type(self):
+        from master_data.classification_service import validate_account_type
+        val = self.cleaned_data.get('account_type', '')
+        curr = self.instance.account_type if (self.instance and self.instance.pk) else None
+        return validate_account_type(val, allow_blank=True, current_value=curr)
 
 
 class ContactCommunicationMethodInline(admin.TabularInline):
@@ -34,6 +75,7 @@ class ContactTodoInline(admin.TabularInline):
 
 @admin.register(Contact)
 class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    form = ContactAdminForm
     list_display = (
         'serial_num', 'name', 'gold_badge', 'contact_type_badge', 'business_relation_badges',
         'account_type', 'area', 'brick', 'mobile', 'credit_limit_display',

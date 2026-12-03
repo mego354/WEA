@@ -564,11 +564,17 @@ _NAV_URL_MAP = {
     'area_create': ('submenu-settings', 'areas_settings'),
     'area_edit': ('submenu-settings', 'areas_settings'),
     'area_delete': ('submenu-settings', 'areas_settings'),
-    # Hub 4: Company & Operations (Branding, Sales, Purchases, Inventory)
+    # Hub 4: Company & Operations (Branding, Sales, Purchases, Inventory, Contact Classifications)
     'branding_settings': ('submenu-settings', 'settings_company_hub'),
     'sales_settings': ('submenu-settings', 'settings_company_hub'),
     'purchase_settings': ('submenu-settings', 'settings_company_hub'),
     'inventory_settings': ('submenu-settings', 'settings_company_hub'),
+    'contact_classifications_settings': ('submenu-settings', 'settings_company_hub'),
+    'contact_classification_create': ('submenu-settings', 'settings_company_hub'),
+    'contact_classification_edit': ('submenu-settings', 'settings_company_hub'),
+    'contact_classification_toggle': ('submenu-settings', 'settings_company_hub'),
+    'contact_classification_reorder': ('submenu-settings', 'settings_company_hub'),
+    'contact_classification_delete': ('submenu-settings', 'settings_company_hub'),
     # Hub 5: Reports & Report Groups
     'report_groups_settings': ('submenu-settings', 'report_groups_settings'),
     'report_group_create': ('submenu-settings', 'report_groups_settings'),
@@ -599,6 +605,7 @@ _NAV_PATH_PREFIXES = [
     ('/settings/sales', ('submenu-settings', 'settings_company_hub')),
     ('/settings/purchase', ('submenu-settings', 'settings_company_hub')),
     ('/settings/inventory', ('submenu-settings', 'settings_company_hub')),
+    ('/settings/contact-classifications', ('submenu-settings', 'settings_company_hub')),
     ('/settings/report-groups', ('submenu-settings', 'report_groups_settings')),
     ('/settings/reports', ('submenu-settings', 'report_groups_settings')),
     ('/settings/audit-logs', ('submenu-settings', 'settings_system_hub')),

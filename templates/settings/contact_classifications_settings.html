@@ -1,0 +1,404 @@
+{% extends 'layouts/base.html' %}
+
+{% block title %}التخصصات وأنواع الحسابات{% endblock %}
+
+{% block breadcrumb %}
+<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<span class="text-slate-500">الإعدادات</span>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<span class="font-bold text-brand-600">التخصصات وأنواع الحسابات</span>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto space-y-4">
+    {% include 'components/settings_hub_tabs.html' with hub='company' active_tab='contact_classifications' %}
+
+    <!-- Compact Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-2.5">
+            <div class="w-10 h-10 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-xl">category</span>
+            </div>
+            <div>
+                <h1 class="text-lg sm:text-xl font-black text-slate-900">التخصصات وأنواع الحسابات</h1>
+                <p class="text-[11px] text-slate-500">المصدر المركزي الموحد لتصنيفات جهات الاتصال عبر النظام والتقارير والزيارات</p>
+            </div>
+        </div>
+        <button type="button" onclick="openAddClassificationModal()"
+                class="px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs inline-flex items-center justify-center gap-1.5 min-h-[40px] transition-colors">
+            <span class="material-symbols-outlined text-base">add</span>
+            <span id="addBtnLabel">{% if active_classification_tab == 'account_type' %}إضافة نوع حساب{% else %}إضافة تخصص{% endif %}</span>
+        </button>
+    </div>
+
+    <!-- 2-Tab Bar + Live Search -->
+    <div class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+        <div class="flex items-center gap-1.5">
+            <button type="button" id="tabBtn-specialty" onclick="switchClassificationTab('specialty')"
+                    class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] {% if active_classification_tab == 'specialty' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50{% endif %}">
+                <span class="material-symbols-outlined text-base">medical_information</span>
+                <span>التخصصات</span>
+                <span class="px-1.5 py-0.5 rounded-md text-[10px] font-mono {% if active_classification_tab == 'specialty' %}bg-white/20 text-white{% else %}bg-slate-100 text-slate-600{% endif %}">{{ active_specialties_count }}/{{ total_specialties_count }}</span>
+            </button>
+            <button type="button" id="tabBtn-account_type" onclick="switchClassificationTab('account_type')"
+                    class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] {% if active_classification_tab == 'account_type' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50{% endif %}">
+                <span class="material-symbols-outlined text-base">storefront</span>
+                <span>أنواع الحسابات</span>
+                <span class="px-1.5 py-0.5 rounded-md text-[10px] font-mono {% if active_classification_tab == 'account_type' %}bg-white/20 text-white{% else %}bg-slate-100 text-slate-600{% endif %}">{{ active_account_types_count }}/{{ total_account_types_count }}</span>
+            </button>
+        </div>
+
+        <div class="relative w-full sm:w-64">
+            <span class="material-symbols-outlined text-base text-slate-400 absolute start-3 top-2.5 pointer-events-none">search</span>
+            <input type="text" id="classificationSearchInput" oninput="filterClassificationCards(this.value)"
+                   placeholder="بحث بالاسم..."
+                   class="w-full ps-9 pe-3 py-2 min-h-[40px] bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white">
+        </div>
+    </div>
+
+    <!-- SPECIALTIES PANEL -->
+    <div id="panel-specialty" class="space-y-2 {% if active_classification_tab != 'specialty' %}hidden{% endif %}">
+        {% for item in specialties_payload %}
+        <div class="classification-card bg-white rounded-2xl border {% if item.is_active %}border-slate-200/90{% else %}border-slate-200/60 opacity-75 bg-slate-50/70{% endif %} p-3 sm:p-3.5 shadow-2xs hover:shadow-xs transition-all"
+             data-kind="specialty"
+             data-search="{{ item.name|lower }} {{ item.display_name_ar|lower }}">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-black font-mono shrink-0">{{ item.display_order }}</span>
+                    <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <h2 class="text-sm font-black text-slate-900 truncate" dir="ltr">{{ item.name }}</h2>
+                            {% if item.display_name_ar %}
+                            <span class="text-xs text-slate-500 font-medium">({{ item.display_name_ar }})</span>
+                            {% endif %}
+                            {% if item.is_active %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">مفعل</span>
+                            {% else %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">معطل</span>
+                            {% endif %}
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-slate-500">
+                            <span class="inline-flex items-center gap-1">
+                                <span class="material-symbols-outlined text-xs text-slate-400">contacts</span>
+                                <strong class="font-mono text-slate-700">{{ item.contacts_count }}</strong> جهة اتصال
+                            </span>
+                            {% if item.templates_count %}
+                            <span class="inline-flex items-center gap-1">
+                                <span class="material-symbols-outlined text-xs text-slate-400">assignment</span>
+                                <strong class="font-mono text-slate-700">{{ item.templates_count }}</strong> قالب زيارة
+                            </span>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-end gap-1 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                    <form method="POST" action="{% url 'contact_classification_reorder' 'specialty' item.id %}" class="inline">
+                        {% csrf_token %}
+                        <input type="hidden" name="direction" value="up">
+                        <button type="submit" {% if forloop.first %}disabled{% endif %}
+                                class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأعلى">
+                            <span class="material-symbols-outlined text-lg">arrow_upward</span>
+                        </button>
+                    </form>
+                    <form method="POST" action="{% url 'contact_classification_reorder' 'specialty' item.id %}" class="inline">
+                        {% csrf_token %}
+                        <input type="hidden" name="direction" value="down">
+                        <button type="submit" {% if forloop.last %}disabled{% endif %}
+                                class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأسفل">
+                            <span class="material-symbols-outlined text-lg">arrow_downward</span>
+                        </button>
+                    </form>
+                    <form method="POST" action="{% url 'contact_classification_toggle' 'specialty' item.id %}" class="inline">
+                        {% csrf_token %}
+                        <button type="submit"
+                                class="p-1.5 rounded-lg {% if item.is_active %}text-emerald-600 hover:bg-emerald-50{% else %}text-slate-400 hover:bg-slate-100{% endif %} min-w-[38px] min-h-[38px] inline-flex items-center justify-center"
+                                title="{% if item.is_active %}تعطيل{% else %}تفعيل{% endif %}">
+                            <span class="material-symbols-outlined text-xl">{% if item.is_active %}toggle_on{% else %}toggle_off{% endif %}</span>
+                        </button>
+                    </form>
+                    <button type="button" onclick="openEditClassificationModal('specialty', {{ item.id }})"
+                            class="p-1.5 rounded-lg text-slate-600 hover:text-[#27bebe] hover:bg-teal-50 min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تعديل / إعادة تسمية">
+                        <span class="material-symbols-outlined text-lg">edit</span>
+                    </button>
+                    {% if item.total_refs > 0 %}
+                    <button type="button" disabled
+                            class="p-1.5 rounded-lg text-slate-300 cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center"
+                            title="لا يمكن الحذف لوجود {{ item.total_refs }} ارتباط نشط — يمكنك التعطيل بدلاً من الحذف">
+                        <span class="material-symbols-outlined text-lg">delete</span>
+                    </button>
+                    {% else %}
+                    <button type="button"
+                            onclick="confirmDeleteClassification('specialty', {{ item.id }}, '{{ item.name|escapejs }}')"
+                            class="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="حذف">
+                        <span class="material-symbols-outlined text-lg">delete</span>
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% empty %}
+        <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400">
+            <span class="material-symbols-outlined text-4xl text-slate-300 block mb-2">medical_information</span>
+            <p class="text-xs font-bold text-slate-600">لا توجد تخصصات مسجلة حالياً</p>
+        </div>
+        {% endfor %}
+    </div>
+
+    <!-- ACCOUNT TYPES PANEL -->
+    <div id="panel-account_type" class="space-y-2 {% if active_classification_tab != 'account_type' %}hidden{% endif %}">
+        {% for item in account_types_payload %}
+        <div class="classification-card bg-white rounded-2xl border {% if item.is_active %}border-slate-200/90{% else %}border-slate-200/60 opacity-75 bg-slate-50/70{% endif %} p-3 sm:p-3.5 shadow-2xs hover:shadow-xs transition-all"
+             data-kind="account_type"
+             data-search="{{ item.name|lower }} {{ item.display_name_ar|lower }}">
+            <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                <div class="flex items-center gap-2.5 min-w-0 flex-1">
+                    <span class="inline-flex items-center justify-center w-6 h-6 rounded-lg bg-slate-100 text-slate-600 text-[11px] font-black font-mono shrink-0">{{ item.display_order }}</span>
+                    <div class="min-w-0 flex-1">
+                        <div class="flex flex-wrap items-center gap-1.5">
+                            <h2 class="text-sm font-black text-slate-900 truncate" dir="ltr">{{ item.name }}</h2>
+                            {% if item.display_name_ar %}
+                            <span class="text-xs text-slate-500 font-medium">({{ item.display_name_ar }})</span>
+                            {% endif %}
+                            {% if item.is_active %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">مفعل</span>
+                            {% else %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">معطل</span>
+                            {% endif %}
+                        </div>
+                        <div class="flex flex-wrap items-center gap-2.5 mt-1 text-[11px] text-slate-500">
+                            <span class="inline-flex items-center gap-1">
+                                <span class="material-symbols-outlined text-xs text-slate-400">contacts</span>
+                                <strong class="font-mono text-slate-700">{{ item.contacts_count }}</strong> جهة اتصال
+                            </span>
+                            {% if item.report_groups_count %}
+                            <span class="inline-flex items-center gap-1">
+                                <span class="material-symbols-outlined text-xs text-slate-400">workspaces</span>
+                                <strong class="font-mono text-slate-700">{{ item.report_groups_count }}</strong> مجموعة تقارير
+                            </span>
+                            {% endif %}
+                            {% if item.templates_count %}
+                            <span class="inline-flex items-center gap-1">
+                                <span class="material-symbols-outlined text-xs text-slate-400">assignment</span>
+                                <strong class="font-mono text-slate-700">{{ item.templates_count }}</strong> قالب زيارة
+                            </span>
+                            {% endif %}
+                        </div>
+                    </div>
+                </div>
+
+                <div class="flex items-center justify-end gap-1 shrink-0 pt-2 sm:pt-0 border-t sm:border-t-0 border-slate-100">
+                    <form method="POST" action="{% url 'contact_classification_reorder' 'account_type' item.id %}" class="inline">
+                        {% csrf_token %}
+                        <input type="hidden" name="direction" value="up">
+                        <button type="submit" {% if forloop.first %}disabled{% endif %}
+                                class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأعلى">
+                            <span class="material-symbols-outlined text-lg">arrow_upward</span>
+                        </button>
+                    </form>
+                    <form method="POST" action="{% url 'contact_classification_reorder' 'account_type' item.id %}" class="inline">
+                        {% csrf_token %}
+                        <input type="hidden" name="direction" value="down">
+                        <button type="submit" {% if forloop.last %}disabled{% endif %}
+                                class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأسفل">
+                            <span class="material-symbols-outlined text-lg">arrow_downward</span>
+                        </button>
+                    </form>
+                    <form method="POST" action="{% url 'contact_classification_toggle' 'account_type' item.id %}" class="inline">
+                        {% csrf_token %}
+                        <button type="submit"
+                                class="p-1.5 rounded-lg {% if item.is_active %}text-emerald-600 hover:bg-emerald-50{% else %}text-slate-400 hover:bg-slate-100{% endif %} min-w-[38px] min-h-[38px] inline-flex items-center justify-center"
+                                title="{% if item.is_active %}تعطيل{% else %}تفعيل{% endif %}">
+                            <span class="material-symbols-outlined text-xl">{% if item.is_active %}toggle_on{% else %}toggle_off{% endif %}</span>
+                        </button>
+                    </form>
+                    <button type="button" onclick="openEditClassificationModal('account_type', {{ item.id }})"
+                            class="p-1.5 rounded-lg text-slate-600 hover:text-[#27bebe] hover:bg-teal-50 min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تعديل / إعادة تسمية">
+                        <span class="material-symbols-outlined text-lg">edit</span>
+                    </button>
+                    {% if item.total_refs > 0 %}
+                    <button type="button" disabled
+                            class="p-1.5 rounded-lg text-slate-300 cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center"
+                            title="لا يمكن الحذف لوجود {{ item.total_refs }} ارتباط نشط — يمكنك التعطيل بدلاً من الحذف">
+                        <span class="material-symbols-outlined text-lg">delete</span>
+                    </button>
+                    {% else %}
+                    <button type="button"
+                            onclick="confirmDeleteClassification('account_type', {{ item.id }}, '{{ item.name|escapejs }}')"
+                            class="p-1.5 rounded-lg text-rose-500 hover:text-rose-700 hover:bg-rose-50 min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="حذف">
+                        <span class="material-symbols-outlined text-lg">delete</span>
+                    </button>
+                    {% endif %}
+                </div>
+            </div>
+        </div>
+        {% empty %}
+        <div class="bg-white rounded-2xl border border-slate-200 p-10 text-center text-slate-400">
+            <span class="material-symbols-outlined text-4xl text-slate-300 block mb-2">storefront</span>
+            <p class="text-xs font-bold text-slate-600">لا توجد أنواع حسابات مسجلة حالياً</p>
+        </div>
+        {% endfor %}
+    </div>
+</div>
+
+<!-- MODAL: ADD / EDIT CLASSIFICATION (Bottom-sheet on mobile, centered on sm+) -->
+<div id="classificationModal" onclick="if (event.target === this) closeClassificationModal()"
+     class="fixed inset-0 bg-slate-900/45 backdrop-blur-xs z-[60] hidden flex items-end sm:items-center justify-center sm:p-4">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl shadow-2xl max-w-md w-full p-5 sm:p-6 border border-slate-100 max-h-[90dvh] flex flex-col">
+        <div class="flex items-center justify-between pb-3 border-b border-slate-100 shrink-0">
+            <h2 id="classificationModalTitle" class="text-base font-black text-slate-900">إضافة تصنيف جديد</h2>
+            <button type="button" onclick="closeClassificationModal()" class="text-slate-400 hover:text-slate-600 rounded-lg p-1.5 hover:bg-slate-100 min-w-[36px] min-h-[36px] flex items-center justify-center" aria-label="إغلاق">
+                <span class="material-symbols-outlined text-xl">close</span>
+            </button>
+        </div>
+
+        <form method="POST" action="" id="classificationForm" class="flex-1 overflow-y-auto space-y-4 pt-4">
+            {% csrf_token %}
+
+            <div>
+                <label for="clsNameInput" class="block text-xs font-bold text-slate-700 mb-1">الاسم المعتمد <span class="text-rose-500">*</span></label>
+                <input type="text" name="name" id="clsNameInput" required dir="ltr" placeholder="e.g. Clinic, Pediatrics"
+                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white">
+            </div>
+
+            <div id="renameImpactNotice" class="hidden rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-[11px] text-amber-900 flex items-start gap-2">
+                <span class="material-symbols-outlined text-amber-600 text-base shrink-0">info</span>
+                <span id="renameImpactText"></span>
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div class="sm:col-span-2">
+                    <label for="clsNameArInput" class="block text-xs font-bold text-slate-700 mb-1">الاسم بالعربية (اختياري)</label>
+                    <input type="text" name="display_name_ar" id="clsNameArInput" placeholder="مثال: عيادة، أطفال"
+                           class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white">
+                </div>
+                <div>
+                    <label for="clsOrderInput" class="block text-xs font-bold text-slate-700 mb-1">الترتيب</label>
+                    <input type="number" name="display_order" id="clsOrderInput" min="1" value="1"
+                           class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white">
+                </div>
+            </div>
+
+            <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                <input type="checkbox" name="is_active" id="clsActiveInput" checked
+                       class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                <span class="text-xs font-bold text-slate-700">مفعل (متاح للاختيار في النماذج والفلاتر)</span>
+            </label>
+
+            <div class="pt-3 flex items-center justify-end gap-2 border-t border-slate-100 sticky bottom-0 bg-white">
+                <button type="button" onclick="closeClassificationModal()" class="px-4 py-2 text-slate-600 hover:text-slate-800 text-xs font-bold rounded-xl min-h-[40px]">إلغاء</button>
+                <button type="submit" class="px-6 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">حفظ</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+    let CURRENT_TAB = "{{ active_classification_tab|escapejs }}";
+    const SPECIALTIES_DATA = {{ specialties_json|safe }};
+    const ACCOUNT_TYPES_DATA = {{ account_types_json|safe }};
+    const NEXT_ORDERS = {
+        specialty: {{ next_specialty_order }},
+        account_type: {{ next_account_type_order }},
+    };
+    const CREATE_URL_TPL = "{% url 'contact_classification_create' 'KIND_PLACEHOLDER' %}";
+    const EDIT_URL_TPL = "{% url 'contact_classification_edit' 'KIND_PLACEHOLDER' 999999 %}";
+    const DELETE_URL_TPL = "{% url 'contact_classification_delete' 'KIND_PLACEHOLDER' 999999 %}";
+
+    function switchClassificationTab(tab) {
+        CURRENT_TAB = tab;
+        ['specialty', 'account_type'].forEach(k => {
+            const btn = document.getElementById('tabBtn-' + k);
+            const panel = document.getElementById('panel-' + k);
+            const active = (k === tab);
+            panel.classList.toggle('hidden', !active);
+            btn.className = active
+                ? 'flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] bg-[#27bebe] text-white shadow-xs'
+                : 'flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] text-slate-600 hover:bg-slate-50';
+        });
+        document.getElementById('addBtnLabel').textContent = tab === 'account_type' ? 'إضافة نوع حساب' : 'إضافة تخصص';
+        const url = new URL(window.location.href);
+        url.searchParams.set('tab', tab);
+        window.history.replaceState({}, '', url.toString());
+        filterClassificationCards(document.getElementById('classificationSearchInput').value);
+    }
+
+    function filterClassificationCards(query) {
+        const q = (query || '').trim().toLowerCase();
+        document.querySelectorAll('#panel-' + CURRENT_TAB + ' .classification-card').forEach(card => {
+            const hay = card.getAttribute('data-search') || '';
+            card.classList.toggle('hidden', Boolean(q && !hay.includes(q)));
+        });
+    }
+
+    function openAddClassificationModal() {
+        const kind = CURRENT_TAB;
+        document.getElementById('classificationModalTitle').textContent =
+            kind === 'account_type' ? 'إضافة نوع حساب جديد' : 'إضافة تخصص جديد';
+        document.getElementById('classificationForm').action = CREATE_URL_TPL.replace('KIND_PLACEHOLDER', kind);
+        document.getElementById('clsNameInput').value = '';
+        document.getElementById('clsNameArInput').value = '';
+        document.getElementById('clsOrderInput').value = NEXT_ORDERS[kind] || 1;
+        document.getElementById('clsActiveInput').checked = true;
+        document.getElementById('renameImpactNotice').classList.add('hidden');
+        document.getElementById('classificationModal').classList.remove('hidden');
+        setTimeout(() => document.getElementById('clsNameInput').focus(), 50);
+    }
+
+    function openEditClassificationModal(kind, id) {
+        const list = kind === 'account_type' ? ACCOUNT_TYPES_DATA : SPECIALTIES_DATA;
+        const item = list.find(x => x.id === id);
+        if (!item) return;
+
+        document.getElementById('classificationModalTitle').textContent =
+            kind === 'account_type' ? 'تعديل نوع الحساب' : 'تعديل التخصص';
+        document.getElementById('classificationForm').action =
+            EDIT_URL_TPL.replace('KIND_PLACEHOLDER', kind).replace('999999', String(id));
+        document.getElementById('clsNameInput').value = item.name;
+        document.getElementById('clsNameArInput').value = item.display_name_ar || '';
+        document.getElementById('clsOrderInput').value = item.display_order || 1;
+        document.getElementById('clsActiveInput').checked = Boolean(item.is_active);
+
+        const notice = document.getElementById('renameImpactNotice');
+        const noticeText = document.getElementById('renameImpactText');
+        if (item.total_refs > 0) {
+            noticeText.textContent = `تنبيه: هذا التصنيف مرتبط حالياً بـ ${item.contacts_count} جهة اتصال. في حال تغيير الاسم سيتم تحديث كافة السجلات والتقارير والقوالب المرتبطة تلقائياً.`;
+            notice.classList.remove('hidden');
+        } else {
+            notice.classList.add('hidden');
+        }
+        document.getElementById('classificationModal').classList.remove('hidden');
+    }
+
+    function closeClassificationModal() {
+        document.getElementById('classificationModal').classList.add('hidden');
+    }
+
+    function confirmDeleteClassification(kind, id, name) {
+        const url = DELETE_URL_TPL.replace('KIND_PLACEHOLDER', kind).replace('999999', String(id));
+        const label = kind === 'account_type' ? 'نوع الحساب' : 'التخصص';
+        if (typeof window.showConfirmDeleteModal === 'function') {
+            window.showConfirmDeleteModal({
+                title: `حذف ${label}`,
+                itemName: name,
+                message: `هل أنت متأكد من حذف ${label} "${name}" نهائياً؟`,
+                actionUrl: url,
+                confirmLabel: 'نعم، احذف',
+            });
+        } else {
+            const form = document.createElement('form');
+            form.method = 'POST';
+            form.action = url;
+            const csrf = document.querySelector('input[name="csrfmiddlewaretoken"]');
+            if (csrf) form.appendChild(csrf.cloneNode(true));
+            document.body.appendChild(form);
+            form.submit();
+        }
+    }
+
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') closeClassificationModal();
+    });
+</script>
+{% endblock %}

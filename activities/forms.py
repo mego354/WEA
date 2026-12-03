@@ -324,90 +324,45 @@ class VisitForm(forms.ModelForm):
         return cleaned_data
 
 
-ACCOUNT_TYPE_LABELS = {
-    "pharmacy": "صيدلية (Pharmacy)",
-    "clinic": "عيادة (Clinic)",
-    "hospital": "مستشفى (Hospital)",
-    "polyclinic": "مجمع عيادات (Polyclinic)",
-    "center": "مركز طبي (Center)",
-    "medical center": "مركز طبي (Medical Center)",
-    "health unit": "وحدة صحية (Health Unit)",
-    "dispensary": "مستوصف (Dispensary)",
-    "drug store": "مخزن أدوية (Drug Store)",
-    "store": "مخزن أدوية (Store)",
-    "distributor": "موزع (Distributor)",
-    "contract": "تعاقدات (Contract)",
-    "bank": "بنك (Bank)",
-    "physician": "طبيب (Physician)",
-    "pharmacist": "صيدلي (Pharmacist)",
-    "organization": "مؤسسة (Organization)",
-    "x-ray lab": "مركز أشعة (X-ray Lab)",
-    "analysis lab": "معمل تحاليل (Analysis lab)",
-    "lab": "معمل تحاليل (lab)",
-    "medical instrument": "مستلزمات طبية (Medical instrument)",
-    "optics center": "مركز بصريات (Optics Center)",
-    "home care company": "شركة رعاية منزلية (Home care company)",
-    "nursing company": "شركة تمريض (Nursing company)",
-    "ambulance service company": "شركة إسعاف (Ambulance service company)",
-    "gym": "نادي رياضي (Gym)",
-    "warehouse": "مخزن (Warehouse)",
-    "others": "أخرى (Others)",
-}
-
-
-def _build_static_account_type_choices():
-    from contacts.constants import ACCOUNT_TYPES
-    choices = []
-    seen = set()
-    for at in ACCOUNT_TYPES:
-        val = (at or '').strip()
-        if val and val.lower() not in seen:
-            seen.add(val.lower())
-            choices.append((val, ACCOUNT_TYPE_LABELS.get(val.lower(), val)))
-    return choices
-
-
-ACCOUNT_TYPE_CHOICES = _build_static_account_type_choices()
-
-
-def get_dynamic_account_type_choices(extra_values=None):
+def get_dynamic_account_type_choices(existing_values=None):
     """
-    Returns ordered (value, label) choices combining:
-    1. Canonical contacts.constants.ACCOUNT_TYPES
-    2. All distinct non-empty Contact.account_type values currently in the database
-    3. Any extra legacy/submitted values (e.g. lowercase aliases) for backward compatibility.
+    Returns ordered (value, label) choices strictly from the centralized
+    ContactAccountType lookup registry (`SettingsService.get_contact_account_types()`).
+    Optionally preserves unchanged inactive values already stored on an existing
+    VisitTemplate instance, while NEVER accepting forged/unapproved POST values.
     """
-    from master_data.models import AccountTypeReportGroup
+    from master_data.services import SettingsService
 
     choices = []
-    seen_exact = set()
     seen_lower = set()
     try:
-        available = AccountTypeReportGroup.get_available_account_types()
+        active_objs = SettingsService.get_contact_account_types(active_only=True)
+        all_objs = SettingsService.get_contact_account_types(active_only=False)
     except Exception:
-        available = [k for k, _ in ACCOUNT_TYPE_CHOICES]
+        from master_data.classification_service import APPROVED_ACCOUNT_TYPES
+        return [(name, f"{ar} ({name})" if ar else name) for name, ar in APPROVED_ACCOUNT_TYPES]
 
-    for val in available:
-        val_clean = (val or '').strip()
-        if not val_clean or val_clean.lower() in seen_lower:
-            continue
-        seen_lower.add(val_clean.lower())
-        seen_exact.add(val_clean)
-        choices.append((val_clean, ACCOUNT_TYPE_LABELS.get(val_clean.lower(), val_clean)))
+    all_by_lower = {obj.name_normalized: obj for obj in all_objs}
+    for obj in active_objs:
+        if obj.name_normalized not in seen_lower:
+            seen_lower.add(obj.name_normalized)
+            choices.append((obj.name, obj.label_with_ar))
 
-    if extra_values:
-        for raw in extra_values:
-            val_clean = str(raw or '').strip()
-            if val_clean and val_clean not in seen_exact:
-                seen_exact.add(val_clean)
-                choices.append((val_clean, ACCOUNT_TYPE_LABELS.get(val_clean.lower(), val_clean)))
+    if existing_values:
+        for raw in existing_values:
+            clean = str(raw or '').strip()
+            key = clean.casefold()
+            if clean and key not in seen_lower and key in all_by_lower:
+                seen_lower.add(key)
+                obj = all_by_lower[key]
+                choices.append((obj.name, f"{obj.label_with_ar} (غير مفعل)"))
 
     return choices
 
 
 class VisitTemplateForm(forms.ModelForm):
     restrict_account_types = forms.MultipleChoiceField(
-        choices=ACCOUNT_TYPE_CHOICES,
+        choices=[],
         required=False,
         widget=forms.CheckboxSelectMultiple(attrs={'class': 'rounded border-slate-300 text-teal-600 focus:ring-teal-500'}),
         label="نوع الحساب المستهدف"
@@ -446,10 +401,8 @@ class VisitTemplateForm(forms.ModelForm):
         self.fields['restricted_roles'].required = False
         self.fields['restricted_roles'].label = "تقييد على أدوار المستخدمين"
 
-        extra_vals = []
-        if self.is_bound:
-            extra_vals.extend(self.data.getlist(self.add_prefix('restrict_account_types')))
-        dynamic_choices = get_dynamic_account_type_choices(extra_values=extra_vals)
+        existing_vals = list(self.instance.restrict_account_types or []) if (self.instance and self.instance.pk) else None
+        dynamic_choices = get_dynamic_account_type_choices(existing_values=existing_vals)
         self.fields['restrict_account_types'].choices = dynamic_choices
 
         if self.instance and self.instance.pk:
@@ -459,14 +412,20 @@ class VisitTemplateForm(forms.ModelForm):
                 canonical_initial = []
                 for val in raw:
                     norm = str(val).strip().lower()
-                    canonical_initial.append(canonical_map.get(norm, val))
+                    if norm in canonical_map:
+                        canonical_initial.append(canonical_map[norm])
                 self.fields['restrict_account_types'].initial = canonical_initial
 
     def clean_restrict_account_types(self):
-        val = self.cleaned_data.get('restrict_account_types')
-        if isinstance(val, (list, tuple)):
-            return list(val)
-        return []
+        from master_data.classification_service import validate_account_types_list
+        val = self.cleaned_data.get('restrict_account_types') or []
+        existing_vals = list(self.instance.restrict_account_types or []) if (self.instance and self.instance.pk) else None
+        return validate_account_types_list(
+            val,
+            allow_empty=True,
+            existing_values=existing_vals,
+            field_name='restrict_account_types',
+        )
 
     def clean_name(self):
         name = self.cleaned_data.get('name', '').strip()

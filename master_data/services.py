@@ -22,6 +22,8 @@ from master_data.models import (
     SalesSettings,
     PurchaseSettings,
     AccountTypeReportGroup,
+    ContactSpecialty,
+    ContactAccountType,
 )
 from accounts.models import UserSettings, Role
 from accounts.services import AuditLogService
@@ -465,6 +467,80 @@ class SettingsService:
             cache[cache_key] = groups
         return groups
 
+    @classmethod
+    def get_contact_specialties(
+        cls,
+        active_only: bool = True,
+        force_refresh: bool = False,
+        request=None,
+    ):
+        """Return ordered list of ContactSpecialty lookup objects (request-cached)."""
+        cache_key = 'contact_specialties_active' if active_only else 'contact_specialties_all'
+        cache = cls._get_cache(request=request)
+        if cache is not None and not force_refresh and cache_key in cache:
+            return cache[cache_key]
+        qs = ContactSpecialty.objects.all().order_by('display_order', 'name', 'id')
+        if active_only:
+            qs = qs.filter(is_active=True)
+        items = list(qs)
+        if cache is not None:
+            cache[cache_key] = items
+        return items
+
+    @classmethod
+    def get_contact_account_types(
+        cls,
+        active_only: bool = True,
+        force_refresh: bool = False,
+        request=None,
+    ):
+        """Return ordered list of ContactAccountType lookup objects (request-cached)."""
+        cache_key = 'contact_account_types_active' if active_only else 'contact_account_types_all'
+        cache = cls._get_cache(request=request)
+        if cache is not None and not force_refresh and cache_key in cache:
+            return cache[cache_key]
+        qs = ContactAccountType.objects.all().order_by('display_order', 'name', 'id')
+        if active_only:
+            qs = qs.filter(is_active=True)
+        items = list(qs)
+        if cache is not None:
+            cache[cache_key] = items
+        return items
+
+    @classmethod
+    def get_specialty_names(
+        cls,
+        active_only: bool = True,
+        force_refresh: bool = False,
+        request=None,
+    ):
+        """Return ordered list of canonical ContactSpecialty names."""
+        return [
+            obj.name
+            for obj in cls.get_contact_specialties(
+                active_only=active_only,
+                force_refresh=force_refresh,
+                request=request,
+            )
+        ]
+
+    @classmethod
+    def get_account_type_names(
+        cls,
+        active_only: bool = True,
+        force_refresh: bool = False,
+        request=None,
+    ):
+        """Return ordered list of canonical ContactAccountType names."""
+        return [
+            obj.name
+            for obj in cls.get_contact_account_types(
+                active_only=active_only,
+                force_refresh=force_refresh,
+                request=request,
+            )
+        ]
+
 
 def _on_settings_model_changed(sender, **kwargs):
     SettingsService.clear_cache()
@@ -477,6 +553,8 @@ for _model_cls in (
     PurchaseSettings,
     UserSettings,
     AccountTypeReportGroup,
+    ContactSpecialty,
+    ContactAccountType,
 ):
     post_save.connect(_on_settings_model_changed, sender=_model_cls)
     post_delete.connect(_on_settings_model_changed, sender=_model_cls)

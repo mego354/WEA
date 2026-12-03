@@ -10,7 +10,11 @@ import datetime
 from decimal import Decimal
 import openpyxl
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
+from master_data.classification_service import (
+    canonicalize_account_type_for_import,
+    canonicalize_specialty_for_import,
+), CommandError
 from django.conf import settings
 from django.db import transaction
 from django.contrib.auth import get_user_model, authenticate
@@ -430,8 +434,8 @@ class Command(BaseCommand):
                     is_customer=True,
                     is_supplier=False,
                     customer_category=clean_str(r[cat_idx]),
-                    specialty=clean_str(r[spec_idx]),
-                    account_type=clean_str(r[acc_type_idx]),
+                    specialty=canonicalize_specialty_for_import(clean_str(r[spec_idx]))[0],
+                    account_type=canonicalize_account_type_for_import(clean_str(r[acc_type_idx]))[0],
                     mobile=clean_str(r[mobile_idx]),
                     area=area_obj,
                     code=cuuid,

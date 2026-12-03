@@ -4,7 +4,11 @@ import datetime
 from decimal import Decimal
 import pandas as pd
 
-from django.core.management.base import BaseCommand, CommandError
+from django.core.management.base import BaseCommand
+from master_data.classification_service import (
+    canonicalize_account_type_for_import,
+    canonicalize_specialty_for_import,
+), CommandError
 from django.conf import settings
 from django.db import transaction
 from django.db.models import Sum, Q
@@ -762,11 +766,11 @@ class Command(BaseCommand):
                     serial_num=serial,
                     name=name,
                     code=code,
-                    account_type=acc_type,
+                    account_type=canonicalize_account_type_for_import(acc_type)[0],
                     is_customer=is_customer,
                     is_supplier=is_supplier,
                     customer_category=cust_category,
-                    specialty=specialty,
+                    specialty=canonicalize_specialty_for_import(specialty)[0],
                     mobile=mobile,
                     area=main_area,
                     brick=brick,
@@ -780,10 +784,10 @@ class Command(BaseCommand):
                 serial_num=6489,
                 name='شيماء البقشيشى',
                 code='W0749',
-                account_type='عيادة',
+                account_type='Clinic',
                 is_customer=True,
                 is_supplier=False,
-                specialty='Gynaecology',
+                specialty='Gynecology',
                 mobile='01006933356',
                 area=giza_gov,
                 custom_values={'source_uuid': 'd3618869-fc53-45d3-92b7-cf242c434f50', 'synthesized': True}

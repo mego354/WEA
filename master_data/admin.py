@@ -5,6 +5,7 @@ from .models import (
     PurchaseSettings, ExpenseType, TicketType, ApprovalRequestType,
     AgreementType, DataSyncConfig, ERPAttachment, R2StorageConfig,
     PendingStorageDeletion, AccountTypeReportGroup,
+    ContactSpecialty, ContactAccountType, ClassificationMigrationBackup,
 )
 from .admin_mixins import (
     SafeCascadeAdminMixin,
@@ -182,3 +183,128 @@ class AccountTypeReportGroupAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     def account_types_display(self, obj):
         return ", ".join(obj.account_types or []) or "—"
     account_types_display.short_description = "أنواع الحسابات"
+
+
+@admin.register(ContactSpecialty)
+class ContactSpecialtyAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('display_order', 'name', 'display_name_ar', 'contacts_count_display', 'is_active_badge', 'updated_at')
+    list_filter = ('is_active',)
+    search_fields = ('name', 'display_name_ar')
+    ordering = ('display_order', 'name', 'id')
+
+    def contacts_count_display(self, obj):
+        from contacts.models import Contact
+        return Contact.objects.filter(specialty__iexact=obj.name).count()
+    contacts_count_display.short_description = "عدد جهات الاتصال"
+
+    def is_active_badge(self, obj):
+        if obj.is_active:
+            return format_html('<span class="admin-pill admin-pill-success">مفعل</span>')
+        return format_html('<span class="admin-pill admin-pill-neutral">معطل</span>')
+    is_active_badge.short_description = "الحالة"
+
+    def save_model(self, request, obj, form, change):
+        from master_data.classification_service import create_classification, update_classification
+        if change and obj.pk:
+            existing = ContactSpecialty.objects.get(pk=obj.pk)
+            update_classification(
+                'specialty',
+                existing,
+                name=obj.name,
+                display_name_ar=obj.display_name_ar,
+                display_order=obj.display_order,
+                is_active=obj.is_active,
+                actor=request.user,
+                request=request,
+            )
+        else:
+            created = create_classification(
+                'specialty',
+                name=obj.name,
+                display_name_ar=obj.display_name_ar,
+                display_order=obj.display_order,
+                is_active=obj.is_active,
+                actor=request.user,
+                request=request,
+            )
+            obj.pk = created.pk
+
+    def delete_model(self, request, obj):
+        from django.contrib import messages
+        from django.core.exceptions import ValidationError
+        from master_data.classification_service import delete_classification
+        try:
+            delete_classification('specialty', obj, actor=request.user, request=request)
+        except ValidationError as ve:
+            messages.error(request, " ".join(ve.messages))
+
+
+@admin.register(ContactAccountType)
+class ContactAccountTypeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('display_order', 'name', 'display_name_ar', 'contacts_count_display', 'is_active_badge', 'updated_at')
+    list_filter = ('is_active',)
+    search_fields = ('name', 'display_name_ar')
+    ordering = ('display_order', 'name', 'id')
+
+    def contacts_count_display(self, obj):
+        from contacts.models import Contact
+        return Contact.objects.filter(account_type__iexact=obj.name).count()
+    contacts_count_display.short_description = "عدد جهات الاتصال"
+
+    def is_active_badge(self, obj):
+        if obj.is_active:
+            return format_html('<span class="admin-pill admin-pill-success">مفعل</span>')
+        return format_html('<span class="admin-pill admin-pill-neutral">معطل</span>')
+    is_active_badge.short_description = "الحالة"
+
+    def save_model(self, request, obj, form, change):
+        from master_data.classification_service import create_classification, update_classification
+        if change and obj.pk:
+            existing = ContactAccountType.objects.get(pk=obj.pk)
+            update_classification(
+                'account_type',
+                existing,
+                name=obj.name,
+                display_name_ar=obj.display_name_ar,
+                display_order=obj.display_order,
+                is_active=obj.is_active,
+                actor=request.user,
+                request=request,
+            )
+        else:
+            created = create_classification(
+                'account_type',
+                name=obj.name,
+                display_name_ar=obj.display_name_ar,
+                display_order=obj.display_order,
+                is_active=obj.is_active,
+                actor=request.user,
+                request=request,
+            )
+            obj.pk = created.pk
+
+    def delete_model(self, request, obj):
+        from django.contrib import messages
+        from django.core.exceptions import ValidationError
+        from master_data.classification_service import delete_classification
+        try:
+            delete_classification('account_type', obj, actor=request.user, request=request)
+        except ValidationError as ve:
+            messages.error(request, " ".join(ve.messages))
+
+
+@admin.register(ClassificationMigrationBackup)
+class ClassificationMigrationBackupAdmin(admin.ModelAdmin):
+    list_display = ('batch_id', 'entity_type', 'record_id', 'field_name', 'old_value', 'new_value', 'created_at')
+    list_filter = ('batch_id', 'entity_type', 'field_name')
+    search_fields = ('record_id', 'old_value', 'new_value')
+    readonly_fields = ('batch_id', 'entity_type', 'record_id', 'field_name', 'old_value', 'new_value', 'created_at')
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False

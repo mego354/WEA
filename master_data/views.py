@@ -1473,9 +1473,6 @@ def geocoding_reverse_api(request):
 
 def _extract_group_account_types_from_post(post_data):
     raw_list = post_data.getlist('account_types')
-    custom_raw = (post_data.get('custom_account_types') or '').strip()
-    if custom_raw:
-        raw_list.extend([p.strip() for p in custom_raw.split(',') if p.strip()])
     from master_data.models import AccountTypeReportGroup
     return AccountTypeReportGroup.normalize_account_types(raw_list)
 
@@ -1772,5 +1769,276 @@ def report_group_delete(request, pk):
     )
     messages.success(request, f"تم حذف المجموعة '{group_name}' بنجاح.")
     return redirect('report_groups_settings')
+
+
+# ==============================================================================
+# CONTACT CLASSIFICATIONS SETTINGS (SPECIALTIES & ACCOUNT TYPES)
+# ==============================================================================
+
+def _normalize_classification_kind(kind: str) -> str:
+    k = (kind or '').strip().lower()
+    if k in ('specialty', 'specialties'):
+        return 'specialty'
+    if k in ('account_type', 'account_types', 'account-type', 'account-types'):
+        return 'account_type'
+    return ''
+
+
+@require_permission('settings:contactClassifications/manage')
+def contact_classifications_settings_view(request):
+    import json
+    from django.db.models import Count
+    from activities.models import VisitTemplate
+    from contacts.models import Contact
+    from master_data.classification_service import normalize_classification_key
+    from master_data.models import AccountTypeReportGroup, ContactAccountType, ContactSpecialty
+
+    active_tab = _normalize_classification_kind(request.GET.get('tab', 'specialty')) or 'specialty'
+
+    specialties = list(ContactSpecialty.objects.all().order_by('display_order', 'name', 'id'))
+    account_types = list(ContactAccountType.objects.all().order_by('display_order', 'name', 'id'))
+
+    # Global reference counts (single GROUP BY query per field — zero N+1)
+    spec_counts = {}
+    for row in Contact.objects.exclude(specialty='').exclude(specialty__isnull=True).values('specialty').annotate(cnt=Count('id')):
+        k = normalize_classification_key(row['specialty'])
+        spec_counts[k] = spec_counts.get(k, 0) + row['cnt']
+
+    at_counts = {}
+    for row in Contact.objects.exclude(account_type='').exclude(account_type__isnull=True).values('account_type').annotate(cnt=Count('id')):
+        k = normalize_classification_key(row['account_type'])
+        at_counts[k] = at_counts.get(k, 0) + row['cnt']
+
+    group_counts = {}
+    for vals in AccountTypeReportGroup.objects.values_list('account_types', flat=True):
+        seen = set()
+        for v in (vals or []):
+            k = normalize_classification_key(v)
+            if k and k not in seen:
+                seen.add(k)
+                group_counts[k] = group_counts.get(k, 0) + 1
+
+    tmpl_at_counts = {}
+    tmpl_spec_counts = {}
+    for at_vals, sp_vals in VisitTemplate.objects.values_list('restrict_account_types', 'specialties'):
+        seen_at = set()
+        for v in (at_vals or []):
+            k = normalize_classification_key(v)
+            if k and k not in seen_at:
+                seen_at.add(k)
+                tmpl_at_counts[k] = tmpl_at_counts.get(k, 0) + 1
+        seen_sp = set()
+        for v in (sp_vals or []):
+            k = normalize_classification_key(v)
+            if k and k not in seen_sp:
+                seen_sp.add(k)
+                tmpl_spec_counts[k] = tmpl_spec_counts.get(k, 0) + 1
+
+    specialties_payload = [
+        {
+            'id': obj.id,
+            'name': obj.name,
+            'display_name_ar': obj.display_name_ar or '',
+            'display_order': obj.display_order,
+            'is_active': obj.is_active,
+            'contacts_count': spec_counts.get(obj.name_normalized, 0),
+            'templates_count': tmpl_spec_counts.get(obj.name_normalized, 0),
+            'total_refs': spec_counts.get(obj.name_normalized, 0) + tmpl_spec_counts.get(obj.name_normalized, 0),
+        }
+        for obj in specialties
+    ]
+
+    account_types_payload = [
+        {
+            'id': obj.id,
+            'name': obj.name,
+            'display_name_ar': obj.display_name_ar or '',
+            'display_order': obj.display_order,
+            'is_active': obj.is_active,
+            'contacts_count': at_counts.get(obj.name_normalized, 0),
+            'report_groups_count': group_counts.get(obj.name_normalized, 0),
+            'templates_count': tmpl_at_counts.get(obj.name_normalized, 0),
+            'total_refs': (
+                at_counts.get(obj.name_normalized, 0)
+                + group_counts.get(obj.name_normalized, 0)
+                + tmpl_at_counts.get(obj.name_normalized, 0)
+            ),
+        }
+        for obj in account_types
+    ]
+
+    context = {
+        'active_classification_tab': active_tab,
+        'specialties_payload': specialties_payload,
+        'account_types_payload': account_types_payload,
+        'specialties_json': json.dumps(specialties_payload, ensure_ascii=False),
+        'account_types_json': json.dumps(account_types_payload, ensure_ascii=False),
+        'active_specialties_count': sum(1 for x in specialties_payload if x['is_active']),
+        'total_specialties_count': len(specialties_payload),
+        'active_account_types_count': sum(1 for x in account_types_payload if x['is_active']),
+        'total_account_types_count': len(account_types_payload),
+        'next_specialty_order': max((x['display_order'] for x in specialties_payload), default=0) + 1,
+        'next_account_type_order': max((x['display_order'] for x in account_types_payload), default=0) + 1,
+    }
+    return render(request, 'settings/contact_classifications_settings.html', context)
+
+
+@require_permission('settings:contactClassifications/manage')
+@require_POST
+def contact_classification_create(request, kind):
+    from django.core.exceptions import ValidationError
+    from django.urls import reverse
+    from master_data.classification_service import create_classification
+
+    norm_kind = _normalize_classification_kind(kind)
+    if not norm_kind:
+        messages.error(request, "نوع التصنيف غير صالح.")
+        return redirect('contact_classifications_settings')
+
+    name = (request.POST.get('name') or '').strip()
+    display_name_ar = (request.POST.get('display_name_ar') or '').strip()
+    is_active = request.POST.get('is_active') in ('on', '1', 'true', 'True')
+    try:
+        display_order = max(1, int(request.POST.get('display_order') or 1))
+    except (TypeError, ValueError):
+        display_order = None
+
+    try:
+        obj = create_classification(
+            norm_kind,
+            name=name,
+            display_name_ar=display_name_ar,
+            display_order=display_order,
+            is_active=is_active,
+            actor=request.user,
+            request=request,
+        )
+        label_ar = "التخصص" if norm_kind == 'specialty' else "نوع الحساب"
+        messages.success(request, f"تمت إضافة {label_ar} '{obj.name}' بنجاح.")
+    except ValidationError as ve:
+        if hasattr(ve, 'message_dict'):
+            for errs in ve.message_dict.values():
+                for e in errs:
+                    messages.error(request, e)
+        else:
+            for e in ve.messages:
+                messages.error(request, e)
+
+    return redirect(f"{reverse('contact_classifications_settings')}?tab={norm_kind}")
+
+
+@require_permission('settings:contactClassifications/manage')
+@require_POST
+def contact_classification_edit(request, kind, pk):
+    from django.core.exceptions import ValidationError
+    from django.urls import reverse
+    from master_data.classification_service import update_classification
+    from master_data.models import ContactAccountType, ContactSpecialty
+
+    norm_kind = _normalize_classification_kind(kind)
+    if not norm_kind:
+        messages.error(request, "نوع التصنيف غير صالح.")
+        return redirect('contact_classifications_settings')
+
+    model_cls = ContactSpecialty if norm_kind == 'specialty' else ContactAccountType
+    obj = get_object_or_404(model_cls, pk=pk)
+
+    name = (request.POST.get('name') or '').strip()
+    display_name_ar = (request.POST.get('display_name_ar') or '').strip()
+    is_active = request.POST.get('is_active') in ('on', '1', 'true', 'True')
+    try:
+        display_order = max(1, int(request.POST.get('display_order') or obj.display_order))
+    except (TypeError, ValueError):
+        display_order = obj.display_order
+
+    try:
+        affected = update_classification(
+            norm_kind,
+            obj,
+            name=name,
+            display_name_ar=display_name_ar,
+            display_order=display_order,
+            is_active=is_active,
+            actor=request.user,
+            request=request,
+        )
+        label_ar = "التخصص" if norm_kind == 'specialty' else "نوع الحساب"
+        if affected['contacts'] > 0:
+            messages.success(
+                request,
+                f"تم تحديث {label_ar} إلى '{obj.name}' وتحديث {affected['contacts']} جهة اتصال مرتبطة تلقائياً.",
+            )
+        else:
+            messages.success(request, f"تم تحديث {label_ar} '{obj.name}' بنجاح.")
+    except ValidationError as ve:
+        if hasattr(ve, 'message_dict'):
+            for errs in ve.message_dict.values():
+                for e in errs:
+                    messages.error(request, e)
+        else:
+            for e in ve.messages:
+                messages.error(request, e)
+
+    return redirect(f"{reverse('contact_classifications_settings')}?tab={norm_kind}")
+
+
+@require_permission('settings:contactClassifications/manage')
+@require_POST
+def contact_classification_toggle(request, kind, pk):
+    from django.urls import reverse
+    from master_data.classification_service import toggle_classification_active
+    from master_data.models import ContactAccountType, ContactSpecialty
+
+    norm_kind = _normalize_classification_kind(kind)
+    if not norm_kind:
+        return redirect('contact_classifications_settings')
+
+    model_cls = ContactSpecialty if norm_kind == 'specialty' else ContactAccountType
+    obj = get_object_or_404(model_cls, pk=pk)
+    toggle_classification_active(norm_kind, obj, actor=request.user, request=request)
+    label_ar = "التخصص" if norm_kind == 'specialty' else "نوع الحساب"
+    messages.success(request, f"تم {'تفعيل' if obj.is_active else 'تعطيل'} {label_ar} '{obj.name}'.")
+    return redirect(f"{reverse('contact_classifications_settings')}?tab={norm_kind}")
+
+
+@require_permission('settings:contactClassifications/manage')
+@require_POST
+def contact_classification_reorder(request, kind, pk):
+    from django.urls import reverse
+    from master_data.classification_service import reorder_classification
+
+    norm_kind = _normalize_classification_kind(kind)
+    if not norm_kind:
+        return redirect('contact_classifications_settings')
+
+    direction = (request.POST.get('direction') or '').strip().lower()
+    reorder_classification(norm_kind, pk, direction, actor=request.user, request=request)
+    return redirect(f"{reverse('contact_classifications_settings')}?tab={norm_kind}")
+
+
+@require_permission('settings:contactClassifications/manage')
+@require_POST
+def contact_classification_delete(request, kind, pk):
+    from django.core.exceptions import ValidationError
+    from django.urls import reverse
+    from master_data.classification_service import delete_classification
+    from master_data.models import ContactAccountType, ContactSpecialty
+
+    norm_kind = _normalize_classification_kind(kind)
+    if not norm_kind:
+        return redirect('contact_classifications_settings')
+
+    model_cls = ContactSpecialty if norm_kind == 'specialty' else ContactAccountType
+    obj = get_object_or_404(model_cls, pk=pk)
+    obj_name = obj.name
+    try:
+        delete_classification(norm_kind, obj, actor=request.user, request=request)
+        label_ar = "التخصص" if norm_kind == 'specialty' else "نوع الحساب"
+        messages.success(request, f"تم حذف {label_ar} '{obj_name}' بنجاح.")
+    except ValidationError as ve:
+        for e in ve.messages:
+            messages.error(request, e)
+
+    return redirect(f"{reverse('contact_classifications_settings')}?tab={norm_kind}")
 
 

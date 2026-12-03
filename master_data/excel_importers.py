@@ -70,6 +70,8 @@ class ContactsExcelImporter(BaseExcelImporter):
         ColumnSpec('contact_type', 'النوع', required=False, aliases=['نوع الجهة', 'type'], sample='عميل', rules_ar='عميل / مورد / كلاهما / أخرى (الافتراضي: عميل).', width=16),
         ColumnSpec('status', 'الحالة', required=False, aliases=['حالة العميل', 'contact_status'], sample='Customer', rules_ar='Customer / Lead / Inactive (الافتراضي: Customer).', width=16),
         ColumnSpec('code', 'الكود', required=False, aliases=['كود العميل', 'كود المورد'], sample='C-1001', rules_ar='اختياري؛ يُستخدم لمطابقة وتحديث السجلات القائمة.', width=16),
+        ColumnSpec('specialty', 'التخصص', required=False, aliases=['تخصص'], sample='Pediatrics', rules_ar='اختياري للعملاء؛ يجب أن يكون من قائمة التخصصات المعتمدة.', width=20),
+        ColumnSpec('account_type', 'نوع الحساب', required=False, aliases=['نوع الاكونت', 'account_type'], sample='Pharmacy', rules_ar='اختياري للعملاء؛ يجب أن يكون من قائمة أنواع الحسابات المعتمدة.', width=18),
         ColumnSpec('area', 'المنطقة الرئيسية', required=False, aliases=['المحافظة', 'governorate', 'main_area'], sample='محافظة القاهرة', rules_ar='يجب أن تكون منطقة موجودة ومصرح بها ضمن نطاقك.', width=20),
         ColumnSpec('brick', 'المنطقة الفرعية (البريك)', required=False, aliases=['البريك', 'subarea'], sample='مدينة نصر', rules_ar='يجب أن يكون بريك موجود ضمن نطاقك.', width=22),
         ColumnSpec('mobile', 'الموبايل', required=False, aliases=['الهاتف المحمول', 'phone'], sample='01012345678', rules_ar='رقم الجوال للتواصل.', width=18),
@@ -175,6 +177,19 @@ class ContactsExcelImporter(BaseExcelImporter):
             else:
                 errors.append("الحالة يجب أن تكون واحدة من: Customer, Lead, Inactive.")
 
+        from master_data.classification_service import (
+            canonicalize_account_type_for_import,
+            canonicalize_specialty_for_import,
+        )
+        raw_spec = _clean_str(raw.get('specialty'))
+        raw_at = _clean_str(raw.get('account_type'))
+        canon_spec, spec_err = canonicalize_specialty_for_import(raw_spec, allow_blank=True)
+        if spec_err:
+            errors.append(spec_err)
+        canon_at, at_err = canonicalize_account_type_for_import(raw_at, allow_blank=True)
+        if at_err:
+            errors.append(at_err)
+
         existing_id = None
         if code and code.lower() in self._existing_by_code:
             existing_id = self._existing_by_code[code.lower()]
@@ -189,6 +204,8 @@ class ContactsExcelImporter(BaseExcelImporter):
             'name': name,
             'code': code,
             'status': status_val,
+            'specialty': canon_spec,
+            'account_type': canon_at,
             'is_customer': is_customer,
             'is_supplier': is_supplier,
             'is_other': is_other,
@@ -215,6 +232,10 @@ class ContactsExcelImporter(BaseExcelImporter):
                     c.code = d['code']
                 if d['status']:
                     c.status = d['status']
+                if d.get('specialty'):
+                    c.specialty = d['specialty']
+                if d.get('account_type'):
+                    c.account_type = d['account_type']
                 c.is_customer = d['is_customer']
                 c.is_supplier = d['is_supplier']
                 c.is_other = d['is_other']
@@ -235,6 +256,8 @@ class ContactsExcelImporter(BaseExcelImporter):
                     name=d['name'],
                     code=d['code'] or '',
                     status=d['status'] or 'customer',
+                    specialty=d.get('specialty', ''),
+                    account_type=d.get('account_type', ''),
                     is_customer=d['is_customer'],
                     is_supplier=d['is_supplier'],
                     is_other=d['is_other'],

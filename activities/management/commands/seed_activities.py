@@ -48,7 +48,7 @@ class Command(BaseCommand):
                 "name": "Single visit (Pharmacy)",
                 "display_name_ar": "زيارة لصيدلية (Single visit - Pharmacy)",
                 "display_name_en": "Single visit (Pharmacy)",
-                "restrict_account_types": ["Pharmacy", "Pharmacist"],
+                "restrict_account_types": ["Pharmacy"],
                 "questionnaire": {
                     "questions": [
                         {"order": 1, "title": "Products stock", "type": "narrative"},
@@ -84,7 +84,7 @@ class Command(BaseCommand):
                 "name": "Coaching visit (DR)",
                 "display_name_ar": "زيارة تدريبية / مشتركة مع طبيب",
                 "display_name_en": "Coaching visit (DR)",
-                "restrict_account_types": ["Clinic", "Hospital", "Physician", "Center"],
+                "restrict_account_types": ["Clinic", "Hospital"],
                 "questionnaire": {
                     "questions": [
                         {"order": 1, "title": "Did you meet the Dr ?", "type": "true_false"},
@@ -101,7 +101,7 @@ class Command(BaseCommand):
                 "name": "Single visit (DR)",
                 "display_name_ar": "زيارة فردية لطبيب (Single visit - DR)",
                 "display_name_en": "Single visit (DR)",
-                "restrict_account_types": ["Clinic", "Hospital", "Physician", "Polyclinic"],
+                "restrict_account_types": ["Clinic", "Hospital", "Polyclinic"],
                 "questionnaire": {
                     "questions": [
                         {"order": 1, "title": "Did you meet the Dr ?", "type": "mcq_single", "options": ["Yes", "No"]},

@@ -726,50 +726,39 @@ class AccountTypeReportGroup(models.Model):
         return cleaned
 
     @classmethod
-    def get_available_account_types(cls):
+    def get_available_account_types(cls, active_only: bool = True):
         """
-        Return ordered union of canonical contacts.constants.ACCOUNT_TYPES plus any
-        clean distinct account_type values currently present in Contact records.
+        Return ordered canonical account type names from the centralized
+        ContactAccountType lookup registry (Single Source of Truth).
         """
-        from contacts.constants import ACCOUNT_TYPES
-        from contacts.models import Contact
-
-        result = []
-        seen = set()
-        for at in ACCOUNT_TYPES:
-            val = (at or '').strip()
-            if val and val.lower() not in seen:
-                seen.add(val.lower())
-                result.append(val)
-
-        db_types = (
-            Contact.objects.exclude(account_type__isnull=True)
-            .exclude(account_type='')
-            .values_list('account_type', flat=True)
-            .distinct()
-        )
-        for at in sorted(db_types):
-            val = (at or '').strip()
-            if val and val.lower() not in ('nan', 'none', 'null') and val.lower() not in seen:
-                seen.add(val.lower())
-                result.append(val)
-        return result
+        from master_data.services import SettingsService
+        return SettingsService.get_account_type_names(active_only=active_only)
 
     def clean(self):
         from django.core.exceptions import ValidationError
+        from master_data.classification_service import validate_account_types_list
 
         super().clean()
         self.name = (self.name or '').strip()
         if not self.name:
             raise ValidationError({'name': "اسم المجموعة حقل إلزامي."})
 
-        if not isinstance(self.account_types, list):
-            self.account_types = self.normalize_account_types(self.account_types)
-        else:
-            self.account_types = self.normalize_account_types(self.account_types)
+        self.account_types = self.normalize_account_types(self.account_types)
 
         if not self.account_types:
             raise ValidationError({'account_types': "يجب اختيار نوع حساب واحد على الأقل للمجموعة."})
+
+        # Validate every account type strictly against the centralized ContactAccountType registry
+        existing_types = None
+        if self.pk:
+            prev = AccountTypeReportGroup.objects.filter(pk=self.pk).values_list('account_types', flat=True).first()
+            if prev:
+                existing_types = list(prev)
+        self.account_types = validate_account_types_list(
+            self.account_types,
+            allow_empty=False,
+            existing_values=existing_types,
+        )
 
         if not self.icon:
             self.icon = 'category'
@@ -810,6 +799,139 @@ class AccountTypeReportGroup(models.Model):
                 candidate = f"{base_slug[:45]}-{counter}"
             self.code = candidate
         super().save(*args, **kwargs)
+
+
+class ContactSpecialty(models.Model):
+    """
+    Centralized Single Source of Truth for approved Contact.specialty values.
+    Enforces case-insensitive uniqueness via `name_normalized`.
+    """
+    name = models.CharField(max_length=150, unique=True, verbose_name="الاسم المعتمد (التخصص)")
+    name_normalized = models.CharField(max_length=150, unique=True, editable=False, db_index=True)
+    display_name_ar = models.CharField(max_length=150, blank=True, default='', verbose_name="الاسم بالعربية (اختياري)")
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name="مفعل")
+    display_order = models.PositiveIntegerField(default=10, db_index=True, verbose_name="ترتيب العرض")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإنشاء")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ التحديث")
+
+    class Meta:
+        verbose_name = "تخصص جهة اتصال"
+        verbose_name_plural = "تخصصات جهات الاتصال"
+        ordering = ['display_order', 'name', 'id']
+
+    def __str__(self):
+        return self.name
+
+    @staticmethod
+    def normalize_key(value: str) -> str:
+        return " ".join(str(value or '').strip().split()).casefold()
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        super().clean()
+        self.name = " ".join(str(self.name or '').strip().split())
+        self.display_name_ar = " ".join(str(self.display_name_ar or '').strip().split())
+        if not self.name or self.name.casefold() in ('nan', 'none', 'null'):
+            raise ValidationError({'name': "اسم التخصص حقل إلزامي ولا يمكن أن يكون فارغاً."})
+        self.name_normalized = self.normalize_key(self.name)
+        dup_qs = ContactSpecialty.objects.filter(name_normalized=self.name_normalized)
+        if self.pk:
+            dup_qs = dup_qs.exclude(pk=self.pk)
+        if dup_qs.exists():
+            raise ValidationError({'name': f"التخصص '{self.name}' موجود بالفعل (مطابقة غير حساسة لحالة الأحرف)."})
+
+    def save(self, *args, **kwargs):
+        self.name = " ".join(str(self.name or '').strip().split())
+        self.display_name_ar = " ".join(str(self.display_name_ar or '').strip().split())
+        self.name_normalized = self.normalize_key(self.name)
+        super().save(*args, **kwargs)
+
+
+class ContactAccountType(models.Model):
+    """
+    Centralized Single Source of Truth for approved Contact.account_type values.
+    Enforces case-insensitive uniqueness via `name_normalized`.
+    """
+    name = models.CharField(max_length=100, unique=True, verbose_name="الاسم المعتمد (نوع الحساب)")
+    name_normalized = models.CharField(max_length=100, unique=True, editable=False, db_index=True)
+    display_name_ar = models.CharField(max_length=150, blank=True, default='', verbose_name="الاسم بالعربية (اختياري)")
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name="مفعل")
+    display_order = models.PositiveIntegerField(default=10, db_index=True, verbose_name="ترتيب العرض")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإنشاء")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ التحديث")
+
+    class Meta:
+        verbose_name = "نوع حساب جهة اتصال"
+        verbose_name_plural = "أنواع حسابات جهات الاتصال"
+        ordering = ['display_order', 'name', 'id']
+
+    def __str__(self):
+        return self.name
+
+    @property
+    def label_with_ar(self) -> str:
+        if self.display_name_ar:
+            return f"{self.display_name_ar} ({self.name})"
+        return self.name
+
+    @staticmethod
+    def normalize_key(value: str) -> str:
+        return " ".join(str(value or '').strip().split()).casefold()
+
+    def clean(self):
+        from django.core.exceptions import ValidationError
+
+        super().clean()
+        self.name = " ".join(str(self.name or '').strip().split())
+        self.display_name_ar = " ".join(str(self.display_name_ar or '').strip().split())
+        if not self.name or self.name.casefold() in ('nan', 'none', 'null'):
+            raise ValidationError({'name': "اسم نوع الحساب حقل إلزامي ولا يمكن أن يكون فارغاً."})
+        self.name_normalized = self.normalize_key(self.name)
+        dup_qs = ContactAccountType.objects.filter(name_normalized=self.name_normalized)
+        if self.pk:
+            dup_qs = dup_qs.exclude(pk=self.pk)
+        if dup_qs.exists():
+            raise ValidationError({'name': f"نوع الحساب '{self.name}' موجود بالفعل (مطابقة غير حساسة لحالة الأحرف)."})
+
+    def save(self, *args, **kwargs):
+        self.name = " ".join(str(self.name or '').strip().split())
+        self.display_name_ar = " ".join(str(self.display_name_ar or '').strip().split())
+        self.name_normalized = self.normalize_key(self.name)
+        super().save(*args, **kwargs)
+
+
+class ClassificationMigrationBackup(models.Model):
+    """
+    Preserves original pre-standardization values for every Contact, AccountTypeReportGroup,
+    and VisitTemplate modified during classification standardization migrations so recovery
+    can safely inspect or restore unchanged records without clobbering later user edits.
+    """
+    ENTITY_TYPES = [
+        ('contact', 'Contact'),
+        ('report_group', 'AccountTypeReportGroup'),
+        ('visit_template', 'VisitTemplate'),
+    ]
+
+    batch_id = models.CharField(max_length=64, db_index=True, verbose_name="معرف الدفعة")
+    entity_type = models.CharField(max_length=30, choices=ENTITY_TYPES, db_index=True, verbose_name="نوع الكيان")
+    record_id = models.PositiveIntegerField(db_index=True, verbose_name="معرف السجل")
+    field_name = models.CharField(max_length=64, verbose_name="اسم الحقل")
+    old_value = models.TextField(blank=True, default='', verbose_name="القيمة الأصلية")
+    new_value = models.TextField(blank=True, default='', verbose_name="القيمة بعد التوحيد")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ النسخ الاحتياطي")
+
+    class Meta:
+        verbose_name = "نسخة احتياطية لتوحيد التصنيفات"
+        verbose_name_plural = "النسخ الاحتياطية لتوحيد التصنيفات"
+        ordering = ['-created_at', 'id']
+        indexes = [
+            models.Index(fields=['batch_id', 'entity_type', 'field_name'], name='cls_bak_batch_ent_fld_idx'),
+        ]
+
+    def __str__(self):
+        return f"[{self.batch_id}] {self.entity_type}#{self.record_id}.{self.field_name}"
+
 
 
 

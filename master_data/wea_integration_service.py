@@ -15,6 +15,10 @@ from decimal import Decimal, InvalidOperation
 import openpyxl
 from django.contrib.auth import get_user_model
 from django.db import transaction
+from master_data.classification_service import (
+    canonicalize_account_type_for_import,
+    canonicalize_specialty_for_import,
+)
 from django.utils import timezone
 
 from accounts.models import Role
@@ -709,9 +713,9 @@ class WeaDataIntegrationService:
                 is_supplier=False,
                 mobile=info['mobile'][:30],
                 phone=info['phone'][:30],
-                account_type=info['account_type'][:100],
+                account_type=canonicalize_account_type_for_import(info['account_type'][:100])[0],
                 customer_category=info['customer_category'][:10],
-                specialty=info['specialty'][:150],
+                specialty=canonicalize_specialty_for_import(info['specialty'][:150])[0],
                 area=gov_area,
                 brick=brick_area,
                 status='customer',

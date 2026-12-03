@@ -1,81 +1,19 @@
-# Constants matching the reference ERP (https://weapharma.bricks-rep.com/contacts/create)
+# Constants for Contacts.
+# NOTE: Contact `specialty` and `account_type` values are centrally managed in the
+# database (`master_data.ContactSpecialty` and `master_data.ContactAccountType`) via
+# `SettingsService.get_specialty_names()` / `SettingsService.get_account_type_names()`.
+# The lists below mirror the canonical initial seed definitions ONLY as static fallbacks
+# and must NOT be extended independently.
+
+from master_data.classification_service import APPROVED_ACCOUNT_TYPES, APPROVED_SPECIALTIES
 
 CUSTOMER_CATEGORIES = [
     'A', 'B', 'C', 'D', 'E'
 ]
 
-SPECIALTIES = [
-    "Pediatrics",
-    "Dermatology",
-    "Nutritionist",
-    "Neurology",
-    "Family medicine",
-    "Psychiatry",
-    "Orthopedics",
-    "Oncology",
-    "General surgeon",
-    "Plastic surgeon",
-    "Hematology",
-    "Nephrology",
-    "Gynaecology",
-    "Physiotherapy",
-    "General practitioner",
-    "Internal medicine",
-    "Andrology",
-    "Ophthalmology",
-    "Rheumatologist",
-    "Cardiologist",
-    "Pulmonologist",
-    "ENT",
-    "Bariatricians",
-    "Pharmacist",
-    "Pulmonology",
-    "Urology",
-    "ER",
-    "Endocrinologist",
-    "Gastroenterologist",
-    "Dentist",
-    "Maxillofacial surgery",
-    "Obesity and laparoscopic surgery",
-    "Pain management",
-    "Vascular surgeon",
-    "Immunologist",
-    "Intensivists",
-    "Neurosurgeon",
-    "Neuropsychiatrist",
-    "Cardiothoracic",
-    "Surgical oncologist",
-    "Beauty specialist",
-    "N/A"
-]
+SPECIALTIES = [name for name, _ in APPROVED_SPECIALTIES]
 
-ACCOUNT_TYPES = [
-    "Clinic",
-    "Hospital",
-    "Health Unit",
-    "Dispensary",
-    "Pharmacy",
-    "Drug Store",
-    "Polyclinic",
-    "Center",
-    "Distributor",
-    "Contract",
-    "Bank",
-    "Organization",
-    "Physician",
-    "Pharmacist",
-    "Medical Center",
-    "X-ray Lab",
-    "Medical instrument",
-    "Optics Center",
-    "Home care company",
-    "Nursing company",
-    "Ambulance service company",
-    "Analysis lab",
-    "Gym",
-    "Warehouse",
-    "Others"
-]
+ACCOUNT_TYPES = [name for name, _ in APPROVED_ACCOUNT_TYPES]
 
 COUNTRY_CODES = [
     {"flag": "🇪🇬", "name": "مصر", "code": "+20", "is_default": True},
