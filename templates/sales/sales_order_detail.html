@@ -19,19 +19,19 @@
             <div class="flex items-center gap-3">
                 <h1 class="text-2xl font-black text-slate-900 tracking-tight">{{ order.order_number }}</h1>
                 {% if order.status == 'pending' %}
-                <span class="px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">قيد المراجعة</span>
+                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">قيد المراجعة</span>
                 {% elif order.status == 'manager_approval' %}
-                <span class="px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">معتمد من الإدارة</span>
+                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">معتمد من الإدارة</span>
                 {% elif order.status == 'preparing' %}
-                <span class="px-3 py-1 rounded-full text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200">جاري التجهيز بالمخزن</span>
+                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200">جاري التجهيز بالمخزن</span>
                 {% elif order.status == 'delivered' %}
-                <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">تم التسليم وصرف المخزن</span>
+                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">تم التسليم وصرف المخزن</span>
                 {% elif order.status == 'invoiced' %}
-                <span class="px-3 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-700 border border-teal-200">تمت الفوترة وترحيل الحسابات</span>
+                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-700 border border-teal-200">تمت الفوترة وترحيل الحسابات</span>
                 {% elif order.status == 'rejected' %}
-                <span class="px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">مرفوض من الإدارة</span>
+                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">مرفوض من الإدارة</span>
                 {% elif order.status == 'cancelled' %}
-                <span class="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">ملغي</span>
+                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">ملغي</span>
                 {% endif %}
                 <span class="px-3 py-1 rounded-full text-xs font-bold {{ order.payment_status_badge_class }}">{{ order.payment_status_display_ar }}</span>
             </div>
