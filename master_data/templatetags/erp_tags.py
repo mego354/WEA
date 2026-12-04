@@ -197,25 +197,47 @@ def is_manager_filter(user):
     return False
 
 
-@register.simple_tag
-def get_admin_dashboard_metrics():
+@register.simple_tag(takes_context=True)
+def get_admin_dashboard_metrics(context):
     """
-    Computes comprehensive real-time KPIs and recent activity
-    for the professional Django Admin Dashboard.
+    Computes real-time KPIs and recent activity for the Django Admin Dashboard.
+    Restricted to superusers / superadmin role so non-superadmin staff users cannot
+    view unscoped global financial volumes or liquidity.
     """
-    from accounts.models import User, Role, SecurityAuditLog
+    from accounts.models import User
     from contacts.models import Contact
     from catalog.models import Product
-    from inventory.models import Warehouse, InventoryStock
-    from sales.models import SalesOrder, Collection
+    from inventory.models import Warehouse
+    from sales.models import SalesOrder
     from purchases.models import PurchaseOrder
     from treasury.models import Vault
-    from activities.models import Visit, Agreement, ApprovalAuditLog
-    from django.db.models import Sum, Count, Q
+    from activities.models import Visit
+    from django.db.models import Sum, Q
     from django.utils import timezone
     from decimal import Decimal
 
-    today = timezone.now().date()
+    request = context.get('request')
+    user = getattr(request, 'user', None) or context.get('user')
+    is_super = bool(
+        user and getattr(user, 'is_authenticated', False)
+        and (getattr(user, 'is_superuser', False) or getattr(user, 'is_super_admin', False))
+    )
+    if not is_super:
+        return {
+            'restricted': True,
+            'users': {'total': 0, 'active': 0, 'reps': 0, 'managers': 0},
+            'contacts': {'total': 0, 'customers': 0, 'suppliers': 0},
+            'catalog': {'total': 0, 'sellable': 0, 'warehouses': 0},
+            'visits': {'total': 0, 'today': 0, 'pending': 0, 'approved': 0},
+            'sales': {'total_orders': 0, 'pending': 0, 'volume': Decimal('0.00')},
+            'purchases': {'total_orders': 0, 'pending': 0, 'volume': Decimal('0.00')},
+            'treasury': {'vaults': 0, 'liquidity': Decimal('0.00')},
+            'approvals': {'total_pending': 0, 'visits': 0, 'sales': 0, 'purchases': 0},
+            'recent_visits': [],
+            'recent_sales': [],
+        }
+
+    today = timezone.localdate()
 
     # 1. Users & Team
     total_users = User.objects.count()
@@ -260,14 +282,12 @@ def get_admin_dashboard_metrics():
     # 8. Approvals & Pending Total
     total_pending_approvals = pending_visits + pending_sales + pending_po
 
-    # 9. Recent Activity
+    # 9. Recent Activity (only queries actually rendered in templates/admin/index.html)
     recent_visits = list(Visit.objects.select_related('contact', 'owner', 'template').order_by('-id')[:6])
     recent_sales = list(SalesOrder.objects.select_related('customer', 'created_by').order_by('-id')[:6])
-    recent_purchases = list(PurchaseOrder.objects.select_related('supplier', 'created_by').order_by('-id')[:6])
-    recent_security_logs = list(SecurityAuditLog.objects.select_related('actor', 'target_user').order_by('-id')[:6])
-    recent_approval_logs = list(ApprovalAuditLog.objects.select_related('actor', 'visit').order_by('-id')[:6])
 
     return {
+        'restricted': False,
         'users': {
             'total': total_users,
             'active': active_users,
@@ -312,9 +332,6 @@ def get_admin_dashboard_metrics():
         },
         'recent_visits': recent_visits,
         'recent_sales': recent_sales,
-        'recent_purchases': recent_purchases,
-        'recent_security_logs': recent_security_logs,
-        'recent_approval_logs': recent_approval_logs,
     }
 
 

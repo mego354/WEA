@@ -39,7 +39,7 @@ class AreaAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 @admin.register(CompanyProfile)
 class CompanyProfileAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
     list_display = ('company_name', 'phone', 'email', 'commercial_registry', 'tax_id', 'currency', 'use_batch_number', 'use_expiry_date')
-    filter_horizontal = ('roles_can_stock_in', 'roles_can_stock_out', 'roles_can_transfer')
+    exclude = ('roles_can_stock_in', 'roles_can_stock_out', 'roles_can_transfer')
 
     def has_add_permission(self, request):
         return not CompanyProfile.objects.exists()
@@ -55,11 +55,8 @@ class LocationSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
         'require_manager_approval_for_agreements',
         'enable_product_suggestions', 'suggested_products_count'
     )
-    filter_horizontal = (
-        'suggested_products',
-        'roles_can_bypass_distance_creation',
-        'roles_can_bypass_distance_ending',
-    )
+    filter_horizontal = ('suggested_products',)
+    exclude = ('roles_can_bypass_distance_creation', 'roles_can_bypass_distance_ending')
 
     def tolerance_display(self, obj):
         return f"{obj.tolerance} متر"
@@ -134,18 +131,9 @@ class ApprovalRequestTypeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     search_fields = ('name',)
 
 
-@admin.register(AgreementType)
-class AgreementTypeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
-    list_display = ('name', 'is_active')
-    list_filter = ('is_active',)
-    search_fields = ('name',)
-
-
-@admin.register(DataSyncConfig)
-class DataSyncConfigAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
-    list_display = ('title', 'sync_type', 'status', 'last_synced_at')
-    list_filter = ('sync_type', 'status')
-    search_fields = ('title', 'service_account_email')
+# Note: master_data.AgreementType (superseded by activities.AgreementType) and
+# DataSyncConfig (legacy placeholder) are intentionally unregistered from Django Admin
+# while their historical DB rows remain preserved.
 
 
 @admin.register(ERPAttachment)

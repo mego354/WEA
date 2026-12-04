@@ -400,6 +400,22 @@ class VisitTemplateQuestion(models.Model):
                     'system_key': f"يوجد بالفعل سؤال آخر بالمفتاح النظامي '{self.system_key}' في هذا النموذج."
                 })
 
+    def save(self, *args, **kwargs):
+        from django.db import transaction
+        if self.system_key and self.template_id:
+            with transaction.atomic():
+                VisitTemplate.objects.select_for_update().filter(pk=self.template_id).first()
+                dup = VisitTemplateQuestion.objects.filter(
+                    template_id=self.template_id,
+                    system_key=self.system_key,
+                ).exclude(pk=self.pk).exists()
+                if dup:
+                    raise ValidationError({
+                        'system_key': f"يوجد بالفعل سؤال آخر بالمفتاح النظامي '{self.system_key}' في هذا النموذج."
+                    })
+                return super().save(*args, **kwargs)
+        return super().save(*args, **kwargs)
+
     def __str__(self):
         return f"{self.template.display_name_ar} - {self.text_ar}"
 
@@ -611,6 +627,34 @@ class VisitPlanEditRequest(models.Model):
                 name='unique_pending_edit_req_per_plan',
             ),
         ]
+
+    def clean(self):
+        super().clean()
+        if self.status == 'pending' and self.plan_id:
+            dup = VisitPlanEditRequest.objects.filter(
+                plan_id=self.plan_id,
+                status='pending',
+            ).exclude(pk=self.pk).exists()
+            if dup:
+                raise ValidationError({
+                    'plan': "يوجد بالفعل طلب تعديل معلق لهذه الخطة."
+                })
+
+    def save(self, *args, **kwargs):
+        from django.db import transaction
+        if self.status == 'pending' and self.plan_id:
+            with transaction.atomic():
+                VisitPlan.objects.select_for_update().filter(pk=self.plan_id).first()
+                dup = VisitPlanEditRequest.objects.filter(
+                    plan_id=self.plan_id,
+                    status='pending',
+                ).exclude(pk=self.pk).exists()
+                if dup:
+                    raise ValidationError({
+                        'plan': "يوجد بالفعل طلب تعديل معلق لهذه الخطة."
+                    })
+                return super().save(*args, **kwargs)
+        return super().save(*args, **kwargs)
 
     def __str__(self):
         return f"طلب تعديل #{self.pk} - {self.plan.plan_id} ({self.get_status_display()})"
@@ -828,10 +872,29 @@ class Visit(models.Model):
         return f"Visit #{self.serial_num} - {self.contact.name}"
 
     def save(self, *args, **kwargs):
+        from django.contrib.auth import get_user_model
+        from django.db import transaction
+
+        if self.status == 'started' and self.ended_at is None and self.owner_id:
+            with transaction.atomic():
+                get_user_model().objects.select_for_update().filter(pk=self.owner_id).first()
+                qs = Visit.objects.filter(owner_id=self.owner_id, status='started', ended_at__isnull=True)
+                if self.pk:
+                    qs = qs.exclude(pk=self.pk)
+                conflict = qs.first()
+                if conflict:
+                    raise ValidationError({
+                        'status': f"لا يمكن فتح أكثر من زيارة نشطة للمسؤول في نفس الوقت (الزيارة المفتوحة حالياً #{conflict.serial_num})."
+                    })
+                if not self.serial_num:
+                    max_serial = Visit.objects.aggregate(models.Max('serial_num'))['serial_num__max']
+                    self.serial_num = (max_serial or 1000) + 1
+                return super().save(*args, **kwargs)
+
         if not self.serial_num:
             max_serial = Visit.objects.aggregate(models.Max('serial_num'))['serial_num__max']
             self.serial_num = (max_serial or 1000) + 1
-        super().save(*args, **kwargs)
+        return super().save(*args, **kwargs)
 
     @property
     def formatted_time(self):

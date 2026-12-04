@@ -27,12 +27,11 @@ reportlab==4.4.4
 arabic-reshaper==3.0.0
 python-bidi==0.6.6
 
-# Localization & Timezones
-pytz==2025.2
+# Localization & Timezones (Django 4.2 uses Python stdlib zoneinfo + tzdata)
 tzdata==2025.2
 
-# Database Drivers
-PyMySQL==1.1.1
+# Database Drivers (Native MySQL C Driver)
+mysqlclient==2.3.2
 
 # HTTP Clients & Utilities
 requests==2.32.3
@@ -44,7 +43,6 @@ charset-normalizer==3.4.2
 # Firebase Cloud Messaging (FCM HTTP v1 OAuth2 Service Account Auth)
 google-auth>=2.35.0
 
-# Static Assets & Production WSGI
-whitenoise==6.7.0
+# Production WSGI (optional for Linux/Docker deployments; PythonAnywhere uses uWSGI)
 gunicorn==21.2.0
 

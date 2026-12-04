@@ -169,7 +169,6 @@ class UserAdmin(ControlledServiceDeleteAdminMixin, BaseUserAdmin):
     filter_horizontal = ('assigned_areas', 'groups')
     ordering = ('-date_joined',)
     actions = [
-        'reset_password_to_wea4444',
         'activate_users',
         'deactivate_users',
     ]
@@ -268,25 +267,25 @@ class UserAdmin(ControlledServiceDeleteAdminMixin, BaseUserAdmin):
                 )
         return response
 
-    @admin.action(description="إعادة تعيين كلمة المرور إلى Wea@4444 للمستخدمين المحددين")
-    def reset_password_to_wea4444(self, request, queryset):
-        count = 0
-        for user in queryset:
-            user.set_password("Wea@4444")
-            user.save()
-            count += 1
-            SecurityAuditLog.objects.create(
-                actor=request.user,
-                action_type='USER_PASSWORD_RESET',
-                target_user=user,
-                description=f"تمت إعادة تعيين كلمة مرور المستخدم {user.username} إلى 'Wea@4444' من لوحة التحكم بواسطة {request.user.username}.",
-                ip_address=request.META.get('REMOTE_ADDR')
-            )
-        self.message_user(request, f"تمت إعادة تعيين كلمة المرور إلى 'Wea@4444' بنجاح لـ {count} مستخدم وتم تسجيل ذلك في سجل التدقيق الأمني.")
-
     @admin.action(description="تفعيل حسابات المستخدمين المحددة")
     def activate_users(self, request, queryset):
-        queryset.update(is_active=True)
+        from accounts.services import AuditLogService
+        updated = 0
+        for u in queryset.filter(is_active=False):
+            u.is_active = True
+            u.save(update_fields=['is_active'])
+            AuditLogService.log(
+                action_type='USER_STATUS_TOGGLED',
+                module='accounts',
+                actor=request.user,
+                target_user=u,
+                record_id=u.pk,
+                record_name=u.name or u.username,
+                description=f"تفعيل المستخدم {u.username} من لوحة الإدارة",
+                request=request,
+            )
+            updated += 1
+        self.message_user(request, f"تم تفعيل {updated} مستخدم وتسجيل ذلك في سجل التدقيق.")
 
     @admin.action(description="تعطيل حسابات المستخدمين المحددة")
     def deactivate_users(self, request, queryset):

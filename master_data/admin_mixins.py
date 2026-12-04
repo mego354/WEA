@@ -131,8 +131,18 @@ class ControlledServiceDeleteAdminMixin:
 
 
 class ImmutableAdminMixin:
-    """Category 4A: Immutable financial, inventory ledger, line-item, and audit log records."""
+    """
+    Category 4A: Immutable financial, inventory ledger, line-item, and audit log records.
+    Blocks add, change, and delete in Django Admin so all accounting mutations flow through
+    atomic ERP business services.
+    """
     admin_deletion_category = 'category_4_immutable'
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
 
     def has_delete_permission(self, request, obj=None):
         return False
@@ -150,10 +160,13 @@ class ImmutableAdminMixin:
 
 
 class SingletonSettingsAdminMixin(ImmutableAdminMixin):
-    """Category 4B: Singleton system settings — deletion disabled and extra creation prevented."""
+    """Category 4B: Singleton system settings — editable, deletion disabled, extra creation prevented."""
     admin_deletion_category = 'category_4_singleton'
 
     def has_add_permission(self, request):
         if self.model.objects.exists():
             return False
-        return super().has_add_permission(request)
+        return super(ImmutableAdminMixin, self).has_add_permission(request)
+
+    def has_change_permission(self, request, obj=None):
+        return super(ImmutableAdminMixin, self).has_change_permission(request, obj=obj)

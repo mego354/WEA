@@ -295,21 +295,80 @@ class VisitAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     location_status_badge.short_description = "الموقع"
 
     def approve_selected_visits(self, request, queryset):
-        updated = queryset.update(
-            approval_status='approved',
-            approved_by=request.user,
-            approved_at=timezone.now()
-        )
-        self.message_user(request, f"تم اعتماد {updated} زيارة بنجاح.")
+        from accounts.permissions import has_perm_or_admin
+        from accounts.services import AuditLogService
+        from django.contrib import messages
+        if not has_perm_or_admin(request.user, 'activities:visits/approve'):
+            self.message_user(request, "ليس لديك صلاحية اعتماد الزيارات.", level=messages.ERROR)
+            return
+        now = timezone.now()
+        updated = 0
+        for visit in queryset.exclude(approval_status='approved'):
+            prev_status = visit.approval_status
+            visit.approval_status = 'approved'
+            visit.approved_by = request.user
+            visit.approved_at = now
+            visit.waiting_for_reapproval = False
+            visit.save(update_fields=['approval_status', 'approved_by', 'approved_at', 'waiting_for_reapproval'])
+            ApprovalAuditLog.objects.create(
+                visit=visit,
+                actor=request.user,
+                action='approved',
+                previous_status=prev_status,
+                new_status='approved',
+                notes="اعتماد من لوحة الإدارة (Django Admin)",
+            )
+            AuditLogService.log(
+                action_type='VISIT_APPROVED',
+                module='visits',
+                actor=request.user,
+                record_id=visit.pk,
+                record_name=f"Visit #{visit.serial_num}",
+                previous_values={'approval_status': prev_status},
+                new_values={'approval_status': 'approved', 'source': 'django_admin'},
+                description=f"اعتماد الزيارة #{visit.serial_num} من لوحة الإدارة",
+                request=request,
+            )
+            updated += 1
+        self.message_user(request, f"تم اعتماد {updated} زيارة بنجاح مع تسجيل التدقيق.")
     approve_selected_visits.short_description = "اعتماد الزيارات المحددة"
 
     def disapprove_selected_visits(self, request, queryset):
-        updated = queryset.update(
-            approval_status='disapproved',
-            approved_by=request.user,
-            approved_at=timezone.now()
-        )
-        self.message_user(request, f"تم رفض {updated} زيارة.")
+        from accounts.permissions import has_perm_or_admin
+        from accounts.services import AuditLogService
+        from django.contrib import messages
+        if not has_perm_or_admin(request.user, 'activities:visits/approve'):
+            self.message_user(request, "ليس لديك صلاحية رفض الزيارات.", level=messages.ERROR)
+            return
+        now = timezone.now()
+        updated = 0
+        for visit in queryset.exclude(approval_status='disapproved'):
+            prev_status = visit.approval_status
+            visit.approval_status = 'disapproved'
+            visit.approved_by = request.user
+            visit.approved_at = now
+            visit.save(update_fields=['approval_status', 'approved_by', 'approved_at'])
+            ApprovalAuditLog.objects.create(
+                visit=visit,
+                actor=request.user,
+                action='disapproved',
+                previous_status=prev_status,
+                new_status='disapproved',
+                notes="رفض من لوحة الإدارة (Django Admin)",
+            )
+            AuditLogService.log(
+                action_type='VISIT_DISAPPROVED',
+                module='visits',
+                actor=request.user,
+                record_id=visit.pk,
+                record_name=f"Visit #{visit.serial_num}",
+                previous_values={'approval_status': prev_status},
+                new_values={'approval_status': 'disapproved', 'source': 'django_admin'},
+                description=f"رفض الزيارة #{visit.serial_num} من لوحة الإدارة",
+                request=request,
+            )
+            updated += 1
+        self.message_user(request, f"تم رفض {updated} زيارة مع تسجيل التدقيق.")
     disapprove_selected_visits.short_description = "رفض الزيارات المحددة"
 
 
@@ -321,8 +380,20 @@ class VisitPlanAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
         'created_by', 'created_at'
     )
     list_filter = ('approval_status', 'edit_status', 'date')
-    search_fields = ('plan_id', 'assignee__username', 'assignee__first_name', 'comment')
+    search_fields = ('plan_id', 'assignee__username', 'assignee__name', 'comment')
     readonly_fields = ('created_at', 'updated_at', 'editing_started_at', 'revision')
+
+    def delete_model(self, request, obj):
+        from django.core.exceptions import PermissionDenied
+        if obj.visits.filter(status__in=['started', 'finished']).exists():
+            raise PermissionDenied("لا يمكن حذف خطة تحتوي على زيارات بدأت أو انتهت بالفعل.")
+        super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        from django.core.exceptions import PermissionDenied
+        if Visit.objects.filter(plan__in=queryset, status__in=['started', 'finished']).exists():
+            raise PermissionDenied("لا يمكن حذف خطط تحتوي على زيارات بدأت أو انتهت بالفعل.")
+        super().delete_queryset(request, queryset)
 
     def approval_status_badge(self, obj):
         colors = {

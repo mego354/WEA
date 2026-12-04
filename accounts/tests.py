@@ -501,7 +501,6 @@ from accounts.models import (
     RoleTag,
     SecurityAuditLog,
     User,
-    UserModuleScope,
     UserSettings,
 )
 from accounts.permissions import (
@@ -954,14 +953,9 @@ class ConfigurableAuthorizationScopeTests(TestCase):
         self.assertEqual(ScopeResolutionService.get_user_scope(self.cairo_manager, 'sales', 'manage'), 'area')
 
     def test_user_custom_module_scope_override(self):
-        """Individual per-user scope overrides are disabled; RoleModuleScope is the sole authority."""
-        # Even if legacy UserModuleScope rows exist in DB, ScopeResolutionService strictly uses RoleModuleScope
-        UserModuleScope.objects.create(
-            user=self.rep_nasr,
-            module='contacts',
-            view_scope='all',
-            manage_scope='area'
-        )
+        """Individual per-user scope overrides are retired; RoleModuleScope is the sole authority."""
+        import accounts.models as accounts_models
+        self.assertFalse(hasattr(accounts_models, 'UserModuleScope'))
         self.rep_nasr.has_custom_permissions = True
         self.rep_nasr.save()
         if hasattr(self.rep_nasr, '_module_scope_cache'):
@@ -2979,10 +2973,9 @@ class UserPermissionsGranularControlTestCase(TestCase):
         self.assertEqual(res.status_code, 200)
 
     def test_users_list_stats_respect_filters_and_admin_registrations(self):
-        from django.contrib import admin as django_admin
-        from accounts.models import UserModuleScope
-        # UserModuleScope is intentionally unregistered after removing individual user permissions
-        self.assertNotIn(UserModuleScope, django_admin.site._registry)
+        import accounts.models as accounts_models
+        # UserModuleScope has been retired and removed after removing individual user permissions
+        self.assertFalse(hasattr(accounts_models, 'UserModuleScope'))
 
         adm = User.objects.create_superuser(username='adm_ustats', email='adm_ustats@wea.com', password='TestPassword123!')
         self.client.force_login(adm)
@@ -3262,12 +3255,8 @@ class AuditSecurityHardeningRegressionTests(TestCase):
 
     def test_can_user_access_object_fail_closed_for_reset_password_and_deactivate(self):
         from accounts.scope_service import ScopeResolutionService
-        from accounts.models import UserModuleScope
         self.rep.has_custom_permissions = True
         self.rep.save(update_fields=['has_custom_permissions'])
-        UserModuleScope.objects.update_or_create(
-            user=self.rep, module='accounts', defaults={'view_scope': 'all', 'manage_scope': 'own'}
-        )
         self.assertFalse(ScopeResolutionService.can_user_access_object(self.rep, self.manager, 'reset_password'))
         self.assertFalse(ScopeResolutionService.can_user_access_object(self.rep, self.manager, 'deactivate'))
 
@@ -3507,11 +3496,19 @@ class AuthLoginCsrfAndSessionSafetyTests(TestCase):
         from django.conf import settings
         from django.db import connection
         db_cfg = settings.DATABASES['default']
-        self.assertGreaterEqual(db_cfg.get('OPTIONS', {}).get('timeout', 0), 20)
-        with connection.cursor() as cur:
-            cur.execute('PRAGMA integrity_check;')
-            rows = cur.fetchall()
-        self.assertEqual(rows, [('ok',)])
+        if connection.vendor == 'sqlite':
+            self.assertGreaterEqual(db_cfg.get('OPTIONS', {}).get('timeout', 0), 20)
+            with connection.cursor() as cur:
+                cur.execute('PRAGMA integrity_check;')
+                rows = cur.fetchall()
+            self.assertEqual(rows, [('ok',)])
+        elif connection.vendor == 'mysql':
+            self.assertEqual(db_cfg.get('OPTIONS', {}).get('charset'), 'utf8mb4')
+            with connection.cursor() as cur:
+                cur.execute('SELECT 1, @@sql_mode')
+                row = cur.fetchone()
+            self.assertEqual(row[0], 1)
+            self.assertIn('STRICT_TRANS_TABLES', (row[1] or '').upper())
 
 
 class VisitVendorEligibilityTests(TestCase):

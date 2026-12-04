@@ -8,7 +8,7 @@ This document provides instructions for deploying, configuring, and maintaining 
 
 - **Python**: 3.12 or higher.
 - **Operating System**: Windows / Linux / macOS.
-- **Database**: SQLite (local development and small team hosting) or PostgreSQL (high concurrency production).
+- **Database**: MySQL 8.0/8.4+ (`mysqlclient`) for local development and PythonAnywhere production, with full switchable SQLite portability. See [`docs/DATABASE_HANDLING.md`](DATABASE_HANDLING.md) for the complete database, backup, transfer, and recovery runbook.
 - **Web Server**: Gunicorn / uWSGI behind Nginx, or PythonAnywhere WSGI container.
 
 ---

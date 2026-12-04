@@ -1727,12 +1727,20 @@ class WeaDataIntegrationService:
             vtx_timestamps.append(exec_dt)
 
         if vtx_to_create:
-            created_objs = VaultTransaction.objects.bulk_create(vtx_to_create, batch_size=1000)
-            self.stats['vault_tx_created'] += len(created_objs)
-            # Preserve exact historical timestamps on created_at
-            for obj, ts in zip(created_objs, vtx_timestamps):
-                obj.created_at = ts
-            VaultTransaction.objects.bulk_update(created_objs, ['created_at'], batch_size=1000)
+            # MySQL does not populate auto-increment PKs on bulk_create(); save individually
+            # inside the enclosing transaction and apply exact historical created_at safely.
+            from django.db import connection
+            if connection.features.can_return_rows_from_bulk_insert:
+                created_objs = VaultTransaction.objects.bulk_create(vtx_to_create, batch_size=1000)
+                self.stats['vault_tx_created'] += len(created_objs)
+                for obj, ts in zip(created_objs, vtx_timestamps):
+                    obj.created_at = ts
+                VaultTransaction.objects.bulk_update(created_objs, ['created_at'], batch_size=1000)
+            else:
+                for obj, ts in zip(vtx_to_create, vtx_timestamps):
+                    obj.save()
+                    VaultTransaction.objects.filter(pk=obj.pk).update(created_at=ts)
+                    self.stats['vault_tx_created'] += 1
 
         self.stats['vault_tx_total'] = VaultTransaction.objects.count()
 

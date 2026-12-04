@@ -159,20 +159,74 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
     @admin.action(description="تعيين الحالة إلى Customer")
     def mark_customer(self, request, queryset):
-        queryset.update(status='customer')
+        from accounts.services import AuditLogService
+        updated = 0
+        for c in queryset.exclude(status='customer'):
+            old_status = c.status
+            c.status = 'customer'
+            c.save(update_fields=['status', 'updated_at'])
+            AuditLogService.log(
+                action_type='CONTACT_UPDATED',
+                module='contacts',
+                actor=request.user,
+                record_id=c.pk,
+                record_name=c.name,
+                previous_values={'status': old_status},
+                new_values={'status': 'customer', 'source': 'django_admin'},
+                description=f"تعيين حالة جهة الاتصال '{c.name}' إلى customer من لوحة الإدارة",
+                request=request,
+            )
+            updated += 1
+        self.message_user(request, f"تم تحديث {updated} جهة اتصال إلى Customer.")
 
     @admin.action(description="تعيين الحالة إلى Lead")
     def mark_lead(self, request, queryset):
-        queryset.update(status='lead')
+        from accounts.services import AuditLogService
+        updated = 0
+        for c in queryset.exclude(status='lead'):
+            old_status = c.status
+            c.status = 'lead'
+            c.save(update_fields=['status', 'updated_at'])
+            AuditLogService.log(
+                action_type='CONTACT_UPDATED',
+                module='contacts',
+                actor=request.user,
+                record_id=c.pk,
+                record_name=c.name,
+                previous_values={'status': old_status},
+                new_values={'status': 'lead', 'source': 'django_admin'},
+                description=f"تعيين حالة جهة الاتصال '{c.name}' إلى lead من لوحة الإدارة",
+                request=request,
+            )
+            updated += 1
+        self.message_user(request, f"تم تحديث {updated} جهة اتصال إلى Lead.")
 
     @admin.action(description="تعيين الحالة إلى Inactive")
     def mark_inactive(self, request, queryset):
-        queryset.update(status='inactive')
+        from accounts.services import AuditLogService
+        updated = 0
+        for c in queryset.exclude(status='inactive'):
+            old_status = c.status
+            c.status = 'inactive'
+            c.save(update_fields=['status', 'updated_at'])
+            AuditLogService.log(
+                action_type='CONTACT_UPDATED',
+                module='contacts',
+                actor=request.user,
+                record_id=c.pk,
+                record_name=c.name,
+                previous_values={'status': old_status},
+                new_values={'status': 'inactive', 'source': 'django_admin'},
+                description=f"تعيين حالة جهة الاتصال '{c.name}' إلى inactive من لوحة الإدارة",
+                request=request,
+            )
+            updated += 1
+        self.message_user(request, f"تم تحديث {updated} جهة اتصال إلى Inactive.")
 
     @admin.action(description="تعيين كعميل ذهبي (Gold)")
     def mark_gold(self, request, queryset):
         from accounts.permissions import has_perm_or_admin
-        from accounts.audit import AuditLogService
+        from accounts.services import AuditLogService
         from django.contrib import messages
         if not has_perm_or_admin(request.user, 'contacts:contacts/manage_gold'):
             self.message_user(request, "ليس لديك صلاحية إدارة تصنيف العملاء الذهبيين (Gold).", level=messages.ERROR)
@@ -182,11 +236,14 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
             c.is_gold = True
             c.save(update_fields=['is_gold', 'updated_at'])
             AuditLogService.log(
-                actor=request.user,
-                action='CONTACT_GOLD_UPDATED',
+                action_type='CONTACT_GOLD_UPDATED',
                 module='contacts',
-                target_object=c,
-                details={'old_is_gold': False, 'new_is_gold': True, 'source': 'django_admin'},
+                actor=request.user,
+                record_id=c.pk,
+                record_name=c.name,
+                previous_values={'is_gold': False},
+                new_values={'is_gold': True, 'source': 'django_admin'},
+                description=f"تصنيف '{c.name}' كعميل ذهبي (Gold) من لوحة الإدارة",
                 request=request,
             )
             updated += 1
@@ -195,7 +252,7 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     @admin.action(description="إزالة تصنيف العميل الذهبي (Gold)")
     def unmark_gold(self, request, queryset):
         from accounts.permissions import has_perm_or_admin
-        from accounts.audit import AuditLogService
+        from accounts.services import AuditLogService
         from django.contrib import messages
         if not has_perm_or_admin(request.user, 'contacts:contacts/manage_gold'):
             self.message_user(request, "ليس لديك صلاحية إدارة تصنيف العملاء الذهبيين (Gold).", level=messages.ERROR)
@@ -205,11 +262,14 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
             c.is_gold = False
             c.save(update_fields=['is_gold', 'updated_at'])
             AuditLogService.log(
-                actor=request.user,
-                action='CONTACT_GOLD_UPDATED',
+                action_type='CONTACT_GOLD_UPDATED',
                 module='contacts',
-                target_object=c,
-                details={'old_is_gold': True, 'new_is_gold': False, 'source': 'django_admin'},
+                actor=request.user,
+                record_id=c.pk,
+                record_name=c.name,
+                previous_values={'is_gold': True},
+                new_values={'is_gold': False, 'source': 'django_admin'},
+                description=f"إزالة تصنيف Gold من '{c.name}' عبر لوحة الإدارة",
                 request=request,
             )
             updated += 1

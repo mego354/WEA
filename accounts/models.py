@@ -379,24 +379,6 @@ class RoleModuleScope(models.Model):
         return f"{self.role.display_name} - {self.get_module_display()} [عرض: {self.view_scope} / إدارة: {self.manage_scope}]"
 
 
-class UserModuleScope(models.Model):
-    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='custom_module_scopes', verbose_name="المستخدم")
-    module = models.CharField(max_length=50, choices=RoleModuleScope.MODULE_CHOICES, verbose_name="الموديول")
-    view_scope = models.CharField(max_length=20, choices=RoleModuleScope.SCOPE_CHOICES, default=RoleModuleScope.SCOPE_OWN, verbose_name="نطاق العرض المخصص")
-    manage_scope = models.CharField(max_length=20, choices=RoleModuleScope.SCOPE_CHOICES, default=RoleModuleScope.SCOPE_OWN, verbose_name="نطاق الإدارة المخصص")
-    created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإنشاء")
-    updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ التحديث")
-
-    class Meta:
-        verbose_name = "نطاق بيانات الموديول المخصص للمستخدم"
-        verbose_name_plural = "نطاقات بيانات الموديولات المخصصة للمستخدمين"
-        unique_together = ('user', 'module')
-        ordering = ['user', 'module']
-
-    def __str__(self):
-        return f"{self.user} - {self.get_module_display()} [عرض: {self.view_scope} / إدارة: {self.manage_scope}]"
-
-
 class SecurityAuditLog(models.Model):
     """
     Comprehensive Audit log tracking all security, operational, and financial events across the ERP:

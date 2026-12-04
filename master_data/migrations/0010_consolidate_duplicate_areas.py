@@ -27,13 +27,15 @@ def forwards_consolidate_areas(apps, schema_editor):
         Contact.objects.filter(area_id=560).update(area=cairo_canonical)
         ContactAddress.objects.filter(area_id=560).update(area=cairo_canonical)
 
-        # Remap user assigned areas through table
+        # Remap user assigned areas through table (MySQL-compatible derived table avoids Error 1093)
         with connection.cursor() as cursor:
             # Delete assignments to 560 where user is already assigned to 326
             cursor.execute("""
                 DELETE FROM accounts_user_assigned_areas
                 WHERE area_id = 560 AND user_id IN (
-                    SELECT user_id FROM accounts_user_assigned_areas WHERE area_id = 326
+                    SELECT user_id FROM (
+                        SELECT user_id FROM accounts_user_assigned_areas WHERE area_id = 326
+                    ) AS existing_users
                 )
             """)
             # Update any remaining assignments
@@ -69,12 +71,14 @@ def forwards_consolidate_areas(apps, schema_editor):
         Contact.objects.filter(area_id=563).update(area=giza_canonical)
         ContactAddress.objects.filter(area_id=563).update(area=giza_canonical)
 
-        # Remap user assigned areas through table
+        # Remap user assigned areas through table (MySQL-compatible derived table avoids Error 1093)
         with connection.cursor() as cursor:
             cursor.execute("""
                 DELETE FROM accounts_user_assigned_areas
                 WHERE area_id = 563 AND user_id IN (
-                    SELECT user_id FROM accounts_user_assigned_areas WHERE area_id = 315
+                    SELECT user_id FROM (
+                        SELECT user_id FROM accounts_user_assigned_areas WHERE area_id = 315
+                    ) AS existing_users
                 )
             """)
             cursor.execute("UPDATE accounts_user_assigned_areas SET area_id = 315 WHERE area_id = 563")
@@ -97,7 +101,9 @@ def forwards_consolidate_areas(apps, schema_editor):
             cursor.execute("""
                 DELETE FROM accounts_user_assigned_areas
                 WHERE area_id = 566 AND user_id IN (
-                    SELECT user_id FROM accounts_user_assigned_areas WHERE area_id = 541
+                    SELECT user_id FROM (
+                        SELECT user_id FROM accounts_user_assigned_areas WHERE area_id = 541
+                    ) AS existing_users
                 )
             """)
             cursor.execute("UPDATE accounts_user_assigned_areas SET area_id = 541 WHERE area_id = 566")

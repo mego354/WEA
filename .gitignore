@@ -1,4 +1,4 @@
-﻿# Byte-compiled / optimized / DLL files
+# Byte-compiled / optimized / DLL files
 __pycache__/
 *.py[cod]
 *$py.class
@@ -51,10 +51,16 @@ cover/
 
 # Django stuff:
 *.log
+logs/
 local_settings.py
 
-# Environments
+# Environments & Secret Configs (NEVER commit credentials)
 .env
+.env.*
+!.env.example
+!.env.*.example
+env.txt
+.my.cnf
 .venv
 env/
 venv/
@@ -76,9 +82,18 @@ Thumbs.db
 scratch/
 migration/
 backups/
+db.sqlite3
+*.sqlite3
 *.sqlite3-backup
 *copy*.sqlite3
 *.sqlite3.local_safe_backup
+*.sqlite3-journal
+*.sqlite3-wal
+*.sqlite3-shm
+*.sql
+*.sql.gz
+*.sql.gz.enc
+*.sha256
 
 # Firebase & Push Secrets (Never commit credentials)
 secrets/
@@ -91,5 +106,4 @@ reports/wea/
 
 # Source business data - keep locally, not in Git
 wea data/
-*.sqlite3-journal
 

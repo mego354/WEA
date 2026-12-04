@@ -552,7 +552,7 @@
                                 <span class="admin-pill admin-pill-success">معتمد</span>
                             {% elif v.approval_status == 'pending' %}
                                 <span class="admin-pill admin-pill-warning">قيد المراجعة</span>
-                            {% elif v.approval_status == 'rejected' %}
+                            {% elif v.approval_status == 'disapproved' %}
                                 <span class="admin-pill admin-pill-danger">مرفوض</span>
                             {% else %}
                                 <span class="admin-pill admin-pill-neutral">{{ v.get_approval_status_display|default:v.approval_status }}</span>

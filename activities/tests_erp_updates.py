@@ -664,8 +664,9 @@ class ApprovedErpUpdatesTests(TestCase):
         with self.assertRaises(ValidationError):
             dup_candidate.clean()
 
-        # DB UniqueConstraint rejects raw second open visit for same owner (inside savepoint)
-        with self.assertRaises(IntegrityError):
+        # Application-level select_for_update() guard in Visit.save() (and DB constraint on SQLite)
+        # rejects raw second open visit for same owner across both SQLite and MySQL
+        with self.assertRaises((ValidationError, IntegrityError)):
             with transaction.atomic():
                 Visit.objects.create(
                     contact=self.c_nasr_lead, owner=self.superadmin, date=today, status='started', ended_at=None
