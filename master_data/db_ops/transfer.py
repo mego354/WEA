@@ -194,6 +194,12 @@ def transfer_sqlite_to_mysql(
         raise RuntimeError(f"Source SQLite failed PRAGMA integrity_check: {integrity}")
 
     src_tables = _get_sqlite_tables_and_columns(scur)
+    if not src_tables:
+        sconn.close()
+        raise RuntimeError(
+            f"SAFETY BLOCK: Source SQLite file '{src_path}' contains 0 tables (it is an empty file). "
+            "Verify you passed the path to your real populated .sqlite3 backup."
+        )
     src_counts = {t: int(scur.execute(f'SELECT COUNT(*) FROM "{t}"').fetchone()[0]) for t in src_tables}
     total_src_rows = sum(src_counts.values())
 
