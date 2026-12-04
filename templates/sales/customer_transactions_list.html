@@ -92,6 +92,8 @@
             <form method="GET" class="flex-1 min-w-[220px] max-w-md relative">
                 {% if selected_customer_id %}<input type="hidden" name="customer_id" value="{{ selected_customer_id }}">{% endif %}
                 {% if selected_type %}<input type="hidden" name="type" value="{{ selected_type }}">{% endif %}
+                {% for uid in selected_responsible_ids %}<input type="hidden" name="responsible_user" value="{{ uid }}">{% endfor %}
+                {% for at in selected_account_types %}<input type="hidden" name="account_type" value="{{ at }}">{% endfor %}
                 {% for ma in selected_main_areas_chips %}<input type="hidden" name="main_area" value="{{ ma.id }}">{% endfor %}
                 {% for br in selected_bricks_chips %}<input type="hidden" name="brick" value="{{ br.id }}">{% endfor %}
                 {% if active_preset and active_preset != 'all_time' %}<input type="hidden" name="preset" value="{{ active_preset }}">{% endif %}
@@ -107,50 +109,6 @@
             </div>
         </div>
     </div>
-
-    <!-- Slide-out Filter Drawer (Contacts Style & Motion) -->
-    <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
-    <aside id="filterDrawer" class="erp-filter-drawer" role="dialog" aria-modal="true">
-        <div class="px-5 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50/70">
-            <div class="flex items-center gap-2">
-                <h2 class="text-sm font-bold text-slate-900">فلتر</h2>
-                {% if active_filters %}<span class="bg-brand-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">{{ active_filters|length }}</span>{% endif %}
-            </div>
-            <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70 transition-colors" aria-label="إغلاق">
-                <span class="material-symbols-outlined text-lg">arrow_forward</span>
-            </button>
-        </div>
-        <form method="GET" class="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
-            {% if search_query %}<input type="hidden" name="search" value="{{ search_query }}">{% endif %}
-            <div>
-                <label class="mat-like-label">العميل</label>
-                <select name="customer_id" data-smart-select="true" data-search-url="{% url 'sales_customers_search_api' %}?scope_model=customeraccount" data-search-placeholder="بحث عن عميل..." class="mat-like-control">
-                    <option value="">جميع العملاء</option>
-                    {% for c in customers %}
-                    <option value="{{ c.id }}" data-subtext="#{{ c.serial_num }}{% if c.area %} | {{ c.area.name }}{% endif %}" data-search="{{ c.serial_num }} {{ c.code }} {{ c.area.name|default:'' }}" {% if selected_customer_id|stringformat:"s" == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div>
-                <label class="mat-like-label">نوع القيد</label>
-                <select name="type" class="mat-like-control">
-                    <option value="">الكل (مدين ودائن)</option>
-                    <option value="debit" {% if selected_type == 'debit' %}selected{% endif %}>مدين (فاتورة)</option>
-                    <option value="credit" {% if selected_type == 'credit' %}selected{% endif %}>دائن (تحصيل / مرتجع)</option>
-                </select>
-            </div>
-            {% url 'contacts_search_areas_api' as ctx_areas_url %}
-            {% url 'contacts_search_bricks_api' as ctx_bricks_url %}
-            {% include 'components/area_brick_multiselect.html' with component_id='cust_tx' area_field_name='main_area' brick_field_name='brick' areas_api_url=ctx_areas_url bricks_api_url=ctx_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
-            <div>
-                {% include 'components/date_range_filter.html' with date_from=date_from date_to=date_to active_preset=active_preset|default:'all_time' %}
-            </div>
-            <div class="pt-4 border-t border-slate-100 flex items-center gap-2">
-                <button type="submit" class="flex-1 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors">تطبيق</button>
-                <a href="{% url 'customer_transactions_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-colors">إعادة تعيين</a>
-            </div>
-        </form>
-    </aside>
 
     <!-- Active Filter Chips Bar -->
     {% include 'components/active_filters.html' %}
@@ -240,4 +198,75 @@
     </div>
 
 </div>
+
+<!-- SLIDE-OUT FILTER DRAWER (Unified .erp-filter-drawer — Contacts Style) -->
+<div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+<aside id="filterDrawer" class="erp-filter-drawer" role="dialog" aria-modal="true">
+    <!-- Drawer Header -->
+    <div class="h-16 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
+        <div class="flex items-center gap-2">
+            <h2 class="text-base font-bold text-brand-600">فلتر</h2>
+            <span class="min-w-[20px] h-5 px-1.5 rounded-full bg-brand-500 text-white text-[11px] font-bold flex items-center justify-center">
+                {{ active_filters|length }}
+            </span>
+        </div>
+        <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
+            <span class="material-symbols-outlined text-xl">arrow_forward</span>
+        </button>
+    </div>
+
+    <!-- Drawer Body Form -->
+    <form method="GET" class="flex-1 overflow-y-auto p-5 space-y-4">
+        {% if search_query %}<input type="hidden" name="search" value="{{ search_query }}">{% endif %}
+
+        <!-- العميل -->
+        <div>
+            <label class="mat-like-label">العميل</label>
+            <select name="customer_id" data-smart-select="true" data-search-url="{% url 'sales_customers_search_api' %}?scope_model=customeraccount" data-search-placeholder="بحث عن عميل..." class="mat-like-control">
+                <option value="">جميع العملاء</option>
+                {% for c in customers %}
+                <option value="{{ c.id }}" data-subtext="#{{ c.serial_num }}{% if c.area %} | {{ c.area.name }}{% endif %}" data-search="{{ c.serial_num }} {{ c.code }} {{ c.area.name|default:'' }}" {% if selected_customer_id|stringformat:"s" == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>
+                {% endfor %}
+            </select>
+        </div>
+
+        <!-- نوع القيد -->
+        <div>
+            <label class="mat-like-label">نوع القيد</label>
+            <select name="type" class="mat-like-control">
+                <option value="">الكل (مدين ودائن)</option>
+                <option value="debit" {% if selected_type == 'debit' %}selected{% endif %}>مدين (فاتورة)</option>
+                <option value="credit" {% if selected_type == 'credit' %}selected{% endif %}>دائن (تحصيل / مرتجع)</option>
+            </select>
+        </div>
+
+        {% if can_filter_users %}
+        <!-- المسؤول (اختيار متعدد - حسب نطاق البيانات) -->
+        {% include 'components/choice_multiselect.html' with component_id='cust_tx_responsible' field_name='responsible_user' label='المسؤول' options=user_options selected_items=selected_responsible_items selected_values=selected_responsible_ids placeholder='اختر المسؤول...' %}
+        {% endif %}
+
+        <!-- نوع الاكونت (اختيار متعدد) -->
+        {% include 'components/account_type_multiselect.html' with component_id='cust_tx' field_name='account_type' available_account_types=account_types selected_account_types=selected_account_types label='نوع الاكونت (اختيار متعدد)' %}
+
+        <!-- المناطق الرئيسية والخطوط الجغرافية (اختيار متعدد مشترك) -->
+        {% url 'contacts_search_areas_api' as ctx_areas_url %}
+        {% url 'contacts_search_bricks_api' as ctx_bricks_url %}
+        {% include 'components/area_brick_multiselect.html' with component_id='cust_tx' area_field_name='main_area' brick_field_name='brick' areas_api_url=ctx_areas_url bricks_api_url=ctx_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
+
+        <!-- نطاق التاريخ -->
+        <div>
+            {% include 'components/date_range_filter.html' with date_from=date_from date_to=date_to active_preset=active_preset|default:'all_time' %}
+        </div>
+
+        <!-- Buttons -->
+        <div class="pt-4 border-t border-slate-100 flex items-center gap-2">
+            <button type="submit" class="flex-1 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors">
+                تطبيق الفلتر
+            </button>
+            <a href="{% url 'customer_transactions_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-colors text-center">
+                إعادة تعيين
+            </a>
+        </div>
+    </form>
+</aside>
 {% endblock %}

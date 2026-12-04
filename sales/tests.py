@@ -2004,3 +2004,106 @@ class Phase2WorkflowIntegrityTests(TestCase):
         pr.refresh_from_db()
         self.assertEqual(pr.grand_total, Decimal('150.00'))
         self.assertEqual(po.total_returned, Decimal('150.00'))
+
+
+class CustomerTransactionsResponsibleAndAccountTypeFilterTests(TestCase):
+    """Verify 'المسؤول' (responsible_user) and 'نوع الاكونت (اختيار متعدد)' (account_type) filters
+    on /sales/customer-transactions/ and /sales/customer-transactions/export/."""
+
+    def setUp(self):
+        from sales.models import CustomerTransaction
+        self.sa_role = Role.objects.get(name='superadmin')
+        self.rep_role = Role.objects.get(name='medical_rep')
+        self.superadmin = User.objects.create_user(
+            username='ctx_flt_sa@wea.com', email='ctx_flt_sa@wea.com',
+            password='Password123!', is_superuser=True, is_staff=True, role=self.sa_role, name='SA Filter',
+        )
+        self.cairo = Area.objects.create(name='القاهرة_TXF', code='CAI_TXF')
+        self.brick_a = Area.objects.create(name='نصر_TXF', code='NSR_TXF', parent=self.cairo)
+        self.brick_b = Area.objects.create(name='معادي_TXF', code='MAD_TXF', parent=self.cairo)
+
+        self.rep_a = User.objects.create_user(
+            username='ctx_flt_repa@wea.com', email='ctx_flt_repa@wea.com',
+            password='Password123!', role=self.rep_role, name='Rep Alpha',
+        )
+        self.rep_a.assigned_areas.add(self.brick_a)
+        self.rep_b = User.objects.create_user(
+            username='ctx_flt_repb@wea.com', email='ctx_flt_repb@wea.com',
+            password='Password123!', role=self.rep_role, name='Rep Beta',
+        )
+        self.rep_b.assigned_areas.add(self.brick_b)
+
+        self.cust_pharm = Contact.objects.create(
+            name='صيدلية الأمل TXF', is_customer=True, status='customer',
+            account_type='صيدلية', area=self.cairo, brick=self.brick_a, created_by=self.rep_a,
+        )
+        self.cust_clinic = Contact.objects.create(
+            name='عيادة النور TXF', is_customer=True, status='customer',
+            account_type='عيادة', area=self.cairo, brick=self.brick_b, created_by=self.rep_b,
+        )
+        self.cust_hosp = Contact.objects.create(
+            name='مستشفى السلام TXF', is_customer=True, status='customer',
+            account_type='مستشفى', area=self.cairo, brick=self.brick_b, created_by=self.rep_b,
+        )
+
+        acc_p, _ = CustomerAccount.objects.update_or_create(customer=self.cust_pharm, defaults={'current_balance': Decimal('100.00')})
+        acc_c, _ = CustomerAccount.objects.update_or_create(customer=self.cust_clinic, defaults={'current_balance': Decimal('200.00')})
+        acc_h, _ = CustomerAccount.objects.update_or_create(customer=self.cust_hosp, defaults={'current_balance': Decimal('300.00')})
+
+        self.tx_p = CustomerTransaction.objects.create(
+            serial=880001, account=acc_p, transaction_type='debit', reason='sales',
+            debit=Decimal('100.00'), credit=Decimal('0.00'), running_balance=Decimal('100.00'),
+            transaction_date='2026-12-01', description='فاتورة صيدلية', created_by=self.rep_a,
+        )
+        self.tx_c = CustomerTransaction.objects.create(
+            serial=880002, account=acc_c, transaction_type='debit', reason='sales',
+            debit=Decimal('200.00'), credit=Decimal('0.00'), running_balance=Decimal('200.00'),
+            transaction_date='2026-12-02', description='فاتورة عيادة', created_by=self.rep_b,
+        )
+        self.tx_h = CustomerTransaction.objects.create(
+            serial=880003, account=acc_h, transaction_type='debit', reason='sales',
+            debit=Decimal('300.00'), credit=Decimal('0.00'), running_balance=Decimal('300.00'),
+            transaction_date='2026-12-03', description='فاتورة مستشفى', created_by=self.rep_b,
+        )
+
+    def test_responsible_and_multiselect_account_type_filters_and_export(self):
+        self.client.force_login(self.superadmin)
+        url = reverse('customer_transactions_list')
+
+        # Base page renders both new filter controls
+        res_all = self.client.get(url)
+        self.assertEqual(res_all.status_code, 200)
+        self.assertContains(res_all, 'نوع الاكونت (اختيار متعدد)')
+        self.assertContains(res_all, 'cust_tx_responsible_choice_wrapper')
+
+        # Filter by single account_type
+        res_at1 = self.client.get(url, {'account_type': ['صيدلية']})
+        self.assertEqual(res_at1.status_code, 200)
+        ids_at1 = [t.id for t in res_at1.context['transactions']]
+        self.assertEqual(ids_at1, [self.tx_p.id])
+
+        # Filter by multiple account_types (multi-select)
+        res_at2 = self.client.get(url, {'account_type': ['صيدلية', 'مستشفى']})
+        self.assertEqual(res_at2.status_code, 200)
+        ids_at2 = {t.id for t in res_at2.context['transactions']}
+        self.assertEqual(ids_at2, {self.tx_p.id, self.tx_h.id})
+
+        # Filter by responsible_user (Rep Alpha -> only tx_p)
+        res_rep = self.client.get(url, {'responsible_user': [str(self.rep_a.id)]})
+        self.assertEqual(res_rep.status_code, 200)
+        ids_rep = [t.id for t in res_rep.context['transactions']]
+        self.assertEqual(ids_rep, [self.tx_p.id])
+
+        # Combined responsible_user + account_type (Rep Beta + مستشفى -> only tx_h)
+        res_combo = self.client.get(url, {'responsible_user': [str(self.rep_b.id)], 'account_type': ['مستشفى']})
+        self.assertEqual(res_combo.status_code, 200)
+        ids_combo = [t.id for t in res_combo.context['transactions']]
+        self.assertEqual(ids_combo, [self.tx_h.id])
+
+        # Export endpoint honors the same filters
+        exp_resp = self.client.get(
+            reverse('customer_transactions_export'),
+            {'responsible_user': [str(self.rep_b.id)], 'account_type': ['مستشفى']},
+        )
+        self.assertEqual(exp_resp.status_code, 200)
+        self.assertIn('spreadsheetml', exp_resp['Content-Type'])

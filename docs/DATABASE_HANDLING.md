@@ -48,7 +48,10 @@ python manage.py db_status
    pip install -r requirements.txt
    ```
    *Troubleshooting Windows `mysqlclient`:* On Python 3.12/3.13 64-bit, `pip install mysqlclient` downloads a prebuilt `.whl` automatically. If `pip` tries to build from source, upgrade pip first (`python -m pip install --upgrade pip wheel`).
-3. Copy `.env.example` to `.env` and fill in your local `DB_PASSWORD` (never commit `.env`).
+3. Copy `.env.local.example` to `.env` and fill in your local `DB_PASSWORD` (never commit `.env`):
+   ```powershell
+   Copy-Item .env.local.example .env
+   ```
 4. Verify connection and health:
    ```powershell
    python manage.py db_status
@@ -160,13 +163,20 @@ Remove-Item Env:DB_ENGINE, Env:SQLITE_DB_PATH
 ## 8. PythonAnywhere Production Setup & Safe Deployment
 
 ### One-Time PythonAnywhere Setup
-1. In PythonAnywhere **Databases** tab, ensure `Projecting$WEA` exists on `Projecting.mysql.pythonanywhere-services.com`.
+1. In PythonAnywhere **Databases** tab, ensure `Projecting$WEA` exists on `Projecting.mysql.pythonanywhere-services.com`, and convert its default charset from `utf8mb3` to `utf8mb4`:
+   ```bash
+   mysql -h Projecting.mysql.pythonanywhere-services.com -u Projecting -p -e \
+     "ALTER DATABASE \`Projecting\$WEA\` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;"
+   ```
 2. In PythonAnywhere Bash, install `mysqlclient`:
    ```bash
    workon wea   # or activate your virtualenv
    pip install -r requirements.txt
    ```
-3. Create `/home/Projecting/WEA/.env` (`chmod 600`) with `DJANGO_ENV=production`, `DB_ENGINE=mysql`, `DB_HOST=Projecting.mysql.pythonanywhere-services.com`, `DB_NAME=Projecting$WEA`, `DB_USER=Projecting`, `DB_PASSWORD=<secret>`, `DJANGO_SECRET_KEY=<50+ char secret>`, `ALLOWED_HOSTS=projecting.pythonanywhere.com`, `CSRF_TRUSTED_ORIGINS=https://projecting.pythonanywhere.com`, and `DEBUG=False` (or temporary `DEBUG=True` while verifying).
+3. Copy `.env.production.example` to `/home/Projecting/WEA/.env` (`chmod 600`) and replace the `CHANGE_ME_*` secrets (`DJANGO_SECRET_KEY`, `DB_PASSWORD`). Keep single quotes around `'Projecting$WEA'` (and around `DB_PASSWORD` if it contains `$` or special characters) so Bash `source .env` does not expand them:
+   ```bash
+   cp .env.production.example .env && chmod 600 .env
+   ```
 4. Make helper scripts executable:
    ```bash
    chmod +x /home/Projecting/WEA/scripts/pa_safe_deploy.sh /home/Projecting/WEA/scripts/pa_daily_backup.sh

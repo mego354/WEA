@@ -1513,14 +1513,26 @@ def customer_transactions_list(request):
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
+        get_visible_user_filter_data,
+        resolve_scoped_responsible_filter,
+        scope_customers_for_responsible_users,
     )
     from master_data.date_filter_utils import resolve_date_range
+    from master_data.services import SettingsService
 
     customer_id_int = parse_single_int(request.GET, 'customer_id', 'customer')
     customer_id = str(customer_id_int) if customer_id_int else ''
     tx_type = request.GET.get('type')
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
+
+    raw_account_types = request.GET.getlist('account_type') or request.GET.getlist('account_type[]')
+    selected_account_types = []
+    for at in raw_account_types:
+        for p in str(at).split(','):
+            p = p.strip()
+            if p and p != 'all' and p not in selected_account_types:
+                selected_account_types.append(p)
 
     qs = get_scoped_queryset(
         CustomerTransaction.objects.select_related(
@@ -1542,6 +1554,35 @@ def customer_transactions_list(request):
         qs = qs.filter(transaction_type=tx_type)
         tx_label = 'مدين (فاتورة)' if tx_type == 'debit' else 'دائن (تحصيل / مرتجع)'
         active_filters.append({'label': 'النوع', 'value': tx_label, 'param': 'type'})
+
+    _, visible_users_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'sales', include_role_label=True
+    )
+    resp_chip_param = 'responsible_user' if request.GET.getlist('responsible_user') else (
+        'user_id' if request.GET.getlist('user_id') else 'responsible_user'
+    )
+    qs, auth_responsible_users, selected_responsible_ids, selected_responsible_items, responsible_chips = resolve_scoped_responsible_filter(
+        request,
+        qs,
+        'sales',
+        'customertransaction',
+        param_names=('responsible_user', 'user_id'),
+        chip_label='المسؤول',
+        chip_param=resp_chip_param,
+        visible_users_map=visible_users_map,
+        user_options=user_options,
+    )
+    active_filters.extend(responsible_chips)
+
+    if selected_account_types:
+        qs = qs.filter(account__customer__account_type__in=selected_account_types)
+        for at in selected_account_types:
+            active_filters.append({
+                'label': 'نوع الاكونت',
+                'value': at,
+                'param': 'account_type',
+                'remove_value': at,
+            })
 
     main_area_ids, brick_ids, selected_main_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
         request, 'sales',
@@ -1569,8 +1610,13 @@ def customer_transactions_list(request):
         qs = filter_by_arabic_search(qs, search, ['serial', 'description', 'account__customer__name'])
         active_filters.append({'label': 'بحث', 'value': search, 'param': 'search'})
 
-    customers = get_bounded_select_options(
+    customers_qs = scope_customers_for_responsible_users(
         ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales'),
+        auth_responsible_users,
+        context_module='sales',
+    )
+    customers = get_bounded_select_options(
+        customers_qs,
         selected_id=customer_id,
         limit=100,
     )
@@ -1596,6 +1642,12 @@ def customer_transactions_list(request):
         'customers': customers,
         'selected_customer_id': customer_id,
         'selected_type': tx_type,
+        'can_filter_users': can_filter_users,
+        'user_options': user_options,
+        'selected_responsible_ids': selected_responsible_ids,
+        'selected_responsible_items': selected_responsible_items,
+        'account_types': SettingsService.get_account_type_names(request=request),
+        'selected_account_types': selected_account_types,
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
         'active_preset': active_preset,
@@ -1619,6 +1671,8 @@ def customer_transactions_export(request):
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
+        get_visible_user_filter_data,
+        resolve_scoped_responsible_filter,
     )
     from master_data.date_filter_utils import resolve_date_range
 
@@ -1627,6 +1681,15 @@ def customer_transactions_export(request):
     reason_filter = request.GET.get('reason', '').strip()
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
+
+    raw_account_types = request.GET.getlist('account_type') or request.GET.getlist('account_type[]')
+    selected_account_types = []
+    for at in raw_account_types:
+        for p in str(at).split(','):
+            p = p.strip()
+            if p and p != 'all' and p not in selected_account_types:
+                selected_account_types.append(p)
+
     main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
         request, 'sales',
         area_params=('main_area', 'area_id', 'governorate'),
@@ -1645,6 +1708,22 @@ def customer_transactions_export(request):
         qs = qs.filter(transaction_type=tx_type)
     if reason_filter and reason_filter != 'all':
         qs = qs.filter(reason=reason_filter)
+
+    _, visible_users_map, user_options, _ = get_visible_user_filter_data(
+        request.user, 'sales', include_role_label=True
+    )
+    qs, _, _, _, _ = resolve_scoped_responsible_filter(
+        request,
+        qs,
+        'sales',
+        'customertransaction',
+        param_names=('responsible_user', 'user_id'),
+        visible_users_map=visible_users_map,
+        user_options=user_options,
+    )
+    if selected_account_types:
+        qs = qs.filter(account__customer__account_type__in=selected_account_types)
+
     if main_area_ids:
         qs = qs.filter(build_contact_area_q(main_area_ids, prefix='account__customer', include_addresses=False))
     if brick_ids:

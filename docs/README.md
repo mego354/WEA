@@ -15,6 +15,7 @@ Every contributor and AI agent must consult these documents before modifying sys
 | [**UI_UX_GUIDE.md**](UI_UX_GUIDE.md) | Arabic RTL design system, compact UI standards, drawer filter persistence, table column manager, and mobile patterns. |
 | [**CODING_STANDARDS.md**](CODING_STANDARDS.md) | Engineering standards, IDOR prevention, concurrency locking (`select_for_update`), transaction safety, and clean code principles. |
 | [**TESTING.md**](TESTING.md) | Test suite architecture across all 11 apps, test execution commands, coverage inventory, and testing standards. |
+| [**DATABASE_HANDLING.md**](DATABASE_HANDLING.md) | Practical guide for MySQL (`mysqlclient`) & SQLite switching, local/PythonAnywhere `.env` setup, backups, retention, bidirectional `db_transfer`, safe deploys, and emergency recovery. |
 | [**DEPLOYMENT.md**](DEPLOYMENT.md) | Installation instructions, environment variables, Linux/PythonAnywhere deployment, static file management, and backups. |
 | [**WEA_DATA_RESET_AND_REIMPORT_GUIDE.md**](WEA_DATA_RESET_AND_REIMPORT_GUIDE.md) | Step-by-step runbook for resetting business data (`wea_reset`), re-importing Excel datasets (`wea_import`), reconciling financials (`wea_reconcile`), and restoring backups. |
 | [**API_REFERENCE.md**](API_REFERENCE.md) | Specifications for JSON and AJAX endpoints, request/response contracts, and error responses. |
