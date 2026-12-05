@@ -17,9 +17,9 @@ Use this short checklist every time you deploy or sync your local database.
 
 ### 2. On PythonAnywhere (Bash)
 - [ ] First-time check: verify `.env` has all 4 `CLOUDFLARE_R2_*` keys, `MEDIA_STORAGE_MODE=r2_strict`, and `FIREBASE_SERVICE_ACCOUNT_PATH`.
-- [ ] Run safe deploy (pulls code, backs up MySQL, migrates, collects static, reloads site):
+- [ ] Run safe deploy with `bash` (no `chmod` needed; ignores untracked `media/` uploads; pulls code, backs up MySQL, migrates, collects static, reloads site):
   ```bash
-  INSTALL_DEPS=1 /home/Projecting/WEA/scripts/pa_safe_deploy.sh
+  INSTALL_DEPS=1 bash /home/Projecting/WEA/scripts/pa_safe_deploy.sh
   ```
 - [ ] Sync permissions (if any new permissions were added):
   ```bash

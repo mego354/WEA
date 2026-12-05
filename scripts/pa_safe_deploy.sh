@@ -14,7 +14,11 @@ mkdir -p "${BACKUP_DIR}"
 chmod 700 "${BACKUP_DIR}"
 
 if [ ! -x "${VENV_PYTHON}" ]; then
-  VENV_PYTHON="$(command -v python3)"
+  if [ -x "/home/Projecting/.virtualenvs/myenv/bin/python" ]; then
+    VENV_PYTHON="/home/Projecting/.virtualenvs/myenv/bin/python"
+  else
+    VENV_PYTHON="$(command -v python3)"
+  fi
 fi
 
 cd "${PROJECT_DIR}"
@@ -31,12 +35,12 @@ if [ "${DJANGO_ENV:-}" != "production" ]; then
   exit 1
 fi
 
-echo "=== 1. Verifying Git branch and clean working tree ==="
+echo "=== 1. Verifying Git branch and clean tracked working tree ==="
 CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 echo "Branch: ${CURRENT_BRANCH}"
-if [ -n "$(git status --porcelain)" ]; then
-  echo "ERROR: Working tree is not clean. Commit or stash changes before deploying." >&2
-  git status -s
+if [ -n "$(git status --porcelain --untracked-files=no)" ]; then
+  echo "ERROR: Tracked files have uncommitted changes. Commit, stash, or reset them before deploying." >&2
+  git status -s --untracked-files=no
   exit 1
 fi
 

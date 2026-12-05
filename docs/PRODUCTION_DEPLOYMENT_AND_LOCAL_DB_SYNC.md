@@ -32,9 +32,12 @@ Open `/home/Projecting/WEA/.env` on PythonAnywhere and make sure these exist **b
 > **Why?** Production now requires Cloudflare R2 and refuses to start without the 4 R2 keys. Also rotate your PythonAnywhere MySQL password if you haven't already.
 
 ### Step 3: Run the Safe Deploy Script on PythonAnywhere (Bash)
+Always invoke with `bash` (no `chmod +x` needed, so Git never complains about file-mode changes):
 ```bash
-INSTALL_DEPS=1 /home/Projecting/WEA/scripts/pa_safe_deploy.sh
+INSTALL_DEPS=1 bash /home/Projecting/WEA/scripts/pa_safe_deploy.sh
 ```
+*(Note: The script ignores untracked files like uploaded `media/` attachments, so real production uploads are preserved and never block deployment.)*
+
 This single script automatically:
 1. Pulls the latest code from `main` (without touching `.env` or your database).
 2. Creates and verifies a full MySQL backup in `/home/Projecting/backups/db/`.
