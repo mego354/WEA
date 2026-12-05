@@ -45,13 +45,13 @@ This single script automatically:
 ### Step 4: Update Permissions on PythonAnywhere (Bash)
 ```bash
 cd /home/Projecting/WEA
-/home/Projecting/.virtualenvs/wea/bin/python manage.py setup_permissions
+/home/Projecting/.virtualenvs/myenv/bin/python manage.py setup_permissions
 ```
 
 ### Step 5: Add the Push Retry Task (One-Time Setup in PythonAnywhere Tasks Tab)
 Add a **Scheduled Task** (or Always-On Task with `--loop`) running:
 ```bash
-/home/Projecting/.virtualenvs/wea/bin/python /home/Projecting/WEA/manage.py process_push_queue
+/home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py process_push_queue
 ```
 
 ### Step 6: Quick Check
@@ -68,7 +68,7 @@ Your local PC already uses **MySQL (`wea_local`)**, just like PythonAnywhere —
 ### Step 1: Create a Backup on PythonAnywhere (Bash)
 ```bash
 cd /home/Projecting/WEA
-/home/Projecting/.virtualenvs/wea/bin/python manage.py db_backup --label sync-to-local
+/home/Projecting/.virtualenvs/myenv/bin/python manage.py db_backup --label sync-to-local
 ls -1t /home/Projecting/backups/db/mysql_sync-to-local_*.sql.gz | head -n 1
 ```
 *(This is 100% read-only on your live database and does not stop the website.)*
@@ -106,12 +106,12 @@ What this script does automatically:
 Run these **read-only** preview commands on PythonAnywhere first:
 ```bash
 cd /home/Projecting/WEA
-/home/Projecting/.virtualenvs/wea/bin/python manage.py audit_r2_media
-/home/Projecting/.virtualenvs/wea/bin/python manage.py migrate_media_to_r2 --dry-run --verify
+/home/Projecting/.virtualenvs/myenv/bin/python manage.py audit_r2_media
+/home/Projecting/.virtualenvs/myenv/bin/python manage.py migrate_media_to_r2 --dry-run --verify
 ```
 Only after reviewing the preview, upload missing local files to R2 (does **not** delete local files):
 ```bash
-/home/Projecting/.virtualenvs/wea/bin/python manage.py migrate_media_to_r2 --verify
+/home/Projecting/.virtualenvs/myenv/bin/python manage.py migrate_media_to_r2 --verify
 ```
 
 ---
@@ -123,7 +123,7 @@ Only after reviewing the preview, upload missing local files to R2 (does **not**
 cd /home/Projecting/WEA
 git log -n 5 --oneline
 git checkout <PREVIOUS_GOOD_COMMIT>
-/home/Projecting/.virtualenvs/wea/bin/python manage.py collectstatic --noinput
+/home/Projecting/.virtualenvs/myenv/bin/python manage.py collectstatic --noinput
 touch /var/www/projecting_pythonanywhere_com_wsgi.py
 ```
 

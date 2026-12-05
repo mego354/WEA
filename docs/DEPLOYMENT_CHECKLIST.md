@@ -23,7 +23,7 @@ Use this short checklist every time you deploy or sync your local database.
   ```
 - [ ] Sync permissions (if any new permissions were added):
   ```bash
-  /home/Projecting/.virtualenvs/wea/bin/python /home/Projecting/WEA/manage.py setup_permissions
+  /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py setup_permissions
   ```
 
 ### 3. Quick Verify
@@ -37,7 +37,7 @@ Use this short checklist every time you deploy or sync your local database.
 ### 1. On PythonAnywhere (Bash)
 - [ ] Create backup:
   ```bash
-  /home/Projecting/.virtualenvs/wea/bin/python /home/Projecting/WEA/manage.py db_backup --label sync-to-local
+  /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py db_backup --label sync-to-local
   ```
 
 ### 2. On Windows (PowerShell)
