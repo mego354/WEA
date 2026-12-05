@@ -22,6 +22,7 @@ Use this short checklist every time you deploy or sync your local database.
   git pull --ff-only origin main
   ```
   ```bash
+  sed -i 's/\r$//' /home/Projecting/WEA/.env
   INSTALL_DEPS=1 bash /home/Projecting/WEA/scripts/pa_safe_deploy.sh
   ```
 - [ ] Sync permissions (if any new permissions were added):
