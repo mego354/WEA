@@ -11,7 +11,7 @@ Use this short checklist every time you deploy or sync your local database.
 - [ ] Commit & push:
   ```powershell
   git add .
-  git commit -m "fix notifications 2"
+  git commit -m "Your change summary"
   git push origin main
   ```
 
