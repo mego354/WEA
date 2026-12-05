@@ -1,12 +1,16 @@
 """
 Pluggable Notification Delivery Channels.
-- InAppDatabaseChannel: Active primary channel (persists Notification rows in DB).
-- ExternalPushChannelAdapter: Active FCM HTTP v1 / APNs push delivery channel for registered
-  Capacitor Android & iOS devices (NotificationDevice).
+- InAppDatabaseChannel: Active primary channel (persists Notification rows in DB and guarantees
+  hydrated .pk on both MySQL and SQLite before push dispatch).
+- ExternalPushChannelAdapter: DB-backed queueable FCM HTTP v1 push delivery channel with
+  idempotency, bounded fast-path dispatch, and automatic retry scheduling via `process_push_queue`.
 """
 
 import logging
 from typing import Dict, List
+
+from django.conf import settings
+from django.db import connection, transaction
 
 from .fcm_provider import FCMProvider
 
@@ -29,22 +33,33 @@ class InAppDatabaseChannel(BaseNotificationChannel):
         from .models import Notification
         if not notifications:
             return 0
-        created = Notification.objects.bulk_create(notifications, batch_size=200)
-        return len(created)
+        # MySQL (and older SQLite < 3.35) does not support INSERT ... RETURNING, so bulk_create()
+        # leaves notif.pk = None. Hydrate primary keys inside a single atomic block so downstream
+        # push channels always receive valid Notification.pk for /notifications/<pk>/open/ & FKs.
+        if connection.features.can_return_rows_from_bulk_insert:
+            created = Notification.objects.bulk_create(notifications, batch_size=200)
+            return len(created)
+
+        with transaction.atomic():
+            for notif in notifications:
+                notif.save(force_insert=True)
+        return len(notifications)
 
 
 class ExternalPushChannelAdapter(BaseNotificationChannel):
     """
-    Capacitor FCM HTTP v1 / APNs native push delivery channel.
-    Reads active NotificationDevice rows for all recipients, sends structured deep-link payloads,
-    handles invalid/expired tokens automatically, and records PushDeliveryAttempt rows.
-    Never reports a notification as pushed if the provider skipped or rejected it.
+    Capacitor FCM HTTP v1 native push delivery channel.
+    1. Persists a PushDeliveryAttempt queue row (status='pending') per (notification, active_device)
+       with an idempotency key so committed notifications are never silently lost.
+    2. Performs a bounded fast-path delivery attempt (short timeout, capped per WSGI request) so
+       user-facing HTTP requests stay responsive; any transient failure or overflow remains
+       queued for `python manage.py process_push_queue` with exponential backoff.
     """
     channel_name = 'external_push'
     is_enabled = True
 
     def deliver(self, notifications: List) -> int:
-        from .models import NotificationDevice
+        from .models import NotificationDevice, PushDeliveryAttempt
 
         if not notifications:
             return 0
@@ -67,8 +82,10 @@ class ExternalPushChannelAdapter(BaseNotificationChannel):
         for dev in active_devices:
             devices_by_user.setdefault(dev.user_id, []).append(dev)
 
+        fast_path_limit = int(getattr(settings, 'PUSH_SYNC_FAST_PATH_MAX_DEVICES', 5))
+        fast_path_timeout = (3, 5)
         pushed_count = 0
-        # Deduplicate within the same batch per (device_id, dedupe_key or notification_id)
+        attempted_sync = 0
         seen_dispatches = set()
 
         for notif in notifications:
@@ -77,9 +94,23 @@ class ExternalPushChannelAdapter(BaseNotificationChannel):
                 continue
 
             notif_id_str = str(notif.pk or '')
-            target_url = (notif.action_url or '').strip()
+            target_url = (notif.action_url or '').strip()[:500]
             if not target_url:
                 target_url = f"/notifications/{notif_id_str}/open/" if notif_id_str else '/notifications/'
+
+            payload_snapshot = {
+                'title': (notif.title or '')[:200],
+                'body': (notif.body or '')[:2000],
+                'notification_id': notif_id_str,
+                'event_type': (notif.event_code or 'system')[:100],
+                'route_key': (notif.route_key or '')[:80],
+                'object_type': (notif.target_model or '')[:80],
+                'object_id': str(notif.target_object_id or ''),
+                'target_url': target_url,
+                'module': (notif.module or 'general')[:40],
+                'severity': (notif.severity or 'info')[:20],
+                'extra_data': notif.metadata if isinstance(notif.metadata, dict) else {},
+            }
 
             for device in user_devices:
                 dispatch_key = (device.id, notif.dedupe_key or notif_id_str or notif.title)
@@ -87,23 +118,42 @@ class ExternalPushChannelAdapter(BaseNotificationChannel):
                     continue
                 seen_dispatches.add(dispatch_key)
 
-                result = FCMProvider.send_to_device(
+                idem_key = f"push:{notif_id_str or notif.dedupe_key}:dev:{device.id}"[:180]
+                if notif_id_str and PushDeliveryAttempt.objects.filter(idempotency_key=idem_key).exists():
+                    continue
+
+                attempt = PushDeliveryAttempt.objects.create(
+                    notification=notif if notif.pk else None,
                     device=device,
-                    title=notif.title,
-                    body=notif.body,
-                    notification_obj=notif if notif.pk else None,
-                    notification_id=notif_id_str,
-                    event_type=notif.event_code,
-                    route_key=notif.route_key or '',
-                    object_type=notif.target_model or '',
-                    object_id=str(notif.target_object_id or ''),
+                    recipient=device.user,
+                    provider=device.provider,
+                    status='pending',
                     target_url=target_url,
-                    module=notif.module or 'general',
-                    severity=notif.severity or 'info',
-                    extra_data=notif.metadata if isinstance(notif.metadata, dict) else None,
+                    idempotency_key=idem_key,
+                    payload_snapshot=payload_snapshot,
                 )
-                if result.get('success'):
-                    pushed_count += 1
+
+                if attempted_sync < fast_path_limit:
+                    attempted_sync += 1
+                    result = FCMProvider.send_to_device(
+                        device=device,
+                        title=notif.title,
+                        body=notif.body,
+                        notification_obj=notif if notif.pk else None,
+                        notification_id=notif_id_str,
+                        event_type=notif.event_code,
+                        route_key=notif.route_key or '',
+                        object_type=notif.target_model or '',
+                        object_id=str(notif.target_object_id or ''),
+                        target_url=target_url,
+                        module=notif.module or 'general',
+                        severity=notif.severity or 'info',
+                        extra_data=notif.metadata if isinstance(notif.metadata, dict) else None,
+                        attempt=attempt,
+                        timeout=fast_path_timeout,
+                    )
+                    if result.get('success'):
+                        pushed_count += 1
 
         return pushed_count
 

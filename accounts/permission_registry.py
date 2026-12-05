@@ -522,6 +522,9 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('notifications:notifications/view', 'عرض وقراءة الإشعارات الواردة', 'read'),
                     ('notifications:rules/manage', 'إدارة وضبط قواعد الإشعارات في إعدادات الأدوار', 'admin'),
+                    ('notifications:push/test', 'إرسال إشعار Push تجريبي لأجهزتي المسجلة', 'create'),
+                    ('notifications:push/diagnostics', 'عرض تشخيصات وحالة مزود Push وسجلات الإرسال', 'admin'),
+                    ('notifications:devices/manage', 'إدارة وعرض أجهزة الإشعارات المسجلة', 'admin'),
                 ]
             }
         }

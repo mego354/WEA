@@ -102,8 +102,8 @@ class Notification(models.Model):
         verbose_name_plural = 'الإشعارات'
         ordering = ['-created_at', '-id']
         indexes = [
-            models.Index(fields=['recipient', 'is_read', '-created_at'], name='notif_recip_read_created_idx'),
-            models.Index(fields=['recipient', '-created_at'], name='notif_recip_created_idx'),
+            models.Index(fields=['recipient', 'is_read', '-created_at', '-id'], name='notif_recip_read_created_idx'),
+            models.Index(fields=['recipient', '-created_at', '-id'], name='notif_recip_created_idx'),
             models.Index(fields=['recipient', 'dedupe_key'], name='notif_recip_dedupe_idx'),
         ]
 
@@ -172,9 +172,13 @@ class PushDeliveryAttempt(models.Model):
     Never stores private keys or raw unmasked tokens in error logs.
     """
     STATUS_CHOICES = [
-        ('sent', 'تم الإرسال للمزود (Sent)'),
-        ('failed', 'فشل الإرسال (Failed)'),
+        ('pending', 'قيد الانتظار في الطابور (Pending)'),
+        ('retrying', 'بانتظار إعادة المحاولة (Retrying)'),
+        ('sent', 'تم القبول من FCM (Accepted by FCM)'),
+        ('failed', 'فشل مؤقت (Failed)'),
+        ('failed_permanent', 'فشل دائم (Permanent Failure)'),
         ('invalid_token', 'رمز جهاز غير صالح أو منتهي (Invalid Token)'),
+        ('dead_letter', 'فشل بعد استنفاد المحاولات (Dead Letter)'),
         ('skipped', 'تم التخطي - المزود غير مفعل (Skipped)'),
     ]
 
@@ -199,17 +203,29 @@ class PushDeliveryAttempt(models.Model):
         verbose_name='المستلم',
     )
     provider = models.CharField(max_length=20, default='fcm', verbose_name='المزود')
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, db_index=True, verbose_name='الحالة')
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_index=True, verbose_name='الحالة')
     target_url = models.CharField(max_length=500, blank=True, default='', verbose_name='الرابط المستهدف')
     provider_message_id = models.CharField(max_length=255, blank=True, default='', verbose_name='معرف رسالة المزود')
     error_code = models.CharField(max_length=100, blank=True, default='', verbose_name='كود الخطأ')
     error_message = models.TextField(blank=True, default='', verbose_name='تفاصيل الخطأ')
-    created_at = models.DateTimeField(auto_now_add=True, db_index=True, verbose_name='وقت المحاولة')
+    attempt_count = models.PositiveIntegerField(default=0, verbose_name='عدد المحاولات')
+    max_attempts = models.PositiveIntegerField(default=5, verbose_name='الحد الأقصى للمحاولات')
+    next_retry_at = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name='موعد المحاولة القادمة')
+    last_attempt_at = models.DateTimeField(null=True, blank=True, verbose_name='وقت آخر محاولة')
+    locked_at = models.DateTimeField(null=True, blank=True, db_index=True, verbose_name='وقت قفل المعالجة')
+    idempotency_key = models.CharField(max_length=180, blank=True, default='', db_index=True, verbose_name='مفتاح منع التكرار')
+    payload_snapshot = models.JSONField(default=dict, blank=True, verbose_name='نسخة بيانات الحمولة')
+    opened_at = models.DateTimeField(null=True, blank=True, verbose_name='وقت الفتح من المستخدم')
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True, verbose_name='وقت الإنشاء')
+    updated_at = models.DateTimeField(auto_now=True, verbose_name='آخر تحديث')
 
     class Meta:
         verbose_name = 'سجل محاولة إرسال Push'
         verbose_name_plural = 'سجلات محاولات إرسال Push'
         ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['status', 'next_retry_at'], name='push_attempt_queue_idx'),
+        ]
 
     def __str__(self):
         return f"PushAttempt({self.status}) -> {self.recipient} [{self.provider}]"

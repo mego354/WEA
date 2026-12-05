@@ -160,10 +160,19 @@ def logout_view(request):
             or request.GET.get('device_token')
             or ''
         ).strip()
-        if device_token:
+        device_uid = (
+            request.POST.get('device_uid')
+            or request.GET.get('device_uid')
+            or ''
+        ).strip()
+        if device_token or device_uid:
             try:
                 from notifications.services import NotificationService
-                NotificationService.unregister_device(request.user, device_token)
+                NotificationService.unregister_device(
+                    request.user,
+                    device_token=device_token,
+                    device_uid=device_uid,
+                )
             except Exception:
                 pass
         AuditLogService.log(

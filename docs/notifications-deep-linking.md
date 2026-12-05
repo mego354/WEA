@@ -382,3 +382,14 @@ Verify across all 3 states on both Android and iOS:
 | `SENDER_ID_MISMATCH` in `recent_attempts` | `google-services.json` Firebase project differs from Django `FIREBASE_PROJECT_ID` | Align both to the exact same Firebase project and re-register device. |
 | Notification tap opens homepage instead of target record | Native cold-start intent not forwarded to WebView | Forward `data.open_url` via `window.__ERP_PENDING_DEEP_LINK__` or `AndroidPush.consumePendingDeepLink()` (Section 9). |
 | `403 CSRF Failed` on `devices/register/` | `X-CSRFToken` header missing or cookie blocked | Ensure WebView loads `https://projecting.pythonanywhere.com` same-origin with cookies enabled and `notifications_client.js` sends `X-CSRFToken`. |
+
+
+---
+
+## 17. Reliability, MySQL & Security Hardening (Implemented)
+
+- **MySQL Primary-Key Hydration (`notifications/channels.py`):** When `connection.features.can_return_rows_from_bulk_insert` is `False` (MySQL), `InAppDatabaseChannel` saves each `Notification` inside a single `transaction.atomic()` block so `notif.pk` is always hydrated before push dispatch (`PushDeliveryAttempt.notification_id` is populated and `open_url` always points to `/notifications/<pk>/open/`).
+- **DB-Backed Retry Queue & Dead-Letter (`notifications/models.py`, `notifications/fcm_provider.py`, `process_push_queue`):** Every `(notification, device)` creates an idempotent `PushDeliveryAttempt(status='pending')` with `payload_snapshot`. Fast-path sync delivery uses bounded timeouts (`(3, 5)`s) capped per request; transient FCM 429/5xx/network failures transition to `retrying` with bounded exponential backoff (`30s` → `1h`, max 5 attempts) and `dead_letter` when exhausted. Run `python manage.py process_push_queue` via PythonAnywhere Scheduled Task (or `--loop` on Always-On Task).
+- **Firebase Validation & Auth (`notifications/fcm_provider.py`, `db_deploy_check`):** Removed broken `PyJWT` fallback; uses `google-auth` exclusively and classifies OAuth errors as `FCMAuthError` (`failed_permanent`). `python manage.py db_deploy_check` fails in production if Firebase credentials, `google-auth`, or project ID matching fail.
+- **Synchronous `POST /logout/` & Device Ownership Audit:** Sidebar/mobile logout forms in `base.html` submit `POST /logout/` with hidden `device_token` and `device_uid` inputs populated by `notifications_client.js`, deactivating the device before session flush. Device token transfers across users are logged as `PUSH_DEVICE_REASSIGNED` in `SecurityAuditLog`.
+- **RBAC & Rate Limits:** `/api/v1/notifications/diagnostics/` requires `notifications:push/diagnostics`, `/api/v1/notifications/test-push/` requires `notifications:push/test` (rate-limited to 5 / 5 min per user), and `/devices/register/` is rate-limited to 30 / 5 min. Tapping `/notifications/<pk>/open/` records `PushDeliveryAttempt.opened_at` to distinguish FCM acceptance from user opens.

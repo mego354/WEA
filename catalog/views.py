@@ -132,11 +132,15 @@ def product_create(request):
             category = ProductCategory.objects.create(name='WEA', code='WEA')
 
         thumbnail = request.FILES.get('thumbnail')
+        prepared_thumb = None
+        thumb_bytes = 0
         if thumbnail:
             from django.core.exceptions import ValidationError
-            from master_data.media_service import validate_uploaded_file
+            from master_data.media_service import ALLOWED_IMAGE_EXTENSIONS, prepare_validated_content_file
             try:
-                validate_uploaded_file(thumbnail, images_only=True)
+                prepared_thumb, _safe_name, _mime, thumb_bytes = prepare_validated_content_file(
+                    thumbnail, allowed_extensions=ALLOWED_IMAGE_EXTENSIONS
+                )
             except ValidationError as e:
                 msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
                 messages.error(request, msg)
@@ -153,23 +157,31 @@ def product_create(request):
             messages.error(request, "يرجى إدخال قيم رقمية صحيحة للسعر والتكلفة والضريبة.")
             return redirect('product_create')
 
-        product = Product.objects.create(
-            name=name,
-            sku_code=sku_code,
-            category=category,
-            barcode=barcode,
-            retail_price=retail_dec,
-            default_purchase_cost=cost_dec,
-            tax_percentage=tax_dec,
-            unit=unit,
-            description=description,
-            sellable=sellable,
-            has_volume_discounts=has_volume_discounts,
-            packing_boxes=packing_boxes,
-            packing_cartons=packing_cartons,
-            thumbnail=thumbnail,
-            created_by=request.user
-        )
+        from master_data.storage import R2StorageError
+        from master_data.media_service import record_r2_operation
+        try:
+            product = Product.objects.create(
+                name=name,
+                sku_code=sku_code,
+                category=category,
+                barcode=barcode,
+                retail_price=retail_dec,
+                default_purchase_cost=cost_dec,
+                tax_percentage=tax_dec,
+                unit=unit,
+                description=description,
+                sellable=sellable,
+                has_volume_discounts=has_volume_discounts,
+                packing_boxes=packing_boxes,
+                packing_cartons=packing_cartons,
+                thumbnail=prepared_thumb,
+                created_by=request.user
+            )
+            if thumb_bytes:
+                record_r2_operation(bytes_delta=thumb_bytes, objects_delta=1, class_a_ops=1)
+        except R2StorageError:
+            messages.error(request, "خدمة التخزين السحابي (Cloudflare R2) غير متاحة مؤقتاً. لم يتم حفظ الصنف؛ يرجى إعادة المحاولة.")
+            return redirect('product_create')
         from accounts.services import AuditLogService
         AuditLogService.log(
             action_type='PRODUCT_CREATED',
@@ -285,7 +297,12 @@ def product_edit(request, pk):
                 messages.error(request, msg)
                 return redirect('product_edit', pk=product.pk)
 
-        product.save()
+        from master_data.storage import R2StorageError
+        try:
+            product.save()
+        except R2StorageError:
+            messages.error(request, "خدمة التخزين السحابي (Cloudflare R2) غير متاحة مؤقتاً. لم يتم حفظ الصورة؛ يرجى إعادة المحاولة.")
+            return redirect('product_edit', pk=product.pk)
         from accounts.services import AuditLogService
         AuditLogService.log(
             action_type='PRODUCT_UPDATED',

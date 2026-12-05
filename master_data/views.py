@@ -695,6 +695,7 @@ def home_view(request):
 @require_permission('settings:branding/edit')
 def branding_settings_view(request):
     from django.core.exceptions import ValidationError
+    from master_data.storage import R2StorageError
     profile = SettingsService.get_company_profile()
     if request.method == 'POST':
         try:
@@ -705,6 +706,9 @@ def branding_settings_view(request):
                 request=request
             )
             messages.success(request, "تم حفظ إعدادات بيانات الشركة بنجاح.")
+            return redirect('branding_settings')
+        except R2StorageError:
+            messages.error(request, "خدمة التخزين السحابي (Cloudflare R2) غير متاحة مؤقتاً. لم يتم حفظ الشعار؛ يرجى إعادة المحاولة.")
             return redirect('branding_settings')
         except ValidationError as e:
             msg = e.messages[0] if getattr(e, 'messages', None) else str(e)

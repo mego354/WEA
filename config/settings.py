@@ -227,6 +227,8 @@ MEDIA_ROOT = BASE_DIR / 'media'
 MEDIA_MAX_UPLOAD_SIZE_MB = int(os.getenv('MEDIA_MAX_UPLOAD_SIZE_MB', '10'))
 
 # Cloudflare R2 Object Storage (Credentials exclusively via environment variables)
+# Production MUST use Cloudflare R2 exclusively (MEDIA_STORAGE_MODE=r2_strict, zero local fallback).
+# Local development may opt in to local media ONLY with DJANGO_ENV=local and ALLOW_LOCAL_MEDIA_DEV=1.
 CLOUDFLARE_R2_ACCESS_KEY = os.getenv('CLOUDFLARE_R2_ACCESS_KEY', '').strip()
 CLOUDFLARE_R2_SECRET_KEY = os.getenv('CLOUDFLARE_R2_SECRET_KEY', '').strip()
 CLOUDFLARE_R2_BUCKET_NAME = os.getenv('CLOUDFLARE_R2_BUCKET_NAME', '').strip()
@@ -239,6 +241,34 @@ R2_ENABLED = all([
     CLOUDFLARE_R2_BUCKET_NAME,
     CLOUDFLARE_R2_ENDPOINT_URL,
 ])
+
+import sys as _sys
+_IS_TEST_RUN = 'test' in _sys.argv
+ALLOW_LOCAL_MEDIA_DEV = _env_bool('ALLOW_LOCAL_MEDIA_DEV', False)
+MEDIA_STORAGE_MODE = os.getenv(
+    'MEDIA_STORAGE_MODE',
+    'r2_strict' if (IS_PRODUCTION or R2_ENABLED) else ('local_dev' if (ALLOW_LOCAL_MEDIA_DEV or _IS_TEST_RUN) else 'r2_strict'),
+).strip().lower()
+
+if IS_PRODUCTION:
+    if MEDIA_STORAGE_MODE != 'r2_strict':
+        raise RuntimeError(
+            f"SAFETY BLOCK: MEDIA_STORAGE_MODE={MEDIA_STORAGE_MODE!r} is forbidden in production. "
+            "Production requires MEDIA_STORAGE_MODE=r2_strict (Cloudflare R2 only, no local fallback)."
+        )
+    if not R2_ENABLED:
+        raise RuntimeError(
+            "SAFETY BLOCK: Cloudflare R2 credentials are incomplete in production. "
+            "Set CLOUDFLARE_R2_ACCESS_KEY, CLOUDFLARE_R2_SECRET_KEY, CLOUDFLARE_R2_BUCKET_NAME, "
+            "and CLOUDFLARE_R2_ENDPOINT_URL. Local filesystem fallback is disabled in production."
+        )
+elif not R2_ENABLED and not ALLOW_LOCAL_MEDIA_DEV and not _IS_TEST_RUN:
+    if MEDIA_STORAGE_MODE == 'r2_strict':
+        # Do not silently fall back to local filesystem without explicit local dev opt-in
+        raise RuntimeError(
+            "Cloudflare R2 credentials are not configured and ALLOW_LOCAL_MEDIA_DEV=1 is not set. "
+            "Configure CLOUDFLARE_R2_* env vars, or for local development only set ALLOW_LOCAL_MEDIA_DEV=1."
+        )
 
 STORAGES = {
     'default': {

@@ -1,0 +1,50 @@
+# WEA ERP — Quick Deployment Checklist
+
+Use this short checklist every time you deploy or sync your local database.
+
+---
+
+## A. Deploy New Code (Keeps All Live Data)
+
+### 1. On Windows (PowerShell)
+- [ ] Check files: `git status --short` (make sure `.env` and `*.sqlite3` are NOT listed).
+- [ ] Commit & push:
+  ```powershell
+  git add .
+  git commit -m "fix notifications 2"
+  git push origin main
+  ```
+
+### 2. On PythonAnywhere (Bash)
+- [ ] First-time check: verify `.env` has all 4 `CLOUDFLARE_R2_*` keys, `MEDIA_STORAGE_MODE=r2_strict`, and `FIREBASE_SERVICE_ACCOUNT_PATH`.
+- [ ] Run safe deploy (pulls code, backs up MySQL, migrates, collects static, reloads site):
+  ```bash
+  INSTALL_DEPS=1 /home/Projecting/WEA/scripts/pa_safe_deploy.sh
+  ```
+- [ ] Sync permissions (if any new permissions were added):
+  ```bash
+  /home/Projecting/.virtualenvs/wea/bin/python /home/Projecting/WEA/manage.py setup_permissions
+  ```
+
+### 3. Quick Verify
+- [ ] Open `https://projecting.pythonanywhere.com` → login → check Sales, Purchases, Stock, Vaults, and `/notifications/`.
+- [ ] Confirm `db_deploy_check` printed `Deployment check PASSED`.
+
+---
+
+## B. Copy Production DB → Local PC (Whenever You Want Fresh Local Data)
+
+### 1. On PythonAnywhere (Bash)
+- [ ] Create backup:
+  ```bash
+  /home/Projecting/.virtualenvs/wea/bin/python /home/Projecting/WEA/manage.py db_backup --label sync-to-local
+  ```
+
+### 2. On Windows (PowerShell)
+- [ ] Download `.sql.gz` + `.sha256` into `backups\db\` (or use `-DownloadFromPA` if SSH is enabled).
+- [ ] Restore locally (safe — never touches production, disables push tokens locally):
+  ```powershell
+  $env:ALLOW_LOCAL_MEDIA_DEV = "1"
+  .\scripts\local_refresh_from_prod.ps1 -BackupFile "backups\db\<filename>.sql.gz" -SanitizePushTokens
+  ```
+- [ ] Confirm local `.env` uses `DJANGO_ENV=local`, `DB_HOST=127.0.0.1`, and `ALLOW_LOCAL_MEDIA_DEV=1`.

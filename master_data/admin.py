@@ -147,8 +147,21 @@ class ERPAttachmentAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
 
 @admin.register(R2StorageConfig)
 class R2StorageConfigAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
-    list_display = ('metrics_month', 'tracked_objects_count', 'tracked_storage_bytes', 'current_month_class_a_ops', 'current_month_class_b_ops', 'updated_at')
-    readonly_fields = ('tracked_storage_bytes', 'tracked_objects_count', 'current_month_class_a_ops', 'current_month_class_b_ops', 'metrics_month', 'updated_at', 'updated_by')
+    list_display = (
+        'storage_mode_badge', 'metrics_month', 'tracked_objects_count',
+        'tracked_storage_bytes', 'current_month_class_a_ops', 'current_month_class_b_ops', 'updated_at',
+    )
+    readonly_fields = (
+        'storage_mode_badge', 'tracked_storage_bytes', 'tracked_objects_count',
+        'current_month_class_a_ops', 'current_month_class_b_ops', 'metrics_month', 'updated_at', 'updated_by',
+    )
+
+    def storage_mode_badge(self, obj):
+        from django.conf import settings as django_settings
+        if getattr(django_settings, 'R2_ENABLED', False):
+            return format_html('<span class="admin-pill admin-pill-success">Cloudflare R2 (Active)</span>')
+        return format_html('<span class="admin-pill admin-pill-warning">Local Dev Mode</span>')
+    storage_mode_badge.short_description = "مزود التخزين"
 
     def has_add_permission(self, request):
         return not R2StorageConfig.objects.exists()
@@ -156,9 +169,25 @@ class R2StorageConfigAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
 
 @admin.register(PendingStorageDeletion)
 class PendingStorageDeletionAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
-    list_display = ('storage_key', 'attempts', 'created_at', 'last_attempt_at')
+    list_display = ('storage_key', 'attempts', 'last_error', 'created_at', 'last_attempt_at')
     search_fields = ('storage_key', 'last_error')
     readonly_fields = ('storage_key', 'attempts', 'last_error', 'created_at', 'last_attempt_at')
+    actions = ['retry_pending_deletions']
+
+    @admin.action(description='إعادة محاولة الحذف الفعلي من التخزين للعناصر المحددة')
+    def retry_pending_deletions(self, request, queryset):
+        from django.contrib import messages as admin_messages
+        from master_data.media_service import _execute_physical_delete
+        count = 0
+        for item in queryset[:100]:
+            _execute_physical_delete(item.storage_key)
+            count += 1
+        remaining = PendingStorageDeletion.objects.count()
+        self.message_user(
+            request,
+            f"تمت معالجة {count} عنصر. المتبقي في طابور الحذف: {remaining}.",
+            level=admin_messages.SUCCESS if remaining == 0 else admin_messages.WARNING,
+        )
 
 
 @admin.register(AccountTypeReportGroup)

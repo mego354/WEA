@@ -79,18 +79,28 @@ urlpatterns = [
     path('api/v1/visits/contacts/list', contacts_views.customers_search_api, name='visits_contacts_list_reference_api'),
 ]
 
-# Media files serving (Public product thumbnails & branding only; private attachments MUST go through erp_attachment_view)
+# Media files serving:
+# - In production (Cloudflare R2-only), local /media/ serving is disabled completely.
+# - In explicit local development (ALLOW_LOCAL_MEDIA_DEV=1), ONLY public branding & product
+#   thumbnails are served locally; all private business attachments are strictly blocked here
+#   and must be accessed through authenticated RBAC + DataScope views.
 from django.conf import settings
-from django.http import HttpResponseForbidden
+from django.http import HttpResponseForbidden, Http404
 from django.views.static import serve
 from django.urls import re_path
+
+_LOCAL_PUBLIC_MEDIA_PREFIXES = ('branding/', 'products/thumbnails/')
 
 
 def _serve_public_media(request, path):
     normalized = (path or '').lstrip('/').replace('\\', '/')
-    if normalized.startswith('attachments/') or '/attachments/' in normalized or '..' in normalized.split('/'):
-        return HttpResponseForbidden("Private attachments require authenticated access.")
-    return serve(request, path, document_root=settings.MEDIA_ROOT)
+    if '..' in normalized.split('/'):
+        return HttpResponseForbidden("Invalid media path.")
+    if getattr(settings, 'IS_PRODUCTION', False) or getattr(settings, 'R2_ENABLED', False):
+        raise Http404("Local media serving is disabled when Cloudflare R2 storage is active.")
+    if not normalized.startswith(_LOCAL_PUBLIC_MEDIA_PREFIXES):
+        return HttpResponseForbidden("Private media requires authenticated access.")
+    return serve(request, normalized, document_root=settings.MEDIA_ROOT)
 
 
 urlpatterns += [

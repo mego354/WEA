@@ -1,35 +1,97 @@
 from django.conf import settings
 from django.core.management import call_command
 from django.core.management.base import BaseCommand, CommandError
+from django.db import connection
+from django.db.migrations.executor import MigrationExecutor
+
 from master_data.db_ops.backup import list_backups
 from master_data.db_ops.safety import get_db_status_dict
+from notifications.fcm_provider import FCMProvider
 
 
 class Command(BaseCommand):
-    help = "Run pre-deployment production readiness checks (env, MySQL, security, backups)."
+    help = "Run pre-deployment production readiness checks (DB, migrations, Firebase FCM, R2 media, security, backups)."
 
     def handle(self, *args, **options):
         errors = []
         warnings = []
         status = get_db_status_dict()
+        is_prod = status['django_env'] == 'production'
 
         self.stdout.write(self.style.MIGRATE_HEADING(f"Deployment Readiness Check [{status['django_env'].upper()}]"))
-        if status['django_env'] != 'production':
+
+        # 1. Environment & Database Connectivity
+        if not is_prod:
             warnings.append(f"DJANGO_ENV is {status['django_env']!r} (expected 'production' on PythonAnywhere).")
-        if status['vendor'] != 'mysql':
+        if not status.get('connected'):
+            errors.append(f"Database connectivity check failed: {status.get('error') or 'unable to connect'}")
+        if is_prod and status['vendor'] != 'mysql':
             errors.append(f"Database vendor is {status['vendor']!r} (expected 'mysql' in production).")
+
+        # 2. Pending Migrations Check
+        if status.get('connected'):
+            try:
+                executor = MigrationExecutor(connection)
+                pending = executor.migration_plan(executor.loader.graph.leaf_nodes())
+                if pending:
+                    errors.append(f"{len(pending)} pending unapplied migration(s) detected. Run `python manage.py migrate`.")
+            except Exception as exc:
+                errors.append(f"Failed to inspect migration state: {exc}")
+
+        # 3. Core Security Settings
         if settings.SECRET_KEY.startswith('django-insecure-'):
-            errors.append("DJANGO_SECRET_KEY is still using the insecure default value.")
+            if is_prod or not settings.DEBUG:
+                errors.append("DJANGO_SECRET_KEY is still using the insecure default value.")
+            else:
+                warnings.append("DJANGO_SECRET_KEY is using the local development default.")
         if '*' in settings.ALLOWED_HOSTS:
-            errors.append("ALLOWED_HOSTS contains wildcard '*'.")
+            if is_prod:
+                errors.append("ALLOWED_HOSTS contains wildcard '*'.")
+            else:
+                warnings.append("ALLOWED_HOSTS contains wildcard '*' (dev only).")
+        if is_prod and not getattr(settings, 'CSRF_TRUSTED_ORIGINS', None):
+            errors.append("CSRF_TRUSTED_ORIGINS must be configured in production.")
         if settings.DEBUG:
             warnings.append("DEBUG=True is currently enabled. Remember to set DEBUG=False before final hardening.")
-        if not status['r2_enabled']:
-            warnings.append("Cloudflare R2 is not enabled (media will use local filesystem).")
 
+        # 4. Firebase Cloud Messaging (FCM HTTP v1) Configuration & Dependency Validation
+        fcm_diag = FCMProvider.validate_configuration()
+        self.stdout.write(
+            f"  Firebase FCM  : {'CONFIGURED' if fcm_diag['fcm_configured'] else 'UNCONFIGURED'} "
+            f"(project={fcm_diag['firebase_project_id'] or '-'}, source={fcm_diag['credentials_source']}, "
+            f"google-auth={'ok' if fcm_diag['google_auth_available'] else 'MISSING'})"
+        )
+        if not fcm_diag['fcm_configured']:
+            for fcm_err in fcm_diag['errors']:
+                if is_prod:
+                    errors.append(f"Firebase FCM: {fcm_err}")
+                else:
+                    warnings.append(f"Firebase FCM (optional locally): {fcm_err}")
+
+        # 5. Cloudflare R2 Media Storage Validation
+        default_backend = settings.STORAGES.get('default', {}).get('BACKEND', '')
+        r2_enabled = bool(getattr(settings, 'R2_ENABLED', False))
+        storage_mode = getattr(settings, 'MEDIA_STORAGE_MODE', 'local_dev' if not r2_enabled else 'r2_strict')
+        self.stdout.write(
+            f"  Media Storage : mode={storage_mode}, r2_enabled={r2_enabled}, backend={default_backend}"
+        )
+        if is_prod:
+            if not r2_enabled or 'CloudflareR2Storage' not in default_backend:
+                errors.append(
+                    "Cloudflare R2 is NOT active in production. "
+                    "Set CLOUDFLARE_R2_ACCESS_KEY, CLOUDFLARE_R2_SECRET_KEY, "
+                    "CLOUDFLARE_R2_BUCKET_NAME, and CLOUDFLARE_R2_ENDPOINT_URL."
+                )
+        elif not r2_enabled:
+            warnings.append("Cloudflare R2 is not enabled locally (using local dev media mode).")
+
+        # 6. Backups
         backups = list_backups()
         if not backups:
-            warnings.append(f"No backups found yet in {status['backup_dir']}. Run `python manage.py db_backup --label pre-deploy` before migrating.")
+            warnings.append(
+                f"No backups found yet in {status['backup_dir']}. "
+                "Run `python manage.py db_backup --label pre-deploy` before migrating."
+            )
         else:
             self.stdout.write(f"  Latest backup : {backups[0].path.name} ({backups[0].timestamp:%Y-%m-%d %H:%M:%S})")
 

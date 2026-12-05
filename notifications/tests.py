@@ -343,6 +343,26 @@ class NotificationsSystemTests(TestCase):
             provider='fcm',
         )
 
+        # Without push/test or push/diagnostics permissions, endpoints return 403
+        denied_test = self.client.post(
+            '/api/v1/notifications/test-push/',
+            {'title': 'Denied', 'body': 'No perm', 'target_url': '/notifications/'},
+            content_type='application/json',
+        )
+        self.assertEqual(denied_test.status_code, 403)
+        denied_diag = self.client.get('/api/v1/notifications/diagnostics/')
+        self.assertEqual(denied_diag.status_code, 403)
+
+        # Grant configurable Role Settings permissions for test-push & diagnostics
+        from accounts.models import Permission as ErpPermission
+        self.cairo_mgr.role.permissions.add(
+            ErpPermission.objects.get(codename='module:notifications'),
+            ErpPermission.objects.get(codename='notifications:push/test'),
+            ErpPermission.objects.get(codename='notifications:push/diagnostics'),
+        )
+        self.cairo_mgr.refresh_from_db()
+        self.client.force_login(self.cairo_mgr)
+
         # Reject external target_url on test-push
         bad_test = self.client.post(
             '/api/v1/notifications/test-push/',
@@ -563,3 +583,163 @@ class ArabicNotificationAndDeepLinkingTests(TestCase):
         self.assertEqual(open_res.status_code, 302)
         self.assertEqual(open_res.url, reverse('notifications_inbox'))
 
+
+
+
+class NotificationReliabilityAndQueueTests(TestCase):
+    """Phase 0 & Phase 1 tests: MySQL PK hydration, retry/backoff, dead-letter, auth errors, POST logout, rate limits."""
+
+    def setUp(self):
+        from django.core.cache import cache
+        cache.clear()
+        call_command('setup_permissions')
+        NotificationService.seed_default_rules(overwrite=True)
+        self.super_role = Role.objects.get(name='superadmin')
+        self.rep_role = Role.objects.get(name='medical_rep')
+        self.admin = User.objects.create_superuser(
+            username='rel_admin@wea.com', email='rel_admin@wea.com', password='Password123!', role=self.super_role
+        )
+        self.rep_a = User.objects.create_user(
+            username='rel_rep_a@wea.com', email='rel_rep_a@wea.com', password='Password123!', role=self.rep_role
+        )
+        self.rep_b = User.objects.create_user(
+            username='rel_rep_b@wea.com', email='rel_rep_b@wea.com', password='Password123!', role=self.rep_role
+        )
+
+    @patch('notifications.fcm_provider.FCMProvider._load_service_account_info')
+    @patch('notifications.fcm_provider.FCMProvider._get_access_token')
+    @patch('notifications.fcm_provider.requests.post')
+    def test_mysql_pk_hydration_and_open_telemetry(self, mock_post, mock_access_token, mock_sa_info):
+        mock_sa_info.return_value = (
+            {'project_id': 'wea-pharma-mobile', 'client_email': 'fcm@wea.iam.gserviceaccount.com', 'private_key': 'DUMMY'},
+            'env:FIREBASE_SERVICE_ACCOUNT_JSON',
+        )
+        mock_access_token.return_value = 'ya29.mock'
+        resp_ok = MagicMock(status_code=200, content=b'{"name":"projects/wea-pharma-mobile/messages/m1"}')
+        resp_ok.json.return_value = {'name': 'projects/wea-pharma-mobile/messages/m1'}
+        mock_post.return_value = resp_ok
+
+        NotificationService.register_device(
+            user=self.admin, device_token='fcm_pk_hydration_token_1234567890', device_uid='uid-pk-1'
+        )
+        NotificationService.emit(
+            event_code='accounts.user_created',
+            target_obj=self.rep_a,
+            actor=self.rep_a,
+            title='مستخدم جديد',
+            body='تفاصيل',
+            action_url='/users/',
+            sync=True,
+        )
+        notif = Notification.objects.filter(recipient=self.admin).latest('id')
+        attempt = PushDeliveryAttempt.objects.filter(recipient=self.admin).latest('id')
+        self.assertEqual(attempt.notification_id, notif.pk)
+        self.assertEqual(attempt.status, 'sent')
+        sent_payload = mock_post.call_args.kwargs['json']
+        self.assertEqual(sent_payload['message']['data']['open_url'], f'/notifications/{notif.pk}/open/')
+        self.assertIsNone(attempt.opened_at)
+
+        self.client.force_login(self.admin)
+        self.client.get(reverse('notification_open', kwargs={'pk': notif.pk}))
+        attempt.refresh_from_db()
+        self.assertIsNotNone(attempt.opened_at)
+
+    @patch('notifications.fcm_provider.FCMProvider._load_service_account_info')
+    @patch('notifications.fcm_provider.FCMProvider._get_access_token')
+    @patch('notifications.fcm_provider.requests.post')
+    def test_transient_503_retry_backoff_and_queue_worker_and_dead_letter(self, mock_post, mock_access_token, mock_sa_info):
+        from django.utils import timezone
+        from datetime import timedelta
+        from notifications.fcm_provider import FCMProvider
+
+        mock_sa_info.return_value = (
+            {'project_id': 'wea-pharma-mobile', 'client_email': 'fcm@wea.iam.gserviceaccount.com', 'private_key': 'DUMMY'},
+            'env:FIREBASE_SERVICE_ACCOUNT_JSON',
+        )
+        mock_access_token.return_value = 'ya29.mock'
+        resp_503 = MagicMock(status_code=503, text='Service Unavailable')
+        resp_503.json.return_value = {'error': {'status': 'UNAVAILABLE', 'message': 'Backend unavailable'}}
+        mock_post.return_value = resp_503
+
+        dev = NotificationService.register_device(
+            user=self.admin, device_token='fcm_retry_device_token_1234567890', device_uid='uid-retry-1'
+        )
+        attempt = PushDeliveryAttempt.objects.create(
+            device=dev, recipient=self.admin, provider='fcm', status='pending',
+            target_url='/notifications/', max_attempts=2,
+            payload_snapshot={'title': 'Retry Test', 'body': 'Body', 'target_url': '/notifications/'},
+        )
+        res1 = FCMProvider.dispatch_queued_attempt(attempt)
+        self.assertEqual(res1['status'], 'retrying')
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.attempt_count, 1)
+        self.assertIsNotNone(attempt.next_retry_at)
+
+        # Make due and succeed on worker run
+        PushDeliveryAttempt.objects.filter(pk=attempt.pk).update(next_retry_at=timezone.now() - timedelta(seconds=5))
+        resp_ok = MagicMock(status_code=200, content=b'{"name":"projects/wea-pharma-mobile/messages/retry_ok"}')
+        resp_ok.json.return_value = {'name': 'projects/wea-pharma-mobile/messages/retry_ok'}
+        mock_post.return_value = resp_ok
+
+        call_command('process_push_queue', batch_size=10)
+        attempt.refresh_from_db()
+        self.assertEqual(attempt.status, 'sent')
+        self.assertEqual(attempt.attempt_count, 2)
+
+        # Dead-letter after exhausting max_attempts
+        mock_post.return_value = resp_503
+        dl_attempt = PushDeliveryAttempt.objects.create(
+            device=dev, recipient=self.admin, provider='fcm', status='pending',
+            target_url='/notifications/', max_attempts=1,
+            payload_snapshot={'title': 'DL Test', 'body': 'Body', 'target_url': '/notifications/'},
+        )
+        call_command('process_push_queue', batch_size=10)
+        dl_attempt.refresh_from_db()
+        self.assertEqual(dl_attempt.status, 'dead_letter')
+
+    @patch('notifications.fcm_provider.FCMProvider._load_service_account_info')
+    @patch('notifications.fcm_provider.FCMProvider._get_access_token')
+    def test_fcm_auth_error_is_permanent_not_generic_transport(self, mock_access_token, mock_sa_info):
+        from notifications.fcm_provider import FCMAuthError, FCMProvider
+
+        mock_sa_info.return_value = (
+            {'project_id': 'wea-pharma-mobile', 'client_email': 'fcm@wea.iam.gserviceaccount.com', 'private_key': 'DUMMY'},
+            'env:FIREBASE_SERVICE_ACCOUNT_JSON',
+        )
+        mock_access_token.side_effect = FCMAuthError('FCM_OAUTH_ERROR', 'Invalid grant')
+        dev = NotificationService.register_device(
+            user=self.admin, device_token='fcm_auth_err_token_1234567890123'
+        )
+        res = FCMProvider.send_to_device(device=dev, title='T', body='B')
+        self.assertEqual(res['status'], 'failed_permanent')
+        self.assertEqual(res['error_code'], 'FCM_OAUTH_ERROR')
+        self.assertFalse(res['retryable'])
+
+    def test_post_logout_deactivates_device_and_reassignment_is_audited(self):
+        from accounts.models import SecurityAuditLog
+
+        dev = NotificationService.register_device(
+            user=self.rep_a,
+            device_token='fcm_shared_phone_token_1234567890',
+            device_uid='shared-phone-uid-1',
+        )
+        self.client.force_login(self.rep_a)
+        res = self.client.post(
+            reverse('logout'),
+            {'device_token': 'fcm_shared_phone_token_1234567890', 'device_uid': 'shared-phone-uid-1'},
+        )
+        self.assertEqual(res.status_code, 302)
+        dev.refresh_from_db()
+        self.assertFalse(dev.is_active)
+
+        # User B logs in on the same device -> ownership transfers and is audited
+        dev_b = NotificationService.register_device(
+            user=self.rep_b,
+            device_token='fcm_shared_phone_token_1234567890',
+            device_uid='shared-phone-uid-1',
+        )
+        self.assertEqual(dev_b.user_id, self.rep_b.pk)
+        self.assertTrue(dev_b.is_active)
+        self.assertTrue(
+            SecurityAuditLog.objects.filter(action_type='PUSH_DEVICE_REASSIGNED', actor=self.rep_b).exists()
+        )

@@ -642,17 +642,91 @@ def purchase_order_upload_attachment(request, pk):
         return render_forbidden_response(request, "لا يمكنك رفع مرفقات لهذا الطلب خارج نطاق منطقتك الجغرافية.")
 
     if request.method == 'POST' and request.FILES.get('file'):
+        from django.core.exceptions import ValidationError
+        from accounts.services import AuditLogService
+        from master_data.media_service import prepare_validated_content_file, record_r2_operation
+        from master_data.storage import R2StorageError
+
         f = request.FILES['file']
-        title = request.POST.get('title') or f.name
-        PurchaseOrderAttachment.objects.create(
-            order=order,
-            title=title,
-            file=f,
-            file_type=f.content_type,
-            created_by=request.user
-        )
-        messages.success(request, f"تم رفع الملف '{f.name}' بنجاح.")
+        try:
+            content_file, safe_name, mime_type, byte_size = prepare_validated_content_file(f)
+            title = (request.POST.get('title') or safe_name)[:200]
+            att = PurchaseOrderAttachment.objects.create(
+                order=order,
+                title=title,
+                file=content_file,
+                file_type=mime_type,
+                created_by=request.user,
+            )
+            record_r2_operation(bytes_delta=byte_size, objects_delta=1, class_a_ops=1)
+            AuditLogService.log(
+                actor=request.user,
+                action_type='ATTACHMENT_UPLOADED',
+                module='purchases',
+                record_id=str(att.id),
+                record_name=safe_name,
+                description=f"رفع مرفق '{safe_name}' على أمر الشراء #{order.id}",
+                request=request,
+            )
+            messages.success(request, f"تم رفع الملف '{safe_name}' بنجاح.")
+        except ValidationError as e:
+            msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            messages.error(request, msg)
+        except R2StorageError:
+            messages.error(request, "خدمة التخزين السحابي (Cloudflare R2) غير متاحة مؤقتاً. لم يتم حفظ الملف؛ يرجى إعادة المحاولة.")
     return redirect('purchase_order_detail', pk=pk)
+
+
+def _serve_purchase_order_attachment(request, attachment_id, *, as_download=False):
+    from urllib.parse import quote
+    from django.conf import settings as django_settings
+    from django.core.files.storage import default_storage
+    from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect
+    from master_data.media_service import record_r2_operation
+    from master_data.storage import R2StorageError
+
+    att = get_object_or_404(PurchaseOrderAttachment.objects.select_related('order'), pk=attachment_id)
+    if not has_perm_or_admin(request.user, ['purchases:orders/view', 'purchases:orders/list']):
+        return render_forbidden_response(request, "ليس لديك صلاحية عرض مرفقات أوامر الشراء.", perm_codename='purchases:orders/view')
+    if not can_user_access_object(request.user, att.order, 'view'):
+        return render_forbidden_response(request, "لا يمكنك الوصول إلى مرفقات هذا الطلب خارج نطاق منطقتك الجغرافية.")
+
+    key = att.file.name if att.file else ''
+    try:
+        if not key or not default_storage.exists(key):
+            raise Http404("الملف غير موجود في التخزين.")
+    except R2StorageError:
+        return HttpResponse("خدمة التخزين السحابي غير متاحة مؤقتاً، يرجى المحاولة لاحقاً.", status=503, content_type='text/plain; charset=utf-8')
+
+    record_r2_operation(class_b_ops=1)
+    if getattr(django_settings, 'R2_ENABLED', False):
+        try:
+            signed_url = default_storage.url(
+                key,
+                force_presigned=True,
+                download_filename=att.title if as_download else None,
+            )
+            return HttpResponseRedirect(signed_url)
+        except R2StorageError:
+            return HttpResponse("تعذر توليد رابط التحميل المؤقت حالياً.", status=503, content_type='text/plain; charset=utf-8')
+
+    f = default_storage.open(key, 'rb')
+    resp = FileResponse(f, content_type=att.file_type or 'application/octet-stream')
+    disp = 'attachment' if as_download else 'inline'
+    safe_name = (att.title or 'attachment').replace('"', '').replace('\r', '').replace('\n', '')
+    resp['Content-Disposition'] = f'{disp}; filename="{safe_name}"; filename*=UTF-8\'\'{quote(safe_name)}'
+    resp['X-Content-Type-Options'] = 'nosniff'
+    return resp
+
+
+@login_required
+def purchase_order_attachment_view(request, attachment_id):
+    return _serve_purchase_order_attachment(request, attachment_id, as_download=False)
+
+
+@login_required
+def purchase_order_attachment_download(request, attachment_id):
+    return _serve_purchase_order_attachment(request, attachment_id, as_download=True)
 
 
 @login_required

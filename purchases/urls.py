@@ -30,6 +30,8 @@ urlpatterns = [
     path('<int:pk>/status/update/', views.purchase_order_update_status_ajax, name='purchase_order_update_status_ajax'),
     path('<int:pk>/comments/add/', views.purchase_order_add_comment, name='purchase_order_add_comment'),
     path('<int:pk>/attachments/upload/', views.purchase_order_upload_attachment, name='purchase_order_upload_attachment'),
+    path('attachments/<int:attachment_id>/view/', views.purchase_order_attachment_view, name='purchase_order_attachment_view'),
+    path('attachments/<int:attachment_id>/download/', views.purchase_order_attachment_download, name='purchase_order_attachment_download'),
     path('<int:pk>/print/', views.purchase_order_print, name='purchase_order_print'),
     path('<int:pk>/pdf/', pdf_views.purchase_order_pdf, name='purchase_order_pdf'),
 

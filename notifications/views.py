@@ -5,8 +5,10 @@ from django.apps import apps
 from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
+from django.core.cache import cache
 from django.http import JsonResponse
 from django.shortcuts import redirect, render
+from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
@@ -76,6 +78,25 @@ def _parse_json_body(request):
     return request.POST
 
 
+def _check_rate_limit(scope_key: str, user_id: int, limit: int, window_seconds: int) -> bool:
+    """Returns True if request is within rate limit, False if exceeded."""
+    cache_key = f"rl:{scope_key}:u:{user_id}"
+    try:
+        current = cache.get(cache_key)
+        if current is None:
+            cache.set(cache_key, 1, timeout=window_seconds)
+            return True
+        if int(current) >= limit:
+            return False
+        try:
+            cache.incr(cache_key)
+        except Exception:
+            cache.set(cache_key, int(current) + 1, timeout=window_seconds)
+        return True
+    except Exception:
+        return True
+
+
 def _is_safe_internal_target_url(request, target: str) -> bool:
     clean = (target or '').strip()
     if not clean or clean.startswith('//') or clean.lower().startswith(('javascript:', 'data:', 'file:', 'vbscript:')):
@@ -117,6 +138,7 @@ def notifications_inbox(request):
         'modules_meta': NOTIFICATION_MODULES_META,
         'user_devices': user_devices,
         'fcm_status': fcm_status,
+        'can_send_test_push': has_perm_or_admin(request.user, 'notifications:push/test'),
     })
 
 
@@ -132,6 +154,12 @@ def notification_open(request, pk):
         return redirect('notifications_inbox')
 
     NotificationService.mark_as_read(request.user, n.id)
+    # Record user-open telemetry on linked push delivery attempts (distinct from FCM acceptance)
+    PushDeliveryAttempt.objects.filter(
+        notification=n,
+        recipient=request.user,
+        opened_at__isnull=True,
+    ).update(opened_at=timezone.now())
 
     is_super = bool(request.user.is_superuser or getattr(request.user, 'is_super_admin', False))
 
@@ -318,6 +346,11 @@ def api_device_register(request):
     Accepts `device_token` (or `token` alias) and optional `device_uid` for safe token rotation.
     Rejects browser Web Push tokens when a native platform is specified.
     """
+    if not _check_rate_limit('push_device_register', request.user.pk, limit=30, window_seconds=300):
+        return JsonResponse(
+            {'status': 'error', 'code': 'rate_limited', 'message': 'تم تجاوز الحد المسموح لتسجيل الجهاز. يرجى المحاولة بعد دقائق.'},
+            status=429,
+        )
     payload = _parse_json_body(request)
     token = ''
     if hasattr(payload, 'get'):
@@ -376,14 +409,21 @@ def api_device_register(request):
 @api_login_required
 @require_POST
 def api_device_unregister(request):
-    """Deactivates a previously registered device token for the authenticated user."""
+    """Deactivates a previously registered device token/uid for the authenticated user."""
     payload = _parse_json_body(request)
     token = ''
+    device_uid = ''
     if hasattr(payload, 'get'):
         token = (payload.get('device_token') or payload.get('token') or '').strip()
-    if not token:
+        device_uid = (
+            payload.get('device_uid')
+            or payload.get('deviceUid')
+            or payload.get('installation_id')
+            or ''
+        ).strip()
+    if not token and not device_uid:
         return JsonResponse({'status': 'error', 'message': 'رمز الجهاز (device_token) مطلوب.'}, status=400)
-    updated = NotificationService.unregister_device(request.user, token)
+    updated = NotificationService.unregister_device(request.user, device_token=token, device_uid=device_uid)
     return JsonResponse({'status': 'ok', 'deactivated_count': updated})
 
 
@@ -391,9 +431,20 @@ def api_device_unregister(request):
 @require_POST
 def api_send_test_push(request):
     """
-    Authenticated endpoint to trigger an end-to-end test push notification
-    (Django -> FCM/APNs -> Physical Phone -> Deep Link Tap -> Target Page).
+    Authenticated, permission-gated, rate-limited endpoint to trigger an end-to-end test push
+    strictly to the authenticated user's own active registered device(s).
     """
+    if not has_perm_or_admin(request.user, 'notifications:push/test'):
+        return JsonResponse(
+            {'status': 'error', 'code': 'permission_denied', 'message': 'ليس لديك صلاحية إرسال إشعار تجريبي.'},
+            status=403,
+        )
+    if not _check_rate_limit('push_test_send', request.user.pk, limit=5, window_seconds=300):
+        return JsonResponse(
+            {'status': 'error', 'code': 'rate_limited', 'message': 'تم تجاوز الحد المسموح للإشعارات التجريبية (5 كل 5 دقائق).'},
+            status=429,
+        )
+
     payload = _parse_json_body(request)
     title = (payload.get('title') or '').strip() if hasattr(payload, 'get') else ''
     body = (payload.get('body') or '').strip() if hasattr(payload, 'get') else ''
@@ -422,10 +473,14 @@ def api_send_test_push(request):
 @require_GET
 def api_push_diagnostics(request):
     """
-    Authorized diagnostic endpoint returning the authenticated user's registered devices
-    (with masked tokens), FCM provider status, and recent push delivery attempts.
-    Never exposes private keys or raw tokens.
+    Authorized, permission-gated diagnostic endpoint returning the authenticated user's
+    registered devices (masked tokens), secret-free FCM provider status, and recent attempts.
     """
+    if not has_perm_or_admin(request.user, 'notifications:push/diagnostics'):
+        return JsonResponse(
+            {'status': 'error', 'code': 'permission_denied', 'message': 'ليس لديك صلاحية عرض تشخيصات الإشعارات.'},
+            status=403,
+        )
     fcm_config = FCMProvider.get_config_status()
     devices = list(NotificationDevice.objects.filter(user=request.user).order_by('-last_seen_at')[:10])
     attempts = list(

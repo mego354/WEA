@@ -173,9 +173,10 @@ Remove-Item Env:DB_ENGINE, Env:SQLITE_DB_PATH
    workon wea   # or activate your virtualenv
    pip install -r requirements.txt
    ```
-3. Copy `.env.production.example` to `/home/Projecting/WEA/.env` (`chmod 600`) and replace the `CHANGE_ME_*` secrets (`DJANGO_SECRET_KEY`, `DB_PASSWORD`). Keep single quotes around `'Projecting$WEA'` (and around `DB_PASSWORD` if it contains `$` or special characters) so Bash `source .env` does not expand them:
+3. Copy `.env.production.example` to `/home/Projecting/WEA/.env` (`chmod 600`) **only on a fresh server** (NEVER overwrite an existing `.env` containing live Firebase/R2 secrets!) and replace every `CHANGE_ME_*` placeholder (`DJANGO_SECRET_KEY`, `DB_PASSWORD`, `CLOUDFLARE_R2_*`, and `FIREBASE_SERVICE_ACCOUNT_PATH`). Keep single quotes around `'Projecting$WEA'` (and around `DB_PASSWORD` if it contains `$` or special characters) so Bash `source .env` does not expand them:
    ```bash
-   cp .env.production.example .env && chmod 600 .env
+   # Fresh server only — never overwrite an existing .env
+   cp -n .env.production.example .env && chmod 600 .env
    ```
 4. Make helper scripts executable:
    ```bash

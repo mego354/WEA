@@ -171,17 +171,22 @@ python manage.py wea_reconcile --side all --report-dir reports/wea
 
 
 
-## Cloudflare R2 Media Storage Configuration
+## Cloudflare R2 Media Storage Configuration (Production: R2-Only)
 
-Set the following environment variables to enable Cloudflare R2 (`master_data.storage.CloudflareR2Storage`). When any required key is omitted, `config/settings.py` falls back to local `FileSystemStorage` for development:
+Production (`DJANGO_ENV=production`) enforces **Cloudflare R2-only media storage** (`MEDIA_STORAGE_MODE=r2_strict`) with **zero local filesystem fallback**. Missing R2 credentials fail startup and `python manage.py db_deploy_check`. Local development (`DJANGO_ENV=local`) requires explicit `ALLOW_LOCAL_MEDIA_DEV=1` to use local `media/`.
 
+Required production environment variables:
+- `MEDIA_STORAGE_MODE=r2_strict`
 - `CLOUDFLARE_R2_ACCESS_KEY`
 - `CLOUDFLARE_R2_SECRET_KEY`
 - `CLOUDFLARE_R2_BUCKET_NAME`
 - `CLOUDFLARE_R2_ENDPOINT_URL`
-- `CLOUDFLARE_R2_CUSTOM_DOMAIN` (optional)
+- `CLOUDFLARE_R2_CUSTOM_DOMAIN` (optional; private business attachments always use short-lived presigned URLs)
 - `MEDIA_MAX_UPLOAD_SIZE_MB` (default `10`)
 
-Management commands for storage operations:
+Management commands for storage & push queue operations:
+- `python manage.py db_deploy_check` — validates DB, migrations, Firebase FCM credentials & `google-auth`, and Cloudflare R2-only production storage.
+- `python manage.py process_push_queue` — processes queued/retrying FCM push deliveries (Scheduled Task or `--loop` Always-On Task).
+- `python manage.py audit_r2_media [--json] [--check-r2-orphans]` — read-only audit of DB media references, missing objects, R2 orphans, and pending deletions.
 - `python manage.py cleanup_r2_storage` — retries queued deletions in `PendingStorageDeletion`.
-- `python manage.py migrate_media_to_r2` — migrates existing local media files (`ERPAttachment`, `CompanyProfile.logo`, `Product.thumbnail`, `User.avatar`) to R2.
+- `python manage.py migrate_media_to_r2 --dry-run --verify [--json]` — classifies and migrates existing local media files (`ERPAttachment`, `CompanyProfile.logo`, `Product.thumbnail`, `User.avatar`, `ContactAttachment`, `PurchaseOrderAttachment`) to R2 with size/SHA-256 verification without deleting local files.

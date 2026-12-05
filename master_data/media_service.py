@@ -192,8 +192,6 @@ def is_storage_key_referenced(storage_key):
         return True
     if PurchaseOrderAttachment.objects.filter(file=storage_key).exists():
         return True
-    if hasattr(Visit, 'photo') and Visit.objects.filter(photo=storage_key).exists():
-        return True
     return False
 
 
@@ -271,14 +269,31 @@ def store_attachment(obj, uploaded_file, user, title=''):
     content.content_type = mime_type
     saved_key = default_storage.save(key, content)
 
-    # If the outer DB transaction rolls back, clean up the newly uploaded object!
-    def _rollback_cleanup():
-        if not ERPAttachment.objects.filter(storage_key=saved_key).exists():
-            _execute_physical_delete(saved_key, size_bytes=0)
+    try:
+        att = ERPAttachment.objects.create(
+            content_type=ct,
+            object_id=obj.pk,
+            file=saved_key,
+            storage_key=saved_key,
+            file_hash=file_hash,
+            original_filename=safe_name,
+            mime_type=mime_type,
+            file_size_bytes=len(processed_bytes),
+            title=(title or safe_name)[:200],
+            uploaded_by=user if getattr(user, 'is_authenticated', False) else None,
+        )
+    except Exception:
+        # DB persistence failed after successful object upload -> immediately clean up R2 object
+        # (falling back to PendingStorageDeletion if physical delete fails) so no orphan remains.
+        logger.warning(
+            "[media_service] DB create failed after storage upload for key=%s; running cleanup.",
+            saved_key,
+        )
+        _execute_physical_delete(saved_key, size_bytes=0)
+        raise
 
     conn = transaction.get_connection()
     if conn.in_atomic_block:
-        # Track newly uploaded file; on commit update metrics, on rollback remove orphan
         transaction.on_commit(lambda: record_r2_operation(
             bytes_delta=len(processed_bytes),
             objects_delta=1,
@@ -287,19 +302,22 @@ def store_attachment(obj, uploaded_file, user, title=''):
     else:
         record_r2_operation(bytes_delta=len(processed_bytes), objects_delta=1, class_a_ops=1)
 
-    att = ERPAttachment.objects.create(
-        content_type=ct,
-        object_id=obj.pk,
-        file=saved_key,
-        storage_key=saved_key,
-        file_hash=file_hash,
-        original_filename=safe_name,
-        mime_type=mime_type,
-        file_size_bytes=len(processed_bytes),
-        title=(title or safe_name)[:200],
-        uploaded_by=user if getattr(user, 'is_authenticated', False) else None,
-    )
     return att, True
+
+
+def prepare_validated_content_file(uploaded_file, *, allowed_extensions=None):
+    """
+    Validates (size, extension, Pillow/PDF magic bytes) and optimizes an uploaded file,
+    returning (ContentFile, safe_name, mime_type, byte_size).
+    Shared by legacy attachment models (ContactAttachment, PurchaseOrderAttachment) and ImageFields.
+    """
+    safe_name, mime_type, raw_bytes = validate_uploaded_file(
+        uploaded_file, allowed_extensions=allowed_extensions
+    )
+    processed_bytes = optimize_image_bytes(raw_bytes, mime_type)
+    content = ContentFile(processed_bytes, name=safe_name)
+    content.content_type = mime_type
+    return content, safe_name, mime_type, len(processed_bytes)
 
 
 def store_attachments_from_request(obj, request, field_name='attachments'):
@@ -375,4 +393,6 @@ ATTACHMENT_MODEL_MAP = {
     'producttransferrequest': ('inventory', 'ProductTransferRequest', 'producttransferrequest', ['inventory:transfers/view', 'inventory:transfers/list'], ['inventory:transfers/create'], ['inventory:transfers/create']),
     'vaulttransaction': ('treasury', 'VaultTransaction', 'vaulttransaction', ['treasury:transactions/list', 'treasury:vaults/view'], ['treasury:transactions/create', 'treasury:transactions/edit', 'treasury:vaults/transfer'], ['treasury:transactions/edit']),
     'contact': ('contacts', 'Contact', 'contact', ['contacts:contacts/view', 'contacts:contacts/list'], ['contacts:contacts/edit', 'contacts:contacts/create'], ['contacts:contacts/edit']),
+    'visit': ('activities', 'Visit', 'visit', ['activities:visits/view', 'activities:visits/list'], ['activities:visits/create', 'activities:visits/edit'], ['activities:visits/edit', 'activities:visits/delete']),
+    'agreement': ('activities', 'Agreement', 'agreement', ['activities:agreements/view', 'activities:agreements/list'], ['activities:agreements/create', 'activities:agreements/edit'], ['activities:agreements/edit', 'activities:agreements/delete']),
 }

@@ -1942,21 +1942,26 @@ def contact_upload_attachment(request, pk):
 
     if request.method == 'POST' and request.FILES.get('file'):
         from django.core.exceptions import ValidationError
-        from master_data.media_service import validate_uploaded_file
+        from master_data.media_service import prepare_validated_content_file, record_r2_operation
+        from master_data.storage import R2StorageError
+
         uploaded_file = request.FILES['file']
         try:
-            validate_uploaded_file(uploaded_file)
+            content_file, safe_name, _mime, byte_size = prepare_validated_content_file(uploaded_file)
+            attachment = ContactAttachment.objects.create(
+                contact=contact,
+                file=content_file,
+                filename=safe_name,
+                uploaded_by=request.user,
+            )
+            record_r2_operation(bytes_delta=byte_size, objects_delta=1, class_a_ops=1)
         except ValidationError as e:
             msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
             messages.error(request, msg)
             return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=attachments")
-
-        attachment = ContactAttachment.objects.create(
-            contact=contact,
-            file=uploaded_file,
-            filename=uploaded_file.name,
-            uploaded_by=request.user
-        )
+        except R2StorageError:
+            messages.error(request, "خدمة التخزين السحابي (Cloudflare R2) غير متاحة مؤقتاً. لم يتم حفظ الملف؛ يرجى إعادة المحاولة.")
+            return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=attachments")
         AuditLogService.log(
             action='create',
             module='contacts',
@@ -1976,6 +1981,58 @@ def contact_upload_attachment(request, pk):
         )
         messages.success(request, f"تم رفع الملف '{uploaded_file.name}' بنجاح.")
     return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=attachments")
+
+
+def _serve_contact_attachment(request, attachment_id, *, as_download=False):
+    from urllib.parse import quote
+    from django.conf import settings as django_settings
+    from django.core.files.storage import default_storage
+    from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect
+    from master_data.media_service import record_r2_operation
+    from master_data.storage import R2StorageError
+
+    att = get_object_or_404(ContactAttachment.objects.select_related('contact'), pk=attachment_id)
+    if not has_perm_or_admin(request.user, ['contacts:contacts/view', 'contacts:contacts/list']):
+        return render_forbidden_response(request, "ليس لديك صلاحية عرض مرفقات جهات الاتصال.", perm_codename='contacts:contacts/view')
+    if not can_user_access_object(request.user, att.contact, 'view'):
+        return render_forbidden_response(request, "لا يمكنك الوصول إلى مرفقات هذه الجهة خارج نطاق صلاحياتك.")
+
+    key = att.file.name if att.file else ''
+    try:
+        if not key or not default_storage.exists(key):
+            raise Http404("الملف غير موجود في التخزين.")
+    except R2StorageError:
+        return HttpResponse("خدمة التخزين السحابي غير متاحة مؤقتاً، يرجى المحاولة لاحقاً.", status=503, content_type='text/plain; charset=utf-8')
+
+    record_r2_operation(class_b_ops=1)
+    if getattr(django_settings, 'R2_ENABLED', False):
+        try:
+            signed_url = default_storage.url(
+                key,
+                force_presigned=True,
+                download_filename=att.filename if as_download else None,
+            )
+            return HttpResponseRedirect(signed_url)
+        except R2StorageError:
+            return HttpResponse("تعذر توليد رابط التحميل المؤقت حالياً.", status=503, content_type='text/plain; charset=utf-8')
+
+    f = default_storage.open(key, 'rb')
+    resp = FileResponse(f)
+    disp = 'attachment' if as_download else 'inline'
+    safe_name = (att.filename or 'attachment').replace('"', '').replace('\r', '').replace('\n', '')
+    resp['Content-Disposition'] = f'{disp}; filename="{safe_name}"; filename*=UTF-8\'\'{quote(safe_name)}'
+    resp['X-Content-Type-Options'] = 'nosniff'
+    return resp
+
+
+@login_required
+def contact_attachment_view(request, attachment_id):
+    return _serve_contact_attachment(request, attachment_id, as_download=False)
+
+
+@login_required
+def contact_attachment_download(request, attachment_id):
+    return _serve_contact_attachment(request, attachment_id, as_download=True)
 
 
 @require_permission('contacts:contacts/edit')

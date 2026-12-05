@@ -693,10 +693,15 @@
             {% endif %}
                     <!-- Mobile Explicit Logout Item in Navigation List -->
             <div class="pt-3 pb-1 border-t border-slate-100 lg:hidden">
-                <a href="{% url 'logout' %}" class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-red-600 hover:bg-red-50 transition-colors min-h-[44px]">
-                    <span class="material-symbols-outlined text-xl text-red-500">logout</span>
-                    <span>تسجيل الخروج</span>
-                </a>
+                <form method="post" action="{% url 'logout' %}" class="js-erp-logout-form m-0">
+                    {% csrf_token %}
+                    <input type="hidden" name="device_token" value="">
+                    <input type="hidden" name="device_uid" value="">
+                    <button type="submit" class="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-bold text-red-600 hover:bg-red-50 transition-colors min-h-[44px] cursor-pointer">
+                        <span class="material-symbols-outlined text-xl text-red-500">logout</span>
+                        <span>تسجيل الخروج</span>
+                    </button>
+                </form>
             </div>
         </div>
 
@@ -711,10 +716,15 @@
                     <p class="text-xs text-slate-500 truncate" title="{{ request.user.role_name }}">{{ request.user.role_name }}</p>
                 </div>
             </div>
-            <a href="{% url 'logout' %}" title="تسجيل الخروج" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 rounded-xl transition-colors shrink-0 min-h-[44px]">
-                <span class="material-symbols-outlined text-base">logout</span>
-                <span class="text-xs">خروج</span>
-            </a>
+            <form method="post" action="{% url 'logout' %}" class="js-erp-logout-form m-0 shrink-0">
+                {% csrf_token %}
+                <input type="hidden" name="device_token" value="">
+                <input type="hidden" name="device_uid" value="">
+                <button type="submit" title="تسجيل الخروج" class="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-bold text-red-600 hover:text-red-700 bg-red-50 hover:bg-red-100 rounded-xl transition-colors shrink-0 min-h-[44px] cursor-pointer">
+                    <span class="material-symbols-outlined text-base">logout</span>
+                    <span class="text-xs">خروج</span>
+                </button>
+            </form>
         </div>
     </aside>
 

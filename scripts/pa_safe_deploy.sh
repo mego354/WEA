@@ -5,7 +5,7 @@
 set -euo pipefail
 
 PROJECT_DIR="${PROJECT_DIR:-/home/Projecting/WEA}"
-VENV_PYTHON="${VENV_PYTHON:-/home/Projecting/.virtualenvs/wea/bin/python}"
+VENV_PYTHON="${VENV_PYTHON:-/home/Projecting/.virtualenvs/myenv/bin/python}"
 BACKUP_DIR="${DB_BACKUP_DIR:-/home/Projecting/backups/db}"
 WSGI_FILE="${WSGI_FILE:-/var/www/projecting_pythonanywhere_com_wsgi.py}"
 DEPLOY_LOG="${BACKUP_DIR}/deploy_history.log"

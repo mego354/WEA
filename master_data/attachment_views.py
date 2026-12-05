@@ -13,7 +13,7 @@ from django.contrib.auth.decorators import login_required
 from django.contrib.contenttypes.models import ContentType
 from django.core.exceptions import ValidationError
 from django.core.files.storage import default_storage
-from django.http import FileResponse, Http404, HttpResponseRedirect, JsonResponse
+from django.http import FileResponse, Http404, HttpResponse, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.views.decorators.http import require_POST
@@ -28,6 +28,7 @@ from master_data.media_service import (
     store_attachments_from_request,
 )
 from master_data.models import ERPAttachment, PendingStorageDeletion, R2StorageConfig
+from master_data.storage import R2StorageError
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +170,11 @@ def erp_attachment_upload(request, model_key, object_id):
     if obj is None:
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return JsonResponse({'success': False, 'error': 'غير مصرح برفع مرفقات لهذا السجل.'}, status=403)
-        return render_forbidden_response(request, denied_perms[0] if denied_perms else 'settings:storage/manage', 'غير مصرح برفع مرفقات لهذا السجل.')
+        return render_forbidden_response(
+            request,
+            'غير مصرح برفع مرفقات لهذا السجل.',
+            perm_codename=denied_perms[0] if denied_perms else 'settings:storage/manage',
+        )
 
     try:
         created = store_attachments_from_request(obj, request, field_name='attachments')
@@ -213,6 +218,12 @@ def erp_attachment_upload(request, model_key, object_id):
         msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return JsonResponse({'success': False, 'error': msg}, status=400)
+        messages.error(request, msg)
+    except R2StorageError as e:
+        logger.error("[erp_attachment_upload] R2 storage failure on %s #%s: %s", model_key, object_id, e)
+        msg = "خدمة التخزين السحابي (Cloudflare R2) غير متاحة مؤقتاً. لم يتم حفظ الملف؛ يرجى إعادة المحاولة."
+        if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
+            return JsonResponse({'success': False, 'code': 'storage_unavailable', 'error': msg}, status=503)
         messages.error(request, msg)
 
     from django.utils.http import url_has_allowed_host_and_scheme
@@ -262,24 +273,42 @@ def _serve_protected_attachment(request, attachment_id, *, as_download=False):
     model_key = att.content_type.model
     obj, cfg, denied_perms = _resolve_parent_object(request.user, model_key, att.object_id, perm_mode='view')
     if obj is None:
-        return render_forbidden_response(request, denied_perms[0] if denied_perms else 'module:master_data', 'غير مصرح لك بالوصول إلى هذا المرفق.')
+        return render_forbidden_response(
+            request,
+            'غير مصرح لك بالوصول إلى هذا المرفق.',
+            perm_codename=denied_perms[0] if denied_perms else 'module:master_data',
+        )
 
     key = att.storage_key or (att.file.name if att.file else '')
-    if not key or not default_storage.exists(key):
-        raise Http404("الملف غير موجود في التخزين.")
+    try:
+        if not key or not default_storage.exists(key):
+            raise Http404("الملف غير موجود في التخزين.")
+    except R2StorageError as exc:
+        logger.error("[_serve_protected_attachment] R2 storage error for att=%s: %s", att.pk, exc)
+        return HttpResponse(
+            "خدمة التخزين السحابي غير متاحة مؤقتاً، يرجى المحاولة لاحقاً.",
+            status=503,
+            content_type='text/plain; charset=utf-8',
+        )
 
     record_r2_operation(class_b_ops=1)
 
-    if getattr(settings, 'R2_ENABLED', False) and not as_download:
-        # Redirect to short-lived presigned URL only after full RBAC + DataScope validation
-        if hasattr(default_storage, 'url'):
-            try:
-                signed_url = default_storage.url(key, force_presigned=True)
-            except TypeError:
-                signed_url = default_storage.url(key)
-        else:
-            signed_url = default_storage.url(key)
-        return HttpResponseRedirect(signed_url)
+    if getattr(settings, 'R2_ENABLED', False):
+        # Redirect to short-lived presigned R2 URL for both view and download (zero WSGI RAM buffering)
+        try:
+            signed_url = default_storage.url(
+                key,
+                force_presigned=True,
+                download_filename=att.original_filename if as_download else None,
+            )
+            return HttpResponseRedirect(signed_url)
+        except R2StorageError as exc:
+            logger.error("[_serve_protected_attachment] Presigned URL failed for att=%s: %s", att.pk, exc)
+            return HttpResponse(
+                "تعذر توليد رابط التحميل المؤقت حالياً.",
+                status=503,
+                content_type='text/plain; charset=utf-8',
+            )
 
     from urllib.parse import quote
     f = default_storage.open(key, 'rb')
@@ -310,7 +339,11 @@ def erp_attachment_delete(request, attachment_id):
     if obj is None:
         if request.headers.get('X-Requested-With') == 'XMLHttpRequest':
             return JsonResponse({'success': False, 'error': 'غير مصرح بحذف هذا المرفق.'}, status=403)
-        return render_forbidden_response(request, denied_perms[0] if denied_perms else 'module:master_data', 'غير مصرح بحذف هذا المرفق.')
+        return render_forbidden_response(
+            request,
+            'غير مصرح بحذف هذا المرفق.',
+            perm_codename=denied_perms[0] if denied_perms else 'module:master_data',
+        )
 
     delete_attachment(att, request.user, request=request)
     if request.headers.get('X-Requested-With') == 'XMLHttpRequest':

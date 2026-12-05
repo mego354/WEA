@@ -16,7 +16,7 @@ def cleanup_erp_attachments_on_parent_delete(sender, instance, **kwargs):
     from master_data.models import ERPAttachment, CompanyProfile
 
     app_label = getattr(sender._meta, 'app_label', '')
-    if app_label not in {'sales', 'purchases', 'inventory', 'treasury', 'contacts', 'catalog', 'accounts', 'master_data'}:
+    if app_label not in {'sales', 'purchases', 'inventory', 'treasury', 'contacts', 'catalog', 'accounts', 'master_data', 'activities'}:
         return
     if sender is ERPAttachment:
         key = instance.storage_key or (instance.file.name if instance.file else '')
@@ -24,16 +24,22 @@ def cleanup_erp_attachments_on_parent_delete(sender, instance, **kwargs):
             schedule_storage_deletion(key, size_bytes=instance.file_size_bytes or 0)
         return
 
-    # Clean up direct ImageField/FileField on specific models
-    if app_label == 'catalog' and sender._meta.model_name == 'product':
+    # Clean up direct ImageField/FileField on specific models (including legacy attachment models)
+    model_name = sender._meta.model_name
+    if app_label == 'catalog' and model_name == 'product':
         if getattr(instance, 'thumbnail', None) and instance.thumbnail.name:
             schedule_storage_deletion(instance.thumbnail.name)
     elif sender is CompanyProfile:
         if getattr(instance, 'logo', None) and instance.logo.name:
             schedule_storage_deletion(instance.logo.name)
-    elif app_label == 'accounts' and sender._meta.model_name == 'user':
+    elif app_label == 'accounts' and model_name == 'user':
         if getattr(instance, 'avatar', None) and instance.avatar.name:
             schedule_storage_deletion(instance.avatar.name)
+    elif (app_label == 'contacts' and model_name == 'contactattachment') or (
+        app_label == 'purchases' and model_name == 'purchaseorderattachment'
+    ):
+        if getattr(instance, 'file', None) and instance.file.name:
+            schedule_storage_deletion(instance.file.name)
 
     # Clean up any GenericForeignKey ERPAttachments linked to this deleted record
     if instance.pk is not None:

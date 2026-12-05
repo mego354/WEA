@@ -1021,10 +1021,10 @@
             <div class="py-3 flex items-center justify-between text-xs">
                 <div class="flex items-center gap-2">
                     <span class="material-symbols-outlined text-brand-600">description</span>
-                    <a href="{{ att.file.url }}" target="_blank" class="font-bold text-slate-800 hover:underline">{{ att.filename }}</a>
+                    <a href="{% url 'contact_attachment_view' att.id %}" target="_blank" class="font-bold text-slate-800 hover:underline">{{ att.filename }}</a>
                     <span class="text-[10px] text-slate-400">({{ att.created_at|date:"d/m/Y" }})</span>
                 </div>
-                <a href="{{ att.file.url }}" download class="erp-btn-outline text-xs">تحميل</a>
+                <a href="{% url 'contact_attachment_download' att.id %}" class="erp-btn-outline text-xs">تحميل</a>
             </div>
             {% empty %}
             <p class="text-xs text-slate-400 text-center py-6">لا توجد مرفقات حالياً.</p>

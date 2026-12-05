@@ -126,25 +126,26 @@ class NotificationService:
 
         final_title = (title or ev_def['name_ar'])[:200]
         final_body = (body or '')[:2000]
-        final_severity = severity or ev_def.get('default_severity', 'info')
-        final_module = ev_def['module']
-        final_route_key = (route_key or '').strip() or get_default_route_key(event_code)
+        final_severity = (severity or ev_def.get('default_severity', 'info'))[:20]
+        final_module = (ev_def['module'] or 'general')[:40]
+        final_route_key = ((route_key or '').strip() or get_default_route_key(event_code))[:80]
         final_metadata = dict(metadata or {})
         actor_id = getattr(actor, 'pk', None) if actor else None
 
         target_model_name = ''
         target_pk = None
         if target_obj is not None:
-            target_model_name = target_obj.__class__.__name__.lower()
+            target_model_name = target_obj.__class__.__name__.lower()[:80]
             target_pk = getattr(target_obj, 'pk', None)
 
-        final_action_url = (action_url or '').strip()
+        final_action_url = (action_url or '').strip()[:500]
         if not final_action_url and final_route_key:
-            final_action_url = resolve_destination_url(
+            final_action_url = (resolve_destination_url(
                 route_key=final_route_key,
                 record_id=target_pk,
                 target_obj=target_obj,
-            )
+            ) or '')[:500]
+        clean_dedupe_key = (dedupe_key or '').strip()[:180]
 
         owner_ids = _extract_record_owner_ids(target_obj)
         if extra_owner_ids:
@@ -168,7 +169,7 @@ class NotificationService:
                     action_url=final_action_url,
                     severity=final_severity,
                     module=final_module,
-                    dedupe_key=dedupe_key or '',
+                    dedupe_key=clean_dedupe_key,
                     metadata=final_metadata,
                     exclude_actor=exclude_actor,
                 )
@@ -531,6 +532,8 @@ class NotificationService:
         if clean_uid:
             defaults['device_uid'] = clean_uid
 
+        previous_owner_id = existing.user_id if (existing is not None and existing.user_id != user.pk) else None
+
         with transaction.atomic():
             device, created = NotificationDevice.objects.update_or_create(
                 device_token=token,
@@ -556,6 +559,23 @@ class NotificationService:
                         rotated, user.pk, clean_uid[:16],
                     )
 
+        if previous_owner_id is not None:
+            try:
+                from accounts.services import AuditLogService
+                AuditLogService.log(
+                    actor=user,
+                    action_type='PUSH_DEVICE_REASSIGNED',
+                    module='notifications',
+                    record_id=str(device.id),
+                    record_name=device.device_name or device.masked_token,
+                    previous_values={'user_id': previous_owner_id},
+                    new_values={'user_id': user.pk, 'platform': platform, 'masked_token': device.masked_token},
+                    description=f"نقل ملكية جهاز الإشعارات ({device.masked_token}) من المستخدم #{previous_owner_id} إلى #{user.pk}",
+                    status='SUCCESS',
+                )
+            except Exception:
+                logger.warning("[NotificationService] Failed to write PUSH_DEVICE_REASSIGNED audit log", exc_info=True)
+
         logger.info(
             "[NotificationService] Device %s: id=%s user=%s platform=%s provider=%s token=%s app_id=%s",
             'created' if created else 'updated',
@@ -569,20 +589,27 @@ class NotificationService:
         return device
 
     @classmethod
-    def unregister_device(cls, user, device_token: str) -> int:
+    def unregister_device(cls, user, device_token: str = '', device_uid: str = '') -> int:
         from .fcm_provider import mask_token
 
         token = (device_token or '').strip()
-        if not token:
+        uid = (device_uid or '').strip()[:128]
+        if not token and not uid:
             return 0
-        updated = NotificationDevice.objects.filter(user=user, device_token=token).update(
+        q = Q()
+        if token:
+            q |= Q(device_token=token)
+        if uid:
+            q |= Q(device_uid=uid)
+        updated = NotificationDevice.objects.filter(user=user, is_active=True).filter(q).update(
             is_active=False,
             deactivated_reason='user_logout_or_unregister',
         )
         logger.info(
-            "[NotificationService] Device unregistered: user=%s token=%s count=%s",
+            "[NotificationService] Device unregistered: user=%s token=%s uid=%s count=%s",
             getattr(user, 'pk', None),
-            mask_token(token),
+            mask_token(token) if token else '-',
+            uid[:16] if uid else '-',
             updated,
         )
         return updated

@@ -321,25 +321,27 @@
             );
             if (!isCapNative) return;
 
-            this._nativePushInitialized = true;
             this.state.nativePush.isNative = true;
+
+            // Bind logout links/forms and consume cold-start deep links immediately even before PushPlugin injection
+            this._bindLogoutUnregister();
+            this.consumePendingDeepLink();
+
+            const PushPlugin = global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.PushNotifications;
+            if (!PushPlugin) {
+                // Do NOT set _nativePushInitialized = true here so delayed bridge injection
+                // (NativePushManager.onPageFinished) can successfully re-invoke initCapacitorNativePush().
+                console.info('[ERPNotifications Push] Waiting for Capacitor.Plugins.PushNotifications bridge injection...');
+                return;
+            }
+
+            this._nativePushInitialized = true;
 
             const platform = (global.Capacitor && typeof global.Capacitor.getPlatform === 'function')
                 ? global.Capacitor.getPlatform()
                 : (global.AndroidPush ? 'android' : 'ios');
             // Both Android and iOS use FCM tokens (Firebase Messaging bridges APNs -> FCM on iOS)
             const provider = 'fcm';
-
-            // Bind logout links/forms to unregister device before session logout
-            this._bindLogoutUnregister();
-            // Consume any cold-start pending deep link passed by the native wrapper
-            this.consumePendingDeepLink();
-
-            const PushPlugin = global.Capacitor && global.Capacitor.Plugins && global.Capacitor.Plugins.PushNotifications;
-            if (!PushPlugin) {
-                console.warn('[ERPNotifications Push] Native platform detected but Capacitor.Plugins.PushNotifications is unavailable');
-                return;
-            }
 
             try {
                 PushPlugin.addListener('registration', async (tokenObj) => {
@@ -350,6 +352,22 @@
                         try { meta = JSON.parse(global.AndroidPush.getDeviceMetadataJson() || '{}'); } catch (e) {}
                     }
                     const uid = this._getOrCreateDeviceUid(meta);
+                    // Coordinate with App Builder v1.0.2+ native registration: if native already
+                    // registered this exact session WITH device_uid, skip duplicate JS POST.
+                    try {
+                        if (
+                            global.AndroidPush &&
+                            typeof global.AndroidPush.isBackendRegisteredForCurrentSession === 'function' &&
+                            global.AndroidPush.isBackendRegisteredForCurrentSession()
+                        ) {
+                            this._currentToken = tokenVal;
+                            this.state.nativePush.registered = true;
+                            this.state.nativePush.maskedToken = maskToken(tokenVal);
+                            this.state.nativePush.lastError = null;
+                            this._notify();
+                            return;
+                        }
+                    } catch (e) {}
                     // Skip redundant POST /devices/register/ on every page navigation when the exact
                     // same (userId, token, deviceUid) was already registered in this browser session.
                     try {
@@ -588,35 +606,61 @@
         _bindLogoutUnregister() {
             if (this._logoutBound) return;
             this._logoutBound = true;
-            const triggerUnregister = () => {
+            const resolveActiveTokenAndUid = () => {
+                let tok = String(this._currentToken || '').trim();
+                let meta = {};
+                try {
+                    if (!tok && global.AndroidPush && typeof global.AndroidPush.getCachedToken === 'function') {
+                        tok = String(global.AndroidPush.getCachedToken() || '').trim();
+                    }
+                    if (global.AndroidPush && typeof global.AndroidPush.getDeviceMetadataJson === 'function') {
+                        meta = JSON.parse(global.AndroidPush.getDeviceMetadataJson() || '{}');
+                    }
+                } catch (e) {}
+                const uid = this._getOrCreateDeviceUid(meta);
+                return { tok, uid };
+            };
+
+            const cleanupClientState = (callNativeUnregister) => {
                 try {
                     this.stopPolling();
                     if (global.sessionStorage) {
                         global.sessionStorage.removeItem('wea_erp_push_reg_v1');
                     }
-                    if (global.AndroidPush && typeof global.AndroidPush.unregisterDevice === 'function') {
+                    if (global.AndroidPush && typeof global.AndroidPush.clearSessionSyncState === 'function') {
+                        global.AndroidPush.clearSessionSyncState();
+                    } else if (callNativeUnregister && global.AndroidPush && typeof global.AndroidPush.unregisterDevice === 'function') {
                         global.AndroidPush.unregisterDevice();
-                    }
-                    if (this._currentToken) {
-                        this.unregisterDevice(this._currentToken, { keepalive: true }).catch(() => {});
                     }
                 } catch (err) {}
             };
-
-            document.addEventListener('click', (e) => {
-                let a = e.target;
-                while (a && a.tagName !== 'A') a = a.parentNode;
-                if (!a || !a.href) return;
-                if (a.href.includes('/logout/') || a.href.includes('/auth/logout/')) {
-                    triggerUnregister();
-                }
-            }, true);
 
             document.addEventListener('submit', (e) => {
                 const form = e.target;
                 if (!form || !form.action) return;
                 if (form.action.includes('/logout/') || form.action.includes('/auth/logout/')) {
-                    triggerUnregister();
+                    const { tok, uid } = resolveActiveTokenAndUid();
+                    const tokInput = form.querySelector('input[name="device_token"]');
+                    const uidInput = form.querySelector('input[name="device_uid"]');
+                    if (tokInput && tok) tokInput.value = tok;
+                    if (uidInput && uid) uidInput.value = uid;
+                    // Synchronous POST /logout/ handles server deactivation before session flush;
+                    // clear local/native session cache without racing an async unregister call.
+                    cleanupClientState(false);
+                }
+            }, true);
+
+            // Fallback for any legacy GET /logout/ links
+            document.addEventListener('click', (e) => {
+                let a = e.target;
+                while (a && a.tagName !== 'A') a = a.parentNode;
+                if (!a || !a.href) return;
+                if (a.href.includes('/logout/') || a.href.includes('/auth/logout/')) {
+                    const { tok } = resolveActiveTokenAndUid();
+                    cleanupClientState(true);
+                    if (tok) {
+                        this.unregisterDevice(tok, { keepalive: true }).catch(() => {});
+                    }
                 }
             }, true);
         }
@@ -633,6 +677,9 @@
             this._boundVisibilityHandler = () => {
                 if (document.visibilityState === 'visible') {
                     this.fetchUnreadCount().catch(() => {});
+                    if (!this._nativePushInitialized) {
+                        this.initCapacitorNativePush().catch(() => {});
+                    }
                 }
             };
             document.addEventListener('visibilitychange', this._boundVisibilityHandler);
