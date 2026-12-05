@@ -65,7 +65,7 @@ def excel_import_view(request, entity: str):
 
         if action == 'cancel':
             if batch_id:
-                ImportBatchStore.delete_batch(batch_id)
+                ImportBatchStore.delete_batch(batch_id, user_id=request.user.id, entity=importer.entity_key)
             messages.info(request, "تم إلغاء عملية الاستيراد.")
             return redirect('excel_import', entity=importer.entity_key)
 

@@ -8,6 +8,7 @@ from .models import (
     ContactSpecialty, ContactAccountType, ClassificationMigrationBackup,
 )
 from .admin_mixins import (
+    ImmutableAdminMixin,
     SafeCascadeAdminMixin,
     ProtectedMasterAdminMixin,
     SingletonSettingsAdminMixin,
@@ -311,7 +312,7 @@ class ContactAccountTypeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(ClassificationMigrationBackup)
-class ClassificationMigrationBackupAdmin(admin.ModelAdmin):
+class ClassificationMigrationBackupAdmin(ImmutableAdminMixin, admin.ModelAdmin):
     list_display = ('batch_id', 'entity_type', 'record_id', 'field_name', 'old_value', 'new_value', 'created_at')
     list_filter = ('batch_id', 'entity_type', 'field_name')
     search_fields = ('record_id', 'old_value', 'new_value')

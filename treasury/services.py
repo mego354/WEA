@@ -525,10 +525,15 @@ class TreasuryService:
                 )
                 remaining_to_allocate -= allocated
 
-        # 6. Update Account Balance
+        # 6. Update Account Balance & clamp overdue_balance against remaining debt
         account.current_balance = new_vendor_balance
         account.last_transaction_date = p_date
-        account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+        max_open_vendor = max(Decimal('0.00'), new_vendor_balance)
+        vendor_update_fields = ['current_balance', 'last_transaction_date', 'updated_at']
+        if account.overdue_balance > max_open_vendor:
+            account.overdue_balance = max_open_vendor
+            vendor_update_fields.append('overdue_balance')
+        account.save(update_fields=vendor_update_fields)
 
         # 7. Audit Logging
         overdraft_amount = (
@@ -794,10 +799,20 @@ class TreasuryService:
         if tx.is_reversed:
             raise ValidationError(f"هذه الحركة (معرف #{tx.id}) معكوسة بالفعل مسبقاً.")
 
-        if tx.reference_type in ('reversal', 'settlement_reversal'):
+        if tx.reference_type in (
+            'reversal',
+            'settlement_reversal',
+            'collection_reversal',
+            'vendor_payment_reversal',
+        ):
             raise ValidationError("لا يمكن عكس حركة تسوية / عكس سابقة.")
 
-        if tx.reference_type in ('vault_transfer_out', 'vault_transfer_in', 'vendor_payment', 'customer_collection'):
+        if tx.reference_type in (
+            'vault_transfer_out',
+            'vault_transfer_in',
+            'vendor_payment',
+            'customer_collection',
+        ):
             raise ValidationError(
                 "لا يمكن عكس حركة خزينة مرتبطة بعملية أخرى (تحويل بين خزن / سداد مورد / تحصيل عميل) بشكل منفرد حفاظاً على توازن القيد المزدوج."
             )

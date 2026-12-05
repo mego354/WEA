@@ -336,7 +336,7 @@ def _handle_sales_and_returns(user, rf, ctx):
 
     returns_qs = get_scoped_queryset(
         SalesReturnOrder.objects.filter(
-            status__in=['delivered', 'settled'],
+            status__in=['delivered', 'settled', 'approved'],
             order_date__gte=start_d,
             order_date__lte=end_d,
         ).select_related('customer'),
@@ -399,6 +399,7 @@ def _handle_collections_summary(user, rf, ctx):
     start_d, end_d = rf['start_date'], rf['end_date']
     cols_qs = get_scoped_queryset(
         Collection.objects.filter(
+            is_reversed=False,
             collection_date__gte=start_d,
             collection_date__lte=end_d,
         ).select_related('customer', 'vault'),

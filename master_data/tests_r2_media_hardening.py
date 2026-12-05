@@ -40,10 +40,10 @@ class FakeS3Client:
         self.fail_put = fail_put
         self.fail_head_503 = fail_head_503
 
-    def put_object(self, Bucket, Key, Body, ContentType=None, ContentMD5=None, Metadata=None):
+    def put_object(self, Bucket, Key, Body, ContentType=None, ContentMD5=None, CacheControl=None, Metadata=None, **kwargs):
         if self.fail_put:
             raise ClientError({'Error': {'Code': 'ServiceUnavailable', 'Message': 'R2 down'}, 'ResponseMetadata': {'HTTPStatusCode': 503}}, 'PutObject')
-        self.objects[Key] = {'body': Body, 'content_type': ContentType, 'metadata': Metadata or {}}
+        self.objects[Key] = {'body': Body, 'content_type': ContentType, 'cache_control': CacheControl, 'metadata': Metadata or {}}
         return {'ETag': '"mock-etag"'}
 
     def head_object(self, Bucket, Key):

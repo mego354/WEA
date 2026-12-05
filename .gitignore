@@ -107,3 +107,8 @@ reports/wea/
 # Source business data - keep locally, not in Git
 wea data/
 
+# Collected static build artifacts & local media (production uses Cloudflare R2)
+staticfiles/
+media/
+
+

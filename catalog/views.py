@@ -283,23 +283,23 @@ def product_edit(request, pk):
         product.packing_boxes = packing_boxes
         product.packing_cartons = packing_cartons
 
-        clear_thumbnail = request.POST.get('clear_thumbnail') == '1'
-        if clear_thumbnail:
-            from master_data.media_service import clear_model_file
-            clear_model_file(product, 'thumbnail')
-        elif request.FILES.get('thumbnail'):
-            from django.core.exceptions import ValidationError
-            from master_data.media_service import replace_model_file
-            try:
-                replace_model_file(product, 'thumbnail', request.FILES['thumbnail'])
-            except ValidationError as e:
-                msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
-                messages.error(request, msg)
-                return redirect('product_edit', pk=product.pk)
-
+        from django.db import transaction
         from master_data.storage import R2StorageError
+        clear_thumbnail = request.POST.get('clear_thumbnail') == '1'
         try:
-            product.save()
+            with transaction.atomic():
+                if clear_thumbnail:
+                    from master_data.media_service import clear_model_file
+                    clear_model_file(product, 'thumbnail')
+                elif request.FILES.get('thumbnail'):
+                    from django.core.exceptions import ValidationError
+                    from master_data.media_service import replace_model_file
+                    replace_model_file(product, 'thumbnail', request.FILES['thumbnail'])
+                product.save()
+        except ValidationError as e:
+            msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            messages.error(request, msg)
+            return redirect('product_edit', pk=product.pk)
         except R2StorageError:
             messages.error(request, "خدمة التخزين السحابي (Cloudflare R2) غير متاحة مؤقتاً. لم يتم حفظ الصورة؛ يرجى إعادة المحاولة.")
             return redirect('product_edit', pk=product.pk)

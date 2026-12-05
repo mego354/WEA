@@ -1,5 +1,18 @@
 from django.contrib import admin
+from django.db import connection
+from django.http import JsonResponse
 from django.urls import path, include
+
+
+def healthz_view(request):
+    """Lightweight unauthenticated health check (DB SELECT 1, exposes zero secrets)."""
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        return JsonResponse({"status": "ok"}, status=200)
+    except Exception:
+        return JsonResponse({"status": "error"}, status=503)
 import catalog.views as catalog_views
 import purchases.views as purchases_views
 import sales.views as sales_views
@@ -18,6 +31,7 @@ admin.site.site_title = "WEA Pharma Admin Portal"
 admin.site.index_title = "لوحة التحكم والعمليات التنفيذية (Executive Operations Dashboard)"
 
 urlpatterns = [
+    path('healthz/', healthz_view, name='healthz'),
     path('admin/', admin.site.urls),
     path('login/', accounts_views.login_view, name='login_root_alias'),
     path('logout/', accounts_views.logout_view, name='logout_root_alias'),

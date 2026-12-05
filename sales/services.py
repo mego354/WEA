@@ -1099,8 +1099,9 @@ class SalesOrderService:
     @transaction.atomic
     def reject_order(cls, order, user, reason=''):
         """
-        Rejects the sales order with a mandatory reason.
+        Rejects the sales order with a mandatory reason (row-locked).
         """
+        order = SalesOrder.objects.select_for_update().get(pk=order.pk)
         if order.status not in ['pending', 'manager_approval', 'preparing']:
             raise ValidationError(f"لا يمكن رفض الطلب في حالته الحالية: {order.get_status_display()}.")
 
@@ -1116,12 +1117,18 @@ class SalesOrderService:
         if not clean_reason:
             raise ValidationError("يرجى كتابة سبب رفض أمر البيع.")
 
-        # Release reserved stock if order was in preparing status
-        if order.status == 'preparing':
-            for item in order.items.select_related('product'):
-                stock = InventoryStock.objects.filter(warehouse=order.source_warehouse, product=item.product).first()
+        # Release reserved stock if order was in preparing status (canonical lock order)
+        if order.status == 'preparing' and order.source_warehouse_id:
+            qty_by_prod = {}
+            for item in order.items.all():
+                qty_by_prod[item.product_id] = qty_by_prod.get(item.product_id, Decimal('0.00')) + item.quantity
+            for prod_id, release_qty in sorted(qty_by_prod.items()):
+                stock = InventoryStock.objects.select_for_update().filter(
+                    warehouse_id=order.source_warehouse_id,
+                    product_id=prod_id,
+                ).first()
                 if stock:
-                    stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - item.quantity)
+                    stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - release_qty)
                     stock.save(update_fields=['qty_reserved'])
 
         status_before = order.status
@@ -1330,17 +1337,26 @@ class SalesOrderService:
     @transaction.atomic
     def cancel_order(cls, order, user):
         """
-        Cancels the order if not yet delivered.
+        Cancels the order if not yet delivered (row-locked).
         """
+        order = SalesOrder.objects.select_for_update().get(pk=order.pk)
+        if order.status == 'cancelled':
+            raise ValidationError("أمر البيع ملغي بالفعل.")
         if order.status in ['delivered', 'invoiced']:
             raise ValidationError("لا يمكن إلغاء أمر بيع تم تسليمه أو فوترته.")
 
-        if order.status == 'preparing':
-            # Release reserved stock
-            for item in order.items.select_related('product'):
-                stock = InventoryStock.objects.filter(warehouse=order.source_warehouse, product=item.product).first()
+        if order.status == 'preparing' and order.source_warehouse_id:
+            # Release reserved stock in canonical ascending product_id order
+            qty_by_prod = {}
+            for item in order.items.all():
+                qty_by_prod[item.product_id] = qty_by_prod.get(item.product_id, Decimal('0.00')) + item.quantity
+            for prod_id, release_qty in sorted(qty_by_prod.items()):
+                stock = InventoryStock.objects.select_for_update().filter(
+                    warehouse_id=order.source_warehouse_id,
+                    product_id=prod_id,
+                ).first()
                 if stock:
-                    stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - item.quantity)
+                    stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - release_qty)
                     stock.save(update_fields=['qty_reserved'])
 
         status_before = order.status
@@ -1542,7 +1558,15 @@ class CollectionService:
 
         account.current_balance = new_balance
         account.last_transaction_date = actual_date
-        account.save(update_fields=['current_balance', 'last_transaction_date'])
+        max_open = max(Decimal('0.00'), new_balance)
+        update_acc_fields = ['current_balance', 'last_transaction_date']
+        if account.overdue_balance > max_open:
+            account.overdue_balance = max_open
+            update_acc_fields.append('overdue_balance')
+        if account.due_this_month_balance > max_open:
+            account.due_this_month_balance = max_open
+            update_acc_fields.append('due_this_month_balance')
+        account.save(update_fields=update_acc_fields)
 
         from accounts.services import AuditLogService
         AuditLogService.log(

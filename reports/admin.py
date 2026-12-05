@@ -1,10 +1,10 @@
 from django.contrib import admin
-from master_data.admin_mixins import SafeCascadeAdminMixin
+from master_data.admin_mixins import ProtectedMasterAdminMixin, SafeCascadeAdminMixin
 from .models import CoachingEvaluation, CustomerCall, ReportDefinition, SalesTarget
 
 
 @admin.register(ReportDefinition)
-class ReportDefinitionAdmin(admin.ModelAdmin):
+class ReportDefinitionAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     list_display = ('name', 'slug', 'is_builtin', 'is_active', 'display_order', 'default_export_format', 'updated_at')
     list_filter = ('is_builtin', 'is_active', 'default_export_format')
     search_fields = ('name', 'slug', 'description')

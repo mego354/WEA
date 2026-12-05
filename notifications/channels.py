@@ -88,6 +88,24 @@ class ExternalPushChannelAdapter(BaseNotificationChannel):
         attempted_sync = 0
         seen_dispatches = set()
 
+        # Pre-compute existing idempotency keys in 1 batch query (avoids N .exists() calls)
+        candidate_idem_keys = set()
+        for notif in notifications:
+            nid = str(notif.pk or '')
+            if not nid:
+                continue
+            for dev in devices_by_user.get(notif.recipient_id) or ():
+                candidate_idem_keys.add(f"push:{nid}:dev:{dev.id}"[:180])
+        existing_idem_keys = (
+            set(
+                PushDeliveryAttempt.objects.filter(
+                    idempotency_key__in=candidate_idem_keys
+                ).values_list('idempotency_key', flat=True)
+            )
+            if candidate_idem_keys
+            else set()
+        )
+
         for notif in notifications:
             user_devices = devices_by_user.get(notif.recipient_id)
             if not user_devices:
@@ -119,8 +137,9 @@ class ExternalPushChannelAdapter(BaseNotificationChannel):
                 seen_dispatches.add(dispatch_key)
 
                 idem_key = f"push:{notif_id_str or notif.dedupe_key}:dev:{device.id}"[:180]
-                if notif_id_str and PushDeliveryAttempt.objects.filter(idempotency_key=idem_key).exists():
+                if notif_id_str and idem_key in existing_idem_keys:
                     continue
+                existing_idem_keys.add(idem_key)
 
                 attempt = PushDeliveryAttempt.objects.create(
                     notification=notif if notif.pk else None,

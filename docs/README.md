@@ -16,12 +16,14 @@ Every contributor and AI agent must consult these documents before modifying sys
 | [**CODING_STANDARDS.md**](CODING_STANDARDS.md) | Engineering standards, IDOR prevention, concurrency locking (`select_for_update`), transaction safety, and clean code principles. |
 | [**TESTING.md**](TESTING.md) | Test suite architecture across all 11 apps, test execution commands, coverage inventory, and testing standards. |
 | [**DATABASE_HANDLING.md**](DATABASE_HANDLING.md) | Practical guide for MySQL (`mysqlclient`) & SQLite switching, local/PythonAnywhere `.env` setup, backups, retention, bidirectional `db_transfer`, safe deploys, and emergency recovery. |
-| [**DEPLOYMENT.md**](DEPLOYMENT.md) | Installation instructions, environment variables, Linux/PythonAnywhere deployment, static file management, and backups. |
+| [**DEPLOYMENT.md**](DEPLOYMENT.md) | Installation instructions, environment variables, Linux/PythonAnywhere deployment, static file management, Cloudflare R2 storage, and backups. |
+| [**DEPLOYMENT_CHECKLIST.md**](DEPLOYMENT_CHECKLIST.md) | Production deployment preflight and post-deploy verification checklist. |
+| [**PRODUCTION_DEPLOYMENT_AND_LOCAL_DB_SYNC.md**](PRODUCTION_DEPLOYMENT_AND_LOCAL_DB_SYNC.md) | Production deployment workflow and local-from-production DB sync runbook. |
 | [**WEA_DATA_RESET_AND_REIMPORT_GUIDE.md**](WEA_DATA_RESET_AND_REIMPORT_GUIDE.md) | Step-by-step runbook for resetting business data (`wea_reset`), re-importing Excel datasets (`wea_import`), reconciling financials (`wea_reconcile`), and restoring backups. |
 | [**API_REFERENCE.md**](API_REFERENCE.md) | Specifications for JSON and AJAX endpoints, request/response contracts, and error responses. |
 | [**notifications-deep-linking.md**](notifications-deep-linking.md) | Arabic notifications registry (61 events), FCM HTTP v1 delivery, device registration, and Capacitor deep linking. |
-| [**CLEANUP_AUDIT.md**](CLEANUP_AUDIT.md) | Comprehensive audit inventory of cleaned directories, consolidated tests, and relocated assets. |
-| [**CLEANUP_REPORT.md**](CLEANUP_REPORT.md) | Final cleanup verification report, metrics, deleted file counts, and test execution results. |
+| [**REMEDIATION_TRACKER.md**](REMEDIATION_TRACKER.md) | Live remediation tracker for all 83 technical audit findings, statuses, migrations, and verification results. |
+| [**CREDENTIAL_ROTATION_AND_GIT_CLEANUP.md**](CREDENTIAL_ROTATION_AND_GIT_CLEANUP.md) | Operator checklist for rotating exposed production secrets (`OPS-01`) and safely coordinating Git history cleanup (`OPS-03`). |
 
 ---
 

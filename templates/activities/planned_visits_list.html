@@ -273,7 +273,7 @@
                                             </div>
                                             <div class="flex items-center gap-2 text-[11px] text-slate-500 mt-0.5">
                                                 <span>{{ it.contact.specialty|default:it.contact.account_type }}</span>
-                                                {% if it.contact.area %}• <span>{{ it.contact.area.name }}</span>{% endif %}
+                                                {% if it.contact.brick %}• <span>{{ it.contact.brick.name }}</span>{% endif %}
                                                 {% if it.template %}• <span class="text-[#27bebe] font-medium">{{ it.template.display_name_ar }}</span>{% endif %}
                                             </div>
                                         </div>

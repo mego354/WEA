@@ -1,7 +1,35 @@
+import json
 from django import template
+from django.utils.html import json_script as _django_json_script
 from urllib.parse import urlencode
 
 register = template.Library()
+
+
+@register.filter(name='to_json')
+def to_json(value):
+    """Serialize a Python object to a JSON string (auto-escaped by Django when placed in HTML attributes)."""
+    return json.dumps(value if value is not None else [], ensure_ascii=False)
+
+
+@register.filter(name='safe_json_script')
+def safe_json_script(value, element_id):
+    """
+    Delegates to Django's built-in json_script (escaping <, >, & as unicode escapes),
+    accepting either a Python object or an already-serialized JSON string.
+    """
+    if isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            value = {}
+        else:
+            try:
+                value = json.loads(raw)
+            except (ValueError, TypeError):
+                value = {}
+    elif value is None:
+        value = {}
+    return _django_json_script(value, element_id)
 
 
 @register.simple_tag(takes_context=True)

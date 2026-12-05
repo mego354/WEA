@@ -418,7 +418,8 @@
                     <button type="button"
                             data-restrict-products="{{ q.is_product_restricted|yesno:'1,0' }}"
                             data-allowed-products="{{ q.allowed_products_json }}"
-                            onclick="openEditQuestionModal(this, '{{ q.id }}', '{{ q.text_ar|escapejs }}', '{{ q.text_en|escapejs }}', '{{ q.question_type }}', '{{ q.stage }}', {{ q.is_required|yesno:'true,false' }}, {{ q.is_conditional|yesno:'true,false' }}, '{{ q.conditional_parent_id|default:'' }}', '{{ q.conditional_trigger_value|escapejs }}', {{ q.options|safe|default:'[]' }})"
+                            data-options="{{ q.options|to_json }}"
+                            onclick="openEditQuestionModal(this, '{{ q.id }}', '{{ q.text_ar|escapejs }}', '{{ q.text_en|escapejs }}', '{{ q.question_type }}', '{{ q.stage }}', {{ q.is_required|yesno:'true,false' }}, {{ q.is_conditional|yesno:'true,false' }}, '{{ q.conditional_parent_id|default:'' }}', '{{ q.conditional_trigger_value|escapejs }}')"
                             class="p-1.5 rounded-lg text-teal-600 hover:bg-teal-50 transition-colors min-w-[36px] min-h-[36px] flex items-center justify-center" title="تعديل السؤال">
                         <span class="material-symbols-outlined text-lg">edit</span>
                     </button>
@@ -916,10 +917,20 @@ function openEditQuestionModal(btnEl, id, textAr, textEn, type, stage, isRequire
     const searchInput = document.getElementById('qProductSearchInput');
     if (searchInput) searchInput.value = '';
 
+    let resolvedOptions = options;
+    if (!Array.isArray(resolvedOptions) && btnEl && btnEl.dataset.options) {
+        try {
+            const parsedOpts = JSON.parse(btnEl.dataset.options);
+            if (Array.isArray(parsedOpts)) resolvedOptions = parsedOpts;
+        } catch (e) {
+            resolvedOptions = [];
+        }
+    }
+
     const container = document.getElementById('choicesList');
     container.innerHTML = '';
-    if (options && options.length > 0) {
-        options.forEach(opt => {
+    if (Array.isArray(resolvedOptions) && resolvedOptions.length > 0) {
+        resolvedOptions.forEach(opt => {
             addChoiceRow(opt.text_ar || '', opt.value || opt.text_ar || '', opt.text_en || '');
         });
     }

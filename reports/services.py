@@ -252,7 +252,7 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
             if can_view_orders else SalesOrder.objects.none()
         )
         collections_qs = (
-            get_scoped_queryset(Collection.objects.all(), user, 'collection')
+            get_scoped_queryset(Collection.objects.filter(is_reversed=False), user, 'collection')
             if can_view_collections else Collection.objects.none()
         )
         expenses_qs = get_scoped_queryset(VisitExpense.objects.all(), user, 'visitexpense')

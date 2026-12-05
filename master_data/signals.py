@@ -11,6 +11,22 @@ from django.dispatch import receiver
 from master_data.media_service import schedule_storage_deletion
 
 
+_ATTACHMENT_CAPABLE_MODELS = {
+    ('sales', 'salesorder'),
+    ('sales', 'salesreturnorder'),
+    ('sales', 'collection'),
+    ('purchases', 'purchaseorder'),
+    ('purchases', 'purchasereturnorder'),
+    ('treasury', 'vendorpayment'),
+    ('treasury', 'vaulttransaction'),
+    ('inventory', 'inventorymemo'),
+    ('inventory', 'producttransferrequest'),
+    ('contacts', 'contact'),
+    ('activities', 'visit'),
+    ('activities', 'agreement'),
+}
+
+
 @receiver(post_delete)
 def cleanup_erp_attachments_on_parent_delete(sender, instance, **kwargs):
     from master_data.models import ERPAttachment, CompanyProfile
@@ -41,12 +57,9 @@ def cleanup_erp_attachments_on_parent_delete(sender, instance, **kwargs):
         if getattr(instance, 'file', None) and instance.file.name:
             schedule_storage_deletion(instance.file.name)
 
-    # Clean up any GenericForeignKey ERPAttachments linked to this deleted record
-    if instance.pk is not None:
+    # Clean up any GenericForeignKey ERPAttachments ONLY for attachment-capable models.
+    # Deleting each ERPAttachment triggers the sender is ERPAttachment branch above once (no double-scheduling).
+    if instance.pk is not None and (app_label, model_name) in _ATTACHMENT_CAPABLE_MODELS:
         ct = ContentType.objects.get_for_model(sender, for_concrete_model=False)
         for att in ERPAttachment.objects.filter(content_type=ct, object_id=instance.pk):
-            key = att.storage_key or (att.file.name if att.file else '')
-            sz = att.file_size_bytes or 0
             att.delete()
-            if key:
-                schedule_storage_deletion(key, size_bytes=sz)

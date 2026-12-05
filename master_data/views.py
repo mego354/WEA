@@ -399,7 +399,7 @@ def home_view(request):
         if can_view_sales_returns else SalesReturnOrder.objects.none()
     )
     col_qs = (
-        get_scoped_queryset(Collection.objects.all(), user, 'collection')
+        get_scoped_queryset(Collection.objects.filter(is_reversed=False), user, 'collection')
         if can_view_collections else Collection.objects.none()
     )
     vis_qs = (
@@ -423,7 +423,7 @@ def home_view(request):
         if can_view_purchases else PurchaseOrder.objects.none()
     )
     vendor_payments_qs = (
-        get_scoped_queryset(VendorPayment.objects.all(), user, 'vendorpayment')
+        get_scoped_queryset(VendorPayment.objects.filter(is_reversed=False), user, 'vendorpayment')
         if can_view_treasury_payments else VendorPayment.objects.none()
     )
 
@@ -1230,6 +1230,22 @@ def geocoding_search_api(request):
             query = query[len(prefix):].strip()
 
     from django.conf import settings
+    from django.core.cache import cache
+    import hashlib
+
+    # Cache normalized query results for 24h to avoid repeated blocking external calls
+    norm_cache_key = "geo_search:" + hashlib.sha256(query.lower().encode('utf-8')).hexdigest()[:32]
+    cached_results = cache.get(norm_cache_key)
+    if cached_results is not None:
+        return JsonResponse({'results': cached_results})
+
+    # Per-user rate limit (30 uncached lookups / minute)
+    rl_key = f"geo_rl:{getattr(request.user, 'id', 'anon')}"
+    rl_count = cache.get(rl_key, 0)
+    if rl_count >= 30:
+        return JsonResponse({'results': [], 'rate_limited': True})
+    cache.set(rl_key, rl_count + 1, 60)
+
     google_key = getattr(settings, 'GOOGLE_MAPS_API_KEY', '').strip()
 
     # 1. Try Google Maps Geocoding if key configured
@@ -1243,7 +1259,7 @@ def geocoding_search_api(request):
             })
             url = f"https://maps.googleapis.com/maps/api/geocode/json?{params}"
             req = urllib.request.Request(url, headers={'User-Agent': 'WEAPharma-ERP/1.0'})
-            with urllib.request.urlopen(req, timeout=5) as response:
+            with urllib.request.urlopen(req, timeout=2.5) as response:
                 data = json.loads(response.read().decode('utf-8'))
                 if data.get('status') == 'OK' and data.get('results'):
                     results = []
@@ -1257,6 +1273,7 @@ def geocoding_search_api(request):
                                 'road': item.get('formatted_address', '').split(',')[0],
                             }
                         })
+                    cache.set(norm_cache_key, results, 86400)
                     return JsonResponse({'results': results})
         except Exception:
             pass  # Fallback to OSM
@@ -1279,7 +1296,7 @@ def geocoding_search_api(request):
             url,
             headers={'User-Agent': 'WEAPharma-ERP/1.0 (contact: admin@weapharma.com)'}
         )
-        with urllib.request.urlopen(req, timeout=4) as response:
+        with urllib.request.urlopen(req, timeout=2.5) as response:
             data = json.loads(response.read().decode('utf-8'))
             if data and isinstance(data, list) and len(data) > 0:
                 results = []
@@ -1290,6 +1307,7 @@ def geocoding_search_api(request):
                         'display_name': item.get('display_name', ''),
                         'address': item.get('address', {})
                     })
+                cache.set(norm_cache_key, results, 86400)
                 return JsonResponse({'results': results})
     except Exception:
         pass  # Fallback to Photon
@@ -1303,7 +1321,7 @@ def geocoding_search_api(request):
         })
         url = f"https://photon.komoot.io/api/?{params}"
         req = urllib.request.Request(url, headers={'User-Agent': 'WEAPharma-ERP/1.0'})
-        with urllib.request.urlopen(req, timeout=4) as response:
+        with urllib.request.urlopen(req, timeout=2.5) as response:
             p_data = json.loads(response.read().decode('utf-8'))
             features = p_data.get('features', [])
             results = []
@@ -1327,6 +1345,7 @@ def geocoding_search_api(request):
                             }
                         })
             if results:
+                cache.set(norm_cache_key, results, 86400)
                 return JsonResponse({'results': results})
     except Exception:
         pass

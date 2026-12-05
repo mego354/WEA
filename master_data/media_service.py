@@ -320,14 +320,71 @@ def prepare_validated_content_file(uploaded_file, *, allowed_extensions=None):
     return content, safe_name, mime_type, len(processed_bytes)
 
 
-def store_attachments_from_request(obj, request, field_name='attachments'):
-    """Helper to store multiple uploaded files from request.FILES.getlist(field_name)."""
+def validate_attachments_from_request(request, field_name='attachments', *, allowed_extensions=None):
+    """
+    Pre-validates all uploaded files from request.FILES.getlist(field_name) BEFORE
+    any financial/business DB commit so invalid attachments fail cleanly with ValidationError.
+    Resets each file pointer to 0 after validation.
+    """
     files = request.FILES.getlist(field_name)
-    created = []
     for f in files:
-        att, _ = store_attachment(obj, f, request.user)
-        created.append(att)
+        validate_uploaded_file(f, allowed_extensions=allowed_extensions)
+        try:
+            f.seek(0)
+        except Exception:
+            pass
+    return files
+
+
+def store_attachments_from_request(obj, request, field_name='attachments'):
+    """
+    Helper to store multiple uploaded files from request.FILES.getlist(field_name).
+    Pre-validates all files upfront so partial batches never leave orphaned objects in R2.
+    """
+    files = validate_attachments_from_request(request, field_name=field_name)
+    created = []
+    uploaded_keys = []
+    try:
+        for f in files:
+            att, uploaded_new = store_attachment(obj, f, request.user)
+            created.append(att)
+            if uploaded_new and att.storage_key:
+                uploaded_keys.append(att.storage_key)
+    except Exception:
+        for k in uploaded_keys:
+            try:
+                if not is_storage_key_referenced(k):
+                    _execute_physical_delete(k, size_bytes=0)
+            except Exception:
+                pass
+        raise
     return created
+
+
+def store_attachments_from_request_safe(obj, request, field_name='attachments'):
+    """
+    Post-commit attachment storage helper for financial/transactional views:
+    catches ValidationError and R2StorageError so an R2 outage never causes HTTP 500
+    or redirects back to a create form after the financial record has already committed.
+    """
+    if not request.FILES.getlist(field_name):
+        return []
+    from django.contrib import messages
+    from master_data.storage import R2StorageError
+    try:
+        return store_attachments_from_request(obj, request, field_name=field_name)
+    except (ValidationError, R2StorageError) as exc:
+        logger.warning(
+            "[media_service] Post-commit attachment upload failed for %s#%s: %s",
+            obj._meta.label,
+            obj.pk,
+            type(exc).__name__,
+        )
+        messages.warning(
+            request,
+            "تم حفظ المعاملة بنجاح، لكن تعذر رفع المرفق مؤقتاً (خدمة التخزين غير متاحة أو الملف غير صالح) — يمكنك إرفاقه من صفحة التفاصيل.",
+        )
+        return []
 
 
 def delete_attachment(attachment, user, request=None):

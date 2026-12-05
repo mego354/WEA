@@ -77,12 +77,13 @@ def vendor_payments_list(request):
         active_filters.append({'label': 'بحث', 'value': search, 'param': 'search'})
 
     now = timezone.now()
+    active_vp_q = Q(is_reversed=False)
     vp_agg = qs.aggregate(
-        total_count=Count('id'),
-        total_amount=Sum('amount'),
-        month_amount=Sum('amount', filter=Q(payment_date__year=now.year, payment_date__month=now.month)),
-        cash_amount=Sum('amount', filter=Q(payment_method='cash')),
-        bank_amount=Sum('amount', filter=Q(payment_method__in=['cheque', 'bank_transfer'])),
+        total_count=Count('id', filter=active_vp_q),
+        total_amount=Sum('amount', filter=active_vp_q),
+        month_amount=Sum('amount', filter=active_vp_q & Q(payment_date__year=now.year, payment_date__month=now.month)),
+        cash_amount=Sum('amount', filter=active_vp_q & Q(payment_method='cash')),
+        bank_amount=Sum('amount', filter=active_vp_q & Q(payment_method__in=['cheque', 'bank_transfer'])),
     )
     stats = {
         'total_count': vp_agg['total_count'] or 0,
@@ -275,6 +276,10 @@ def vendor_payment_create(request):
             except (InvalidOperation, ValueError, TypeError):
                 raise ValidationError("يرجى إدخال مبلغ سداد رقمي صالح.")
 
+            if request.FILES.getlist('attachments'):
+                from master_data.media_service import validate_attachments_from_request
+                validate_attachments_from_request(request)
+
             payment = TreasuryService.record_vendor_payment(
                 supplier=supplier,
                 vault=vault,
@@ -288,8 +293,8 @@ def vendor_payment_create(request):
                 allow_negative_vault_balance=can_exceed_vault_balance,
             )
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(payment, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(payment, request)
 
             if submitted_token:
                 consumed_map = dict(request.session.get('vendor_payment_consumed', {}))
@@ -1129,8 +1134,8 @@ def vault_transfer(request):
                 notes=notes
             )
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(out_tx, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(out_tx, request)
             messages.success(request, f"تم التحويل بنجاح بقيمة {Decimal(amount):,.2f} ج.م من {source_vault.name} إلى {dest_vault.name}.")
             return redirect('vaults_list')
         except (ValidationError, Exception) as e:
@@ -1397,8 +1402,8 @@ def vault_deposit(request):
                 notes=notes
             )
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(tx, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(tx, request)
             messages.success(request, f"تم بنجاح إيداع {amount:,.2f} ج.م في خزنة ({vault.name}). رقم الحركة: #{tx.id}.")
             return redirect('vaults_list')
         except (ValidationError, Exception) as e:
@@ -1473,8 +1478,8 @@ def vault_withdraw(request):
                 notes=notes
             )
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(tx, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(tx, request)
             messages.success(request, f"تم بنجاح صرف {amount:,.2f} ج.م من خزنة ({vault.name}). رقم الحركة: #{tx.id}.")
             return redirect('vaults_list')
         except (ValidationError, Exception) as e:

@@ -444,6 +444,9 @@ def sales_order_create(request):
             return render_form_error("يمكن إنشاء أمر بيع للعملاء المعتمدين فقط (حالة: عميل).")
 
         try:
+            if request.FILES.getlist('attachments'):
+                from master_data.media_service import validate_attachments_from_request
+                validate_attachments_from_request(request)
             order = SalesOrderService.create_order(
                 customer=customer,
                 source_warehouse=warehouse,
@@ -457,8 +460,8 @@ def sales_order_create(request):
                 notes=notes
             )
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(order, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(order, request)
             messages.success(request, f"تم إنشاء أمر البيع بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} ج.م.")
             return redirect('sales_order_detail', pk=order.pk)
         except ValidationError as e:
@@ -623,8 +626,8 @@ def sales_order_edit(request, pk):
                 validate_stock=True,
             )
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(order, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(order, request)
             messages.success(request, f"تم تعديل أمر البيع بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} ج.م.")
             return redirect('sales_order_detail', pk=order.pk)
         except ValidationError as e:
@@ -992,13 +995,14 @@ def collections_list(request):
 
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
 
-    # Dedicated real scoped statistics cards matching active filters
+    # Dedicated real scoped statistics cards matching active filters (exclude reversed collections from totals)
     now = timezone.now()
+    active_col_q = Q(is_reversed=False)
     col_agg = qs.aggregate(
-        total_count=Count('id'),
-        total_amount=Sum('amount'),
-        month_amount=Sum('amount', filter=Q(collection_date__year=now.year, collection_date__month=now.month)),
-        vaults_count=Count('vault', distinct=True),
+        total_count=Count('id', filter=active_col_q),
+        total_amount=Sum('amount', filter=active_col_q),
+        month_amount=Sum('amount', filter=active_col_q & Q(collection_date__year=now.year, collection_date__month=now.month)),
+        vaults_count=Count('vault', filter=active_col_q, distinct=True),
     )
     stats = {
         'total_count': col_agg['total_count'] or 0,
@@ -1123,8 +1127,8 @@ def collection_create(request):
                 due_date=due_date
             )
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(col, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(col, request)
             order_info = f" لأمر بيع {sales_order.order_number}" if sales_order else ""
             messages.success(request, f"تم تسجيل سند التحصيل #{col.serial_num} بنجاح بمبلغ {col.amount:,.2f} ج.م من العميل {customer.name}{order_info}.")
             return redirect('collections_list')
@@ -2156,8 +2160,8 @@ def sales_return_order_create(request):
                 notes=notes
             )
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(return_order, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(return_order, request)
             messages.success(request, f"تم إنشاء وتنفيذ مرتجع المبيعات {return_order.order_number} وتحديث المخزن وحساب العميل بنجاح.")
             return redirect('sales_return_order_detail', pk=return_order.pk)
         except ValidationError as e:

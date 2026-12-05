@@ -230,8 +230,9 @@
     </div>
 </div>
 
+{{ groups_json|default:"[]"|safe_json_script:"settings-report-groups-data" }}
 <script>
-    const REPORT_GROUPS_DATA = {{ groups_json|safe }};
+    const REPORT_GROUPS_DATA = JSON.parse(document.getElementById('settings-report-groups-data')?.textContent || '[]');
     const CREATE_GROUP_URL = "{% url 'report_group_create' %}";
     const EDIT_GROUP_URL_TPL = "{% url 'report_group_edit' 999999 %}";
     const DEFAULT_NEXT_ORDER = {{ next_order }};

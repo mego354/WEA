@@ -692,8 +692,9 @@
 
 <!-- Bundled Apache ECharts (No External CDN Dependency) -->
 <script src="{% static 'libs/echarts.min.js' %}"></script>
+{{ chart_payload_json|default:"{}"|safe_json_script:"performance-chart-payload-data" }}
 <script>
-    const CHART_PAYLOAD = {{ chart_payload_json|safe }};
+    const CHART_PAYLOAD = JSON.parse(document.getElementById('performance-chart-payload-data')?.textContent || '{}');
     const ACCOUNTS_API_URL = "{% url 'performance_overview_accounts_api' %}";
     const CONTACTS_SEARCH_URL = "{% url 'performance_contacts_search_api' %}";
 

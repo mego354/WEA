@@ -124,6 +124,7 @@ class CloudflareR2Storage(Storage):
         md5_b64 = base64.b64encode(hashlib.md5(body).digest()).decode('ascii')
         sha256_hex = hashlib.sha256(body).hexdigest()
 
+        cache_control = 'private, no-store' if self._is_private_key(key) else 'public, max-age=86400'
         try:
             self.client.put_object(
                 Bucket=self.bucket_name,
@@ -131,6 +132,7 @@ class CloudflareR2Storage(Storage):
                 Body=body,
                 ContentType=content_type or 'application/octet-stream',
                 ContentMD5=md5_b64,
+                CacheControl=cache_control,
                 Metadata={'sha256': sha256_hex},
             )
             # Post-upload verification: confirm object exists in R2 with matching ContentLength
@@ -195,7 +197,7 @@ class CloudflareR2Storage(Storage):
         must_presign = force_presigned or self._is_private_key(key) or bool(download_filename)
         if self.custom_domain and not must_presign:
             base = self.custom_domain if self.custom_domain.startswith(('http://', 'https://')) else f'https://{self.custom_domain}'
-            return urljoin(f'{base}/', key)
+            return urljoin(f'{base}/', quote(key, safe='/'))
         params = {'Bucket': self.bucket_name, 'Key': key}
         if download_filename:
             safe_name = str(download_filename).replace('"', '').replace('\r', '').replace('\n', '')

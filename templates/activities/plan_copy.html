@@ -188,11 +188,12 @@
     </div>
 </div>
 
+{{ all_eligible_meta_json|default:"[]"|safe_json_script:"plan-copy-eligible-meta-data" }}
 <script>
 const COPY_POST_URL = "{% url 'plan_copy_page' source_plan.pk %}";
 const COPY_CSRF = "{{ csrf_token }}";
 const COPY_TODAY = "{{ today_str }}";
-const ALL_ELIGIBLE_META = {{ all_eligible_meta_json|safe }};
+const ALL_ELIGIBLE_META = JSON.parse(document.getElementById('plan-copy-eligible-meta-data')?.textContent || '[]');
 
 // Working-set selection: ONLY explicitly selected visits from the currently filtered/displayed rows!
 // Never carries invisible filtered-out selections across filter changes.

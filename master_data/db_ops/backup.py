@@ -143,6 +143,8 @@ def create_backup(label: str = 'manual', output_dir: str | Path | None = None) -
         sha = write_sha256_sidecar(out_path)
         verification = verify_backup(out_path)
         if not verification['ok']:
+            out_path.unlink(missing_ok=True)
+            Path(f"{out_path}.sha256").unlink(missing_ok=True)
             raise RuntimeError(f"Backup created at {out_path} failed verification: {verification['errors']}")
         return {
             'path': str(out_path),
@@ -163,13 +165,26 @@ def create_backup(label: str = 'manual', output_dir: str | Path | None = None) -
         try:
             with dst_conn:
                 src_conn.backup(dst_conn)
-        finally:
+        except Exception:
             dst_conn.close()
             src_conn.close()
+            out_path.unlink(missing_ok=True)
+            raise
+        finally:
+            try:
+                dst_conn.close()
+            except Exception:
+                pass
+            try:
+                src_conn.close()
+            except Exception:
+                pass
 
         sha = write_sha256_sidecar(out_path)
         verification = verify_backup(out_path)
         if not verification['ok']:
+            out_path.unlink(missing_ok=True)
+            Path(f"{out_path}.sha256").unlink(missing_ok=True)
             raise RuntimeError(f"SQLite backup created at {out_path} failed verification: {verification['errors']}")
         return {
             'path': str(out_path),

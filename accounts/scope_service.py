@@ -78,12 +78,19 @@ class ScopeResolutionService:
 
         scope = None
 
-        # 1. Role-Level Configuration (single source of truth)
+        # 1. Role-Level Configuration (single source of truth — preloaded in 1 query per request)
         if role and getattr(role, 'is_active', True):
-            from accounts.models import RoleModuleScope
-            rms = RoleModuleScope.objects.filter(role=role, module=module).first()
-            if rms:
-                scope = getattr(rms, f"{scope_type}_scope", None)
+            rms_map_attr = '_role_module_scopes_map'
+            if not hasattr(user, rms_map_attr):
+                from accounts.models import RoleModuleScope
+                rms_map = {
+                    row['module']: (row['view_scope'], row['manage_scope'])
+                    for row in RoleModuleScope.objects.filter(role=role).values('module', 'view_scope', 'manage_scope')
+                }
+                setattr(user, rms_map_attr, rms_map)
+            rms_pair = getattr(user, rms_map_attr).get(module)
+            if rms_pair:
+                scope = rms_pair[0] if scope_type == 'view' else rms_pair[1]
 
         # 3. Fallbacks if unseeded/unconfigured
         if not scope:
@@ -1052,7 +1059,17 @@ class ScopeResolutionService:
                 if obj.assigned_user_id == user.id:
                     return True
                 if obj.is_main:
-                    return cls.get_user_scope(user, 'inventory', 'manage') in ('area', 'all')
+                    inv_manage_scope = cls.get_user_scope(user, 'inventory', 'manage')
+                    if inv_manage_scope == 'all':
+                        return True
+                    if inv_manage_scope == 'area':
+                        # Company-wide main warehouse (no area or company area) is operable;
+                        # region-specific main warehouses require intersection with user's managed areas.
+                        if not obj.area_id or getattr(obj.area, 'is_company_area', False):
+                            return True
+                        managed_area_ids = cls.get_user_managed_area_ids(user, 'area')
+                        return obj.area_id in managed_area_ids
+                    return False
                 if obj.assigned_user_id is not None and obj.assigned_user_id != user.id:
                     from accounts.permissions import is_manager_eligible_for_user
                     if not is_manager_eligible_for_user(user, obj.assigned_user):

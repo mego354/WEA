@@ -613,12 +613,12 @@ def user_edit(request, pk):
         target_user.mobile = mobile
         target_user.is_active = is_active
 
+        actor_is_super = getattr(request.user, 'is_super_admin', False) or request.user.is_superuser
         if role_id:
             new_role = Role.get_supported_roles().filter(pk=role_id).first()
             if not new_role:
                 messages.error(request, "الدور الوظيفي المحدد غير مدعوم أو غير مفعل في النظام.")
                 return render(request, 'accounts/user_edit.html', _get_user_edit_context())
-            actor_is_super = getattr(request.user, 'is_super_admin', False) or request.user.is_superuser
             # Privilege escalation guard: non-superadmin cannot assign SuperAdmin/Manager/Accountant or change own role
             if not actor_is_super:
                 if target_user.pk == request.user.pk and new_role.pk != target_user.role_id:
@@ -629,48 +629,66 @@ def user_edit(request, pk):
                     return render(request, 'accounts/user_edit.html', _get_user_edit_context())
             target_user.role = new_role
         else:
+            if not actor_is_super:
+                messages.error(request, "عذراً، لا يمكنك إزالة الدور الوظيفي للمستخدم.")
+                return render(request, 'accounts/user_edit.html', _get_user_edit_context())
             if not target_user.is_superuser:
                 target_user.role = None
 
-        target_user.save()
-        target_user.clear_perm_cache()
-        if prev_is_active and not target_user.is_active:
-            from accounts.services import revoke_user_sessions
-            revoke_user_sessions(target_user.pk)
-
-        # Update assigned areas with strict backend validation
+        # Validate assigned areas BEFORE persisting any user changes (atomic all-or-nothing)
         area_ids = request.POST.getlist('assigned_areas')
         is_valid, err_msg, cleaned_ids = validate_assigned_areas_for_user(request.user, area_ids)
         if not is_valid:
             messages.error(request, err_msg)
             return render(request, 'accounts/user_edit.html', _get_user_edit_context(cleaned_ids))
-        target_user.assigned_areas.set(cleaned_ids)
 
-        # Update linked Warehouse and Vault
-        assigned_warehouse_id = request.POST.get('assigned_warehouse', '').strip()
-        assigned_vault_id = request.POST.get('assigned_vault', '').strip()
+        from django.db import transaction as _db_transaction
+        with _db_transaction.atomic():
+            target_user.save()
+            target_user.clear_perm_cache()
+            target_user.assigned_areas.set(cleaned_ids)
 
-        if assigned_warehouse_id:
-            new_wh = Warehouse.objects.filter(pk=assigned_warehouse_id).first()
-            if new_wh and can_user_access_object(request.user, new_wh, 'edit'):
-                Warehouse.objects.filter(assigned_user=target_user).exclude(pk=new_wh.pk).update(assigned_user=None)
-                new_wh.assigned_user = target_user
-                new_wh.save(update_fields=['assigned_user'])
-        elif 'assigned_warehouse' in request.POST:
-            Warehouse.objects.filter(assigned_user=target_user).update(assigned_user=None)
+            # Update linked Warehouse and Vault (enforcing object edit scope)
+            assigned_warehouse_id = request.POST.get('assigned_warehouse', '').strip()
+            assigned_vault_id = request.POST.get('assigned_vault', '').strip()
 
-        if assigned_vault_id:
-            new_v = Vault.objects.filter(pk=assigned_vault_id).first()
-            if new_v and can_user_access_object(request.user, new_v, 'edit'):
-                Vault.objects.filter(assigned_user=target_user).exclude(pk=new_v.pk).update(assigned_user=None)
-                new_v.assigned_user = target_user
-                new_v.save(update_fields=['assigned_user'])
-        elif 'assigned_vault' in request.POST:
-            Vault.objects.filter(assigned_user=target_user).update(assigned_user=None)
+            if assigned_warehouse_id:
+                new_wh = Warehouse.objects.filter(pk=assigned_warehouse_id).first()
+                if new_wh and can_user_access_object(request.user, new_wh, 'edit'):
+                    for old_wh in Warehouse.objects.filter(assigned_user=target_user).exclude(pk=new_wh.pk):
+                        if can_user_access_object(request.user, old_wh, 'edit'):
+                            old_wh.assigned_user = None
+                            old_wh.save(update_fields=['assigned_user'])
+                    new_wh.assigned_user = target_user
+                    new_wh.save(update_fields=['assigned_user'])
+            elif 'assigned_warehouse' in request.POST:
+                for old_wh in Warehouse.objects.filter(assigned_user=target_user):
+                    if can_user_access_object(request.user, old_wh, 'edit'):
+                        old_wh.assigned_user = None
+                        old_wh.save(update_fields=['assigned_user'])
 
-        from accounts.services import is_representative, ensure_representative_resources
-        if is_representative(target_user):
-            ensure_representative_resources(target_user)
+            if assigned_vault_id:
+                new_v = Vault.objects.filter(pk=assigned_vault_id).first()
+                if new_v and can_user_access_object(request.user, new_v, 'edit'):
+                    for old_v in Vault.objects.filter(assigned_user=target_user).exclude(pk=new_v.pk):
+                        if can_user_access_object(request.user, old_v, 'edit'):
+                            old_v.assigned_user = None
+                            old_v.save(update_fields=['assigned_user'])
+                    new_v.assigned_user = target_user
+                    new_v.save(update_fields=['assigned_user'])
+            elif 'assigned_vault' in request.POST:
+                for old_v in Vault.objects.filter(assigned_user=target_user):
+                    if can_user_access_object(request.user, old_v, 'edit'):
+                        old_v.assigned_user = None
+                        old_v.save(update_fields=['assigned_user'])
+
+            from accounts.services import is_representative, ensure_representative_resources
+            if is_representative(target_user):
+                ensure_representative_resources(target_user)
+
+        if prev_is_active and not target_user.is_active:
+            from accounts.services import revoke_user_sessions
+            revoke_user_sessions(target_user.pk)
 
         new_values = {
             'name': target_user.name,
@@ -1552,6 +1570,7 @@ def audit_logs_list(request):
 
 
 @login_required
+@require_super_admin()
 @require_permission('settings:auditLogs/export')
 def audit_logs_export(request):
     """Export filtered SecurityAuditLog records to Excel."""
@@ -1610,6 +1629,7 @@ def audit_logs_export(request):
 
 
 @login_required
+@require_super_admin()
 @require_permission(['settings:auditLogs/view', 'settings:rbac/view'])
 def audit_log_detail(request, pk):
     """JSON API endpoint returning comprehensive details and diffs for an audit entry."""

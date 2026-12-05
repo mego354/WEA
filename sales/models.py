@@ -71,6 +71,9 @@ class CustomerTransaction(models.Model):
         verbose_name = "حركة حساب عميل"
         verbose_name_plural = "عمليات وحركات العملاء"
         ordering = ['-serial']
+        indexes = [
+            models.Index(fields=['account', 'is_reversed', 'transaction_date'], name='custtx_acc_rev_dt_idx'),
+        ]
 
     def save(self, *args, **kwargs):
         if not self.serial:
@@ -398,6 +401,11 @@ class Collection(models.Model):
         verbose_name = "سند تحصيل"
         verbose_name_plural = "التحصيلات"
         ordering = ['-serial_num']
+        indexes = [
+            models.Index(fields=['sales_order', 'is_reversed'], name='coll_so_rev_idx'),
+            models.Index(fields=['customer', 'is_reversed', 'collection_date'], name='coll_cust_rev_dt_idx'),
+            models.Index(fields=['vault', 'is_reversed', 'collection_date'], name='coll_vault_rev_dt_idx'),
+        ]
 
     def save(self, *args, **kwargs):
         if not self.serial_num:
@@ -448,6 +456,9 @@ class SalesReturnOrder(models.Model):
         verbose_name = "مرتجع مبيعات"
         verbose_name_plural = "مرتجعات المبيعات"
         ordering = ['-serial_num']
+        indexes = [
+            models.Index(fields=['sales_order', 'status'], name='sret_so_status_idx'),
+        ]
 
     def __str__(self):
         return f"{self.order_number} ({self.customer.name})"

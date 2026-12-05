@@ -376,6 +376,7 @@
 
 <!-- Apache ECharts JS -->
 <script src="{% static 'libs/echarts.min.js' %}"></script>
+{{ charts_json|default:"{}"|safe_json_script:"dashboard-charts-data" }}
 <script>
     // Fallback if static echarts is not loaded
     if (typeof echarts === 'undefined') {
@@ -407,8 +408,8 @@
         });
     }
 
-    // Dashboard Charts Data from Django
-    const chartsData = {{ charts_json|safe }};
+    // Dashboard Charts Data from Django (safely serialized via json_script)
+    const chartsData = JSON.parse(document.getElementById('dashboard-charts-data')?.textContent || '{}');
 
     // Color palette matching reference ERP (mint green, soft orange, cool grey, yellow amber, soft purple, rose red, cyan)
     const chartPalette = [

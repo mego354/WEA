@@ -104,6 +104,10 @@ class VendorTransaction(models.Model):
         verbose_name = "حركة حساب مورد"
         verbose_name_plural = "عمليات وحركات الموردين"
         ordering = ['-serial']
+        indexes = [
+            models.Index(fields=['account', 'is_reversed', 'transaction_date'], name='vendtx_acc_rev_dt_idx'),
+            models.Index(fields=['purchase_order', 'reason', 'transaction_type', 'is_reversed'], name='vendtx_po_reason_idx'),
+        ]
 
     def __str__(self):
         return f"حركة #{self.serial} - {self.description} ({self.account.supplier.name})"
@@ -169,6 +173,10 @@ class VendorPayment(models.Model):
         verbose_name = "سند صرف مورد"
         verbose_name_plural = "مدفوعات وسندات صرف الموردين"
         ordering = ['-serial_num']
+        indexes = [
+            models.Index(fields=['purchase_order', 'status', 'is_reversed'], name='vpay_po_st_rev_idx'),
+            models.Index(fields=['supplier', 'is_reversed', 'payment_date'], name='vpay_sup_rev_dt_idx'),
+        ]
 
     def __str__(self):
         return f"سند صرف #{self.serial_num} - {self.supplier.name} ({self.amount:,.2f} ج.م)"
@@ -217,6 +225,11 @@ class VaultTransaction(models.Model):
         verbose_name = "حركة خزينة"
         verbose_name_plural = "حركات الخزن والنقدية"
         ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['vault', '-created_at'], name='vtx_vault_created_idx'),
+            models.Index(fields=['vault', 'is_reversed', 'transaction_type'], name='vtx_vault_rev_type_idx'),
+            models.Index(fields=['reference_type', 'reference_id'], name='vtx_ref_type_id_idx'),
+        ]
 
     def __str__(self):
         return f"{self.vault.name} - {self.get_transaction_type_display()} {self.amount:,.2f} ج.م"

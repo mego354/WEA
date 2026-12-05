@@ -297,7 +297,14 @@ class PurchaseOrderService:
         old_shipping = order.shipping_fees
         old_notes = order.notes or ''
         was_stocked = bool(order.memo_id) or order.status in ('picked', 'settled')
-        was_invoiced = order.vendor_transactions.exists() or order.status == 'settled'
+        active_credit_txs = list(
+            order.vendor_transactions.filter(
+                transaction_type='credit',
+                reason='purchase',
+                is_reversed=False,
+            )
+        )
+        was_invoiced = bool(active_credit_txs) or order.status == 'settled'
 
         old_items = list(order.items.select_related('product'))
         old_qty_by_prod = {}
@@ -599,7 +606,14 @@ class PurchaseOrderService:
             raise ValidationError("لا يمكن حذف أمر الشراء لوجود أوامر إرجاع مسجلة عليه. يجب حذف أو إلغاء المرتجعات أولاً.")
 
         was_stocked = bool(order.memo_id) or order.status in ('picked', 'settled')
-        was_invoiced = order.vendor_transactions.exists() or order.status == 'settled'
+        active_credit_txs = list(
+            order.vendor_transactions.filter(
+                transaction_type='credit',
+                reason='purchase',
+                is_reversed=False,
+            )
+        )
+        was_invoiced = bool(active_credit_txs) or order.status == 'settled'
 
         # 1. Verify warehouse stock (aggregated per product, using qty_available) and reverse ONLY if posted
         if was_stocked and order.target_warehouse:
@@ -637,11 +651,15 @@ class PurchaseOrderService:
                         lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
                         lot.save(update_fields=['quantity'])
 
-        # 2. Reverse vendor financial balance ONLY if invoiced
+        # 2. Reverse vendor financial balance ONLY if actively invoiced (unreversed)
         if was_invoiced:
             account = VendorAccount.get_or_create_for_supplier(order.supplier)
             account = VendorAccount.objects.select_for_update().get(pk=account.pk)
-            account.current_balance -= order.grand_total
+            if active_credit_txs:
+                posted_amount = sum((t.credit for t in active_credit_txs), Decimal('0.00'))
+            else:
+                posted_amount = order.grand_total
+            account.current_balance -= posted_amount
             account.save(update_fields=['current_balance', 'updated_at'])
 
             # 3. Delete installments & vendor transactions
@@ -1080,37 +1098,61 @@ class PurchaseOrderService:
     @transaction.atomic
     def undo_invoice(order: PurchaseOrder, user):
         """
-        Reverts settled invoice:
-        1. Verifies order is settled.
-        2. Cancels or offsets vendor ledger transaction.
-        3. Reverts supplier balance.
-        4. Reverts order status to picked.
+        Reverts settled invoice atomically with row-level locking:
+        1. Locks PurchaseOrder and VendorAccount (select_for_update).
+        2. Verifies order is settled and has no active order-linked payments or settled installments.
+        3. Marks original active credit VendorTransaction as reversed & closes its open installments.
+        4. Posts reversing debit VendorTransaction and reverts supplier balance.
+        5. Reverts order status to picked.
         """
+        order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
         if order.status != 'settled':
             raise ValidationError("لا يمكن إلغاء فاتورة لطلب غير مكتمل الفوترة (Settled).")
 
-        account = VendorAccount.get_or_create_for_supplier(order.supplier)
-        
-        # Check if installments were settled by payments
-        tx = VendorTransaction.objects.filter(purchase_order=order, transaction_type='credit').first()
-        if tx:
-            inst = tx.installments.first()
-            if inst and inst.closed_amount > Decimal('0.00'):
-                raise ValidationError("لا يمكن إلغاء الفاتورة لوجود مدفوعات مسجلة ومخصصة لها. يرجى إلغاء تسوية المدفوعات أولاً.")
+        if order.vendor_payments.filter(is_reversed=False).exists():
+            raise ValidationError(
+                "لا يمكن إلغاء الفاتورة لوجود سندات صرف فعالة مرتبطة بأمر الشراء. يرجى عكس سندات الصرف أولاً."
+            )
 
-            # Create reversing debit transaction
-            reversal_balance = account.current_balance - order.grand_total
-            VendorTransaction.objects.create(
+        account = VendorAccount.get_or_create_for_supplier(order.supplier)
+        account = VendorAccount.objects.select_for_update().get(pk=account.pk)
+
+        # Lock active unreversed credit transaction(s) for this purchase order
+        tx = (
+            VendorTransaction.objects.select_for_update()
+            .filter(purchase_order=order, transaction_type='credit', is_reversed=False)
+            .order_by('-id')
+            .first()
+        )
+        if tx:
+            if tx.installments.filter(closed_amount__gt=Decimal('0.00')).exists():
+                raise ValidationError(
+                    "لا يمكن إلغاء الفاتورة لوجود مدفوعات مسجلة ومخصصة لها. يرجى إلغاء تسوية المدفوعات أولاً."
+                )
+
+            reversal_amount = tx.credit
+            reversal_balance = account.current_balance - reversal_amount
+            reversal_tx = VendorTransaction.objects.create(
                 account=account,
                 purchase_order=order,
                 transaction_type='debit',
                 reason='adjustment',
                 transaction_date=timezone.now().date(),
                 credit=Decimal('0.00'),
-                debit=order.grand_total,
+                debit=reversal_amount,
                 running_balance=reversal_balance,
                 description=f"إلغاء فاتورة مشتريات {order.order_number}",
-                created_by=user
+                created_by=user,
+            )
+
+            tx.is_reversed = True
+            tx.reversal_transaction = reversal_tx
+            tx.save(update_fields=['is_reversed', 'reversal_transaction'])
+
+            # Close open installments on the reversed invoice so FIFO payments never allocate to it
+            tx.installments.filter(is_settled=False).update(
+                open_amount=Decimal('0.00'),
+                is_settled=True,
             )
 
             account.current_balance = reversal_balance
@@ -1136,8 +1178,11 @@ class PurchaseOrderService:
     @staticmethod
     @transaction.atomic
     def cancel_order(order: PurchaseOrder, user):
-        """Cancels a pending or approved order before stocking."""
-        if order.status in ['picked', 'settled']:
+        """Cancels a pending or approved order before stocking (row-locked)."""
+        order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
+        if order.status == 'cancelled':
+            raise ValidationError("أمر الشراء ملغي بالفعل.")
+        if order.status in ['picked', 'settled'] or order.memo_id is not None:
             raise ValidationError("لا يمكن إلغاء طلب تم استلامه أو فوترته. يجب استخدام أمر المرتجعات.")
         status_before = order.status
         order.status = 'cancelled'
@@ -1160,11 +1205,12 @@ class PurchaseOrderService:
     @transaction.atomic
     def split_order(order: PurchaseOrder, split_item_ids_with_qty, user):
         """
-        Splits selected items or quantities from an existing order into a new child order.
+        Splits selected items or quantities from an existing unstocked order into a new child order.
         split_item_ids_with_qty: dict of {item_id: split_qty}
         """
-        if order.status in ['settled', 'cancelled']:
-            raise ValidationError("لا يمكن فصل طلب تم ترحيله للحسابات أو ملغي.")
+        order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
+        if order.status in ['picked', 'settled', 'cancelled'] or order.memo_id is not None:
+            raise ValidationError("لا يمكن فصل طلب تم استلامه بالمخزن أو ترحيله للحسابات أو ملغي.")
 
         if not split_item_ids_with_qty:
             raise ValidationError("يرجى تحديد الأصناف المراد فصلها.")
@@ -2063,7 +2109,10 @@ class PurchaseReturnOrderService:
     @staticmethod
     @transaction.atomic
     def cancel_return_order(return_order: PurchaseReturnOrder, user):
-        """Cancels a pending or approved return order before unstocking."""
+        """Cancels a pending or approved return order before unstocking (row-locked)."""
+        return_order = PurchaseReturnOrder.objects.select_for_update().get(pk=return_order.pk)
+        if return_order.status == 'cancelled':
+            raise ValidationError("أمر المرتجع ملغي بالفعل.")
         if return_order.status in ['delivered', 'settled']:
             raise ValidationError("لا يمكن إلغاء أمر مرتجع بعد خروج البضاعة من المخزن أو ترحيله للحسابات.")
         status_before = return_order.status

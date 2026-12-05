@@ -95,6 +95,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'django.middleware.gzip.GZipMiddleware',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -236,7 +237,9 @@ CLOUDFLARE_R2_ENDPOINT_URL = os.getenv('CLOUDFLARE_R2_ENDPOINT_URL', '').strip()
 CLOUDFLARE_R2_CUSTOM_DOMAIN = os.getenv('CLOUDFLARE_R2_CUSTOM_DOMAIN', '').strip()
 
 import sys as _sys
-_IS_TEST_RUN = 'test' in _sys.argv
+_IS_TEST_RUN = len(_sys.argv) >= 2 and _sys.argv[1] == 'test'
+if IS_PRODUCTION and _IS_TEST_RUN:
+    raise RuntimeError("SAFETY BLOCK: Running Django test runner with DJANGO_ENV=production is forbidden.")
 
 R2_ENABLED = (not _IS_TEST_RUN) and all([
     CLOUDFLARE_R2_ACCESS_KEY,
@@ -326,7 +329,9 @@ _log_handlers = {
     },
 }
 _root_handlers = ['console']
-if _file_log_enabled:
+# RotatingFileHandler is not multiprocess-safe under multi-worker WSGI (uWSGI/Gunicorn).
+# In production, log to stderr/console so PythonAnywhere/uWSGI captures and rotates safely.
+if _file_log_enabled and not IS_PRODUCTION:
     _log_handlers['file'] = {
         'class': 'logging.handlers.RotatingFileHandler',
         'filename': str(LOG_DIR / 'django.log'),
@@ -386,8 +391,10 @@ _raw_firebase_sa_path = os.getenv(
 ).strip()
 if _raw_firebase_sa_path and not Path(_raw_firebase_sa_path).is_absolute():
     _raw_firebase_sa_path = str((BASE_DIR / _raw_firebase_sa_path).resolve())
-FIREBASE_SERVICE_ACCOUNT_PATH = _raw_firebase_sa_path
-FIREBASE_SERVICE_ACCOUNT_JSON = os.getenv('FIREBASE_SERVICE_ACCOUNT_JSON', '').strip()
+FIREBASE_SERVICE_ACCOUNT_PATH = '' if _IS_TEST_RUN else _raw_firebase_sa_path
+FIREBASE_SERVICE_ACCOUNT_JSON = '' if _IS_TEST_RUN else os.getenv('FIREBASE_SERVICE_ACCOUNT_JSON', '').strip()
 FCM_DEFAULT_CHANNEL_ID = os.getenv('FCM_DEFAULT_CHANNEL_ID', 'app_push_notifications_channel').strip()
+# Async-only push delivery in production by default (0 = enqueue for process_push_queue, never block WSGI)
+PUSH_SYNC_FAST_PATH_MAX_DEVICES = int(os.getenv('PUSH_SYNC_FAST_PATH_MAX_DEVICES', '0' if IS_PRODUCTION else '5'))
 
 

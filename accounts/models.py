@@ -112,6 +112,9 @@ class User(AbstractUser):
     def __str__(self):
         return self.name or self.username
 
+    def get_full_name(self):
+        return (self.name or super().get_full_name()).strip()
+
     @property
     def role_name(self):
         return self.role.display_name if self.role else ("مدير نظام" if self.is_superuser else "مستخدم")
@@ -189,40 +192,40 @@ class User(AbstractUser):
         """Clears in-memory permission cache for this user instance."""
         if hasattr(self, '_cached_perm_codenames'):
             del self._cached_perm_codenames
+        if hasattr(self, '_cached_explicit_role_info'):
+            del self._cached_explicit_role_info
 
     def _has_explicit_role_permission(self, perm_codename: str) -> bool:
         """
         Evaluates an explicit-role-only permission strictly from Role Settings,
         never auto-granting via is_superuser or is_super_admin.
-        - If user has an assigned role, that role must be active and hold the permission
-          (plus parent module root for non-super roles).
-        - If user is_superuser=True with role=None, resolves from the active canonical
-          'superadmin' role (failing closed if missing or inactive).
+        Cached per User instance (cleared by clear_perm_cache()).
         """
         if not self.is_authenticated or not self.is_active:
             return False
 
-        target_role = None
-        if self.role_id:
-            if not self.role or not self.role.is_active:
-                return False
-            target_role = self.role
-        elif self.is_superuser:
-            target_role = Role.objects.filter(
-                name__iexact=Role.ROLE_SUPERADMIN,
-                is_active=True,
-            ).order_by('id').first()
-            if not target_role:
-                return False
-        else:
-            return False
+        if not hasattr(self, '_cached_explicit_role_info'):
+            target_role = None
+            if self.role_id:
+                if self.role and self.role.is_active:
+                    target_role = self.role
+            elif self.is_superuser:
+                target_role = Role.objects.filter(
+                    name__iexact=Role.ROLE_SUPERADMIN,
+                    is_active=True,
+                ).order_by('id').first()
+            if target_role is None:
+                self._cached_explicit_role_info = (False, set())
+            else:
+                is_super_role = bool(target_role.is_super or (target_role.name or '').lower() == Role.ROLE_SUPERADMIN)
+                role_codenames = set(target_role.permissions.values_list('codename', flat=True))
+                self._cached_explicit_role_info = (is_super_role, role_codenames)
 
-        role_codenames = set(target_role.permissions.values_list('codename', flat=True))
+        is_super_role, role_codenames = self._cached_explicit_role_info
         if perm_codename not in role_codenames:
             return False
 
         # For non-super roles, enforce module-level inheritance (parent module:* must be enabled).
-        is_super_role = bool(target_role.is_super or (target_role.name or '').lower() == Role.ROLE_SUPERADMIN)
         if not is_super_role:
             from .permission_registry import get_module_for_permission
             mod_key = get_module_for_permission(perm_codename)

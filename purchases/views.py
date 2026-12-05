@@ -298,8 +298,8 @@ def purchase_order_create(request):
                 order.delivery_time = delivery_time
                 order.save(update_fields=['delivery_agent', 'delivery_time'])
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(order, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(order, request)
 
             messages.success(request, f"تم إنشاء أمر الشراء بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} ج.م.")
             return redirect('purchase_order_detail', pk=order.pk)
@@ -423,8 +423,8 @@ def purchase_order_edit(request, pk):
                 notes=notes
             )
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(order, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(order, request)
 
             messages.success(request, f"تم تعديل أمر الشراء بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} ج.م.")
             return redirect('purchase_order_detail', pk=order.pk)
@@ -1215,8 +1215,8 @@ def purchase_return_order_create(request):
                 notes=notes
             )
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(return_order, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(return_order, request)
             messages.success(request, f"تم إنشاء أمر إرجاع المشتريات {return_order.order_number} بنجاح.")
             return redirect('purchase_return_order_detail', pk=return_order.pk)
         except ValidationError as e:

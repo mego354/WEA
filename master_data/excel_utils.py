@@ -588,8 +588,8 @@ class ExcelImportParser:
             self.errors.append(f"حجم الملف يتجاوز الحد المسموح به ({self.max_size_mb} ميجابايت).")
             return False
 
-        # Check name
-        if not self.uploaded_file.name.lower().endswith(('.xlsx', '.xlsm')):
+        # Check name (strictly .xlsx — reject macro-enabled .xlsm)
+        if not self.uploaded_file.name.lower().endswith('.xlsx'):
             self.errors.append("صيغة الملف غير مدعومة. يرجى رفع ملف Excel بصيغة .xlsx فقط.")
             return False
 
@@ -612,48 +612,57 @@ class ExcelImportParser:
             return False
 
         try:
-            wb = openpyxl.load_workbook(self.uploaded_file, data_only=True)
+            wb = openpyxl.load_workbook(self.uploaded_file, read_only=True, data_only=True)
             ws = wb.active
         except Exception as e:
             self.errors.append(f"فشل قراءة ملف Excel: {str(e)}")
             return False
 
-        # Read first row (headers)
-        header_cells = [cell.value for cell in ws[1] if cell.value is not None]
-        if not header_cells:
-            self.errors.append("الملف المرفوع فارغ أو لا يحتوي على صف عناوين.")
-            return False
+        try:
+            rows_iter = ws.iter_rows(values_only=True)
+            header_row = next(rows_iter, None)
+            if not header_row or not any(v is not None for v in header_row):
+                self.errors.append("الملف المرفوع فارغ أو لا يحتوي على صف عناوين.")
+                return False
 
-        # Match headers to column_mapping
-        header_index_map = {}
-        for col_idx, cell in enumerate(ws[1], start=1):
-            val = str(cell.value or '').strip()
-            if not val:
-                continue
-            for canonical_key, aliases in self.column_mapping.items():
-                for alias in aliases:
-                    if val.lower() == alias.lower():
-                        header_index_map[canonical_key] = col_idx
-                        self.matched_headers[canonical_key] = val
-                        break
+            # Match headers to column_mapping
+            header_index_map = {}
+            for col_idx, raw_val in enumerate(header_row, start=1):
+                val = str(raw_val or '').strip()
+                if not val:
+                    continue
+                for canonical_key, aliases in self.column_mapping.items():
+                    for alias in aliases:
+                        if val.lower() == alias.lower():
+                            header_index_map[canonical_key] = col_idx
+                            self.matched_headers[canonical_key] = val
+                            break
 
-        # Read rows
-        row_num = 2
-        for row in ws.iter_rows(min_row=2, values_only=True):
-            if not any(row):
-                # Skip completely empty rows
+            # Read rows with bounded safety limit to prevent OOM
+            max_rows = getattr(self, 'max_rows', 5000)
+            row_num = 2
+            for row in rows_iter:
+                if not any(row):
+                    row_num += 1
+                    continue
+                if len(self.rows_data) >= max_rows:
+                    self.errors.append(f"عدد الصفوف يتجاوز الحد الأقصى المسموح به ({max_rows} صف).")
+                    return False
+
+                row_dict = {'__row_num__': row_num}
+                for canonical_key, col_idx in header_index_map.items():
+                    val = row[col_idx - 1] if col_idx - 1 < len(row) else None
+                    if isinstance(val, str):
+                        val = val.strip()
+                    row_dict[canonical_key] = val
+
+                self.rows_data.append(row_dict)
                 row_num += 1
-                continue
-
-            row_dict = {'__row_num__': row_num}
-            for canonical_key, col_idx in header_index_map.items():
-                val = row[col_idx - 1] if col_idx - 1 < len(row) else None
-                if isinstance(val, str):
-                    val = val.strip()
-                row_dict[canonical_key] = val
-
-            self.rows_data.append(row_dict)
-            row_num += 1
+        finally:
+            try:
+                wb.close()
+            except Exception:
+                pass
 
         return len(self.errors) == 0
 

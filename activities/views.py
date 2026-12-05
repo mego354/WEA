@@ -11,10 +11,8 @@ from master_data.pagination_utils import paginate_queryset
 from django.db import transaction
 from django.db.models import Q, Sum, Count, Max, F
 from django.utils import timezone
-from django.http import HttpResponse, JsonResponse, FileResponse, Http404, HttpResponseForbidden
+from django.http import HttpResponse, JsonResponse, Http404, HttpResponseForbidden
 from django.contrib.auth import get_user_model
-import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 from django.urls import reverse
 
@@ -1040,14 +1038,72 @@ def planned_visits_list(request):
         resolve_planned_drawer_contacts_queryset,
     )
     user_can_copy_plans = has_perm_or_admin(request.user, 'activities:planned/copy')
+
+    # Materialize plans & pre-compute permission ID sets in O(1) batch queries (eliminates N+1 loops)
+    all_plans_list = [pl for pl_list in plans_by_date.values() for pl in pl_list]
+    all_plan_pks = [pl.pk for pl in all_plans_list]
+    all_plan_items_flat = []
+    all_plan_contact_ids = set()
+    for pl in all_plans_list:
+        pl_sorted = sorted(pl.planned_items.all(), key=lambda x: (x.order, x.id))
+        pl._sorted_items_cache = pl_sorted
+        for it in pl_sorted:
+            all_plan_items_flat.append(it)
+            if it.contact_id:
+                all_plan_contact_ids.add(it.contact_id)
+    for pvd_list in plan_days_by_date.values():
+        for pvd in pvd_list:
+            for it in pvd.items.all():
+                all_plan_items_flat.append(it)
+
     copy_eligible_contact_ids = (
         set(
             get_visit_eligible_contacts_queryset(
-                Contact.objects.exclude(status='inactive'),
+                Contact.objects.filter(id__in=all_plan_contact_ids).exclude(status='inactive'),
                 request.user,
             ).values_list('id', flat=True)
         )
-        if user_can_copy_plans
+        if (user_can_copy_plans and all_plan_contact_ids)
+        else set()
+    )
+
+    all_item_pks = [it.pk for it in all_plan_items_flat]
+    all_visit_pks = [it.visit_id for it in all_plan_items_flat if it.visit_id]
+    manageable_item_ids = (
+        set(
+            get_scoped_queryset(
+                PlannedVisitItem.objects.filter(pk__in=all_item_pks),
+                request.user,
+                'plannedvisititem',
+                'manage',
+            ).values_list('pk', flat=True)
+        )
+        if (user_can_delete_visits and all_item_pks)
+        else set()
+    )
+    deletable_visit_ids = (
+        set(
+            get_scoped_queryset(
+                Visit.objects.filter(pk__in=all_visit_pks),
+                request.user,
+                'visit',
+                'delete',
+            ).values_list('pk', flat=True)
+        )
+        if (user_can_delete_visits and all_visit_pks)
+        else set()
+    )
+    user_can_manage_approvals = can_manage_approvals(request.user)
+    approvable_plan_ids = (
+        set(
+            get_scoped_queryset(
+                VisitPlan.objects.filter(pk__in=all_plan_pks),
+                request.user,
+                'visitplan',
+                'approve',
+            ).values_list('pk', flat=True)
+        )
+        if (user_can_manage_approvals and all_plan_pks)
         else set()
     )
 
@@ -1058,7 +1114,9 @@ def planned_visits_list(request):
         covered_item_ids = set()
 
         for pl in day_plans:
-            pl_items = list(pl.planned_items.all().order_by('order', 'id'))
+            pl_items = getattr(pl, '_sorted_items_cache', None)
+            if pl_items is None:
+                pl_items = sorted(pl.planned_items.all(), key=lambda x: (x.order, x.id))
             if not pl_items:
                 continue
             all_day_items.extend(pl_items)
@@ -1066,21 +1124,18 @@ def planned_visits_list(request):
                 covered_item_ids.add(it.id)
                 it.can_delete_item = bool(
                     user_can_delete_visits
-                    and can_user_access_object(request.user, it, 'manage')
-                    and (it.visit is None or can_user_access_object(request.user, it.visit, 'delete'))
+                    and (it.pk in manageable_item_ids)
+                    and (it.visit_id is None or it.visit_id in deletable_visit_ids)
                 )
-            can_approve_pl = (
-                pl.edit_status != 'editing'
-                and can_manage_approvals(request.user)
-                and can_user_access_object(request.user, pl, 'approve')
-            )
+            pl_approvable = pl.pk in approvable_plan_ids
+            can_approve_pl = pl.edit_status != 'editing' and user_can_manage_approvals and pl_approvable
             edit_reqs = list(pl.edit_requests.all())
             pending_edit_req = next((r for r in edit_reqs if r.status == 'pending'), None)
             latest_edit_req = edit_reqs[0] if edit_reqs else None
             can_cancel_edit_pl = bool(
                 pl.edit_status == 'editing'
-                and can_manage_approvals(request.user)
-                and can_user_access_object(request.user, pl, 'approve')
+                and user_can_manage_approvals
+                and pl_approvable
             )
             plan_groups.append({
                 'plan': pl,
@@ -1114,8 +1169,8 @@ def planned_visits_list(request):
                 if it.id not in covered_item_ids:
                     it.can_delete_item = bool(
                         user_can_delete_visits
-                        and can_user_access_object(request.user, it, 'manage')
-                        and (it.visit is None or can_user_access_object(request.user, it.visit, 'delete'))
+                        and (it.pk in manageable_item_ids)
+                        and (it.visit_id is None or it.visit_id in deletable_visit_ids)
                     )
                     unlinked_items.append(it)
                     all_day_items.append(it)

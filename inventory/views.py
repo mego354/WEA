@@ -708,8 +708,8 @@ def inventory_memo_create(request):
                     notes=notes
                 )
                 if request.FILES.getlist('attachments'):
-                    from master_data.media_service import store_attachments_from_request
-                    store_attachments_from_request(memo, request)
+                    from master_data.media_service import store_attachments_from_request_safe
+                    store_attachments_from_request_safe(memo, request)
 
             if submitted_token:
                 consumed_map = dict(request.session.get('inventory_memo_consumed', {}))
@@ -967,8 +967,8 @@ def product_transfer_create(request):
                 notes=notes
             )
             if request.FILES.getlist('attachments'):
-                from master_data.media_service import store_attachments_from_request
-                store_attachments_from_request(transfer_req, request)
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(transfer_req, request)
             messages.success(request, f"تم تنفيذ التحويل المخزني بنجاح ({transfer_req.reference_number}) وتحديث أرصدة المخازن وأذونات الصرف والإضافة تلقائياً.")
             return redirect('product_transfer_detail', pk=transfer_req.pk)
         except ValidationError as e:

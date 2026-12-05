@@ -259,8 +259,10 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
     if search:
         from master_data.search_utils import filter_by_arabic_search
         qs = filter_by_arabic_search(
-            qs, search,
-            ['name', 'serial_num', 'mobile', 'phone', 'tax_card', 'tax_id', 'code', 'contact_person']
+            qs,
+            search,
+            ['name', 'contact_person'],
+            raw_fields=['serial_num', 'mobile', 'phone', 'tax_card', 'tax_id', 'code'],
         ).distinct()
 
     active_filters = []

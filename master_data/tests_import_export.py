@@ -107,7 +107,7 @@ class AllImportExportEndToEndTests(TestCase):
             'agreements_export', 'planned_visits_export', 'visits_export', 'visit_templates_export',
             'products_export', 'categories_export', 'contacts_export',
             'inventory_stock_export', 'warehouses_export', 'inventory_memos_export', 'product_transfers_export',
-            'areas_export', 'expenses_export', 'tickets_export', 'requests_export', 'agreements_types_export',
+            'areas_export', 'agreements_types_export',
             'purchase_orders_export', 'purchase_return_orders_export',
             'sales_orders_export', 'collections_export', 'accounting_customers_export',
             'customer_transactions_export', 'sales_return_orders_export',

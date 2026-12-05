@@ -1125,10 +1125,11 @@
 
 </div>
 
+{{ contact_addresses_json|default:"[]"|safe_json_script:"visit-contact-addresses-data" }}
 <script>
 const clientRegisteredLat = {% if visit_target_lat is not None %}Number("{{ visit_target_lat|stringformat:'s' }}"){% else %}null{% endif %};
 const clientRegisteredLng = {% if visit_target_lng is not None %}Number("{{ visit_target_lng|stringformat:'s' }}"){% else %}null{% endif %};
-const visitContactAddresses = {{ contact_addresses_json|default:"[]"|safe }};
+const visitContactAddresses = JSON.parse(document.getElementById('visit-contact-addresses-data')?.textContent || '[]');
 let startSelectedLat = clientRegisteredLat;
 let startSelectedLng = clientRegisteredLng;
 let startLastDeviceLat = null;

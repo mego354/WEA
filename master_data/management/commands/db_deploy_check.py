@@ -82,6 +82,15 @@ class Command(BaseCommand):
                     "Set CLOUDFLARE_R2_ACCESS_KEY, CLOUDFLARE_R2_SECRET_KEY, "
                     "CLOUDFLARE_R2_BUCKET_NAME, and CLOUDFLARE_R2_ENDPOINT_URL."
                 )
+            else:
+                from django.core.files.storage import default_storage
+                check_fn = getattr(default_storage, 'check_connection', None)
+                if callable(check_fn):
+                    r2_ok, r2_msg = check_fn()
+                    if r2_ok:
+                        self.stdout.write(f"  R2 Health     : OK ({r2_msg})")
+                    else:
+                        errors.append(f"Cloudflare R2 connectivity check FAILED: {r2_msg}")
         elif not r2_enabled:
             warnings.append("Cloudflare R2 is not enabled locally (using local dev media mode).")
 

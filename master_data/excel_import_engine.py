@@ -116,12 +116,16 @@ def parse_bool_val(raw: Any, default: bool = True) -> bool:
 
 
 class ImportBatchStore:
-    """File-backed temporary JSON staging under MEDIA_ROOT/tmp_imports/ (zero session bloat)."""
+    """File-backed temporary JSON staging outside MEDIA_ROOT (zero session bloat, zero media pollution)."""
 
     @classmethod
     def _dir(cls) -> Path:
-        base = Path(getattr(settings, 'MEDIA_ROOT', Path(settings.BASE_DIR) / 'media'))
-        target = base / 'tmp_imports'
+        import tempfile
+        configured = getattr(settings, 'EXCEL_IMPORT_TMP_DIR', None)
+        if configured:
+            target = Path(configured)
+        else:
+            target = Path(tempfile.gettempdir()) / 'wea_tmp_imports'
         target.mkdir(parents=True, exist_ok=True)
         return target
 
@@ -158,6 +162,10 @@ class ImportBatchStore:
         if not path.exists():
             return None
         try:
+            # Enforce staging TTL on read so expired batches are immediately purged
+            if time.time() - path.stat().st_mtime > STAGING_TTL_SECONDS:
+                path.unlink(missing_ok=True)
+                return None
             data = json.loads(path.read_text(encoding='utf-8'))
             if int(data.get('user_id', -1)) != int(user_id) or data.get('entity') != entity:
                 return None
@@ -166,10 +174,21 @@ class ImportBatchStore:
             return None
 
     @classmethod
-    def delete_batch(cls, batch_id: str) -> None:
+    def delete_batch(cls, batch_id: str, *, user_id: Optional[int] = None, entity: Optional[str] = None) -> None:
         if not batch_id or not re.fullmatch(r'[0-9a-f]{32}', batch_id):
             return
         path = cls._dir() / f"{batch_id}.json"
+        if not path.exists():
+            return
+        if user_id is not None or entity is not None:
+            try:
+                data = json.loads(path.read_text(encoding='utf-8'))
+                if user_id is not None and int(data.get('user_id', -1)) != int(user_id):
+                    return
+                if entity is not None and data.get('entity') != entity:
+                    return
+            except Exception:
+                return
         path.unlink(missing_ok=True)
 
 

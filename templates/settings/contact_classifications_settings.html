@@ -294,10 +294,12 @@
     </div>
 </div>
 
+{{ specialties_json|default:"[]"|safe_json_script:"settings-specialties-data" }}
+{{ account_types_json|default:"[]"|safe_json_script:"settings-account-types-data" }}
 <script>
     let CURRENT_TAB = "{{ active_classification_tab|escapejs }}";
-    const SPECIALTIES_DATA = {{ specialties_json|safe }};
-    const ACCOUNT_TYPES_DATA = {{ account_types_json|safe }};
+    const SPECIALTIES_DATA = JSON.parse(document.getElementById('settings-specialties-data')?.textContent || '[]');
+    const ACCOUNT_TYPES_DATA = JSON.parse(document.getElementById('settings-account-types-data')?.textContent || '[]');
     const NEXT_ORDERS = {
         specialty: {{ next_specialty_order }},
         account_type: {{ next_account_type_order }},
