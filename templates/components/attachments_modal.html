@@ -8,7 +8,13 @@
             </button>
         </div>
         <div class="p-4 bg-slate-100 flex items-center justify-center max-h-[78vh] overflow-auto">
-            <img id="erp-lightbox-img" src="" alt="معاينة المرفق" class="max-w-full max-h-[70vh] rounded-lg shadow-sm object-contain">
+            <img id="erp-lightbox-img" src="" alt="معاينة المرفق" class="max-w-full max-h-[70vh] rounded-lg shadow-sm object-contain"
+                 onload="document.getElementById('erp-lightbox-error').classList.add('hidden'); this.classList.remove('hidden');"
+                 onerror="if (this.getAttribute('src')) { this.classList.add('hidden'); document.getElementById('erp-lightbox-error').classList.remove('hidden'); }">
+            <div id="erp-lightbox-error" class="hidden py-10 px-6 text-center text-xs text-rose-700 font-bold space-y-2">
+                <span class="material-symbols-outlined text-3xl text-rose-500">broken_image</span>
+                <p>تعذر عرض الصورة — قد يكون الملف غير متوفر حالياً في التخزين السحابي.</p>
+            </div>
         </div>
     </div>
 </div>
@@ -41,8 +47,11 @@
 function openAttachmentImagePreview(url, title) {
     const m = document.getElementById('erp-image-lightbox');
     const img = document.getElementById('erp-lightbox-img');
+    const err = document.getElementById('erp-lightbox-error');
     const t = document.getElementById('erp-lightbox-title');
     if (m && img) {
+        if (err) err.classList.add('hidden');
+        img.classList.remove('hidden');
         img.src = url;
         if (t) t.textContent = title || 'معاينة الصورة';
         m.classList.remove('hidden');
@@ -51,8 +60,10 @@ function openAttachmentImagePreview(url, title) {
 function closeAttachmentImagePreview() {
     const m = document.getElementById('erp-image-lightbox');
     const img = document.getElementById('erp-lightbox-img');
+    const err = document.getElementById('erp-lightbox-error');
     if (m) m.classList.add('hidden');
-    if (img) img.src = '';
+    if (err) err.classList.add('hidden');
+    if (img) img.removeAttribute('src');
 }
 function closeAttachmentsModal() {
     const m = document.getElementById('erp-attachments-modal');

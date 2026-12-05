@@ -235,20 +235,23 @@ CLOUDFLARE_R2_BUCKET_NAME = os.getenv('CLOUDFLARE_R2_BUCKET_NAME', '').strip()
 CLOUDFLARE_R2_ENDPOINT_URL = os.getenv('CLOUDFLARE_R2_ENDPOINT_URL', '').strip()
 CLOUDFLARE_R2_CUSTOM_DOMAIN = os.getenv('CLOUDFLARE_R2_CUSTOM_DOMAIN', '').strip()
 
-R2_ENABLED = all([
+import sys as _sys
+_IS_TEST_RUN = 'test' in _sys.argv
+
+R2_ENABLED = (not _IS_TEST_RUN) and all([
     CLOUDFLARE_R2_ACCESS_KEY,
     CLOUDFLARE_R2_SECRET_KEY,
     CLOUDFLARE_R2_BUCKET_NAME,
     CLOUDFLARE_R2_ENDPOINT_URL,
 ])
 
-import sys as _sys
-_IS_TEST_RUN = 'test' in _sys.argv
 ALLOW_LOCAL_MEDIA_DEV = _env_bool('ALLOW_LOCAL_MEDIA_DEV', False)
 MEDIA_STORAGE_MODE = os.getenv(
     'MEDIA_STORAGE_MODE',
     'r2_strict' if (IS_PRODUCTION or R2_ENABLED) else ('local_dev' if (ALLOW_LOCAL_MEDIA_DEV or _IS_TEST_RUN) else 'r2_strict'),
 ).strip().lower()
+if _IS_TEST_RUN:
+    MEDIA_STORAGE_MODE = 'local_dev'
 
 if IS_PRODUCTION:
     if MEDIA_STORAGE_MODE != 'r2_strict':

@@ -162,3 +162,56 @@ class UnifiedPDFBuilderTests(TestCase):
         )
         self.assertTrue(stmt_pdf.startswith(b'%PDF-1.'))
         self.assertTrue(stmt_fname.endswith('.pdf'))
+
+    def test_fast_arabic_reshaper_matches_default_and_handles_xml_chars(self):
+        import arabic_reshaper
+        from bidi.algorithm import get_display
+        from master_data.pdf_core import ar
+
+        default_reshaper = arabic_reshaper.ArabicReshaper()
+        samples = [
+            'لا توجد بيانات',
+            'الإجمالي',
+            'صيدلية الشفاء & العافية <فرع 1>',
+            'Al-Noor Pharmacy & Clinic',
+            '12345',
+        ]
+        for s in samples:
+            expected_plain = get_display(default_reshaper.reshape(s)) if any('\u0600' <= c <= '\u06FF' for c in s) else s
+            self.assertEqual(ar(s, escape_xml=False), expected_plain)
+            if '&' in s:
+                self.assertIn('&amp;', ar(s, escape_xml=True))
+                self.assertNotIn('&amp;', ar(s, escape_xml=False))
+
+    def test_hybrid_table_cells_with_special_chars_and_long_arabic_wrap(self):
+        builder = ERPReportPDFBuilder(
+            title='اختبار الأداء والالتفاف للجدول الكبير',
+            user=self.admin,
+            orientation='landscape',
+        )
+        rows = [
+            {
+                'code': f'C-{i:04d}',
+                'name': (
+                    f'صيدلية الشفاء & الرعاية الطبية المتكاملة فرع شارع التسعين الشمالي رقم {i}'
+                    if i % 5 == 0
+                    else f'صيدلية النور & الأمل {i}'
+                ),
+                'status': 'عميل فعلي',
+                'visits': i % 7,
+            }
+            for i in range(400)
+        ]
+        builder.add_table(
+            title='جدول هجين 400 صف',
+            columns=[
+                {'header': 'الكود', 'key': 'code', 'width': 12, 'align': 'center'},
+                {'header': 'اسم الحساب', 'key': 'name', 'width': 32, 'align': 'right'},
+                {'header': 'الحالة', 'key': 'status', 'width': 14, 'align': 'center'},
+                {'header': 'الزيارات', 'key': 'visits', 'width': 10, 'align': 'center'},
+            ],
+            rows=rows,
+        )
+        pdf_bytes = builder.build_bytes()
+        self.assertTrue(pdf_bytes.startswith(b'%PDF-1.'))
+        self.assertGreaterEqual(pdf_bytes.count(b'/Type /Page'), 5)

@@ -23,6 +23,7 @@ Use this short checklist every time you deploy or sync your local database.
   ```
   ```bash
   sed -i 's/\r$//' /home/Projecting/WEA/.env
+  git checkout -- staticfiles/
   INSTALL_DEPS=1 bash /home/Projecting/WEA/scripts/pa_safe_deploy.sh
   ```
 - [ ] Sync permissions (if any new permissions were added):
@@ -42,6 +43,8 @@ Use this short checklist every time you deploy or sync your local database.
 - [ ] Create backup:
   ```bash
   /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py db_backup --label sync-to-local
+  /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py db_backup_list
+  ls -lh /home/Projecting/backups/db/ /home/Projecting/WEA/backups/db/ 2>/dev/null
   ```
 
 ### 2. On Windows (PowerShell)
@@ -52,3 +55,8 @@ Use this short checklist every time you deploy or sync your local database.
   .\scripts\local_refresh_from_prod.ps1 -BackupFile "backups\db\<filename>.sql.gz" -SanitizePushTokens
   ```
 - [ ] Confirm local `.env` uses `DJANGO_ENV=local`, `DB_HOST=127.0.0.1`, and `ALLOW_LOCAL_MEDIA_DEV=1`.
+
+
+<!-- python -c "import gzip, shutil, hashlib, pathlib; p = pathlib.Path(r'backups\db\<filename>.sql.gz'); raw = p.read_bytes(); gz_bytes = gzip.compress(raw, compresslevel=6); p.write_bytes(gz_bytes); pathlib.Path(str(p)+'.sha256').write_text(f'{hashlib.sha256(gz_bytes).hexdigest()}  {p.name}\n'); print('Re-compressed OK:', len(gz_bytes), 'bytes')"
+$env:ALLOW_LOCAL_MEDIA_DEV = "1"
+.\scripts\local_refresh_from_prod.ps1 -BackupFile "backups\db\<filename>.sql.gz" -SanitizePushTokens -->

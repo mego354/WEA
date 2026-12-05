@@ -244,3 +244,147 @@ class CloudflareR2StorageAndMediaHardeningTests(TestCase):
                 self.assertEqual(res_po.status_code, 200)
                 body_p = b''.join(res_po.streaming_content)
                 self.assertTrue(body_p.startswith(b'%PDF-1.4'))
+
+    def test_end_to_end_media_restoration_resumable_idempotent_and_safe(self):
+        import hashlib
+        import os
+        from django.contrib.contenttypes.models import ContentType
+        from master_data.models import CompanyProfile
+
+        fake = FakeS3Client()
+        storage = CloudflareR2Storage()
+        storage.bucket_name = 'wea-test-bucket'
+        storage.custom_domain = 'https://pub-test.r2.dev'
+        storage._client = fake
+
+        png_bytes = _make_valid_png_bytes()
+        png_sha = hashlib.sha256(png_bytes).hexdigest()
+        pdf_bytes = b'%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF'
+
+        with tempfile.TemporaryDirectory() as tmp:
+            # Write local files mimicking pre-R2 production media/ directory
+            keys = {
+                'branding/logo.png': png_bytes,
+                'products/thumbnails/prod1.png': png_bytes,
+                'attachments/sales/salesorder/2026/12/order1.png': png_bytes,
+                'attachments/sales/salesorder/2026/12/corrupted.png': b'corrupted-bytes',
+                'attachments/sales/salesorder/2026/12/empty.png': b'',
+                'attachments/sales/salesorder/2026/12/differs.png': png_bytes,
+            }
+            for rel, data in keys.items():
+                full = os.path.join(tmp, rel.replace('/', os.sep))
+                os.makedirs(os.path.dirname(full), exist_ok=True)
+                with open(full, 'wb') as fp:
+                    fp.write(data)
+
+            # Pre-seed a differing object in R2 (must NOT be overwritten!)
+            fake.objects['attachments/sales/salesorder/2026/12/differs.png'] = {
+                'body': b'different-existing-r2-content-longer',
+                'content_type': 'image/png',
+                'metadata': {},
+            }
+
+            # Create DB records pointing to exact legacy paths
+            profile = CompanyProfile.get_settings()
+            profile.logo.name = 'branding/logo.png'
+            profile.save(update_fields=['logo'])
+
+            cat = ProductCategory.objects.create(name='Cat Restore', code='CAT_REST')
+            prod = Product.objects.create(
+                name='Restored Drug', sku_code='SKU-REST-1', category=cat,
+                retail_price=100, default_purchase_cost=50, tax_percentage=0,
+            )
+            prod.thumbnail.name = 'products/thumbnails/prod1.png'
+            prod.save(update_fields=['thumbnail'])
+
+            ct_contact = ContentType.objects.get_for_model(Contact)
+            att_good = ERPAttachment.objects.create(
+                content_type=ct_contact, object_id=self.contact.pk,
+                file='attachments/sales/salesorder/2026/12/order1.png',
+                storage_key='attachments/sales/salesorder/2026/12/order1.png',
+                original_filename='order1.png', mime_type='image/png',
+                file_size_bytes=len(png_bytes), file_hash=png_sha, uploaded_by=self.admin,
+            )
+            ERPAttachment.objects.create(
+                content_type=ct_contact, object_id=self.contact.pk,
+                file='attachments/sales/salesorder/2026/12/corrupted.png',
+                storage_key='attachments/sales/salesorder/2026/12/corrupted.png',
+                original_filename='corrupted.png', mime_type='image/png',
+                file_size_bytes=len(png_bytes), file_hash=png_sha, uploaded_by=self.admin,
+            )
+            ERPAttachment.objects.create(
+                content_type=ct_contact, object_id=self.contact.pk,
+                file='attachments/sales/salesorder/2026/12/empty.png',
+                storage_key='attachments/sales/salesorder/2026/12/empty.png',
+                original_filename='empty.png', mime_type='image/png',
+                file_size_bytes=0, file_hash='', uploaded_by=self.admin,
+            )
+            ERPAttachment.objects.create(
+                content_type=ct_contact, object_id=self.contact.pk,
+                file='attachments/sales/salesorder/2026/12/differs.png',
+                storage_key='attachments/sales/salesorder/2026/12/differs.png',
+                original_filename='differs.png', mime_type='image/png',
+                file_size_bytes=len(png_bytes), file_hash=png_sha, uploaded_by=self.admin,
+            )
+            ERPAttachment.objects.create(
+                content_type=ct_contact, object_id=self.contact.pk,
+                file='attachments/sales/salesorder/2026/12/missing_both.pdf',
+                storage_key='attachments/sales/salesorder/2026/12/missing_both.pdf',
+                original_filename='missing_both.pdf', mime_type='application/pdf',
+                file_size_bytes=len(pdf_bytes), file_hash='', uploaded_by=self.admin,
+            )
+
+            with override_settings(MEDIA_ROOT=tmp, R2_ENABLED=True, MEDIA_STORAGE_MODE='r2_strict'), \
+                 patch('master_data.management.commands.migrate_media_to_r2.default_storage', storage), \
+                 patch('master_data.management.commands.audit_r2_media.default_storage', storage), \
+                 patch('master_data.attachment_views.default_storage', storage):
+
+                # 1. Dry-run classifies accurately without uploading anything
+                out_dry = io.StringIO()
+                call_command('migrate_media_to_r2', '--dry-run', '--verify', '--json', stdout=out_dry)
+                dry = json.loads(out_dry.getvalue())
+                self.assertEqual(len(dry['local_only_needs_upload']), 3)
+                self.assertEqual(len(dry['exists_in_both_differs']), 1)
+                self.assertEqual(len(dry['missing_everywhere']), 1)
+                self.assertEqual(len(dry['invalid_or_inaccessible']), 2)  # corrupted + empty
+                self.assertEqual(len(fake.objects), 1)  # nothing uploaded
+
+                # 2. Resumable batch run (--limit 2) uploads exactly 2 files under exact keys
+                out_b1 = io.StringIO()
+                call_command('migrate_media_to_r2', '--verify', '--limit', '2', '--json', stdout=out_b1)
+                b1 = json.loads(out_b1.getvalue())
+                self.assertEqual(len(b1['uploaded_and_verified']), 2)
+                self.assertEqual(b1['skipped_by_limit'], 1)
+                self.assertEqual(len(fake.objects), 3)
+
+                # 3. Second run resumes & finishes the 3rd file; differs.png untouched!
+                out_b2 = io.StringIO()
+                call_command('migrate_media_to_r2', '--verify', '--json', stdout=out_b2)
+                b2 = json.loads(out_b2.getvalue())
+                self.assertEqual(len(b2['uploaded_and_verified']), 1)
+                self.assertEqual(len(b2['verified_in_r2']), 2)
+                self.assertEqual(
+                    fake.objects['attachments/sales/salesorder/2026/12/differs.png']['body'],
+                    b'different-existing-r2-content-longer',
+                )
+                # Original local files must NEVER be deleted
+                self.assertTrue(os.path.isfile(os.path.join(tmp, 'branding', 'logo.png')))
+                self.assertTrue(os.path.isfile(os.path.join(tmp, 'attachments', 'sales', 'salesorder', '2026', '12', 'order1.png')))
+
+                # 4. Third run is 100% idempotent (0 uploads)
+                out_b3 = io.StringIO()
+                call_command('migrate_media_to_r2', '--verify', '--json', stdout=out_b3)
+                b3 = json.loads(out_b3.getvalue())
+                self.assertEqual(len(b3['uploaded_and_verified']), 0)
+                self.assertEqual(len(b3['verified_in_r2']), 3)
+
+                # 5. URL resolution: public keys -> custom domain; private keys -> presigned via auth endpoint
+                self.assertEqual(storage.url('branding/logo.png'), 'https://pub-test.r2.dev/branding/logo.png')
+                self.assertEqual(storage.url('products/thumbnails/prod1.png'), 'https://pub-test.r2.dev/products/thumbnails/prod1.png')
+                self.client.force_login(self.admin)
+                resp_view = self.client.get(reverse('erp_attachment_view', args=[att_good.pk]))
+                self.assertEqual(resp_view.status_code, 302)
+                self.assertIn('sig=mock', resp_view['Location'])
+                resp_dl = self.client.get(reverse('erp_attachment_download', args=[att_good.pk]))
+                self.assertEqual(resp_dl.status_code, 302)
+                self.assertIn('disp=True', resp_dl['Location'])

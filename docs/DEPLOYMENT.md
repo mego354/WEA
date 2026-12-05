@@ -181,12 +181,59 @@ Required production environment variables:
 - `CLOUDFLARE_R2_SECRET_KEY`
 - `CLOUDFLARE_R2_BUCKET_NAME`
 - `CLOUDFLARE_R2_ENDPOINT_URL`
-- `CLOUDFLARE_R2_CUSTOM_DOMAIN` (optional; private business attachments always use short-lived presigned URLs)
+- `CLOUDFLARE_R2_CUSTOM_DOMAIN` (optional; used for public media only — private business attachments always use short-lived S3v4 presigned URLs)
 - `MEDIA_MAX_UPLOAD_SIZE_MB` (default `10`)
 
-Management commands for storage & push queue operations:
+### How Database Media Paths Map to R2 Keys & URLs
+
+Every `FileField`/`ImageField` stores a relative key (e.g., `attachments/sales/salesorder/2026/12/<hash>_IMG.jpg` or `branding/logo.png`). That exact relative path is used verbatim as the Cloudflare R2 object key:
+
+| Media Category | Models | Storage Key Prefix | URL Resolution in Production (`r2_strict`) |
+|---|---|---|---|
+| **Public branding & catalog** | `master_data.CompanyProfile.logo`, `catalog.Product.thumbnail` | `branding/`, `products/thumbnails/` | Public `CLOUDFLARE_R2_CUSTOM_DOMAIN` URL (or presigned fallback if custom domain is unset) |
+| **Private business attachments** | `master_data.ERPAttachment` (sales, purchases, visits, agreements, contacts, collections, memos), `contacts.ContactAttachment`, `purchases.PurchaseOrderAttachment`, `accounts.User.avatar` | `attachments/`, `contacts/attachments/`, `purchase_orders/attachments/`, `visits/`, `avatars/` | Authenticated RBAC + DataScope views redirect (`302`) to short-lived (300s) S3v4 presigned R2 URLs |
+
+### Why Pre-R2 Local Media Stops Displaying After Enabling R2
+
+Files uploaded before enabling `MEDIA_STORAGE_MODE=r2_strict` remain in the server's local `media/` folder while Django now checks Cloudflare R2 (`default_storage.exists(key)`). Because local `/media/` serving is disabled in production, those records return `404` until their local files are migrated into R2 under their exact existing DB keys.
+
+### Safe Production Media Recovery & Migration Runbook
+
+All commands below preserve the original `media/` directory, never mutate database paths, and never overwrite differing R2 objects:
+
+```bash
+# 1. Create a verified production MySQL backup first (read-only on media)
+/home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py db_backup --label pre-media-r2-migration
+
+# 2. Record current production media/ file count and total size
+find /home/Projecting/WEA/media -type f | wc -l
+du -sh /home/Projecting/WEA/media
+
+# 3. Read-only audit: DB references vs local media/ vs live R2 bucket (saves JSON report)
+/home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py audit_r2_media --check-r2-orphans --report-file /home/Projecting/backups/r2_audit_before.json
+
+# 4. Dry-run migration with SHA-256 & size verification (ZERO uploads)
+/home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py migrate_media_to_r2 --dry-run --verify --report-file /home/Projecting/backups/r2_migrate_dryrun.json
+
+# 5. Execute migration (idempotent, resumable, exact DB keys, post-upload size + SHA-256 verification)
+#    Optional: add --limit 50 to migrate in batches; re-run until Local-only = 0
+/home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py migrate_media_to_r2 --verify --report-file /home/Projecting/backups/r2_migrate_exec.json
+
+# 6. Post-migration verification audit (confirm Missing in Active Storage = 0)
+/home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py audit_r2_media --check-r2-orphans --report-file /home/Projecting/backups/r2_audit_after.json
+```
+
+### Handling Interrupted Migrations, Rollback & Archiving Local `media/`
+
+- **Interrupted or failed migration:** Simply re-run `migrate_media_to_r2 --verify`. Already-uploaded objects are skipped after size/SHA-256 verification, and only remaining `local_only_needs_upload` files are uploaded.
+- **Collision protection:** If an object exists in both local `media/` and R2 with a different size or SHA-256, it is classified as `exists_in_both_differs` and **never overwritten**.
+- **Rollback:** Because the migration never edits the database and never deletes local `media/` files, rollback requires no DB changes.
+- **Future uploads:** All new uploads write directly to Cloudflare R2 via `CloudflareR2Storage._save()` with `ContentMD5`, `Metadata.sha256`, and post-upload `head_object` verification.
+- **Archiving local `media/`:** Keep `/home/Projecting/WEA/media/` untouched until `audit_r2_media` reports `0` missing files and live UI verification confirms all attachments/images load from R2; after a 7–14 day burn-in period, archive it off-repo (`tar -czf /home/Projecting/backups/legacy_media_archive.tar.gz /home/Projecting/WEA/media`) before removing the legacy local copies.
+
+Management commands summary:
 - `python manage.py db_deploy_check` — validates DB, migrations, Firebase FCM credentials & `google-auth`, and Cloudflare R2-only production storage.
 - `python manage.py process_push_queue` — processes queued/retrying FCM push deliveries (Scheduled Task or `--loop` Always-On Task).
-- `python manage.py audit_r2_media [--json] [--check-r2-orphans]` — read-only audit of DB media references, missing objects, R2 orphans, and pending deletions.
+- `python manage.py audit_r2_media [--json] [--check-r2-orphans] [--report-file PATH]` — read-only audit of DB media references, local `MEDIA_ROOT`, R2 objects, URL resolution, anomalies, orphans, and pending deletions.
 - `python manage.py cleanup_r2_storage` — retries queued deletions in `PendingStorageDeletion`.
-- `python manage.py migrate_media_to_r2 --dry-run --verify [--json]` — classifies and migrates existing local media files (`ERPAttachment`, `CompanyProfile.logo`, `Product.thumbnail`, `User.avatar`, `ContactAttachment`, `PurchaseOrderAttachment`) to R2 with size/SHA-256 verification without deleting local files.
+- `python manage.py migrate_media_to_r2 [--dry-run] [--verify] [--model APP.MODEL] [--limit N] [--report-file PATH] [--json]` — classifies and migrates existing local media files to R2 under their exact DB storage keys without deleting local files.

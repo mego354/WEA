@@ -17,6 +17,7 @@ from django.utils import timezone
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import mm
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
 
 from master_data.pdf_core import (
@@ -39,7 +40,9 @@ from master_data.pdf_core import (
     TEAL_SOFT,
     NumberedCanvas,
     _build_header,
+    _ensure_arabic_fonts,
     _get_styles,
+    _xml_escape,
     ar,
 )
 
@@ -305,22 +308,47 @@ class ERPReportPDFBuilder:
         rtl_cols = list(reversed(columns))
         rtl_widths = list(reversed(col_widths))
 
+        reg_font, _ = _ensure_arabic_fonts()
+        cell_font_size = 7.8
+        # Horizontal padding is 4pt left + 4pt right = 8pt; keep small safety buffer for wrapping
+        col_usable_widths = [max(w - 9.0, 12.0) for w in rtl_widths]
+        col_meta = [
+            (
+                col.get("key"),
+                col.get("pdf_format"),
+                col.get("align", "right"),
+                self.styles["td_c" if col.get("align") == "center" else ("td_l" if col.get("align") == "left" else "td_r")],
+                col_usable_widths[ci],
+            )
+            for ci, col in enumerate(rtl_cols)
+        ]
+
         header_row = [Paragraph(ar(col.get("header", "")), self.styles["th"]) for col in rtl_cols]
         table_data = [header_row]
 
         truncated = False
         row_count = 0
+        width_cache = {}
         for item in rows:
             if row_count >= self.max_rows_per_table:
                 truncated = True
                 break
             pdf_row = []
-            for col in rtl_cols:
-                raw = _extract_value(item, col.get("key"))
-                txt = _format_cell_value(raw, col.get("pdf_format"))
-                align = col.get("align", "right")
-                st_key = "td_c" if align == "center" else ("td_l" if align == "left" else "td_r")
-                pdf_row.append(Paragraph(ar(txt), self.styles[st_key]))
+            for key, pdf_fmt, _, p_style, usable_w in col_meta:
+                raw = _extract_value(item, key)
+                txt = _format_cell_value(raw, pdf_fmt)
+                shaped = ar(txt, escape_xml=False)
+                # Fast path: render short single-line cells as plain strings styled by TableStyle
+                # (avoids thousands of Paragraph XML-parse + wrap passes while keeping identical visuals).
+                if "\n" not in shaped and len(shaped) <= 40:
+                    w = width_cache.get(shaped)
+                    if w is None:
+                        w = stringWidth(shaped, reg_font, cell_font_size)
+                        width_cache[shaped] = w
+                    if w <= usable_w:
+                        pdf_row.append(shaped)
+                        continue
+                pdf_row.append(Paragraph(_xml_escape(shaped), p_style))
             table_data.append(pdf_row)
             row_count += 1
 
@@ -342,17 +370,25 @@ class ERPReportPDFBuilder:
             table_data.append(sum_cells)
 
         tbl = Table(table_data, colWidths=rtl_widths, repeatRows=1)
+        body_end_row = -2 if has_summary else -1
         style_cmds = [
             ("BACKGROUND", (0, 0), (-1, 0), SLATE_900),
             ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
             ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -2 if has_summary else -1), [colors.white, SLATE_50]),
+            ("ROWBACKGROUNDS", (0, 1), (-1, body_end_row), [colors.white, SLATE_50]),
+            ("FONTNAME", (0, 1), (-1, body_end_row), reg_font),
+            ("FONTSIZE", (0, 1), (-1, body_end_row), cell_font_size),
+            ("LEADING", (0, 1), (-1, body_end_row), 10.5),
+            ("TEXTCOLOR", (0, 1), (-1, body_end_row), SLATE_700),
             ("GRID", (0, 0), (-1, -1), 0.35, SLATE_200),
             ("TOPPADDING", (0, 0), (-1, -1), 4.5),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 4.5),
             ("LEFTPADDING", (0, 0), (-1, -1), 4),
             ("RIGHTPADDING", (0, 0), (-1, -1), 4),
         ]
+        for ci, (_, _, align, _, _) in enumerate(col_meta):
+            rl_align = "CENTER" if align == "center" else ("LEFT" if align == "left" else "RIGHT")
+            style_cmds.append(("ALIGN", (ci, 1), (ci, body_end_row), rl_align))
         if has_summary:
             style_cmds.extend([
                 ("BACKGROUND", (0, -1), (-1, -1), TEAL_SOFT),
