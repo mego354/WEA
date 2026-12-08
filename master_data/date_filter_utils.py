@@ -21,6 +21,7 @@ KNOWN_NON_CUSTOM_PRESETS = {
     "quarter",
     "this_year",
     "year",
+    "last_year",
 }
 
 PRESET_LABELS_AR = {
@@ -35,6 +36,7 @@ PRESET_LABELS_AR = {
     "quarter": "هذا الربع",
     "this_year": "هذه السنة",
     "year": "هذه السنة",
+    "last_year": "السنة الماضية",
     "custom": "فترة مخصصة",
 }
 
@@ -153,6 +155,11 @@ def resolve_date_range(request, default_preset="all_time"):
         s = today.replace(month=1, day=1)
         e = today.replace(month=12, day=31)
         canonical_preset = "year" if preset == "year" else "this_year"
+    elif preset == "last_year":
+        prev_year = today.year - 1
+        s = today.replace(year=prev_year, month=1, day=1)
+        e = today.replace(year=prev_year, month=12, day=31)
+        canonical_preset = "last_year"
     else:
         if default_preset == "this_month":
             s, e = get_month_bounds(today)
@@ -164,3 +171,60 @@ def resolve_date_range(request, default_preset="all_time"):
             return None, None, "all_time", "", ""
 
     return s, e, canonical_preset, s.strftime("%Y-%m-%d"), e.strftime("%Y-%m-%d")
+
+
+UNVISITED_PERIOD_CHOICES = (
+    ("this_week", "هذا الأسبوع"),
+    ("this_month", "الشهر الحالي"),
+    ("last_month", "الشهر الماضي"),
+    ("this_year", "هذه السنة"),
+    ("last_year", "السنة الماضية"),
+    ("custom", "فترة مخصصة"),
+)
+VALID_UNVISITED_PERIODS = frozenset(k for k, _ in UNVISITED_PERIOD_CHOICES)
+
+
+def resolve_unvisited_period_bounds(period_raw="", raw_from="", raw_to=""):
+    """
+    Resolve inclusive (start_date, end_date, canonical_period, from_str, to_str)
+    for Bulk Planning 'Unvisited Customers by Period' filter in Africa/Cairo timezone.
+    Returns (None, None, '', '', '') when disabled or invalid custom range without dates.
+    """
+    period = (period_raw or "").strip().lower()
+    if period == "year":
+        period = "this_year"
+    elif period == "week":
+        period = "this_week"
+    elif period == "month":
+        period = "this_month"
+
+    if period not in VALID_UNVISITED_PERIODS:
+        # Allow custom dates submitted without explicit period='custom'
+        if raw_from or raw_to:
+            period = "custom"
+        else:
+            return None, None, "", "", ""
+
+    if period == "custom":
+        parsed_from = parse_date(str(raw_from).strip()) if raw_from else None
+        parsed_to = parse_date(str(raw_to).strip()) if raw_to else None
+        if not parsed_from and not parsed_to:
+            return None, None, "custom", "", ""
+        if parsed_from and parsed_to and parsed_from > parsed_to:
+            parsed_from, parsed_to = parsed_to, parsed_from
+        elif parsed_from and not parsed_to:
+            parsed_to = parsed_from
+        elif parsed_to and not parsed_from:
+            parsed_from = parsed_to
+        return (
+            parsed_from,
+            parsed_to,
+            "custom",
+            parsed_from.strftime("%Y-%m-%d"),
+            parsed_to.strftime("%Y-%m-%d"),
+        )
+
+    s, e, canonical, s_str, e_str = resolve_date_range({"preset": period}, default_preset="all_time")
+    if not s or not e:
+        return None, None, "", "", ""
+    return s, e, ("this_year" if canonical == "year" else canonical), s_str, e_str

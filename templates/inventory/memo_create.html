@@ -1,13 +1,13 @@
 {% extends 'layouts/base.html' %}
 
-{% block title %}{% if memo_type == 'inward' %}إذن إضافة مخزنية جديد{% else %}إذن صرف مخزني جديد{% endif %}{% endblock %}
+{% block title %}{% if is_edit %}تعديل الإذن المخزني {{ memo.memo_number }}{% elif memo_type == 'inward' %}إذن إضافة مخزنية جديد{% else %}إذن صرف مخزني جديد{% endif %}{% endblock %}
 
 {% block breadcrumb %}
 <a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
 <a href="{% url 'inventory_memos_list' %}" class="hover:text-brand-600 transition-colors">أذونات المخازن</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">{% if memo_type == 'inward' %}إذن إضافة جديد{% else %}إذن صرف جديد{% endif %}</span>
+<span class="font-bold text-slate-900">{% if is_edit %}تعديل {{ memo.memo_number }}{% elif memo_type == 'inward' %}إذن إضافة جديد{% else %}إذن صرف جديد{% endif %}</span>
 {% endblock %}
 
 {% block content %}
@@ -17,20 +17,20 @@
     <div class="pb-4 border-b border-slate-200 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div class="flex items-center gap-2">
             <span class="p-2 rounded-xl {% if memo_type == 'inward' %}bg-emerald-100 text-emerald-700{% else %}bg-amber-100 text-amber-700{% endif %}">
-                <span class="material-symbols-outlined text-2xl">{% if memo_type == 'inward' %}arrow_downward{% else %}arrow_upward{% endif %}</span>
+                <span class="material-symbols-outlined text-2xl">{% if is_edit %}edit_note{% elif memo_type == 'inward' %}arrow_downward{% else %}arrow_upward{% endif %}</span>
             </span>
             <div>
                 <h1 class="text-2xl font-black text-slate-900 tracking-tight">
-                    {% if memo_type == 'inward' %}إذن إضافة مخزنية جديد{% else %}إذن صرف مخزني جديد{% endif %}
+                    {% if is_edit %}تعديل الإذن المخزني <span class="font-mono text-[#27bebe]">{{ memo.memo_number }}</span>{% elif memo_type == 'inward' %}إذن إضافة مخزنية جديد{% else %}إذن صرف مخزني جديد{% endif %}
                 </h1>
                 <p class="text-xs text-slate-500 mt-1">
-                    {% if memo_type == 'inward' %}إضافة كميات واردة وتحديث متوسط التكلفة والتشغيلات للمخزن{% else %}خصم وصرف كميات من المخزن مع التحقق التام من الأرصدة المتاحة{% endif %}
+                    {% if is_edit %}يتم تسوية فروقات الكميات والتشغيلات آلياً (Net-Delta) مع التحقق من الأرصدة المحجوزة{% elif memo_type == 'inward' %}إضافة كميات واردة وتحديث متوسط التكلفة والتشغيلات للمخزن{% else %}خصم وصرف كميات من المخزن مع التحقق التام من الأرصدة المتاحة{% endif %}
                 </p>
             </div>
         </div>
-        <a href="{% url 'inventory_memos_list' %}" class="self-start sm:self-auto px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-all inline-flex items-center gap-1.5 shadow-xs min-h-[40px]">
+        <a href="{% if is_edit %}{% url 'inventory_memo_detail' memo.pk %}{% else %}{% url 'inventory_memos_list' %}{% endif %}" class="self-start sm:self-auto px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-all inline-flex items-center gap-1.5 shadow-xs min-h-[40px]">
             <span class="material-symbols-outlined text-base">arrow_forward</span>
-            <span>العودة للأذونات</span>
+            <span>{% if is_edit %}العودة لتفاصيل الإذن{% else %}العودة للأذونات{% endif %}</span>
         </a>
     </div>
 
@@ -78,6 +78,13 @@
                     <textarea name="notes" rows="2" placeholder="أي تفاصيل أو مستندات مؤيدة للحركة..."
                               class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">{{ form_data.notes|default:'' }}</textarea>
                 </div>
+                {% if is_edit %}
+                <div class="col-span-full">
+                    <label class="block font-bold text-slate-700 mb-1.5">سبب التعديل (للتدقيق المخزني)</label>
+                    <input type="text" name="edit_reason" value="{{ form_data.edit_reason|default:'' }}" placeholder="مثال: تصحيح الكمية أو رقم التشغيلة..."
+                           class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
+                </div>
+                {% endif %}
             </div>
         </div>
 
@@ -138,16 +145,16 @@
             </div>
         </div>
 
-        {% include 'components/attachments_uploader.html' with title="مرفقات الإذن (صور / PDF)" %}
+        {% if not is_edit %}{% include 'components/attachments_uploader.html' with title="مرفقات الإذن (صور / PDF)" %}{% endif %}
 
         <!-- Bottom Actions Bar -->
         <div class="flex items-center justify-end gap-3 pt-4">
-            <a href="{% url 'inventory_memos_list' %}" class="px-5 py-2.5 border border-slate-200 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-50 transition-colors">
+            <a href="{% if is_edit %}{% url 'inventory_memo_detail' memo.pk %}{% else %}{% url 'inventory_memos_list' %}{% endif %}" class="px-5 py-2.5 border border-slate-200 rounded-lg text-xs font-bold text-slate-600 hover:bg-slate-50 transition-colors">
                 إلغاء
             </a>
-            <button type="submit" class="px-8 py-2.5 {% if memo_type == 'inward' %}bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20{% else %}bg-amber-600 hover:bg-amber-700 shadow-amber-600/20{% endif %} text-white text-xs font-bold rounded-lg shadow-md transition-all flex items-center gap-1.5 min-h-[44px]">
-                <span class="material-symbols-outlined text-base">check</span>
-                <span>حفظ وتنفيذ الإذن المخزني</span>
+            <button type="submit" class="px-8 py-2.5 {% if is_edit %}bg-[#27bebe] hover:bg-[#1fa8a8] shadow-teal-600/20{% elif memo_type == 'inward' %}bg-emerald-600 hover:bg-emerald-700 shadow-emerald-600/20{% else %}bg-amber-600 hover:bg-amber-700 shadow-amber-600/20{% endif %} text-white text-xs font-bold rounded-lg shadow-md transition-all flex items-center gap-1.5 min-h-[44px]">
+                <span class="material-symbols-outlined text-base">{% if is_edit %}save{% else %}check{% endif %}</span>
+                <span>{% if is_edit %}حفظ التعديلات وتسوية المخزون{% else %}حفظ وتنفيذ الإذن المخزني{% endif %}</span>
             </button>
         </div>
     </form>
@@ -168,6 +175,7 @@
     const isBatchMandatory = {% if profile.is_batch_mandatory %}true{% else %}false{% endif %};
     const isExpiryMandatory = {% if profile.is_expiry_mandatory %}true{% else %}false{% endif %};
     const isMemoInward = {% if memo_type == 'inward' %}true{% else %}false{% endif %};
+    const editMemoId = "{% if is_edit and memo %}{{ memo.id }}{% endif %}";
 
     let rowCount = 0;
     let memoWarehouseStock = {};
@@ -180,7 +188,8 @@
             updateAllMemoStockDisplays();
             return;
         }
-        fetch(`/inventory/api/warehouse-stock/?warehouse_id=${whId}`)
+        const editQuery = editMemoId ? `&edit_memo_id=${encodeURIComponent(editMemoId)}` : '';
+        fetch(`/inventory/api/warehouse-stock/?warehouse_id=${whId}${editQuery}`)
             .then(res => res.json())
             .then(data => {
                 memoWarehouseStock = {};
@@ -220,7 +229,11 @@
             return;
         }
 
-        const avail = parseFloat(memoWarehouseStock[prodId].qty_available) || 0;
+        const avail = parseFloat(
+            memoWarehouseStock[prodId].effective_available !== undefined
+                ? memoWarehouseStock[prodId].effective_available
+                : memoWarehouseStock[prodId].qty_available
+        ) || 0;
         if (stockEl) stockEl.innerText = avail.toLocaleString('en-US', {minimumFractionDigits: 0, maximumFractionDigits: 0});
 
         const qty = parseFloat(qtyInput ? qtyInput.value : 0) || 0;
@@ -291,7 +304,8 @@
         const batch = itemData ? (itemData.batch_number || '') : '';
         const expiry = itemData ? (itemData.expiry_date || '') : '';
 
-        const costReadonlyAttr = isMemoInward ? 'required' : 'readonly tabindex="-1"';
+        // Avoid native `required` on the hidden-on-mobile desktop <td> input (prevents silent mobile submit blocking)
+        const costReadonlyAttr = isMemoInward ? '' : 'readonly tabindex="-1"';
         const costBgClass = isMemoInward ? 'bg-slate-50 focus:bg-white focus:border-[#27bebe]' : 'bg-slate-100 text-slate-600 cursor-not-allowed';
 
         const costFieldDesktop = `

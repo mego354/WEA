@@ -58,9 +58,8 @@ def purchase_orders_list(request):
 
     qs = PurchaseOrder.objects.select_related(
         'supplier', 'supplier__area', 'target_warehouse', 'created_by'
-    ).all().order_by('-serial_num')
+    ).all().order_by('-order_date', '-id')
     qs = get_scoped_queryset(qs, request.user, 'purchaseorder')
-    qs = PurchaseOrder.with_payment_totals(qs)
 
     active_filters = []
 
@@ -105,6 +104,15 @@ def purchase_orders_list(request):
             total_max = ''
 
     # Remaining Outstanding Balance & Derived Financial Status Filters
+    needs_payment_annotations = bool(
+        remaining_min
+        or remaining_max
+        or financial_status in ('unpaid', 'partial', 'settled')
+        or has_returns in ('yes', 'no')
+    )
+    if needs_payment_annotations:
+        qs = PurchaseOrder.with_payment_totals(qs)
+
     if remaining_min:
         try:
             rem_min = Decimal(remaining_min)
@@ -151,24 +159,27 @@ def purchase_orders_list(request):
         qs = filter_by_arabic_search(qs, search, ['order_number', 'serial_num', 'supplier__name', 'supplier__area__name'])
         active_filters.append({'label': f'بحث: {search}', 'param': 'search'})
 
-    po_agg = qs.aggregate(
-        total_orders=Count('id'),
-        total_value=Sum('grand_total'),
-        total_paid=Sum('_annotated_total_paid'),
-        total_returned=Sum('_annotated_total_returned'),
-        total_remaining=Sum('_annotated_remaining'),
-    )
-    tot_val = po_agg['total_value'] or Decimal('0.00')
-    tot_paid = po_agg['total_paid'] or Decimal('0.00')
-    tot_ret = po_agg['total_returned'] or Decimal('0.00')
-    tot_rem = po_agg['total_remaining'] or Decimal('0.00')
-    stats = {
-        'total_orders': po_agg['total_orders'] or 0,
-        'total_value': tot_val,
-        'total_paid': tot_paid,
-        'total_returned': tot_ret,
-        'total_remaining': tot_rem,
-    }
+    if needs_payment_annotations:
+        po_agg = qs.aggregate(
+            total_orders=Count('id'),
+            total_value=Sum('grand_total'),
+            total_paid=Sum('_annotated_total_paid'),
+            total_returned=Sum('_annotated_total_returned'),
+            total_remaining=Sum('_annotated_remaining'),
+        )
+        tot_val = po_agg['total_value'] or Decimal('0.00')
+        tot_paid = po_agg['total_paid'] or Decimal('0.00')
+        tot_ret = po_agg['total_returned'] or Decimal('0.00')
+        tot_rem = po_agg['total_remaining'] or Decimal('0.00')
+        stats = {
+            'total_orders': po_agg['total_orders'] or 0,
+            'total_value': tot_val,
+            'total_paid': tot_paid,
+            'total_returned': tot_ret,
+            'total_remaining': tot_rem,
+        }
+    else:
+        stats = PurchaseOrder.compute_list_stats(qs)
 
     suppliers = get_bounded_select_options(
         ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases'),
@@ -177,7 +188,12 @@ def purchase_orders_list(request):
     )
 
     # Bounded server-side pagination (default 25)
-    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
+    paginator, page_obj = paginate_queryset(
+        request, qs, default_per_page=25, max_per_page=100, total_count=stats['total_orders']
+    )
+    page_orders = list(page_obj.object_list)
+    if not needs_payment_annotations:
+        PurchaseOrder.hydrate_payment_totals(page_orders)
 
     po_status_options = [{'value': k, 'label': v} for k, v in PurchaseOrder.STATUS_CHOICES]
     selected_po_status_items = [o for o in po_status_options if o['value'] in selected_statuses]
@@ -185,7 +201,7 @@ def purchase_orders_list(request):
     selected_po_payment_items = [o for o in po_payment_options if o['value'] in selected_payment_statuses]
 
     context = {
-        'orders': page_obj.object_list,
+        'orders': page_orders,
         'page_obj': page_obj,
         'paginator': paginator,
         'current_payment_status': payment_status_filter,
@@ -562,23 +578,32 @@ def purchase_order_update_payment_status(request, pk):
 
 @login_required
 def purchase_order_update_status_ajax(request, pk):
-    order = get_object_or_404(PurchaseOrder, pk=pk)
-    if not can_user_access_object(request.user, order, 'approve'):
-        return render_forbidden_response(request, "لا يمكنك تغيير حالة هذا الطلب خارج نطاق منطقتك الجغرافية المصرح بها.")
+    scoped_orders = get_scoped_queryset(PurchaseOrder.objects.all(), request.user, 'purchaseorder')
+    order = scoped_orders.filter(pk=pk).first()
+    if order is None:
+        if request.user.is_superuser or getattr(request.user, 'is_super_admin', False):
+            get_object_or_404(PurchaseOrder, pk=pk)
+        return render_forbidden_response(
+            request,
+            message="لا يمكنك تغيير حالة هذا الطلب خارج نطاق منطقتك الجغرافية المصرح بها.",
+            perm_codename='purchases:orders/approve',
+        )
 
     if request.method == 'POST':
         new_status = request.POST.get('status', '').strip().lower()
         valid_statuses = dict(PurchaseOrder.STATUS_CHOICES).keys()
         if new_status in valid_statuses:
             status_perm_map = {
-                'approved': 'purchases:orders/approve',
-                'picked': 'purchases:orders/stock',
-                'settled': 'purchases:orders/invoice',
-                'cancelled': 'purchases:orders/cancel',
+                'approved': ('purchases:orders/approve', 'approve'),
+                'picked': ('purchases:orders/stock', 'operate'),
+                'settled': ('purchases:orders/invoice', 'manage'),
+                'cancelled': ('purchases:orders/cancel', 'manage'),
             }
-            needed_perm = status_perm_map.get(new_status, 'purchases:orders/edit')
+            needed_perm, scope_action = status_perm_map.get(new_status, ('purchases:orders/edit', 'edit'))
             if not has_perm_or_admin(request.user, needed_perm):
                 return render_forbidden_response(request, f"ليس لديك صلاحية لتنفيذ هذا الإجراء ({needed_perm})", perm_codename=needed_perm)
+            if not can_user_access_object(request.user, order, scope_action):
+                return render_forbidden_response(request, "لا يمكنك تغيير حالة هذا الطلب خارج نطاق منطقتك الجغرافية المصرح بها.", perm_codename=needed_perm)
 
             try:
                 if new_status == 'approved' and order.status == 'pending':

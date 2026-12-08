@@ -1,0 +1,149 @@
+{% extends 'layouts/base.html' %}
+{% load humanize erp_tags %}
+
+{% block title %}تعديل سند تحصيل #{{ collection.serial_num }}{% endblock %}
+
+{% block breadcrumb %}
+<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<a href="{% url 'collections_list' %}" class="hover:text-brand-600 transition-colors">سندات التحصيل</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<span class="font-bold text-slate-900">تعديل سند #{{ collection.serial_num }}</span>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto pb-16 space-y-6">
+
+    <!-- Header -->
+    <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200">
+        <div class="flex items-center gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-2xl">edit_note</span>
+            </div>
+            <div>
+                <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
+                    تعديل سند التحصيل <span class="font-mono text-[#27bebe]">#{{ collection.serial_num }}</span>
+                </h1>
+                <p class="text-xs text-slate-500 mt-0.5">يتم إعادة تسوية رصيد الخزنة وحساب العميل وتوليد قيود تعديل تدقيقية تلقائياً</p>
+            </div>
+        </div>
+        <a href="{% url 'collections_list' %}" class="self-start sm:self-auto px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[40px]">
+            <span class="material-symbols-outlined text-base">arrow_forward</span>
+            <span>العودة للتحصيلات</span>
+        </a>
+    </div>
+
+    <!-- Locked Context Banner (Customer & SalesOrder Immutable) -->
+    <div class="bg-slate-50 rounded-2xl border border-slate-200 p-4 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+        <div class="bg-white rounded-xl border border-slate-200/80 p-3">
+            <span class="text-[10px] font-bold text-slate-400 flex items-center gap-1">
+                <span class="material-symbols-outlined text-xs">lock</span>
+                <span>العميل (غير قابل للتغيير)</span>
+            </span>
+            <p class="font-black text-slate-900 text-sm mt-1 truncate">{{ collection.customer.name }}</p>
+            <p class="text-[11px] text-slate-500 mt-0.5 font-mono">الرصيد الحالي: {{ customer_balance|floatformat:2|intcomma }} ج.م</p>
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200/80 p-3">
+            <span class="text-[10px] font-bold text-slate-400 flex items-center gap-1">
+                <span class="material-symbols-outlined text-xs">lock</span>
+                <span>أمر البيع المرتبط</span>
+            </span>
+            {% if collection.sales_order %}
+            <p class="font-black text-[#178c8c] text-sm mt-1 font-mono">
+                <a href="{% url 'sales_order_detail' collection.sales_order.pk %}" class="hover:underline">#{{ collection.sales_order.order_number }}</a>
+            </p>
+            <p class="text-[11px] text-slate-500 mt-0.5 font-mono">الحد الأقصى المسموح: {{ max_order_amount|floatformat:2|intcomma }} ج.م</p>
+            {% else %}
+            <p class="font-bold text-slate-600 text-sm mt-1">سند تحصيل عام</p>
+            <p class="text-[11px] text-slate-400 mt-0.5">غير مرتبط بأمر بيع محدد</p>
+            {% endif %}
+        </div>
+        <div class="bg-white rounded-xl border border-slate-200/80 p-3">
+            <span class="text-[10px] font-bold text-slate-400 block">القيمة والخزنة الحالية</span>
+            <p class="font-black text-emerald-700 text-sm mt-1 font-mono">{{ collection.amount|floatformat:2|intcomma }} ج.م</p>
+            <p class="text-[11px] text-slate-500 mt-0.5 truncate">{{ collection.vault.name }}</p>
+        </div>
+    </div>
+
+    <!-- Edit Form -->
+    <form method="POST" class="bg-white rounded-2xl border border-slate-200/90 shadow-sm p-5 sm:p-6 space-y-5 text-xs">
+        {% csrf_token %}
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <!-- Amount -->
+            <div>
+                <label for="col_amount" class="block font-bold text-slate-700 mb-1.5">
+                    المبلغ المحصل (ج.م) <span class="text-rose-500">*</span>
+                </label>
+                <input type="number" step="0.01" min="0.01" {% if max_order_amount != None %}max="{{ max_order_amount }}"{% endif %}
+                       id="col_amount" name="amount" value="{{ collection.amount }}" required dir="ltr"
+                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-black text-slate-900 text-right focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[42px]">
+                {% if max_order_amount != None %}
+                <p class="text-[10px] text-slate-500 mt-1">الحد الأقصى المتاح لأمر البيع #{{ collection.sales_order.order_number }}: <strong class="font-mono text-slate-800">{{ max_order_amount|floatformat:2 }} ج.م</strong></p>
+                {% endif %}
+            </div>
+
+            <!-- Collection Date -->
+            <div>
+                <label for="col_date" class="block font-bold text-slate-700 mb-1.5">
+                    تاريخ التحصيل <span class="text-rose-500">*</span>
+                </label>
+                <input type="date" id="col_date" name="collection_date" value="{{ collection.collection_date|date:'Y-m-d' }}" required dir="ltr"
+                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-800 text-right focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[42px]">
+            </div>
+
+            <!-- Vault -->
+            <div>
+                <label for="col_vault" class="block font-bold text-slate-700 mb-1.5">
+                    الخزنة المودع بها <span class="text-rose-500">*</span>
+                </label>
+                <select id="col_vault" name="vault" required
+                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[42px]">
+                    {% for v in vaults %}
+                    <option value="{{ v.id }}" {% if v.id == collection.vault_id %}selected{% endif %}>
+                        {{ v.name }} (الرصيد: {{ v.current_balance|floatformat:2 }} ج.م{% if v.current_balance < 0 %} — عجز{% endif %})
+                    </option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Payment Method -->
+            <div>
+                <label for="col_pm" class="block font-bold text-slate-700 mb-1.5">
+                    طريقة السداد <span class="text-rose-500">*</span>
+                </label>
+                <select id="col_pm" name="payment_method" required
+                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[42px]">
+                    {% for key, label in payment_methods %}
+                    <option value="{{ key }}" {% if key == collection.payment_method %}selected{% endif %}>{{ label }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+
+            <!-- Notes -->
+            <div class="sm:col-span-2">
+                <label for="col_notes" class="block font-bold text-slate-700 mb-1.5">ملاحظات السند</label>
+                <textarea id="col_notes" name="notes" rows="2" placeholder="أي ملاحظات إضافية على السند..."
+                          class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe]">{{ collection.notes }}</textarea>
+            </div>
+
+            <!-- Edit Reason -->
+            <div class="sm:col-span-2">
+                <label for="col_reason" class="block font-bold text-slate-700 mb-1.5">سبب التعديل (للتدقيق المالي)</label>
+                <input type="text" id="col_reason" name="reason" placeholder="مثال: تصحيح المبلغ المحصل أو تصحيح الخزنة المودع بها..."
+                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+            </div>
+        </div>
+
+        <div class="pt-4 border-t border-slate-100 flex items-center justify-end gap-2.5">
+            <a href="{% url 'collections_list' %}" class="px-5 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl min-h-[42px] inline-flex items-center">
+                إلغاء
+            </a>
+            <button type="submit" class="px-6 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl shadow-sm inline-flex items-center gap-1.5 min-h-[42px]">
+                <span class="material-symbols-outlined text-base">save</span>
+                <span>حفظ التعديلات وتسوية الأرصدة</span>
+            </button>
+        </div>
+    </form>
+</div>
+{% endblock %}

@@ -263,8 +263,10 @@ class NotificationService:
 
             is_super = bool(recipient.is_superuser or getattr(recipient, 'is_super_admin', False))
 
-            # Layer 2: RBAC permission gate
+            # Layer 2: RBAC permission gate (master notifications visibility + event domain perm)
             if not is_super:
+                if not has_perm_or_admin(recipient, 'notifications:notifications/view'):
+                    continue
                 if req_perm and not has_perm_or_admin(recipient, req_perm):
                     continue
                 if rule.delivery_mode == 'approvers_only' and approve_perm:

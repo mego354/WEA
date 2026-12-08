@@ -45,6 +45,7 @@ Parameters:
                     {% elif resolved_preset == 'last_month' %}الشهر الماضي
                     {% elif resolved_preset == 'quarter' %}هذا الربع
                     {% elif resolved_preset == 'this_year' or resolved_preset == 'year' %}هذه السنة
+                    {% elif resolved_preset == 'last_year' %}السنة الماضية
                     {% elif resolved_preset == 'custom' or date_from or date_to %}{{ date_from|default:'...' }} ⟵ {{ date_to|default:'...' }}
                     {% else %}كل الوقت{% endif %}
                 </span>
@@ -81,6 +82,7 @@ Parameters:
             <option value="quarter" {% if resolved_preset == 'quarter' %}selected{% endif %}>هذا الربع</option>
             {% endif %}
             <option value="{{ yr_val }}" {% if resolved_preset == 'this_year' or resolved_preset == 'year' %}selected{% endif %}>هذه السنة</option>
+            <option value="last_year" {% if resolved_preset == 'last_year' %}selected{% endif %}>السنة الماضية</option>
             <option value="custom" {% if resolved_preset == 'custom' or not resolved_preset and date_from or not resolved_preset and date_to %}selected{% endif %}>فترة مخصصة</option>
         </select>
 
@@ -100,6 +102,7 @@ Parameters:
             <button type="button" data-drf-pill="quarter" class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors text-center bg-white text-slate-700 border-slate-200 hover:border-brand-400">هذا الربع</button>
             {% endif %}
             <button type="button" data-drf-pill="{{ yr_val }}" class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors text-center bg-white text-slate-700 border-slate-200 hover:border-brand-400">هذه السنة</button>
+            <button type="button" data-drf-pill="last_year" class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors text-center bg-white text-slate-700 border-slate-200 hover:border-brand-400">السنة الماضية</button>
             <button type="button" data-drf-pill="custom" class="col-span-2 px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors text-center bg-white text-slate-700 border-slate-200 hover:border-brand-400 flex items-center justify-center gap-1">
                 <span class="material-symbols-outlined text-sm">date_range</span>
                 <span>فترة مخصصة</span>

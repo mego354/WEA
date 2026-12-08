@@ -156,6 +156,8 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     'sales.return_rejected': 'sales.return_detail',
     'sales.return_deleted': 'sales.returns_list',
     'sales.collection_recorded': 'sales.collections_list',
+    'sales.collection_updated': 'sales.collections_list',
+    'sales.collection_reversed': 'sales.collections_list',
     'sales.customer_balance_zeroed': 'sales.customer_transactions',
     # Purchases (9)
     'purchases.order_created': 'purchases.order_detail',
@@ -180,6 +182,9 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     'inventory.transfer_rejected': 'inventory.transfer_detail',
     'inventory.transfer_executed': 'inventory.transfer_detail',
     'inventory.memo_created': 'inventory.memo_detail',
+    'inventory.memo_updated': 'inventory.memo_detail',
+    'inventory.memo_reversed': 'inventory.memo_detail',
+    'inventory.memo_deleted': 'inventory.memos_list',
     'inventory.low_stock_alert': 'inventory.stock_list',
     # Activities (11)
     'activities.visit_created': 'activities.visit_detail',
@@ -388,6 +393,20 @@ def build_arabic_notification(
         title = f"تحصيل جديد بقيمة {amt_str}" if amt_str else "تسجيل تحصيل جديد"
         body = f"سجّل {actor_name} سند تحصيل" + (f" #{serial}" if serial else "") + (f" من العميل {cust_name}" if cust_name else "") + (f" بمبلغ {amt_str}" if amt_str else "") + "."
 
+    elif event_code == 'sales.collection_updated':
+        serial = getattr(target_obj, 'serial_num', None) or record_name or ''
+        cust_name = getattr(getattr(target_obj, 'customer', None), 'name', '') or ''
+        amt_str = format_egp(getattr(target_obj, 'amount', None)) if target_obj is not None else ''
+        title = f"تعديل سند تحصيل #{serial}" if serial else "تعديل سند تحصيل"
+        body = f"عدّل {actor_name} سند التحصيل" + (f" #{serial}" if serial else "") + (f" للعميل {cust_name}" if cust_name else "") + (f" إلى {amt_str}" if amt_str else "") + "."
+
+    elif event_code == 'sales.collection_reversed':
+        serial = getattr(target_obj, 'serial_num', None) or record_name or ''
+        cust_name = getattr(getattr(target_obj, 'customer', None), 'name', '') or ''
+        amt_str = format_egp(getattr(target_obj, 'amount', None)) if target_obj is not None else ''
+        title = f"عكس سند تحصيل #{serial}" if serial else "عكس سند تحصيل"
+        body = f"عكس {actor_name} سند التحصيل" + (f" #{serial}" if serial else "") + (f" للعميل {cust_name}" if cust_name else "") + (f" بمبلغ {amt_str}" if amt_str else "") + "."
+
     elif event_code == 'sales.customer_balance_zeroed':
         cust_name = getattr(getattr(target_obj, 'customer', None), 'name', '') or record_name or ''
         title = f"تصفير رصيد العميل {cust_name}".strip()
@@ -514,6 +533,23 @@ def build_arabic_notification(
         m_ar = 'إضافة' if m_type == 'inward' else 'صرف'
         title = f"إذن {m_ar} مخزني #{memo_num}" if memo_num else f"تسجيل إذن {m_ar} مخزني"
         body = f"سجّل {actor_name} إذن {m_ar} مخزني" + (f" في مخزن {wh_name}" if wh_name else "") + "."
+
+    elif event_code == 'inventory.memo_updated':
+        memo_num = getattr(target_obj, 'memo_number', None) or record_name or ''
+        wh_name = getattr(getattr(target_obj, 'warehouse', None), 'name', '') or ''
+        title = f"تعديل إذن مخزني #{memo_num}" if memo_num else "تعديل إذن مخزني"
+        body = f"عدّل {actor_name} الإذن المخزني #{memo_num}" + (f" في مخزن {wh_name}" if wh_name else "") + "."
+
+    elif event_code == 'inventory.memo_reversed':
+        memo_num = getattr(target_obj, 'memo_number', None) or record_name or ''
+        wh_name = getattr(getattr(target_obj, 'warehouse', None), 'name', '') or ''
+        title = f"عكس وإلغاء إذن مخزني #{memo_num}" if memo_num else "عكس وإلغاء إذن مخزني"
+        body = f"عكس {actor_name} الإذن المخزني #{memo_num}" + (f" في مخزن {wh_name}" if wh_name else "") + " وأعاد أرصدة المخزون."
+
+    elif event_code == 'inventory.memo_deleted':
+        memo_num = record_name or getattr(target_obj, 'memo_number', None) or ''
+        title = f"حذف إذن مخزني #{memo_num}" if memo_num else "حذف إذن مخزني"
+        body = fallback_body or f"حذف {actor_name} الإذن المخزني #{memo_num} وعكس أثره المخزني."
 
     elif event_code == 'inventory.low_stock_alert':
         prod_name = getattr(getattr(target_obj, 'product', None), 'name', '') or ''

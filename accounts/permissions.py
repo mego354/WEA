@@ -67,19 +67,9 @@ def has_perm_or_admin(user, perm_codename: str) -> bool:
     if user.is_superuser or getattr(user, 'is_super_admin', False):
         return True
 
-    # Normalize redundant alias codenames for single source of truth
-    perm_aliases = {
-        'treasury:vaults/transactions': 'treasury:transactions/list',
-        'sales:customer_accounts/list': 'sales:customers/accounting',
-        'sales:customer_accounts/view': 'sales:customers/accounting',
-        'sales:customers/accounts': 'sales:customers/accounting',
-        'sales:customer_accounts/export': 'sales:customers/accounting_export',
-        'sales:customers/accounts_export': 'sales:customers/accounting_export',
-        'sales:customer_transactions/list': 'sales:customers/transactions',
-        'sales:customer_transactions/view': 'sales:customers/transactions',
-        'sales:customer_transactions/export': 'sales:customers/transactions_export',
-    }
-    perm_codename = perm_aliases.get(perm_codename, perm_codename)
+    # Normalize redundant alias codenames via single authoritative helper
+    from accounts.permission_registry import normalize_permission_codename
+    perm_codename = normalize_permission_codename(perm_codename)
 
     # 1. Check user's role-based effective permissions (enforces module-level inheritance)
     if hasattr(user, 'has_permission') and user.has_permission(perm_codename):

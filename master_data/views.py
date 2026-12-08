@@ -320,8 +320,8 @@ def home_view(request):
     # Strict backend module permissions
     can_view_sales = has_perm_or_admin(user, ['sales:orders/list', 'sales:orders/view'])
     can_view_sales_returns = has_perm_or_admin(user, ['sales:returns/list', 'sales:returns/view'])
-    can_view_collections = has_perm_or_admin(user, ['sales:collections/list', 'sales:collections/view'])
-    can_view_customer_acc = has_perm_or_admin(user, ['sales:customers/accounting', 'sales:customers/accounts'])
+    can_view_collections = has_perm_or_admin(user, ['sales:collections/list'])
+    can_view_customer_acc = has_perm_or_admin(user, ['sales:customers/accounting'])
     can_view_purchases = has_perm_or_admin(user, ['purchases:orders/list', 'purchases:orders/view'])
     can_view_treasury_payments = has_perm_or_admin(user, ['treasury:payments/list'])
     can_view_treasury_vaults = has_perm_or_admin(user, ['treasury:vaults/view'])

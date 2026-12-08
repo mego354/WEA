@@ -166,6 +166,15 @@ def _apply_sales_orders_list_filters(request, qs):
         except Exception:
             total_max = ''
 
+    needs_payment_annotations = bool(
+        remaining_min
+        or remaining_max
+        or financial_status in ('unpaid', 'partial', 'settled')
+        or has_returns in ('yes', 'no')
+    )
+    if needs_payment_annotations:
+        qs = SalesOrder.with_payment_totals(qs)
+
     if remaining_min:
         try:
             rem_min = Decimal(remaining_min)
@@ -227,6 +236,7 @@ def _apply_sales_orders_list_filters(request, qs):
         'remaining_max': remaining_max,
         'financial_status': financial_status,
         'has_returns': has_returns,
+        'needs_payment_annotations': needs_payment_annotations,
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
         'user_options': user_options,
@@ -244,7 +254,6 @@ def _apply_sales_orders_list_filters(request, qs):
 def sales_orders_list(request):
     qs = SalesOrder.objects.select_related('customer', 'customer__area', 'customer__brick', 'source_warehouse', 'created_by').all().order_by('-order_date', '-id')
     qs = get_scoped_queryset(qs, request.user, 'salesorder')
-    qs = SalesOrder.with_payment_totals(qs)
     qs, f_state = _apply_sales_orders_list_filters(request, qs)
 
     selected_statuses = f_state['selected_statuses']
@@ -261,11 +270,46 @@ def sales_orders_list(request):
     remaining_max = f_state['remaining_max']
     financial_status = f_state['financial_status']
     has_returns = f_state['has_returns']
+    needs_payment_annotations = f_state['needs_payment_annotations']
     selected_main_areas_chips = f_state['selected_main_areas_chips']
     selected_bricks_chips = f_state['selected_bricks_chips']
     active_filters = f_state['active_filters']
 
-    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
+    # Compute KPI stats without 4-per-row correlated subqueries when balance filters aren't active
+    if needs_payment_annotations:
+        agg = qs.aggregate(
+            total_orders=Count('id'),
+            total_value=Sum('grand_total'),
+            total_collected=Sum('_annotated_total_paid'),
+            total_returned=Sum('_annotated_total_returned'),
+            total_remaining=Sum('_annotated_remaining'),
+        )
+        tot_val = agg['total_value'] or Decimal('0.00')
+        tot_col = agg['total_collected'] or Decimal('0.00')
+        tot_ret = agg['total_returned'] or Decimal('0.00')
+        tot_rem = agg['total_remaining'] or Decimal('0.00')
+        stats = {
+            'total_orders': agg['total_orders'] or 0,
+            'total_value': tot_val,
+            'total_collected': tot_col,
+            'total_returned': tot_ret,
+            'total_remaining': tot_rem,
+            'invoiced_value': tot_val,
+            'pending_count': 0,
+        }
+    else:
+        stats = SalesOrder.compute_list_stats(qs)
+
+    paginator, page_obj = paginate_queryset(
+        request,
+        qs,
+        default_per_page=25,
+        max_per_page=100,
+        total_count=stats['total_orders'],
+    )
+    page_orders = list(page_obj.object_list)
+    if not needs_payment_annotations:
+        SalesOrder.hydrate_payment_totals(page_orders)
 
     # Scoped bounded customer filter options (narrowed by selected responsible users)
     customers = get_bounded_select_options(
@@ -274,35 +318,13 @@ def sales_orders_list(request):
         limit=100,
     )
 
-    # Dedicated real scoped statistics cards matching filtered queryset (including returns)
-    agg = qs.aggregate(
-        total_orders=Count('id'),
-        total_value=Sum('grand_total'),
-        total_collected=Sum('_annotated_total_paid'),
-        total_returned=Sum('_annotated_total_returned'),
-        total_remaining=Sum('_annotated_remaining'),
-    )
-    tot_val = agg['total_value'] or Decimal('0.00')
-    tot_col = agg['total_collected'] or Decimal('0.00')
-    tot_ret = agg['total_returned'] or Decimal('0.00')
-    tot_rem = agg['total_remaining'] or Decimal('0.00')
-    stats = {
-        'total_orders': agg['total_orders'] or 0,
-        'total_value': tot_val,
-        'total_collected': tot_col,
-        'total_returned': tot_ret,
-        'total_remaining': tot_rem,
-        'invoiced_value': tot_val,
-        'pending_count': 0,
-    }
-
     order_status_options = [{'value': k, 'label': v} for k, v in SalesOrder.STATUS_CHOICES]
     selected_order_status_items = [o for o in order_status_options if o['value'] in selected_statuses]
     payment_status_options = [{'value': k, 'label': v} for k, v in SalesOrder.PAYMENT_STATUS_CHOICES]
     selected_payment_status_items = [o for o in payment_status_options if o['value'] in selected_payment_statuses]
 
     context = {
-        'orders': page_obj.object_list,
+        'orders': page_orders,
         'page_obj': page_obj,
         'paginator': paginator,
         'current_payment_status': payment_status_filter,
@@ -1060,15 +1082,149 @@ def collection_reverse(request, pk):
     """POST-only endpoint to reverse an immutable Collection atomically."""
     if request.method != 'POST':
         return JsonResponse({'error': 'يجب استخدام POST لتنفيذ عكس السند.'}, status=405)
-    collection = get_object_or_404(Collection.objects.select_related('customer', 'vault', 'sales_order'), pk=pk)
+    is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
+    collection = Collection.objects.select_related('customer', 'vault', 'sales_order').filter(pk=pk).first()
+    if collection is None:
+        if is_super:
+            from django.http import Http404
+            raise Http404("سند التحصيل غير موجود.")
+        return render_forbidden_response(request, "لا يمكنك عكس هذا السند خارج نطاق منطقتك أو صلاحياتك.")
     if not can_user_access_object(request.user, collection, 'manage'):
         return render_forbidden_response(request, "لا يمكنك عكس هذا السند خارج نطاق منطقتك أو صلاحياتك.")
     reason = request.POST.get('reason', '').strip()
     try:
-        CollectionService.reverse_collection(collection, request.user, reason=reason)
+        CollectionService.reverse_collection(collection, request.user, reason=reason, action_label='reverse', request=request)
         messages.success(request, f"تم عكس سند التحصيل #{collection.serial_num} وإعادة تسوية الخزنة وحساب العميل بنجاح.")
     except ValidationError as e:
         messages.error(request, str(e.message if hasattr(e, 'message') else e))
+    return redirect('collections_list')
+
+
+@require_permission('sales:collections/edit')
+def collection_edit(request, pk):
+    """
+    Edit an active (non-reversed) Collection's amount, date, vault, payment_method, and notes.
+    `customer` and `sales_order` remain strictly locked after creation.
+    Routes all financial reconciliation through `CollectionService.update_collection()`.
+    """
+    is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
+    collection = Collection.objects.select_related('customer', 'vault', 'sales_order', 'created_by').filter(pk=pk).first()
+    if collection is None:
+        if is_super:
+            from django.http import Http404
+            raise Http404("سند التحصيل غير موجود.")
+        return render_forbidden_response(request, "لا يمكنك تعديل هذا السند خارج نطاق منطقتك أو صلاحياتك.")
+    if not can_user_access_object(request.user, collection, 'manage'):
+        return render_forbidden_response(request, "لا يمكنك تعديل هذا السند خارج نطاق منطقتك أو صلاحياتك.")
+
+    if collection.is_reversed:
+        messages.error(request, f"لا يمكن تعديل سند التحصيل #{collection.serial_num} لأنه معكوس / ملغي بالفعل.")
+        return redirect('collections_list')
+
+    vaults = list(ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'sales'))
+    if collection.vault and not any(v.id == collection.vault_id for v in vaults):
+        vaults.insert(0, collection.vault)
+
+    max_order_amount = None
+    if collection.sales_order:
+        other_paid = (
+            Collection.objects.filter(sales_order=collection.sales_order, is_reversed=False)
+            .exclude(pk=collection.pk)
+            .aggregate(s=Sum('amount'))['s']
+            or Decimal('0.00')
+        )
+        returned_so_far = (
+            SalesReturnOrder.objects.filter(
+                sales_order=collection.sales_order,
+                status__in=['settled', 'delivered', 'approved'],
+            ).aggregate(s=Sum('grand_total'))['s']
+            or Decimal('0.00')
+        )
+        max_order_amount = max(Decimal('0.00'), (collection.sales_order.grand_total or Decimal('0.00')) - other_paid - returned_so_far)
+
+    if request.method == 'POST':
+        vault_id = request.POST.get('vault')
+        amount = request.POST.get('amount')
+        collection_date = request.POST.get('collection_date') or None
+        due_date = request.POST.get('due_date')
+        payment_method = request.POST.get('payment_method', collection.payment_method)
+        notes = request.POST.get('notes', '')
+        reason = request.POST.get('reason', '').strip()
+
+        if not vault_id or not amount:
+            messages.error(request, "يرجى إدخال الخزنة والمبلغ.")
+            return redirect('collection_edit', pk=collection.pk)
+
+        target_vault = Vault.objects.filter(pk=vault_id).first()
+        if not target_vault:
+            messages.error(request, "الخزنة المحددة غير موجودة.")
+            return redirect('collection_edit', pk=collection.pk)
+        if target_vault.pk != collection.vault_id and not can_user_access_object(request.user, target_vault, 'deposit'):
+            return render_forbidden_response(request, "لا يمكنك تحويل الإيداع إلى خزنة غير مخصصة لك.")
+
+        try:
+            CollectionService.update_collection(
+                collection,
+                request.user,
+                amount=amount,
+                collection_date=collection_date,
+                vault=target_vault,
+                payment_method=payment_method,
+                notes=notes,
+                due_date=due_date if 'due_date' in request.POST else None,
+                reason=reason,
+                request=request,
+            )
+            messages.success(request, f"تم تعديل سند التحصيل #{collection.serial_num} وإعادة تسوية الخزنة وحساب العميل بنجاح.")
+            return redirect('collections_list')
+        except ValidationError as e:
+            err_msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            messages.error(request, err_msg)
+            return redirect('collection_edit', pk=collection.pk)
+
+    account = CustomerAccount.objects.filter(customer=collection.customer).first()
+    context = {
+        'collection': collection,
+        'vaults': vaults,
+        'payment_methods': Collection._meta.get_field('payment_method').choices,
+        'customer_balance': account.current_balance if account else Decimal('0.00'),
+        'max_order_amount': max_order_amount,
+    }
+    return render(request, 'sales/collection_edit.html', context)
+
+
+@require_permission('sales:collections/delete')
+def collection_delete(request, pk):
+    """
+    POST-only endpoint for deleting a Collection.
+    STRICT FINANCIAL INVARIANT: Performs audited financial reversal (never physical deletion)
+    via `CollectionService.reverse_collection(..., action_label='delete')`.
+    """
+    if request.method != 'POST':
+        return JsonResponse({'error': 'يجب استخدام POST لتنفيذ حذف وعكس السند.'}, status=405)
+    is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
+    collection = Collection.objects.select_related('customer', 'vault', 'sales_order').filter(pk=pk).first()
+    if collection is None:
+        if is_super:
+            from django.http import Http404
+            raise Http404("سند التحصيل غير موجود.")
+        return render_forbidden_response(request, "لا يمكنك حذف هذا السند خارج نطاق منطقتك أو صلاحياتك.")
+    if not can_user_access_object(request.user, collection, 'manage'):
+        return render_forbidden_response(request, "لا يمكنك حذف هذا السند خارج نطاق منطقتك أو صلاحياتك.")
+
+    reason = (request.POST.get('reason') or '').strip()
+    try:
+        CollectionService.reverse_collection(
+            collection,
+            request.user,
+            reason=reason or 'حذف وعكس سند التحصيل',
+            action_label='delete',
+            request=request,
+        )
+        messages.success(request, f"تم حذف وعكس أثر سند التحصيل #{collection.serial_num} بنجاح مع الاحتفاظ بسجل التدقيق المالي.")
+    except ValidationError as e:
+        err_msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+        messages.error(request, err_msg)
     return redirect('collections_list')
 
 
@@ -1224,7 +1380,7 @@ def sales_customers_list(request):
     return redirect(f"{reverse('contacts_list')}?{params.urlencode()}")
 
 
-@require_permission(['contacts:contacts/create', 'sales:orders/create'])
+@require_permission('contacts:contacts/create')
 def sales_customer_create(request):
     """
     Create a new customer in sales context.
@@ -1236,7 +1392,7 @@ def sales_customer_create(request):
     return contact_create(request)
 
 
-@require_permission(['contacts:contacts/view', 'sales:orders/list', 'sales:customers/accounting'])
+@require_permission('contacts:contacts/view')
 def sales_customer_detail(request, pk):
     """
     View customer profile with full detail, tabs, balances, and history.
@@ -1244,7 +1400,7 @@ def sales_customer_detail(request, pk):
     return contact_detail(request, pk=pk)
 
 
-@require_permission(['contacts:contacts/edit', 'sales:orders/create'])
+@require_permission('contacts:contacts/edit')
 def sales_customer_edit(request, pk):
     """
     Edit existing customer record with authorization checks and audit logging.
@@ -1252,21 +1408,34 @@ def sales_customer_edit(request, pk):
     return contact_edit(request, pk=pk)
 
 
-@require_permission('sales:customers/accounting')
-def accounting_customers_list(request):
+def _apply_accounting_customers_filters(request, qs):
     """
-    Customer Statements & Balances (حسابات العملاء).
+    Shared filter pipeline for `accounting_customers_list` and `accounting_customers_export`.
+    Reuses exact responsible-user & account-type filtering semantics from `customer_transactions_list`.
     """
     from master_data.filter_utils import (
         parse_single_int,
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
+        get_visible_user_filter_data,
+        resolve_scoped_responsible_filter,
+        scope_customers_for_responsible_users,
     )
+    from master_data.services import SettingsService
 
     search = request.GET.get('search', '').strip()
     customer_id_int = parse_single_int(request.GET, 'customer_id', 'customer')
     customer_id = str(customer_id_int) if customer_id_int else ''
+
+    # Multi-value account_type parsing (identical to customer_transactions_list)
+    raw_account_types = request.GET.getlist('account_type') or request.GET.getlist('account_type[]')
+    selected_account_types = []
+    for raw_at in raw_account_types:
+        for part in str(raw_at).split(','):
+            val = part.strip()
+            if val and val != 'all' and val not in selected_account_types:
+                selected_account_types.append(val)
 
     main_area_ids, brick_ids, selected_main_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
         request, 'sales',
@@ -1275,10 +1444,38 @@ def accounting_customers_list(request):
     )
     area_id = str(main_area_ids[0]) if len(main_area_ids) == 1 else ''
 
-    qs = CustomerAccount.objects.select_related('customer', 'customer__area', 'customer__brick').order_by('-current_balance')
-    qs = get_scoped_queryset(qs, request.user, 'customeraccount')
-
     active_filters = []
+
+    _, visible_users_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'sales', include_role_label=True
+    )
+    resp_chip_param = (
+        'responsible_user'
+        if (request.GET.getlist('responsible_user') or request.GET.getlist('responsible_user[]'))
+        else ('user_id' if (request.GET.getlist('user_id') or request.GET.getlist('user_id[]')) else 'responsible_user')
+    )
+    qs, auth_responsible_users, selected_responsible_ids, selected_responsible_items, responsible_chips = resolve_scoped_responsible_filter(
+        request,
+        qs,
+        'sales',
+        'customeraccount',
+        param_names=('responsible_user', 'user_id'),
+        chip_label='المسؤول',
+        chip_param=resp_chip_param,
+        visible_users_map=visible_users_map,
+        user_options=user_options,
+    )
+    active_filters.extend(responsible_chips)
+
+    scoped_customers_qs = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales')
+    scoped_customers_qs = scope_customers_for_responsible_users(
+        scoped_customers_qs, auth_responsible_users, context_module='sales'
+    )
+
+    if selected_account_types:
+        qs = qs.filter(customer__account_type__in=selected_account_types)
+        for at in selected_account_types:
+            active_filters.append({'label': 'نوع العميل', 'value': at, 'param': 'account_type', 'remove_value': at})
 
     if customer_id_int:
         qs = qs.filter(customer_id=customer_id_int)
@@ -1300,6 +1497,34 @@ def accounting_customers_list(request):
         qs = filter_by_arabic_search(qs, search, ['customer__name', 'customer__code'])
         active_filters.append({'label': 'بحث', 'value': search, 'param': 'search'})
 
+    account_types = SettingsService.get_account_type_names(request=request)
+
+    return qs, {
+        'search': search,
+        'customer_id': customer_id,
+        'area_id': area_id,
+        'selected_main_areas_chips': selected_main_areas_chips,
+        'selected_bricks_chips': selected_bricks_chips,
+        'user_options': user_options,
+        'can_filter_users': can_filter_users,
+        'selected_responsible_ids': selected_responsible_ids,
+        'selected_responsible_items': selected_responsible_items,
+        'selected_account_types': selected_account_types,
+        'account_types': account_types,
+        'scoped_customers_qs': scoped_customers_qs,
+        'active_filters': active_filters,
+    }
+
+
+@require_permission('sales:customers/accounting')
+def accounting_customers_list(request):
+    """
+    Customer Statements & Balances (حسابات العملاء).
+    """
+    qs = CustomerAccount.objects.select_related('customer', 'customer__area', 'customer__brick').order_by('-current_balance')
+    qs = get_scoped_queryset(qs, request.user, 'customeraccount')
+    qs, f_state = _apply_accounting_customers_filters(request, qs)
+
     acc_agg = qs.aggregate(
         total_customers=Count('id'),
         total_receivable=Sum('current_balance', filter=Q(current_balance__gt=0)),
@@ -1313,10 +1538,12 @@ def accounting_customers_list(request):
         'total_credit_limit': acc_agg['total_credit_limit'] or Decimal('0.00'),
     }
 
-    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
+    paginator, page_obj = paginate_queryset(
+        request, qs, default_per_page=25, max_per_page=100, total_count=account_stats['total_customers']
+    )
     customers = get_bounded_select_options(
-        ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales'),
-        selected_id=customer_id,
+        f_state['scoped_customers_qs'],
+        selected_id=f_state['customer_id'],
         limit=100,
     )
 
@@ -1325,12 +1552,18 @@ def accounting_customers_list(request):
         'page_obj': page_obj,
         'paginator': paginator,
         'customers': customers,
-        'selected_customer_id': customer_id,
-        'selected_area_id': area_id,
-        'selected_main_areas_chips': selected_main_areas_chips,
-        'selected_bricks_chips': selected_bricks_chips,
-        'search_query': search,
-        'active_filters': active_filters,
+        'selected_customer_id': f_state['customer_id'],
+        'selected_area_id': f_state['area_id'],
+        'selected_main_areas_chips': f_state['selected_main_areas_chips'],
+        'selected_bricks_chips': f_state['selected_bricks_chips'],
+        'user_options': f_state['user_options'],
+        'can_filter_users': f_state['can_filter_users'],
+        'selected_responsible_ids': f_state['selected_responsible_ids'],
+        'selected_responsible_items': f_state['selected_responsible_items'],
+        'selected_account_types': f_state['selected_account_types'],
+        'account_types': f_state['account_types'],
+        'search_query': f_state['search'],
+        'active_filters': f_state['active_filters'],
         'total_count': paginator.count,
         'stats': account_stats,
     }
@@ -1340,34 +1573,14 @@ def accounting_customers_list(request):
 @require_permission('sales:customers/accounting_export')
 def accounting_customers_export(request):
     """Export Customer Statements & Balances to Excel (respecting all active filters & DataScope)."""
-    from master_data.filter_utils import (
-        parse_single_int,
-        resolve_scoped_area_brick_filters,
-        build_contact_area_q,
-        build_contact_brick_q,
-    )
-    search = request.GET.get('search', '').strip()
-    customer_id_int = parse_single_int(request.GET, 'customer_id', 'customer')
-    main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
-        request, 'sales',
-        area_params=('main_area', 'area', 'area_id', 'governorate'),
-        brick_params=('brick', 'brick_id'),
-    )
     qs = CustomerAccount.objects.select_related('customer', 'customer__area', 'customer__brick').order_by('-current_balance')
     qs = get_scoped_queryset(qs, request.user, 'customeraccount')
-
-    if customer_id_int:
-        qs = qs.filter(customer_id=customer_id_int)
-    if main_area_ids:
-        qs = qs.filter(build_contact_area_q(main_area_ids, prefix='customer', include_addresses=False))
-    if brick_ids:
-        qs = qs.filter(build_contact_brick_q(brick_ids, prefix='customer', include_addresses=False))
-    if search:
-        qs = filter_by_arabic_search(qs, search, ['customer__name', 'customer__code'])
+    qs, _ = _apply_accounting_customers_filters(request, qs)
 
     columns = [
         {'header': 'كود العميل', 'key': lambda a: a.customer.code or '', 'width': 16, 'align': 'center'},
         {'header': 'اسم العميل', 'key': lambda a: a.customer.name, 'width': 35, 'align': 'right'},
+        {'header': 'نوع العميل', 'key': lambda a: a.customer.account_type or '', 'width': 18, 'align': 'center'},
         {'header': 'المنطقة', 'key': lambda a: a.customer.area.name if a.customer.area else '', 'width': 20, 'align': 'right'},
         {'header': 'الرصيد المدين المستحق', 'key': lambda a: float(a.current_balance or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
         {'header': 'المديونية المتأخرة', 'key': lambda a: float(a.overdue_balance or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
@@ -1763,7 +1976,6 @@ def customer_transactions_export(request):
 def sales_orders_export(request):
     qs = SalesOrder.objects.select_related('customer', 'customer__area', 'customer__brick', 'source_warehouse', 'created_by').all().order_by('-order_date', '-id')
     qs = get_scoped_queryset(qs, request.user, 'salesorder')
-    qs = SalesOrder.with_payment_totals(qs)
     qs, _ = _apply_sales_orders_list_filters(request, qs)
 
     columns = [
@@ -1801,7 +2013,9 @@ def collections_export(request):
         {'header': 'الخزنة / الحساب', 'key': lambda c: c.vault.name, 'width': 25, 'align': 'right'},
         {'header': 'المبلغ المحصل', 'key': lambda c: float(c.amount) if c.amount is not None else 0.0, 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'طريقة الدفع', 'key': lambda c: c.get_payment_method_display(), 'width': 16, 'align': 'center'},
-        {'header': 'تاريخ وساعة السند', 'key': lambda c: c.created_at.strftime('%Y-%m-%d %H:%M') if c.created_at else '', 'width': 20, 'align': 'center'},
+        {'header': 'الحالة', 'key': lambda c: 'معكوس / ملغي' if c.is_reversed else 'نشط', 'width': 15, 'align': 'center'},
+        {'header': 'تاريخ التحصيل', 'key': lambda c: c.collection_date.strftime('%Y-%m-%d') if c.collection_date else '', 'width': 15, 'align': 'center'},
+        {'header': 'تاريخ وساعة التسجيل', 'key': lambda c: c.created_at.strftime('%Y-%m-%d %H:%M') if c.created_at else '', 'width': 20, 'align': 'center'},
         {'header': 'المنشئ', 'key': lambda c: (c.created_by.name or c.created_by.username) if c.created_by else '', 'width': 22, 'align': 'right'},
         {'header': 'ملاحظات', 'key': lambda c: c.notes or '', 'width': 30, 'align': 'right'},
     ]
@@ -2408,13 +2622,10 @@ def sales_return_order_action(request, pk, action):
             messages.success(request, f"تم ترحيل إشعار الدائن للحسابات وتخفيض مديونية العميل {return_order.customer.name} بنجاح.")
 
         elif action == 'cancel':
-            is_creator = (return_order.created_by_id == request.user.id)
-            can_cancel = is_creator or (
-                has_perm_or_admin(request.user, 'sales:returns/delete')
-                and can_user_access_object(request.user, return_order, 'delete')
-            )
-            if not can_cancel:
-                return render_forbidden_response(request, "ليس لديك صلاحية إلغاء هذا المرتجع.", perm_codename='sales:returns/delete')
+            if not has_perm_or_admin(request.user, 'sales:returns/cancel'):
+                return render_forbidden_response(request, "ليس لديك صلاحية إلغاء هذا المرتجع.", perm_codename='sales:returns/cancel')
+            if not can_user_access_object(request.user, return_order, 'manage'):
+                return render_forbidden_response(request, "غير مصرح لك بإلغاء مرتجع خارج نطاقك.", perm_codename='sales:returns/cancel')
             reason = request.POST.get('rejection_reason', '') or request.POST.get('reason', 'إلغاء يدوي')
             SalesReturnOrderService.cancel_return_order(return_order, request.user, reason=reason)
             messages.warning(request, f"تم إلغاء مرتجع المبيعات {return_order.order_number}.")

@@ -658,7 +658,10 @@
 
 </div>
 
+<script src="{% static 'js/contact_address_area_brick.js' %}"></script>
 <script>
+    const CONTACT_EDIT_SUBAREAS_API = "{% url 'contact_subareas_api' %}";
+
     function toggleCustomerFields() {
         const isCustomer = document.getElementById('rel_customer').checked;
         const container = document.getElementById('customer-fields-container');
@@ -673,37 +676,12 @@
         const areaSelect = card.querySelector('.area-select') || card.querySelector('select[name="address_area[]"]');
         const subareaSelect = card.querySelector('.subarea-select') || card.querySelector('select[name="address_sub_area[]"]');
 
-        if (areaSelect && subareaSelect) {
-            areaSelect.addEventListener('change', function () {
-                const areaId = this.value;
-                if (!areaId) {
-                    subareaSelect.innerHTML = '<option value="" disabled selected>اختر المنطقة أولاً...</option>';
-                    subareaSelect.disabled = true;
-                    return;
-                }
-
-                subareaSelect.innerHTML = '<option value="" disabled selected>جاري التحميل...</option>';
-                subareaSelect.disabled = true;
-
-                fetch(`/contacts/api/subareas/?area_id=${areaId}`, {
-                    headers: { 'X-Skip-Global-Loader': '1' },
-                    skipGlobalLoader: true
-                })
-                    .then(res => res.json())
-                    .then(data => {
-                        if (data.subareas && data.subareas.length > 0) {
-                            subareaSelect.innerHTML = '<option value="" disabled selected>اختر المنطقة الفرعية...</option>' +
-                                data.subareas.map(sub => `<option value="${sub.id}">${sub.name}</option>`).join('');
-                            subareaSelect.disabled = false;
-                        } else {
-                            subareaSelect.innerHTML = '<option value="المركز الرئيسي" selected>المركز الرئيسي</option>';
-                            subareaSelect.disabled = false;
-                        }
-                    })
-                    .catch(() => {
-                        subareaSelect.innerHTML = '<option value="المركز الرئيسي" selected>المركز الرئيسي</option>';
-                        subareaSelect.disabled = false;
-                    });
+        if (areaSelect && subareaSelect && window.ERPContactAddressHelper) {
+            window.ERPContactAddressHelper.bindAreaBrickPair(areaSelect, subareaSelect, {
+                apiUrl: CONTACT_EDIT_SUBAREAS_API,
+                allowLegacyFallbackOption: true,
+                placeholderNoArea: 'اختر المنطقة أولاً...',
+                placeholderSelect: 'اختر المنطقة الفرعية...',
             });
         }
     }
@@ -939,12 +917,12 @@
             const detail = e.detail;
             if (!detail) return;
 
-            const firstCard = document.querySelector('.address-card');
-            if (!firstCard) return;
+            const targetCard = activeGpsCard || document.querySelector('.address-card');
+            if (!targetCard) return;
 
-            const areaSelect = firstCard.querySelector('.area-select') || firstCard.querySelector('select[name="address_area[]"]');
-            const subareaSelect = firstCard.querySelector('.subarea-select') || firstCard.querySelector('select[name="address_sub_area[]"]');
-            const streetInput = firstCard.querySelector('input[name="address_street[]"]') || document.getElementById('primary_address_street');
+            const areaSelect = targetCard.querySelector('.area-select') || targetCard.querySelector('select[name="address_area[]"]');
+            const subareaSelect = targetCard.querySelector('.subarea-select') || targetCard.querySelector('select[name="address_sub_area[]"]');
+            const streetInput = targetCard.querySelector('input[name="address_street[]"]') || document.getElementById('primary_address_street');
 
             if (streetInput && (!streetInput.value.trim() || streetInput.value === detail.display_name)) {
                 const parts = [];

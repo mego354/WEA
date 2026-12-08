@@ -71,10 +71,13 @@ def execute_report(request, report_def):
         if is_req:
             if fkey == 'rep':
                 # Reps with OWN scope auto-default to themselves
-                if not rf['can_select_rep'] and not rf.get('rep_id'):
+                if not rf['can_select_rep'] and not rf.get('rep_ids'):
+                    rf['rep_ids'] = [request.user.pk]
+                    rf['selected_reps'] = [request.user]
+                    rf['selected_rep_ids'] = [str(request.user.pk)]
                     rf['rep_id'] = request.user.pk
                     rf['selected_rep'] = request.user
-                elif not rf.get('rep_id'):
+                elif not rf.get('rep_ids'):
                     missing_filters.append(meta['label'])
             elif fkey == 'customer' and not rf.get('contact_id'):
                 missing_filters.append(meta['label'])
@@ -123,6 +126,17 @@ def execute_report(request, report_def):
         'subtitle': report_def.description or '',
         'period_label': f"{rf['period_label']} ({rf['start_date_str']} → {rf['end_date_str']})",
         'filter_summary': rf['filter_summary'],
+        'date_range': {'start_date': rf['start_date_str'], 'end_date': rf['end_date_str']},
+        'applied_filters': {
+            'rep_ids': list(rf.get('rep_ids') or []),
+            'area_ids': list(rf.get('area_ids') or []),
+            'brick_ids': list(rf.get('brick_ids') or []),
+            'account_status': rf.get('account_status'),
+            'contact_id': rf.get('contact_id'),
+            'group_code': rf.get('selected_group_code') or '',
+            'coverage_tab': coverage_tab,
+            'selected_groups': selected_export_groups,
+        },
         'sections': sections_out,
     }
 

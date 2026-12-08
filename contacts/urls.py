@@ -30,6 +30,7 @@ urlpatterns = [
     path('attachments/<int:attachment_id>/view/', views.contact_attachment_view, name='contact_attachment_view'),
     path('attachments/<int:attachment_id>/download/', views.contact_attachment_download, name='contact_attachment_download'),
     path('<int:pk>/addresses/add/', views.contact_add_address, name='contact_add_address'),
+    path('<int:pk>/addresses/<int:address_id>/edit/', views.contact_edit_address, name='contact_edit_address'),
     path('<int:pk>/addresses/<int:address_id>/delete/', views.contact_delete_address, name='contact_delete_address'),
 
     # Communication Methods CRUD

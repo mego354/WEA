@@ -12,6 +12,24 @@ EXPLICIT_ROLE_ONLY_PERMISSIONS = frozenset({
     'treasury:vaults/settle',
 })
 
+# Single authoritative alias mapping for legacy / redundant permission codenames.
+PERM_ALIASES: Dict[str, str] = {
+    'treasury:vaults/transactions': 'treasury:transactions/list',
+    'sales:customer_accounts/list': 'sales:customers/accounting',
+    'sales:customer_accounts/view': 'sales:customers/accounting',
+    'sales:customers/accounts': 'sales:customers/accounting',
+    'sales:customer_accounts/export': 'sales:customers/accounting_export',
+    'sales:customers/accounts_export': 'sales:customers/accounting_export',
+    'sales:customer_transactions/list': 'sales:customers/transactions',
+    'sales:customer_transactions/view': 'sales:customers/transactions',
+    'sales:customer_transactions/export': 'sales:customers/transactions_export',
+}
+
+
+def normalize_permission_codename(codename: str) -> str:
+    """Normalizes legacy/alias permission codenames to their canonical registry key."""
+    return PERM_ALIASES.get(codename, codename)
+
 # Hierarchy: Module -> Submodule/Page -> Actions
 ERP_PERMISSIONS_CATALOG = {
     'accounts': {
@@ -30,14 +48,6 @@ ERP_PERMISSIONS_CATALOG = {
                     ('users:users/delete', 'تعطيل أو حذف حساب المستخدم', 'delete'),
                     ('users:users/export', 'تصدير بيانات المستخدمين (Excel/CSV)', 'export'),
                     ('users:users/view', 'عرض ملف وتفاصيل المستخدم', 'read'),
-                ]
-            },
-            'roles': {
-                'name_ar': 'إدارة الأدوار ومصفوفة الصلاحيات',
-                'actions': [
-                    ('system:rbac/manage', 'إنشاء وتعديل وتكرار وحذف أدوار الصلاحيات', 'admin'),
-                    ('settings:rbac/view', 'عرض واستعراض أدوار ومصفوفة الصلاحيات', 'read'),
-                    ('settings:rbac/export', 'تصدير الأدوار والصلاحيات إلى Excel', 'export'),
                 ]
             },
             'audit': {
@@ -194,7 +204,9 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('sales:collections/list', 'عرض قائمة تحصيلات العملاء', 'read'),
                     ('sales:collections/create', 'تسجيل تحصيل نقدي جديد من عميل', 'financial'),
+                    ('sales:collections/edit', 'تعديل سند تحصيل عميل', 'financial'),
                     ('sales:collections/reverse', 'عكس وإلغاء سند تحصيل عميل', 'financial'),
+                    ('sales:collections/delete', 'حذف سند تحصيل عميل وعكس أثره', 'delete'),
                     ('sales:collections/export', 'تصدير سجل التحصيلات إلى Excel', 'export'),
                     ('sales:collections/import', 'استيراد التحصيلات من Excel', 'financial'),
                 ]
@@ -245,6 +257,9 @@ ERP_PERMISSIONS_CATALOG = {
                 'name_ar': 'أذونات المخزن (إضافة وصرف وتحويل)',
                 'actions': [
                     ('inventory:memos/manage', 'إنشاء واعتماد أذونات الإضافة والصرف المخزني', 'workflow'),
+                    ('inventory:memos/edit', 'تعديل إذن مخزني يدوي', 'workflow'),
+                    ('inventory:memos/reverse', 'عكس وإلغاء إذن مخزني يدوي', 'workflow'),
+                    ('inventory:memos/delete', 'حذف إذن مخزني يدوي وعكس أثره', 'delete'),
                     ('inventory:memos/export', 'تصدير أذونات المخزن إلى Excel', 'export'),
                     ('inventory:memos/import', 'استيراد تسويات المخزون من Excel', 'workflow'),
                 ]
@@ -272,10 +287,9 @@ ERP_PERMISSIONS_CATALOG = {
         'root_perm': 'module:treasury',
         'pages': {
             'overview': {
-                'name_ar': 'لوحة الخزينة والتقارير',
+                'name_ar': 'لوحة الخزينة',
                 'actions': [
                     ('treasury:treasury/view', 'عرض لوحة الخزينة والمعلومات المالية العامة', 'read'),
-                    ('treasury:reports/view', 'عرض كشوفات وتقارير الخزينة والسيولة النقدية', 'read'),
                 ]
             },
             'vaults': {
@@ -440,12 +454,6 @@ ERP_PERMISSIONS_CATALOG = {
                     ('settings:inventory/manage', 'إلزامية أرقام التشغيلات وتواريخ الصلاحية', 'admin'),
                 ]
             },
-            'contacts_udf': {
-                'name_ar': 'تخصيص الحقول الإضافية لجهات الاتصال',
-                'actions': [
-                    ('settings:contactsUdf/manage', 'إدارة الحقول المخصصة لجهات الاتصال', 'admin'),
-                ]
-            },
             'contact_classifications': {
                 'name_ar': 'تصنيفات جهات الاتصال (التخصصات وأنواع الحسابات)',
                 'actions': [
@@ -521,10 +529,8 @@ ERP_PERMISSIONS_CATALOG = {
                 'name_ar': 'صندوق الإشعارات والتنبيهات',
                 'actions': [
                     ('notifications:notifications/view', 'عرض وقراءة الإشعارات الواردة', 'read'),
-                    ('notifications:rules/manage', 'إدارة وضبط قواعد الإشعارات في إعدادات الأدوار', 'admin'),
-                    ('notifications:push/test', 'إرسال إشعار Push تجريبي لأجهزتي المسجلة', 'create'),
+                    ('notifications:push/test', 'إرسال إشعار Push تجريبي لأجهزتي المسجلة', 'write'),
                     ('notifications:push/diagnostics', 'عرض تشخيصات وحالة مزود Push وسجلات الإرسال', 'admin'),
-                    ('notifications:devices/manage', 'إدارة وعرض أجهزة الإشعارات المسجلة', 'admin'),
                 ]
             }
         }

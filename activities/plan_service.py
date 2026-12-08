@@ -11,7 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Max, Q
+from django.db.models import Exists, Max, OuterRef, Q
 from django.urls import reverse
 from django.utils import timezone
 
@@ -129,6 +129,13 @@ def normalize_drawer_filter_params(params, user) -> Dict[str, Any]:
         is_gold_filter = ''
     search_contact = _get('contact_search')
 
+    from master_data.date_filter_utils import resolve_unvisited_period_bounds
+    unvisited_start, unvisited_end, unvisited_period, unvisited_from_str, unvisited_to_str = resolve_unvisited_period_bounds(
+        _get('unvisited_period'),
+        _get('unvisited_from'),
+        _get('unvisited_to'),
+    )
+
     return {
         'main_area_ids': main_area_ids,
         'brick_ids': brick_ids,
@@ -138,6 +145,11 @@ def normalize_drawer_filter_params(params, user) -> Dict[str, Any]:
         'contact_status': contact_status_filter,
         'is_gold': is_gold_filter,
         'contact_search': search_contact,
+        'unvisited_period': unvisited_period,
+        'unvisited_start': unvisited_start,
+        'unvisited_end': unvisited_end,
+        'unvisited_from': unvisited_from_str,
+        'unvisited_to': unvisited_to_str,
     }
 
 
@@ -152,6 +164,9 @@ def serialize_filter_snapshot(filter_state: Dict[str, Any]) -> Dict[str, Any]:
         'contact_status': filter_state.get('contact_status', ''),
         'is_gold': filter_state.get('is_gold', ''),
         'contact_search': filter_state.get('contact_search', ''),
+        'unvisited_period': filter_state.get('unvisited_period', ''),
+        'unvisited_from': filter_state.get('unvisited_from', ''),
+        'unvisited_to': filter_state.get('unvisited_to', ''),
     }
 
 
@@ -253,6 +268,16 @@ def resolve_planned_drawer_contacts_queryset(
             Q(phone__icontains=s) |
             Q(mobile__icontains=s)
         ).distinct()
+
+    if f_state.get('unvisited_start') and f_state.get('unvisited_end'):
+        from reports.visit_analytics import COMPLETED_VISIT_Q
+        scoped_qualifying_visits = get_scoped_queryset(Visit.objects.all(), user, 'visit').filter(
+            COMPLETED_VISIT_Q,
+            contact_id=OuterRef('pk'),
+            date__gte=f_state['unvisited_start'],
+            date__lte=f_state['unvisited_end'],
+        )
+        contacts_qs = contacts_qs.filter(~Exists(scoped_qualifying_visits))
 
     return contacts_qs, f_state
 

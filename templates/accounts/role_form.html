@@ -361,7 +361,7 @@
         </div>
 
         <!-- Sticky Save Bar -->
-        <div class="flex items-center justify-between gap-3 sticky bottom-4 z-20 bg-white/95 backdrop-blur-md p-3.5 rounded-xl border border-slate-200 shadow-xl">
+        <div class="flex flex-wrap items-center justify-between gap-3 sticky bottom-2 sm:bottom-4 z-20 bg-white/95 backdrop-blur-md p-3.5 pb-[max(0.875rem,env(safe-area-inset-bottom))] rounded-xl border border-slate-200 shadow-xl">
             <a href="{% url 'roles_list' %}" class="px-5 py-2 text-slate-600 hover:text-slate-800 text-sm font-semibold min-h-[44px] flex items-center">إلغاء</a>
             <button type="submit" class="px-7 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-sm font-bold rounded-lg shadow-md shadow-teal-500/20 transition-all flex items-center gap-2 min-h-[44px]">
                 <span class="material-symbols-outlined text-lg">save</span>
@@ -438,13 +438,14 @@
     }
 
     function filterPermissions() {
-        const q = document.getElementById('permSearch').value.toLowerCase().trim();
+        const q = (document.getElementById('permSearch').value || '').trim();
+        const matchFn = window.matchesNormalizedArabic || ((t, s) => !s || String(t || '').toLowerCase().includes(s.toLowerCase()));
         document.querySelectorAll('.perm-module-block').forEach(block => {
             let hasVisible = false;
             block.querySelectorAll('.perm-item').forEach(item => {
-                const text = item.textContent.toLowerCase();
-                const codename = item.getAttribute('data-codename').toLowerCase();
-                if (!q || text.includes(q) || codename.includes(q)) {
+                const text = item.textContent || '';
+                const codename = item.getAttribute('data-codename') || '';
+                if (!q || matchFn(text, q) || matchFn(codename, q)) {
                     item.style.display = 'flex';
                     hasVisible = true;
                 } else {
@@ -475,12 +476,13 @@
     }
 
     function filterNotificationRules() {
-        const q = (document.getElementById('notifSearch').value || '').toLowerCase().trim();
+        const q = (document.getElementById('notifSearch').value || '').trim();
+        const matchFn = window.matchesNormalizedArabic || ((t, s) => !s || String(t || '').toLowerCase().includes(s.toLowerCase()));
         document.querySelectorAll('.notif-module-block').forEach(block => {
             let hasVisible = false;
             block.querySelectorAll('.notif-event-row').forEach(row => {
-                const text = row.textContent.toLowerCase();
-                if (!q || text.includes(q)) {
+                const text = row.textContent || '';
+                if (!q || matchFn(text, q)) {
                     row.style.display = '';
                     hasVisible = true;
                 } else {

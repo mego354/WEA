@@ -259,8 +259,6 @@
                         </div>
                     </div>
 
-                    {% include 'components/choice_multiselect.html' with component_id='sales_ret_status' field_name='status' label='الحالة (اختيار متعدد)' options=status_options selected_items=selected_status_items selected_values=selected_statuses placeholder='اختر الحالة...' %}
-
                     {% url 'contacts_search_areas_api' as sret_areas_url %}
                     {% url 'contacts_search_bricks_api' as sret_bricks_url %}
                     {% include 'components/area_brick_multiselect.html' with component_id='sales_returns' area_field_name='main_area' brick_field_name='brick' areas_api_url=sret_areas_url bricks_api_url=sret_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}

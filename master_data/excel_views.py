@@ -23,8 +23,8 @@ def _get_authorized_importer(request, entity: str):
     if not has_perm_or_admin(request.user, importer_cls.permission_codename):
         return None, render_forbidden_response(
             request,
-            importer_cls.permission_codename,
-            f"عذراً، لا تمتلك صلاحية استيراد Excel لـ {importer_cls.title_ar}.",
+            message=f"عذراً، لا تمتلك صلاحية استيراد Excel لـ {importer_cls.title_ar}.",
+            perm_codename=importer_cls.permission_codename,
         )
     return importer_cls(request.user), None
 

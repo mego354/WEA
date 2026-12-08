@@ -1,5 +1,5 @@
 {% extends 'layouts/base.html' %}
-{% load humanize erp_tags l10n %}
+{% load static humanize erp_tags l10n %}
 
 {% block title %}[{{ contact.formatted_number }}] {{ contact.name }} - تفاصيل جهة الاتصال{% endblock %}
 
@@ -34,13 +34,40 @@
         background-color: #f0fdfd;
         color: #1a8b8b;
     }
+    .erp-btn-teal {
+        background-color: #27bebe;
+        color: #ffffff;
+        font-weight: 700;
+        border-radius: 0.75rem;
+        padding: 0.5rem 1rem;
+        transition: background-color 0.2s;
+    }
+    .erp-btn-teal:hover {
+        background-color: #1fa8a8;
+    }
+    .erp-btn-outline {
+        background-color: #ffffff;
+        color: #334155;
+        border: 1px solid #cbd5e1;
+        font-weight: 600;
+        border-radius: 0.75rem;
+        padding: 0.5rem 1rem;
+        transition: all 0.2s;
+    }
+    .erp-btn-outline:hover {
+        background-color: #f8fafc;
+        border-color: #27bebe;
+        color: #0f766e;
+    }
     .erp-tab-btn {
-        padding: 0.85rem 1.25rem;
+        padding: 0.85rem 1.15rem;
         font-weight: 600;
         font-size: 0.875rem;
         color: #64748b;
         border-bottom: 3px solid transparent;
         transition: all 0.2s;
+        white-space: nowrap;
+        flex-shrink: 0;
     }
     .erp-tab-btn.active {
         color: #27bebe;
@@ -490,16 +517,28 @@
             <!-- 4. العناوين (Addresses) -->
             <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
                 <div class="erp-accordion-header" onclick="toggleAccordion('sec-addresses')">
-                    <span>العناوين</span>
-                    <span id="icon-sec-addresses" class="material-symbols-outlined text-slate-400">expand_less</span>
+                    <div class="flex items-center gap-2">
+                        <span>العناوين</span>
+                        <span id="addressesCountBadge" class="text-[10px] bg-slate-100 text-slate-600 px-1.5 py-0.5 rounded-full font-bold font-mono {% if not addresses_serialized %}hidden{% endif %}">{{ addresses_serialized|length }}</span>
+                    </div>
+                    <div class="flex items-center gap-1.5">
+                        {% if can_edit_contact %}
+                        <button type="button" onclick="event.stopPropagation(); openAddAddressModal();"
+                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-[#178c8c] border border-teal-200 text-[11px] font-bold transition-colors min-h-[28px]">
+                            <span class="material-symbols-outlined text-sm">add_location_alt</span>
+                            <span>إضافة عنوان</span>
+                        </button>
+                        {% endif %}
+                        <span id="icon-sec-addresses" class="material-symbols-outlined text-slate-400">expand_less</span>
+                    </div>
                 </div>
                 <div id="sec-addresses" class="p-3 space-y-3">
-                    {% for addr in addresses %}
-                    <div class="p-3 rounded-lg border {% if addr.is_main %}border-brand-300 bg-brand-50/30{% else %}border-slate-200 bg-slate-50/50{% endif %} relative">
+                    {% for addr in addresses_serialized %}
+                    <div class="p-3 rounded-lg border {% if addr.is_main %}border-brand-300 bg-brand-50/30{% else %}border-slate-200 bg-slate-50/50{% endif %} relative" data-address-card-id="{{ addr.id }}">
                         <div class="flex items-center justify-between gap-2 mb-1">
                             <div class="flex items-center gap-1.5 flex-wrap min-w-0">
                                 <span class="material-symbols-outlined text-sm text-brand-600 shrink-0">home</span>
-                                <span class="font-bold text-xs text-slate-800 truncate">{{ addr.title|default:"العنوان" }}</span>
+                                <span class="font-bold text-xs text-slate-800 truncate">{{ addr.title }}</span>
                                 {% if addr.is_main %}
                                 <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700">
                                     <span class="material-symbols-outlined text-[11px]">check_circle</span>
@@ -507,32 +546,31 @@
                                 </span>
                                 {% endif %}
                             </div>
-                            <!-- Edit & Delete actions -->
-                            {% if request.user|has_permission:'contacts:contacts/edit' %}
+                            {% if can_edit_contact %}
                             <div class="flex items-center gap-1 shrink-0">
-                                <a href="{% url 'contact_edit' contact.id %}#addr-card-{{ forloop.counter }}" class="text-slate-400 hover:text-brand-600 p-0.5 rounded" title="تعديل العنوان والموقع">
+                                <button type="button" onclick="openEditAddressModal({{ addr.id }})" class="text-slate-400 hover:text-brand-600 p-1 rounded" title="تعديل العنوان والموقع">
                                     <span class="material-symbols-outlined text-sm">edit_location_alt</span>
-                                </a>
-                                <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'contact_delete_address' contact.id addr.id %}', title: 'حذف العنوان', itemName: '{{ addr.title|default:'العنوان'|escapejs }}', message: 'هل أنت متأكد من حذف هذا العنوان ({{ addr.title|default:'العنوان'|escapejs }})؟' })" class="text-slate-400 hover:text-red-500 p-0.5 rounded" title="حذف العنوان">
+                                </button>
+                                <button type="button" onclick="showConfirmDeleteModal({ action: '{{ addr.delete_url|escapejs }}', title: 'حذف العنوان', itemName: '{{ addr.title|escapejs }}', message: 'هل أنت متأكد من حذف هذا العنوان ({{ addr.title|escapejs }})؟' })" class="text-slate-400 hover:text-red-500 p-1 rounded" title="حذف العنوان">
                                     <span class="material-symbols-outlined text-sm">delete</span>
                                 </button>
                             </div>
                             {% endif %}
                         </div>
-                        <p class="text-xs text-slate-600">
-                            {% if addr.area %}{{ addr.area.name }}{% endif %}{% if addr.area and addr.brick %} | {% endif %}{% if addr.brick %}{{ addr.brick.name }}{% elif addr.sub_area %}{{ addr.sub_area }}{% endif %}
-                        </p>
+                        {% if addr.location_display %}
+                        <p class="text-xs text-slate-600 font-medium" data-address-location>{{ addr.location_display }}</p>
+                        {% endif %}
                         {% if addr.street_address %}
                         <p class="text-[11px] text-slate-500 mt-1 break-words">{{ addr.street_address }}</p>
                         {% endif %}
                         <!-- Per-Address GPS Coordinates & Map Link -->
                         <div class="mt-2 pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
-                            {% if addr.latitude is not None and addr.longitude is not None %}
+                            {% if addr.has_location %}
                             <span class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
                                 <span class="material-symbols-outlined text-xs">location_on</span>
-                                <span>{{ addr.latitude|floatformat:5 }}, {{ addr.longitude|floatformat:5 }}</span>
+                                <span>{{ addr.latitude_str }}, {{ addr.longitude_str }}</span>
                             </span>
-                            <a href="https://maps.google.com/?q={{ addr.latitude|unlocalize }},{{ addr.longitude|unlocalize }}" target="_blank" rel="noopener"
+                            <a href="https://maps.google.com/?q={{ addr.latitude_raw }},{{ addr.longitude_raw }}" target="_blank" rel="noopener"
                                class="inline-flex items-center gap-1 text-[11px] font-bold text-[#27bebe] hover:underline">
                                 <span class="material-symbols-outlined text-xs">map</span>
                                 <span>فتح في الخرائط</span>
@@ -937,9 +975,16 @@
             {% if collections %}
             <div class="space-y-2">
                 {% for col in collections %}
-                <div class="flex items-center justify-between p-2.5 rounded-lg bg-slate-50 border border-slate-100 text-xs">
-                    <span class="font-bold text-slate-800">#{{ col.id }} - {{ col.payment_method }}</span>
-                    <span class="font-mono text-emerald-600 font-bold">{{ col.amount|intcomma }} ج.م</span>
+                <div class="flex items-center justify-between p-2.5 rounded-lg {% if col.is_reversed %}bg-rose-50/40 border-rose-200/70{% else %}bg-slate-50 border-slate-100{% endif %} border text-xs">
+                    <div class="flex items-center gap-2 min-w-0">
+                        <span class="font-bold text-slate-800 font-mono">#{{ col.serial_num }}</span>
+                        <span class="text-slate-600">{{ col.get_payment_method_display }}</span>
+                        <span class="text-[10px] text-slate-400 font-mono">{{ col.collection_date|date:"Y-m-d" }}</span>
+                        {% if col.is_reversed %}
+                        <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">معكوس</span>
+                        {% endif %}
+                    </div>
+                    <span class="font-mono font-bold {% if col.is_reversed %}text-slate-400 line-through{% else %}text-emerald-600{% endif %}">{{ col.amount|intcomma }} ج.م</span>
                 </div>
                 {% endfor %}
             </div>
@@ -1525,6 +1570,9 @@
         if (e.target.id === 'commModal') {
             closeCommModal();
         }
+        if (e.target.id === 'addAddressModal') {
+            closeAddAddressModal();
+        }
     });
 
     document.addEventListener('keydown', function(e) {
@@ -1532,8 +1580,262 @@
             closeTimelineModal();
             closeContactMapModal();
             closeCommModal();
+            closeAddAddressModal();
         }
     });
+
+    const CONTACT_ADD_ADDRESS_URL = "{% url 'contact_add_address' contact.id %}";
+    const CONTACT_SUBAREAS_API_URL = "{% url 'contact_subareas_api' %}";
+    const CAN_EDIT_CONTACT = {{ can_edit_contact|yesno:"true,false" }};
+
+    function _getContactAddressesMap() {
+        if (!window._contactAddressesMap) {
+            const rawEl = document.getElementById('contact-addresses-initial-data');
+            const list = rawEl ? JSON.parse(rawEl.textContent || '[]') : [];
+            window._contactAddressesMap = {};
+            list.forEach(a => { window._contactAddressesMap[String(a.id)] = a; });
+        }
+        return window._contactAddressesMap;
+    }
+
+    function _initAddAddressAreaBrickBinding() {
+        const areaSel = document.getElementById('addAddrAreaSelect');
+        const brickSel = document.getElementById('addAddrBrickSelect');
+        if (window.ERPContactAddressHelper && areaSel && brickSel) {
+            window.ERPContactAddressHelper.bindAreaBrickPair(areaSel, brickSel, {
+                apiUrl: CONTACT_SUBAREAS_API_URL,
+                placeholderNoArea: 'اختر المحافظة أولاً...',
+                placeholderSelect: 'اختر الخط الجغرافي (Brick)...',
+            });
+        }
+    }
+
+    document.addEventListener('DOMContentLoaded', function () {
+        _initAddAddressAreaBrickBinding();
+    });
+
+    function openAddAddressModal() {
+        _initAddAddressAreaBrickBinding();
+        const m = document.getElementById('addAddressModal');
+        const form = document.getElementById('addAddressForm');
+        const errBox = document.getElementById('addAddressErrorBox');
+        const titleHeading = document.getElementById('addAddressModalTitle');
+        const submitLabel = document.getElementById('addAddressSubmitLabel');
+        if (!m) return;
+        if (form) {
+            form.reset();
+            form.action = CONTACT_ADD_ADDRESS_URL;
+        }
+        if (titleHeading) titleHeading.textContent = 'إضافة عنوان جديد';
+        if (submitLabel) submitLabel.textContent = 'حفظ العنوان';
+        if (errBox) { errBox.textContent = ''; errBox.classList.add('hidden'); }
+        const areaSel = document.getElementById('addAddrAreaSelect');
+        const brickSel = document.getElementById('addAddrBrickSelect');
+        if (areaSel) areaSel.value = '';
+        if (brickSel) {
+            brickSel.innerHTML = '<option value="">اختر المحافظة أولاً...</option>';
+            brickSel.value = '';
+            brickSel.disabled = true;
+        }
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+        document.body.classList.add('overflow-hidden');
+        const picker = window.ERPLocationPickers && window.ERPLocationPickers['contact_detail_add_addr_gps'];
+        if (picker) {
+            picker.reset();
+            setTimeout(() => picker.invalidateSize(), 200);
+        }
+    }
+
+    async function openEditAddressModal(addressId) {
+        _initAddAddressAreaBrickBinding();
+        const addr = _getContactAddressesMap()[String(addressId)];
+        if (!addr) return;
+        const m = document.getElementById('addAddressModal');
+        const form = document.getElementById('addAddressForm');
+        const errBox = document.getElementById('addAddressErrorBox');
+        const titleHeading = document.getElementById('addAddressModalTitle');
+        const submitLabel = document.getElementById('addAddressSubmitLabel');
+        if (!m || !form) return;
+
+        form.reset();
+        form.action = addr.edit_url;
+        if (titleHeading) titleHeading.textContent = 'تعديل العنوان';
+        if (submitLabel) submitLabel.textContent = 'حفظ التعديلات';
+        if (errBox) { errBox.textContent = ''; errBox.classList.add('hidden'); }
+
+        const titleInput = document.getElementById('addAddrTitleInput');
+        const areaSel = document.getElementById('addAddrAreaSelect');
+        const brickSel = document.getElementById('addAddrBrickSelect');
+        const streetInput = document.getElementById('addAddrStreetInput');
+        const mainCb = document.getElementById('addAddrIsMainCheckbox');
+
+        if (titleInput) titleInput.value = addr.raw_title || '';
+        if (streetInput) streetInput.value = addr.street_address || '';
+        if (mainCb) mainCb.checked = Boolean(addr.is_main);
+        if (areaSel) areaSel.value = addr.area_id ? String(addr.area_id) : '';
+
+        m.classList.remove('hidden');
+        m.classList.add('flex');
+        document.body.classList.add('overflow-hidden');
+
+        const picker = window.ERPLocationPickers && window.ERPLocationPickers['contact_detail_add_addr_gps'];
+        if (picker) {
+            if (addr.has_location && addr.latitude != null && addr.longitude != null) {
+                picker.setPosition(addr.latitude, addr.longitude, addr.title || 'العنوان');
+            } else {
+                picker.reset();
+            }
+            setTimeout(() => picker.invalidateSize(), 200);
+        }
+
+        if (window.ERPContactAddressHelper && brickSel) {
+            await window.ERPContactAddressHelper.loadBricksForArea(brickSel, addr.area_id || '', {
+                apiUrl: CONTACT_SUBAREAS_API_URL,
+                selectedBrickId: addr.brick_id || '',
+                selectedSubAreaText: addr.sub_area || '',
+                placeholderNoArea: 'اختر المحافظة أولاً...',
+                placeholderSelect: 'اختر الخط الجغرافي (Brick)...',
+            });
+        }
+    }
+
+    function closeAddAddressModal() {
+        const m = document.getElementById('addAddressModal');
+        if (m) {
+            m.classList.add('hidden');
+            m.classList.remove('flex');
+        }
+        document.body.classList.remove('overflow-hidden');
+    }
+
+    function renderContactAddressesList(addresses) {
+        const container = document.getElementById('sec-addresses');
+        const badge = document.getElementById('addressesCountBadge');
+        if (!container) return;
+
+        window._contactAddressesMap = {};
+        (addresses || []).forEach(a => { window._contactAddressesMap[String(a.id)] = a; });
+
+        if (badge) {
+            const count = (addresses || []).length;
+            badge.textContent = String(count);
+            badge.classList.toggle('hidden', count === 0);
+        }
+
+        const esc = window.erpEscapeHtml || (s => String(s ?? '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;'));
+        if (!addresses || !addresses.length) {
+            container.innerHTML = '<p class="text-xs text-slate-400 text-center py-2">لا توجد عناوين مسجلة</p>';
+            return;
+        }
+
+        container.innerHTML = addresses.map(addr => {
+            const cardBorder = addr.is_main ? 'border-brand-300 bg-brand-50/30' : 'border-slate-200 bg-slate-50/50';
+            const mainBadge = addr.is_main
+                ? '<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700"><span class="material-symbols-outlined text-[11px]">check_circle</span><span>رئيسي</span></span>'
+                : '';
+            const safeTitleJs = esc(addr.title).replace(/'/g, "\\'");
+            const safeDelJs = esc(addr.delete_url).replace(/'/g, "\\'");
+            const actionsHtml = CAN_EDIT_CONTACT
+                ? `<div class="flex items-center gap-1 shrink-0">
+                        <button type="button" onclick="openEditAddressModal(${Number(addr.id)})" class="text-slate-400 hover:text-brand-600 p-1 rounded" title="تعديل العنوان والموقع">
+                            <span class="material-symbols-outlined text-sm">edit_location_alt</span>
+                        </button>
+                        <button type="button" onclick="showConfirmDeleteModal({ action: '${safeDelJs}', title: 'حذف العنوان', itemName: '${safeTitleJs}', message: 'هل أنت متأكد من حذف هذا العنوان (${safeTitleJs})؟' })" class="text-slate-400 hover:text-red-500 p-1 rounded" title="حذف العنوان">
+                            <span class="material-symbols-outlined text-sm">delete</span>
+                        </button>
+                   </div>`
+                : '';
+            const locHtml = addr.location_display
+                ? `<p class="text-xs text-slate-600 font-medium" data-address-location>${esc(addr.location_display)}</p>`
+                : '';
+            const streetHtml = addr.street_address
+                ? `<p class="text-[11px] text-slate-500 mt-1 break-words">${esc(addr.street_address)}</p>`
+                : '';
+            const gpsHtml = addr.has_location
+                ? `<span class="inline-flex items-center gap-1 text-[11px] font-mono font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-md">
+                        <span class="material-symbols-outlined text-xs">location_on</span>
+                        <span>${esc(addr.latitude_str)}, ${esc(addr.longitude_str)}</span>
+                   </span>
+                   <a href="https://maps.google.com/?q=${encodeURIComponent(addr.latitude)},${encodeURIComponent(addr.longitude)}" target="_blank" rel="noopener"
+                      class="inline-flex items-center gap-1 text-[11px] font-bold text-[#27bebe] hover:underline">
+                        <span class="material-symbols-outlined text-xs">map</span>
+                        <span>فتح في الخرائط</span>
+                   </a>`
+                : `<span class="inline-flex items-center gap-1 text-[11px] text-slate-400">
+                        <span class="material-symbols-outlined text-xs">location_off</span>
+                        <span>لا يوجد موقع GPS مسجل</span>
+                   </span>`;
+            return `<div class="p-3 rounded-lg border ${cardBorder} relative" data-address-card-id="${Number(addr.id)}">
+                        <div class="flex items-center justify-between gap-2 mb-1">
+                            <div class="flex items-center gap-1.5 flex-wrap min-w-0">
+                                <span class="material-symbols-outlined text-sm text-brand-600 shrink-0">home</span>
+                                <span class="font-bold text-xs text-slate-800 truncate">${esc(addr.title)}</span>
+                                ${mainBadge}
+                            </div>
+                            ${actionsHtml}
+                        </div>
+                        ${locHtml}
+                        ${streetHtml}
+                        <div class="mt-2 pt-2 border-t border-slate-200/70 flex flex-wrap items-center justify-between gap-2">
+                            ${gpsHtml}
+                        </div>
+                    </div>`;
+        }).join('');
+    }
+
+    async function submitAddAddressForm(e) {
+        e.preventDefault();
+        const form = document.getElementById('addAddressForm');
+        const errBox = document.getElementById('addAddressErrorBox');
+        const submitBtn = document.getElementById('addAddressSubmitBtn');
+        if (!form) return false;
+
+        if (errBox) { errBox.textContent = ''; errBox.classList.add('hidden'); }
+        const origHtml = submitBtn ? submitBtn.innerHTML : '';
+        if (submitBtn) {
+            submitBtn.disabled = true;
+            submitBtn.innerHTML = '<span class="material-symbols-outlined text-base animate-spin">progress_activity</span><span>جاري الحفظ...</span>';
+        }
+        try {
+            const formData = new FormData(form);
+            const resp = await fetch(form.action, {
+                method: 'POST',
+                headers: {
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'Accept': 'application/json',
+                    'X-CSRFToken': getCookie('csrftoken'),
+                },
+                body: formData,
+            });
+            const data = await resp.json().catch(() => null);
+            if (!resp.ok || !data || !data.success) {
+                const msg = (data && (data.message || data.error)) || 'تعذر حفظ العنوان، يرجى مراجعة البيانات المدخلة.';
+                if (errBox) {
+                    errBox.textContent = msg;
+                    errBox.classList.remove('hidden');
+                }
+                if (window.ERPToast) window.ERPToast.error(msg);
+                return false;
+            }
+            if (Array.isArray(data.addresses)) {
+                renderContactAddressesList(data.addresses);
+            }
+            if (window.ERPToast) window.ERPToast.success(data.message || 'تم حفظ العنوان بنجاح.');
+            closeAddAddressModal();
+        } catch (err) {
+            if (errBox) {
+                errBox.textContent = 'حدث خطأ في الاتصال. يرجى المحاولة مرة أخرى.';
+                errBox.classList.remove('hidden');
+            }
+        } finally {
+            if (submitBtn) {
+                submitBtn.disabled = false;
+                submitBtn.innerHTML = origHtml;
+            }
+        }
+        return false;
+    }
 
     function openContactMapModal() {
         const m = document.getElementById('contactMapModal');
@@ -1574,5 +1876,84 @@
         </div>
     </div>
 </div>
+
+{% if can_edit_contact %}
+{{ addresses_serialized|json_script:"contact-addresses-initial-data" }}
+<script src="{% static 'js/contact_address_area_brick.js' %}"></script>
+<!-- Quick Add / Edit Address Modal (reuses shared Area/Brick dependency & Leaflet GPS Picker) -->
+<div id="addAddressModal" class="fixed inset-0 bg-slate-900/45 backdrop-blur-xs z-[65] hidden items-end sm:items-center justify-center sm:p-4">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-xl w-full shadow-2xl border border-slate-100 max-h-[92dvh] flex flex-col overflow-hidden">
+        <div class="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
+            <div class="flex items-center gap-2">
+                <div class="w-8 h-8 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center">
+                    <span class="material-symbols-outlined text-lg">add_location_alt</span>
+                </div>
+                <div>
+                    <h3 id="addAddressModalTitle" class="font-black text-slate-900 text-sm">إضافة عنوان جديد</h3>
+                    <p class="text-[11px] text-slate-500">{{ contact.name }}</p>
+                </div>
+            </div>
+            <button type="button" onclick="closeAddAddressModal()" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 min-w-[36px] min-h-[36px] flex items-center justify-center">
+                <span class="material-symbols-outlined text-lg">close</span>
+            </button>
+        </div>
+
+        <form id="addAddressForm" method="POST" action="{% url 'contact_add_address' contact.id %}" onsubmit="return submitAddAddressForm(event)" class="flex-1 overflow-y-auto p-4 space-y-3.5 text-xs">
+            {% csrf_token %}
+            <div id="addAddressErrorBox" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-bold"></div>
+
+            <div>
+                <label for="addAddrTitleInput" class="block font-bold text-slate-700 mb-1">اسم العنوان / الفرع</label>
+                <input type="text" name="title" id="addAddrTitleInput" placeholder="مثال: الفرع الرئيسي / المخزن / العيادة..."
+                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+            </div>
+
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                    <label for="addAddrAreaSelect" class="block font-bold text-slate-700 mb-1">المحافظة / المنطقة</label>
+                    <select name="area_id" id="addAddrAreaSelect"
+                            class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                        <option value="">اختر المحافظة...</option>
+                        {% for g in governorates %}
+                        <option value="{{ g.id }}">{{ g.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label for="addAddrBrickSelect" class="block font-bold text-slate-700 mb-1">الخط الجغرافي (Brick)</label>
+                    <select name="brick_id" id="addAddrBrickSelect" disabled
+                            class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] disabled:opacity-60 min-h-[40px]">
+                        <option value="">اختر المحافظة أولاً...</option>
+                    </select>
+                </div>
+            </div>
+
+            <div>
+                <label for="addAddrStreetInput" class="block font-bold text-slate-700 mb-1">العنوان التفصيلي</label>
+                <input type="text" name="street_address" id="addAddrStreetInput" placeholder="الشارع، رقم المبنى، الدور، أقرب معلم..."
+                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+            </div>
+
+            <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+                <input type="checkbox" name="is_main" id="addAddrIsMainCheckbox" value="1" class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                <span class="font-bold text-slate-700">تعيين كعنوان رئيسي للحساب</span>
+            </label>
+
+            <div class="pt-2 border-t border-slate-100">
+                <label class="block font-bold text-slate-700 mb-1.5">الموقع الجغرافي للعنوان (GPS — اختياري)</label>
+                {% include 'components/location_picker.html' with picker_id='contact_detail_add_addr_gps' lat_name='latitude' lng_name='longitude' has_saved_location=False can_edit=True map_height='h-56' %}
+            </div>
+
+            <div class="pt-3 border-t border-slate-100 flex items-center justify-end gap-2 sticky bottom-0 bg-white">
+                <button type="button" onclick="closeAddAddressModal()" class="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 rounded-xl min-h-[40px]">إلغاء</button>
+                <button type="submit" id="addAddressSubmitBtn" class="px-5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px]">
+                    <span class="material-symbols-outlined text-base">check</span>
+                    <span id="addAddressSubmitLabel">حفظ العنوان</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
 {% endblock %}
 

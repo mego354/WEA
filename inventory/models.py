@@ -125,7 +125,18 @@ class InventoryMemo(models.Model):
     applied_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ التنفيذ")
     notes = models.TextField(blank=True, verbose_name="ملاحظات")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="المسئول")
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="updated_inventory_memos", verbose_name="آخر تعديل بواسطة"
+    )
+    reversed_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ العكس / الإلغاء")
+    reversed_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="reversed_inventory_memos", verbose_name="المسئول عن العكس"
+    )
+    reversal_reason = models.TextField(blank=True, default='', verbose_name="سبب العكس / الإلغاء")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإنشاء")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ آخر تعديل")
 
     class Meta:
         verbose_name = "إذن مخزن"
@@ -134,6 +145,59 @@ class InventoryMemo(models.Model):
 
     def __str__(self):
         return f"{self.memo_number} - {self.get_memo_type_display()}"
+
+    def get_linked_source(self):
+        """
+        Inspect all 6 parent document links that auto-generate an InventoryMemo:
+        1. SalesOrder (`sales_order`)
+        2. SalesReturnOrder (`sales_return_order`)
+        3. PurchaseOrder (`purchase_order`)
+        4. PurchaseReturnOrder (`purchase_return_order`)
+        5. ProductTransferRequest outward (`outward_transfer_requests`)
+        6. ProductTransferRequest inward (`inward_transfer_requests`)
+
+        Returns `(source_key, arabic_label, parent_obj)` when linked to a parent
+        workflow document, or `None` when this is a standalone manual memo.
+        """
+        if not self.pk:
+            return None
+        one_to_one_links = (
+            ('sales_order', 'أمر بيع', 'order_number'),
+            ('sales_return_order', 'مرتجع مبيعات', 'order_number'),
+            ('purchase_order', 'أمر شراء', 'order_number'),
+            ('purchase_return_order', 'مرتجع مشتريات', 'order_number'),
+        )
+        for attr, label_prefix, num_attr in one_to_one_links:
+            try:
+                rel_obj = getattr(self, attr)
+            except Exception:
+                rel_obj = None
+            if rel_obj is not None:
+                num = getattr(rel_obj, num_attr, None) or f"#{rel_obj.pk}"
+                return (attr, f"{label_prefix} ({num})", rel_obj)
+
+        out_tr = self.outward_transfer_requests.first()
+        if out_tr is not None:
+            return ('transfer_outward', f"تحويل مخزني ({out_tr.reference_number})", out_tr)
+
+        in_tr = self.inward_transfer_requests.first()
+        if in_tr is not None:
+            return ('transfer_inward', f"تحويل مخزني ({in_tr.reference_number})", in_tr)
+
+        return None
+
+    @property
+    def is_system_generated(self):
+        return self.get_linked_source() is not None
+
+    @property
+    def is_manual(self):
+        return not self.is_system_generated
+
+    @property
+    def linked_source_label(self):
+        info = self.get_linked_source()
+        return info[1] if info else ''
 
 
 class InventoryMemoItem(models.Model):

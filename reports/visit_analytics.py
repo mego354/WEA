@@ -145,6 +145,15 @@ def _authorized_geo_sets(user):
     return auth_gov_ids, auth_bricks
 
 
+def _build_reps_contacts_q(rep_users):
+    """Build union Q across one or more selected representatives' portfolios."""
+    combined = Q()
+    for rep_user in (rep_users or []):
+        if rep_user is not None:
+            combined |= _build_rep_contacts_q(rep_user)
+    return combined
+
+
 def _build_rep_contacts_q(rep_user):
     """
     Build the Q filter identifying active accounts belonging to `rep_user`'s portfolio:
@@ -200,27 +209,52 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
         allowed_reps_qs = User.objects.filter(
             Q(pk__in=allowed_reps_qs.values_list('pk', flat=True)) | Q(pk=user.pk)
         ).select_related('role').order_by('name')
-    allowed_rep_ids = set(allowed_reps_qs.values_list('id', flat=True))
+    allowed_rep_list = list(allowed_reps_qs)
+    allowed_rep_map = {u.id: u for u in allowed_rep_list}
+    allowed_rep_ids = set(allowed_rep_map.keys())
+    rep_options = [
+        {
+            'value': str(u.id),
+            'label': f"{u.name or u.username} ({u.role.display_name})" if getattr(u, 'role', None) else (u.name or u.username),
+        }
+        for u in allowed_rep_list
+    ]
 
-    raw_rep_token = (params.get('rep') or params.get('rep_id') or params.get('user_id') or '').strip()
-    parsed_rep_id = parse_single_int(params, 'rep', 'rep_id', 'user_id')
-    selected_rep = None
-    rep_id = None
-    if raw_rep_token and raw_rep_token.lower() not in ('all', ''):
-        if parsed_rep_id is None:
-            # Malformed non-numeric rep token -> safely ignore
+    raw_rep_tokens = [
+        t for t in parse_multi_str(params, 'rep', 'rep_id', 'user_id')
+        if t.lower() not in ('all', '')
+    ]
+    parsed_rep_ids = parse_multi_int(params, 'rep', 'rep_id', 'user_id')
+    selected_reps = []
+    rep_ids = []
+    if raw_rep_tokens:
+        if not parsed_rep_ids:
+            # Malformed non-numeric rep tokens only -> safely ignore
             pass
         elif not can_select_rep:
-            if parsed_rep_id == user.pk:
-                rep_id = user.pk
-                selected_rep = user
+            if all(pid == user.pk for pid in parsed_rep_ids):
+                rep_ids = [user.pk]
+                selected_reps = [user]
             else:
                 unauthorized_filter = True
-        elif parsed_rep_id in allowed_rep_ids:
-            rep_id = parsed_rep_id
-            selected_rep = User.objects.prefetch_related('assigned_areas').filter(pk=rep_id).first()
         else:
-            unauthorized_filter = True
+            valid_ids = [pid for pid in parsed_rep_ids if pid in allowed_rep_ids]
+            if len(valid_ids) != len(parsed_rep_ids):
+                unauthorized_filter = True
+            if valid_ids:
+                rep_ids = valid_ids
+                fetched = {
+                    u.id: u
+                    for u in User.objects.prefetch_related('assigned_areas').filter(pk__in=rep_ids)
+                }
+                selected_reps = [fetched[pid] for pid in rep_ids if pid in fetched]
+            elif parsed_rep_ids:
+                unauthorized_filter = True
+
+    rep_id = rep_ids[0] if len(rep_ids) == 1 else None
+    selected_rep = selected_reps[0] if len(selected_reps) == 1 else None
+    selected_rep_id_strs = [str(pid) for pid in rep_ids]
+    selected_rep_items = [o for o in rep_options if o['value'] in selected_rep_id_strs]
 
     # 2. Scoped Governorates (Main Areas) & Bricks
     auth_gov_ids, auth_brick_parent_map = _authorized_geo_sets(user)
@@ -292,19 +326,39 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
             bricks_qs = bricks_qs.filter(parent_id__in=area_ids)
         bricks_qs = bricks_qs.select_related('parent').order_by('name')
         available_account_types = AccountTypeReportGroup.get_available_account_types()
+        area_list = list(areas_qs)
+        brick_list = list(bricks_qs)
+        area_options = [{'value': str(a.id), 'label': a.name} for a in area_list]
+        brick_options = [
+            {
+                'value': str(b.id),
+                'label': f"{b.name} ({b.parent.name})" if b.parent else b.name,
+            }
+            for b in brick_list
+        ]
     else:
         areas_qs = Area.objects.none()
         bricks_qs = Area.objects.none()
         available_account_types = []
+        area_options = []
+        brick_options = []
+
+    selected_area_id_strs = [str(aid) for aid in area_ids]
+    selected_brick_id_strs = [str(bid) for bid in brick_ids]
+    selected_area_items = [o for o in area_options if o['value'] in selected_area_id_strs]
+    selected_brick_items = [o for o in brick_options if o['value'] in selected_brick_id_strs]
 
     # Build active filter chips & export filter summary
     active_filters = []
     filter_summary = [f"الفترة: {period_label} ({start_str} إلى {end_str})"]
 
-    if selected_rep:
-        r_name = selected_rep.name or selected_rep.username
-        active_filters.append({'label': 'المندوب', 'value': r_name, 'param': 'rep'})
-        filter_summary.append(f"المندوب: {r_name}")
+    if selected_reps:
+        rep_names = []
+        for rep_u in selected_reps:
+            r_name = rep_u.name or rep_u.username
+            rep_names.append(r_name)
+            active_filters.append({'label': 'المندوب', 'value': r_name, 'param': 'rep', 'remove_value': str(rep_u.id)})
+        filter_summary.append("المندوب: " + "، ".join(rep_names))
 
     if area_ids:
         for a_obj in Area.objects.filter(id__in=area_ids).order_by('name'):
@@ -347,10 +401,21 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
         'period': active_preset,
         'period_label': period_label,
         'rep_id': rep_id,
+        'rep_ids': rep_ids,
         'selected_rep': selected_rep,
+        'selected_reps': selected_reps,
+        'selected_rep_ids': selected_rep_id_strs,
+        'selected_rep_items': selected_rep_items,
+        'rep_options': rep_options,
         'can_select_rep': can_select_rep,
         'area_ids': area_ids,
+        'selected_area_ids': selected_area_id_strs,
+        'selected_area_items': selected_area_items,
+        'area_options': area_options,
         'brick_ids': brick_ids,
+        'selected_brick_ids': selected_brick_id_strs,
+        'selected_brick_items': selected_brick_items,
+        'brick_options': brick_options,
         'group_id': selected_group.id if selected_group else None,
         'selected_group': selected_group,
         'selected_group_code': selected_group_code,
@@ -471,13 +536,19 @@ class VisitAnalyticsService:
         )
         eligible_qs = _apply_contact_filters(eligible_qs, rf, prefix='', active_groups=active_groups)
 
-        selected_rep = rf.get('selected_rep')
-        if selected_rep is not None:
-            eligible_qs = eligible_qs.filter(_build_rep_contacts_q(selected_rep))
-        elif rf.get('rep_id'):
-            rep_obj = User.objects.prefetch_related('assigned_areas').filter(pk=rf['rep_id']).first()
-            if rep_obj:
-                eligible_qs = eligible_qs.filter(_build_rep_contacts_q(rep_obj))
+        effective_rep_ids = list(rf.get('rep_ids') or [])
+        if not effective_rep_ids and rf.get('rep_id'):
+            effective_rep_ids = [rf['rep_id']]
+        selected_reps_list = list(rf.get('selected_reps') or [])
+        if not selected_reps_list and rf.get('selected_rep') is not None:
+            selected_reps_list = [rf['selected_rep']]
+
+        if selected_reps_list:
+            eligible_qs = eligible_qs.filter(_build_reps_contacts_q(selected_reps_list))
+        elif effective_rep_ids:
+            rep_objs = list(User.objects.prefetch_related('assigned_areas').filter(pk__in=effective_rep_ids))
+            if rep_objs:
+                eligible_qs = eligible_qs.filter(_build_reps_contacts_q(rep_objs))
             else:
                 eligible_qs = Contact.objects.none()
 
@@ -485,8 +556,8 @@ class VisitAnalyticsService:
 
         # 2. Visits in Period (strictly scoped via activities module + contact filters)
         base_visits = get_scoped_queryset(Visit.objects.all(), user, 'visit')
-        if rf.get('rep_id'):
-            base_visits = base_visits.filter(owner_id=rf['rep_id'])
+        if effective_rep_ids:
+            base_visits = base_visits.filter(owner_id__in=effective_rep_ids)
         base_visits = _apply_contact_filters(base_visits, rf, prefix='contact__', active_groups=active_groups)
         base_visits = base_visits.filter(contact__is_customer=True).exclude(contact__status='inactive')
 
@@ -499,8 +570,8 @@ class VisitAnalyticsService:
             user,
             'plannedvisititem',
         )
-        if rf.get('rep_id'):
-            unlinked_planned_qs = unlinked_planned_qs.filter(plan_day__assignee_id=rf['rep_id'])
+        if effective_rep_ids:
+            unlinked_planned_qs = unlinked_planned_qs.filter(plan_day__assignee_id__in=effective_rep_ids)
         unlinked_planned_qs = _apply_contact_filters(
             unlinked_planned_qs, rf, prefix='contact__', active_groups=active_groups
         )
@@ -534,7 +605,7 @@ class VisitAnalyticsService:
             eligible_qs, period_visits_qs, unlinked_planned_qs, _ = cls.build_scoped_querysets(user, rf)
 
         # Normalize to flat ID-deduplicated querysets when area/brick M2M joins were added
-        has_geo_join = bool(rf.get('area_ids') or rf.get('brick_ids') or rf.get('rep_id'))
+        has_geo_join = bool(rf.get('area_ids') or rf.get('brick_ids') or rf.get('rep_ids') or rf.get('rep_id'))
         if has_geo_join:
             visit_ids_subq = period_visits_qs.values('id')
             visits_clean_qs = Visit.objects.filter(id__in=visit_ids_subq)
@@ -660,7 +731,7 @@ class VisitAnalyticsService:
                 return unclassified_bucket
 
             # 3a. Visits grouped by contact__account_type
-            for row in visits_clean_qs.values('contact__account_type').annotate(
+            for row in visits_clean_qs.order_by().values('contact__account_type').annotate(
                 p_comp=Count('id', filter=PLANNED_COMPLETED_Q),
                 p_inc=Count('id', filter=PLANNED_INCOMPLETE_Q),
                 u_comp=Count('id', filter=UNPLANNED_COMPLETED_Q),
@@ -674,7 +745,7 @@ class VisitAnalyticsService:
 
             # 3b. Unlinked planned items grouped by contact__account_type
             if unlinked_incomplete:
-                for row in unlinked_clean_qs.values('contact__account_type').annotate(cnt=Count('id')):
+                for row in unlinked_clean_qs.order_by().values('contact__account_type').annotate(cnt=Count('id')):
                     b = _get_bucket(row['contact__account_type'])
                     b['planned_incomplete'] += row['cnt'] or 0
 
@@ -683,7 +754,7 @@ class VisitAnalyticsService:
             visited_accounts = 0
             for row in eligible_clean_qs.annotate(
                 is_visited=Exists(completed_for_contact_sq)
-            ).values('account_type').annotate(
+            ).order_by().values('account_type').annotate(
                 elig=Count('id'),
                 vis=Count('id', filter=Q(is_visited=True)),
             ):
@@ -740,7 +811,7 @@ class VisitAnalyticsService:
                 'unplanned_completed': 0,
                 'planned_incomplete': 0,
             })
-            for row in visits_clean_qs.values('date').annotate(
+            for row in visits_clean_qs.order_by().values('date').annotate(
                 p_comp=Count('id', filter=PLANNED_COMPLETED_Q),
                 u_comp=Count('id', filter=UNPLANNED_COMPLETED_Q),
                 p_inc=Count('id', filter=PLANNED_INCOMPLETE_Q),
@@ -752,7 +823,7 @@ class VisitAnalyticsService:
                     daily_map[d]['planned_incomplete'] += row['p_inc'] or 0
 
             if unlinked_incomplete:
-                for row in unlinked_clean_qs.values('plan_day__date').annotate(cnt=Count('id')):
+                for row in unlinked_clean_qs.order_by().values('plan_day__date').annotate(cnt=Count('id')):
                     d = row['plan_day__date']
                     if d:
                         daily_map[d]['planned_incomplete'] += row['cnt'] or 0
@@ -826,7 +897,7 @@ class VisitAnalyticsService:
         else:
             eligible_qs, period_visits_qs, _, all_completed_visits_qs = cls.build_scoped_querysets(user, rf)
 
-        has_m2m_geo = bool(rf.get('area_ids') or rf.get('brick_ids') or rf.get('rep_id'))
+        has_m2m_geo = bool(rf.get('area_ids') or rf.get('brick_ids') or rf.get('rep_ids') or rf.get('rep_id'))
         if has_m2m_geo:
             visits_clean_qs = Visit.objects.filter(id__in=period_visits_qs.values('id'))
             base_contacts_qs = Contact.objects.filter(id__in=eligible_qs.values('id'))
@@ -837,12 +908,14 @@ class VisitAnalyticsService:
         completed_subq = visits_clean_qs.filter(COMPLETED_VISIT_Q, contact_id=OuterRef('pk'))
         completed_count_sq = (
             visits_clean_qs.filter(COMPLETED_VISIT_Q, contact_id=OuterRef('pk'))
+            .order_by()
             .values('contact_id')
             .annotate(cnt=Count('id'))
             .values('cnt')[:1]
         )
         incomplete_count_sq = (
             visits_clean_qs.filter(PLANNED_INCOMPLETE_Q, contact_id=OuterRef('pk'))
+            .order_by()
             .values('contact_id')
             .annotate(cnt=Count('id'))
             .values('cnt')[:1]
@@ -894,14 +967,50 @@ class VisitAnalyticsService:
             'type': 'account_type',
             '-type': '-account_type',
         }
+        from django.db.models import F as _F
         order_field = sort_map.get(sort_by)
         if order_field:
-            qs = qs.order_by(order_field, 'name')
-        elif tab == 'visited':
-            qs = qs.order_by('-period_completed_visits', '-last_qualifying_visit_date', 'name')
+            if order_field == '-period_completed_visits':
+                qs = qs.order_by('-period_completed_visits', _F('last_qualifying_visit_date').desc(nulls_last=True), 'name', 'id')
+            elif order_field == '-last_qualifying_visit_date':
+                qs = qs.order_by(_F('last_qualifying_visit_date').desc(nulls_last=True), '-period_completed_visits', 'name', 'id')
+            else:
+                qs = qs.order_by(order_field, 'name', 'id')
+        elif tab in ('visited', 'all'):
+            qs = qs.order_by(
+                '-period_completed_visits',
+                _F('last_qualifying_visit_date').desc(nulls_last=True),
+                '-period_incomplete_planned',
+                'name',
+                'id',
+            )
         else:
-            qs = qs.order_by('-period_incomplete_planned', 'name')
+            qs = qs.order_by('-period_completed_visits', '-period_incomplete_planned', 'name', 'id')
 
+        return qs
+
+    @classmethod
+    def get_unsuccessful_visits_queryset(cls, user, rf, search_q=''):
+        """
+        Return scoped completed unsuccessful visits (`UNSUCCESSFUL_FINISHED_VISIT_Q`) within the
+        selected period and filters. Strictly mutually exclusive from `COMPLETED_VISIT_Q`.
+        """
+        _, period_visits_qs, _, _ = cls.build_scoped_querysets(user, rf)
+        qs = (
+            Visit.objects.filter(id__in=period_visits_qs.values('id'))
+            .filter(UNSUCCESSFUL_FINISHED_VISIT_Q)
+            .select_related('contact', 'contact__area', 'contact__brick', 'owner', 'template')
+            .order_by('-date', '-id')
+        )
+        if search_q:
+            from master_data.search_utils import filter_by_arabic_search
+            qs = filter_by_arabic_search(
+                qs,
+                ['contact__name', 'contact__code', 'owner__name', 'owner__username', 'template__name'],
+                search_q,
+                raw_fields=['contact__code'],
+                numeric_id_field='serial_num',
+            )
         return qs
 
     @classmethod
@@ -963,7 +1072,7 @@ class VisitAnalyticsService:
         # Optimize: Replace 4 correlated subqueries per Contact with 2 flat SQL GROUP BY queries
         # + lightweight .values() + SQL group filtering before evaluation!
         eligible_qs, period_visits_qs, _, all_completed_visits_qs = cls.build_scoped_querysets(user, rf)
-        has_m2m_geo = bool(rf.get('area_ids') or rf.get('brick_ids') or rf.get('rep_id'))
+        has_m2m_geo = bool(rf.get('area_ids') or rf.get('brick_ids') or rf.get('rep_ids') or rf.get('rep_id'))
         visits_clean_qs = Visit.objects.filter(id__in=period_visits_qs.values('id')) if has_m2m_geo else period_visits_qs
         base_contacts_qs = Contact.objects.filter(id__in=eligible_qs.values('id')) if has_m2m_geo else eligible_qs
 
@@ -991,7 +1100,7 @@ class VisitAnalyticsService:
 
         # Flat GROUP BY 1: period completed & incomplete counts per contact_id
         period_stats = {}
-        for row in visits_clean_qs.values('contact_id').annotate(
+        for row in visits_clean_qs.order_by().values('contact_id').annotate(
             comp=Count('id', filter=COMPLETED_VISIT_Q),
             inc=Count('id', filter=PLANNED_INCOMPLETE_Q),
         ):
@@ -1030,6 +1139,7 @@ class VisitAnalyticsService:
             cid_chunk = contact_ids[i:i + chunk_sz]
             for row in (
                 all_completed_visits_qs.filter(contact_id__in=cid_chunk)
+                .order_by()
                 .values('contact_id')
                 .annotate(last_d=Max('date'))
             ):
@@ -1050,22 +1160,17 @@ class VisitAnalyticsService:
                 if cid not in team_rep_map:
                     team_rep_map[cid] = row['user__name'] or row['user__username'] or '–'
 
-        # Sort identically to get_accounts_drilldown_queryset
-        if tab == 'visited':
-            contact_rows.sort(
-                key=lambda r: (
-                    -(period_stats.get(r['id'], (0, 0))[0]),
-                    -(last_visit_map.get(r['id']).toordinal() if last_visit_map.get(r['id']) else 0),
-                    (r['name'] or '').lower(),
-                )
+        # Sort identically to get_accounts_drilldown_queryset:
+        # Always prioritize successful visit count descending (with deterministic tie-breakers).
+        contact_rows.sort(
+            key=lambda r: (
+                -(period_stats.get(r['id'], (0, 0))[0]),
+                -(last_visit_map.get(r['id']).toordinal() if last_visit_map.get(r['id']) else 0),
+                -(period_stats.get(r['id'], (0, 0))[1]),
+                (r['name'] or '').lower(),
+                r['id'],
             )
-        else:
-            contact_rows.sort(
-                key=lambda r: (
-                    -(period_stats.get(r['id'], (0, 0))[1]),
-                    (r['name'] or '').lower(),
-                )
-            )
+        )
 
         buckets = {k: [] for k in valid_keys if k in allowed_keys}
         for c in contact_rows:
@@ -1102,6 +1207,9 @@ class VisitAnalyticsService:
         groups_out = []
         summary_rows = []
         total_accounts = 0
+        total_visited = 0
+        total_unvisited = 0
+        total_completed_visits = 0
         for gk in valid_keys:
             if gk not in buckets:
                 continue
@@ -1110,25 +1218,49 @@ class VisitAnalyticsService:
                 continue
             v_cnt = sum(1 for r in rows if r['completed_visits'] > 0)
             uv_cnt = len(rows) - v_cnt
+            visits_sum = sum(int(r['completed_visits'] or 0) for r in rows)
+            cov_pct = safe_div(v_cnt * 100, len(rows), 1)
             total_accounts += len(rows)
+            total_visited += v_cnt
+            total_unvisited += uv_cnt
+            total_completed_visits += visits_sum
             groups_out.append({
                 'key': gk,
                 'name': key_to_name[gk],
-                'subtitle': f"{len(rows)} حساب ({v_cnt} مزار | {uv_cnt} غير مزار)",
+                'subtitle': f"{len(rows)} حساب ({v_cnt} مزار | {uv_cnt} غير مزار | تغطية {cov_pct}%)",
                 'rows': rows,
                 'visited_count': v_cnt,
                 'unvisited_count': uv_cnt,
+                'coverage_pct': cov_pct,
+                'completed_visits_sum': visits_sum,
+                'summary_row': {
+                    'group_name': f"إجمالي {key_to_name[gk]}",
+                    'code': 'الإجمالي',
+                    'name': f"{len(rows)} حساب ({v_cnt} مزار / {uv_cnt} غير مزار)",
+                    'visit_status_ar': f"{cov_pct}%",
+                    'completed_visits': visits_sum,
+                },
             })
             summary_rows.append({
                 'group_name': key_to_name[gk],
                 'accounts_count': len(rows),
                 'visited_count': v_cnt,
                 'unvisited_count': uv_cnt,
+                'coverage_pct': cov_pct,
+                'completed_visits_sum': visits_sum,
             })
 
+        grand_cov_pct = safe_div(total_visited * 100, total_accounts, 1)
         return {
             'groups': groups_out,
             'summary_rows': summary_rows,
             'total_accounts': total_accounts,
+            'grand_totals': {
+                'total_accounts': total_accounts,
+                'visited_count': total_visited,
+                'unvisited_count': total_unvisited,
+                'coverage_pct': grand_cov_pct,
+                'completed_visits_sum': total_completed_visits,
+            },
             'selected_group_keys': [k for k in valid_keys if k in allowed_keys],
         }

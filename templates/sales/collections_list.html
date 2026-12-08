@@ -262,11 +262,24 @@
                                     </a>
                                     {% endif %}
                                     {% if not col.is_reversed %}
+                                        {% if request.user|has_permission:'sales:collections/edit' %}
+                                        <a href="{% url 'collection_edit' col.id %}" class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#178c8c] flex items-center gap-2">
+                                            <span class="material-symbols-outlined text-base text-[#27bebe]">edit</span>
+                                            <span>تعديل السند</span>
+                                        </a>
+                                        {% endif %}
                                         {% if request.user|has_permission:'sales:collections/reverse' or request.user|has_permission:'treasury:transactions/reverse' %}
                                         <button type="button" onclick="openReverseCollectionModal('{% url 'collection_reverse' col.id %}', '#{{ col.serial_num }}', '{{ col.amount|floatformat:2 }}')"
-                                                class="w-full text-right px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2">
+                                                class="w-full text-right px-3.5 py-2 text-amber-700 hover:bg-amber-50 flex items-center gap-2">
                                             <span class="material-symbols-outlined text-base">undo</span>
                                             <span>عكس / إلغاء السند</span>
+                                        </button>
+                                        {% endif %}
+                                        {% if request.user|has_permission:'sales:collections/delete' %}
+                                        <button type="button" onclick="openDeleteCollectionModal('{% url 'collection_delete' col.id %}', '#{{ col.serial_num }}', '{{ col.amount|floatformat:2 }}')"
+                                                class="w-full text-right px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2">
+                                            <span class="material-symbols-outlined text-base">delete</span>
+                                            <span>حذف وعكس السند</span>
                                         </button>
                                         {% endif %}
                                     {% endif %}
@@ -292,22 +305,22 @@
 
 </div>
 
-<!-- Reverse Collection Modal -->
+<!-- Reverse / Delete Collection Modal -->
 <div id="reverseCollectionModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
     <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
-        <h3 class="text-base font-bold text-slate-900">عكس سند التحصيل <span id="revColLabel" class="font-mono text-rose-600"></span></h3>
+        <h3 class="text-base font-bold text-slate-900"><span id="revColHeading">عكس سند التحصيل</span> <span id="revColLabel" class="font-mono text-rose-600"></span></h3>
         <p class="text-xs text-slate-600 leading-relaxed">
-            سيتم خصم مبلغ <strong id="revColAmount" class="font-mono text-slate-900"></strong> ج.م من الخزنة وإعادة المبلغ لحساب العميل ورصيد أمر البيع المرتبط (إن وجد) مع الاحتفاظ بالسجل الأصلي لأغراض التدقيق.
+            سيتم خصم مبلغ <strong id="revColAmount" class="font-mono text-slate-900"></strong> ج.م من الخزنة وإعادة المبلغ لحساب العميل ورصيد أمر البيع المرتبط (إن وجد) مع الاحتفاظ بالسجل الأصلي لأغراض التدقيق المالي.
         </p>
         <form id="reverseCollectionForm" method="POST" action="" class="space-y-4">
             {% csrf_token %}
             <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">سبب العكس / الإلغاء <span class="text-rose-500">*</span></label>
-                <textarea name="reason" required rows="2" placeholder="اذكر سبب عكس سند التحصيل..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"></textarea>
+                <label class="block text-xs font-bold text-slate-700 mb-1">سبب الإجراء <span id="revColReqMark" class="text-rose-500">*</span></label>
+                <textarea id="revColReasonInput" name="reason" required rows="2" placeholder="اذكر سبب عكس / حذف سند التحصيل..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"></textarea>
             </div>
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="document.getElementById('reverseCollectionModal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl">تراجع</button>
-                <button type="submit" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl">تأكيد العكس</button>
+                <button type="submit" id="revColSubmitBtn" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl">تأكيد العكس</button>
             </div>
         </form>
     </div>
@@ -315,6 +328,20 @@
 <script>
 function openReverseCollectionModal(actionUrl, label, amount) {
     document.getElementById('reverseCollectionForm').action = actionUrl;
+    document.getElementById('revColHeading').textContent = 'عكس سند التحصيل';
+    document.getElementById('revColSubmitBtn').textContent = 'تأكيد العكس';
+    document.getElementById('revColReasonInput').required = true;
+    document.getElementById('revColReasonInput').value = '';
+    document.getElementById('revColLabel').textContent = label;
+    document.getElementById('revColAmount').textContent = amount;
+    document.getElementById('reverseCollectionModal').classList.remove('hidden');
+}
+function openDeleteCollectionModal(actionUrl, label, amount) {
+    document.getElementById('reverseCollectionForm').action = actionUrl;
+    document.getElementById('revColHeading').textContent = 'حذف وعكس أثر سند التحصيل';
+    document.getElementById('revColSubmitBtn').textContent = 'تأكيد الحذف والعكس';
+    document.getElementById('revColReasonInput').required = true;
+    document.getElementById('revColReasonInput').value = '';
     document.getElementById('revColLabel').textContent = label;
     document.getElementById('revColAmount').textContent = amount;
     document.getElementById('reverseCollectionModal').classList.remove('hidden');

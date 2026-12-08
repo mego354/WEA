@@ -6,7 +6,7 @@
 {% block breadcrumb %}
 <a href="{% url 'home' %}" class="hover:text-[#27bebe] transition-colors">الرئيسية</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'reports_hub' %}" class="hover:text-[#27bebe] transition-colors">التقارير</a>
+<a href="{% url 'reports_hub' %}" class="hover:text-[#27bebe] transition-colors">الأداء والتقارير</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
 <span class="font-bold text-[#27bebe]">{{ report_def.name }}</span>
 {% endblock %}
@@ -31,13 +31,13 @@
 
         <div class="flex flex-wrap items-center gap-2 shrink-0">
             {% if can_export_reports and ready %}
-            <a href="{% url 'report_export' report_def.slug %}?export_format=pdf{% if request.GET.urlencode %}&{{ request.GET.urlencode }}{% endif %}"
+            <a href="{% url 'report_export' report_def.slug %}?export_format=pdf{% if export_querystring %}&{{ export_querystring }}{% endif %}"
                target="_blank" rel="noopener noreferrer" data-no-loader="1"
                class="px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[38px]">
                 <span class="material-symbols-outlined text-base">picture_as_pdf</span>
                 <span>تصدير PDF</span>
             </a>
-            <a href="{% url 'report_export' report_def.slug %}?export_format=excel{% if request.GET.urlencode %}&{{ request.GET.urlencode }}{% endif %}"
+            <a href="{% url 'report_export' report_def.slug %}?export_format=excel{% if export_querystring %}&{{ export_querystring }}{% endif %}"
                data-no-loader="1"
                class="px-3 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[38px]">
                 <span class="material-symbols-outlined text-base">table_view</span>
@@ -54,9 +54,9 @@
     </div>
 
     <!-- Collapsible Mobile-Friendly Filters Card -->
-    <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+    <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs">
         <button type="button" onclick="document.getElementById('repFiltersBody').classList.toggle('hidden')"
-                class="w-full sm:hidden px-4 py-3 flex items-center justify-between text-xs font-black text-slate-800 bg-slate-50/70 border-b border-slate-100">
+                class="w-full sm:hidden px-4 py-3 flex items-center justify-between text-xs font-black text-slate-800 bg-slate-50/70 border-b border-slate-100 rounded-t-2xl">
             <span class="flex items-center gap-1.5">
                 <span class="material-symbols-outlined text-[#27bebe] text-base">tune</span>
                 <span>مدخلات وفلاتر التقرير</span>
@@ -74,18 +74,13 @@
 
                 {% if 'rep' in enabled_filter_keys %}
                 <div>
+                    {% if rf.can_select_rep %}
+                    {% include 'components/choice_multiselect.html' with component_id='rep_runner_rep' field_name='rep' label='المندوب / المستخدم' placeholder='اختر مندوباً أو أكثر...' options=rf.rep_options selected_items=rf.selected_rep_items selected_values=rf.selected_rep_ids %}
+                    {% else %}
                     <label class="block font-bold text-slate-700 mb-1">
                         المندوب / المستخدم
                         {% for f in filter_specs %}{% if f.key == 'rep' and f.required %}<span class="text-rose-500">*</span>{% endif %}{% endfor %}
                     </label>
-                    {% if rf.can_select_rep %}
-                    <select name="rep" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
-                        <option value="">اختر المستخدم...</option>
-                        {% for r in rf.reps_qs %}
-                        <option value="{{ r.id }}" {% if rf.rep_id == r.id %}selected{% endif %}>{{ r.name|default:r.username }}</option>
-                        {% endfor %}
-                    </select>
-                    {% else %}
                     <input type="hidden" name="rep" value="{{ request.user.id }}">
                     <div class="px-3 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-600 min-h-[40px] flex items-center">
                         {{ request.user.name|default:request.user.username }}
@@ -129,25 +124,13 @@
 
                 {% if 'area' in enabled_filter_keys %}
                 <div>
-                    <label class="block font-bold text-slate-700 mb-1">المحافظة / المنطقة</label>
-                    <select name="area" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
-                        <option value="">كافة المحافظات المصرح بها</option>
-                        {% for a in rf.areas_qs %}
-                        <option value="{{ a.id }}" {% if a.id in rf.area_ids %}selected{% endif %}>{{ a.name }}</option>
-                        {% endfor %}
-                    </select>
+                    {% include 'components/choice_multiselect.html' with component_id='rep_runner_area' field_name='area' label='المحافظة / المنطقة' placeholder='كافة المحافظات المصرح بها...' options=rf.area_options selected_items=rf.selected_area_items selected_values=rf.selected_area_ids %}
                 </div>
                 {% endif %}
 
                 {% if 'brick' in enabled_filter_keys %}
                 <div>
-                    <label class="block font-bold text-slate-700 mb-1">الخط الجغرافي (Brick)</label>
-                    <select name="brick" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
-                        <option value="">كافة الخطوط</option>
-                        {% for b in rf.bricks_qs %}
-                        <option value="{{ b.id }}" {% if b.id in rf.brick_ids %}selected{% endif %}>{{ b.name }}{% if b.parent %} ({{ b.parent.name }}){% endif %}</option>
-                        {% endfor %}
-                    </select>
+                    {% include 'components/choice_multiselect.html' with component_id='rep_runner_brick' field_name='brick' label='الخط الجغرافي (Brick)' placeholder='كافة الخطوط...' options=rf.brick_options selected_items=rf.selected_brick_items selected_values=rf.selected_brick_ids %}
                 </div>
                 {% endif %}
 
@@ -210,7 +193,7 @@
     <!-- Rendered Report Sections -->
     <div class="space-y-5">
         {% for sec in sections %}
-        <section class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
+        <section id="section-{{ sec.key }}" class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
             <div class="px-4 py-3 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between gap-2">
                 <h2 class="text-xs sm:text-sm font-black text-slate-900">{{ sec.title }}</h2>
                 {% if sec.kind == 'grouped_table' %}
@@ -235,6 +218,14 @@
                 {% elif sec.kind == 'kpi_grid' %}
                 <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
                     {% for c in sec.cards %}
+                    {% if c.label == 'الزيارات المنتهية غير الناجحة' %}
+                    <a href="#section-unsuccessful_visits"
+                       class="block p-3.5 rounded-xl border border-rose-200/90 bg-rose-50/50 hover:bg-rose-50 hover:border-rose-400 transition-colors">
+                        <span class="block text-[11px] font-bold text-rose-700">{{ c.label }}</span>
+                        <span class="block text-lg sm:text-xl font-black text-rose-700 font-mono mt-1">{{ c.value }}</span>
+                        {% if c.sub %}<span class="block text-[10px] text-rose-600/90 font-semibold mt-0.5">{{ c.sub }} — عرض التفاصيل</span>{% endif %}
+                    </a>
+                    {% else %}
                     <div class="p-3.5 rounded-xl border border-slate-200/80 bg-slate-50/50">
                         <span class="block text-[11px] font-bold text-slate-500">{{ c.label }}</span>
                         <span class="block text-lg sm:text-xl font-black text-slate-900 font-mono mt-1">
@@ -242,6 +233,7 @@
                         </span>
                         {% if c.sub %}<span class="block text-[10px] text-slate-500 mt-0.5">{{ c.sub }}</span>{% endif %}
                     </div>
+                    {% endif %}
                     {% endfor %}
                 </div>
 
@@ -274,7 +266,11 @@
                                 {% for col in sec.columns %}
                                 <td class="py-2.5 px-3 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left font-mono{% endif %}">
                                     {% with v=row|get_item:col.key %}
-                                    {% if col.pdf_format == 'money' %}{{ v|floatformat:2 }}{% elif col.pdf_format == 'percent' %}{{ v }}%{% else %}{{ v }}{% endif %}
+                                    {% if col.key == 'date' and row.visit_url %}
+                                    <a href="{{ row.visit_url }}" class="font-bold text-[#178c8c] hover:underline font-mono">{{ v }}</a>
+                                    {% elif col.key == 'contact_name' and row.contact_url %}
+                                    <a href="{{ row.contact_url }}" class="font-bold text-slate-900 hover:text-[#27bebe]">{{ v }}</a>
+                                    {% elif col.pdf_format == 'money' %}{{ v|floatformat:2 }}{% elif col.pdf_format == 'percent' %}{{ v }}%{% else %}{{ v }}{% endif %}
                                     {% endwith %}
                                 </td>
                                 {% endfor %}

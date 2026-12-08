@@ -27,22 +27,76 @@
                     إذن صرف / خصم مخزني
                 </span>
                 {% endif %}
-                <span class="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                {% if memo.status == 'cancelled' %}
+                <span class="px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">
                     {{ memo.get_status_display }}
                 </span>
+                {% elif memo.status == 'draft' %}
+                <span class="px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">
+                    {{ memo.get_status_display }}
+                </span>
+                {% else %}
+                <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                    {{ memo.get_status_display }}
+                </span>
+                {% endif %}
             </div>
             <p class="text-xs text-slate-400 mt-1 font-mono">
                 تاريخ الإنشاء: {{ memo.created_at|date:"Y-m-d H:i" }} | بواسطة: {{ memo.created_by.get_full_name|default:memo.created_by.username|default:"النظام" }}
             </p>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+            {% if can_edit_memo %}
+            <a href="{% url 'inventory_memo_edit' memo.pk %}" class="px-3.5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl transition-all min-h-[40px] inline-flex items-center justify-center gap-1.5 shadow-xs">
+                <span class="material-symbols-outlined text-base">edit</span>
+                <span>تعديل الإذن</span>
+            </a>
+            {% endif %}
+            {% if can_reverse_memo %}
+            <button type="button" onclick="document.getElementById('reverseMemoDetailModal').classList.remove('hidden')"
+                    class="px-3.5 py-2 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-bold rounded-xl transition-all min-h-[40px] inline-flex items-center justify-center gap-1.5 shadow-xs">
+                <span class="material-symbols-outlined text-base">undo</span>
+                <span>عكس وإلغاء</span>
+            </button>
+            {% endif %}
+            {% if can_delete_memo %}
+            <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'inventory_memo_delete' memo.pk %}', title: 'حذف الإذن المخزني اليدوي', itemName: '{{ memo.memo_number|escapejs }}', message: 'هل أنت متأكد من حذف الإذن المخزني {{ memo.memo_number|escapejs }}؟ سيتم عكس أثره المخزني (إن كان منفّذاً) وتوثيق الحذف في سجل التدقيق.' })"
+                    class="px-3.5 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl transition-all min-h-[40px] inline-flex items-center justify-center gap-1.5 shadow-xs">
+                <span class="material-symbols-outlined text-base">delete</span>
+                <span>حذف الإذن</span>
+            </button>
+            {% endif %}
             <a href="{% url 'inventory_memos_list' %}" class="px-4 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold rounded-xl transition-all min-h-[40px] inline-flex items-center justify-center gap-1.5 shadow-xs">
                 <span class="material-symbols-outlined text-base">arrow_forward</span>
                 <span>رجوع للأذونات</span>
             </a>
         </div>
     </div>
+
+    {% if not is_manual %}
+    <div class="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 text-sky-900 text-xs font-semibold flex items-start gap-2.5">
+        <span class="material-symbols-outlined text-sky-600 text-lg shrink-0">link</span>
+        <div>
+            <p class="font-bold">إذن مخزني مرتبط بمستند نظام: {{ linked_source_label }}</p>
+            <p class="text-sky-700 mt-0.5">حفاظاً على تطابق المخزون والحسابات، لا يُسمح بالتعديل أو العكس أو الحذف المباشر لهذا الإذن؛ يرجى إدارة التعديل أو الإلغاء من المستند الأصلي.</p>
+        </div>
+    </div>
+    {% endif %}
+
+    {% if memo.status == 'cancelled' %}
+    <div class="p-3.5 rounded-2xl bg-rose-50 border border-rose-200 text-rose-900 text-xs font-semibold flex items-start gap-2.5">
+        <span class="material-symbols-outlined text-rose-600 text-lg shrink-0">cancel</span>
+        <div>
+            <p class="font-bold">تم عكس وإلغاء هذا الإذن المخزني</p>
+            <p class="text-rose-700 mt-0.5">
+                {% if memo.reversal_reason %}السبب: {{ memo.reversal_reason }}{% endif %}
+                {% if memo.reversed_at %} • بتاريخ: <span class="font-mono">{{ memo.reversed_at|date:"Y-m-d H:i" }}</span>{% endif %}
+                {% if memo.reversed_by %} • بواسطة: {{ memo.reversed_by.get_full_name|default:memo.reversed_by.username }}{% endif %}
+            </p>
+        </div>
+    </div>
+    {% endif %}
 
     <!-- Master Info Dossier -->
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -128,4 +182,26 @@
     {% include 'components/attachments_gallery.html' with target_obj=memo model_key='inventorymemo' %}
 
 </div>
+
+{% if can_reverse_memo %}
+<div id="reverseMemoDetailModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
+        <h3 class="text-base font-bold text-slate-900">عكس وإلغاء الإذن المخزني <span class="font-mono text-amber-700">{{ memo.memo_number }}</span></h3>
+        <p class="text-xs text-slate-600 leading-relaxed">
+            سيتم عكس كافة الكميات والتشغيلات في هذا الإذن وتغيير حالته إلى «ملغي» مع الاحتفاظ بسجل التدقيق.
+        </p>
+        <form method="POST" action="{% url 'inventory_memo_reverse' memo.pk %}" class="space-y-4">
+            {% csrf_token %}
+            <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">سبب العكس والإلغاء <span class="text-rose-500">*</span></label>
+                <textarea name="reason" required rows="2" placeholder="اذكر سبب عكس الإذن المخزني..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"></textarea>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="document.getElementById('reverseMemoDetailModal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl">تراجع</button>
+                <button type="submit" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl">تأكيد العكس والإلغاء</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
 {% endblock %}

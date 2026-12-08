@@ -396,8 +396,7 @@ def accounting_vendors_list(request):
     """
     search = request.GET.get('search', '').strip()
     qs = VendorAccount.objects.select_related('supplier', 'supplier__area').order_by('-current_balance')
-    scoped_suppliers = get_scoped_queryset(Contact.objects.filter(is_supplier=True), request.user, 'contact')
-    qs = qs.filter(supplier__in=scoped_suppliers)
+    qs = get_scoped_queryset(qs, request.user, 'vendoraccount')
 
     active_filters = []
     if search:
@@ -436,8 +435,7 @@ def accounting_vendors_export(request):
     """Export filtered and scoped vendor accounts to Excel."""
     search = request.GET.get('search', '').strip()
     qs = VendorAccount.objects.select_related('supplier', 'supplier__area').order_by('-current_balance')
-    scoped_suppliers = get_scoped_queryset(Contact.objects.filter(is_supplier=True), request.user, 'contact')
-    qs = qs.filter(supplier__in=scoped_suppliers)
+    qs = get_scoped_queryset(qs, request.user, 'vendoraccount')
     if search:
         qs = filter_by_arabic_search(qs, search, ['supplier__name', 'supplier__code'])
 
@@ -589,8 +587,8 @@ def vendor_transactions_list(request):
     search = request.GET.get('search', '').strip()
 
     qs = VendorTransaction.objects.select_related('account', 'account__supplier', 'created_by', 'purchase_order').order_by('-serial')
-    scoped_suppliers = get_scoped_queryset(Contact.objects.filter(is_supplier=True), request.user, 'contact')
-    qs = qs.filter(account__supplier__in=scoped_suppliers)
+    qs = get_scoped_queryset(qs, request.user, 'vendortransaction')
+    scoped_suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'treasury')
 
     active_filters = []
 
@@ -669,8 +667,8 @@ def vendor_transactions_export(request):
     search = request.GET.get('search', '').strip()
 
     qs = VendorTransaction.objects.select_related('account', 'account__supplier', 'created_by', 'purchase_order').order_by('-serial')
-    scoped_suppliers = get_scoped_queryset(Contact.objects.filter(is_supplier=True), request.user, 'contact')
-    qs = qs.filter(account__supplier__in=scoped_suppliers)
+    qs = get_scoped_queryset(qs, request.user, 'vendortransaction')
+    scoped_suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'treasury')
     if vendor_id:
         qs = qs.filter(account__supplier_id=vendor_id)
     if tx_type in ['credit', 'debit']:

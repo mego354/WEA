@@ -77,6 +77,9 @@ class PurchaseOrder(models.Model):
         verbose_name = "أمر مشتريات"
         verbose_name_plural = "أوامر المشتريات"
         ordering = ['-serial_num']
+        indexes = [
+            models.Index(fields=['-order_date', '-id'], name='po_date_id_idx'),
+        ]
 
     def __str__(self):
         return f"{self.order_number} - {self.supplier.name}"
@@ -181,6 +184,111 @@ class PurchaseOrder(models.Model):
             'credit': 'bg-slate-100 text-slate-700 border-slate-300',
         }
         return mapping.get(self.payment_status, 'bg-slate-100 text-slate-700 border-slate-300')
+
+    @classmethod
+    def hydrate_payment_totals(cls, orders):
+        """Attach payment/return/remaining totals onto a bounded list of PurchaseOrders in 2 grouped queries."""
+        orders_list = list(orders)
+        if not orders_list:
+            return orders_list
+        from django.db.models import Sum
+        from treasury.models import VendorPayment
+        order_ids = [o.id for o in orders_list]
+        paid_map = dict(
+            VendorPayment.objects.filter(purchase_order_id__in=order_ids, status='cleared', is_reversed=False)
+            .values('purchase_order_id')
+            .annotate(total=Sum('amount'))
+            .values_list('purchase_order_id', 'total')
+        )
+        ret_map = dict(
+            PurchaseReturnOrder.objects.filter(
+                purchase_order_id__in=order_ids,
+                status__in=['settled', 'delivered', 'approved'],
+            )
+            .values('purchase_order_id')
+            .annotate(total=Sum('grand_total'))
+            .values_list('purchase_order_id', 'total')
+        )
+        zero = Decimal('0.00')
+        for o in orders_list:
+            paid = paid_map.get(o.id) or zero
+            ret = ret_map.get(o.id) or zero
+            o._annotated_total_paid = paid
+            o._annotated_total_returned = ret
+            if o.status in ('cancelled', 'rejected'):
+                o._annotated_remaining = zero
+            else:
+                o._annotated_remaining = max(zero, (o.grand_total or zero) - paid - ret)
+        return orders_list
+
+    @classmethod
+    def compute_list_stats(cls, base_qs):
+        """Set-based KPI stats calculation with 100% parity with `with_payment_totals().aggregate(...)`."""
+        from django.db.models import Count, Q, Sum, Value, DecimalField
+        from django.db.models.functions import Coalesce
+        from treasury.models import VendorPayment
+        zero = Decimal('0.00')
+        clean_qs = base_qs.order_by()
+        base_agg = clean_qs.aggregate(
+            total_orders=Count('id'),
+            total_value=Coalesce(Sum('grand_total'), Value(zero, output_field=DecimalField(max_digits=14, decimal_places=2))),
+            active_positive_value=Coalesce(
+                Sum('grand_total', filter=~Q(status__in=['cancelled', 'rejected']) & Q(grand_total__gt=zero)),
+                Value(zero, output_field=DecimalField(max_digits=14, decimal_places=2)),
+            ),
+        )
+        total_orders = base_agg['total_orders'] or 0
+        total_value = base_agg['total_value'] or zero
+        active_pos_val = base_agg['active_positive_value'] or zero
+        if total_orders == 0:
+            return {
+                'total_orders': 0,
+                'total_value': zero,
+                'total_paid': zero,
+                'total_returned': zero,
+                'total_remaining': zero,
+            }
+
+        order_ids_subq = clean_qs.values('id')
+        paid_by_order = dict(
+            VendorPayment.objects.filter(purchase_order_id__in=order_ids_subq, status='cleared', is_reversed=False)
+            .values('purchase_order_id')
+            .annotate(total=Sum('amount'))
+            .values_list('purchase_order_id', 'total')
+        )
+        ret_by_order = dict(
+            PurchaseReturnOrder.objects.filter(
+                purchase_order_id__in=order_ids_subq,
+                status__in=['settled', 'delivered', 'approved'],
+            )
+            .values('purchase_order_id')
+            .annotate(total=Sum('grand_total'))
+            .values_list('purchase_order_id', 'total')
+        )
+
+        total_paid = sum((v or zero for v in paid_by_order.values()), zero)
+        total_returned = sum((v or zero for v in ret_by_order.values()), zero)
+        touched_ids = set(paid_by_order.keys()) | set(ret_by_order.keys())
+        total_remaining = active_pos_val
+        if touched_ids:
+            touched_rows = cls.objects.filter(id__in=touched_ids).values_list('id', 'status', 'grand_total')
+            for oid, status_val, gt in touched_rows:
+                if status_val in ('cancelled', 'rejected'):
+                    continue
+                gt_dec = gt or zero
+                if gt_dec > zero:
+                    total_remaining -= gt_dec
+                paid = paid_by_order.get(oid) or zero
+                ret = ret_by_order.get(oid) or zero
+                total_remaining += max(zero, gt_dec - paid - ret)
+
+        return {
+            'total_orders': total_orders,
+            'total_value': total_value,
+            'total_paid': total_paid,
+            'total_returned': total_returned,
+            'total_remaining': total_remaining,
+        }
 
     @classmethod
     def with_payment_totals(cls, queryset=None):

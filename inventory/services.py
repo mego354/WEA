@@ -263,6 +263,478 @@ class InventoryMemoService:
             emit_audit=True,
         )
 
+    @staticmethod
+    def assert_manual_memo(memo: InventoryMemo):
+        """
+        Blocks direct edit, reversal, or deletion of ANY system-generated memo linked
+        to a SalesOrder, SalesReturnOrder, PurchaseOrder, PurchaseReturnOrder, or
+        ProductTransferRequest (inward or outward).
+        """
+        linked = memo.get_linked_source()
+        if linked is not None:
+            _, label, _ = linked
+            raise ValidationError(
+                f"لا يمكن تعديل أو عكس أو حذف الإذن المخزني {memo.memo_number} مباشرةً لأنه مرتبط بـ {label}. "
+                f"يرجى تعديل أو إلغاء المستند الأصلي بدلاً من ذلك."
+            )
+
+    @classmethod
+    @transaction.atomic
+    def update_memo(
+        cls,
+        memo: InventoryMemo,
+        *,
+        warehouse=None,
+        statement=None,
+        items_data=None,
+        notes=None,
+        user=None,
+        reason: str = '',
+        enforce_profile_batch: bool = True,
+        request=None,
+    ):
+        """
+        Atomically edits a standalone MANUAL InventoryMemo using net-delta stock & lot reconciliation:
+        - Strictly rejects system-generated memos (all 6 parent document links) and cancelled memos.
+        - Deterministically locks all affected (warehouse_id, product_id) rows in canonical ascending order.
+        - Validates reserved stock & lot balances before applying any negative net delta.
+        - Updates WAC forward-only on positive net inward deltas without corrupting WAC on decreases.
+        - Writes SecurityAuditLog (MEMO_UPDATED) and emits `inventory.memo_updated`.
+        """
+        if not user or not user.is_authenticated:
+            raise ValidationError("يجب تسجيل الدخول لتعديل الإذن المخزني.")
+
+        memo = InventoryMemo.objects.select_for_update().select_related('warehouse').get(pk=memo.pk)
+        cls.assert_manual_memo(memo)
+
+        if memo.status == 'cancelled':
+            raise ValidationError(f"لا يمكن تعديل الإذن المخزني {memo.memo_number} لأنه ملغي / معكوس بالفعل.")
+
+        old_wh = memo.warehouse
+        new_wh = warehouse or old_wh
+        if isinstance(new_wh, (int, str)):
+            new_wh = Warehouse.objects.filter(pk=int(new_wh)).first()
+        if not new_wh or not new_wh.is_active:
+            raise ValidationError("المخزن المحدد غير صالح أو معطل حالياً.")
+
+        if memo.memo_type == 'inward':
+            if not can_user_perform_stock_in(user, new_wh):
+                raise ValidationError("غير مصرح لك بتعديل إذن إضافة لهذا المخزن.")
+        else:
+            if not can_user_perform_stock_out(user, new_wh):
+                raise ValidationError("غير مصرح لك بتعديل إذن صرف لهذا المخزن.")
+
+        new_statement = (statement if statement is not None else memo.statement or '').strip()
+        if not new_statement:
+            raise ValidationError("يرجى إدخال البيان / سبب الإذن المخزني.")
+        new_notes = memo.notes if notes is None else str(notes).strip()
+
+        old_items = list(memo.items.select_related('product').all())
+        if items_data is None:
+            items_data = [
+                {
+                    'product': it.product,
+                    'quantity': it.quantity,
+                    'unit_cost': it.unit_cost,
+                    'batch_number': it.batch_number,
+                    'expiry_date': it.expiry_date,
+                }
+                for it in old_items
+            ]
+        if not items_data:
+            raise ValidationError("يجب أن يحتوي الإذن المخزني على صنف واحد على الأقل.")
+
+        from master_data.models import CompanyProfile
+        profile = CompanyProfile.get_settings() if enforce_profile_batch else None
+
+        # Pre-validate all new line items
+        resolved_new = []
+        product_map = {it.product_id: it.product for it in old_items}
+        for entry in items_data:
+            prod = entry['product']
+            if isinstance(prod, (int, str)):
+                try:
+                    prod = Product.objects.get(pk=int(prod))
+                except (Product.DoesNotExist, ValueError, TypeError):
+                    raise ValidationError("أحد الأصناف المحددة غير موجود.")
+            if not getattr(prod, 'is_active', True) and prod.id not in product_map:
+                raise ValidationError(f"الصنف '{prod.name}' معطل ولا يمكن إضافته للإذن المخزني.")
+
+            qty = parse_positive_integer_quantity(entry.get('quantity'), item_label=prod.name)
+            batch = (entry.get('batch_number') or '').strip()
+            expiry = entry.get('expiry_date') or None
+            if isinstance(expiry, str):
+                from django.utils.dateparse import parse_date
+                expiry = parse_date(expiry.strip()) if expiry.strip() else None
+
+            if profile and profile.is_batch_mandatory and not batch:
+                raise ValidationError(f"رقم التشغيل إلزامي للصنف '{prod.name}'.")
+            if profile and profile.is_expiry_mandatory and not expiry:
+                raise ValidationError(f"تاريخ الصلاحية إلزامي للصنف '{prod.name}'.")
+
+            raw_cost = entry.get('unit_cost')
+            unit_cost = Decimal(str(raw_cost)) if raw_cost not in (None, '') else None
+            if unit_cost is not None and unit_cost < Decimal('0.00'):
+                raise ValidationError(f"سعر التكلفة للصنف '{prod.name}' لا يمكن أن يكون سالباً.")
+
+            product_map[prod.id] = prod
+            resolved_new.append({
+                'product': prod,
+                'quantity': qty,
+                'unit_cost': unit_cost,
+                'batch_number': batch,
+                'expiry_date': expiry,
+            })
+
+        # Compute net stock & lot deltas (only if memo was already applied)
+        sign = Decimal('1') if memo.memo_type == 'inward' else Decimal('-1')
+        net_stock_deltas = {}
+        lot_deltas = {}
+        lot_expiry_hints = {}
+        inward_cost_weighted = {}
+
+        if memo.status == 'applied':
+            for it in old_items:
+                k = (old_wh.id, it.product_id)
+                net_stock_deltas[k] = net_stock_deltas.get(k, Decimal('0.00')) - (sign * it.quantity)
+                if it.batch_number or (memo.memo_type == 'inward' and it.expiry_date):
+                    b_key = (old_wh.id, it.product_id, it.batch_number or 'DEFAULT')
+                    lot_deltas[b_key] = lot_deltas.get(b_key, Decimal('0.00')) - (sign * it.quantity)
+
+            for it in resolved_new:
+                pid = it['product'].id
+                k = (new_wh.id, pid)
+                net_stock_deltas[k] = net_stock_deltas.get(k, Decimal('0.00')) + (sign * it['quantity'])
+                if it['batch_number'] or (memo.memo_type == 'inward' and it['expiry_date']):
+                    b_key = (new_wh.id, pid, it['batch_number'] or 'DEFAULT')
+                    lot_deltas[b_key] = lot_deltas.get(b_key, Decimal('0.00')) + (sign * it['quantity'])
+                    if it['expiry_date']:
+                        lot_expiry_hints[b_key] = it['expiry_date']
+                if memo.memo_type == 'inward' and it['unit_cost'] is not None and it['unit_cost'] > Decimal('0.00'):
+                    prev_val, prev_q = inward_cost_weighted.get(k, (Decimal('0.00'), Decimal('0.00')))
+                    inward_cost_weighted[k] = (prev_val + it['quantity'] * it['unit_cost'], prev_q + it['quantity'])
+
+        # Lock all affected warehouses & (warehouse_id, product_id) rows canonically
+        wh_ids = sorted({old_wh.id, new_wh.id})
+        Warehouse.objects.select_for_update().filter(pk__in=wh_ids).order_by('pk')
+        stocks_map = cls.lock_stocks_canonical(net_stock_deltas.keys(), product_map=product_map) if net_stock_deltas else {}
+
+        # Pre-validate ALL negative net stock deltas (enforcing qty_available >= abs(delta), protecting reserved stock)
+        for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
+            if delta < Decimal('0.00'):
+                st = stocks_map[(wh_id, pid)]
+                if st.qty_available < abs(delta):
+                    prod_name = product_map[pid].name
+                    raise ValidationError(
+                        f"لا يمكن تعديل الإذن المخزني لأن الرصيد المتاح من الصنف '{prod_name}' ({st.qty_available:,.0f}) "
+                        f"أقل من الفرق المطلوب خصمه ({abs(delta):,.0f}). (الكميات المحجوزة مستثناة من الرصيد المتاح)"
+                    )
+
+        # Pre-validate ALL negative lot deltas
+        locked_lots = {}
+        for (wh_id, pid, batch), ldelta in sorted(lot_deltas.items()):
+            if ldelta == Decimal('0.00'):
+                continue
+            st = stocks_map[(wh_id, pid)]
+            lot = InventoryLot.objects.select_for_update().filter(stock=st, batch_number=batch).first()
+            locked_lots[(wh_id, pid, batch)] = lot
+            if ldelta < Decimal('0.00') and lot is not None and lot.quantity < abs(ldelta):
+                prod_name = product_map[pid].name
+                raise ValidationError(
+                    f"رصيد التشغيلة '{batch}' للصنف '{prod_name}' ({lot.quantity:,.0f}) "
+                    f"أقل من الفرق المطلوب خصمه ({abs(ldelta):,.0f})."
+                )
+
+        old_snapshot = {
+            'warehouse': old_wh.name,
+            'statement': memo.statement,
+            'notes': memo.notes,
+            'items': [
+                {'product': it.product.name, 'quantity': str(it.quantity), 'unit_cost': str(it.unit_cost), 'batch': it.batch_number}
+                for it in old_items
+            ],
+        }
+
+        # Apply net stock deltas & forward-only WAC blending
+        for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
+            if delta == Decimal('0.00'):
+                continue
+            st = stocks_map[(wh_id, pid)]
+            old_on_hand = st.qty_on_hand
+            new_on_hand = old_on_hand + delta
+            if memo.memo_type == 'inward' and delta > Decimal('0.00') and new_on_hand > Decimal('0.00'):
+                w_val, w_qty = inward_cost_weighted.get((wh_id, pid), (Decimal('0.00'), Decimal('0.00')))
+                if w_qty > Decimal('0.00'):
+                    eff_cost = w_val / w_qty
+                    if eff_cost > Decimal('0.00'):
+                        old_cost = st.product_cost or Decimal('0.00')
+                        st.product_cost = ((old_on_hand * old_cost) + (delta * eff_cost)) / new_on_hand
+            st.qty_on_hand = new_on_hand
+            st.save(update_fields=['qty_on_hand', 'product_cost', 'updated_at'])
+
+        # Apply net lot deltas
+        for (wh_id, pid, batch), ldelta in sorted(lot_deltas.items()):
+            if ldelta == Decimal('0.00'):
+                continue
+            st = stocks_map[(wh_id, pid)]
+            lot = locked_lots.get((wh_id, pid, batch))
+            if ldelta > Decimal('0.00'):
+                if lot is None:
+                    lot, _ = InventoryLot.objects.select_for_update().get_or_create(
+                        stock=st,
+                        batch_number=batch,
+                        defaults={'expiry_date': lot_expiry_hints.get((wh_id, pid, batch)), 'quantity': Decimal('0.00')},
+                    )
+                lot.quantity += ldelta
+                hint_exp = lot_expiry_hints.get((wh_id, pid, batch))
+                if hint_exp and not lot.expiry_date:
+                    lot.expiry_date = hint_exp
+                lot.save(update_fields=['quantity', 'expiry_date'])
+            elif lot is not None:
+                lot.quantity = max(Decimal('0.00'), lot.quantity + ldelta)
+                lot.save(update_fields=['quantity'])
+
+        # Persist updated memo header & items
+        memo.warehouse = new_wh
+        memo.statement = new_statement
+        memo.notes = new_notes
+        memo.updated_by = user
+        memo.save(update_fields=['warehouse', 'statement', 'notes', 'updated_by', 'updated_at'])
+
+        memo.items.all().delete()
+        for it in resolved_new:
+            st = stocks_map.get((new_wh.id, it['product'].id))
+            resolved_cost = it['unit_cost']
+            if resolved_cost is None:
+                resolved_cost = (st.product_cost if st else None) or it['product'].default_purchase_cost or Decimal('0.00')
+            InventoryMemoItem.objects.create(
+                memo=memo,
+                product=it['product'],
+                quantity=it['quantity'],
+                unit_cost=resolved_cost,
+                batch_number=it['batch_number'],
+                expiry_date=it['expiry_date'],
+            )
+
+        clean_reason = (reason or '').strip()
+        AuditLogService.log(
+            action='update',
+            action_type='MEMO_UPDATED',
+            module='inventory',
+            actor=user,
+            record_id=memo.id,
+            record_name=memo.memo_number,
+            description=f"تعديل الإذن المخزني اليدوي {memo.memo_number} ({new_wh.name})" + (f" — {clean_reason}" if clean_reason else ""),
+            previous_values=old_snapshot,
+            new_values={
+                'warehouse': new_wh.name,
+                'statement': new_statement,
+                'notes': new_notes,
+                'items': [
+                    {'product': it['product'].name, 'quantity': str(it['quantity']), 'batch': it['batch_number']}
+                    for it in resolved_new
+                ],
+            },
+            reason=clean_reason,
+            request=request,
+        )
+
+        try:
+            from notifications.hooks import notify_memo_updated
+            notify_memo_updated(memo, user)
+        except Exception:
+            pass
+
+        return memo
+
+    @classmethod
+    @transaction.atomic
+    def reverse_memo(cls, memo: InventoryMemo, user, reason: str = '', *, request=None):
+        """
+        Atomically reverses a standalone MANUAL InventoryMemo and marks it `cancelled`:
+        - Blocks all 6 system-generated parent links and prevents double reversal.
+        - Validates available stock & lot quantities before reversing an inward memo.
+        - Preserves WAC (never corrupts historical product cost).
+        - Writes SecurityAuditLog (MEMO_REVERSED) and emits `inventory.memo_reversed`.
+        """
+        if not user or not user.is_authenticated:
+            raise ValidationError("يجب تسجيل الدخول لعكس الإذن المخزني.")
+
+        clean_reason = (reason or '').strip()
+        if not clean_reason:
+            raise ValidationError("يرجى توضيح سبب عكس وإلغاء الإذن المخزني.")
+
+        memo = InventoryMemo.objects.select_for_update().select_related('warehouse').get(pk=memo.pk)
+        cls.assert_manual_memo(memo)
+
+        if memo.status == 'cancelled':
+            raise ValidationError(f"الإذن المخزني {memo.memo_number} ملغي / معكوس بالفعل.")
+
+        items = list(memo.items.select_related('product').all())
+        if memo.status == 'applied' and items:
+            cls._reverse_applied_memo_stock(memo, items)
+
+        now_dt = timezone.now()
+        memo.status = 'cancelled'
+        memo.reversed_at = now_dt
+        memo.reversed_by = user
+        memo.reversal_reason = clean_reason
+        memo.updated_by = user
+        memo.save(update_fields=['status', 'reversed_at', 'reversed_by', 'reversal_reason', 'updated_by', 'updated_at'])
+
+        AuditLogService.log(
+            action='update',
+            action_type='MEMO_REVERSED',
+            module='inventory',
+            actor=user,
+            record_id=memo.id,
+            record_name=memo.memo_number,
+            description=f"عكس وإلغاء الإذن المخزني اليدوي {memo.memo_number} ({memo.warehouse.name}): {clean_reason}",
+            previous_values={'status': 'applied'},
+            new_values={'status': 'cancelled', 'reversal_reason': clean_reason},
+            reason=clean_reason,
+            request=request,
+        )
+
+        try:
+            from notifications.hooks import notify_memo_reversed
+            notify_memo_reversed(memo, user, reason=clean_reason)
+        except Exception:
+            pass
+
+        return memo
+
+    @classmethod
+    @transaction.atomic
+    def delete_memo(cls, memo: InventoryMemo, user, reason: str = '', *, request=None):
+        """
+        Atomically deletes a standalone MANUAL InventoryMemo:
+        - Blocks all 6 system-generated parent links.
+        - If `status == 'applied'`, safely reverses stock & lots first (validating available stock & lots).
+        - If already `status == 'cancelled'` or `'draft'`, NEVER double-reverses stock!
+        - Preserves full pre-deletion snapshot in SecurityAuditLog (MEMO_DELETED) and emits `inventory.memo_deleted`.
+        """
+        if not user or not user.is_authenticated:
+            raise ValidationError("يجب تسجيل الدخول لحذف الإذن المخزني.")
+
+        memo = InventoryMemo.objects.select_for_update().select_related('warehouse').get(pk=memo.pk)
+        cls.assert_manual_memo(memo)
+
+        items = list(memo.items.select_related('product').all())
+        snapshot = {
+            'memo_number': memo.memo_number,
+            'memo_type': memo.memo_type,
+            'status': memo.status,
+            'warehouse': memo.warehouse.name if memo.warehouse else '',
+            'statement': memo.statement,
+            'notes': memo.notes,
+            'items': [
+                {
+                    'product_id': it.product_id,
+                    'product': it.product.name,
+                    'quantity': str(it.quantity),
+                    'unit_cost': str(it.unit_cost),
+                    'batch_number': it.batch_number,
+                    'expiry_date': str(it.expiry_date) if it.expiry_date else None,
+                }
+                for it in items
+            ],
+        }
+
+        if memo.status == 'applied' and items:
+            cls._reverse_applied_memo_stock(memo, items)
+
+        memo_id = memo.id
+        memo_number = memo.memo_number
+        wh_name = memo.warehouse.name if memo.warehouse else ''
+        clean_reason = (reason or '').strip() or 'حذف إذن مخزني يدوي'
+
+        try:
+            from notifications.hooks import notify_memo_deleted
+            notify_memo_deleted(memo, user, reason=clean_reason)
+        except Exception:
+            pass
+
+        AuditLogService.log(
+            action='delete',
+            action_type='MEMO_DELETED',
+            module='inventory',
+            actor=user,
+            record_id=memo_id,
+            record_name=memo_number,
+            description=f"حذف الإذن المخزني اليدوي {memo_number} ({wh_name}) وعكس أثره المخزني — {clean_reason}",
+            previous_values=snapshot,
+            reason=clean_reason,
+            request=request,
+        )
+
+        memo.items.all().delete()
+        memo.delete()
+
+    @classmethod
+    def _reverse_applied_memo_stock(cls, memo: InventoryMemo, items):
+        """Internal atomic helper reversing stock & lot impact of an applied manual memo."""
+        rev_sign = Decimal('-1') if memo.memo_type == 'inward' else Decimal('1')
+        product_map = {it.product_id: it.product for it in items}
+        qty_by_prod = {}
+        lot_by_key = {}
+        lot_expiry = {}
+
+        for it in items:
+            qty_by_prod[it.product_id] = qty_by_prod.get(it.product_id, Decimal('0.00')) + it.quantity
+            if it.batch_number or (memo.memo_type == 'inward' and it.expiry_date):
+                b_key = (it.product_id, it.batch_number or 'DEFAULT')
+                lot_by_key[b_key] = lot_by_key.get(b_key, Decimal('0.00')) + it.quantity
+                if it.expiry_date:
+                    lot_expiry[b_key] = it.expiry_date
+
+        stocks_map = cls.lock_stocks_canonical(
+            [(memo.warehouse_id, pid) for pid in qty_by_prod.keys()],
+            product_map=product_map,
+        )
+
+        # Pre-validate negative reversal (inward memo reversal deducts from stock & lots)
+        if rev_sign < Decimal('0.00'):
+            for pid, q in sorted(qty_by_prod.items()):
+                st = stocks_map[(memo.warehouse_id, pid)]
+                if st.qty_available < q:
+                    raise ValidationError(
+                        f"لا يمكن عكس/حذف إذن الإضافة {memo.memo_number} لأن الرصيد المتاح من الصنف "
+                        f"'{product_map[pid].name}' ({st.qty_available:,.0f}) أقل من كمية الإذن ({q:,.0f})."
+                    )
+
+        locked_lots = {}
+        for (pid, batch), q in sorted(lot_by_key.items()):
+            st = stocks_map[(memo.warehouse_id, pid)]
+            lot = InventoryLot.objects.select_for_update().filter(stock=st, batch_number=batch).first()
+            locked_lots[(pid, batch)] = lot
+            if rev_sign < Decimal('0.00') and lot is not None and lot.quantity < q:
+                raise ValidationError(
+                    f"رصيد التشغيلة '{batch}' للصنف '{product_map[pid].name}' ({lot.quantity:,.0f}) "
+                    f"أقل من الكمية المطلوب عكسها ({q:,.0f})."
+                )
+
+        for pid, q in sorted(qty_by_prod.items()):
+            st = stocks_map[(memo.warehouse_id, pid)]
+            st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand + (rev_sign * q))
+            st.save(update_fields=['qty_on_hand', 'updated_at'])
+
+        for (pid, batch), q in sorted(lot_by_key.items()):
+            st = stocks_map[(memo.warehouse_id, pid)]
+            lot = locked_lots.get((pid, batch))
+            if rev_sign > Decimal('0.00'):
+                if lot is None:
+                    lot, _ = InventoryLot.objects.select_for_update().get_or_create(
+                        stock=st,
+                        batch_number=batch,
+                        defaults={'expiry_date': lot_expiry.get((pid, batch)), 'quantity': Decimal('0.00')},
+                    )
+                lot.quantity += q
+                lot.save(update_fields=['quantity'])
+            elif lot is not None:
+                lot.quantity = max(Decimal('0.00'), lot.quantity - q)
+                lot.save(update_fields=['quantity'])
+
 
 class ProductTransferService:
     """

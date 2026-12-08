@@ -156,6 +156,13 @@ def report_detail(request, slug):
     if selected_group_keys is None:
         selected_group_keys = [g['key'] for g in group_choices]
 
+    # Build clean export querystring (strip stale pagination & export_format keys)
+    export_qd = request.GET.copy()
+    for k in list(export_qd.keys()):
+        if k in ('export_format', 'format', 'per_page') or k.startswith('page'):
+            del export_qd[k]
+    export_querystring = export_qd.urlencode()
+
     context = {
         'report_def': report_def,
         'ready': result['ready'],
@@ -170,6 +177,7 @@ def report_detail(request, slug):
         'coverage_tab': result['coverage_tab'],
         'group_choices': group_choices,
         'selected_group_keys': selected_group_keys,
+        'export_querystring': export_querystring,
         'payload': result['payload'],
         'sections': sections,
         'per_page': per_page,

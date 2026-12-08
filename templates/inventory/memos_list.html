@@ -112,6 +112,11 @@
                                 <span>{{ memo.memo_number }}</span>
                                 <span class="material-symbols-outlined text-xs">open_in_new</span>
                             </a>
+                            {% if memo.is_system_generated %}
+                            <span class="mt-0.5 inline-block px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-sans font-semibold text-[10px]">
+                                {{ memo.linked_source_label }}
+                            </span>
+                            {% endif %}
                         </td>
                         <td data-col="memo_type" class="py-3.5 px-4">
                             {% if memo.memo_type == 'inward' %}
@@ -142,9 +147,19 @@
                             {{ memo.created_by|default:"النظام" }}
                         </td>
                         <td data-col="status" class="py-3.5 px-4 text-center">
+                            {% if memo.status == 'cancelled' %}
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200/80">
+                                {{ memo.get_status_display }}
+                            </span>
+                            {% elif memo.status == 'draft' %}
+                            <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200/80">
+                                {{ memo.get_status_display }}
+                            </span>
+                            {% else %}
                             <span class="px-2.5 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
                                 {{ memo.get_status_display }}
                             </span>
+                            {% endif %}
                         </td>
                         <td data-col="actions" class="py-3.5 px-4 text-center">
                             <div class="inline-flex justify-center" data-row-menu-host>
@@ -164,6 +179,28 @@
                                         <span class="material-symbols-outlined text-base text-brand-600">attach_file</span>
                                         <span>عرض المرفقات</span>
                                     </button>
+                                    {% if memo.is_manual %}
+                                        {% if can_edit_memos and memo.status != 'cancelled' %}
+                                        <a href="{% url 'inventory_memo_edit' memo.id %}" class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#178c8c] flex items-center gap-2">
+                                            <span class="material-symbols-outlined text-base text-[#27bebe]">edit</span>
+                                            <span>تعديل الإذن</span>
+                                        </a>
+                                        {% endif %}
+                                        {% if can_reverse_memos and memo.status != 'cancelled' %}
+                                        <button type="button" onclick="openReverseMemoModal('{% url 'inventory_memo_reverse' memo.id %}', '{{ memo.memo_number|escapejs }}')"
+                                                class="w-full text-right px-3.5 py-2 text-amber-700 hover:bg-amber-50 flex items-center gap-2">
+                                            <span class="material-symbols-outlined text-base">undo</span>
+                                            <span>عكس وإلغاء الإذن</span>
+                                        </button>
+                                        {% endif %}
+                                        {% if can_delete_memos %}
+                                        <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'inventory_memo_delete' memo.id %}', title: 'حذف الإذن المخزني اليدوي', itemName: '{{ memo.memo_number|escapejs }}', message: 'هل أنت متأكد من حذف الإذن المخزني {{ memo.memo_number|escapejs }}؟ سيتم عكس أثره المخزني (إن كان منفّذاً) وتوثيق الحذف في سجل التدقيق.' })"
+                                                class="w-full text-right px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2">
+                                            <span class="material-symbols-outlined text-base">delete</span>
+                                            <span>حذف الإذن</span>
+                                        </button>
+                                        {% endif %}
+                                    {% endif %}
                                 </template>
                             </div>
                         </td>
@@ -227,4 +264,34 @@
         </div>
     </form>
 </aside>
+
+<!-- Reverse Manual Memo Modal -->
+<div id="reverseMemoModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+    <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
+        <h3 class="text-base font-bold text-slate-900">عكس وإلغاء الإذن المخزني <span id="revMemoNumber" class="font-mono text-amber-700"></span></h3>
+        <p class="text-xs text-slate-600 leading-relaxed">
+            سيتم عكس الكميات والتشغيلات الخاصة بهذا الإذن المخزني اليدوي وتغيير حالته إلى «ملغي» مع الاحتفاظ بسجل الإذن للتدقيق.
+        </p>
+        <form id="reverseMemoForm" method="POST" action="" class="space-y-4">
+            {% csrf_token %}
+            <input type="hidden" name="next" value="{{ request.get_full_path }}">
+            <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">سبب العكس والإلغاء <span class="text-rose-500">*</span></label>
+                <textarea id="revMemoReason" name="reason" required rows="2" placeholder="اذكر سبب عكس الإذن المخزني..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"></textarea>
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="document.getElementById('reverseMemoModal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl">تراجع</button>
+                <button type="submit" class="px-4 py-2 bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold rounded-xl">تأكيد العكس والإلغاء</button>
+            </div>
+        </form>
+    </div>
+</div>
+<script>
+function openReverseMemoModal(actionUrl, memoNumber) {
+    document.getElementById('reverseMemoForm').action = actionUrl;
+    document.getElementById('revMemoNumber').textContent = memoNumber;
+    document.getElementById('revMemoReason').value = '';
+    document.getElementById('reverseMemoModal').classList.remove('hidden');
+}
+</script>
 {% endblock %}

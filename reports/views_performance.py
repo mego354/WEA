@@ -12,6 +12,15 @@ from contacts.models import Contact
 from master_data.excel_utils import export_structured_report_excel
 from master_data.pagination_utils import paginate_queryset
 from master_data.pdf_builder import pdf_http_response, render_report_payload_to_pdf
+from reports.section_registry import (
+    _handle_account_groups,
+    _handle_coverage_list,
+    _handle_daily_activity,
+    _handle_planned_vs_unplanned,
+    _handle_unsuccessful_visits,
+    _handle_visit_history,
+    extract_visit_notes,
+)
 from reports.services import calculate_variance, get_performance_overview_data
 from reports.visit_analytics import (
     ACTIVE_ELIGIBLE_ACCOUNT_Q,
@@ -29,6 +38,7 @@ EXPORT_SECTION_CHOICES = [
     ('daily', 'النشاط اليومي للزيارات'),
     ('coverage_list', 'قائمة التغطية والحسابات (حسب المجموعات)'),
     ('visit_details', 'تفاصيل الزيارات على مستوى الحساب'),
+    ('unsuccessful_visits', 'الزيارات المنتهية غير الناجحة'),
 ]
 DEFAULT_EXPORT_SECTIONS = [
     'summary',
@@ -36,8 +46,52 @@ DEFAULT_EXPORT_SECTIONS = [
     'groups',
     'daily',
     'coverage_list',
+    'visit_details',
+    'unsuccessful_visits',
 ]
 VALID_EXPORT_SECTIONS = {k for k, _ in EXPORT_SECTION_CHOICES} | {'visited_accounts', 'unvisited_accounts'}
+
+
+def _visit_outcome_label(v):
+    elig = getattr(v, 'outcome_eligibility', '') or ''
+    if elig == 'unsuccessful':
+        return 'غير ناجحة'
+    if elig == 'counted':
+        return 'ناجحة'
+    if getattr(v, 'status', '') == 'finished':
+        return 'مكتملة'
+    return '—'
+
+
+def _extract_visit_notes(v):
+    return extract_visit_notes(v)
+
+
+def _serialize_unsuccessful_visit_row(v):
+    area_name = '–'
+    brick_name = '–'
+    if v.contact:
+        area_name = v.contact.area.name if v.contact.area else (v.contact.brick.parent.name if (v.contact.brick and v.contact.brick.parent) else '–')
+        brick_name = v.contact.brick.name if v.contact.brick else '–'
+    rep_name = (v.owner.name or v.owner.username) if v.owner else '–'
+    template_name = (v.template.display_name_ar or v.template.name) if v.template else '–'
+    return {
+        'id': v.id,
+        'serial_num': v.serial_num,
+        'visit_url': reverse('visit_detail', args=[v.pk]),
+        'date': v.date.isoformat() if v.date else '—',
+        'contact_name': v.contact.name if v.contact else '–',
+        'contact_code': (v.contact.code or f"#{v.contact.serial_num}") if v.contact else '',
+        'contact_url': reverse('contact_detail', args=[v.contact_id]) if v.contact_id else '',
+        'account_type': (v.contact.account_type or 'غير مصنف') if v.contact else '–',
+        'area_name': area_name,
+        'brick_name': brick_name,
+        'rep_name': rep_name,
+        'template_name': template_name,
+        'is_planned': 'مخططة' if v.is_planned else 'غير مخططة',
+        'duration_mins': round((v.duration or 0) / 60.0, 1),
+        'notes': _extract_visit_notes(v),
+    }
 
 
 def _serialize_account_row(c):
@@ -89,13 +143,20 @@ def performance_overview(request):
     analytics = data['analytics']
 
     initial_tab = (request.GET.get('accounts_tab') or 'visited').strip().lower()
-    if initial_tab not in ('visited', 'unvisited', 'all'):
+    if initial_tab not in ('visited', 'unvisited', 'all', 'unsuccessful'):
         initial_tab = 'visited'
-    initial_accounts_qs = VisitAnalyticsService.get_accounts_drilldown_queryset(
-        request.user, rf, tab=initial_tab
-    )
-    acc_paginator, acc_page = paginate_queryset(request, initial_accounts_qs, default_per_page=15, max_per_page=100)
-    initial_accounts = [_serialize_account_row(c) for c in acc_page.object_list]
+    if initial_tab == 'unsuccessful':
+        initial_accounts_qs = VisitAnalyticsService.get_unsuccessful_visits_queryset(request.user, rf)
+        acc_paginator, acc_page = paginate_queryset(request, initial_accounts_qs, default_per_page=15, max_per_page=100)
+        initial_accounts = []
+        initial_unsuccessful_visits = [_serialize_unsuccessful_visit_row(v) for v in acc_page.object_list]
+    else:
+        initial_accounts_qs = VisitAnalyticsService.get_accounts_drilldown_queryset(
+            request.user, rf, tab=initial_tab
+        )
+        acc_paginator, acc_page = paginate_queryset(request, initial_accounts_qs, default_per_page=15, max_per_page=100)
+        initial_accounts = [_serialize_account_row(c) for c in acc_page.object_list]
+        initial_unsuccessful_visits = []
 
     can_view_sales = has_perm_or_admin(request.user, 'sales:orders/list') or has_perm_or_admin(request.user, 'sales:collections/list')
     can_export_overview = has_perm_or_admin(request.user, 'performance:overview/export')
@@ -128,9 +189,18 @@ def performance_overview(request):
         'start_date': rf['start_date_str'],
         'end_date': rf['end_date_str'],
         'selected_rep': rf['rep_id'] or '',
+        'selected_rep_ids': rf.get('selected_rep_ids') or [],
+        'selected_rep_items': rf.get('selected_rep_items') or [],
+        'rep_options': rf.get('rep_options') or [],
         'selected_area': rf['area_ids'][0] if len(rf['area_ids']) == 1 else '',
         'selected_area_ids': rf['area_ids'],
+        'selected_area_id_strs': rf.get('selected_area_ids') or [],
+        'selected_area_items': rf.get('selected_area_items') or [],
+        'area_options': rf.get('area_options') or [],
         'selected_brick_ids': rf['brick_ids'],
+        'selected_brick_id_strs': rf.get('selected_brick_ids') or [],
+        'selected_brick_items': rf.get('selected_brick_items') or [],
+        'brick_options': rf.get('brick_options') or [],
         'selected_group_code': rf['selected_group_code'],
         'selected_account_types': rf['account_types'],
         'selected_account_type': rf['account_types'][0] if rf['account_types'] else '',
@@ -152,6 +222,7 @@ def performance_overview(request):
         'chart_payload_json': json.dumps(chart_payload, ensure_ascii=False),
         'initial_tab': initial_tab,
         'initial_accounts': initial_accounts,
+        'initial_unsuccessful_visits': initial_unsuccessful_visits,
         'initial_accounts_total': acc_paginator.count,
         'initial_accounts_pages': acc_paginator.num_pages,
         'export_section_choices': EXPORT_SECTION_CHOICES,
@@ -199,6 +270,35 @@ def performance_overview_accounts_api(request):
 
 @login_required
 @require_permission('performance:overview/view')
+def performance_overview_unsuccessful_visits_api(request):
+    """
+    Strictly scoped AJAX endpoint returning completed unsuccessful visits
+    (`UNSUCCESSFUL_FINISHED_VISIT_Q`) for the active period and filters.
+    """
+    rf = resolve_performance_filters(request, default_preset='this_month', include_ui_options=False)
+    search_q = (request.GET.get('q') or '').strip()
+
+    qs = VisitAnalyticsService.get_unsuccessful_visits_queryset(
+        request.user, rf, search_q=search_q
+    )
+    paginator, page_obj = paginate_queryset(request, qs, default_per_page=15, max_per_page=100)
+    rows = [_serialize_unsuccessful_visit_row(v) for v in page_obj.object_list]
+
+    return JsonResponse({
+        'success': True,
+        'tab': 'unsuccessful',
+        'page': page_obj.number,
+        'num_pages': paginator.num_pages,
+        'per_page': paginator.per_page,
+        'total_count': paginator.count,
+        'has_previous': page_obj.has_previous(),
+        'has_next': page_obj.has_next(),
+        'rows': rows,
+    })
+
+
+@login_required
+@require_permission('performance:overview/view')
 def performance_contacts_search_api(request):
     """
     Scoped live account search for Performance Overview & Reports customer pickers.
@@ -233,14 +333,173 @@ def performance_contacts_search_api(request):
     return JsonResponse({'results': results})
 
 
+def build_performance_overview_export_payload(
+    user,
+    rf,
+    ordered_sections=None,
+    coverage_tab='all',
+    selected_group_keys=None,
+):
+    """
+    Canonical report payload builder for Performance Overview exports.
+    Reuses `reports.section_registry` handlers directly so `performance/overview/`
+    and `reports/` routes share ONE single source of truth for data, columns,
+    groupings, totals, and unsuccessful-visit classification, and BOTH PDF and
+    Excel renderers consume this exact payload verbatim.
+    """
+    if not ordered_sections:
+        ordered_sections = list(DEFAULT_EXPORT_SECTIONS)
+    if coverage_tab not in ('visited', 'unvisited', 'all'):
+        coverage_tab = 'all'
+
+    data = get_performance_overview_data(
+        user,
+        rf['start_date'],
+        rf['end_date'],
+        rf['prior_start'],
+        rf['prior_end'],
+        filters=rf,
+    )
+    analytics = data['analytics']
+    cur = data['current']
+    prior = data['prior']
+    acc_sum = analytics['accounts_summary']
+
+    shared_ctx = {
+        'analytics': analytics,
+        'coverage_tab': coverage_tab,
+        'selected_export_groups': selected_group_keys,
+    }
+    sections_payload = []
+
+    if 'summary' in ordered_sections:
+        prior_an = data.get('prior_analytics') or {}
+        prior_acc = prior_an.get('accounts_summary') or {}
+
+        def _srow(metric, cur_v, pri_v, note):
+            var = calculate_variance(cur_v, pri_v)
+            return {'metric': metric, 'val': cur_v, 'prior': pri_v, 'variance': f"{var}%", 'note': note}
+
+        summary_rows = [
+            _srow('أيام العمل الفعلية', analytics['working_days'], prior_an.get('working_days', 0), f"من {analytics['calendar_days']} يوم تقويمي"),
+            _srow('إجمالي الزيارات المكتملة', analytics['total_completed_visits'], prior_an.get('total_completed_visits', 0), f"مخططة: {analytics['planned_completed']} ({analytics['planned_share_pct']}%) | غير مخططة: {analytics['unplanned_completed']} ({analytics['unplanned_share_pct']}%)"),
+            _srow('الزيارات المنتهية غير الناجحة', analytics.get('unsuccessful_finished_visits', 0), prior_an.get('unsuccessful_finished_visits', 0), 'إحصائية منفصلة غير محتسبة ضمن الزيارات الناجحة أو التغطية'),
+            {
+                'metric': 'نسبة المخطط مقابل غير المخطط',
+                'val': f"{analytics['planned_share_pct']}% / {analytics['unplanned_share_pct']}%",
+                'prior': f"{prior_an.get('planned_share_pct', 0.0)}% / {prior_an.get('unplanned_share_pct', 0.0)}%",
+                'variance': '—',
+                'note': f"مخططة {analytics['planned_share_pct']}% مقابل غير مخططة {analytics['unplanned_share_pct']}% من المكتملة",
+            },
+            _srow('الزيارات المخططة المكتملة', analytics['planned_completed'], prior_an.get('planned_completed', 0), f"نسبة تحقيق الخطة: {analytics['plan_completion_pct']}%"),
+            _srow('الزيارات المخططة غير المكتملة', analytics['planned_incomplete'], prior_an.get('planned_incomplete', 0), 'المخططة غير المبدوءة والجارية غير المنتهية'),
+            _srow('إجمالي الزيارات المخططة', analytics['planned_total'], prior_an.get('planned_total', 0), 'مكتملة + غير مكتملة'),
+            _srow('الزيارات غير المخططة (المكتملة)', analytics['unplanned_completed'], prior_an.get('unplanned_completed', 0), f"جارية الآن: {analytics['unplanned_in_progress']}"),
+            _srow('متوسط الزيارات / يوم عمل', analytics['avg_visits_per_working_day'], prior_an.get('avg_visits_per_working_day', 0.0), 'المكتملة ÷ أيام العمل الفعلية'),
+            _srow('متوسط الزيارات / يوم تقويمي', analytics['avg_visits_per_calendar_day'], prior_an.get('avg_visits_per_calendar_day', 0.0), 'المكتملة ÷ أيام الفترة'),
+            _srow('إجمالي الحسابات المستهدفة', acc_sum['eligible_accounts'], prior_acc.get('eligible_accounts', 0), 'الحسابات النشطة ضمن النطاق والفلاتر'),
+            _srow('الحسابات المزارة', acc_sum['visited_accounts'], prior_acc.get('visited_accounts', 0), f"نسبة التغطية: {acc_sum['coverage_pct']}%"),
+            *([_srow('الحسابات غير المزارة', acc_sum['unvisited_accounts'], prior_acc.get('unvisited_accounts', 0), 'المستهدفة − المزارة')] if not rf.get('contact_id') else []),
+            _srow('معدل التكرار (Frequency)', acc_sum['visit_frequency'], prior_acc.get('visit_frequency', 0.0), 'متوسط الزيارات لكل حساب مزار'),
+            _srow('متوسط مدة الزيارة (دقيقة)', analytics['avg_visit_duration_mins'], prior_an.get('avg_visit_duration_mins', 0.0), f"متوسط ساعات اليوم: {analytics['avg_working_hours']} س"),
+            _srow('الزيارات المزدوجة', analytics['double_visits'], prior_an.get('double_visits', 0), f"{analytics['double_visits_pct']}%"),
+            _srow('مرات شرح المنتجات (Detailing)', cur['detailing_count'], prior['detailing_count'], f"متوسط: {cur['avg_detailing']}"),
+            _srow('المصروفات الميدانية (ج.م)', float(cur['expenses_total']), float(prior['expenses_total']), 'إجمالي نفقات الزيارات'),
+        ]
+        if has_perm_or_admin(user, 'sales:orders/list'):
+            summary_rows.append(_srow('قيمة أوامر البيع (ج.م)', float(cur['sales_total']), float(prior['sales_total']), f"{cur['sales_count']} أمر بيع"))
+        if has_perm_or_admin(user, 'sales:collections/list'):
+            summary_rows.append(_srow('إجمالي التحصيلات (ج.م)', float(cur['collections_total']), float(prior['collections_total']), f"{cur['collections_count']} سند تحصيل"))
+
+        sections_payload.append({
+            'key': 'summary',
+            'kind': 'table',
+            'sheet_title': 'ملخص الأداء',
+            'title': 'ملخص مؤشرات الأداء والزيارات',
+            'columns': [
+                {'header': 'المؤشر', 'key': 'metric', 'width': 32, 'align': 'right'},
+                {'header': 'الفترة الحالية', 'key': 'val', 'width': 16, 'align': 'center'},
+                {'header': 'الفترة السابقة', 'key': 'prior', 'width': 16, 'align': 'center'},
+                {'header': 'نسبة التغير %', 'key': 'variance', 'width': 15, 'align': 'center'},
+                {'header': 'التفاصيل / الملاحظة', 'key': 'note', 'width': 42, 'align': 'right'},
+            ],
+            'rows': summary_rows,
+        })
+
+    if 'planned_unplanned' in ordered_sections:
+        sections_payload.append(_handle_planned_vs_unplanned(user, rf, shared_ctx))
+
+    if 'groups' in ordered_sections:
+        sections_payload.append(_handle_account_groups(user, rf, shared_ctx))
+
+    if 'daily' in ordered_sections:
+        sections_payload.append(_handle_daily_activity(user, rf, shared_ctx))
+
+    validated_groups_logged = []
+    if 'coverage_list' in ordered_sections:
+        cov_sec = _handle_coverage_list(user, rf, shared_ctx)
+        validated_groups_logged = cov_sec.get('selected_group_keys') or []
+        sections_payload.append(cov_sec)
+
+    # Backward compatibility for callers requesting legacy visited_accounts / unvisited_accounts keys
+    if 'visited_accounts' in ordered_sections and 'coverage_list' not in ordered_sections:
+        cov_v = _handle_coverage_list(user, rf, {
+            **shared_ctx,
+            'coverage_tab': 'visited',
+            'coverage_sheet_title': 'الحسابات المزارة',
+            'coverage_section_key': 'visited_accounts',
+        })
+        cov_v['title'] = f"الحسابات المزارة ({cov_v['total_accounts']})"
+        validated_groups_logged = cov_v.get('selected_group_keys') or validated_groups_logged
+        sections_payload.append(cov_v)
+
+    if 'unvisited_accounts' in ordered_sections and 'coverage_list' not in ordered_sections:
+        cov_u = _handle_coverage_list(user, rf, {
+            **shared_ctx,
+            'coverage_tab': 'unvisited',
+            'coverage_sheet_title': 'الحسابات غير المزارة',
+            'coverage_section_key': 'unvisited_accounts',
+        })
+        cov_u['title'] = f"الحسابات غير المزارة ({cov_u['total_accounts']})"
+        validated_groups_logged = cov_u.get('selected_group_keys') or validated_groups_logged
+        sections_payload.append(cov_u)
+
+    if 'visit_details' in ordered_sections:
+        sections_payload.append(_handle_visit_history(user, rf, shared_ctx))
+
+    if 'unsuccessful_visits' in ordered_sections:
+        sections_payload.append(_handle_unsuccessful_visits(user, rf, shared_ctx))
+
+    payload = {
+        'slug': 'performance-overview',
+        'title': 'تقرير الأداء الميداني وتغطية الزيارات',
+        'period_label': f"{rf['period_label']} ({rf['start_date_str']} → {rf['end_date_str']})",
+        'filter_summary': rf['filter_summary'],
+        'filename_prefix': f"performance_overview_{rf['start_date_str']}_to_{rf['end_date_str']}",
+        'date_range': {'start_date': rf['start_date_str'], 'end_date': rf['end_date_str']},
+        'applied_filters': {
+            'rep_ids': list(rf.get('rep_ids') or []),
+            'area_ids': list(rf.get('area_ids') or []),
+            'brick_ids': list(rf.get('brick_ids') or []),
+            'account_status': rf.get('account_status'),
+            'contact_id': rf.get('contact_id'),
+            'group_code': rf.get('selected_group_code') or '',
+            'coverage_tab': coverage_tab,
+            'selected_groups': validated_groups_logged,
+        },
+        'sections': sections_payload,
+    }
+    return payload, validated_groups_logged
+
+
 @login_required
 @require_permission('performance:overview/export')
 def performance_overview_export(request):
     """
     Selective multi-section RTL Excel (.xlsx) & PDF export for Performance Overview.
-    Supports dynamic Account Group selection for Coverage List with 100% DataScope parity,
-    single-sheet grouped Excel layout (Decision 1), visually grouped PDF layout,
-    date-range safeguard, and SecurityAuditLog recording.
+    Uses `build_performance_overview_export_payload` so PDF & Excel consume ONE
+    identical canonical payload backed by the same `reports.section_registry`
+    handlers as `/reports/`.
     """
     rf = resolve_performance_filters(request, default_preset='this_month', include_ui_options=False)
     span_days = (rf['end_date'] - rf['start_date']).days + 1
@@ -300,242 +559,13 @@ def performance_overview_export(request):
                     expanded_g.append(part)
         selected_group_keys = expanded_g
 
-    data = get_performance_overview_data(
+    payload, validated_groups_logged = build_performance_overview_export_payload(
         request.user,
-        rf['start_date'],
-        rf['end_date'],
-        rf['prior_start'],
-        rf['prior_end'],
-        filters=rf,
+        rf,
+        ordered_sections=ordered_sections,
+        coverage_tab=coverage_tab,
+        selected_group_keys=selected_group_keys,
     )
-    analytics = data['analytics']
-    cur = data['current']
-    prior = data['prior']
-    acc_sum = analytics['accounts_summary']
-
-    sections_payload = []
-
-    if 'summary' in ordered_sections:
-        prior_an = data.get('prior_analytics') or {}
-        prior_acc = prior_an.get('accounts_summary') or {}
-
-        def _srow(metric, cur_v, pri_v, note):
-            var = calculate_variance(cur_v, pri_v)
-            return {'metric': metric, 'val': cur_v, 'prior': pri_v, 'variance': f"{var}%", 'note': note}
-
-        summary_rows = [
-            _srow('أيام العمل الفعلية', analytics['working_days'], prior_an.get('working_days', 0), f"من {analytics['calendar_days']} يوم تقويمي"),
-            _srow('إجمالي الزيارات المكتملة', analytics['total_completed_visits'], prior_an.get('total_completed_visits', 0), f"مخططة: {analytics['planned_completed']} ({analytics['planned_share_pct']}%) | غير مخططة: {analytics['unplanned_completed']} ({analytics['unplanned_share_pct']}%)"),
-            _srow('الزيارات المنتهية غير الناجحة', analytics.get('unsuccessful_finished_visits', 0), prior_an.get('unsuccessful_finished_visits', 0), 'إحصائية منفصلة غير محتسبة ضمن الزيارات الناجحة أو التغطية'),
-            {
-                'metric': 'نسبة المخطط مقابل غير المخطط',
-                'val': f"{analytics['planned_share_pct']}% / {analytics['unplanned_share_pct']}%",
-                'prior': f"{prior_an.get('planned_share_pct', 0.0)}% / {prior_an.get('unplanned_share_pct', 0.0)}%",
-                'variance': '—',
-                'note': f"مخططة {analytics['planned_share_pct']}% مقابل غير مخططة {analytics['unplanned_share_pct']}% من المكتملة",
-            },
-            _srow('الزيارات المخططة المكتملة', analytics['planned_completed'], prior_an.get('planned_completed', 0), f"نسبة تحقيق الخطة: {analytics['plan_completion_pct']}%"),
-            _srow('الزيارات المخططة غير المكتملة', analytics['planned_incomplete'], prior_an.get('planned_incomplete', 0), 'المخططة غير المبدوءة والجارية غير المنتهية'),
-            _srow('إجمالي الزيارات المخططة', analytics['planned_total'], prior_an.get('planned_total', 0), 'مكتملة + غير مكتملة'),
-            _srow('الزيارات غير المخططة (المكتملة)', analytics['unplanned_completed'], prior_an.get('unplanned_completed', 0), f"جارية الآن: {analytics['unplanned_in_progress']}"),
-            _srow('متوسط الزيارات / يوم عمل', analytics['avg_visits_per_working_day'], prior_an.get('avg_visits_per_working_day', 0.0), 'المكتملة ÷ أيام العمل الفعلية'),
-            _srow('متوسط الزيارات / يوم تقويمي', analytics['avg_visits_per_calendar_day'], prior_an.get('avg_visits_per_calendar_day', 0.0), 'المكتملة ÷ أيام الفترة'),
-            _srow('إجمالي الحسابات المستهدفة', acc_sum['eligible_accounts'], prior_acc.get('eligible_accounts', 0), 'الحسابات النشطة ضمن النطاق والفلاتر'),
-            _srow('الحسابات المزارة', acc_sum['visited_accounts'], prior_acc.get('visited_accounts', 0), f"نسبة التغطية: {acc_sum['coverage_pct']}%"),
-            *([_srow('الحسابات غير المزارة', acc_sum['unvisited_accounts'], prior_acc.get('unvisited_accounts', 0), 'المستهدفة − المزارة')] if not rf.get('contact_id') else []),
-            _srow('معدل التكرار (Frequency)', acc_sum['visit_frequency'], prior_acc.get('visit_frequency', 0.0), 'متوسط الزيارات لكل حساب مزار'),
-            _srow('متوسط مدة الزيارة (دقيقة)', analytics['avg_visit_duration_mins'], prior_an.get('avg_visit_duration_mins', 0.0), f"متوسط ساعات اليوم: {analytics['avg_working_hours']} س"),
-            _srow('الزيارات المزدوجة', analytics['double_visits'], prior_an.get('double_visits', 0), f"{analytics['double_visits_pct']}%"),
-            _srow('مرات شرح المنتجات (Detailing)', cur['detailing_count'], prior['detailing_count'], f"متوسط: {cur['avg_detailing']}"),
-            _srow('المصروفات الميدانية (ج.م)', float(cur['expenses_total']), float(prior['expenses_total']), 'إجمالي نفقات الزيارات'),
-        ]
-        if has_perm_or_admin(request.user, 'sales:orders/list'):
-            summary_rows.append(_srow('قيمة أوامر البيع (ج.م)', float(cur['sales_total']), float(prior['sales_total']), f"{cur['sales_count']} أمر بيع"))
-        if has_perm_or_admin(request.user, 'sales:collections/list'):
-            summary_rows.append(_srow('إجمالي التحصيلات (ج.م)', float(cur['collections_total']), float(prior['collections_total']), f"{cur['collections_count']} سند تحصيل"))
-
-        sections_payload.append({
-            'kind': 'table',
-            'sheet_title': 'ملخص الأداء',
-            'title': 'ملخص مؤشرات الأداء والزيارات',
-            'columns': [
-                {'header': 'المؤشر', 'key': 'metric', 'width': 32, 'align': 'right'},
-                {'header': 'الفترة الحالية', 'key': 'val', 'width': 16, 'align': 'center'},
-                {'header': 'الفترة السابقة', 'key': 'prior', 'width': 16, 'align': 'center'},
-                {'header': 'نسبة التغير %', 'key': 'variance', 'width': 15, 'align': 'center'},
-                {'header': 'التفاصيل / الملاحظة', 'key': 'note', 'width': 42, 'align': 'right'},
-            ],
-            'rows': summary_rows,
-        })
-
-    if 'planned_unplanned' in ordered_sections:
-        pu_rows = [
-            {'cat': 'الزيارات المخططة', 'sub': 'مخططة مكتملة', 'cnt': analytics['planned_completed'], 'pct': f"{analytics['plan_completion_pct']}% من المخطط"},
-            {'cat': 'الزيارات المخططة', 'sub': 'مخططة غير مكتملة', 'cnt': analytics['planned_incomplete'], 'pct': f"{round(100.0 - analytics['plan_completion_pct'], 1) if analytics['planned_total'] else 0.0}% من المخطط"},
-            {'cat': 'الزيارات المخططة', 'sub': 'إجمالي الزيارات المخططة', 'cnt': analytics['planned_total'], 'pct': '100%'},
-            {'cat': 'الزيارات غير المخططة', 'sub': 'غير مخططة مكتملة', 'cnt': analytics['unplanned_completed'], 'pct': f"{analytics['unplanned_share_pct']}% من المكتملة"},
-            {'cat': 'الزيارات غير المخططة', 'sub': 'غير مخططة جارية الآن', 'cnt': analytics['unplanned_in_progress'], 'pct': 'خارج إجمالي المكتملة'},
-            {'cat': 'الإجمالي العام', 'sub': 'إجمالي الزيارات المكتملة (مخططة + غير مخططة)', 'cnt': analytics['total_completed_visits'], 'pct': '100%'},
-        ]
-        sections_payload.append({
-            'kind': 'table',
-            'sheet_title': 'المخطط وغير المخطط',
-            'title': 'تحليل الزيارات المخططة مقابل غير المخططة',
-            'columns': [
-                {'header': 'التصنيف', 'key': 'cat', 'width': 24, 'align': 'right'},
-                {'header': 'البند', 'key': 'sub', 'width': 38, 'align': 'right'},
-                {'header': 'العدد', 'key': 'cnt', 'width': 14, 'align': 'center'},
-                {'header': 'النسبة / الملاحظة', 'key': 'pct', 'width': 26, 'align': 'center'},
-            ],
-            'rows': pu_rows,
-        })
-
-    if 'groups' in ordered_sections:
-        grp_rows = [
-            {
-                'name': g['name'],
-                'types': '، '.join(g['account_types']) if g['account_types'] else 'غير محدد',
-                'planned_completed': g['planned_completed'],
-                'planned_incomplete': g['planned_incomplete'],
-                'planned_total': g['planned_total'],
-                'plan_pct': g['plan_completion_pct'],
-                'unplanned_completed': g['unplanned_completed'],
-                'total_completed': g['total_completed'],
-                'eligible': g['eligible_accounts'],
-                'visited': g['visited_accounts'],
-                'unvisited': g['unvisited_accounts'],
-                'cov_pct': g['coverage_pct'],
-            }
-            for g in analytics['all_group_rows']
-        ]
-        sections_payload.append({
-            'kind': 'table',
-            'sheet_title': 'مجموعات الحسابات',
-            'title': 'إحصائيات مجموعات أنواع الحسابات',
-            'columns': [
-                {'header': 'المجموعة', 'key': 'name', 'width': 22, 'align': 'right'},
-                {'header': 'الأنواع المشمولة', 'key': 'types', 'width': 26, 'align': 'right'},
-                {'header': 'مخطط مكتمل', 'key': 'planned_completed', 'width': 13, 'align': 'center'},
-                {'header': 'مخطط غير مكتمل', 'key': 'planned_incomplete', 'width': 14, 'align': 'center'},
-                {'header': 'إجمالي المخطط', 'key': 'planned_total', 'width': 13, 'align': 'center'},
-                {'header': 'تحقيق الخطة %', 'key': 'plan_pct', 'width': 13, 'align': 'center', 'format': '0.0', 'pdf_format': 'percent'},
-                {'header': 'غير مخطط', 'key': 'unplanned_completed', 'width': 12, 'align': 'center'},
-                {'header': 'المكتملة', 'key': 'total_completed', 'width': 12, 'align': 'center'},
-                {'header': 'المستهدفة', 'key': 'eligible', 'width': 12, 'align': 'center'},
-                {'header': 'المزارة', 'key': 'visited', 'width': 11, 'align': 'center'},
-                {'header': 'غير المزارة', 'key': 'unvisited', 'width': 12, 'align': 'center'},
-                {'header': 'التغطية %', 'key': 'cov_pct', 'width': 12, 'align': 'center', 'format': '0.0', 'pdf_format': 'percent'},
-            ],
-            'rows': grp_rows,
-        })
-
-    if 'daily' in ordered_sections:
-        sections_payload.append({
-            'kind': 'table',
-            'sheet_title': 'النشاط اليومي',
-            'title': 'النشاط اليومي للزيارات خلال الفترة المحددة',
-            'columns': [
-                {'header': 'التاريخ', 'key': 'date', 'width': 14, 'align': 'center'},
-                {'header': 'اليوم', 'key': 'weekday_ar', 'width': 14, 'align': 'center'},
-                {'header': 'مخططة مكتملة', 'key': 'planned_completed', 'width': 16, 'align': 'center'},
-                {'header': 'غير مخططة مكتملة', 'key': 'unplanned_completed', 'width': 18, 'align': 'center'},
-                {'header': 'إجمالي المكتملة', 'key': 'total_completed', 'width': 16, 'align': 'center'},
-                {'header': 'مخططة غير مكتملة', 'key': 'planned_incomplete', 'width': 18, 'align': 'center'},
-                {'header': 'إجمالي المخططة', 'key': 'total_planned', 'width': 15, 'align': 'center'},
-            ],
-            'rows': analytics['daily_series'],
-        })
-
-    account_cols = [
-        {'header': 'الكود', 'key': 'code', 'width': 12, 'align': 'center'},
-        {'header': 'اسم الحساب', 'key': 'name', 'width': 30, 'align': 'right'},
-        {'header': 'نوع الحساب', 'key': 'account_type', 'width': 16, 'align': 'center'},
-        {'header': 'الحالة', 'key': 'status_ar', 'width': 13, 'align': 'center'},
-        {'header': 'المحافظة', 'key': 'area_name', 'width': 16, 'align': 'right'},
-        {'header': 'الخط الجغرافي', 'key': 'brick_name', 'width': 16, 'align': 'right'},
-        {'header': 'المندوب', 'key': 'rep_name', 'width': 18, 'align': 'right'},
-        {'header': 'التغطية', 'key': 'visit_status_ar', 'width': 12, 'align': 'center'},
-        {'header': 'الزيارات المكتملة', 'key': 'completed_visits', 'width': 14, 'align': 'center'},
-        {'header': 'آخر زيارة', 'key': 'last_visit_date', 'width': 14, 'align': 'center'},
-    ]
-
-    validated_groups_logged = []
-    if 'coverage_list' in ordered_sections:
-        cov_bundle = VisitAnalyticsService.get_grouped_coverage_accounts(
-            request.user, rf, tab=coverage_tab, selected_group_keys=selected_group_keys
-        )
-        validated_groups_logged = cov_bundle['selected_group_keys']
-        tab_lbl = {'visited': 'الحسابات المزارة', 'unvisited': 'الحسابات غير المزارة', 'all': 'كافة الحسابات المستهدفة'}[coverage_tab]
-        sections_payload.append({
-            'kind': 'grouped_table',
-            'sheet_title': 'قائمة التغطية',
-            'title': f"قائمة التغطية والحسابات — {tab_lbl}",
-            'columns': account_cols,
-            'groups': cov_bundle['groups'],
-            'empty_message': 'لا توجد حسابات مطابقة في المجموعات والفلاتر المحددة.',
-        })
-
-    # Backward compatibility for callers requesting legacy visited_accounts / unvisited_accounts keys
-    if 'visited_accounts' in ordered_sections and 'coverage_list' not in ordered_sections:
-        cov_v = VisitAnalyticsService.get_grouped_coverage_accounts(
-            request.user, rf, tab='visited', selected_group_keys=selected_group_keys
-        )
-        sections_payload.append({
-            'kind': 'grouped_table',
-            'sheet_title': 'الحسابات المزارة',
-            'title': f"الحسابات المزارة ({cov_v['total_accounts']})",
-            'columns': account_cols,
-            'groups': cov_v['groups'],
-        })
-    if 'unvisited_accounts' in ordered_sections and 'coverage_list' not in ordered_sections:
-        cov_u = VisitAnalyticsService.get_grouped_coverage_accounts(
-            request.user, rf, tab='unvisited', selected_group_keys=selected_group_keys
-        )
-        sections_payload.append({
-            'kind': 'grouped_table',
-            'sheet_title': 'الحسابات غير المزارة',
-            'title': f"الحسابات غير المزارة ({cov_u['total_accounts']})",
-            'columns': account_cols,
-            'groups': cov_u['groups'],
-        })
-
-    if 'visit_details' in ordered_sections:
-        details_qs = VisitAnalyticsService.get_account_visit_details_queryset(request.user, rf)
-        visit_rows = [
-            {
-                'date': v.date.isoformat() if v.date else '',
-                'contact_name': v.contact.name if v.contact else '–',
-                'account_type': (v.contact.account_type or 'غير مصنف') if v.contact else '–',
-                'rep_name': (v.owner.name or v.owner.username) if v.owner else '–',
-                'is_planned': 'مخططة' if v.is_planned else 'غير مخططة',
-                'status_ar': v.get_status_display(),
-                'duration_mins': round((v.duration or 0) / 60.0, 1),
-            }
-            for v in details_qs.iterator(chunk_size=500)
-        ]
-        sections_payload.append({
-            'kind': 'table',
-            'sheet_title': 'تفاصيل الزيارات',
-            'title': 'سجل الزيارات التفصيلي على مستوى الحساب',
-            'columns': [
-                {'header': 'التاريخ', 'key': 'date', 'width': 13, 'align': 'center'},
-                {'header': 'الحساب', 'key': 'contact_name', 'width': 28, 'align': 'right'},
-                {'header': 'نوع الحساب', 'key': 'account_type', 'width': 16, 'align': 'center'},
-                {'header': 'المندوب', 'key': 'rep_name', 'width': 20, 'align': 'right'},
-                {'header': 'النوع', 'key': 'is_planned', 'width': 13, 'align': 'center'},
-                {'header': 'الحالة', 'key': 'status_ar', 'width': 14, 'align': 'center'},
-                {'header': 'المدة (دقيقة)', 'key': 'duration_mins', 'width': 14, 'align': 'center'},
-            ],
-            'rows': visit_rows,
-        })
-
-    payload = {
-        'title': 'تقرير الأداء الميداني وتغطية الزيارات',
-        'period_label': f"{rf['period_label']} ({rf['start_date_str']} → {rf['end_date_str']})",
-        'filter_summary': rf['filter_summary'],
-        'filename_prefix': f"performance_overview_{rf['start_date_str']}_to_{rf['end_date_str']}",
-        'sections': sections_payload,
-    }
 
     AuditLogService.log(
         action_type='REPORT_EXPORTED',

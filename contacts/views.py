@@ -4,6 +4,7 @@ from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_POST
 from django.contrib import messages
+from django.db import transaction
 from django.db.models import Q, ProtectedError
 from django.http import JsonResponse, HttpResponse
 from django.core.paginator import Paginator
@@ -502,20 +503,28 @@ def contacts_list(request):
 
 @require_permission('contacts:contacts/view')
 def contact_detail(request, pk):
-    contact = get_object_or_404(
-        Contact.objects.select_related('area', 'created_by', 'parent_org')
-        .prefetch_related('addresses__area', 'assigned_team', 'branches', 'communication_methods'),
-        pk=pk
+    base_qs = (
+        Contact.objects.select_related('area', 'brick', 'created_by', 'parent_org')
+        .prefetch_related('addresses__area', 'addresses__area__parent', 'addresses__brick', 'addresses__brick__parent', 'assigned_team', 'branches', 'communication_methods')
     )
-    if not can_user_access_object(request.user, contact, 'view'):
-        return render_forbidden_response(request, "لا يمكنك عرض جهة الاتصال خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
+    scoped_contacts = get_scoped_queryset(base_qs, request.user, 'contact')
+    contact = scoped_contacts.filter(pk=pk).first()
+    if contact is None:
+        if request.user.is_superuser or getattr(request.user, 'is_super_admin', False):
+            get_object_or_404(base_qs, pk=pk)
+        return render_forbidden_response(
+            request,
+            message="لا يمكنك عرض جهة الاتصال خارج نطاق منطقتك الجغرافية أو صلاحيتك.",
+            perm_codename='contacts:contacts/view',
+        )
 
     ALLOWED_TABS = ['overview', 'activities', 'sales', 'purchases', 'attachments', 'todos', 'tasks']
     active_tab = request.GET.get('tab', 'overview').strip().lower()
     if active_tab not in ALLOWED_TABS:
         active_tab = 'overview'
 
-    addresses = contact.addresses.all()
+    addresses = list(contact.addresses.select_related('area', 'area__parent', 'brick', 'brick__parent').order_by('-is_main', 'id'))
+    addresses_serialized = [_serialize_contact_address(a, contact.id) for a in addresses]
     comments = contact.comments.select_related('author').order_by('-created_at')
     attachments = contact.attachments.select_related('uploaded_by').order_by('-created_at')
     todos = contact.todos.select_related('created_by').order_by('is_completed', '-created_at')
@@ -553,9 +562,14 @@ def contact_detail(request, pk):
         po_qs = get_scoped_queryset(contact.purchase_orders.select_related('created_by'), request.user, 'purchaseorder')
         purchase_orders = po_qs.order_by('-created_at')[:20]
 
-    governorates = Area.objects.filter(area_type='governorate', is_company_area=False).order_by('name')
-    if not governorates.exists():
-        governorates = Area.objects.filter(is_company_area=False).order_by('name')
+    from accounts.scope_service import ScopeResolutionService
+    gov_list = list(ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts'))
+    gov_by_id = {g.id: g for g in gov_list}
+    for a in addresses:
+        eff_gov = (a.area.parent if (a.area and a.area.parent_id) else a.area) or (a.brick.parent if (a.brick and a.brick.parent_id) else None)
+        if eff_gov and eff_gov.id not in gov_by_id:
+            gov_by_id[eff_gov.id] = eff_gov
+    governorates = sorted(gov_by_id.values(), key=lambda g: g.name)
 
     can_edit_contact = (
         has_perm_or_admin(request.user, 'contacts:contacts/edit')
@@ -577,6 +591,7 @@ def contact_detail(request, pk):
         'can_manage_gold': can_manage_gold,
         'active_tab': active_tab,
         'addresses': addresses,
+        'addresses_serialized': addresses_serialized,
         'communication_methods': communication_methods,
         'comments': comments,
         'attachments': attachments,
@@ -1177,38 +1192,18 @@ def contact_edit(request, pk):
                         return render_edit_form(request, contact, errors={'addresses': 'معرف عنوان غير صالح'})
                     existing_addr = existing_addrs_by_id[int(raw_addr_id)]
 
-                card_area = Area.objects.filter(id=int(a_id)).first() if a_id and str(a_id).isdigit() else None
-                b_id = address_bricks[idx] if idx < len(address_bricks) else None
-                sub_name = address_sub_areas[idx] if idx < len(address_sub_areas) else ''
-                card_brick = None
-                if b_id and str(b_id).isdigit():
-                    card_brick = Area.objects.filter(id=int(b_id)).first()
-                elif sub_name and str(sub_name).isdigit():
-                    card_brick = Area.objects.filter(id=int(sub_name)).first()
-                elif sub_name and (card_area or contact.area):
-                    card_brick = Area.objects.filter(parent=(card_area or contact.area), name__iexact=sub_name.strip()).first()
-
-                # Scope check on brick (allow keeping an existing saved brick on this address)
-                if card_brick and not is_super_actor and allowed_brick_ids:
-                    already_on_addr = existing_addr and existing_addr.brick_id == card_brick.id
-                    already_on_contact = contact.brick_id == card_brick.id
-                    if card_brick.id not in allowed_brick_ids and not already_on_addr and not already_on_contact:
-                        messages.error(request, f"المنطقة الفرعية '{card_brick.name}' تقع خارج نطاقك الجغرافي.")
-                        return render_edit_form(request, contact, errors={'brick': 'منطقة فرعية خارج النطاق الجغرافي'})
-
-                # Fallback to saved contact area/brick if card fields were omitted untouched on submit
-                if not card_area and not card_brick:
-                    card_area = contact.area
-                    card_brick = contact.brick
-                elif card_brick and not card_area and card_brick.parent:
-                    card_area = card_brick.parent
-                elif card_area and card_area.parent:
-                    if not card_brick:
-                        card_brick = card_area
-                    card_area = card_area.parent
-
-                if card_brick:
-                    sub_name = card_brick.name
+                card_area, card_brick, sub_name, loc_err, _ = _resolve_and_validate_address_location(
+                    request.user,
+                    raw_area_id=a_id,
+                    raw_brick_id=address_bricks[idx] if idx < len(address_bricks) else '',
+                    raw_sub_area=address_sub_areas[idx] if idx < len(address_sub_areas) else '',
+                    existing_addr=existing_addr,
+                    contact=contact,
+                    allow_fallback_to_contact=True,
+                )
+                if loc_err:
+                    messages.error(request, loc_err)
+                    return render_edit_form(request, contact, errors={'brick': loc_err})
 
                 street = address_streets[idx] if idx < len(address_streets) else ''
                 title = address_titles[idx] if idx < len(address_titles) else ''
@@ -2037,90 +2032,429 @@ def contact_attachment_download(request, attachment_id):
     return _serve_contact_attachment(request, attachment_id, as_download=True)
 
 
+def _resolve_and_validate_address_location(
+    user,
+    raw_area_id='',
+    raw_brick_id='',
+    raw_sub_area='',
+    *,
+    existing_addr=None,
+    contact=None,
+    allow_fallback_to_contact=False,
+):
+    """
+    Canonical server-side Area / Brick validator shared by Contact Edit, Contact Detail
+    Add Address, and Contact Detail Edit Address.
+
+    Enforces:
+    - Scoped Governorate & Brick choices (`ScopeResolutionService`).
+    - Uniform validation errors that NEVER disclose whether an out-of-scope or
+      non-existent Area/Brick ID exists.
+    - Strict parent-child consistency (`brick.parent_id == area.id`).
+    - Preserves already-saved Area/Brick on an existing address when edited by an
+      authorized user keeping the existing assignment.
+
+    Returns `(area, brick, sub_area_text, error_message, http_status)`.
+    """
+    from accounts.scope_service import ScopeResolutionService
+
+    area_str = str(raw_area_id or '').strip()
+    brick_str = str(raw_brick_id or '').strip()
+    sub_str = str(raw_sub_area or '').strip()
+
+    # In contact_edit, `<select name="address_sub_area[]">` submits brick IDs when bricks exist
+    if not brick_str and sub_str.isdigit():
+        brick_str = sub_str
+        sub_str = ''
+
+    allowed_govs_qs = ScopeResolutionService.get_scoped_choices(user, 'governorates', 'contacts')
+    allowed_bricks_qs = ScopeResolutionService.get_scoped_choices(user, 'bricks', 'contacts')
+
+    existing_area_ids = set()
+    existing_brick_ids = set()
+    if existing_addr is not None:
+        if existing_addr.area_id:
+            existing_area_ids.add(existing_addr.area_id)
+        if existing_addr.brick_id:
+            existing_brick_ids.add(existing_addr.brick_id)
+            if existing_addr.brick and existing_addr.brick.parent_id:
+                existing_area_ids.add(existing_addr.brick.parent_id)
+    if contact is not None:
+        if contact.area_id:
+            existing_area_ids.add(contact.area_id)
+        if contact.brick_id:
+            existing_brick_ids.add(contact.brick_id)
+            if contact.brick and contact.brick.parent_id:
+                existing_area_ids.add(contact.brick.parent_id)
+
+    area = None
+    brick = None
+
+    if area_str:
+        if not area_str.isdigit():
+            return None, None, '', "المحافظة المختارة غير صالحة أو خارج نطاق صلاحياتك.", 400
+        aid = int(area_str)
+        area = allowed_govs_qs.filter(id=aid).first()
+        if not area and aid in existing_area_ids:
+            area = Area.objects.filter(id=aid, parent__isnull=True).first()
+        if not area:
+            # Allow a scoped brick passed in area field only if brick_str was not separately provided
+            direct_brick = allowed_bricks_qs.filter(id=aid).select_related('parent').first()
+            if direct_brick and direct_brick.parent_id and not brick_str:
+                brick = direct_brick
+                area = direct_brick.parent
+                sub_str = direct_brick.name
+            else:
+                return None, None, '', "المحافظة المختارة غير صالحة أو خارج نطاق صلاحياتك.", 400
+
+    if brick_str:
+        if not brick_str.isdigit():
+            return None, None, '', "المنطقة الفرعية المحددة غير صالحة أو خارج نطاق صلاحياتك.", 400
+        bid = int(brick_str)
+        brick = allowed_bricks_qs.filter(id=bid).select_related('parent').first()
+        if not brick and bid in existing_brick_ids:
+            brick = Area.objects.filter(id=bid, parent__isnull=False).select_related('parent').first()
+        if not brick:
+            return None, None, '', "المنطقة الفرعية المحددة غير صالحة أو خارج نطاق صلاحياتك.", 400
+        if area and brick.parent_id != area.id:
+            return None, None, '', "المنطقة الفرعية المحددة لا تنتمي إلى المحافظة المختارة.", 400
+        if not area and brick.parent_id:
+            area = brick.parent
+        sub_str = brick.name
+    elif sub_str and (area or (contact and contact.area)):
+        parent_for_lookup = area or contact.area
+        matched = allowed_bricks_qs.filter(parent=parent_for_lookup, name__iexact=sub_str).select_related('parent').first()
+        if matched:
+            brick = matched
+            if not area and matched.parent_id:
+                area = matched.parent
+            sub_str = matched.name
+
+    if allow_fallback_to_contact and not area and not brick and contact is not None:
+        area = contact.area
+        brick = contact.brick
+
+    if brick and not area and brick.parent:
+        area = brick.parent
+    elif area and area.parent:
+        if not brick:
+            brick = area
+        area = area.parent
+
+    if brick:
+        sub_str = brick.name
+
+    return area, brick, sub_str, None, 200
+
+
+def _serialize_contact_address(addr, contact_id):
+    """Consistent JSON representation of a ContactAddress for detail-page rendering & APIs."""
+    from django.urls import reverse
+
+    area_obj = addr.area
+    brick_obj = addr.brick
+    if area_obj and area_obj.parent_id:
+        if not brick_obj:
+            brick_obj = area_obj
+        area_obj = area_obj.parent
+    elif not area_obj and brick_obj and brick_obj.parent_id:
+        area_obj = brick_obj.parent
+
+    area_name = area_obj.name if area_obj else ''
+    brick_name = brick_obj.name if brick_obj else ''
+    sub_display = brick_name or (addr.sub_area or '').strip()
+    loc_parts = [p for p in (area_name, sub_display) if p]
+
+    has_loc = addr.latitude is not None and addr.longitude is not None
+    return {
+        'id': addr.id,
+        'title': addr.title or 'العنوان',
+        'raw_title': addr.title or '',
+        'area_id': area_obj.id if area_obj else None,
+        'area_name': area_name,
+        'brick_id': brick_obj.id if brick_obj else None,
+        'brick_name': brick_name,
+        'sub_area': addr.sub_area or '',
+        'location_display': ' | '.join(loc_parts),
+        'street_address': addr.street_address or '',
+        'is_main': bool(addr.is_main),
+        'latitude': float(addr.latitude) if has_loc else None,
+        'longitude': float(addr.longitude) if has_loc else None,
+        'latitude_raw': str(addr.latitude) if has_loc else '',
+        'longitude_raw': str(addr.longitude) if has_loc else '',
+        'latitude_str': f"{addr.latitude:.5f}" if has_loc else '',
+        'longitude_str': f"{addr.longitude:.5f}" if has_loc else '',
+        'has_location': has_loc,
+        'edit_url': reverse('contact_edit_address', args=[contact_id, addr.id]),
+        'delete_url': reverse('contact_delete_address', args=[contact_id, addr.id]),
+    }
+
+
+def _sync_contact_location_from_main_address(contact, addr):
+    """Sync Contact.area / Contact.brick when a main address supplies them and contact is missing them."""
+    if not addr.is_main:
+        return
+    update_fields = []
+    if addr.area_id and not contact.area_id:
+        contact.area_id = addr.area_id
+        update_fields.append('area')
+    if addr.brick_id and not contact.brick_id:
+        contact.brick_id = addr.brick_id
+        update_fields.append('brick')
+    if update_fields:
+        contact.save(update_fields=update_fields)
+
+
+@require_POST
 @require_permission('contacts:contacts/edit')
 def contact_add_address(request, pk):
-    contact = get_object_or_404(Contact, pk=pk)
+    scoped_contacts = get_scoped_queryset(Contact.objects.all(), request.user, 'contact')
+    contact = get_object_or_404(scoped_contacts, pk=pk)
+    is_ajax = (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or 'application/json' in request.headers.get('Accept', '')
+    )
     if not can_user_access_object(request.user, contact, 'edit'):
-        return render_forbidden_response(request, "لا يمكنك إضافة عنوان لهذه الجهة.")
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': 'لا يمكنك إضافة عنوان لهذه الجهة.', 'error': 'لا يمكنك إضافة عنوان لهذه الجهة.'}, status=403)
+        return render_forbidden_response(request, "لا يمكنك إضافة عنوان لهذه الجهة.", perm_codename='contacts:contacts/edit')
 
-    if request.method == 'POST':
-        title = request.POST.get('title', '').strip()
-        area_id = request.POST.get('area_id')
-        brick_id = request.POST.get('brick_id')
-        sub_area = request.POST.get('sub_area', '').strip()
-        street = request.POST.get('street_address', '').strip()
-        is_main = request.POST.get('is_main') == 'on'
+    title = request.POST.get('title', '').strip()
+    raw_area_id = request.POST.get('area_id') or request.POST.get('area') or request.POST.get('address_area') or ''
+    raw_brick_id = request.POST.get('brick_id') or request.POST.get('brick') or ''
+    raw_sub_area = request.POST.get('sub_area') or request.POST.get('address_sub_area') or ''
+    street = request.POST.get('street_address', '').strip()
+    is_main_raw = str(request.POST.get('is_main', '')).strip().lower()
+    is_main = is_main_raw in ('on', '1', 'true', 'yes')
 
-        addr_lat, addr_lng, coord_err = _parse_single_address_coords(
-            request.POST.get('latitude', ''),
-            request.POST.get('longitude', ''),
+    addr_lat, addr_lng, coord_err = _parse_single_address_coords(
+        request.POST.get('latitude', ''),
+        request.POST.get('longitude', ''),
+    )
+    if coord_err:
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': coord_err, 'error': coord_err}, status=400)
+        messages.error(request, coord_err)
+        return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
+
+    area, brick, sub_area, loc_err, loc_status = _resolve_and_validate_address_location(
+        request.user,
+        raw_area_id=raw_area_id,
+        raw_brick_id=raw_brick_id,
+        raw_sub_area=raw_sub_area,
+        contact=contact,
+    )
+    if loc_err:
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': loc_err, 'error': loc_err}, status=loc_status)
+        messages.error(request, loc_err)
+        return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
+
+    if not (area or brick or street or title or addr_lat is not None):
+        err = "يرجى إدخال بيانات العنوان (العنوان التفصيلي أو المحافظة أو الموقع الجغرافي) على الأقل."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': err, 'error': err}, status=400)
+        messages.error(request, err)
+        return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
+
+    with transaction.atomic():
+        if not contact.addresses.exists():
+            is_main = True
+        elif is_main:
+            contact.addresses.update(is_main=False)
+        addr = ContactAddress.objects.create(
+            contact=contact,
+            title=title or ("العنوان الرئيسي" if is_main else ""),
+            area=area,
+            brick=brick,
+            sub_area=sub_area,
+            street_address=street,
+            latitude=addr_lat,
+            longitude=addr_lng,
+            is_main=is_main,
         )
-        if coord_err:
-            messages.error(request, coord_err)
-            return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
+        _sync_contact_location_from_main_address(contact, addr)
+        AuditLogService.log(
+            action='create',
+            module='contacts',
+            user=request.user,
+            record_id=addr.id,
+            record_name=f"عنوان: {addr.title or 'عنوان جديد'}",
+            new_values={
+                'contact_id': contact.id, 'title': addr.title,
+                'area_id': area.id if area else None,
+                'brick_id': brick.id if brick else None,
+                'sub_area': sub_area,
+                'is_main': is_main,
+                'latitude': str(addr_lat) if addr_lat is not None else None,
+                'longitude': str(addr_lng) if addr_lng is not None else None,
+            },
+            ip_address=AuditLogService.get_client_ip(request),
+            user_agent=request.META.get('HTTP_USER_AGENT', ''),
+        )
+        ContactActivity.objects.create(
+            contact=contact,
+            activity_type='update',
+            title=f"إضافة عنوان: {addr.title or 'عنوان جديد'}",
+            notes=f"{area.name if area else ''} - {sub_area} - {street}",
+            performed_by=request.user,
+        )
 
-        from accounts.scope_service import ScopeResolutionService
-        area = None
-        brick = None
-        if area_id and str(area_id).isdigit():
-            scope = ScopeResolutionService.get_user_scope(request.user, 'contacts', 'manage')
-            scoped_areas = ScopeResolutionService.get_user_managed_areas(request.user, scope)
-            area = scoped_areas.filter(id=int(area_id)).first()
-            if not area:
-                return render_forbidden_response(request, "المنطقة المحددة خارج نطاق صلاحياتك الجغرافية.")
-        if brick_id and str(brick_id).isdigit():
-            allowed_bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts')
-            brick = allowed_bricks.filter(id=int(brick_id)).first()
-            if not brick:
-                return render_forbidden_response(request, "المنطقة الفرعية المحددة خارج نطاق صلاحياتك الجغرافية.")
-            if not area and brick.parent:
-                area = brick.parent
-            sub_area = brick.name
-
-        if area or brick or street or title or addr_lat is not None:
-            if is_main:
-                contact.addresses.update(is_main=False)
-            addr = ContactAddress.objects.create(
-                contact=contact,
-                title=title,
-                area=area,
-                brick=brick,
-                sub_area=sub_area,
-                street_address=street,
-                latitude=addr_lat,
-                longitude=addr_lng,
-                is_main=is_main
-            )
-            AuditLogService.log(
-                action='create',
-                module='contacts',
-                user=request.user,
-                record_id=addr.id,
-                record_name=f"عنوان: {title or 'عنوان جديد'}",
-                new_values={
-                    'contact_id': contact.id, 'title': title, 'sub_area': sub_area,
-                    'latitude': str(addr_lat) if addr_lat is not None else None,
-                    'longitude': str(addr_lng) if addr_lng is not None else None,
-                },
-                ip_address=AuditLogService.get_client_ip(request),
-                user_agent=request.META.get('HTTP_USER_AGENT', ''),
-            )
-            ContactActivity.objects.create(
-                contact=contact,
-                activity_type='update',
-                title=f"إضافة عنوان: {title or 'عنوان جديد'}",
-                notes=f"{area.name if area else ''} - {sub_area} - {street}",
-                performed_by=request.user
-            )
-            messages.success(request, "تمت إضافة العنوان بنجاح.")
+    if is_ajax:
+        all_addrs = [
+            _serialize_contact_address(a, contact.id)
+            for a in contact.addresses.select_related('area', 'area__parent', 'brick', 'brick__parent').order_by('-is_main', 'id')
+        ]
+        return JsonResponse({
+            'success': True,
+            'message': 'تمت إضافة العنوان بنجاح.',
+            'address_id': addr.id,
+            'address': _serialize_contact_address(addr, contact.id),
+            'addresses': all_addrs,
+            'addresses_count': len(all_addrs),
+        })
+    messages.success(request, "تمت إضافة العنوان بنجاح.")
     return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
 
 
+@require_POST
+@require_permission('contacts:contacts/edit')
+def contact_edit_address(request, pk, address_id):
+    scoped_contacts = get_scoped_queryset(Contact.objects.all(), request.user, 'contact')
+    contact = get_object_or_404(scoped_contacts, pk=pk)
+    is_ajax = (
+        request.headers.get('X-Requested-With') == 'XMLHttpRequest'
+        or 'application/json' in request.headers.get('Accept', '')
+    )
+    if not can_user_access_object(request.user, contact, 'edit'):
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': 'لا يمكنك تعديل عنوان لهذه الجهة.', 'error': 'لا يمكنك تعديل عنوان لهذه الجهة.'}, status=403)
+        return render_forbidden_response(request, "لا يمكنك تعديل عنوان لهذه الجهة.", perm_codename='contacts:contacts/edit')
+
+    addr = get_object_or_404(
+        ContactAddress.objects.select_related('area', 'area__parent', 'brick', 'brick__parent'),
+        pk=address_id,
+        contact=contact,
+    )
+
+    title = request.POST.get('title', '').strip()
+    raw_area_id = request.POST.get('area_id') or request.POST.get('area') or request.POST.get('address_area') or ''
+    raw_brick_id = request.POST.get('brick_id') or request.POST.get('brick') or ''
+    raw_sub_area = request.POST.get('sub_area') or request.POST.get('address_sub_area') or ''
+    street = request.POST.get('street_address', '').strip()
+    is_main_raw = str(request.POST.get('is_main', '')).strip().lower()
+    is_main = is_main_raw in ('on', '1', 'true', 'yes')
+
+    addr_lat, addr_lng, coord_err = _parse_single_address_coords(
+        request.POST.get('latitude', ''),
+        request.POST.get('longitude', ''),
+    )
+    if coord_err:
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': coord_err, 'error': coord_err}, status=400)
+        messages.error(request, coord_err)
+        return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
+
+    area, brick, sub_area, loc_err, loc_status = _resolve_and_validate_address_location(
+        request.user,
+        raw_area_id=raw_area_id,
+        raw_brick_id=raw_brick_id,
+        raw_sub_area=raw_sub_area,
+        existing_addr=addr,
+        contact=contact,
+    )
+    if loc_err:
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': loc_err, 'error': loc_err}, status=loc_status)
+        messages.error(request, loc_err)
+        return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
+
+    if not (area or brick or street or title or addr_lat is not None):
+        err = "يرجى إدخال بيانات العنوان (العنوان التفصيلي أو المحافظة أو الموقع الجغرافي) على الأقل."
+        if is_ajax:
+            return JsonResponse({'success': False, 'message': err, 'error': err}, status=400)
+        messages.error(request, err)
+        return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
+
+    prev_vals = {
+        'title': addr.title,
+        'area_id': addr.area_id,
+        'brick_id': addr.brick_id,
+        'sub_area': addr.sub_area,
+        'street_address': addr.street_address,
+        'is_main': addr.is_main,
+    }
+
+    with transaction.atomic():
+        if is_main:
+            contact.addresses.exclude(pk=addr.pk).update(is_main=False)
+        elif addr.is_main and not contact.addresses.exclude(pk=addr.pk).filter(is_main=True).exists():
+            # Keep at least one main address if this is the only address
+            if not contact.addresses.exclude(pk=addr.pk).exists():
+                is_main = True
+
+        addr.title = title or ("العنوان الرئيسي" if is_main else "")
+        addr.area = area
+        addr.brick = brick
+        addr.sub_area = sub_area
+        addr.street_address = street
+        addr.latitude = addr_lat
+        addr.longitude = addr_lng
+        addr.is_main = is_main
+        addr.save()
+        _sync_contact_location_from_main_address(contact, addr)
+
+        AuditLogService.log(
+            action='update',
+            module='contacts',
+            user=request.user,
+            record_id=addr.id,
+            record_name=f"تعديل عنوان: {addr.title or 'عنوان'}",
+            previous_values=prev_vals,
+            new_values={
+                'contact_id': contact.id, 'title': addr.title,
+                'area_id': area.id if area else None,
+                'brick_id': brick.id if brick else None,
+                'sub_area': sub_area,
+                'is_main': is_main,
+                'latitude': str(addr_lat) if addr_lat is not None else None,
+                'longitude': str(addr_lng) if addr_lng is not None else None,
+            },
+            ip_address=AuditLogService.get_client_ip(request),
+            user_agent=request.META.get('HTTP_USER_AGENT', ''),
+        )
+        ContactActivity.objects.create(
+            contact=contact,
+            activity_type='update',
+            title=f"تعديل عنوان: {addr.title or 'عنوان'}",
+            notes=f"{area.name if area else ''} - {sub_area} - {street}",
+            performed_by=request.user,
+        )
+
+    if is_ajax:
+        all_addrs = [
+            _serialize_contact_address(a, contact.id)
+            for a in contact.addresses.select_related('area', 'area__parent', 'brick', 'brick__parent').order_by('-is_main', 'id')
+        ]
+        return JsonResponse({
+            'success': True,
+            'message': 'تم تحديث العنوان بنجاح.',
+            'address_id': addr.id,
+            'address': _serialize_contact_address(addr, contact.id),
+            'addresses': all_addrs,
+            'addresses_count': len(all_addrs),
+        })
+    messages.success(request, "تم تحديث العنوان بنجاح.")
+    return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
+
+
+@require_POST
 @require_permission('contacts:contacts/edit')
 def contact_delete_address(request, pk, address_id):
-    contact = get_object_or_404(Contact, pk=pk)
+    scoped_contacts = get_scoped_queryset(Contact.objects.all(), request.user, 'contact')
+    contact = get_object_or_404(scoped_contacts, pk=pk)
     if not can_user_access_object(request.user, contact, 'edit'):
-        return render_forbidden_response(request, "لا يمكنك حذف عنوان لهذه الجهة.")
+        return render_forbidden_response(request, "لا يمكنك حذف عنوان لهذه الجهة.", perm_codename='contacts:contacts/edit')
 
     address = get_object_or_404(ContactAddress, pk=address_id, contact=contact)
     if request.method == 'POST':
@@ -2382,12 +2716,18 @@ def contacts_import(request):
     'activities:visits/create',
 ])
 def get_subareas(request):
-    area_id = request.GET.get('area_id')
-    if not area_id:
+    area_id = (request.GET.get('area_id') or request.GET.get('parent_id') or '').strip()
+    if not area_id or not area_id.isdigit():
         return JsonResponse({'subareas': []})
     from accounts.scope_service import ScopeResolutionService
+    aid = int(area_id)
+    allowed_gov_ids = set(
+        ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts').values_list('id', flat=True)
+    )
+    if aid not in allowed_gov_ids:
+        return JsonResponse({'subareas': []})
     scoped_bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts')
-    subareas = list(scoped_bricks.filter(parent_id=area_id).values('id', 'name'))
+    subareas = list(scoped_bricks.filter(parent_id=aid).order_by('name').values('id', 'name'))
     return JsonResponse({'subareas': subareas})
 
 

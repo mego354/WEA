@@ -49,6 +49,9 @@ AUDIT_ACTION_MAP = {
     'SALES_RETURN_REJECTED': ('sales.return_rejected', 'sales.SalesReturnOrder', 'sales_return_order_detail', 'sales_return_orders_list'),
     'SALES_RETURN_DELETED': ('sales.return_deleted', 'sales.SalesReturnOrder', None, 'sales_return_orders_list'),
     'COLLECTION_CREATED': ('sales.collection_recorded', 'sales.Collection', None, 'collections_list'),
+    'COLLECTION_UPDATED': ('sales.collection_updated', 'sales.Collection', None, 'collections_list'),
+    'COLLECTION_REVERSED': ('sales.collection_reversed', 'sales.Collection', None, 'collections_list'),
+    'COLLECTION_DELETED': ('sales.collection_reversed', 'sales.Collection', None, 'collections_list'),
     # Purchases
     'PURCHASE_ORDER_CREATED': ('purchases.order_created', 'purchases.PurchaseOrder', 'purchase_order_detail', 'purchase_orders_list'),
     'PURCHASE_ORDER_APPROVED': ('purchases.order_approved', 'purchases.PurchaseOrder', 'purchase_order_detail', 'purchase_orders_list'),
@@ -72,6 +75,9 @@ AUDIT_ACTION_MAP = {
     'TRANSFER_REQUEST_EXECUTED': ('inventory.transfer_executed', 'inventory.ProductTransferRequest', 'product_transfer_detail', 'product_transfers_list'),
     'STOCK_IN': ('inventory.memo_created', 'inventory.InventoryMemo', 'inventory_memo_detail', 'inventory_memos_list'),
     'STOCK_OUT': ('inventory.memo_created', 'inventory.InventoryMemo', 'inventory_memo_detail', 'inventory_memos_list'),
+    'MEMO_UPDATED': ('inventory.memo_updated', 'inventory.InventoryMemo', 'inventory_memo_detail', 'inventory_memos_list'),
+    'MEMO_REVERSED': ('inventory.memo_reversed', 'inventory.InventoryMemo', 'inventory_memo_detail', 'inventory_memos_list'),
+    'MEMO_DELETED': ('inventory.memo_deleted', 'inventory.InventoryMemo', None, 'inventory_memos_list'),
     # Activities
     'VISIT_CREATED': ('activities.visit_created', 'activities.Visit', 'visit_detail', 'visits_list'),
     'VISIT_APPROVED': ('activities.visit_approved', 'activities.Visit', 'visit_detail', 'visits_list'),

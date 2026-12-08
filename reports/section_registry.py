@@ -9,15 +9,41 @@ Every section declares:
 """
 
 from decimal import Decimal
-from django.db.models import Count, Sum
+from django.db.models import Count, Q, Sum
+from django.urls import reverse
 
 from accounts.permissions import get_scoped_queryset, has_perm_or_admin
 from sales.models import Collection, CustomerAccount, SalesOrder, SalesReturnOrder
 from reports.visit_analytics import (
     COMPLETED_VISIT_Q,
     VisitAnalyticsService,
+    _build_reps_contacts_q,
     safe_div,
 )
+
+
+def extract_visit_notes(visit):
+    """Extract clean human-readable notes from a Visit without accessing non-existent fields."""
+    notes_val = (getattr(visit, 'approval_notes', '') or '').strip() or (getattr(visit, 'bypass_reason', '') or '').strip()
+    if not notes_val and isinstance(getattr(visit, 'questionnaire_answers', None), dict):
+        for ans_v in visit.questionnaire_answers.values():
+            if isinstance(ans_v, str):
+                s = ans_v.strip()
+                if s and s.lower() not in ('successful', 'unsuccessful', 'yes', 'no', 'true', 'false'):
+                    notes_val = s
+                    break
+    return notes_val or '—'
+
+
+def _visit_outcome_label(visit):
+    elig = getattr(visit, 'outcome_eligibility', '') or ''
+    if elig == 'unsuccessful':
+        return 'غير ناجحة'
+    if elig == 'counted':
+        return 'ناجحة'
+    if getattr(visit, 'status', '') == 'finished':
+        return 'مكتملة'
+    return '—'
 
 
 def _user_has_any_perm(user, perms):
@@ -44,13 +70,42 @@ def _get_analytics_cached(user, rf, ctx):
 def _scoped_customer_financial_filter(qs, rf, customer_field='customer_id'):
     if rf.get('unauthorized_filter'):
         return qs.none()
+    rel = customer_field[:-3] if customer_field.endswith('_id') else customer_field
     if rf.get('contact_id'):
         qs = qs.filter(**{customer_field: rf['contact_id']})
-    if rf.get('rep_id'):
-        qs = qs.filter(created_by_id=rf['rep_id'])
+    rep_ids = list(rf.get('rep_ids') or [])
+    if not rep_ids and rf.get('rep_id'):
+        rep_ids = [rf['rep_id']]
+    if rep_ids:
+        qs = qs.filter(created_by_id__in=rep_ids)
     area_ids = rf.get('area_ids') or []
     if area_ids:
-        qs = qs.filter(**{f"{customer_field.replace('_id', '')}__area_id__in": area_ids})
+        qs = qs.filter(
+            Q(**{f"{rel}__area_id__in": area_ids})
+            | Q(**{f"{rel}__brick__parent_id__in": area_ids})
+        )
+    brick_ids = rf.get('brick_ids') or []
+    if brick_ids:
+        qs = qs.filter(**{f"{rel}__brick_id__in": brick_ids})
+    return qs
+
+
+def _scoped_customer_account_filter(qs, rf):
+    if rf.get('unauthorized_filter'):
+        return qs.none()
+    if rf.get('contact_id'):
+        qs = qs.filter(customer_id=rf['contact_id'])
+    area_ids = rf.get('area_ids') or []
+    if area_ids:
+        qs = qs.filter(Q(customer__area_id__in=area_ids) | Q(customer__brick__parent_id__in=area_ids))
+    brick_ids = rf.get('brick_ids') or []
+    if brick_ids:
+        qs = qs.filter(customer__brick_id__in=brick_ids)
+    selected_reps = rf.get('selected_reps') or ([rf['selected_rep']] if rf.get('selected_rep') else [])
+    if selected_reps:
+        from contacts.models import Contact
+        rep_contact_ids = Contact.objects.filter(_build_reps_contacts_q(selected_reps)).values('id')
+        qs = qs.filter(customer_id__in=rep_contact_ids)
     return qs
 
 
@@ -164,8 +219,11 @@ def _handle_account_groups(user, rf, ctx):
     an = _get_analytics_cached(user, rf, ctx)
     rows = [
         {
+            'key': str(g['id']) if not g.get('is_unclassified') else 'unclassified',
             'name': g['name'],
+            'types': '، '.join(g['account_types']) if g.get('account_types') else 'غير محدد',
             'planned_completed': g['planned_completed'],
+            'planned_incomplete': g['planned_incomplete'],
             'planned_total': g['planned_total'],
             'plan_pct': g['plan_completion_pct'],
             'unplanned_completed': g['unplanned_completed'],
@@ -177,6 +235,29 @@ def _handle_account_groups(user, rf, ctx):
         }
         for g in (an.get('all_group_rows') or [])
     ]
+    tot_pc = sum(r['planned_completed'] for r in rows)
+    tot_pi = sum(r['planned_incomplete'] for r in rows)
+    tot_pt = sum(r['planned_total'] for r in rows)
+    tot_uc = sum(r['unplanned_completed'] for r in rows)
+    tot_tc = sum(r['total_completed'] for r in rows)
+    tot_el = sum(r['eligible'] for r in rows)
+    tot_vi = sum(r['visited'] for r in rows)
+    tot_uv = sum(r['unvisited'] for r in rows)
+    summary_row = {
+        'name': 'الإجمالي العام',
+        'types': f"{len(rows)} مجموعة",
+        'planned_completed': tot_pc,
+        'planned_incomplete': tot_pi,
+        'planned_total': tot_pt,
+        'plan_pct': safe_div(tot_pc * 100, tot_pt, 1),
+        'unplanned_completed': tot_uc,
+        'total_completed': tot_tc,
+        'eligible': tot_el,
+        'visited': tot_vi,
+        'unvisited': tot_uv,
+        'cov_pct': min(100.0, safe_div(tot_vi * 100, tot_el, 1)),
+    } if rows else None
+
     return {
         'key': 'account_groups',
         'sheet_title': 'مجموعات الحسابات',
@@ -184,17 +265,20 @@ def _handle_account_groups(user, rf, ctx):
         'title': 'إحصائيات مجموعات أنواع الحسابات',
         'columns': [
             {'header': 'المجموعة', 'key': 'name', 'width': 22, 'align': 'right'},
+            {'header': 'الأنواع المشمولة', 'key': 'types', 'width': 24, 'align': 'right'},
             {'header': 'مخطط مكتمل', 'key': 'planned_completed', 'width': 13, 'align': 'center'},
+            {'header': 'مخطط غير مكتمل', 'key': 'planned_incomplete', 'width': 14, 'align': 'center'},
             {'header': 'إجمالي المخطط', 'key': 'planned_total', 'width': 13, 'align': 'center'},
-            {'header': 'تحقيق الخطة %', 'key': 'plan_pct', 'width': 13, 'align': 'center', 'format': '0.0', 'pdf_format': 'percent'},
+            {'header': 'تحقيق الخطة %', 'key': 'plan_pct', 'width': 13, 'align': 'center', 'format': '0.0"%"', 'pdf_format': 'percent'},
             {'header': 'غير مخطط', 'key': 'unplanned_completed', 'width': 12, 'align': 'center'},
             {'header': 'المكتملة', 'key': 'total_completed', 'width': 12, 'align': 'center'},
             {'header': 'المستهدفة', 'key': 'eligible', 'width': 12, 'align': 'center'},
             {'header': 'المزارة', 'key': 'visited', 'width': 11, 'align': 'center'},
             {'header': 'غير المزارة', 'key': 'unvisited', 'width': 12, 'align': 'center'},
-            {'header': 'التغطية %', 'key': 'cov_pct', 'width': 12, 'align': 'center', 'format': '0.0', 'pdf_format': 'percent'},
+            {'header': 'التغطية %', 'key': 'cov_pct', 'width': 12, 'align': 'center', 'format': '0.0"%"', 'pdf_format': 'percent'},
         ],
         'rows': rows,
+        'summary_row': summary_row,
         'empty_message': 'لا توجد مجموعات حسابات مطابقة للفترة والفلاتر المحددة.',
     }
 
@@ -202,6 +286,15 @@ def _handle_account_groups(user, rf, ctx):
 def _handle_daily_activity(user, rf, ctx):
     an = _get_analytics_cached(user, rf, ctx)
     rows = [d for d in (an.get('daily_series') or []) if d['total_completed'] > 0 or d['total_planned'] > 0]
+    summary_row = {
+        'date': 'الإجمالي',
+        'weekday_ar': f"{len(rows)} يوم نشط",
+        'planned_completed': sum(int(d.get('planned_completed') or 0) for d in rows),
+        'unplanned_completed': sum(int(d.get('unplanned_completed') or 0) for d in rows),
+        'total_completed': sum(int(d.get('total_completed') or 0) for d in rows),
+        'planned_incomplete': sum(int(d.get('planned_incomplete') or 0) for d in rows),
+        'total_planned': sum(int(d.get('total_planned') or 0) for d in rows),
+    } if rows else None
     return {
         'key': 'daily_activity',
         'sheet_title': 'النشاط اليومي',
@@ -214,8 +307,10 @@ def _handle_daily_activity(user, rf, ctx):
             {'header': 'غير مخططة مكتملة', 'key': 'unplanned_completed', 'width': 16, 'align': 'center'},
             {'header': 'إجمالي المكتملة', 'key': 'total_completed', 'width': 15, 'align': 'center'},
             {'header': 'مخططة غير مكتملة', 'key': 'planned_incomplete', 'width': 16, 'align': 'center'},
+            {'header': 'إجمالي المخططة', 'key': 'total_planned', 'width': 15, 'align': 'center'},
         ],
         'rows': rows,
+        'summary_row': summary_row,
         'empty_message': 'لا توجد زيارات مسجلة خلال الأيام المحددة.',
     }
 
@@ -228,12 +323,28 @@ def _handle_coverage_list(user, rf, ctx):
     cov_bundle = VisitAnalyticsService.get_grouped_coverage_accounts(
         user, rf, tab=cov_tab, selected_group_keys=selected_groups
     )
-    tab_lbl = {'visited': 'المزارة', 'unvisited': 'غير المزارة', 'all': 'الكل'}[cov_tab]
+    gt = cov_bundle.get('grand_totals') or {
+        'total_accounts': cov_bundle['total_accounts'],
+        'visited_count': sum(g.get('visited_count', 0) for g in cov_bundle['groups']),
+        'unvisited_count': sum(g.get('unvisited_count', 0) for g in cov_bundle['groups']),
+        'coverage_pct': 0.0,
+        'completed_visits_sum': sum(g.get('completed_visits_sum', 0) for g in cov_bundle['groups']),
+    }
+    tab_lbl = {'visited': 'الحسابات المزارة', 'unvisited': 'الحسابات غير المزارة', 'all': 'كافة الحسابات المستهدفة'}[cov_tab]
+    sheet_title = ctx.get('coverage_sheet_title') or 'قائمة التغطية'
+    grand_summary_row = {
+        'group_name': 'الإجمالي العام',
+        'code': 'الإجمالي',
+        'name': f"{gt['total_accounts']} حساب ({gt['visited_count']} مزار / {gt['unvisited_count']} غير مزار)",
+        'visit_status_ar': f"{gt['coverage_pct']}%",
+        'completed_visits': gt['completed_visits_sum'],
+    } if gt['total_accounts'] else None
+
     return {
-        'key': 'coverage_list',
-        'sheet_title': 'قائمة التغطية',
+        'key': ctx.get('coverage_section_key') or 'coverage_list',
+        'sheet_title': sheet_title,
         'kind': 'grouped_table',
-        'title': f"قائمة التغطية والحسابات ({tab_lbl})",
+        'title': f"قائمة التغطية والحسابات — {tab_lbl}",
         'columns': [
             {'header': 'الكود', 'key': 'code', 'width': 12, 'align': 'center'},
             {'header': 'اسم الحساب', 'key': 'name', 'width': 28, 'align': 'right'},
@@ -243,30 +354,45 @@ def _handle_coverage_list(user, rf, ctx):
             {'header': 'الخط الجغرافي', 'key': 'brick_name', 'width': 15, 'align': 'right'},
             {'header': 'المندوب', 'key': 'rep_name', 'width': 18, 'align': 'right'},
             {'header': 'التغطية', 'key': 'visit_status_ar', 'width': 12, 'align': 'center'},
-            {'header': 'الزيارات', 'key': 'completed_visits', 'width': 11, 'align': 'center'},
+            {'header': 'الزيارات المكتملة', 'key': 'completed_visits', 'width': 14, 'align': 'center'},
             {'header': 'آخر زيارة', 'key': 'last_visit_date', 'width': 13, 'align': 'center'},
         ],
         'groups': cov_bundle['groups'],
         'summary_rows': cov_bundle['summary_rows'],
+        'summary_row': grand_summary_row,
+        'grand_totals': gt,
         'total_accounts': cov_bundle['total_accounts'],
+        'selected_group_keys': cov_bundle['selected_group_keys'],
         'empty_message': 'لا توجد حسابات مطابقة ضمن المجموعات والفلاتر المحددة.',
     }
 
 
 def _handle_visit_history(user, rf, ctx):
     qs = VisitAnalyticsService.get_account_visit_details_queryset(user, rf)
-    rows = [
-        {
+    rows = []
+    total_duration_mins = 0.0
+    for v in qs.iterator(chunk_size=500):
+        dur_m = round((v.duration or 0) / 60.0, 1)
+        total_duration_mins += dur_m
+        rows.append({
+            'id': v.id,
             'date': v.date.isoformat() if v.date else '—',
             'contact_name': v.contact.name if v.contact else '—',
+            'account_type': (v.contact.account_type or 'غير مصنف') if v.contact else '—',
             'rep_name': (v.owner.name or v.owner.username) if v.owner else '—',
             'template_name': (v.template.display_name_ar or v.template.name) if v.template else '—',
             'is_planned': 'مخططة' if v.is_planned else 'غير مخططة',
             'status_ar': v.get_status_display(),
-            'duration_mins': round((v.duration or 0) / 60.0, 1),
-        }
-        for v in qs[:500]
-    ]
+            'outcome_ar': _visit_outcome_label(v),
+            'duration_mins': dur_m,
+            'visit_url': reverse('visit_detail', args=[v.pk]),
+            'contact_url': reverse('contact_detail', args=[v.contact_id]) if v.contact_id else '',
+        })
+    summary_row = {
+        'date': 'الإجمالي',
+        'contact_name': f"{len(rows)} زيارة",
+        'duration_mins': round(total_duration_mins, 1),
+    } if rows else None
     return {
         'key': 'visit_history',
         'sheet_title': 'سجل الزيارات',
@@ -275,14 +401,71 @@ def _handle_visit_history(user, rf, ctx):
         'columns': [
             {'header': 'التاريخ', 'key': 'date', 'width': 13, 'align': 'center'},
             {'header': 'الحساب', 'key': 'contact_name', 'width': 26, 'align': 'right'},
-            {'header': 'المندوب', 'key': 'rep_name', 'width': 20, 'align': 'right'},
-            {'header': 'القالب', 'key': 'template_name', 'width': 22, 'align': 'right'},
+            {'header': 'نوع الحساب', 'key': 'account_type', 'width': 15, 'align': 'center'},
+            {'header': 'المندوب', 'key': 'rep_name', 'width': 18, 'align': 'right'},
+            {'header': 'القالب', 'key': 'template_name', 'width': 20, 'align': 'right'},
             {'header': 'النوع', 'key': 'is_planned', 'width': 12, 'align': 'center'},
             {'header': 'الحالة', 'key': 'status_ar', 'width': 13, 'align': 'center'},
-            {'header': 'المدة (د)', 'key': 'duration_mins', 'width': 11, 'align': 'center'},
+            {'header': 'نتيجة الزيارة', 'key': 'outcome_ar', 'width': 13, 'align': 'center'},
+            {'header': 'المدة (د)', 'key': 'duration_mins', 'width': 11, 'align': 'center', 'format': '0.0'},
         ],
         'rows': rows,
+        'summary_row': summary_row,
         'empty_message': 'لا توجد زيارات مسجلة خلال الفترة المحددة.',
+    }
+
+
+def _handle_unsuccessful_visits(user, rf, ctx):
+    qs = VisitAnalyticsService.get_unsuccessful_visits_queryset(user, rf)
+    rows = []
+    total_duration_mins = 0.0
+    for v in qs.iterator(chunk_size=500):
+        area_name = ''
+        brick_name = ''
+        if v.contact:
+            area_name = v.contact.area.name if v.contact.area else (v.contact.brick.parent.name if (v.contact.brick and v.contact.brick.parent) else '')
+            brick_name = v.contact.brick.name if v.contact.brick else ''
+        location = ' / '.join(p for p in [area_name, brick_name] if p) or '—'
+        dur_m = round((v.duration or 0) / 60.0, 1)
+        total_duration_mins += dur_m
+        rows.append({
+            'id': v.id,
+            'date': v.date.isoformat() if v.date else '—',
+            'contact_name': v.contact.name if v.contact else '—',
+            'account_type': (v.contact.account_type or 'غير مصنف') if v.contact else '—',
+            'location': location,
+            'rep_name': (v.owner.name or v.owner.username) if v.owner else '—',
+            'template_name': (v.template.display_name_ar or v.template.name) if v.template else '—',
+            'is_planned': 'مخططة' if v.is_planned else 'غير مخططة',
+            'duration_mins': dur_m,
+            'notes': extract_visit_notes(v),
+            'visit_url': reverse('visit_detail', args=[v.pk]),
+            'contact_url': reverse('contact_detail', args=[v.contact_id]) if v.contact_id else '',
+        })
+    summary_row = {
+        'date': 'الإجمالي',
+        'contact_name': f"{len(rows)} زيارة غير ناجحة",
+        'duration_mins': round(total_duration_mins, 1),
+    } if rows else None
+    return {
+        'key': 'unsuccessful_visits',
+        'sheet_title': 'الزيارات غير الناجحة',
+        'kind': 'table',
+        'title': 'الزيارات المنتهية غير الناجحة (غير محتسبة في التغطية)',
+        'columns': [
+            {'header': 'التاريخ', 'key': 'date', 'width': 13, 'align': 'center'},
+            {'header': 'الحساب', 'key': 'contact_name', 'width': 26, 'align': 'right'},
+            {'header': 'نوع الحساب', 'key': 'account_type', 'width': 15, 'align': 'center'},
+            {'header': 'المحافظة / الخط', 'key': 'location', 'width': 22, 'align': 'right'},
+            {'header': 'المندوب', 'key': 'rep_name', 'width': 18, 'align': 'right'},
+            {'header': 'القالب', 'key': 'template_name', 'width': 20, 'align': 'right'},
+            {'header': 'النوع', 'key': 'is_planned', 'width': 12, 'align': 'center'},
+            {'header': 'المدة (د)', 'key': 'duration_mins', 'width': 11, 'align': 'center', 'format': '0.0'},
+            {'header': 'ملاحظات', 'key': 'notes', 'width': 28, 'align': 'right'},
+        ],
+        'rows': rows,
+        'summary_row': summary_row,
+        'empty_message': 'لا توجد زيارات منتهية غير ناجحة خلال الفترة والفلاتر المحددة.',
     }
 
 
@@ -291,6 +474,7 @@ def _handle_top_detailed_products(user, rf, ctx):
     completed = period_visits.filter(COMPLETED_VISIT_Q)
     raw = list(
         completed.filter(detailed_products__isnull=False)
+        .order_by()
         .values('detailed_products__id', 'detailed_products__name', 'detailed_products__sku_code')
         .annotate(count=Count('detailed_products__id'))
         .order_by('-count')[:15]
@@ -298,6 +482,7 @@ def _handle_top_detailed_products(user, rf, ctx):
     total = sum(r['count'] for r in raw) or 1
     rows = [
         {
+            'id': r['detailed_products__id'],
             'code': r['detailed_products__sku_code'] or '—',
             'name': r['detailed_products__name'] or '—',
             'count': r['count'],
@@ -305,6 +490,12 @@ def _handle_top_detailed_products(user, rf, ctx):
         }
         for r in raw if r['detailed_products__id']
     ]
+    summary_row = {
+        'code': 'الإجمالي',
+        'name': f"{len(rows)} صنف",
+        'count': sum(r['count'] for r in rows),
+        'share_pct': 100.0 if rows else 0.0,
+    } if rows else None
     return {
         'key': 'top_detailed_products',
         'sheet_title': 'الأصناف المشروحة',
@@ -314,9 +505,10 @@ def _handle_top_detailed_products(user, rf, ctx):
             {'header': 'الكود', 'key': 'code', 'width': 14, 'align': 'center'},
             {'header': 'اسم الصنف', 'key': 'name', 'width': 36, 'align': 'right'},
             {'header': 'عدد مرات الشرح', 'key': 'count', 'width': 16, 'align': 'center'},
-            {'header': 'النسبة %', 'key': 'share_pct', 'width': 14, 'align': 'center', 'format': '0.0', 'pdf_format': 'percent'},
+            {'header': 'النسبة %', 'key': 'share_pct', 'width': 14, 'align': 'center', 'format': '0.0"%"', 'pdf_format': 'percent'},
         ],
         'rows': rows,
+        'summary_row': summary_row,
         'empty_message': 'لا توجد بيانات شرح أصناف خلال الفترة المحددة.',
     }
 
@@ -352,8 +544,9 @@ def _handle_sales_and_returns(user, rf, ctx):
     net_sales = gross_sales - returns_val
 
     rows = []
-    for o in orders_qs.order_by('-order_date', '-id')[:300]:
+    for o in orders_qs.order_by('-order_date', '-id').iterator(chunk_size=500):
         rows.append({
+            'id': f"so:{o.id}",
             'doc_type': 'أمر بيع',
             'order_number': o.order_number,
             'order_date': o.order_date.isoformat() if o.order_date else '—',
@@ -361,8 +554,9 @@ def _handle_sales_and_returns(user, rf, ctx):
             'status': o.get_status_display(),
             'amount': float(o.grand_total or 0),
         })
-    for r in returns_qs.order_by('-order_date', '-id')[:200]:
+    for r in returns_qs.order_by('-order_date', '-id').iterator(chunk_size=500):
         rows.append({
+            'id': f"sr:{r.id}",
             'doc_type': 'مرتجع مبيعات',
             'order_number': r.order_number,
             'order_date': r.order_date.isoformat() if r.order_date else '—',
@@ -370,7 +564,7 @@ def _handle_sales_and_returns(user, rf, ctx):
             'status': r.get_status_display(),
             'amount': -float(r.grand_total or 0),
         })
-    rows.sort(key=lambda x: x['order_date'], reverse=True)
+    rows.sort(key=lambda x: (x['order_date'], x['order_number']), reverse=True)
 
     return {
         'key': 'sales_and_returns',
@@ -412,13 +606,14 @@ def _handle_collections_summary(user, rf, ctx):
 
     rows = [
         {
+            'id': c.id,
             'collection_date': c.collection_date.isoformat() if c.collection_date else '—',
             'customer_name': c.customer.name if c.customer else '—',
             'vault_name': c.vault.name if c.vault else '—',
             'payment_method': c.get_payment_method_display(),
             'amount': float(c.amount or 0),
         }
-        for c in cols_qs.order_by('-collection_date', '-id')[:300]
+        for c in cols_qs.order_by('-collection_date', '-id').iterator(chunk_size=500)
     ]
     return {
         'key': 'collections_summary',
@@ -448,12 +643,7 @@ def _handle_account_balance(user, rf, ctx):
         user,
         'customeraccount',
     )
-    if rf.get('unauthorized_filter'):
-        qs = qs.none()
-    elif rf.get('contact_id'):
-        qs = qs.filter(customer_id=rf['contact_id'])
-    elif rf.get('area_ids'):
-        qs = qs.filter(customer__area_id__in=rf['area_ids'])
+    qs = _scoped_customer_account_filter(qs, rf)
 
     agg = qs.aggregate(
         total_balance=Sum('current_balance'),
@@ -487,12 +677,7 @@ def _handle_credit_info(user, rf, ctx):
         user,
         'customeraccount',
     )
-    if rf.get('unauthorized_filter'):
-        qs = qs.none()
-    elif rf.get('contact_id'):
-        qs = qs.filter(customer_id=rf['contact_id'])
-    elif rf.get('area_ids'):
-        qs = qs.filter(customer__area_id__in=rf['area_ids'])
+    qs = _scoped_customer_account_filter(qs, rf)
 
     acc = qs.first()
     if not acc:
@@ -537,7 +722,7 @@ SECTION_REGISTRY = [
         'category': 'profile',
         'category_label': 'بيانات الحساب',
         'icon': 'badge',
-        'required_any_perms': ('contacts:customers/view', 'performance:overview/view', 'activities:visits/view', 'reports:hub/view'),
+        'required_any_perms': ('contacts:contacts/view', 'performance:overview/view', 'activities:visits/view', 'reports:hub/view'),
         'handler': _handle_customer_profile,
     },
     {
@@ -593,6 +778,15 @@ SECTION_REGISTRY = [
         'icon': 'history',
         'required_any_perms': VISIT_SECTION_PERMS,
         'handler': _handle_visit_history,
+    },
+    {
+        'key': 'unsuccessful_visits',
+        'label': 'الزيارات المنتهية غير الناجحة',
+        'category': 'field',
+        'category_label': 'الأداء الميداني والزيارات',
+        'icon': 'cancel',
+        'required_any_perms': VISIT_SECTION_PERMS,
+        'handler': _handle_unsuccessful_visits,
     },
     {
         'key': 'top_detailed_products',

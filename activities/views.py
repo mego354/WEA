@@ -953,8 +953,8 @@ def planned_visits_list(request):
         else:
             selected_rep = request.user
 
-    # Date range (defaults to current month)
-    today = timezone.now().date()
+    # Date range (defaults to current local date in Africa/Cairo)
+    today = timezone.localdate()
     start_date_str = request.GET.get('date_from')
     end_date_str = request.GET.get('date_to')
 
@@ -1340,6 +1340,9 @@ def planned_visits_list(request):
         'selected_customer_category': category_filter,
         'selected_specialty': specialty_filter,
         'selected_contact_search': search_contact,
+        'selected_unvisited_period': drawer_filter_state.get('unvisited_period', ''),
+        'selected_unvisited_from': drawer_filter_state.get('unvisited_from', ''),
+        'selected_unvisited_to': drawer_filter_state.get('unvisited_to', ''),
         'scheduled_contacts_json': json.dumps(scheduled_contacts_by_date),
     }
     return render(request, 'activities/planned_visits_list.html', context)
@@ -1675,7 +1678,7 @@ def planned_visit_add_item(request):
     return redirect(f"{request.META.get('HTTP_REFERER', '/planned-visits/')}#day-{date_str}")
 
 
-@require_permission(['activities:planned/manage', 'activities:planned/list', 'activities:visits/create'])
+@require_permission(['activities:planned/manage', 'activities:visits/create'])
 def planned_visits_bulk_add(request):
     """
     Bulk Daily Planning (Section 8):
@@ -1716,7 +1719,7 @@ def planned_visits_bulk_add(request):
         return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
 
     # Date Validation (Requirement 4): No past dates
-    today = timezone.now().date()
+    today = timezone.localdate()
     if target_date < today:
         msg = "لا يمكن جدولة خطة زيارات في تاريخ سابق. يرجى اختيار تاريخ اليوم أو تاريخ مستقبلي."
         if is_ajax:
@@ -4601,8 +4604,8 @@ def visit_action(request, pk, action):
         return redirect('visit_detail', pk=visit.pk)
 
     if action == 'start':
-        if not has_perm_or_admin(request.user, ['activities:visits/create', 'activities:visits/list']):
-            return render_forbidden_response(request, "ليس لديك صلاحية بدء الزيارات.")
+        if not has_perm_or_admin(request.user, ['activities:visits/create', 'activities:visits/edit']):
+            return render_forbidden_response(request, "ليس لديك صلاحية بدء الزيارات.", perm_codename='activities:visits/create')
         if visit.status == 'started':
             msg = f"الزيارة #{visit.serial_num} جارية بالفعل وقيد التوثيق."
             if is_ajax:
@@ -4656,8 +4659,8 @@ def visit_action(request, pk, action):
         return get_redirect()
 
     elif action == 'end':
-        if not has_perm_or_admin(request.user, ['activities:visits/create', 'activities:visits/list']):
-            return render_forbidden_response(request, "ليس لديك صلاحية إنهاء الزيارات.")
+        if not has_perm_or_admin(request.user, ['activities:visits/create', 'activities:visits/edit']):
+            return render_forbidden_response(request, "ليس لديك صلاحية إنهاء الزيارات.", perm_codename='activities:visits/create')
         from master_data.models import LocationSettings
         loc_settings = LocationSettings.get_settings()
         can_bypass_gps = loc_settings.can_user_bypass_gps(request.user, 'end')

@@ -146,8 +146,6 @@ class User(AbstractUser):
             or self.has_permission('activities:visits/bypass_gps_end')
         ):
             return True
-        if self.role and self.role.is_active and self.role.tags.filter(tag='customers:customers/bypassLocation').exists():
-            return True
         return False
 
     def get_default_warehouse(self):
@@ -306,11 +304,9 @@ class User(AbstractUser):
         if isinstance(perm_codename, (list, tuple, set)):
             return any(self.has_permission(p) for p in perm_codename)
 
-        # Normalize redundant alias codenames for single source of truth
-        if perm_codename == 'treasury:vaults/transactions':
-            perm_codename = 'treasury:transactions/list'
-
-        from .permission_registry import EXPLICIT_ROLE_ONLY_PERMISSIONS
+        # Normalize redundant alias codenames via single authoritative helper
+        from .permission_registry import EXPLICIT_ROLE_ONLY_PERMISSIONS, normalize_permission_codename
+        perm_codename = normalize_permission_codename(perm_codename)
         if perm_codename in EXPLICIT_ROLE_ONLY_PERMISSIONS:
             return self._has_explicit_role_permission(perm_codename)
 
@@ -484,6 +480,9 @@ class SecurityAuditLog(models.Model):
 
         # Inventory & Transfers
         'STOCK_ADJUSTMENT': {'ar': 'تسوية مخزنية', 'en': 'Stock Adjustment'},
+        'MEMO_UPDATED': {'ar': 'تعديل إذن مخزني يدوي', 'en': 'Inventory Memo Updated'},
+        'MEMO_REVERSED': {'ar': 'عكس وإلغاء إذن مخزني يدوي', 'en': 'Inventory Memo Reversed'},
+        'MEMO_DELETED': {'ar': 'حذف إذن مخزني يدوي', 'en': 'Inventory Memo Deleted'},
         'STOCK_TRANSFER_REQUEST': {'ar': 'طلب تحويل مخزني', 'en': 'Stock Transfer Requested'},
         'STOCK_TRANSFER_APPROVED': {'ar': 'اعتماد تحويل مخزني', 'en': 'Stock Transfer Approved'},
         'STOCK_TRANSFER_REJECTED': {'ar': 'رفض تحويل مخزني', 'en': 'Stock Transfer Rejected'},
@@ -516,6 +515,9 @@ class SecurityAuditLog(models.Model):
         'TREASURY_PAYMENT': {'ar': 'سند صرف نقدية', 'en': 'Treasury Payment'},
         'VENDOR_PAYMENT_CREATED': {'ar': 'تسجيل سند صرف لمورد', 'en': 'Vendor Payment Created'},
         'COLLECTION_CREATED': {'ar': 'تسجيل سند تحصيل من عميل', 'en': 'Customer Collection Created'},
+        'COLLECTION_UPDATED': {'ar': 'تعديل سند تحصيل عميل', 'en': 'Customer Collection Updated'},
+        'COLLECTION_REVERSED': {'ar': 'عكس وإلغاء سند تحصيل عميل', 'en': 'Customer Collection Reversed'},
+        'COLLECTION_DELETED': {'ar': 'حذف سند تحصيل عميل', 'en': 'Customer Collection Deleted'},
         'TREASURY_TRANSFER': {'ar': 'تحويل بين الخزن', 'en': 'Treasury Transfer'},
         'VAULT_BALANCE_SETTLED': {'ar': 'تصفير رصيد خزنة (تسوية رصيد)', 'en': 'Vault Balance Zeroed'},
         'VAULT_SETTLEMENT_REVERSED': {'ar': 'عكس تسوية تصفير رصيد خزنة', 'en': 'Vault Settlement Reversed'},

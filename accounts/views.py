@@ -199,10 +199,14 @@ def get_hierarchical_areas(user=None):
     scoped if the requesting user is a manager.
     """
     from master_data.models import Area
-    from accounts.permissions import is_manager_or_higher, get_user_main_areas
+    from accounts.permissions import get_user_main_areas
+    from accounts.scope_service import ScopeResolutionService
 
     if user and not user.is_superuser and not getattr(user, 'is_super_admin', False):
-        if is_manager_or_higher(user):
+        acc_scope = ScopeResolutionService.get_user_scope(user, 'accounts', 'manage')
+        if acc_scope == 'all':
+            main_areas_qs = Area.objects.filter(parent__isnull=True)
+        elif acc_scope in ('area', 'brick'):
             main_areas_qs = get_user_main_areas(user)
         else:
             main_areas_qs = Area.objects.none()
@@ -292,14 +296,8 @@ def _get_filtered_users_queryset(request):
 def users_list(request):
     """
     User accounts list matching reference ERP:
-    Enforces strict RBAC: Accountant and Representative restricted; Manager scoped to region.
+    Enforces strict RBAC via Role Settings + ScopeResolutionService.
     """
-    if is_accountant(request.user) and not (getattr(request.user, 'is_super_admin', False) or request.user.is_superuser):
-        return render_forbidden_response(request, 'users:users/list', 'عذراً، لا يمتلك المحاسب صلاحية إدارة المستخدمين.')
-
-    if is_representative(request.user) and not (getattr(request.user, 'is_super_admin', False) or request.user.is_superuser):
-        return render_forbidden_response(request, 'users:users/list', 'عذراً، لا تمتلك صلاحية استعراض قائمة المستخدمين.')
-
     users_qs, query, role_filter, status_filter, area_filter = _get_filtered_users_queryset(request)
 
     from master_data.filter_utils import parse_multi_int, resolve_scoped_area_brick_filters
@@ -378,16 +376,17 @@ def users_list(request):
 def user_create(request):
     """
     Dedicated full HTML page for user creation.
-    Enforces strict server-side validation, privilege escalation safeguards, and audit logging.
+    Enforces Role Settings permission + configurable `accounts` manage scope (no hardcoded role names).
     """
-    # 1. RBAC check: Accountant and Representative cannot create users
-    if is_accountant(request.user) and not (getattr(request.user, 'is_super_admin', False) or request.user.is_superuser):
-        return render_forbidden_response(request, 'users:users/create', 'عذراً، لا يمتلك المحاسب صلاحية إنشاء مستخدمين.')
-
-    from accounts.permissions import is_manager_or_higher
-    if not is_manager_or_higher(request.user) and not (getattr(request.user, 'is_super_admin', False) or request.user.is_superuser):
-        return render_forbidden_response(request, 'users:users/create', 'عذراً، لا تمتلك الصلاحية لإنشاء مستخدمين.')
-
+    is_super_actor = bool(getattr(request.user, 'is_super_admin', False) or request.user.is_superuser)
+    if not is_super_actor:
+        from accounts.scope_service import ScopeResolutionService
+        if ScopeResolutionService.get_user_scope(request.user, 'accounts', 'manage') not in ('area', 'all'):
+            return render_forbidden_response(
+                request,
+                message='عذراً، لا تمتلك نطاق الصلاحية الإداري الكافي لإنشاء مستخدمين.',
+                perm_codename='users:users/create',
+            )
     roles = Role.get_supported_roles()
     if not (getattr(request.user, 'is_super_admin', False) or request.user.is_superuser):
         # Manager can only create Representatives in their area
@@ -506,7 +505,7 @@ def user_detail(request, pk):
     target_user = get_object_or_404(User, pk=pk)
 
     if not can_user_access_object(request.user, target_user, 'view'):
-        return render_forbidden_response(request, 'users:users/list', 'عذراً، لا تمتلك الصلاحية لعرض بيانات هذا المستخدم.')
+        return render_forbidden_response(request, message='عذراً، لا تمتلك الصلاحية لعرض بيانات هذا المستخدم.', perm_codename='users:users/list')
 
     from inventory.models import Warehouse
     from treasury.models import Vault
@@ -542,7 +541,7 @@ def user_edit(request, pk):
     target_user = get_object_or_404(User, pk=pk)
 
     if not can_user_access_object(request.user, target_user, 'edit'):
-        return render_forbidden_response(request, 'users:users/edit', 'عذراً، لا تمتلك الصلاحية لتعديل بيانات هذا المستخدم.')
+        return render_forbidden_response(request, message='عذراً، لا تمتلك الصلاحية لتعديل بيانات هذا المستخدم.', perm_codename='users:users/edit')
 
     # Protect target superadmin: only superadmin can edit another superadmin
     if target_user.is_super_admin and not getattr(request.user, 'is_super_admin', False):
@@ -732,7 +731,7 @@ def user_reset_password(request, pk):
     target_user = get_object_or_404(User, pk=pk)
 
     if not can_user_access_object(request.user, target_user, 'reset_password'):
-        return render_forbidden_response(request, 'users:users/edit', 'عذراً، لا تمتلك الصلاحية لتغيير كلمة مرور هذا المستخدم.')
+        return render_forbidden_response(request, message='عذراً، لا تمتلك الصلاحية لتغيير كلمة مرور هذا المستخدم.', perm_codename='users:users/edit')
 
     if target_user.is_super_admin and not getattr(request.user, 'is_super_admin', False):
         messages.error(request, "عذراً، لا تمتلك الصلاحية لتغيير كلمة مرور مدير النظام الأعلى.")
@@ -782,10 +781,10 @@ def user_toggle_status(request, pk):
     target_user = get_object_or_404(User, pk=pk)
 
     if not can_user_access_object(request.user, target_user, 'deactivate'):
-        return render_forbidden_response(request, 'users:users/edit', 'عذراً، لا تمتلك الصلاحية لتعديل حالة هذا المستخدم.')
+        return render_forbidden_response(request, message='عذراً، لا تمتلك الصلاحية لتعديل حالة هذا المستخدم.', perm_codename='users:users/edit')
 
     if target_user.is_super_admin and not (getattr(request.user, 'is_super_admin', False) or request.user.is_superuser):
-        return render_forbidden_response(request, 'users:users/edit', 'عذراً، لا تمتلك الصلاحية لتعديل حالة مدير النظام الأعلى.')
+        return render_forbidden_response(request, message='عذراً، لا تمتلك الصلاحية لتعديل حالة مدير النظام الأعلى.', perm_codename='users:users/edit')
 
     if target_user.is_active:
         if target_user.is_superuser or target_user.is_super_admin:
@@ -847,12 +846,6 @@ def users_export(request):
     """
     Exports scoped and filtered users list to styled Excel (.xlsx).
     """
-    if is_accountant(request.user) and not (getattr(request.user, 'is_super_admin', False) or request.user.is_superuser):
-        return render_forbidden_response(request, 'users:users/export', 'عذراً، لا يمتلك المحاسب صلاحية تصدير المستخدمين.')
-
-    if is_representative(request.user) and not (getattr(request.user, 'is_super_admin', False) or request.user.is_superuser):
-        return render_forbidden_response(request, 'users:users/export', 'عذراً، لا تمتلك صلاحية تصدير المستخدمين.')
-
     users_qs, _, _, _, _ = _get_filtered_users_queryset(request)
     from master_data.excel_utils import export_to_excel_response
 
@@ -885,11 +878,11 @@ def user_delete(request, pk):
     Safely delete a user account while preserving financial, inventory, and audit history.
     """
     if request.method != 'POST':
-        return render_forbidden_response(request, 'users:users/delete', 'طريقة الطلب غير مسموح بها.')
+        return render_forbidden_response(request, message='طريقة الطلب غير مسموح بها.', perm_codename='users:users/delete')
 
     target_user = get_object_or_404(User.objects.select_related('role'), pk=pk)
     if not can_user_access_object(request.user, target_user, 'manage'):
-        return render_forbidden_response(request, 'users:users/delete', 'غير مصرح لك بحذف هذا المستخدم خارج نطاق صلاحيتك.')
+        return render_forbidden_response(request, message='غير مصرح لك بحذف هذا المستخدم خارج نطاق صلاحيتك.', perm_codename='users:users/delete')
 
     from django.core.exceptions import ValidationError
     from .services import delete_user_safely
@@ -1458,7 +1451,7 @@ def role_delete(request, pk):
 # ==========================================
 
 @login_required
-@require_permission(['settings:auditLogs/view', 'settings:rbac/view'])
+@require_permission('settings:auditLogs/view')
 def audit_logs_list(request):
     """
     Comprehensive Audit history for all ERP operations:
@@ -1570,7 +1563,6 @@ def audit_logs_list(request):
 
 
 @login_required
-@require_super_admin()
 @require_permission('settings:auditLogs/export')
 def audit_logs_export(request):
     """Export filtered SecurityAuditLog records to Excel."""
@@ -1629,8 +1621,7 @@ def audit_logs_export(request):
 
 
 @login_required
-@require_super_admin()
-@require_permission(['settings:auditLogs/view', 'settings:rbac/view'])
+@require_permission('settings:auditLogs/view')
 def audit_log_detail(request, pk):
     """JSON API endpoint returning comprehensive details and diffs for an audit entry."""
     log = get_object_or_404(SecurityAuditLog.objects.select_related('actor', 'target_user', 'target_role'), pk=pk)

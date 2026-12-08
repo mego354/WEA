@@ -114,24 +114,46 @@ def _normalize_legacy_filters(user, start_date, end_date, filters=None):
     act_scope = 'all' if is_super else ScopeResolutionService.get_user_scope(user, 'activities', 'view')
     can_select_rep = is_super or act_scope in ('area', 'all')
 
-    rep_id = None
-    selected_rep = None
-    raw_rep = filters.get('rep_id')
-    if raw_rep not in (None, '', 'all'):
-        try:
-            pid = int(raw_rep)
-        except (TypeError, ValueError):
-            pid = None
-        if pid is not None:
+    rep_ids = []
+    selected_reps = []
+    raw_reps = filters.get('rep_ids')
+    if raw_reps is None and filters.get('rep_id') not in (None, '', 'all'):
+        raw_reps = [filters.get('rep_id')]
+    if raw_reps:
+        parsed_pids = []
+        for raw_r in (raw_reps if isinstance(raw_reps, (list, tuple, set)) else [raw_reps]):
+            if raw_r in (None, '', 'all'):
+                continue
+            try:
+                pid = int(raw_r)
+                if pid not in parsed_pids:
+                    parsed_pids.append(pid)
+            except (TypeError, ValueError):
+                continue
+        if parsed_pids:
             allowed_ids = set(get_visible_assignees_queryset(user, module='activities').values_list('id', flat=True))
             allowed_ids.add(user.pk)
-            if not can_select_rep and pid != user.pk:
-                unauthorized = True
-            elif pid in allowed_ids:
-                rep_id = pid
-                selected_rep = AccUser.objects.prefetch_related('assigned_areas').filter(pk=pid).first()
+            if not can_select_rep:
+                if all(pid == user.pk for pid in parsed_pids):
+                    rep_ids = [user.pk]
+                    selected_reps = [user]
+                else:
+                    unauthorized = True
             else:
-                unauthorized = True
+                valid_pids = [pid for pid in parsed_pids if pid in allowed_ids]
+                if len(valid_pids) != len(parsed_pids):
+                    unauthorized = True
+                if valid_pids:
+                    rep_ids = valid_pids
+                    fetched_reps = {
+                        u.id: u
+                        for u in AccUser.objects.prefetch_related('assigned_areas').filter(pk__in=rep_ids)
+                    }
+                    selected_reps = [fetched_reps[pid] for pid in rep_ids if pid in fetched_reps]
+                else:
+                    unauthorized = True
+    rep_id = rep_ids[0] if len(rep_ids) == 1 else None
+    selected_rep = selected_reps[0] if len(selected_reps) == 1 else None
 
     gov_act = ScopeResolutionService.get_scoped_choices(user, 'governorates', 'activities')
     gov_con = ScopeResolutionService.get_scoped_choices(user, 'governorates', 'contacts')
@@ -192,7 +214,9 @@ def _normalize_legacy_filters(user, start_date, end_date, filters=None):
         'start_date': start_date,
         'end_date': end_date,
         'rep_id': rep_id,
+        'rep_ids': rep_ids,
         'selected_rep': selected_rep,
+        'selected_reps': selected_reps,
         'area_ids': area_ids,
         'brick_ids': brick_ids,
         'selected_group': filters.get('selected_group'),
@@ -239,7 +263,7 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
     else:
         _, cur_period_visits, _, _ = cur_scoped
         _, prior_period_visits, _, _ = prior_scoped
-        has_m2m_geo = bool(rf_cur.get('area_ids') or rf_cur.get('brick_ids') or rf_cur.get('rep_id'))
+        has_m2m_geo = bool(rf_cur.get('area_ids') or rf_cur.get('brick_ids') or rf_cur.get('rep_ids') or rf_cur.get('rep_id'))
         if has_m2m_geo:
             cur_completed_visits_qs = Visit.objects.filter(id__in=cur_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
             prior_completed_visits_qs = Visit.objects.filter(id__in=prior_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
@@ -258,12 +282,12 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
         expenses_qs = get_scoped_queryset(VisitExpense.objects.all(), user, 'visitexpense')
         coaching_qs = get_scoped_queryset(CoachingEvaluation.objects.all(), user, 'coachingevaluation')
 
-        if rf_cur.get('rep_id'):
-            rid = rf_cur['rep_id']
-            orders_qs = orders_qs.filter(created_by_id=rid)
-            collections_qs = collections_qs.filter(created_by_id=rid)
-            expenses_qs = expenses_qs.filter(visit__owner_id=rid)
-            coaching_qs = coaching_qs.filter(rep_id=rid)
+        effective_rep_ids = rf_cur.get('rep_ids') or ([rf_cur['rep_id']] if rf_cur.get('rep_id') else [])
+        if effective_rep_ids:
+            orders_qs = orders_qs.filter(created_by_id__in=effective_rep_ids)
+            collections_qs = collections_qs.filter(created_by_id__in=effective_rep_ids)
+            expenses_qs = expenses_qs.filter(visit__owner_id__in=effective_rep_ids)
+            coaching_qs = coaching_qs.filter(rep_id__in=effective_rep_ids)
         if rf_cur.get('area_ids'):
             aids = rf_cur['area_ids']
             orders_qs = orders_qs.filter(Q(customer__area_id__in=aids) | Q(customer__brick__parent_id__in=aids))
@@ -468,6 +492,7 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
     # Top Detailed Products (qualifying completed visits only)
     top_products_raw = (
         cur_completed_visits_qs.filter(detailed_products__isnull=False)
+        .order_by()
         .values('detailed_products__id', 'detailed_products__name', 'detailed_products__sku_code')
         .annotate(count=Count('detailed_products__id'))
         .order_by('-count')[:10]

@@ -429,10 +429,17 @@ class Phase2VisitAnalyticsAndSettingsTests(TestCase):
         self.assertIn('spreadsheetml', res['Content-Type'])
 
         wb = openpyxl.load_workbook(io.BytesIO(res.content))
-        self.assertEqual(wb.sheetnames, ['ملخص الأداء', 'مجموعات الحسابات', 'الحسابات المزارة'])
+        # Detailed sheet FIRST, Executive Summary SECOND (containing selected summary + groups)
+        self.assertEqual(wb.sheetnames, ['الحسابات المزارة', 'الملخص التنفيذي'])
         # Unselected sheets excluded
         self.assertNotIn('الحسابات غير المزارة', wb.sheetnames)
         self.assertNotIn('النشاط اليومي', wb.sheetnames)
+
+        # Selected summary & account groups both appear inside Executive Summary sheet
+        ws_exec = wb['الملخص التنفيذي']
+        exec_text = ' '.join(str(cell.value or '') for row in ws_exec.iter_rows() for cell in row)
+        self.assertIn('ملخص مؤشرات الأداء والزيارات', exec_text)
+        self.assertIn('إحصائيات مجموعات أنواع الحسابات', exec_text)
 
         # Formula injection sanitized on '=SUM(1,2) صيدلية الشفاء'
         ws_vis = wb['الحسابات المزارة']

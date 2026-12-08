@@ -97,6 +97,8 @@
         <div class="flex flex-wrap items-center justify-between gap-3">
             <form method="GET" class="flex-1 min-w-[220px] max-w-md relative">
                 {% if selected_customer_id %}<input type="hidden" name="customer" value="{{ selected_customer_id }}">{% endif %}
+                {% for uid in selected_responsible_ids %}<input type="hidden" name="responsible_user" value="{{ uid }}">{% endfor %}
+                {% for at in selected_account_types %}<input type="hidden" name="account_type" value="{{ at }}">{% endfor %}
                 {% for ma in selected_main_areas_chips %}<input type="hidden" name="main_area" value="{{ ma.id }}">{% endfor %}
                 {% for br in selected_bricks_chips %}<input type="hidden" name="brick" value="{{ br.id }}">{% endfor %}
                 <span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg">search</span>
@@ -125,15 +127,30 @@
         </div>
         <form method="GET" class="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
             {% if search_query %}<input type="hidden" name="search" value="{{ search_query }}">{% endif %}
+            {% if can_filter_users %}
+            {% include 'components/choice_multiselect.html' with component_id='acc_customers_responsible' field_name='responsible_user' label='المسؤول' options=user_options selected_items=selected_responsible_items selected_values=selected_responsible_ids placeholder='اختر المسؤول...' on_change_callback='onAccCustomersResponsibleChanged' %}
+            {% endif %}
+            {% include 'components/account_type_multiselect.html' with component_id='acc_customers' field_name='account_type' available_account_types=account_types selected_account_types=selected_account_types label='نوع العميل (اختيار متعدد)' %}
             <div>
                 <label class="mat-like-label">العميل</label>
-                <select name="customer" data-smart-select="true" data-search-url="{% url 'sales_customers_search_api' %}?scope_model=customeraccount" data-search-placeholder="بحث عن عميل..." class="mat-like-control">
+                <select id="acc_customers_customer_select" name="customer" data-smart-select="true" data-search-url="{% url 'sales_customers_search_api' %}?scope_model=customeraccount{% for rid in selected_responsible_ids %}&responsible_user={{ rid }}{% endfor %}" data-search-placeholder="بحث عن عميل..." class="mat-like-control">
                     <option value="">جميع العملاء</option>
                     {% for c in customers %}
                     <option value="{{ c.id }}" data-subtext="#{{ c.serial_num }}{% if c.area %} | {{ c.area.name }}{% endif %}" data-search="{{ c.serial_num }} {{ c.code }} {{ c.area.name|default:'' }}" {% if selected_customer_id|stringformat:"s" == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>
                     {% endfor %}
                 </select>
             </div>
+            <script>
+                window.onAccCustomersResponsibleChanged = function () {
+                    if (window.ERPSmartSelect && window.ERPSmartSelect.syncCustomerSelectWithResponsible) {
+                        window.ERPSmartSelect.syncCustomerSelectWithResponsible(
+                            'acc_customers_customer_select',
+                            'acc_customers_responsible',
+                            "{% url 'sales_customers_search_api' %}?scope_model=customeraccount"
+                        );
+                    }
+                };
+            </script>
             {% url 'contacts_search_areas_api' as acc_cust_areas_url %}
             {% url 'contacts_search_bricks_api' as acc_cust_bricks_url %}
             {% include 'components/area_brick_multiselect.html' with component_id='acc_customers' area_field_name='main_area' brick_field_name='brick' areas_api_url=acc_cust_areas_url bricks_api_url=acc_cust_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}

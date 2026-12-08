@@ -143,7 +143,8 @@ class ContactsExcelImporter(BaseExcelImporter):
             if brick_obj:
                 if self._allowed_brick_ids and brick_obj.id not in self._allowed_brick_ids:
                     root = ScopeResolutionService.get_main_area(brick_obj)
-                    if not (root and root.id in self._allowed_main_ids and getattr(self.user.role, 'is_area_manager', False)):
+                    contacts_manage_scope = ScopeResolutionService.get_user_scope(self.user, 'contacts', 'manage')
+                    if not (root and root.id in self._allowed_main_ids and contacts_manage_scope in ('area', 'all')):
                         errors.append(f"البريك '{brick_obj.name}' خارج نطاقك الجغرافي المصرح به.")
             elif area_obj:
                 root = ScopeResolutionService.get_main_area(area_obj)

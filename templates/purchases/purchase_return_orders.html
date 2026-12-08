@@ -266,8 +266,6 @@
                         </div>
                     </div>
 
-                    {% include 'components/choice_multiselect.html' with component_id='po_ret_status' field_name='status' label='الحالة (اختيار متعدد)' options=ret_status_options selected_items=selected_ret_status_items selected_values=selected_statuses placeholder='اختر الحالة...' %}
-
                     <div>
                         {% include 'components/date_range_filter.html' with date_from=date_from date_to=date_to active_preset=active_preset|default:'all_time' %}
                     </div>

@@ -104,13 +104,79 @@ class SalesOrderItemAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(Collection)
-class CollectionAdmin(ImmutableAdminMixin, admin.ModelAdmin):
-    list_display = ('serial_num', 'customer', 'vault', 'amount_display', 'collection_date', 'payment_method_badge', 'created_by')
-    list_select_related = ('customer', 'vault', 'created_by')
+class CollectionAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
+    list_display = (
+        'serial_num', 'customer', 'vault', 'amount_display', 'collection_date',
+        'payment_method_badge', 'status_badge', 'created_by',
+    )
+    list_select_related = ('customer', 'vault', 'created_by', 'sales_order')
     raw_id_fields = ('customer', 'sales_order')
-    list_filter = ('payment_method', 'vault', 'collection_date')
+    list_filter = ('is_reversed', 'payment_method', 'vault', 'collection_date')
     search_fields = ('serial_num', 'customer__name', 'customer__code', 'notes')
     date_hierarchy = 'collection_date'
+    readonly_fields = (
+        'serial_num', 'customer', 'sales_order', 'is_reversed', 'reversed_at',
+        'reversed_by', 'reversal_reason', 'created_by', 'updated_by', 'created_at', 'updated_at',
+    )
+
+    fieldsets = (
+        ('البيانات الأساسية (غير قابلة للتعديل بعد الإنشاء)', {
+            'fields': ('serial_num', 'customer', 'sales_order')
+        }),
+        ('بيانات التحصيل القابلة للتعديل', {
+            'fields': ('amount', 'vault', 'collection_date', 'due_date', 'payment_method', 'notes')
+        }),
+        ('حالة العكس والتدقيق', {
+            'fields': ('is_reversed', 'reversed_at', 'reversed_by', 'reversal_reason', 'created_by', 'updated_by', 'created_at', 'updated_at')
+        }),
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        if obj is not None and obj.is_reversed:
+            return False
+        return super().has_change_permission(request, obj=obj)
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and obj.is_reversed:
+            return False
+        return super().has_delete_permission(request, obj=obj)
+
+    def save_model(self, request, obj, form, change):
+        from django.contrib import messages
+        from django.core.exceptions import ValidationError
+        from sales.services import CollectionService
+        if not change:
+            messages.error(request, "يجب إنشاء سندات التحصيل من واجهة النظام لضمان سلامة الخزن وحسابات العملاء.")
+            return
+        try:
+            CollectionService.update_collection(
+                obj,
+                request.user,
+                amount=form.cleaned_data.get('amount'),
+                collection_date=form.cleaned_data.get('collection_date'),
+                vault=form.cleaned_data.get('vault'),
+                payment_method=form.cleaned_data.get('payment_method'),
+                notes=form.cleaned_data.get('notes'),
+                due_date=form.cleaned_data.get('due_date'),
+                reason='[Django Admin] تعديل سند تحصيل',
+                request=request,
+            )
+        except ValidationError as exc:
+            msg = '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+            messages.error(request, f"تعذر تعديل سند التحصيل #{obj.serial_num}: {msg}")
+
+    def perform_service_delete(self, request, obj):
+        from sales.services import CollectionService
+        CollectionService.reverse_collection(
+            obj,
+            request.user,
+            reason='[Django Admin] حذف وعكس سند التحصيل',
+            action_label='delete',
+            request=request,
+        )
 
     def amount_display(self, obj):
         return f"{obj.amount:,.2f} ج.م"
@@ -119,8 +185,16 @@ class CollectionAdmin(ImmutableAdminMixin, admin.ModelAdmin):
     def payment_method_badge(self, obj):
         if obj.payment_method == 'cash':
             return format_html('<span class="admin-pill admin-pill-success">نقدي</span>')
+        if obj.payment_method == 'bank_transfer':
+            return format_html('<span class="admin-pill admin-pill-purple">تحويل بنكي</span>')
         return format_html('<span class="admin-pill admin-pill-info">شيك</span>')
     payment_method_badge.short_description = "طريقة الدفع"
+
+    def status_badge(self, obj):
+        if obj.is_reversed:
+            return format_html('<span class="admin-pill admin-pill-danger">معكوس / ملغي</span>')
+        return format_html('<span class="admin-pill admin-pill-success">نشط</span>')
+    status_badge.short_description = "الحالة"
 
 
 @admin.register(CustomerAccount)

@@ -468,9 +468,15 @@ def inventory_memos_list(request):
     memo_type = request.GET.get('memo_type')
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
 
-    qs = InventoryMemo.objects.select_related('warehouse', 'created_by').annotate(
-        items_count=Count('items')
-    ).prefetch_related('items__product').order_by('-created_at')
+    qs = (
+        InventoryMemo.objects.select_related(
+            'warehouse', 'created_by', 'reversed_by',
+            'sales_order', 'sales_return_order', 'purchase_order', 'purchase_return_order',
+        )
+        .annotate(items_count=Count('items'))
+        .prefetch_related('items__product', 'outward_transfer_requests', 'inward_transfer_requests')
+        .order_by('-created_at')
+    )
     qs = get_scoped_queryset(qs, request.user, 'inventorymemo')
 
     active_filters = []
@@ -504,6 +510,9 @@ def inventory_memos_list(request):
     can_stock_in = can_user_perform_stock_in(request.user)
     can_stock_out = can_user_perform_stock_out(request.user)
     can_transfer = can_user_perform_transfer(request.user)
+    can_edit_memos = has_perm_or_admin(request.user, 'inventory:memos/edit')
+    can_reverse_memos = has_perm_or_admin(request.user, 'inventory:memos/reverse')
+    can_delete_memos = has_perm_or_admin(request.user, 'inventory:memos/delete')
 
     context = {
         'memos': page_obj.object_list,
@@ -524,6 +533,9 @@ def inventory_memos_list(request):
         'can_stock_in': can_stock_in,
         'can_stock_out': can_stock_out,
         'can_transfer': can_transfer,
+        'can_edit_memos': can_edit_memos,
+        'can_reverse_memos': can_reverse_memos,
+        'can_delete_memos': can_delete_memos,
     }
     return render(request, 'inventory/memos_list.html', context)
 
@@ -738,18 +750,292 @@ def inventory_memo_create(request):
 
 @require_permission('inventory:memos/manage')
 def inventory_memo_detail(request, pk):
-    memo = get_object_or_404(
-        InventoryMemo.objects.select_related('warehouse', 'created_by').prefetch_related('items__product'),
-        pk=pk
+    is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
+    memo = (
+        InventoryMemo.objects.select_related(
+            'warehouse', 'created_by', 'updated_by', 'reversed_by',
+            'sales_order', 'sales_return_order', 'purchase_order', 'purchase_return_order',
+        )
+        .prefetch_related('items__product', 'outward_transfer_requests', 'inward_transfer_requests')
+        .filter(pk=pk)
+        .first()
     )
+    if memo is None:
+        if is_super:
+            from django.http import Http404
+            raise Http404("الإذن المخزني غير موجود.")
+        return render_forbidden_response(request, "لا يمكنك عرض هذا الإذن المخزني خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
     if not can_user_access_object(request.user, memo, 'view'):
         return render_forbidden_response(request, "لا يمكنك عرض هذا الإذن المخزني خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
 
+    can_manage_obj = can_user_access_object(request.user, memo, 'manage')
+    is_manual = memo.is_manual
     context = {
         'memo': memo,
         'items': memo.items.all(),
+        'is_manual': is_manual,
+        'linked_source_label': memo.linked_source_label,
+        'can_edit_memo': is_manual and memo.status != 'cancelled' and can_manage_obj and has_perm_or_admin(request.user, 'inventory:memos/edit'),
+        'can_reverse_memo': is_manual and memo.status != 'cancelled' and can_manage_obj and has_perm_or_admin(request.user, 'inventory:memos/reverse'),
+        'can_delete_memo': is_manual and can_manage_obj and has_perm_or_admin(request.user, 'inventory:memos/delete'),
     }
     return render(request, 'inventory/memo_detail.html', context)
+
+
+@require_permission('inventory:memos/edit')
+def inventory_memo_edit(request, pk):
+    """
+    Edit a standalone MANUAL InventoryMemo using net-delta stock & lot reconciliation.
+    Strictly blocks system-generated memos (all 6 parent document links) and cancelled memos.
+    """
+    from master_data.filter_utils import parse_single_int
+    from master_data.models import CompanyProfile
+
+    is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
+    memo = (
+        InventoryMemo.objects.select_related(
+            'warehouse', 'created_by',
+            'sales_order', 'sales_return_order', 'purchase_order', 'purchase_return_order',
+        )
+        .prefetch_related('items__product', 'outward_transfer_requests', 'inward_transfer_requests')
+        .filter(pk=pk)
+        .first()
+    )
+    if memo is None:
+        if is_super:
+            from django.http import Http404
+            raise Http404("الإذن المخزني غير موجود.")
+        return render_forbidden_response(request, "لا يمكنك تعديل هذا الإذن المخزني خارج نطاق صلاحياتك.")
+    if not can_user_access_object(request.user, memo, 'manage'):
+        return render_forbidden_response(request, "لا يمكنك تعديل هذا الإذن المخزني خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
+
+    if memo.is_system_generated:
+        messages.error(
+            request,
+            f"لا يمكن تعديل الإذن المخزني {memo.memo_number} مباشرةً لأنه مرتبط بـ {memo.linked_source_label}. "
+            f"يرجى تعديل المستند الأصلي بدلاً من ذلك.",
+        )
+        return redirect('inventory_memo_detail', pk=memo.pk)
+
+    if memo.status == 'cancelled':
+        messages.error(request, f"لا يمكن تعديل الإذن المخزني {memo.memo_number} لأنه ملغي / معكوس بالفعل.")
+        return redirect('inventory_memo_detail', pk=memo.pk)
+
+    scoped_warehouses = list(get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse').order_by('name'))
+    if memo.warehouse and not any(w.id == memo.warehouse_id for w in scoped_warehouses):
+        scoped_warehouses.insert(0, memo.warehouse)
+
+    existing_product_ids = list(memo.items.values_list('product_id', flat=True))
+    products = Product.objects.filter(Q(is_active=True) | Q(id__in=existing_product_ids)).order_by('name')
+    profile = CompanyProfile.get_settings()
+
+    def _serialize_existing_items():
+        return [
+            {
+                'product_id': str(it.product_id),
+                'quantity': str(int(it.quantity) if it.quantity == int(it.quantity) else it.quantity),
+                'unit_cost': str(it.unit_cost or '0.00'),
+                'batch_number': it.batch_number or '',
+                'expiry_date': it.expiry_date.strftime('%Y-%m-%d') if it.expiry_date else '',
+            }
+            for it in memo.items.all()
+        ]
+
+    if request.method == 'POST':
+        warehouse_id = request.POST.get('warehouse')
+        statement = (request.POST.get('statement') or '').strip()
+        notes = (request.POST.get('notes') or '').strip()
+        reason = (request.POST.get('edit_reason') or '').strip()
+
+        product_ids = request.POST.getlist('product_id[]')
+        quantities = request.POST.getlist('quantity[]')
+        unit_costs = request.POST.getlist('unit_cost[]')
+        batches = request.POST.getlist('batch_number[]')
+        expiries = request.POST.getlist('expiry_date[]')
+
+        def _render_edit_error(err_text, status_code=400):
+            messages.error(request, err_text)
+            sub_items = []
+            for idx, p_id in enumerate(product_ids):
+                if not p_id:
+                    continue
+                sub_items.append({
+                    'product_id': p_id,
+                    'quantity': quantities[idx] if idx < len(quantities) else '1',
+                    'unit_cost': unit_costs[idx] if idx < len(unit_costs) else '0',
+                    'batch_number': batches[idx] if idx < len(batches) else '',
+                    'expiry_date': expiries[idx] if idx < len(expiries) else '',
+                })
+            return render(
+                request,
+                'inventory/memo_create.html',
+                {
+                    'is_edit': True,
+                    'memo': memo,
+                    'memo_type': memo.memo_type,
+                    'warehouses': scoped_warehouses,
+                    'products': products,
+                    'profile': profile,
+                    'form_data': {
+                        'warehouse': warehouse_id,
+                        'statement': statement,
+                        'notes': notes,
+                        'edit_reason': reason,
+                    },
+                    'submitted_items': sub_items or _serialize_existing_items(),
+                },
+                status=status_code,
+            )
+
+        parsed_wh_id = parse_single_int(request.POST, 'warehouse')
+        if not parsed_wh_id:
+            return _render_edit_error("يرجى اختيار المخزن.")
+
+        warehouse = Warehouse.objects.filter(id=parsed_wh_id).first()
+        if not warehouse:
+            return _render_edit_error("المخزن المحدد غير موجود.")
+        if not can_user_access_object(request.user, warehouse, 'operate'):
+            return render_forbidden_response(request, "غير مصرح لك بإجراء حركة على هذا المخزن.")
+
+        items_data = []
+        try:
+            for i, p_id in enumerate(product_ids):
+                if not p_id:
+                    continue
+                qty_val = quantities[i] if i < len(quantities) else ''
+                cost_val = unit_costs[i] if i < len(unit_costs) else ''
+                batch_val = batches[i] if i < len(batches) else ''
+                expiry_val = expiries[i] if i < len(expiries) else None
+
+                qty_dec = parse_positive_integer_quantity(qty_val)
+                cost_dec = None
+                if cost_val not in (None, ''):
+                    try:
+                        cost_dec = Decimal(str(cost_val))
+                    except Exception:
+                        cost_dec = Decimal('0.00')
+
+                items_data.append({
+                    'product': int(p_id),
+                    'quantity': qty_dec,
+                    'unit_cost': cost_dec,
+                    'batch_number': batch_val,
+                    'expiry_date': expiry_val or None,
+                })
+        except (ValidationError, ValueError, TypeError) as e:
+            return _render_edit_error(str(e.message if hasattr(e, 'message') else e))
+
+        if not items_data:
+            return _render_edit_error("يرجى إضافة صنف واحد على الأقل.")
+
+        try:
+            InventoryMemoService.update_memo(
+                memo,
+                warehouse=warehouse,
+                statement=statement,
+                items_data=items_data,
+                notes=notes,
+                user=request.user,
+                reason=reason,
+                enforce_profile_batch=True,
+                request=request,
+            )
+            messages.success(request, f"تم تعديل الإذن المخزني {memo.memo_number} وتسوية الأرصدة المخزنية بنجاح.")
+            return redirect('inventory_memo_detail', pk=memo.pk)
+        except ValidationError as e:
+            err_msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            return _render_edit_error(err_msg)
+
+    context = {
+        'is_edit': True,
+        'memo': memo,
+        'memo_type': memo.memo_type,
+        'warehouses': scoped_warehouses,
+        'products': products,
+        'profile': profile,
+        'form_data': {
+            'warehouse': str(memo.warehouse_id),
+            'statement': memo.statement,
+            'notes': memo.notes,
+            'edit_reason': '',
+        },
+        'submitted_items': _serialize_existing_items(),
+    }
+    return render(request, 'inventory/memo_create.html', context)
+
+
+@require_permission('inventory:memos/reverse')
+def inventory_memo_reverse(request, pk):
+    """POST-only endpoint to reverse and cancel a standalone MANUAL InventoryMemo."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'يجب استخدام POST لتنفيذ عكس الإذن المخزني.'}, status=405)
+
+    is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
+    memo = (
+        InventoryMemo.objects.select_related(
+            'warehouse',
+            'sales_order', 'sales_return_order', 'purchase_order', 'purchase_return_order',
+        )
+        .prefetch_related('outward_transfer_requests', 'inward_transfer_requests')
+        .filter(pk=pk)
+        .first()
+    )
+    if memo is None:
+        if is_super:
+            from django.http import Http404
+            raise Http404("الإذن المخزني غير موجود.")
+        return render_forbidden_response(request, "لا يمكنك عكس هذا الإذن المخزني خارج نطاق صلاحياتك.")
+    if not can_user_access_object(request.user, memo, 'manage'):
+        return render_forbidden_response(request, "لا يمكنك عكس هذا الإذن المخزني خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
+
+    reason = (request.POST.get('reason') or '').strip()
+    try:
+        InventoryMemoService.reverse_memo(memo, request.user, reason=reason, request=request)
+        messages.success(request, f"تم عكس وإلغاء الإذن المخزني {memo.memo_number} وإعادة تسوية أرصدة المخزون بنجاح.")
+    except ValidationError as e:
+        err_msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+        messages.error(request, err_msg)
+
+    next_url = request.POST.get('next') or request.META.get('HTTP_REFERER')
+    if next_url and next_url.startswith('/'):
+        return redirect(next_url)
+    return redirect('inventory_memo_detail', pk=memo.pk)
+
+
+@require_permission('inventory:memos/delete')
+def inventory_memo_delete(request, pk):
+    """POST-only endpoint to delete a standalone MANUAL InventoryMemo after reversing its stock impact."""
+    if request.method != 'POST':
+        return JsonResponse({'error': 'يجب استخدام POST لتنفيذ حذف الإذن المخزني.'}, status=405)
+
+    is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
+    memo = (
+        InventoryMemo.objects.select_related(
+            'warehouse',
+            'sales_order', 'sales_return_order', 'purchase_order', 'purchase_return_order',
+        )
+        .prefetch_related('outward_transfer_requests', 'inward_transfer_requests')
+        .filter(pk=pk)
+        .first()
+    )
+    if memo is None:
+        if is_super:
+            from django.http import Http404
+            raise Http404("الإذن المخزني غير موجود.")
+        return render_forbidden_response(request, "لا يمكنك حذف هذا الإذن المخزني خارج نطاق صلاحياتك.")
+    if not can_user_access_object(request.user, memo, 'manage'):
+        return render_forbidden_response(request, "لا يمكنك حذف هذا الإذن المخزني خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
+
+    memo_num = memo.memo_number
+    reason = (request.POST.get('reason') or '').strip()
+    try:
+        InventoryMemoService.delete_memo(memo, request.user, reason=reason, request=request)
+        messages.success(request, f"تم حذف الإذن المخزني اليدوي {memo_num} وعكس أثره المخزني بنجاح.")
+        return redirect('inventory_memos_list')
+    except ValidationError as e:
+        err_msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+        messages.error(request, err_msg)
+        return redirect('inventory_memo_detail', pk=memo.pk)
 
 
 # ==============================================================================
@@ -1008,7 +1294,7 @@ def product_transfer_edit(request, pk):
     dest_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse')
     if user_rep_wh:
         dest_main_area = user_rep_wh.main_area
-        all_active_whs = Warehouse.objects.filter(is_active=True).select_related('assigned_user', 'area', 'area__parent')
+        all_active_whs = Warehouse.objects.filter(is_active=True, is_rep_warehouse=False).select_related('assigned_user', 'area', 'area__parent')
         source_warehouses = [
             w for w in all_active_whs
             if w.id != user_rep_wh.id and (
@@ -1260,6 +1546,7 @@ def product_transfer_action(request, pk, action):
     'inventory:transfers/create',
     'inventory:transfers/edit',
     'inventory:memos/manage',
+    'inventory:memos/edit',
     'purchases:orders/create',
     'purchases:orders/edit',
 ])
@@ -1301,6 +1588,15 @@ def inventory_warehouse_stock_api(request):
             for it in tr.items.all():
                 q = it.transferred_quantity or it.requested_quantity or Decimal('0.00')
                 own_qty_by_product[it.product_id] = own_qty_by_product.get(it.product_id, Decimal('0.00')) + q
+
+    edit_memo_id = request.GET.get('edit_memo_id')
+    if edit_memo_id and str(edit_memo_id).isdigit():
+        memo_obj = InventoryMemo.objects.filter(pk=int(edit_memo_id)).prefetch_related('items').first()
+        if not memo_obj or not can_user_access_object(request.user, memo_obj, 'manage'):
+            return JsonResponse({'error': 'غير مصرح لك بالوصول لبيانات الإذن المخزني المحدد.'}, status=403)
+        if memo_obj.warehouse_id == warehouse.id and memo_obj.status == 'applied' and memo_obj.memo_type == 'outward':
+            for it in memo_obj.items.all():
+                own_qty_by_product[it.product_id] = own_qty_by_product.get(it.product_id, Decimal('0.00')) + it.quantity
 
     stocks = InventoryStock.objects.filter(warehouse=warehouse).select_related('product')
     stocks_map = {s.product_id: s for s in stocks}

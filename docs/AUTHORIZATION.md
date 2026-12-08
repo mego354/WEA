@@ -223,3 +223,18 @@ if not can_user_access_object(request.user, visit, 'edit'):
   - `settings:reports/manage` — Manage global `ReportDefinition`s under `/settings/reports/`.
   - `settings:reportGroups/manage` — Manage `AccountTypeReportGroup`s under `/settings/report-groups/`.
 - **Section-Level Defense-in-Depth**: Holding `reports:hub/view` or `reports:hub/export` NEVER grants access to financial data. Financial sections (`sales_and_returns`, `collections_summary`, `account_balance`, `credit_info`) independently enforce `sales:orders/list`, `sales:collections/list`, and `sales:customers/accounting` on HTML, PDF, and Excel; unauthorized sections render as `restricted` (HTML/PDF) and are omitted from Excel. Disabled reports (`is_active=False`) return HTTP 404 on direct URLs.
+
+---
+
+## Permission Registry Audit & Lifecycle Controls
+
+- **Authoritative Catalog (`accounts/permission_registry.py`)**: All permission codenames and alias normalizations (`normalize_permission_codename`) live in a single authoritative catalog (192 synchronized permissions). Misleading/unused codenames (`system:rbac/manage`, `settings:rbac/view`, `settings:rbac/export`, `notifications:rules/manage`, `notifications:devices/manage`, `settings:contactsUdf/manage`, `treasury:reports/view`) have been pruned via migration `accounts.0020_audit_permissions_and_seed_notifications`.
+- **Role Settings (`/auth/roles/*`)**: Remains strictly SuperAdmin-gated.
+- **Notifications View Gating (`notifications:notifications/view`)**: Seeded to all 5 canonical roles (`superadmin`, `manager`, `accountant`, `rep`, `medical_rep`) and enforced on `/notifications/`, `/notifications/<id>/open/`, all `/api/v1/notifications/*` JSON endpoints, header bell UI, and `NotificationService.resolve_recipients()`.
+- **SuperAdmin-Seeded Financial & Warehouse Memo Lifecycle Permissions**:
+  - `sales:collections/edit` — تعديل سند تحصيل عميل (`financial`)
+  - `sales:collections/delete` — حذف سند تحصيل عميل وعكس أثره (`delete`, performs audited financial reversal without physical deletion)
+  - `inventory:memos/edit` — تعديل إذن مخزني يدوي (`workflow`, manual standalone memos only)
+  - `inventory:memos/reverse` — عكس وإلغاء إذن مخزني يدوي (`workflow`, manual standalone memos only)
+  - `inventory:memos/delete` — حذف إذن مخزني يدوي وعكس أثره (`delete`, manual standalone memos only)
+- **Additional Scope Models**: `ScopeResolutionService` explicitly handles `contactaddress`, `contactactivity`, `stocklot`, `productlot`, `vendoraccount`, and `vendortransaction` (preserving corporate supplier visibility where `area.is_company_area=True`). Legacy `RoleTag` `customers:customers/bypassLocation` bypass has been removed in favor of the 3 stage-specific GPS bypass permissions.

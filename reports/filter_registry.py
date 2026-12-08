@@ -16,7 +16,7 @@ FILTER_REGISTRY = [
     {
         'key': 'rep',
         'label': 'المندوب / المستخدم',
-        'description': 'تصفية التقرير حسب مستخدم محدد ضمن النطاق المصرح به',
+        'description': 'تصفية التقرير حسب مستخدم واحد أو أكثر ضمن النطاق المصرح به',
         'icon': 'person',
         'supports_default': False,
     },

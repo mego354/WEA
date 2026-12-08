@@ -248,6 +248,13 @@
         body.erp-loading-lock {
             overflow: hidden !important;
         }
+        .no-scrollbar {
+            -ms-overflow-style: none;
+            scrollbar-width: none;
+        }
+        .no-scrollbar::-webkit-scrollbar {
+            display: none;
+        }
         /* Unified Contacts-Style Slide-Out Filter Drawer */
         .erp-filter-drawer {
             position: fixed;
@@ -263,6 +270,7 @@
             transition: transform 0.3s cubic-bezier(0.4, 0, 0.2, 1);
             display: flex;
             flex-direction: column;
+            padding-bottom: env(safe-area-inset-bottom);
         }
         .erp-filter-drawer.open {
             transform: translateX(0);
@@ -301,16 +309,22 @@
             if (isOpen) {
                 drawer.classList.remove('open');
                 if (backdrop) backdrop.classList.add('hidden');
+                document.body.classList.remove('overflow-hidden');
             } else {
                 drawer.classList.add('open');
                 if (backdrop) backdrop.classList.remove('hidden');
+                document.body.classList.add('overflow-hidden');
             }
         };
         document.addEventListener('keydown', function(e) {
             if (e.key === 'Escape') {
-                document.querySelectorAll('.erp-filter-drawer.open, .filter-drawer.open').forEach(function(d) {
+                const openDrawers = document.querySelectorAll('.erp-filter-drawer.open, .filter-drawer.open');
+                openDrawers.forEach(function(d) {
                     d.classList.remove('open');
                 });
+                if (openDrawers.length) {
+                    document.body.classList.remove('overflow-hidden');
+                }
                 document.querySelectorAll('#filterDrawerBackdrop, #filter-backdrop').forEach(function(b) {
                     b.classList.add('hidden');
                 });
@@ -384,10 +398,12 @@
             </a>
 
             <!-- Agenda (جدول الاعمال) -->
+            {% if request.user|has_permission:'activities:visits/list' %}
             <a href="{% url 'agenda' %}" data-erp-nav-item="agenda" {% if active_nav.item == 'agenda' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium transition-colors {% if active_nav.item == 'agenda' %}bg-brand-50 text-brand-700 font-bold{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %} min-h-[44px]">
                 <span class="material-symbols-outlined text-xl {% if active_nav.item == 'agenda' %}text-brand-600 material-symbols-fill{% endif %}">view_agenda</span>
                 <span>جدول الاعمال</span>
             </a>
+            {% endif %}
 
             <!-- Contacts -->
             {% if request.user|can_access_module:'contacts' and request.user|has_permission:'contacts:contacts/list' %}
@@ -505,7 +521,7 @@
             {% endif %}
 
             <!-- Purchases (المشتريات) -->
-            {% if request.user|can_access_module:'purchases' %}
+            {% if request.user|can_access_module:'purchases' or request.user|has_permission:'treasury:payments/list' or request.user|has_permission:'treasury:vendors/accounting' or request.user|has_permission:'treasury:vendors/transactions' %}
             <div class="space-y-1 pt-1">
                 <button type="button" onclick="toggleSubmenu('submenu-purchases')" class="w-full flex items-center justify-between px-3 py-2.5 rounded-xl text-sm font-medium {% if active_nav.section == 'submenu-purchases' %}bg-brand-50 text-brand-700 font-bold{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %} transition-colors min-h-[44px]">
                     <div class="flex items-center gap-3">
@@ -579,6 +595,12 @@
                         <span>أذونات المخزن (إضافة وصرف)</span>
                     </a>
                     {% endif %}
+                    {% if request.user|has_permission:'inventory:transfers/list' %}
+                    <a href="{% url 'product_transfers_list' %}" data-erp-nav-item="product_transfers" {% if active_nav.item == 'product_transfers' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'product_transfers' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
+                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'product_transfers' %}text-[#27bebe] material-symbols-fill{% endif %}">local_shipping</span>
+                        <span>التحويلات المخزنية</span>
+                    </a>
+                    {% endif %}
                 </div>
             </div>
             {% endif %}
@@ -610,23 +632,13 @@
             </div>
             {% endif %}
 
-            <!-- Performance Hub (الأداء الميداني) -->
-            {% if request.user|has_permission:'performance:overview/view' %}
-            <a href="{% url 'performance_overview' %}"
-               data-erp-nav-item="performance_hub" {% if active_nav.item == 'performance_hub' %}data-erp-active-link="1"{% endif %}
-               class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium {% if active_nav.item == 'performance_hub' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %} transition-colors min-h-[44px]">
-                <span class="material-symbols-outlined text-xl {% if active_nav.item == 'performance_hub' %}text-[#27bebe] material-symbols-fill{% endif %}">speed</span>
-                <span>الأداء الميداني</span>
-            </a>
-            {% endif %}
-
-            <!-- Reports Hub (التقارير) -->
-            {% if request.user|has_permission:'reports:hub/view' %}
-            <a href="{% url 'reports_hub' %}"
+            <!-- Performance & Reports Hub (الأداء والتقارير) -->
+            {% if request.user|has_permission:'reports:hub/view' or request.user|has_permission:'performance:overview/view' %}
+            <a href="{% if request.user|has_permission:'reports:hub/view' %}{% url 'reports_hub' %}{% else %}{% url 'performance_overview' %}{% endif %}"
                data-erp-nav-item="reports_hub" {% if active_nav.item == 'reports_hub' %}data-erp-active-link="1"{% endif %}
                class="flex items-center gap-3 px-3 py-2.5 rounded-xl text-sm font-medium {% if active_nav.item == 'reports_hub' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %} transition-colors min-h-[44px]">
                 <span class="material-symbols-outlined text-xl {% if active_nav.item == 'reports_hub' %}text-[#27bebe] material-symbols-fill{% endif %}">bar_chart</span>
-                <span>التقارير</span>
+                <span>الأداء والتقارير</span>
             </a>
             {% endif %}
 
@@ -746,7 +758,7 @@
             <!-- Top Actions -->
             <div class="flex items-center gap-1.5 sm:gap-3 shrink-0">
                 <!-- Notification Bell (Desktop Popover & Mobile Full-Width Sheet) -->
-                {% if request.user.is_authenticated %}
+                {% if request.user.is_authenticated and request.user|has_permission:'notifications:notifications/view' %}
                 <div class="relative" id="erpNotifWrapper">
                     <button type="button" id="erpNotifBellBtn" onclick="toggleNotificationsPanel()"
                             class="relative min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-500 hover:text-[#27bebe] hover:bg-slate-100 rounded-xl transition-all active:scale-95"
@@ -890,7 +902,7 @@
     </div>
 
     <!-- UNIFIED NOTIFICATIONS PANEL (Mounted at root body so z-index & viewport width/height are never clipped by sticky header or mobile bottom nav) -->
-    {% if request.user.is_authenticated %}
+    {% if request.user.is_authenticated and request.user|has_permission:'notifications:notifications/view' %}
     <div id="erpNotifBackdrop" onclick="closeNotificationsPanel()" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[85] sm:hidden"></div>
     <div id="erpNotifPanel"
          dir="rtl"
@@ -1390,7 +1402,10 @@
     <script src="{% static 'js/table_column_manager.js' %}"></script>
     <!-- Unified Compact Date Range Filter -->
     <script src="{% static 'js/date_range_filter.js' %}"></script>
-    {% if request.user.is_authenticated %}
+    <!-- Reusable Choice & Area/Brick Multiselect Controllers (Loaded Once Globally) -->
+    <script src="{% static 'js/choice_multiselect.js' %}"></script>
+    <script src="{% static 'js/area_brick_multiselect.js' %}"></script>
+    {% if request.user.is_authenticated and request.user|has_permission:'notifications:notifications/view' %}
     <!-- Capacitor-ready Notifications Client + Header Bell UI -->
     <script src="{% static 'js/notifications_client.js' %}"></script>
     <script>

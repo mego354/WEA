@@ -6,7 +6,7 @@
 {% block breadcrumb %}
 <a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'performance_overview' %}" class="hover:text-brand-600 transition-colors">الأداء الميداني</a>
+<a href="{% url 'reports_hub' %}" class="hover:text-brand-600 transition-colors">الأداء والتقارير</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
 <span class="font-bold text-brand-600">تقارير الزيارات والأداء</span>
 {% endblock %}
@@ -54,7 +54,7 @@
             <button type="button" onclick="openExportModal()"
                     class="px-3.5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[38px] transition-colors">
                 <span class="material-symbols-outlined text-base">download</span>
-                <span>تصدير Excel</span>
+                <span>تصدير Excel / PDF</span>
             </button>
             {% endif %}
         </div>
@@ -183,15 +183,19 @@
             {% endif %}
         </div>
 
-        <!-- 7. Unsuccessful Finished Visits (Separate Statistic) -->
-        <div class="bg-rose-50/40 p-3.5 rounded-2xl border border-rose-200/80 shadow-2xs">
+        <!-- 7. Unsuccessful Finished Visits (Separate Statistic — Clickable Drill-Down) -->
+        <button type="button" onclick="openUnsuccessfulVisitsTab()"
+                class="text-right bg-rose-50/50 hover:bg-rose-50 p-3.5 rounded-2xl border border-rose-200/80 hover:border-rose-400 shadow-2xs transition-all cursor-pointer group">
             <div class="flex items-center justify-between gap-1 mb-1">
                 <span class="text-[11px] font-bold text-rose-700 truncate">المنتهية غير الناجحة</span>
-                <span class="material-symbols-outlined text-base text-rose-600">cancel</span>
+                <span class="material-symbols-outlined text-base text-rose-600 group-hover:scale-110 transition-transform">cancel</span>
             </div>
             <div class="text-xl sm:text-2xl font-black text-rose-700 font-mono leading-tight">{{ analytics.unsuccessful_finished_visits }}</div>
-            <div class="text-[10px] text-rose-600/80 font-semibold mt-1 truncate">غير محتسبة في التغطية</div>
-        </div>
+            <div class="text-[10px] text-rose-600/90 font-bold mt-1 flex items-center justify-between gap-1 truncate">
+                <span class="truncate">غير محتسبة في التغطية</span>
+                <span class="underline shrink-0">عرض</span>
+            </div>
+        </button>
     </div>
 
     <!-- ROW 2: CONFIGURABLE ACCOUNT-TYPE GROUP CARDS -->
@@ -279,11 +283,11 @@
         <div id="dailyVisitsActivityChart" class="w-full h-[270px] sm:h-[310px]"></div>
     </div>
 
-    <!-- ROW 4: VISITED VS UNVISITED ACCOUNTS DRILL-DOWN (AJAX Paginated) -->
-    <div class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+    <!-- ROW 4: VISITED VS UNVISITED ACCOUNTS & UNSUCCESSFUL VISITS DRILL-DOWN (AJAX Paginated) -->
+    <div id="perfDrilldownCard" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs">
         <div class="p-3.5 border-b border-slate-100 flex flex-col md:flex-row md:items-center justify-between gap-3">
             <!-- Tabs -->
-            <div class="inline-flex items-center p-1 bg-slate-100 rounded-xl text-xs font-bold overflow-x-auto max-w-full">
+            <div class="inline-flex items-center p-1 bg-slate-100 rounded-xl text-xs font-bold overflow-x-auto max-w-full no-scrollbar">
                 <button type="button" data-acc-tab="visited" onclick="switchAccountsTab('visited')"
                         class="acc-tab-btn px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors flex items-center gap-1.5 {% if initial_tab == 'visited' %}bg-white text-emerald-700 shadow-xs{% else %}text-slate-600 hover:text-slate-900{% endif %}">
                     <span>الحسابات المزارة</span>
@@ -299,6 +303,11 @@
                     <span>الكل المستهدف</span>
                     <span class="px-1.5 py-0.2 rounded-md bg-slate-200 text-slate-700 font-mono text-[11px]">{{ analytics.accounts_summary.eligible_accounts }}</span>
                 </button>
+                <button type="button" data-acc-tab="unsuccessful" onclick="switchAccountsTab('unsuccessful')"
+                        class="acc-tab-btn px-3 py-1.5 rounded-lg whitespace-nowrap transition-colors flex items-center gap-1.5 {% if initial_tab == 'unsuccessful' %}bg-white text-rose-700 shadow-xs{% else %}text-slate-600 hover:text-slate-900{% endif %}">
+                    <span>المنتهية غير الناجحة</span>
+                    <span class="px-1.5 py-0.2 rounded-md bg-rose-100 text-rose-700 font-mono text-[11px]">{{ analytics.unsuccessful_finished_visits }}</span>
+                </button>
             </div>
 
             <!-- Search + Sort + Column Picker -->
@@ -310,22 +319,24 @@
                            class="w-full sm:w-52 pr-8 pl-3 py-1.5 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white min-h-[36px]">
                 </div>
                 <select id="accDrillSort" onchange="loadAccountsPage(1)"
-                        class="px-2.5 py-1.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[36px]">
+                        class="{% if initial_tab == 'unsuccessful' %}hidden {% endif %}px-2.5 py-1.5 text-xs font-bold bg-slate-50 border border-slate-200 rounded-xl text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[36px]">
                     <option value="">الترتيب الافتراضي</option>
                     <option value="-visits">الأكثر زيارة</option>
                     <option value="-last_visit">الأحدث زيارة</option>
                     <option value="name">الاسم (أ-ي)</option>
                     <option value="type">نوع الحساب</option>
                 </select>
-                {% include 'components/table_column_picker.html' with table_id='performance_accounts_table' %}
+                <div id="accColPickerWrap" class="{% if initial_tab == 'unsuccessful' %}hidden{% endif %}">
+                    {% include 'components/table_column_picker.html' with table_id='performance_accounts_table' %}
+                </div>
             </div>
         </div>
 
-        <div class="overflow-x-auto relative">
+        <div class="overflow-x-auto relative rounded-b-2xl">
             <div id="accDrillLoading" class="hidden absolute inset-0 bg-white/75 backdrop-blur-[1px] z-20 flex items-center justify-center">
-                <span class="text-xs font-bold text-[#27bebe]">جاري تحميل الحسابات...</span>
+                <span class="text-xs font-bold text-[#27bebe]">جاري التحميل...</span>
             </div>
-            <table id="performance_accounts_table" data-col-table="performance_accounts_table" class="w-full text-right text-xs whitespace-nowrap">
+            <table id="performance_accounts_table" data-col-table="performance_accounts_table" class="{% if initial_tab == 'unsuccessful' %}hidden {% endif %}w-full text-right text-xs whitespace-nowrap">
                 <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                     <tr>
                         <th class="py-2.5 px-3 sticky right-0 bg-slate-50 z-10" data-col="name" data-col-label="اسم الحساب" data-required="true">اسم الحساب</th>
@@ -362,6 +373,49 @@
                     {% empty %}
                     <tr>
                         <td colspan="9" class="py-8 text-center text-slate-400 font-semibold">لا توجد حسابات مطابقة في هذا القسم.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+
+            <table id="performance_unsuccessful_table" class="{% if initial_tab != 'unsuccessful' %}hidden {% endif %}w-full text-right text-xs whitespace-nowrap">
+                <thead class="bg-rose-50/70 text-rose-800 font-bold border-b border-rose-200/80">
+                    <tr>
+                        <th class="py-2.5 px-3 sticky right-0 bg-rose-50/90 z-10">التاريخ / الزيارة</th>
+                        <th class="py-2.5 px-3">اسم الحساب</th>
+                        <th class="py-2.5 px-3 text-center">نوع الحساب</th>
+                        <th class="py-2.5 px-3">المحافظة / الخط</th>
+                        <th class="py-2.5 px-3">المندوب</th>
+                        <th class="py-2.5 px-3">القالب</th>
+                        <th class="py-2.5 px-3 text-center">النوع</th>
+                        <th class="py-2.5 px-3 text-center">المدة (د)</th>
+                        <th class="py-2.5 px-3">ملاحظات</th>
+                    </tr>
+                </thead>
+                <tbody id="unsuccDrillTbody" class="divide-y divide-slate-100">
+                    {% for v in initial_unsuccessful_visits %}
+                    <tr class="hover:bg-rose-50/30 transition-colors">
+                        <td class="py-2.5 px-3 font-mono font-bold sticky right-0 bg-white z-10">
+                            <a href="{{ v.visit_url }}" class="text-rose-700 hover:underline inline-flex items-center gap-1">
+                                <span>{{ v.date }}</span>
+                                <span class="text-[10px] text-slate-400">#{{ v.serial_num }}</span>
+                            </a>
+                        </td>
+                        <td class="py-2.5 px-3 font-bold text-slate-900">
+                            {% if v.contact_url %}<a href="{{ v.contact_url }}" class="hover:text-[#27bebe]">{{ v.contact_name }}</a>{% else %}{{ v.contact_name }}{% endif %}
+                            {% if v.contact_code %}<span class="block text-[10px] text-slate-400 font-mono font-normal">{{ v.contact_code }}</span>{% endif %}
+                        </td>
+                        <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[11px]">{{ v.account_type }}</span></td>
+                        <td class="py-2.5 px-3 text-slate-600">{{ v.area_name }} / {{ v.brick_name }}</td>
+                        <td class="py-2.5 px-3 text-slate-700 font-medium">{{ v.rep_name }}</td>
+                        <td class="py-2.5 px-3 text-slate-600">{{ v.template_name }}</td>
+                        <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700">{{ v.is_planned }}</span></td>
+                        <td class="py-2.5 px-3 text-center font-mono text-slate-600">{{ v.duration_mins }}</td>
+                        <td class="py-2.5 px-3 text-slate-500 max-w-[220px] truncate" title="{{ v.notes }}">{{ v.notes }}</td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="9" class="py-8 text-center text-slate-400 font-semibold">لا توجد زيارات منتهية غير ناجحة خلال الفترة والفلاتر المحددة.</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -465,39 +519,21 @@
             {% include 'components/date_range_filter.html' with preset_name='period' from_name='start_date' to_name='end_date' active_preset=period|default:'this_month' date_from=start_date date_to=end_date allow_all_time=False include_quarter=True year_value='year' start_open=True %}
         </div>
 
-        <!-- Representative (Scoped) -->
+        <!-- Representative (Scoped Multiselect) -->
         {% if can_select_rep %}
         <div>
-            <label class="block font-bold text-slate-700 mb-1">المندوب / المستخدم</label>
-            <select name="rep" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
-                <option value="">كافة المناديب ضمن النطاق</option>
-                {% for r in reps %}
-                <option value="{{ r.id }}" {% if selected_rep == r.id %}selected{% endif %}>{{ r.name|default:r.username }}</option>
-                {% endfor %}
-            </select>
+            {% include 'components/choice_multiselect.html' with component_id='perf_rep' field_name='rep' label='المندوب / المستخدم' placeholder='اختر مندوباً أو أكثر...' options=rep_options selected_items=selected_rep_items selected_values=selected_rep_ids %}
         </div>
         {% endif %}
 
-        <!-- Governorate -->
+        <!-- Governorates (Scoped Multiselect) -->
         <div>
-            <label class="block font-bold text-slate-700 mb-1">المحافظة / المنطقة</label>
-            <select name="area" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
-                <option value="">كافة المحافظات</option>
-                {% for a in areas %}
-                <option value="{{ a.id }}" {% if a.id in selected_area_ids %}selected{% endif %}>{{ a.name }}</option>
-                {% endfor %}
-            </select>
+            {% include 'components/choice_multiselect.html' with component_id='perf_area' field_name='area' label='المحافظة / المنطقة' placeholder='كافة المحافظات...' options=area_options selected_items=selected_area_items selected_values=selected_area_id_strs %}
         </div>
 
-        <!-- Brick -->
+        <!-- Bricks (Scoped Multiselect) -->
         <div>
-            <label class="block font-bold text-slate-700 mb-1">الخط الجغرافي (Brick)</label>
-            <select name="brick" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
-                <option value="">كافة الخطوط</option>
-                {% for b in bricks %}
-                <option value="{{ b.id }}" {% if b.id in selected_brick_ids %}selected{% endif %}>{{ b.name }}{% if b.parent %} ({{ b.parent.name }}){% endif %}</option>
-                {% endfor %}
-            </select>
+            {% include 'components/choice_multiselect.html' with component_id='perf_brick' field_name='brick' label='الخط الجغرافي (Brick)' placeholder='كافة الخطوط...' options=brick_options selected_items=selected_brick_items selected_values=selected_brick_id_strs %}
         </div>
 
         <!-- Account-Type Group -->
@@ -579,7 +615,7 @@
             <input type="hidden" name="period" value="{{ period }}">
             <input type="hidden" name="start_date" value="{{ start_date }}">
             <input type="hidden" name="end_date" value="{{ end_date }}">
-            {% if selected_rep %}<input type="hidden" name="rep" value="{{ selected_rep }}">{% endif %}
+            {% for rid in selected_rep_ids %}<input type="hidden" name="rep" value="{{ rid }}">{% endfor %}
             {% for aid in selected_area_ids %}<input type="hidden" name="area" value="{{ aid }}">{% endfor %}
             {% for bid in selected_brick_ids %}<input type="hidden" name="brick" value="{{ bid }}">{% endfor %}
             {% if selected_group_code %}<input type="hidden" name="group" value="{{ selected_group_code }}">{% endif %}
@@ -696,6 +732,7 @@
 <script>
     const CHART_PAYLOAD = JSON.parse(document.getElementById('performance-chart-payload-data')?.textContent || '{}');
     const ACCOUNTS_API_URL = "{% url 'performance_overview_accounts_api' %}";
+    const UNSUCCESSFUL_VISITS_API_URL = "{% url 'performance_overview_unsuccessful_visits_api' %}";
     const CONTACTS_SEARCH_URL = "{% url 'performance_contacts_search_api' %}";
 
     const accState = {
@@ -795,18 +832,34 @@
         window.addEventListener('resize', () => chart.resize());
     }
 
-    // 2. AJAX Accounts Drill-Down
+    // 2. AJAX Accounts & Unsuccessful Visits Drill-Down
+    function openUnsuccessfulVisitsTab() {
+        switchAccountsTab('unsuccessful');
+        const card = document.getElementById('perfDrilldownCard');
+        if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+
     function switchAccountsTab(tab) {
         accState.tab = tab;
+        const isUnsucc = tab === 'unsuccessful';
         document.querySelectorAll('.acc-tab-btn').forEach(btn => {
-            const active = btn.getAttribute('data-acc-tab') === tab;
+            const btnTab = btn.getAttribute('data-acc-tab');
+            const active = btnTab === tab;
             btn.classList.toggle('bg-white', active);
             btn.classList.toggle('shadow-xs', active);
             btn.classList.toggle('text-slate-600', !active);
             btn.classList.toggle('text-emerald-700', active && tab === 'visited');
-            btn.classList.toggle('text-rose-700', active && tab === 'unvisited');
+            btn.classList.toggle('text-rose-700', active && (tab === 'unvisited' || tab === 'unsuccessful'));
             btn.classList.toggle('text-slate-900', active && tab === 'all');
         });
+        document.getElementById('performance_accounts_table')?.classList.toggle('hidden', isUnsucc);
+        document.getElementById('performance_unsuccessful_table')?.classList.toggle('hidden', !isUnsucc);
+        document.getElementById('accDrillSort')?.classList.toggle('hidden', isUnsucc);
+        document.getElementById('accColPickerWrap')?.classList.toggle('hidden', isUnsucc);
+        const searchInp = document.getElementById('accDrillSearch');
+        if (searchInp) {
+            searchInp.placeholder = isUnsucc ? 'بحث باسم الحساب أو المندوب أو القالب...' : 'بحث باسم الحساب أو الكود...';
+        }
         loadAccountsPage(1);
     }
 
@@ -822,24 +875,28 @@
 
     function loadAccountsPage(pageNum) {
         if (pageNum < 1) return;
+        const isUnsucc = accState.tab === 'unsuccessful';
         const loader = document.getElementById('accDrillLoading');
-        const tbody = document.getElementById('accDrillTbody');
+        const tbody = document.getElementById(isUnsucc ? 'unsuccDrillTbody' : 'accDrillTbody');
         const info = document.getElementById('accDrillInfo');
         const prevBtn = document.getElementById('accPrevBtn');
         const nextBtn = document.getElementById('accNextBtn');
         const q = (document.getElementById('accDrillSearch')?.value || '').trim();
         const sort = (document.getElementById('accDrillSort')?.value || '').trim();
 
-        const url = new URL(ACCOUNTS_API_URL, window.location.origin);
-        // Copy all current active page filters
+        const baseApiUrl = isUnsucc ? UNSUCCESSFUL_VISITS_API_URL : ACCOUNTS_API_URL;
+        const url = new URL(baseApiUrl, window.location.origin);
+        // Copy all current active page filters (preserving multi-value params like rep)
         const currentParams = new URLSearchParams(window.location.search);
         currentParams.forEach((v, k) => {
             if (!['page', 'tab', 'q', 'sort'].includes(k)) url.searchParams.append(k, v);
         });
-        url.searchParams.set('tab', accState.tab);
+        if (!isUnsucc) {
+            url.searchParams.set('tab', accState.tab);
+            if (sort) url.searchParams.set('sort', sort);
+        }
         url.searchParams.set('page', String(pageNum));
         if (q) url.searchParams.set('q', q);
-        if (sort) url.searchParams.set('sort', sort);
 
         if (loader) loader.classList.remove('hidden');
         fetch(url.toString(), { headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Skip-Global-Loader': '1' } })
@@ -847,38 +904,68 @@
             .then(res => {
                 accState.page = res.page;
                 accState.numPages = res.num_pages;
-                if (!res.rows || !res.rows.length) {
-                    tbody.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-slate-400 font-semibold">لا توجد حسابات مطابقة في هذا القسم.</td></tr>';
+                if (isUnsucc) {
+                    if (!res.rows || !res.rows.length) {
+                        tbody.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-slate-400 font-semibold">لا توجد زيارات منتهية غير ناجحة خلال الفترة والفلاتر المحددة.</td></tr>';
+                    } else {
+                        tbody.innerHTML = res.rows.map(v => {
+                            const contactLink = v.contact_url
+                                ? `<a href="${_esc(v.contact_url)}" class="hover:text-[#27bebe] transition-colors">${_esc(v.contact_name)}</a>`
+                                : _esc(v.contact_name);
+                            const codeHtml = v.contact_code ? `<span class="block text-[10px] text-slate-400 font-mono font-normal">${_esc(v.contact_code)}</span>` : '';
+                            return `<tr class="hover:bg-rose-50/30 transition-colors">
+                                <td class="py-2.5 px-3 font-mono font-bold sticky right-0 bg-white z-10">
+                                    <a href="${_esc(v.visit_url)}" class="text-rose-700 hover:underline inline-flex items-center gap-1">
+                                        <span>${_esc(v.date)}</span>
+                                        <span class="text-[10px] text-slate-400">#${_esc(v.serial_num)}</span>
+                                    </a>
+                                </td>
+                                <td class="py-2.5 px-3 font-bold text-slate-900">${contactLink}${codeHtml}</td>
+                                <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[11px]">${_esc(v.account_type)}</span></td>
+                                <td class="py-2.5 px-3 text-slate-600">${_esc(v.area_name)} / ${_esc(v.brick_name)}</td>
+                                <td class="py-2.5 px-3 text-slate-700 font-medium">${_esc(v.rep_name)}</td>
+                                <td class="py-2.5 px-3 text-slate-600">${_esc(v.template_name)}</td>
+                                <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700">${_esc(v.is_planned)}</span></td>
+                                <td class="py-2.5 px-3 text-center font-mono text-slate-600">${_esc(v.duration_mins)}</td>
+                                <td class="py-2.5 px-3 text-slate-500 max-w-[220px] truncate" title="${_esc(v.notes)}">${_esc(v.notes)}</td>
+                            </tr>`;
+                        }).join('');
+                    }
+                    if (info) info.textContent = `صفحة ${res.page} من ${res.num_pages} (${res.total_count} زيارة غير ناجحة)`;
                 } else {
-                    tbody.innerHTML = res.rows.map(c => {
-                        const stCls = c.status === 'customer' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700';
-                        const vCls = c.completed_visits > 0 ? 'text-emerald-700' : 'text-slate-400';
-                        const pCls = c.incomplete_planned > 0 ? 'text-amber-600' : 'text-slate-400';
-                        return `<tr class="hover:bg-slate-50 transition-colors">
-                            <td data-col="name" class="py-2.5 px-3 font-bold text-slate-900 sticky right-0 bg-white z-10">
-                                <a href="${_esc(c.detail_url)}" class="hover:text-[#27bebe] transition-colors">${_esc(c.name)}</a>
-                                <span class="block text-[10px] text-slate-400 font-mono font-normal">${_esc(c.code)}</span>
-                            </td>
-                            <td data-col="account_type" class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[11px]">${_esc(c.account_type)}</span></td>
-                            <td data-col="status" class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${stCls}">${_esc(c.status_ar)}</span></td>
-                            <td data-col="area" class="py-2.5 px-3 text-slate-600">${_esc(c.area_name)}</td>
-                            <td data-col="brick" class="py-2.5 px-3 text-slate-600">${_esc(c.brick_name)}</td>
-                            <td data-col="rep" class="py-2.5 px-3 text-slate-700 font-medium">${_esc(c.rep_name)}</td>
-                            <td data-col="completed_visits" class="py-2.5 px-3 text-center font-mono font-black ${vCls}">${c.completed_visits}</td>
-                            <td data-col="incomplete_planned" class="py-2.5 px-3 text-center font-mono font-bold ${pCls}">${c.incomplete_planned}</td>
-                            <td data-col="last_visit" class="py-2.5 px-3 text-center font-mono text-slate-500">${_esc(c.last_visit_date)}</td>
-                        </tr>`;
-                    }).join('');
+                    if (!res.rows || !res.rows.length) {
+                        tbody.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-slate-400 font-semibold">لا توجد حسابات مطابقة في هذا القسم.</td></tr>';
+                    } else {
+                        tbody.innerHTML = res.rows.map(c => {
+                            const stCls = c.status === 'customer' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700';
+                            const vCls = c.completed_visits > 0 ? 'text-emerald-700' : 'text-slate-400';
+                            const pCls = c.incomplete_planned > 0 ? 'text-amber-600' : 'text-slate-400';
+                            return `<tr class="hover:bg-slate-50 transition-colors">
+                                <td data-col="name" class="py-2.5 px-3 font-bold text-slate-900 sticky right-0 bg-white z-10">
+                                    <a href="${_esc(c.detail_url)}" class="hover:text-[#27bebe] transition-colors">${_esc(c.name)}</a>
+                                    <span class="block text-[10px] text-slate-400 font-mono font-normal">${_esc(c.code)}</span>
+                                </td>
+                                <td data-col="account_type" class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[11px]">${_esc(c.account_type)}</span></td>
+                                <td data-col="status" class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${stCls}">${_esc(c.status_ar)}</span></td>
+                                <td data-col="area" class="py-2.5 px-3 text-slate-600">${_esc(c.area_name)}</td>
+                                <td data-col="brick" class="py-2.5 px-3 text-slate-600">${_esc(c.brick_name)}</td>
+                                <td data-col="rep" class="py-2.5 px-3 text-slate-700 font-medium">${_esc(c.rep_name)}</td>
+                                <td data-col="completed_visits" class="py-2.5 px-3 text-center font-mono font-black ${vCls}">${c.completed_visits}</td>
+                                <td data-col="incomplete_planned" class="py-2.5 px-3 text-center font-mono font-bold ${pCls}">${c.incomplete_planned}</td>
+                                <td data-col="last_visit" class="py-2.5 px-3 text-center font-mono text-slate-500">${_esc(c.last_visit_date)}</td>
+                            </tr>`;
+                        }).join('');
+                    }
+                    if (info) info.textContent = `صفحة ${res.page} من ${res.num_pages} (${res.total_count} حساب)`;
+                    if (window.TableColumnManager && typeof window.TableColumnManager.apply === 'function') {
+                        window.TableColumnManager.apply('performance_accounts_table');
+                    }
                 }
-                if (info) info.textContent = `صفحة ${res.page} من ${res.num_pages} (${res.total_count} حساب)`;
                 if (prevBtn) prevBtn.disabled = !res.has_previous;
                 if (nextBtn) nextBtn.disabled = !res.has_next;
-                if (window.TableColumnManager && typeof window.TableColumnManager.reapply === 'function') {
-                    window.TableColumnManager.reapply('performance_accounts_table');
-                }
             })
             .catch(() => {
-                tbody.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-rose-600 font-bold">تعذر تحميل قائمة الحسابات، يرجى إعادة المحاولة.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-rose-600 font-bold">تعذر تحميل البيانات، يرجى إعادة المحاولة.</td></tr>';
             })
             .finally(() => {
                 if (loader) loader.classList.add('hidden');

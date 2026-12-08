@@ -547,12 +547,13 @@ _NAV_URL_MAP = {
     'vault_deposit': ('submenu-treasury', 'vault_transactions'),
     'vault_withdraw': ('submenu-treasury', 'vault_transactions'),
 
-    # Performance (consolidated top-level hub)
-    'performance_root': ('', 'performance_hub'),
-    'performance_overview': ('', 'performance_hub'),
-    'performance_overview_export': ('', 'performance_hub'),
-    'performance_overview_accounts_api': ('', 'performance_hub'),
-    'performance_contacts_search_api': ('', 'performance_hub'),
+    # Performance & Reports (unified under الأداء والتقارير sidebar entry)
+    'performance_root': ('', 'reports_hub'),
+    'performance_overview': ('', 'reports_hub'),
+    'performance_overview_export': ('', 'reports_hub'),
+    'performance_overview_accounts_api': ('', 'reports_hub'),
+    'performance_overview_unsuccessful_visits_api': ('', 'reports_hub'),
+    'performance_contacts_search_api': ('', 'reports_hub'),
 
     # Reports (consolidated top-level Reports Hub + Dynamic Report Runner)
     'reports_hub': ('', 'reports_hub'),
@@ -664,7 +665,7 @@ _NAV_PATH_PREFIXES = [
     ('/roles', ('submenu-settings', 'settings_users_hub')),
     ('/users', ('submenu-settings', 'settings_users_hub')),
     ('/reports', ('', 'reports_hub')),
-    ('/performance', ('', 'performance_hub')),
+    ('/performance', ('', 'reports_hub')),
     ('/activities/planned-visits', ('submenu-activities', 'planned_visits')),
     ('/planned-visits', ('submenu-activities', 'planned_visits')),
     ('/activities/agreements', ('submenu-activities', 'agreements')),

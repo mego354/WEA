@@ -74,6 +74,8 @@ def resolve_scoped_area_brick_filters(
 
     raw_area_ids = parse_multi_int(request.GET, *area_params)
     raw_brick_ids = parse_multi_int(request.GET, *brick_params)
+    if not raw_area_ids and not raw_brick_ids:
+        return [], [], [], []
 
     is_super = bool(request.user.is_superuser or getattr(request.user, 'is_super_admin', False))
     if is_super:

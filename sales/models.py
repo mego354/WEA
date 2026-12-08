@@ -145,6 +145,9 @@ class SalesOrder(models.Model):
         verbose_name = "أمر بيع"
         verbose_name_plural = "أوامر البيع"
         ordering = ['-serial_num']
+        indexes = [
+            models.Index(fields=['-order_date', '-id'], name='so_date_id_idx'),
+        ]
 
     @property
     def status_display_ar(self):
@@ -191,6 +194,123 @@ class SalesOrder(models.Model):
             'returned': 'bg-rose-100 text-rose-800 border-rose-300',
         }
         return mapping.get(self.payment_status, 'bg-slate-100 text-slate-700 border-slate-300')
+
+    @classmethod
+    def hydrate_payment_totals(cls, orders):
+        """
+        Efficiently attach `_annotated_total_paid`, `_annotated_total_returned`, and
+        `_annotated_remaining` onto a small bounded list of SalesOrder instances (e.g. one page)
+        using 2 tiny grouped IN-queries instead of per-row correlated subqueries.
+        """
+        orders_list = list(orders)
+        if not orders_list:
+            return orders_list
+        from django.db.models import Sum
+        order_ids = [o.id for o in orders_list]
+        paid_map = dict(
+            Collection.objects.filter(sales_order_id__in=order_ids, is_reversed=False)
+            .values('sales_order_id')
+            .annotate(total=Sum('amount'))
+            .values_list('sales_order_id', 'total')
+        )
+        ret_map = dict(
+            SalesReturnOrder.objects.filter(
+                sales_order_id__in=order_ids,
+                status__in=['settled', 'delivered', 'approved'],
+            )
+            .values('sales_order_id')
+            .annotate(total=Sum('grand_total'))
+            .values_list('sales_order_id', 'total')
+        )
+        zero = Decimal('0.00')
+        for o in orders_list:
+            paid = paid_map.get(o.id) or zero
+            ret = ret_map.get(o.id) or zero
+            o._annotated_total_paid = paid
+            o._annotated_total_returned = ret
+            if o.status in ('cancelled', 'rejected'):
+                o._annotated_remaining = zero
+            else:
+                o._annotated_remaining = max(zero, (o.grand_total or zero) - paid - ret)
+        return orders_list
+
+    @classmethod
+    def compute_list_stats(cls, base_qs):
+        """
+        Compute list KPI totals (`total_orders`, `total_value`, `total_collected`,
+        `total_returned`, `total_remaining`) with 100% mathematical parity with
+        `with_payment_totals().aggregate(...)`, using set-based grouped queries instead of
+        4 correlated subqueries per row.
+        """
+        from django.db.models import Count, Q, Sum, Value, DecimalField
+        from django.db.models.functions import Coalesce
+        zero = Decimal('0.00')
+        clean_qs = base_qs.order_by()
+        base_agg = clean_qs.aggregate(
+            total_orders=Count('id'),
+            total_value=Coalesce(Sum('grand_total'), Value(zero, output_field=DecimalField(max_digits=14, decimal_places=2))),
+            active_positive_value=Coalesce(
+                Sum('grand_total', filter=~Q(status__in=['cancelled', 'rejected']) & Q(grand_total__gt=zero)),
+                Value(zero, output_field=DecimalField(max_digits=14, decimal_places=2)),
+            ),
+        )
+        total_orders = base_agg['total_orders'] or 0
+        total_value = base_agg['total_value'] or zero
+        active_pos_val = base_agg['active_positive_value'] or zero
+        if total_orders == 0:
+            return {
+                'total_orders': 0,
+                'total_value': zero,
+                'total_collected': zero,
+                'total_returned': zero,
+                'total_remaining': zero,
+                'invoiced_value': zero,
+                'pending_count': 0,
+            }
+
+        order_ids_subq = clean_qs.values('id')
+        paid_by_order = dict(
+            Collection.objects.filter(sales_order_id__in=order_ids_subq, is_reversed=False)
+            .values('sales_order_id')
+            .annotate(total=Sum('amount'))
+            .values_list('sales_order_id', 'total')
+        )
+        ret_by_order = dict(
+            SalesReturnOrder.objects.filter(
+                sales_order_id__in=order_ids_subq,
+                status__in=['settled', 'delivered', 'approved'],
+            )
+            .values('sales_order_id')
+            .annotate(total=Sum('grand_total'))
+            .values_list('sales_order_id', 'total')
+        )
+
+        total_collected = sum((v or zero for v in paid_by_order.values()), zero)
+        total_returned = sum((v or zero for v in ret_by_order.values()), zero)
+
+        touched_ids = set(paid_by_order.keys()) | set(ret_by_order.keys())
+        total_remaining = active_pos_val
+        if touched_ids:
+            touched_rows = cls.objects.filter(id__in=touched_ids).values_list('id', 'status', 'grand_total')
+            for oid, status_val, gt in touched_rows:
+                if status_val in ('cancelled', 'rejected'):
+                    continue
+                gt_dec = gt or zero
+                if gt_dec > zero:
+                    total_remaining -= gt_dec
+                paid = paid_by_order.get(oid) or zero
+                ret = ret_by_order.get(oid) or zero
+                total_remaining += max(zero, gt_dec - paid - ret)
+
+        return {
+            'total_orders': total_orders,
+            'total_value': total_value,
+            'total_collected': total_collected,
+            'total_returned': total_returned,
+            'total_remaining': total_remaining,
+            'invoiced_value': total_value,
+            'pending_count': 0,
+        }
 
     @classmethod
     def with_payment_totals(cls, queryset=None):
@@ -395,7 +515,12 @@ class Collection(models.Model):
     )
     reversal_reason = models.TextField(blank=True, default='', verbose_name="سبب العكس")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="المحصل")
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="updated_collections", verbose_name="آخر تعديل بواسطة"
+    )
     created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
         verbose_name = "سند تحصيل"

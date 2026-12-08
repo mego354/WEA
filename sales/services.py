@@ -1390,7 +1390,7 @@ class SalesOrderService:
         import re
         order = SalesOrder.objects.select_for_update().get(pk=order.pk)
 
-        if order.collections.exists() or (hasattr(order, 'collections_applied') and order.collections_applied.exists()):
+        if order.collections.filter(is_reversed=False).exists() or (hasattr(order, 'collections_applied') and order.collections_applied.exists()):
             raise ValidationError("لا يمكن حذف أمر بيع مرتبط بمتحصلات مالية مسجلة. يرجى إلغاء أو حذف سندات التحصيل أولاً.")
 
         if order.return_orders.exclude(status='cancelled').exists():
@@ -1591,18 +1591,296 @@ class CollectionService:
 
     @classmethod
     @transaction.atomic
-    def reverse_collection(cls, collection: Collection, user, reason: str = ''):
+    def update_collection(
+        cls,
+        collection: Collection,
+        user,
+        *,
+        amount=None,
+        collection_date=None,
+        vault=None,
+        payment_method=None,
+        notes=None,
+        due_date=None,
+        reason: str = '',
+        request=None,
+    ):
+        """
+        Safely updates an active (non-reversed) Collection with full financial integrity:
+        - Locks `customer` and `sales_order` (immutable after creation).
+        - Allows editing `amount`, `collection_date`, `vault`, `payment_method`, `notes`, `due_date`.
+        - Enforces deterministic Vault locking, non-negative Vault balance check, and SalesOrder remaining cap.
+        - Posts explicit adjustment VaultTransaction(s) & CustomerTransaction preserving complete audit trail.
+        - Recalculates Vault.current_balance and CustomerAccount balances atomically.
+        - Writes SecurityAuditLog (COLLECTION_UPDATED) and emits `sales.collection_updated` notification.
+        """
+        from decimal import InvalidOperation
+
+        collection = Collection.objects.select_for_update().select_related('customer', 'vault', 'sales_order').get(pk=collection.pk)
+        if collection.is_reversed:
+            raise ValidationError(f"لا يمكن تعديل سند التحصيل #{collection.serial_num} لأنه تم عكسه / إلغاؤه بالفعل.")
+
+        old_amount = Decimal(str(collection.amount)).quantize(Decimal('0.01'))
+        old_vault_id = collection.vault_id
+        old_vault_name = collection.vault.name if collection.vault else ''
+        old_date = collection.collection_date
+        old_method = collection.payment_method
+        old_notes = collection.notes or ''
+        old_due_date = collection.due_date
+
+        if amount is not None:
+            try:
+                new_amount = Decimal(str(amount).strip()).quantize(Decimal('0.01'))
+            except (InvalidOperation, ValueError, TypeError):
+                raise ValidationError("يرجى إدخال مبلغ تحصيل رقمي صالح.")
+        else:
+            new_amount = old_amount
+
+        if new_amount <= Decimal('0.00'):
+            raise ValidationError("قيمة التحصيل يجب أن تكون أكبر من الصفر.")
+
+        valid_methods = {k for k, _ in Collection._meta.get_field('payment_method').choices}
+        new_method = (payment_method if payment_method is not None else old_method).strip()
+        if new_method not in valid_methods:
+            raise ValidationError("طريقة السداد المحددة غير صالحة.")
+
+        new_date = collection_date or old_date
+        if isinstance(new_date, str):
+            from django.utils.dateparse import parse_date
+            parsed = parse_date(new_date.strip())
+            if not parsed:
+                raise ValidationError("صيغة تاريخ التحصيل غير صالحة.")
+            new_date = parsed
+
+        new_due_date = old_due_date
+        if due_date is not None:
+            if isinstance(due_date, str):
+                from django.utils.dateparse import parse_date
+                new_due_date = parse_date(due_date.strip()) if due_date.strip() else None
+            else:
+                new_due_date = due_date
+
+        new_notes = old_notes if notes is None else str(notes).strip()
+        new_vault_id = vault.pk if isinstance(vault, Vault) else (int(vault) if vault else old_vault_id)
+
+        # Validate linked SalesOrder remaining balance cap (excluding this collection's old amount)
+        if collection.sales_order_id and new_amount != old_amount:
+            sales_order = SalesOrder.objects.select_for_update().get(pk=collection.sales_order_id)
+            if sales_order.status in ('cancelled', 'rejected'):
+                raise ValidationError("لا يمكن تعديل مبلغ تحصيل مرتبط بأمر بيع ملغى أو مرفوض.")
+            other_paid = (
+                Collection.objects.filter(sales_order=sales_order, is_reversed=False)
+                .exclude(pk=collection.pk)
+                .aggregate(s=Sum('amount'))['s']
+                or Decimal('0.00')
+            )
+            returned_so_far = (
+                SalesReturnOrder.objects.filter(
+                    sales_order=sales_order,
+                    status__in=['settled', 'delivered', 'approved'],
+                ).aggregate(s=Sum('grand_total'))['s']
+                or Decimal('0.00')
+            )
+            max_allowed = max(Decimal('0.00'), (sales_order.grand_total or Decimal('0.00')) - other_paid - returned_so_far)
+            if new_amount > max_allowed:
+                raise ValidationError(
+                    f"مبلغ التحصيل الجديد ({new_amount:,.2f} ج.م) يتجاوز الحد الأقصى المتبقي على أمر البيع "
+                    f"{sales_order.order_number} ({max_allowed:,.2f} ج.م)."
+                )
+
+        # Deterministic lock on affected Vault(s) in ascending PK order
+        lock_vault_ids = sorted({old_vault_id, new_vault_id})
+        locked_vaults = {
+            v.pk: v
+            for v in Vault.objects.select_for_update().filter(pk__in=lock_vault_ids).order_by('pk')
+        }
+        old_vault = locked_vaults.get(old_vault_id)
+        new_vault = locked_vaults.get(new_vault_id)
+        if not new_vault or not new_vault.is_active:
+            raise ValidationError("الخزنة المحددة غير صالحة أو معطلة حالياً.")
+
+        account = CustomerAccount.get_or_create_for_customer(collection.customer)
+        account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
+
+        amount_delta = new_amount - old_amount
+        vault_changed = (old_vault_id != new_vault_id)
+        clean_reason = (reason or '').strip()
+        reason_suffix = f" — {clean_reason}" if clean_reason else ""
+
+        # 1. Vault balance & VaultTransaction reconciliation (strictly non-negative!)
+        if vault_changed:
+            if old_vault.current_balance < old_amount:
+                raise ValidationError(
+                    f"رصيد الخزنة السابقة ({old_vault.name}: {old_vault.current_balance:,.2f} ج.م) "
+                    f"غير كافٍ لسحب مبلغ التحصيل الأصلي ({old_amount:,.2f} ج.م) عند تغيير الخزنة."
+                )
+            old_vault.current_balance -= old_amount
+            old_vault.save(update_fields=['current_balance'])
+            VaultTransaction.objects.create(
+                vault=old_vault,
+                transaction_type='outflow',
+                amount=old_amount,
+                running_balance=old_vault.current_balance,
+                reference_type='collection_adjustment',
+                reference_id=collection.serial_num,
+                description=(
+                    f"تعديل سند تحصيل #{collection.serial_num} ({collection.customer.name}): "
+                    f"نقل الإيداع إلى خزنة {new_vault.name}{reason_suffix}"
+                )[:255],
+                created_by=user,
+            )
+
+            new_vault.current_balance += new_amount
+            new_vault.save(update_fields=['current_balance'])
+            VaultTransaction.objects.create(
+                vault=new_vault,
+                transaction_type='inflow',
+                amount=new_amount,
+                running_balance=new_vault.current_balance,
+                reference_type='collection_adjustment',
+                reference_id=collection.serial_num,
+                description=(
+                    f"تعديل سند تحصيل #{collection.serial_num} ({collection.customer.name}): "
+                    f"إيداع معدل من خزنة {old_vault.name}{reason_suffix}"
+                )[:255],
+                created_by=user,
+            )
+        elif amount_delta != Decimal('0.00'):
+            if amount_delta < Decimal('0.00') and old_vault.current_balance < abs(amount_delta):
+                raise ValidationError(
+                    f"رصيد الخزنة ({old_vault.name}: {old_vault.current_balance:,.2f} ج.م) "
+                    f"غير كافٍ لتخفيض مبلغ التحصيل بمقدار {abs(amount_delta):,.2f} ج.م."
+                )
+            old_vault.current_balance += amount_delta
+            old_vault.save(update_fields=['current_balance'])
+            VaultTransaction.objects.create(
+                vault=old_vault,
+                transaction_type='inflow' if amount_delta > Decimal('0.00') else 'outflow',
+                amount=abs(amount_delta),
+                running_balance=old_vault.current_balance,
+                reference_type='collection_adjustment',
+                reference_id=collection.serial_num,
+                description=(
+                    f"تعديل مبلغ سند تحصيل #{collection.serial_num} ({collection.customer.name}) "
+                    f"من {old_amount:,.2f} إلى {new_amount:,.2f} ج.م{reason_suffix}"
+                )[:255],
+                created_by=user,
+            )
+
+        # 2. CustomerAccount & CustomerTransaction reconciliation
+        if amount_delta != Decimal('0.00'):
+            # Higher collection lowers debt; lower collection restores debt
+            new_cust_balance = account.current_balance - amount_delta
+            if amount_delta > Decimal('0.00'):
+                CustomerTransaction.objects.create(
+                    account=account,
+                    transaction_type='credit',
+                    reason='adjustment',
+                    transaction_date=new_date,
+                    debit=Decimal('0.00'),
+                    credit=amount_delta,
+                    running_balance=new_cust_balance,
+                    description=(
+                        f"تعديل سند تحصيل #{collection.serial_num} (زيادة المبلغ من {old_amount:,.2f} إلى {new_amount:,.2f} ج.م){reason_suffix}"
+                    )[:255],
+                    created_by=user,
+                )
+            else:
+                CustomerTransaction.objects.create(
+                    account=account,
+                    transaction_type='debit',
+                    reason='adjustment',
+                    transaction_date=new_date,
+                    debit=abs(amount_delta),
+                    credit=Decimal('0.00'),
+                    running_balance=new_cust_balance,
+                    description=(
+                        f"تعديل سند تحصيل #{collection.serial_num} (تخفيض المبلغ من {old_amount:,.2f} إلى {new_amount:,.2f} ج.م){reason_suffix}"
+                    )[:255],
+                    created_by=user,
+                )
+
+            account.current_balance = new_cust_balance
+            account.last_transaction_date = max(account.last_transaction_date or new_date, new_date)
+            max_open = max(Decimal('0.00'), new_cust_balance)
+            update_acc_fields = ['current_balance', 'last_transaction_date', 'updated_at']
+            if account.overdue_balance > max_open:
+                account.overdue_balance = max_open
+                update_acc_fields.append('overdue_balance')
+            if account.due_this_month_balance > max_open:
+                account.due_this_month_balance = max_open
+                update_acc_fields.append('due_this_month_balance')
+            account.save(update_fields=update_acc_fields)
+
+        # 3. Persist updated Collection header
+        collection.amount = new_amount
+        collection.vault = new_vault
+        collection.collection_date = new_date
+        collection.due_date = new_due_date
+        collection.payment_method = new_method
+        collection.notes = new_notes
+        collection.updated_by = user
+        collection.save(update_fields=[
+            'amount', 'vault', 'collection_date', 'due_date',
+            'payment_method', 'notes', 'updated_by', 'updated_at',
+        ])
+
+        from accounts.services import AuditLogService
+        AuditLogService.log(
+            action='update',
+            action_type='COLLECTION_UPDATED',
+            module='sales',
+            actor=user,
+            record_id=collection.id,
+            record_name=f"Collection #{collection.serial_num}",
+            description=(
+                f"تعديل سند التحصيل #{collection.serial_num} للعميل {collection.customer.name} "
+                f"(المبلغ: {old_amount:,.2f} ← {new_amount:,.2f} ج.م | الخزنة: {old_vault_name} ← {new_vault.name}){reason_suffix}"
+            ),
+            previous_values={
+                'amount': str(old_amount),
+                'vault': old_vault_name,
+                'collection_date': str(old_date),
+                'payment_method': old_method,
+                'notes': old_notes,
+            },
+            new_values={
+                'amount': str(new_amount),
+                'vault': new_vault.name,
+                'collection_date': str(new_date),
+                'payment_method': new_method,
+                'notes': new_notes,
+                'customer_balance': str(account.current_balance),
+            },
+            reason=clean_reason,
+            request=request,
+        )
+
+        try:
+            from notifications.hooks import notify_collection_updated
+            notify_collection_updated(collection, user, old_amount=old_amount, new_amount=new_amount)
+        except Exception:
+            pass
+
+        return collection
+
+    @classmethod
+    @transaction.atomic
+    def reverse_collection(cls, collection: Collection, user, reason: str = '', *, action_label: str = 'reverse', request=None):
         """
         Safely reverses an immutable Collection without physical deletion:
         - Locks Collection, optional SalesOrder, Vault, and CustomerAccount
         - Prevents duplicate reversals
         - Posts reversing VaultTransaction (outflow) & CustomerTransaction (debit)
         - Restores CustomerAccount balance & releases linked SalesOrder paid balance
-        - Writes SecurityAuditLog (COLLECTION_REVERSED)
+        - Writes SecurityAuditLog (COLLECTION_REVERSED or COLLECTION_DELETED)
         """
         clean_reason = (reason or '').strip()
         if not clean_reason:
-            raise ValidationError("يرجى توضيح سبب عكس / إلغاء سند التحصيل.")
+            if action_label == 'delete':
+                clean_reason = 'حذف وعكس سند التحصيل'
+            else:
+                raise ValidationError("يرجى توضيح سبب عكس / إلغاء سند التحصيل.")
 
         collection = Collection.objects.select_for_update().get(pk=collection.pk)
         if collection.is_reversed:
@@ -1633,7 +1911,7 @@ class CollectionService:
             running_balance=vault.current_balance,
             reference_type='collection_reversal',
             reference_id=collection.serial_num,
-            description=f"عكس سند تحصيل #{collection.serial_num} ({collection.customer.name}) - {clean_reason}",
+            description=f"عكس سند تحصيل #{collection.serial_num} ({collection.customer.name}) - {clean_reason}"[:255],
             created_by=user,
         )
 
@@ -1647,28 +1925,32 @@ class CollectionService:
             debit=collection.amount,
             credit=Decimal('0.00'),
             running_balance=new_balance,
-            description=f"عكس سند تحصيل #{collection.serial_num} - السبب: {clean_reason}",
+            description=f"عكس سند تحصيل #{collection.serial_num} - السبب: {clean_reason}"[:255],
             created_by=user,
         )
         account.current_balance = new_balance
         account.last_transaction_date = now_dt.date()
-        account.save(update_fields=['current_balance', 'last_transaction_date'])
+        account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
 
-        # 3. Mark Collection reversed (preserving immutable record)
+        # 3. Mark Collection reversed (preserving immutable record — zero physical deletion)
         collection.is_reversed = True
         collection.reversed_at = now_dt
         collection.reversed_by = user
         collection.reversal_reason = clean_reason
-        collection.save(update_fields=['is_reversed', 'reversed_at', 'reversed_by', 'reversal_reason'])
+        collection.updated_by = user
+        collection.save(update_fields=['is_reversed', 'reversed_at', 'reversed_by', 'reversal_reason', 'updated_by', 'updated_at'])
 
+        audit_code = 'COLLECTION_DELETED' if action_label == 'delete' else 'COLLECTION_REVERSED'
+        action_verb = 'حذف وعكس' if action_label == 'delete' else 'عكس'
         from accounts.services import AuditLogService
         AuditLogService.log(
-            action_type='COLLECTION_REVERSED',
+            action='delete' if action_label == 'delete' else 'update',
+            action_type=audit_code,
             module='sales',
             actor=user,
             record_id=collection.id,
             record_name=f"Collection #{collection.serial_num}",
-            description=f"عكس سند تحصيل #{collection.serial_num} بقيمة {collection.amount:,.2f} ج.م للعميل {collection.customer.name}: {clean_reason}",
+            description=f"{action_verb} سند تحصيل #{collection.serial_num} بقيمة {collection.amount:,.2f} ج.م للعميل {collection.customer.name}: {clean_reason}",
             reason=clean_reason,
             new_values={
                 'serial_num': collection.serial_num,
@@ -1677,8 +1959,17 @@ class CollectionService:
                 'sales_order': collection.sales_order.order_number if collection.sales_order else None,
                 'reversal_vault_tx_id': rev_vault_tx.id,
                 'reversal_customer_tx_id': rev_cust_tx.id,
-            }
+                'customer_balance': str(new_balance),
+            },
+            request=request,
         )
+
+        try:
+            from notifications.hooks import notify_collection_reversed
+            notify_collection_reversed(collection, user, reason=clean_reason)
+        except Exception:
+            pass
+
         return collection
 
 

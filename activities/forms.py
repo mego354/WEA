@@ -162,11 +162,15 @@ class VisitForm(forms.ModelForm):
 
         if user:
             from accounts.permissions import (
-                is_manager_or_higher,
                 get_visit_eligible_contacts_queryset,
                 get_user_managed_representatives,
             )
-            is_manager = is_manager_or_higher(user)
+            from accounts.scope_service import ScopeResolutionService
+            is_manager = bool(
+                user.is_superuser
+                or getattr(user, 'is_super_admin', False)
+                or ScopeResolutionService.get_user_scope(user, 'activities', 'manage') in ('area', 'all')
+            )
             self.is_manager = is_manager
 
             # Strictly scope available contacts to user's permitted geographical scope (Superadmin -> all, Manager -> Main Area, Rep -> Brick)

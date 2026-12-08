@@ -176,6 +176,7 @@ class Command(BaseCommand):
             'module:treasury', 'treasury:payments/list', 'treasury:payments/export',
             'module:performance', 'performance:overview/view', 'performance:overview/export',
             'module:reports', 'reports:hub/view', 'reports:hub/export',
+            'module:notifications', 'notifications:notifications/view',
         ]
         manager_role.permissions.set([perm_map[c] for c in manager_codenames if c in perm_map])
 
@@ -197,7 +198,7 @@ class Command(BaseCommand):
         accountant.save()
 
         acc_codenames = [
-            'module:treasury', 'treasury:treasury/view', 'treasury:reports/view',
+            'module:treasury', 'treasury:treasury/view',
             'treasury:vaults/view', 'treasury:vaults/transfer',
             'treasury:transactions/list', 'treasury:transactions/create', 'treasury:transactions/edit',
             'treasury:transactions/approve', 'treasury:transactions/reverse',
@@ -217,6 +218,7 @@ class Command(BaseCommand):
             'module:inventory', 'inventory:stocks/view', 'inventory:stocks/export', 'inventory:memos/manage',
             'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/approve', 'inventory:transfers/execute',
             'module:reports', 'reports:hub/view', 'reports:hub/export',
+            'module:notifications', 'notifications:notifications/view',
         ]
         accountant.permissions.set([perm_map[c] for c in acc_codenames if c in perm_map])
 
@@ -261,6 +263,7 @@ class Command(BaseCommand):
             'module:inventory', 'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/create',
             'module:performance', 'performance:overview/view',
             'module:reports', 'reports:hub/view',
+            'module:notifications', 'notifications:notifications/view',
         ]
         rep_role.permissions.set([perm_map[c] for c in rep_codenames if c in perm_map])
 

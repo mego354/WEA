@@ -629,58 +629,42 @@ class ScopeResolutionService:
             if scope == 'own':
                 return queryset.filter(created_by=user)
             elif scope == 'brick':
-                if not user_bricks.exists():
+                brick_ids = cls.get_user_brick_ids(user)
+                if not brick_ids:
                     return queryset.none()
                 return queryset.filter(
-                    Q(created_by__in=managed_subordinates) |
-                    Q(created_by=user) |
-                    Q(customer__brick__in=user_bricks) |
-                    Q(customer__area__in=user_bricks)
-                ).filter(
-                    Q(customer__brick__in=user_bricks) |
-                    Q(customer__area__in=user_bricks)
-                ).distinct()
+                    Q(customer__brick_id__in=brick_ids) |
+                    Q(customer__area_id__in=brick_ids)
+                )
             elif scope == 'area':
-                if not managed_areas.exists():
+                area_ids = cls.get_user_managed_area_ids(user, 'area')
+                if not area_ids:
                     return queryset.none()
                 return queryset.filter(
-                    Q(created_by__in=managed_subordinates) |
-                    Q(created_by=user) |
-                    Q(customer__brick__in=managed_areas) |
-                    Q(customer__area__in=managed_areas)
-                ).filter(
-                    Q(customer__brick__in=managed_areas) |
-                    Q(customer__area__in=managed_areas)
-                ).distinct()
+                    Q(customer__brick_id__in=area_ids) |
+                    Q(customer__area_id__in=area_ids)
+                )
 
         # 6. Sales: Collection
         elif m_name == 'collection':
             if scope == 'own':
                 return queryset.filter(created_by=user)
             elif scope == 'brick':
-                if not user_bricks.exists():
+                brick_ids = cls.get_user_brick_ids(user)
+                if not brick_ids:
                     return queryset.none()
                 return queryset.filter(
-                    Q(created_by__in=managed_subordinates) |
-                    Q(created_by=user) |
-                    Q(customer__brick__in=user_bricks) |
-                    Q(customer__area__in=user_bricks)
-                ).filter(
-                    Q(customer__brick__in=user_bricks) |
-                    Q(customer__area__in=user_bricks)
-                ).distinct()
+                    Q(customer__brick_id__in=brick_ids) |
+                    Q(customer__area_id__in=brick_ids)
+                )
             elif scope == 'area':
-                if not managed_areas.exists():
+                area_ids = cls.get_user_managed_area_ids(user, 'area')
+                if not area_ids:
                     return queryset.none()
                 return queryset.filter(
-                    Q(created_by__in=managed_subordinates) |
-                    Q(created_by=user) |
-                    Q(customer__brick__in=managed_areas) |
-                    Q(customer__area__in=managed_areas)
-                ).filter(
-                    Q(customer__brick__in=managed_areas) |
-                    Q(customer__area__in=managed_areas)
-                ).distinct()
+                    Q(customer__brick_id__in=area_ids) |
+                    Q(customer__area_id__in=area_ids)
+                )
 
         # 7. Sales: CustomerAccount
         elif m_name == 'customeraccount':
@@ -790,8 +774,8 @@ class ScopeResolutionService:
             scoped_warehouses = cls.get_scoped_queryset(Warehouse.objects.all(), user, 'warehouse', scope_type)
             return queryset.filter(warehouse__in=scoped_warehouses)
 
-        # 11b. Inventory: InventoryLot
-        elif m_name == 'inventorylot':
+        # 11b. Inventory: InventoryLot / StockLot / ProductLot
+        elif m_name in ('inventorylot', 'stocklot', 'productlot'):
             from inventory.models import Warehouse
             scoped_warehouses = cls.get_scoped_queryset(Warehouse.objects.all(), user, 'warehouse', scope_type)
             return queryset.filter(stock__warehouse__in=scoped_warehouses)
@@ -871,7 +855,8 @@ class ScopeResolutionService:
                 return queryset.filter(
                     Q(created_by=user) |
                     Q(account__supplier__brick__in=user_bricks) |
-                    Q(account__supplier__area__in=user_bricks)
+                    Q(account__supplier__area__in=user_bricks) |
+                    Q(account__supplier__area__is_company_area=True)
                 ).distinct()
             elif scope == 'area':
                 if not managed_areas.exists():
@@ -879,7 +864,8 @@ class ScopeResolutionService:
                 return queryset.filter(
                     Q(created_by__in=managed_subordinates) |
                     Q(account__supplier__brick__in=managed_areas) |
-                    Q(account__supplier__area__in=managed_areas)
+                    Q(account__supplier__area__in=managed_areas) |
+                    Q(account__supplier__area__is_company_area=True)
                 ).distinct()
             return queryset.filter(created_by__in=managed_subordinates).distinct()
 
@@ -905,15 +891,23 @@ class ScopeResolutionService:
                     return queryset.none()
                 return queryset.filter(
                     Q(supplier__brick__in=user_bricks) |
-                    Q(supplier__area__in=user_bricks)
+                    Q(supplier__area__in=user_bricks) |
+                    Q(supplier__area__is_company_area=True)
                 ).distinct()
             elif scope == 'area':
                 if not managed_areas.exists():
                     return queryset.none()
                 return queryset.filter(
                     Q(supplier__brick__in=managed_areas) |
-                    Q(supplier__area__in=managed_areas)
+                    Q(supplier__area__in=managed_areas) |
+                    Q(supplier__area__is_company_area=True)
                 ).distinct()
+
+        # 17b. Contacts: ContactAddress & ContactActivity
+        elif m_name in ('contactaddress', 'contactactivity'):
+            from contacts.models import Contact
+            scoped_contacts = cls.get_scoped_queryset(Contact.objects.all(), user, 'contact', scope_type)
+            return queryset.filter(contact__in=scoped_contacts)
 
         # 18. Activities: VisitTemplate
         elif m_name == 'visittemplate':

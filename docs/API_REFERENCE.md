@@ -63,24 +63,30 @@ Unauthorized requests return HTTP 401 Unauthorized or HTTP 403 Forbidden with `{
   ```
 
 ### 2.2 Subareas / Bricks API (`get_subareas`)
-- **URL**: `/contacts/api/subareas/`
+- **URL**: `/contacts/api/subareas/` (URL name: `contact_subareas_api`)
 - **Method**: `GET`
-- **Permission**: `@require_permission('contacts:contacts/list')`
+- **Permission**: `@require_permission(['contacts:contacts/list', 'contacts:contacts/create', 'contacts:contacts/edit', 'contacts:contacts/view', 'activities:visits/create'])`
 - **Query Parameters**:
-  - `area_id` or `governorate_id` (integer, required): ID of the parent governorate.
+  - `area_id` (integer, canonical; fallback `parent_id`): ID of the parent governorate within the user's scoped `governorates` choices. Invalid or out-of-scope IDs return `{"subareas": []}` without leaking existence.
 - **Response Format**:
   ```json
   {
-    "success": true,
     "subareas": [
       {
         "id": 12,
-        "name": "حي الدقي",
-        "code": "DOKKI-01"
+        "name": "حي الدقي"
       }
     ]
   }
   ```
+
+### 2.2b Contact Addresses AJAX CRUD (`contact_add_address`, `contact_edit_address`, `contact_delete_address`)
+- **Add**: `POST /contacts/<pk>/addresses/add/` (`contacts:contacts/edit` + object manage scope)
+- **Edit**: `POST /contacts/<pk>/addresses/<address_id>/edit/` (`contacts:contacts/edit` + object manage scope)
+- **Delete**: `POST /contacts/<pk>/addresses/<address_id>/delete/` (`contacts:contacts/edit` + object manage scope)
+- **Form Body**: `title`, `area_id` (fallback `area`), `brick_id` (fallback `brick`/`sub_area`), `street_address`, `is_main`, `latitude`, `longitude`.
+- **Validation**: Shared `_resolve_and_validate_address_location` enforces scoped Governorate & Brick choices with uniform 400 error responses (zero existence leaks) and strict `brick.parent_id == area.id` consistency.
+- **AJAX Success Response**: `{"success": true, "message": "...", "address_id": 5, "address": {"id": 5, "title": "...", "area_id": 1, "area_name": "القاهرة", "brick_id": 12, "brick_name": "مدينة نصر", "location_display": "القاهرة | مدينة نصر", ...}, "addresses": [...], "addresses_count": 2}`.
 
 ### 2.3 Contact Communication Methods CRUD
 - **Add**: `POST /contacts/<pk>/communication-methods/add/`
@@ -625,3 +631,17 @@ Base paths: `/api/v1/notifications/` (versioned mobile/Capacitor API) and `/noti
 - `GET/POST /planned-visits/plan/<int:pk>/copy/` (`plan_copy_page`, perm `activities:planned/copy`) — Dedicated Copy Plan page. Validates `source_plan` server-side within `activities` view scope; reuses `area_brick_multiselect` and `account_type_multiselect` backed by dual-scoped autocomplete endpoints `GET /planned-visits/plan/<int:pk>/copy/api/search-areas/` (`plan_copy_search_areas_api`) and `.../search-bricks/` (`plan_copy_search_bricks_api`). All filters operate **exclusively** on `source_plan_customers ∩ user_eligible_contacts ∩ applied_filters` (never exposing inaccessible customer names/IDs). Selection operates strictly on the currently filtered working set (no hidden cross-filter selections), supports bulk draft removal (without touching `source_plan`), and creates a brand-new plan owned by `request.user` (`copied_from=source_plan`) containing ONLY the explicitly selected visits.
 - `POST /planned-visits/plan/<int:pk>/delete/` (`plan_delete`, perm `activities:visits/delete`) — Atomically deletes an entire `VisitPlan` and all its unexecuted planned visits within `delete` DataScope (`delete_visit_plan`), rejecting deletion atomically (`400`) if any associated visit has started or finished so historical execution records are preserved, and recording `VISIT_PLAN_DELETED` in `SecurityAuditLog`.
 - `POST /planned-visits/item/<int:pk>/delete/` (`planned_visit_item_delete`, perm `activities:visits/delete`) — Direct planned-visit deletion from `/planned-visits/`; unconditionally requires `activities:visits/delete` + object-level DataScope for all planned visits (unstarted, started, or finished).
+
+---
+
+## Stage 1–6 Endpoints (Unsuccessful Visits, Unvisited Planning Filter, Collections & Manual Memos)
+
+- `GET /performance/overview/unsuccessful-visits-api/?period=...&rep=...&q=...&page=...` (`performance_overview_unsuccessful_visits_api`, perm `performance:overview/view`) — Paginated scoped JSON drill-down of completed unsuccessful visits (`UNSUCCESSFUL_FINISHED_VISIT_Q`), supporting multi-rep `rep` query params and search without affecting counted visits or coverage.
+- `GET /planned-visits/?action=load_contacts&unvisited_period=this_week|this_month|last_month|this_year|last_year|custom&unvisited_from=YYYY-MM-DD&unvisited_to=YYYY-MM-DD` — Filters visit-eligible bulk-planning customers using DB `~Exists` against scoped `COMPLETED_VISIT_Q` visits in `Africa/Cairo`.
+- `POST /contacts/<int:pk>/addresses/add/` (`contact_add_address`, perm `contacts:contacts/edit`) — Supports AJAX JSON (`{success, message, address}`) and HTML form POST with scoped Governorate/Brick validation, auto-main on first address, and per-address GPS coordinates.
+- `GET/POST /sales/collections/<int:pk>/edit/` (`collection_edit`, perm `sales:collections/edit`) — Edits `amount`, `collection_date`, `vault`, `payment_method`, `notes` (locking `customer` and `sales_order`) via `CollectionService.update_collection()`.
+- `POST /sales/collections/<int:pk>/delete/` (`collection_delete`, perm `sales:collections/delete`) — Performs audited financial reversal (`CollectionService.reverse_collection(..., action_label='delete')`), preserving the immutable record.
+- `GET/POST /inventory/memos/<int:pk>/edit/` (`inventory_memo_edit`, perm `inventory:memos/edit`) — Net-delta editing of standalone manual memos (`InventoryMemoService.update_memo()`); strictly rejects all 6 system-generated parent links and cancelled memos.
+- `POST /inventory/memos/<int:pk>/reverse/` (`inventory_memo_reverse`, perm `inventory:memos/reverse`) — Reverses and cancels a standalone manual memo (`InventoryMemoService.reverse_memo()`).
+- `POST /inventory/memos/<int:pk>/delete/` (`inventory_memo_delete`, perm `inventory:memos/delete`) — Reverses (only if `applied`, never double-reversing if `cancelled`) and deletes a standalone manual memo (`InventoryMemoService.delete_memo()`).
+- `GET /inventory/api/warehouse-stock/?warehouse_id=<id>&edit_memo_id=<memo_id>` — Adds `own_order_qty` back into `effective_available` when editing an applied outward manual memo in the same warehouse.

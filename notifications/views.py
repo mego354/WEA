@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_GET, require_POST
 
-from accounts.permissions import has_perm_or_admin
+from accounts.permissions import has_perm_or_admin, require_permission
 from accounts.scope_service import ScopeResolutionService
 from master_data.pagination_utils import paginate_queryset
 
@@ -69,6 +69,23 @@ def api_login_required(view_func):
     return _wrapped
 
 
+def api_require_notifications_view(view_func):
+    """Enforces notifications:notifications/view on authenticated JSON notification endpoints."""
+    @wraps(view_func)
+    def _wrapped(request, *args, **kwargs):
+        if not has_perm_or_admin(request.user, 'notifications:notifications/view'):
+            return JsonResponse(
+                {
+                    'status': 'error',
+                    'code': 'permission_denied',
+                    'message': 'ليس لديك صلاحية عرض الإشعارات.',
+                },
+                status=403,
+            )
+        return view_func(request, *args, **kwargs)
+    return _wrapped
+
+
 def _parse_json_body(request):
     if request.content_type and 'application/json' in request.content_type:
         try:
@@ -105,6 +122,7 @@ def _is_safe_internal_target_url(request, target: str) -> bool:
 
 
 @login_required
+@require_permission('notifications:notifications/view')
 def notifications_inbox(request):
     """Full-page responsive Notifications Inbox for Web & Mobile."""
     filter_read = request.GET.get('read', 'all').strip()
@@ -143,6 +161,7 @@ def notifications_inbox(request):
 
 
 @login_required
+@require_permission('notifications:notifications/view')
 def notification_open(request, pk):
     """
     Marks notification read (recipient-owned only), verifies target record existence
@@ -211,6 +230,7 @@ def notification_open(request, pk):
 # ==========================================
 
 @api_login_required
+@api_require_notifications_view
 @require_GET
 def api_notifications_list(request):
     """Paginated JSON notifications list for Web UI and Capacitor Android/iOS clients."""
@@ -260,6 +280,7 @@ def api_notifications_list(request):
 
 
 @api_login_required
+@api_require_notifications_view
 @require_GET
 def api_notifications_unread_count(request):
     """Lightweight unread counter endpoint for visibility-aware polling & Capacitor badges."""
@@ -270,6 +291,7 @@ def api_notifications_unread_count(request):
 
 
 @api_login_required
+@api_require_notifications_view
 @require_GET
 def api_notifications_summary(request):
     """Combined unread count + latest items for header bell popover & mobile drawer."""
@@ -291,6 +313,7 @@ def api_notifications_summary(request):
 
 
 @api_login_required
+@api_require_notifications_view
 @require_GET
 def api_notification_detail(request, pk):
     """Returns a single notification strictly owned by the authenticated user."""
@@ -304,6 +327,7 @@ def api_notification_detail(request, pk):
 
 
 @api_login_required
+@api_require_notifications_view
 @require_POST
 def api_notification_mark_read(request, pk):
     """Marks a single recipient-owned notification as read."""
@@ -319,6 +343,7 @@ def api_notification_mark_read(request, pk):
 
 
 @api_login_required
+@api_require_notifications_view
 @require_POST
 def api_notifications_mark_all_read(request):
     """Marks all (or filtered) unread notifications for the authenticated user as read."""
@@ -339,6 +364,7 @@ def api_notifications_mark_all_read(request):
 
 
 @api_login_required
+@api_require_notifications_view
 @require_POST
 def api_device_register(request):
     """
@@ -407,6 +433,7 @@ def api_device_register(request):
 
 
 @api_login_required
+@api_require_notifications_view
 @require_POST
 def api_device_unregister(request):
     """Deactivates a previously registered device token/uid for the authenticated user."""

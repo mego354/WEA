@@ -293,9 +293,6 @@
                 </select>
             </div>
 
-            <!-- Order Status (Multi-select) -->
-            {% include 'components/choice_multiselect.html' with component_id='po_status' field_name='status' label='حالة الطلب (اختيار متعدد)' options=po_status_options selected_items=selected_po_status_items selected_values=selected_statuses placeholder='اختر حالة الطلب...' %}
-
             <!-- Payment Status (Multi-select) -->
             {% include 'components/choice_multiselect.html' with component_id='po_payment_status' field_name='payment_status' label='حالة السداد التجارية (اختيار متعدد)' options=po_payment_options selected_items=selected_po_payment_items selected_values=selected_payment_statuses placeholder='اختر حالة السداد...' %}
 

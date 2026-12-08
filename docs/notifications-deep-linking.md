@@ -224,7 +224,7 @@ All keys inside `message.data` are strictly strings (FCM HTTP v1 requirement):
 
 ## 6. How Django Generates Notifications
 
-1. **Event Registry (`notifications/registry.py`):** Catalogs all 61 events across 11 modules (`sales`, `purchases`, `treasury`, `inventory`, `activities`, `contacts`, `catalog`, `accounts`, `master_data`, `reports`, `notifications`) with `required_permission`, optional `approval_permission`, `default_severity`, and `default_delivery_mode`.
+1. **Event Registry (`notifications/registry.py`):** Catalogs all 66 events across 11 modules (`sales`, `purchases`, `treasury`, `inventory`, `activities`, `contacts`, `catalog`, `accounts`, `master_data`, `reports`, `notifications` — including `sales.collection_updated`, `sales.collection_reversed`, `inventory.memo_updated`, `inventory.memo_reversed`, and `inventory.memo_deleted`) with `required_permission`, optional `approval_permission`, `default_severity`, and `default_delivery_mode`. All notification views and JSON APIs require `notifications:notifications/view`.
 2. **Arabic Formatter (`notifications/formatters.py`):** `build_arabic_notification()` formats clear, contextual Arabic `title` + `body` (currency `ج.م`, localized statuses, actor name, document number, next action) and assigns a canonical `route_key`.
 3. **Emission Entry Points:**
    - `notifications/hooks.py` (`post_save` on `SecurityAuditLog`) for audited business actions.

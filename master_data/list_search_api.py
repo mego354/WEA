@@ -280,10 +280,12 @@ def list_suggestions_api(request):
     elif module == 'vendor_transactions':
         if not has_perm_or_admin(request.user, 'treasury:vendors/transactions'):
             return JsonResponse({'error': 'غير مصرح'}, status=403)
-        from contacts.models import Contact
         from treasury.models import VendorTransaction
-        scoped_suppliers = get_scoped_queryset(Contact.objects.filter(is_supplier=True), request.user, 'contact')
-        qs = VendorTransaction.objects.select_related('account__supplier').filter(account__supplier__in=scoped_suppliers).order_by('-serial')
+        qs = get_scoped_queryset(
+            VendorTransaction.objects.select_related('account__supplier').order_by('-serial'),
+            request.user,
+            'vendortransaction',
+        )
         qs = filter_by_arabic_search(qs, ['description', 'account__supplier__name'], q, numeric_id_field='serial')
         for obj in qs[:limit]:
             results.append({
@@ -306,7 +308,7 @@ def list_suggestions_api(request):
             })
 
     elif module == 'roles':
-        if not has_perm_or_admin(request.user, ['settings:rbac/view', 'system:rbac/manage']):
+        if not (request.user.is_superuser or getattr(request.user, 'is_super_admin', False)):
             return JsonResponse({'error': 'غير مصرح'}, status=403)
         from accounts.models import Role
         qs = Role.objects.order_by('display_name')
@@ -319,7 +321,7 @@ def list_suggestions_api(request):
             })
 
     elif module == 'audit_logs':
-        if not has_perm_or_admin(request.user, ['settings:auditLogs/view', 'settings:rbac/view']):
+        if not has_perm_or_admin(request.user, 'settings:auditLogs/view'):
             return JsonResponse({'error': 'غير مصرح'}, status=403)
         from django.db.models import Q
         from accounts.models import SecurityAuditLog

@@ -21,6 +21,7 @@
         quarter: 'هذا الربع',
         this_year: 'هذه السنة',
         year: 'هذه السنة',
+        last_year: 'السنة الماضية',
         custom: 'فترة مخصصة',
     };
 
@@ -76,6 +77,10 @@
         } else if (val === 'this_year' || val === 'year') {
             s = `${now.getFullYear()}-01-01`;
             e = `${now.getFullYear()}-12-31`;
+        } else if (val === 'last_year') {
+            const py = now.getFullYear() - 1;
+            s = `${py}-01-01`;
+            e = `${py}-12-31`;
         }
         return { s, e };
     }

@@ -78,19 +78,147 @@ class InventoryLotAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(InventoryMemo)
-class InventoryMemoAdmin(ImmutableAdminMixin, admin.ModelAdmin):
-    list_display = ('memo_number', 'memo_type_badge', 'warehouse', 'statement', 'status_badge', 'applied_at', 'created_by')
-    list_select_related = ('warehouse', 'created_by')
+class InventoryMemoAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
+    list_display = (
+        'memo_number', 'memo_type_badge', 'source_badge', 'warehouse',
+        'statement', 'status_badge', 'applied_at', 'created_by',
+    )
+    list_select_related = (
+        'warehouse', 'created_by', 'reversed_by',
+        'sales_order', 'sales_return_order', 'purchase_order', 'purchase_return_order',
+    )
     list_filter = ('memo_type', 'status', 'warehouse')
     search_fields = ('memo_number', 'statement', 'notes')
     inlines = [InventoryMemoItemInline]
     date_hierarchy = 'created_at'
+    actions = ['reverse_selected_memos']
+    readonly_fields = (
+        'memo_number', 'memo_type', 'status', 'applied_at',
+        'reversed_at', 'reversed_by', 'reversal_reason',
+        'created_by', 'updated_by', 'created_at', 'updated_at',
+    )
+
+    def get_queryset(self, request):
+        return super().get_queryset(request).prefetch_related(
+            'outward_transfer_requests', 'inward_transfer_requests'
+        )
+
+    def has_add_permission(self, request):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        if obj is not None and (obj.is_system_generated or obj.status == 'cancelled'):
+            return False
+        return super().has_change_permission(request, obj=obj)
+
+    def has_delete_permission(self, request, obj=None):
+        if obj is not None and obj.is_system_generated:
+            return False
+        return super().has_delete_permission(request, obj=obj)
+
+    def save_model(self, request, obj, form, change):
+        # Defer persistence to save_related() so header + inline items reconcile
+        # atomically through InventoryMemoService.update_memo().
+        if change:
+            request._pending_memo_header = {
+                'warehouse': form.cleaned_data.get('warehouse', obj.warehouse),
+                'statement': form.cleaned_data.get('statement', obj.statement),
+                'notes': form.cleaned_data.get('notes', obj.notes),
+            }
+
+    def save_related(self, request, form, formsets, change):
+        from django.contrib import messages
+        from django.core.exceptions import ValidationError
+        from inventory.services import InventoryMemoService
+
+        if not change:
+            return
+        obj = form.instance
+        pending_header = getattr(request, '_pending_memo_header', None) or {
+            'warehouse': obj.warehouse,
+            'statement': obj.statement,
+            'notes': obj.notes,
+        }
+        items_data = []
+        for fs in formsets:
+            if fs.model is InventoryMemoItem:
+                for inline_form in fs.forms:
+                    cd = getattr(inline_form, 'cleaned_data', None) or {}
+                    if not cd or cd.get('DELETE'):
+                        continue
+                    product = cd.get('product')
+                    quantity = cd.get('quantity')
+                    if product is None or quantity is None:
+                        continue
+                    items_data.append({
+                        'product': product,
+                        'quantity': quantity,
+                        'unit_cost': cd.get('unit_cost'),
+                        'batch_number': cd.get('batch_number') or '',
+                        'expiry_date': cd.get('expiry_date') or None,
+                    })
+        try:
+            InventoryMemoService.update_memo(
+                obj,
+                warehouse=pending_header['warehouse'],
+                statement=pending_header['statement'],
+                items_data=items_data,
+                notes=pending_header['notes'],
+                user=request.user,
+                reason='[Django Admin] تعديل إذن مخزني يدوي',
+                enforce_profile_batch=True,
+                request=request,
+            )
+        except ValidationError as exc:
+            msg = '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+            messages.error(request, f"تعذر تعديل الإذن المخزني {obj.memo_number}: {msg}")
+
+    def perform_service_delete(self, request, obj):
+        from inventory.services import InventoryMemoService
+        InventoryMemoService.delete_memo(
+            obj,
+            request.user,
+            reason='[Django Admin] حذف إذن مخزني يدوي',
+            request=request,
+        )
+
+    @admin.action(description="عكس وإلغاء الأذونات المخزنية اليدوية المحددة")
+    def reverse_selected_memos(self, request, queryset):
+        from django.contrib import messages
+        from django.core.exceptions import ValidationError
+        from inventory.services import InventoryMemoService
+
+        reversed_count = 0
+        errors = []
+        for memo in queryset:
+            try:
+                InventoryMemoService.reverse_memo(
+                    memo,
+                    request.user,
+                    reason='[Django Admin] عكس إذن مخزني يدوي',
+                    request=request,
+                )
+                reversed_count += 1
+            except ValidationError as exc:
+                msg = '; '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+                errors.append(f"{memo.memo_number}: {msg}")
+        if reversed_count:
+            messages.success(request, f"تم عكس وإلغاء {reversed_count} إذن مخزني يدوي بنجاح.")
+        if errors:
+            messages.error(request, "تعذر عكس بعض الأذونات: " + " | ".join(errors[:5]))
 
     def memo_type_badge(self, obj):
         if obj.memo_type == 'inward':
             return format_html('<span class="admin-pill admin-pill-success">إذن إضافة</span>')
         return format_html('<span class="admin-pill admin-pill-danger">إذن صرف</span>')
     memo_type_badge.short_description = "نوع الإذن"
+
+    def source_badge(self, obj):
+        label = obj.linked_source_label
+        if label:
+            return format_html('<span class="admin-pill admin-pill-info">{}</span>', label)
+        return format_html('<span class="admin-pill admin-pill-neutral">يدوي</span>')
+    source_badge.short_description = "المصدر"
 
     def status_badge(self, obj):
         mapping = {

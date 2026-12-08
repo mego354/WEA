@@ -399,6 +399,35 @@
                     </select>
                 </div>
 
+                <!-- Unvisited Customers by Period Filter (B1) -->
+                <div class="p-2.5 rounded-xl bg-amber-50/50 border border-amber-200/80 space-y-2">
+                    <label for="filter_unvisited_period" class="flex items-center gap-1 text-[10px] font-bold text-amber-900">
+                        <span class="material-symbols-outlined text-xs text-amber-600">event_busy</span>
+                        <span>العملاء غير المزارين خلال</span>
+                    </label>
+                    <select name="unvisited_period" id="filter_unvisited_period" onchange="onUnvisitedPeriodChange(event)" class="w-full rounded-xl border border-amber-200 bg-white px-2 py-1 text-xs font-medium text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">
+                        <option value="">الكل (بدون تصفية)</option>
+                        <option value="this_week" {% if selected_unvisited_period == 'this_week' %}selected{% endif %}>هذا الأسبوع</option>
+                        <option value="this_month" {% if selected_unvisited_period == 'this_month' %}selected{% endif %}>الشهر الحالي</option>
+                        <option value="last_month" {% if selected_unvisited_period == 'last_month' %}selected{% endif %}>الشهر الماضي</option>
+                        <option value="this_year" {% if selected_unvisited_period == 'this_year' %}selected{% endif %}>هذه السنة</option>
+                        <option value="last_year" {% if selected_unvisited_period == 'last_year' %}selected{% endif %}>السنة الماضية</option>
+                        <option value="custom" {% if selected_unvisited_period == 'custom' %}selected{% endif %}>فترة مخصصة</option>
+                    </select>
+                    <div id="unvisited_custom_dates_box" class="{% if selected_unvisited_period != 'custom' %}hidden {% endif %}grid grid-cols-1 sm:grid-cols-2 gap-1.5 pt-1">
+                        <div>
+                            <label for="filter_unvisited_from" class="block text-[10px] font-bold text-slate-600 mb-0.5">من تاريخ</label>
+                            <input type="date" name="unvisited_from" id="filter_unvisited_from" value="{{ selected_unvisited_from|default:'' }}" dir="ltr" onchange="applyDrawerFilterAjax(event)"
+                                   class="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-mono text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">
+                        </div>
+                        <div>
+                            <label for="filter_unvisited_to" class="block text-[10px] font-bold text-slate-600 mb-0.5">إلى تاريخ</label>
+                            <input type="date" name="unvisited_to" id="filter_unvisited_to" value="{{ selected_unvisited_to|default:'' }}" dir="ltr" onchange="applyDrawerFilterAjax(event)"
+                                   class="w-full rounded-lg border border-slate-200 bg-white px-2 py-1 text-[11px] font-mono text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">
+                        </div>
+                    </div>
+                </div>
+
                 <div class="flex items-center gap-2">
                     <button type="submit" id="drawer-filter-submit-btn" class="flex-1 py-1.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center justify-center gap-1.5">
                         <span class="material-symbols-outlined text-sm">filter_alt</span>
@@ -927,6 +956,25 @@ function getActiveFilterParams() {
     return params;
 }
 
+function onUnvisitedPeriodChange(e) {
+    const sel = document.getElementById('filter_unvisited_period');
+    const customBox = document.getElementById('unvisited_custom_dates_box');
+    const fromInp = document.getElementById('filter_unvisited_from');
+    const toInp = document.getElementById('filter_unvisited_to');
+    const val = sel ? sel.value : '';
+    const isCustom = val === 'custom';
+    if (customBox) customBox.classList.toggle('hidden', !isCustom);
+    if (!isCustom) {
+        if (fromInp) fromInp.value = '';
+        if (toInp) toInp.value = '';
+        applyDrawerFilterAjax(e);
+    } else if ((fromInp && fromInp.value) || (toInp && toInp.value)) {
+        applyDrawerFilterAjax(e);
+    } else if (fromInp) {
+        fromInp.focus();
+    }
+}
+
 function updateActiveFilterBadge() {
     const toggleBtn = document.querySelector('[data-filter-drawer-toggle="customer-drawer"]');
     const search = document.getElementById('filter_contact_search')?.value?.trim();
@@ -934,6 +982,7 @@ function updateActiveFilterBadge() {
     const contactStatus = document.getElementById('filter_contact_status')?.value?.trim();
     const cat = document.getElementById('filter_customer_category')?.value?.trim();
     const isGold = document.getElementById('filter_is_gold')?.value?.trim();
+    const unvisitedPeriod = document.getElementById('filter_unvisited_period')?.value?.trim();
     const mainAreasCount = document.querySelectorAll('#planned_selected_main_areas_chips input[name="main_area"]').length;
     const areasCount = document.querySelectorAll('#planned_selected_bricks_chips input[name="area"]').length;
 
@@ -943,6 +992,7 @@ function updateActiveFilterBadge() {
     if (contactStatus) activeCount++;
     if (cat) activeCount++;
     if (isGold) activeCount++;
+    if (unvisitedPeriod) activeCount++;
     if (mainAreasCount > 0) activeCount += mainAreasCount;
     if (areasCount > 0) activeCount += areasCount;
 
@@ -1034,10 +1084,12 @@ async function applyDrawerFilterAjax(e) {
 function resetDrawerFilters() {
     const form = document.getElementById('drawer-filter-form');
     if (form) {
-        form.querySelectorAll('input[type="text"]').forEach(i => i.value = '');
+        form.querySelectorAll('input[type="text"], input[type="date"]').forEach(i => i.value = '');
         form.querySelectorAll('select').forEach(s => s.value = '');
         form.querySelectorAll('input[type="checkbox"]').forEach(c => c.checked = false);
     }
+    const unvCustomBox = document.getElementById('unvisited_custom_dates_box');
+    if (unvCustomBox) unvCustomBox.classList.add('hidden');
     if (window.ERPMultiselectInstances && window.ERPMultiselectInstances.planned) {
         window.ERPMultiselectInstances.planned.clearAll();
     }
