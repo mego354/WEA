@@ -86,7 +86,15 @@ class Command(BaseCommand):
                 from django.core.files.storage import default_storage
                 check_fn = getattr(default_storage, 'check_connection', None)
                 if callable(check_fn):
-                    r2_ok, r2_msg = check_fn()
+                    try:
+                        res = check_fn()
+                        if isinstance(res, tuple) and len(res) >= 2:
+                            r2_ok, r2_msg = bool(res[0]), str(res[1])
+                        else:
+                            r2_ok = bool(res)
+                            r2_msg = f"bucket={getattr(default_storage, 'bucket_name', '') or 'ok'}"
+                    except Exception as exc:
+                        r2_ok, r2_msg = False, str(exc)
                     if r2_ok:
                         self.stdout.write(f"  R2 Health     : OK ({r2_msg})")
                     else:
