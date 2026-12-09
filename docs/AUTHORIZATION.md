@@ -238,3 +238,17 @@ if not can_user_access_object(request.user, visit, 'edit'):
   - `inventory:memos/reverse` — عكس وإلغاء إذن مخزني يدوي (`workflow`, manual standalone memos only)
   - `inventory:memos/delete` — حذف إذن مخزني يدوي وعكس أثره (`delete`, manual standalone memos only)
 - **Additional Scope Models**: `ScopeResolutionService` explicitly handles `contactaddress`, `contactactivity`, `stocklot`, `productlot`, `vendoraccount`, and `vendortransaction` (preserving corporate supplier visibility where `area.is_company_area=True`). Legacy `RoleTag` `customers:customers/bypassLocation` bypass has been removed in favor of the 3 stage-specific GPS bypass permissions.
+
+
+## Authorization & Data-Scope Updates (Manage Scope, Contact Links, Financial Split & Admin Protection)
+
+- **Write-Path `manage` Scope in `ScopeResolutionService.get_scoped_choices`**:
+  - `ScopeResolutionService.get_scoped_choices(user, target_choice_type, context_module=None, scope_type='view')` now accepts explicit `scope_type='manage'` for mutation/write validation (preserving `'view'` default for read filters) and fails closed on invalid `scope_type` or inactive/unauthenticated users.
+  - `_resolve_and_validate_address_location(..., scope_type='manage')`, `contact_create`, `contact_edit`, `get_subareas?mode=manage`, and `contacts_search_areas_api`/`contacts_search_bricks_api?mode=manage` enforce `manage` scope.
+- **Contacts Search APIs**: `contacts_search_areas_api` and `contacts_search_bricks_api` accept `contacts:contacts/edit` in addition to `list`/`view`/`create`.
+- **Visit Detail Customer Navigation**: `visit_detail` computes `can_view_contact = has_perm_or_admin(user, 'contacts:contacts/view') and can_user_access_object(user, visit.contact, 'view')`. Unauthorized or out-of-scope users see plain text (never a link).
+- **Reports Financial Permission Split & Fail-Closed Filters**:
+  - Performance Overview and financial per-rep breakdowns gate orders (`sales:orders/list` or `sales:orders/view`) and collections (`sales:collections/list`) independently.
+  - `_handle_credit_info` requires an explicit scoped `contact_id` (never falls back to an arbitrary first customer).
+  - Mixed authorized + unauthorized filter IDs (`area`, `brick`, `export_groups`, `rep`) set `unauthorized_filter=True` and fail closed.
+- **Django Admin Order/Return Protection**: `SalesOrderAdmin`, `PurchaseOrderAdmin`, `SalesReturnOrderAdmin`, and `PurchaseReturnOrderAdmin` enforce read-only financial/stock fields and read-only item inlines (`has_add_permission=False`) so Admin cannot bypass domain services. `PurchaseOrderAdmin.mark_as_hold` writes `SecurityAuditLog`.

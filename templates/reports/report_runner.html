@@ -218,7 +218,7 @@
                 {% elif sec.kind == 'kpi_grid' %}
                 <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
                     {% for c in sec.cards %}
-                    {% if c.label == 'الزيارات المنتهية غير الناجحة' %}
+                    {% if c.label == 'الزيارات المنتهية غير الناجحة' and 'unsuccessful_visits' in report_def.enabled_sections %}
                     <a href="#section-unsuccessful_visits"
                        class="block p-3.5 rounded-xl border border-rose-200/90 bg-rose-50/50 hover:bg-rose-50 hover:border-rose-400 transition-colors">
                         <span class="block text-[11px] font-bold text-rose-700">{{ c.label }}</span>
@@ -270,7 +270,7 @@
                                     <a href="{{ row.visit_url }}" class="font-bold text-[#178c8c] hover:underline font-mono">{{ v }}</a>
                                     {% elif col.key == 'contact_name' and row.contact_url %}
                                     <a href="{{ row.contact_url }}" class="font-bold text-slate-900 hover:text-[#27bebe]">{{ v }}</a>
-                                    {% elif col.pdf_format == 'money' %}{{ v|floatformat:2 }}{% elif col.pdf_format == 'percent' %}{{ v }}%{% else %}{{ v }}{% endif %}
+                                    {% elif col.pdf_format == 'money' %}{{ v|floatformat:2 }}{% elif col.pdf_format == 'percent' or col.format == '0.0"%"' %}{{ v }}%{% else %}{{ v }}{% endif %}
                                     {% endwith %}
                                 </td>
                                 {% endfor %}
@@ -283,7 +283,7 @@
                                 {% for col in sec.columns %}
                                 <td class="py-2.5 px-3 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left font-mono{% endif %}">
                                     {% with sv=sec.summary_row|get_item:col.key %}
-                                    {% if sv != '' and sv != None %}{% if col.pdf_format == 'money' %}{{ sv|floatformat:2 }}{% else %}{{ sv }}{% endif %}{% endif %}
+                                    {% if sv != '' and sv != None %}{% if col.pdf_format == 'money' %}{{ sv|floatformat:2 }}{% elif col.pdf_format == 'percent' or col.format == '0.0"%"' %}{{ sv }}%{% else %}{{ sv }}{% endif %}{% endif %}
                                     {% endwith %}
                                 </td>
                                 {% endfor %}
@@ -292,6 +292,9 @@
                         {% endif %}
                     </table>
                 </div>
+                {% if sec.footnote %}
+                <p class="mt-2.5 px-3 py-2 rounded-xl bg-slate-50 border border-slate-200/80 text-[11px] text-slate-600 leading-relaxed">{{ sec.footnote }}</p>
+                {% endif %}
                 {% include 'components/section_pagination.html' with page_obj=sec.page_obj page_param=sec.page_param %}
                 {% else %}
                 <p class="text-center text-xs text-slate-400 py-6">{{ sec.empty_message|default:'لا توجد بيانات مطابقة.' }}</p>
@@ -330,11 +333,69 @@
                                     </tr>
                                     {% endfor %}
                                 </tbody>
+                                {% if grp.summary_row %}
+                                <tfoot class="bg-teal-50/60 font-bold border-t border-teal-200/80">
+                                    <tr>
+                                        {% for col in sec.columns %}
+                                        <td class="py-2 px-2.5 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left font-mono{% endif %}">
+                                            {% with gsv=grp.summary_row|get_item:col.key %}
+                                            {% if gsv != '' and gsv != None %}{{ gsv }}{% endif %}
+                                            {% endwith %}
+                                        </td>
+                                        {% endfor %}
+                                    </tr>
+                                </tfoot>
+                                {% endif %}
                             </table>
                         </div>
                         {% include 'components/section_pagination.html' with page_obj=grp.page_obj page_param=grp.page_param %}
                     </div>
                     {% endfor %}
+                    {% if sec.summary_rows %}
+                    <div class="border border-teal-200 rounded-xl overflow-hidden bg-teal-50/30">
+                        <div class="px-3 py-2 bg-teal-50/80 border-b border-teal-200/80 text-xs font-black text-[#178c8c]">
+                            ملخص التغطية والإجمالي العام للمجموعات
+                        </div>
+                        <div class="overflow-x-auto">
+                            <table class="w-full text-right text-xs whitespace-nowrap">
+                                <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                                    <tr>
+                                        <th class="py-2 px-3">المجموعة</th>
+                                        <th class="py-2 px-3 text-center">إجمالي الحسابات</th>
+                                        <th class="py-2 px-3 text-center">المزارة</th>
+                                        <th class="py-2 px-3 text-center">غير المزارة</th>
+                                        <th class="py-2 px-3 text-center">نسبة التغطية %</th>
+                                        <th class="py-2 px-3 text-center">الزيارات المحتسبة</th>
+                                    </tr>
+                                </thead>
+                                <tbody class="divide-y divide-slate-100 bg-white">
+                                    {% for sr in sec.summary_rows %}
+                                    <tr>
+                                        <td class="py-2 px-3 font-bold text-slate-800">{{ sr.group_name }}</td>
+                                        <td class="py-2 px-3 text-center font-mono">{{ sr.accounts_count }}</td>
+                                        <td class="py-2 px-3 text-center font-mono text-emerald-700 font-bold">{{ sr.visited_count }}</td>
+                                        <td class="py-2 px-3 text-center font-mono text-amber-700">{{ sr.unvisited_count }}</td>
+                                        <td class="py-2 px-3 text-center font-mono font-bold text-[#178c8c]">{{ sr.coverage_pct }}%</td>
+                                        <td class="py-2 px-3 text-center font-mono">{{ sr.completed_visits_sum }}</td>
+                                    </tr>
+                                    {% endfor %}
+                                </tbody>
+                                {% if sec.grand_totals %}
+                                <tfoot class="bg-teal-50/80 font-black border-t-2 border-[#27bebe]/40">
+                                    <tr>
+                                        <td class="py-2.5 px-3 text-slate-900">الإجمالي العام</td>
+                                        <td class="py-2.5 px-3 text-center font-mono">{{ sec.grand_totals.total_accounts }}</td>
+                                        <td class="py-2.5 px-3 text-center font-mono text-emerald-700">{{ sec.grand_totals.visited_count }}</td>
+                                        <td class="py-2.5 px-3 text-center font-mono text-amber-700">{{ sec.grand_totals.unvisited_count }}</td>
+                                        <td class="py-2.5 px-3 text-center font-mono text-[#178c8c]">{{ sec.grand_totals.coverage_pct }}%</td>
+                                        <td class="py-2.5 px-3 text-center font-mono">{{ sec.grand_totals.completed_visits_sum }}</td>
+                                    </tr>
+                                </tfoot>
+                                {% endif %}
+                            </table>
+                        </div>
+                    </div>
+                    {% endif %}
                 </div>
                 {% else %}
                 <p class="text-center text-xs text-slate-400 py-6">{{ sec.empty_message|default:'لا توجد حسابات مطابقة.' }}</p>

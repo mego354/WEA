@@ -1,5 +1,6 @@
 from django import forms
 from django.contrib import admin
+from django.db import models
 from django.utils.html import format_html
 from .models import (
     Contact, ContactAddress, ContactComment,
@@ -35,6 +36,22 @@ class ContactAdminForm(forms.ModelForm):
         self.fields['specialty'].choices = spec_choices
         self.fields['account_type'].choices = at_choices
 
+        from master_data.models import Area
+        if 'area' in self.fields:
+            gov_qs = Area.objects.filter(parent__isnull=True).order_by('name')
+            if self.instance and self.instance.pk and self.instance.area_id:
+                gov_qs = Area.objects.filter(
+                    models.Q(parent__isnull=True) | models.Q(pk=self.instance.area_id)
+                ).order_by('name')
+            self.fields['area'].queryset = gov_qs
+        if 'brick' in self.fields:
+            brick_qs = Area.objects.filter(parent__isnull=False).order_by('name')
+            if self.instance and self.instance.pk and self.instance.brick_id:
+                brick_qs = Area.objects.filter(
+                    models.Q(parent__isnull=False) | models.Q(pk=self.instance.brick_id)
+                ).order_by('name')
+            self.fields['brick'].queryset = brick_qs
+
     def clean_specialty(self):
         from master_data.classification_service import validate_specialty
         val = self.cleaned_data.get('specialty', '')
@@ -54,8 +71,33 @@ class ContactCommunicationMethodInline(admin.TabularInline):
     fields = ('method_type', 'value', 'label', 'is_primary')
 
 
+class ContactAddressAdminForm(forms.ModelForm):
+    class Meta:
+        model = ContactAddress
+        fields = '__all__'
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        from master_data.models import Area
+        if 'area' in self.fields:
+            gov_qs = Area.objects.filter(parent__isnull=True).order_by('name')
+            if self.instance and self.instance.pk and self.instance.area_id:
+                gov_qs = Area.objects.filter(
+                    models.Q(parent__isnull=True) | models.Q(pk=self.instance.area_id)
+                ).order_by('name')
+            self.fields['area'].queryset = gov_qs
+        if 'brick' in self.fields:
+            brick_qs = Area.objects.filter(parent__isnull=False).order_by('name')
+            if self.instance and self.instance.pk and self.instance.brick_id:
+                brick_qs = Area.objects.filter(
+                    models.Q(parent__isnull=False) | models.Q(pk=self.instance.brick_id)
+                ).order_by('name')
+            self.fields['brick'].queryset = brick_qs
+
+
 class ContactAddressInline(admin.TabularInline):
     model = ContactAddress
+    form = ContactAddressAdminForm
     extra = 1
     fields = ('title', 'is_main', 'area', 'brick', 'sub_area', 'street_address', 'latitude', 'longitude')
 
@@ -278,6 +320,7 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 @admin.register(ContactAddress)
 class ContactAddressAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
+    form = ContactAddressAdminForm
     list_display = ('title', 'contact', 'is_main', 'area', 'brick', 'sub_area', 'latitude', 'longitude', 'map_link')
     list_filter = ('is_main', 'area', 'brick')
     search_fields = ('title', 'contact__name', 'street_address')

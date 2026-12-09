@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n %}
 {% load humanize erp_tags %}
 
 {% block title %}أمر إرجاع مبيعات جديد{% endblock %}
@@ -130,7 +131,7 @@
                     <tbody id="items-tbody" class="divide-y divide-slate-100 text-slate-700">
                         {% if order_items_payload %}
                             {% for row in order_items_payload %}
-                            <tr class="item-row hover:bg-slate-50/50 transition-colors" data-unit-price="{{ row.item.unit_price }}" data-disc="{{ row.item.discount_percentage }}" data-tax="{{ row.item.tax_percentage }}">
+                            <tr class="item-row hover:bg-slate-50/50 transition-colors" data-unit-price="{{ row.item.unit_price|stringformat:'.2f' }}" data-disc="{{ row.item.discount_percentage|stringformat:'.2f' }}" data-tax="{{ row.item.tax_percentage|stringformat:'.2f' }}">
                                 <td class="py-3 px-4">
                                     <input type="hidden" name="original_item_id[]" value="{{ row.item.id }}">
                                     <input type="hidden" name="batch_number[]" value="{{ row.item.batch_number|default:'' }}">

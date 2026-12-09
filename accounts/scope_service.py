@@ -292,9 +292,11 @@ class ScopeResolutionService:
         return Area.objects.filter(id__in=ids)
 
     @classmethod
-    def get_user_managed_subordinate_ids(cls, user, module: str = 'accounts'):
+    def get_user_managed_subordinate_ids(cls, user, module: str = 'accounts', scope_type: str = 'view'):
+        if scope_type not in ('view', 'manage'):
+            return []
         cache = cls._get_user_cache(user)
-        cache_key = f'sub_ids:{module}'
+        cache_key = f'sub_ids:{module}:{scope_type}'
         if cache_key in cache:
             return cache[cache_key]
         UserModel = get_user_model()
@@ -306,9 +308,9 @@ class ScopeResolutionService:
             cache[cache_key] = ids
             return ids
 
-        scope = cls.get_user_scope(user, module, 'view')
+        scope = cls.get_user_scope(user, module, scope_type)
         if scope == 'own' and module == 'accounts':
-            act_scope = cls.get_user_scope(user, 'activities', 'view')
+            act_scope = cls.get_user_scope(user, 'activities', scope_type)
             if act_scope in ('area', 'all', 'brick'):
                 scope = act_scope
         if scope == 'all':
@@ -347,9 +349,9 @@ class ScopeResolutionService:
         return ids
 
     @classmethod
-    def get_user_managed_subordinates(cls, user, module: str = 'accounts'):
+    def get_user_managed_subordinates(cls, user, module: str = 'accounts', scope_type: str = 'view'):
         """
-        Returns a QuerySet of active User objects under the user's management scope:
+        Returns a QuerySet of active User objects under the user's scope ('view' or 'manage'):
         - SuperAdmin / Executive: all active users.
         - 'all': all active users.
         - 'area': users whose assigned areas intersect the user's root main areas, plus self.
@@ -357,11 +359,13 @@ class ScopeResolutionService:
         - 'own': only the user themselves.
         """
         UserModel = get_user_model()
+        if scope_type not in ('view', 'manage'):
+            return UserModel.objects.none()
         if not user or not user.is_authenticated or not user.is_active:
             return UserModel.objects.none()
         if getattr(user, 'is_super_admin', False) or user.is_superuser:
             return UserModel.objects.filter(is_active=True)
-        sub_ids = cls.get_user_managed_subordinate_ids(user, module)
+        sub_ids = cls.get_user_managed_subordinate_ids(user, module, scope_type=scope_type)
         if not sub_ids:
             return UserModel.objects.none()
         return UserModel.objects.filter(id__in=sub_ids)
@@ -1130,9 +1134,9 @@ class ScopeResolutionService:
         return scoped_qs.exists()
 
     @classmethod
-    def get_scoped_choices(cls, user, target_choice_type: str, context_module: str = None):
+    def get_scoped_choices(cls, user, target_choice_type: str, context_module: str = None, scope_type: str = 'view'):
         """
-        Scoping helper for form dropdowns and autocomplete selectors:
+        Scoping helper for form dropdowns, autocomplete selectors, and write-path choice validation:
         - 'governorates': Governorates/Main Areas authorized for user
         - 'bricks': Bricks authorized for user
         - 'customers': Scoped Contact list
@@ -1140,26 +1144,51 @@ class ScopeResolutionService:
         - 'warehouses': Scoped Warehouse list
         - 'vaults': Scoped Vault list
         - 'subordinates': Subordinate Users list
+
+        `scope_type` defaults to 'view' for backward compatibility and accepts 'manage'
+        for write/mutation validation. Invalid `scope_type` or unauthenticated/inactive
+        users fail closed with an empty QuerySet of the corresponding model.
         """
         from master_data.models import Area
         from contacts.models import Contact
         from inventory.models import Warehouse
         from treasury.models import Vault
+        UserModel = get_user_model()
+
+        empty_by_type = {
+            'governorates': Area.objects.none,
+            'bricks': Area.objects.none,
+            'customers': Contact.objects.none,
+            'suppliers': Contact.objects.none,
+            'warehouses': Warehouse.objects.none,
+            'vaults': Vault.objects.none,
+            'subordinates': UserModel.objects.none,
+        }
+        empty_fn = empty_by_type.get(target_choice_type, Area.objects.none)
+
+        if scope_type not in ('view', 'manage'):
+            return empty_fn()
+        if not user or not user.is_authenticated or not user.is_active:
+            return empty_fn()
 
         module = context_module or 'contacts'
-        scope = cls.get_user_scope(user, module, 'view')
+        scope = cls.get_user_scope(user, module, scope_type)
+        if scope not in ('own', 'brick', 'area', 'all'):
+            return empty_fn()
 
         if target_choice_type == 'governorates':
             if scope == 'all':
                 govs = Area.objects.filter(parent__isnull=True, is_company_area=False).order_by('name')
                 return govs if govs.exists() else Area.objects.filter(is_company_area=False).order_by('name')
-            return cls.get_user_main_areas(user).order_by('name')
+            return cls.get_user_main_areas(user).filter(is_company_area=False).order_by('name')
 
         elif target_choice_type == 'bricks':
             if scope == 'all':
                 return Area.objects.filter(parent__isnull=False, is_company_area=False).select_related('parent').order_by('name')
             elif scope == 'area':
                 main_areas = cls.get_user_main_areas(user)
+                if not main_areas.exists():
+                    return Area.objects.none()
                 return Area.objects.filter(parent__in=main_areas, is_company_area=False).select_related('parent').order_by('name')
             else:
                 return cls.get_user_bricks(user).filter(parent__isnull=False, is_company_area=False).select_related('parent').order_by('name')
@@ -1169,22 +1198,22 @@ class ScopeResolutionService:
                 Contact.objects.filter(is_customer=True, status='customer').select_related('area', 'brick'),
                 user,
                 'contact',
-                'view'
+                scope_type
             ).order_by('name')
 
         elif target_choice_type == 'suppliers':
             base_sup = Contact.objects.filter(is_supplier=True).exclude(status='inactive').select_related('area', 'brick', 'vendor_account')
-            scoped_sup = cls.get_scoped_queryset(base_sup, user, 'contact', 'view')
-            scope = cls.get_user_scope(user, 'contacts', 'view')
-            if getattr(user, 'is_super_admin', False) or user.is_superuser or scope == 'all':
+            scoped_sup = cls.get_scoped_queryset(base_sup, user, 'contact', scope_type)
+            contacts_scope = cls.get_user_scope(user, 'contacts', scope_type)
+            if getattr(user, 'is_super_admin', False) or user.is_superuser or contacts_scope == 'all':
                 return scoped_sup.order_by('name')
-            if scope == 'area':
+            if contacts_scope == 'area':
                 if not cls.get_user_managed_areas(user).exists():
                     return Contact.objects.none()
                 return base_sup.filter(
                     Q(pk__in=scoped_sup.values('pk')) | Q(area__is_company_area=True)
                 ).distinct().order_by('name')
-            if scope == 'brick':
+            if contacts_scope == 'brick':
                 return base_sup.filter(
                     Q(pk__in=scoped_sup.values('pk')) | Q(area__is_company_area=True)
                 ).distinct().order_by('name')
@@ -1195,7 +1224,7 @@ class ScopeResolutionService:
                 Warehouse.objects.filter(is_active=True).select_related('area', 'assigned_user'),
                 user,
                 'warehouse',
-                'view'
+                scope_type
             ).order_by('name')
 
         elif target_choice_type == 'vaults':
@@ -1203,11 +1232,11 @@ class ScopeResolutionService:
                 Vault.objects.filter(is_active=True).select_related('area', 'assigned_user'),
                 user,
                 'vault',
-                'view'
+                scope_type
             ).order_by('name')
 
         elif target_choice_type == 'subordinates':
-            return cls.get_user_managed_subordinates(user, module).order_by('name')
+            return cls.get_user_managed_subordinates(user, module, scope_type=scope_type).order_by('name')
 
         return Area.objects.none()
 

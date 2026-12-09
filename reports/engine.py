@@ -13,7 +13,7 @@ from django.http import QueryDict
 
 from reports.filter_registry import FILTER_MAP
 from reports.section_registry import SECTION_MAP, execute_section
-from reports.visit_analytics import resolve_performance_filters
+from reports.visit_analytics import VisitAnalyticsService, resolve_performance_filters
 
 
 def _build_effective_request(request, report_def):
@@ -112,12 +112,66 @@ def execute_report(request, report_def):
             'coverage_tab': coverage_tab,
             'selected_export_groups': selected_export_groups,
         }
-        for sec_key in (report_def.enabled_sections or []):
+        enabled_list = list(report_def.enabled_sections or [])
+        for sec_key in enabled_list:
             if sec_key not in SECTION_MAP:
                 continue
             sec_data = execute_section(sec_key, request.user, rf, ctx)
             if sec_data is not None:
                 sections_out.append(sec_data)
+
+        # Auto-inject Per-Representative Visit Statistics whenever report has visit/coverage sections and >1 rep
+        visit_sec_keys = {'visit_kpis', 'account_groups', 'coverage_list', 'visit_history', 'unsuccessful_visits'}
+        if any(k in visit_sec_keys for k in enabled_list):
+            an_cached = ctx.get('analytics')
+            overall_kpis = None
+            if an_cached:
+                acc_s = an_cached.get('accounts_summary', {})
+                overall_kpis = {
+                    'completed_visits': an_cached.get('total_completed_visits', 0),
+                    'planned_visits': an_cached.get('planned_total', 0),
+                    'unplanned_visits': an_cached.get('unplanned_completed', 0),
+                    'unsuccessful_visits': an_cached.get('unsuccessful_finished_visits', 0),
+                    'working_days': an_cached.get('working_days', 0),
+                    'avg_visits_per_working_day': an_cached.get('avg_visits_per_working_day', 0.0),
+                    'eligible_accounts': acc_s.get('eligible_accounts', 0),
+                    'visited_accounts': acc_s.get('visited_accounts', 0),
+                    'unvisited_accounts': acc_s.get('unvisited_accounts', 0),
+                    'coverage_pct': acc_s.get('coverage_pct', 0.0),
+                    'plan_adherence_pct': an_cached.get('plan_completion_pct', 0.0),
+                }
+            per_rep_visits = VisitAnalyticsService.get_per_rep_statistics(
+                request.user, rf, precomputed_scoped=ctx.get('scoped'), overall_kpis=overall_kpis
+            )
+            if per_rep_visits:
+                per_rep_sec = {
+                    'key': 'per_rep_statistics',
+                    'sheet_title': 'إحصائيات المناديب',
+                    'kind': 'table',
+                    'title': 'إحصائيات الأداء لكل مندوب',
+                    'columns': per_rep_visits['columns'],
+                    'rows': per_rep_visits['rows'],
+                    'summary_row': per_rep_visits['summary_row'],
+                    'footnote': per_rep_visits['footnote'],
+                    'rep_count': per_rep_visits['rep_count'],
+                }
+                insert_idx = next(
+                    (i + 1 for i, s in enumerate(sections_out) if s.get('key') == 'visit_kpis'),
+                    0,
+                )
+                sections_out.insert(insert_idx, per_rep_sec)
+
+        # Auto-inject Per-Representative Financial Breakdown whenever report has financial sections and >1 rep
+        fin_sec_keys = {'financial_kpis', 'sales_orders', 'collections'}
+        if any(k in fin_sec_keys for k in enabled_list):
+            from reports.section_registry import build_financial_per_rep_breakdown
+            fin_per_rep = build_financial_per_rep_breakdown(request.user, rf)
+            if fin_per_rep:
+                insert_idx = next(
+                    (i + 1 for i, s in enumerate(sections_out) if s.get('key') == 'financial_kpis'),
+                    len(sections_out),
+                )
+                sections_out.insert(insert_idx, fin_per_rep)
 
     payload = {
         'slug': report_def.slug,

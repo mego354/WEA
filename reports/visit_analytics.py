@@ -202,7 +202,8 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
     # 1. Scoped Representatives / Users
     is_super = bool(user.is_superuser or getattr(user, 'is_super_admin', False))
     act_view_scope = 'all' if is_super else ScopeResolutionService.get_user_scope(user, 'activities', 'view')
-    can_select_rep = is_super or act_view_scope in ('area', 'all')
+    sales_view_scope = 'all' if is_super else ScopeResolutionService.get_user_scope(user, 'sales', 'view')
+    can_select_rep = is_super or act_view_scope in ('area', 'all') or sales_view_scope in ('area', 'all')
 
     allowed_reps_qs = get_visible_assignees_queryset(user, module='activities')
     if not allowed_reps_qs.filter(pk=user.pk).exists() and user.is_active:
@@ -262,17 +263,17 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
     raw_brick_ids = parse_multi_int(params, 'brick', 'brick_id')
 
     area_ids = [aid for aid in raw_area_ids if aid in auth_gov_ids]
-    if raw_area_ids and not area_ids:
+    if raw_area_ids and len(set(area_ids)) != len(set(raw_area_ids)):
         unauthorized_filter = True
 
     brick_ids = [
         bid for bid in raw_brick_ids
         if bid in auth_brick_parent_map and (not area_ids or auth_brick_parent_map[bid] in area_ids)
     ]
-    if raw_brick_ids and not brick_ids:
+    if raw_brick_ids and len(set(brick_ids)) != len(set(raw_brick_ids)):
         unauthorized_filter = True
 
-    # 3. Account-Type Groups & Individual Account Types
+    # 3. Account-Type Groups (single `group` + multi `export_groups` / `account_groups`) & Individual Account Types
     active_groups = SettingsService.get_account_type_report_groups(active_only=True, request=request)
     raw_group = (params.get('group') or params.get('report_group') or '').strip()
     selected_group = None
@@ -285,16 +286,44 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
             selected_group = next((g for g in active_groups if g.id == gid), None)
             if selected_group:
                 selected_group_code = str(selected_group.id)
+            else:
+                unauthorized_filter = True
         else:
             selected_group = next((g for g in active_groups if g.code == raw_group), None)
             if selected_group:
                 selected_group_code = str(selected_group.id)
+            else:
+                unauthorized_filter = True
+
+    raw_export_groups = [
+        t for t in parse_multi_str(params, 'export_groups', 'account_groups')
+        if t.lower() not in ('all', '')
+    ]
+    export_group_keys = []
+    if raw_export_groups:
+        valid_by_id = {str(g.id): str(g.id) for g in active_groups}
+        valid_by_code = {g.code: str(g.id) for g in active_groups}
+        for tok in raw_export_groups:
+            if tok == UNCLASSIFIED_GROUP_CODE:
+                if UNCLASSIFIED_GROUP_CODE not in export_group_keys:
+                    export_group_keys.append(UNCLASSIFIED_GROUP_CODE)
+            elif tok in valid_by_id:
+                norm_k = valid_by_id[tok]
+                if norm_k not in export_group_keys:
+                    export_group_keys.append(norm_k)
+            elif tok in valid_by_code:
+                norm_k = valid_by_code[tok]
+                if norm_k not in export_group_keys:
+                    export_group_keys.append(norm_k)
+            else:
+                unauthorized_filter = True
 
     account_types = parse_multi_str(params, 'account_type', 'account_types')
     account_types = [t for t in account_types if t.lower() not in ('all', 'nan', 'none')]
 
     # 4. Account Status (default: 'customer' = active customers only; 'all' & 'lead' remain selectable)
-    raw_status = (params.get('account_status') or params.get('contact_status') or 'customer').strip().lower()
+    explicit_status_param = (params.get('account_status') or params.get('contact_status') or '').strip().lower()
+    raw_status = explicit_status_param or 'customer'
     if raw_status in ('all', 'customer', 'lead'):
         account_status = raw_status
     else:
@@ -315,6 +344,10 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
             if scoped_c:
                 contact_id = scoped_c.pk
                 selected_contact = scoped_c
+                # If an explicit Lead contact is chosen and user didn't explicitly lock account_status=customer,
+                # automatically expand status to 'all' so the selected Lead & its visits are never hidden.
+                if scoped_c.status == 'lead' and not explicit_status_param and account_status == 'customer':
+                    account_status = 'all'
             else:
                 unauthorized_filter = True
 
@@ -419,6 +452,7 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
         'group_id': selected_group.id if selected_group else None,
         'selected_group': selected_group,
         'selected_group_code': selected_group_code,
+        'export_group_keys': export_group_keys,
         'account_types': account_types,
         'account_status': account_status,
         'contact_id': contact_id,
@@ -483,6 +517,35 @@ def _apply_contact_filters(qs, rf, prefix='', active_groups=None):
                 assigned_q |= Q(**{f'{p}account_type__iexact': t})
         if assigned_q:
             qs = qs.exclude(assigned_q)
+
+    # Multi-group filter (`export_groups` / `account_groups`) — applied universally across all KPIs, tables & exports
+    export_group_keys = rf.get('export_group_keys') or []
+    if export_group_keys:
+        groups_list = active_groups if active_groups is not None else SettingsService.get_account_type_report_groups(active_only=True)
+        groups_by_id = {str(g.id): g for g in groups_list}
+        multi_q = Q()
+        include_unclassified = UNCLASSIFIED_GROUP_CODE in export_group_keys
+        for gk in export_group_keys:
+            if gk == UNCLASSIFIED_GROUP_CODE:
+                continue
+            grp = groups_by_id.get(str(gk))
+            if grp:
+                for t in (grp.account_types or []):
+                    multi_q |= Q(**{f'{p}account_type__iexact': t})
+        if include_unclassified:
+            assigned_all_q = Q()
+            for g in groups_list:
+                for t in (g.account_types or []):
+                    assigned_all_q |= Q(**{f'{p}account_type__iexact': t})
+            if assigned_all_q:
+                unclassified_q = ~assigned_all_q
+            else:
+                unclassified_q = Q()
+            multi_q = (multi_q | unclassified_q) if multi_q else unclassified_q
+        if multi_q:
+            qs = qs.filter(multi_q)
+        else:
+            qs = qs.none()
 
     # Individual account_types filter
     account_types = rf.get('account_types') or []
@@ -999,7 +1062,7 @@ class VisitAnalyticsService:
         qs = (
             Visit.objects.filter(id__in=period_visits_qs.values('id'))
             .filter(UNSUCCESSFUL_FINISHED_VISIT_Q)
-            .select_related('contact', 'contact__area', 'contact__brick', 'owner', 'template')
+            .select_related('contact', 'contact__area', 'contact__brick', 'contact__brick__parent', 'owner', 'template')
             .order_by('-date', '-id')
         )
         if search_q:
@@ -1021,7 +1084,7 @@ class VisitAnalyticsService:
             Visit.objects.filter(id__in=period_visits_qs.values('id'))
             .exclude(status='cancelled')
             .exclude(approval_status='disapproved')
-            .select_related('contact', 'contact__area', 'contact__brick', 'owner', 'template')
+            .select_related('contact', 'contact__area', 'contact__brick', 'contact__brick__parent', 'owner', 'template')
             .order_by('-date', '-id')
         )
 
@@ -1263,4 +1326,223 @@ class VisitAnalyticsService:
                 'completed_visits_sum': total_completed_visits,
             },
             'selected_group_keys': [k for k in valid_keys if k in allowed_keys],
+        }
+
+    @classmethod
+    def get_per_rep_statistics(cls, user, rf, precomputed_scoped=None, overall_kpis=None):
+        """
+        O(1)-query set-based per-representative visit & coverage statistics breakdown.
+        Shared identically by `/performance/overview/` and `/reports/<slug>/` across HTML, PDF, and Excel.
+
+        Population rule (Decision 1):
+        - If explicit representative filter (`rf['rep_ids']`) is active: include ALL selected
+          representatives (including zero-activity ones).
+        - If no explicit representative filter is active: include ONLY representatives with
+          activity in the filtered dataset.
+        - Returns `None` when fewer than 2 representatives qualify (single-rep reports show
+          only the overall KPIs without redundant duplication).
+        """
+        if rf.get('unauthorized_filter'):
+            return None
+
+        if precomputed_scoped is not None:
+            eligible_contacts_qs, period_visits_qs, _, _ = precomputed_scoped
+        else:
+            eligible_contacts_qs, period_visits_qs, _, _ = cls.build_scoped_querysets(user, rf)
+
+        flat_visits = Visit.objects.filter(id__in=period_visits_qs.values('id')).exclude(
+            status='cancelled'
+        ).exclude(approval_status='disapproved')
+
+        # 1. Single bulk aggregation by owner_id
+        agg_rows = list(
+            flat_visits.order_by()
+            .values('owner_id')
+            .annotate(
+                completed_visits=Count('id', filter=COMPLETED_VISIT_Q),
+                planned_visits=Count('id', filter=Q(is_planned=True)),
+                planned_completed=Count('id', filter=Q(is_planned=True) & COMPLETED_VISIT_Q),
+                unplanned_completed=Count('id', filter=Q(is_planned=False) & COMPLETED_VISIT_Q),
+                unsuccessful_visits=Count('id', filter=UNSUCCESSFUL_FINISHED_VISIT_Q),
+                working_days=Count('date', filter=COMPLETED_VISIT_Q, distinct=True),
+                visited_accounts=Count('contact_id', filter=COMPLETED_VISIT_Q, distinct=True),
+            )
+        )
+        agg_by_owner = {r['owner_id']: r for r in agg_rows if r['owner_id']}
+
+        explicit_rep_ids = list(rf.get('rep_ids') or [])
+        if explicit_rep_ids:
+            # Decision 1: explicit rep filter -> include ALL selected reps (including zero-activity)
+            target_rep_ids = explicit_rep_ids
+        else:
+            # Decision 1: no explicit rep filter -> only reps with activity in filtered dataset
+            target_rep_ids = [
+                oid for oid, r in agg_by_owner.items()
+                if (r['completed_visits'] or 0) > 0
+                or (r['planned_visits'] or 0) > 0
+                or (r['unsuccessful_visits'] or 0) > 0
+            ]
+
+        if len(target_rep_ids) <= 1:
+            return None
+
+        # 2. Fetch rep objects + assigned areas in 1 query
+        reps_list = list(
+            User.objects.filter(pk__in=target_rep_ids)
+            .select_related('role')
+            .prefetch_related('assigned_areas')
+            .order_by('name', 'username')
+        )
+        if len(reps_list) <= 1:
+            return None
+
+        # 3. Bulk eligible contacts & per-rep visited contact IDs (2 flat queries total)
+        eligible_contacts_rows = list(
+            eligible_contacts_qs.values_list('id', 'area_id', 'brick_id', 'created_by_id')
+        )
+        all_eligible_ids = {r[0] for r in eligible_contacts_rows}
+
+        visited_pairs = list(
+            flat_visits.filter(COMPLETED_VISIT_Q, owner_id__in=[u.id for u in reps_list])
+            .values_list('owner_id', 'contact_id')
+            .distinct()
+        )
+        visited_by_rep = {}
+        for oid, cid in visited_pairs:
+            if cid:
+                visited_by_rep.setdefault(oid, set()).add(cid)
+
+        # Resolve each rep's eligible account count within the already-filtered eligible_contacts_qs
+        calendar_days = max(1, (rf['end_date'] - rf['start_date']).days + 1)
+        rows = []
+        for rep in reps_list:
+            m = agg_by_owner.get(rep.id, {})
+            comp = int(m.get('completed_visits') or 0)
+            planned = int(m.get('planned_visits') or 0)
+            planned_comp = int(m.get('planned_completed') or 0)
+            unplanned = int(m.get('unplanned_completed') or 0)
+            unsucc = int(m.get('unsuccessful_visits') or 0)
+            wdays = int(m.get('working_days') or 0)
+
+            rep_visited_ids = visited_by_rep.get(rep.id, set())
+
+            # Determine this rep's eligible subset of eligible_contacts_rows
+            rep_is_super = bool(rep.is_superuser or getattr(rep, 'is_super_admin', False))
+            rep_scope = 'all' if rep_is_super else ScopeResolutionService.get_user_scope(rep, 'contacts', 'view')
+            if rep_scope == 'all':
+                rep_eligible_ids = all_eligible_ids
+            else:
+                assigned = list(rep.assigned_areas.all())
+                rep_brick_ids = {a.id for a in assigned if a.parent_id is not None}
+                rep_gov_ids = {a.id for a in assigned if a.parent_id is None}
+                rep_eligible_ids = set()
+                for cid, aid, bid, creator_id in eligible_contacts_rows:
+                    if rep_scope == 'area':
+                        if aid in rep_gov_ids or bid in rep_brick_ids or creator_id == rep.id:
+                            rep_eligible_ids.add(cid)
+                    elif rep_scope == 'brick':
+                        if bid in rep_brick_ids or creator_id == rep.id:
+                            rep_eligible_ids.add(cid)
+                    else:  # own
+                        if creator_id == rep.id or bid in rep_brick_ids or cid in rep_visited_ids:
+                            rep_eligible_ids.add(cid)
+
+            visited_elig = len(rep_visited_ids & rep_eligible_ids) if rep_eligible_ids else len(rep_visited_ids)
+            elig_count = len(rep_eligible_ids) if rep_eligible_ids else visited_elig
+            unvisited_count = max(0, elig_count - visited_elig)
+            cov_pct = safe_div(visited_elig * 100, elig_count, 1)
+            plan_adh = safe_div(planned_comp * 100, planned, 1)
+            avg_per_wday = safe_div(comp, wdays, 1)
+            avg_per_cday = safe_div(comp, calendar_days, 1)
+
+            rows.append({
+                'rep_id': rep.id,
+                'rep_name': rep.name or rep.username,
+                'role_name': rep.role.display_name if getattr(rep, 'role', None) else '—',
+                'completed_visits': comp,
+                'planned_visits': planned,
+                'unplanned_visits': unplanned,
+                'unsuccessful_visits': unsucc,
+                'working_days': wdays,
+                'avg_per_working_day': avg_per_wday,
+                'avg_per_calendar_day': avg_per_cday,
+                'eligible_accounts': elig_count,
+                'visited_accounts': visited_elig,
+                'unvisited_accounts': unvisited_count,
+                'coverage_pct': cov_pct,
+                'plan_adherence_pct': plan_adh,
+            })
+
+        # Sort by completed_visits desc, then name asc
+        rows.sort(key=lambda r: (-r['completed_visits'], r['rep_name']))
+
+        # True deduplicated overall totals (never naively summing non-additive metrics)
+        if overall_kpis is None:
+            tot_comp = int(flat_visits.filter(COMPLETED_VISIT_Q).count())
+            tot_planned = int(flat_visits.filter(is_planned=True).count())
+            tot_planned_comp = int(flat_visits.filter(is_planned=True).filter(COMPLETED_VISIT_Q).count())
+            tot_unplanned = int(flat_visits.filter(is_planned=False).filter(COMPLETED_VISIT_Q).count())
+            tot_unsucc = int(flat_visits.filter(UNSUCCESSFUL_FINISHED_VISIT_Q).count())
+            tot_wdays = int(flat_visits.filter(COMPLETED_VISIT_Q).values('date').distinct().count())
+            tot_elig = len(all_eligible_ids)
+            all_visited = set().union(*visited_by_rep.values()) if visited_by_rep else set()
+            tot_visited = len(all_visited & all_eligible_ids) if all_eligible_ids else len(all_visited)
+            tot_unvisited = max(0, tot_elig - tot_visited)
+            tot_cov = safe_div(tot_visited * 100, tot_elig, 1)
+            tot_adh = safe_div(tot_planned_comp * 100, tot_planned, 1)
+            tot_avg_wday = safe_div(tot_comp, tot_wdays, 1)
+        else:
+            tot_comp = int(overall_kpis.get('completed_visits') or 0)
+            tot_planned = int(overall_kpis.get('planned_visits') or 0)
+            tot_unplanned = int(overall_kpis.get('unplanned_visits') or 0)
+            tot_unsucc = int(overall_kpis.get('unsuccessful_visits') or 0)
+            tot_wdays = int(overall_kpis.get('working_days') or 0)
+            tot_elig = int(overall_kpis.get('eligible_accounts') or 0)
+            tot_visited = int(overall_kpis.get('visited_accounts') or 0)
+            tot_unvisited = int(overall_kpis.get('unvisited_accounts') or 0)
+            tot_cov = float(overall_kpis.get('coverage_pct') or 0.0)
+            tot_adh = float(overall_kpis.get('plan_adherence_pct') or 0.0)
+            tot_avg_wday = float(overall_kpis.get('avg_visits_per_working_day') or 0.0)
+
+        summary_row = {
+            'rep_name': f"الإجمالي العام (بدون تكرار — {len(rows)} مندوب)",
+            'role_name': '—',
+            'completed_visits': tot_comp,
+            'planned_visits': tot_planned,
+            'unplanned_visits': tot_unplanned,
+            'unsuccessful_visits': tot_unsucc,
+            'working_days': tot_wdays,
+            'avg_per_working_day': tot_avg_wday,
+            'eligible_accounts': tot_elig,
+            'visited_accounts': tot_visited,
+            'unvisited_accounts': tot_unvisited,
+            'coverage_pct': tot_cov,
+            'plan_adherence_pct': tot_adh,
+        }
+
+        columns = [
+            {'header': 'المندوب', 'key': 'rep_name', 'width': 22, 'align': 'right'},
+            {'header': 'الدور', 'key': 'role_name', 'width': 15, 'align': 'right'},
+            {'header': 'الزيارات المحتسبة', 'key': 'completed_visits', 'width': 14, 'align': 'center', 'format': '#,##0'},
+            {'header': 'المخططة', 'key': 'planned_visits', 'width': 11, 'align': 'center', 'format': '#,##0'},
+            {'header': 'الحرة', 'key': 'unplanned_visits', 'width': 10, 'align': 'center', 'format': '#,##0'},
+            {'header': 'غير ناجحة', 'key': 'unsuccessful_visits', 'width': 11, 'align': 'center', 'format': '#,##0'},
+            {'header': 'أيام العمل', 'key': 'working_days', 'width': 11, 'align': 'center', 'format': '#,##0'},
+            {'header': 'المتوسط/يوم', 'key': 'avg_per_working_day', 'width': 12, 'align': 'center', 'format': '0.0'},
+            {'header': 'الحسابات المؤهلة', 'key': 'eligible_accounts', 'width': 14, 'align': 'center', 'format': '#,##0'},
+            {'header': 'المزارة', 'key': 'visited_accounts', 'width': 11, 'align': 'center', 'format': '#,##0'},
+            {'header': 'غير المزارة', 'key': 'unvisited_accounts', 'width': 12, 'align': 'center', 'format': '#,##0'},
+            {'header': 'التغطية %', 'key': 'coverage_pct', 'width': 12, 'align': 'center', 'format': '0.0"%"'},
+            {'header': 'الالتزام بالخطة %', 'key': 'plan_adherence_pct', 'width': 14, 'align': 'center', 'format': '0.0"%"'},
+        ]
+
+        return {
+            'columns': columns,
+            'rows': rows,
+            'summary_row': summary_row,
+            'rep_count': len(rows),
+            'footnote': (
+                "ملاحظة: يمثل صف الإجمالي العام الأرقام الفعلية بدون تكرار على مستوى التقرير بالكامل؛ "
+                "قد يختلف مجموع أيام العمل أو الحسابات المؤهلة/المزارة لكل مندوب عن الإجمالي العام عند اشتراك أكثر من مندوب في نفس المنطقة أو العميل."
+            ),
         }

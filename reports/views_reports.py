@@ -311,13 +311,20 @@ def _parse_report_definition_post(request, instance=None):
         ordered_keys = list(request.POST.getlist('enabled_sections'))
     enabled_sections = normalize_enabled_sections(ordered_keys)
 
-    default_filters = {}
-    def_period = (request.POST.get('default_period') or '').strip()
-    if def_period:
-        default_filters['period'] = def_period
-    def_status = (request.POST.get('default_account_status') or '').strip()
-    if def_status in ('all', 'customer', 'lead'):
-        default_filters['account_status'] = def_status
+    # Preserve existing default_filters when fields are omitted from POST; update/clear only when explicitly submitted
+    default_filters = dict(instance.default_filters or {}) if instance is not None else {}
+    if 'default_period' in request.POST:
+        def_period = (request.POST.get('default_period') or '').strip()
+        if def_period:
+            default_filters['period'] = def_period
+        else:
+            default_filters.pop('period', None)
+    if 'default_account_status' in request.POST:
+        def_status = (request.POST.get('default_account_status') or '').strip()
+        if def_status in ('all', 'customer', 'lead'):
+            default_filters['account_status'] = def_status
+        else:
+            default_filters.pop('account_status', None)
 
     if not name:
         raise ValueError("اسم التقرير مطلوب.")

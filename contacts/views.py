@@ -730,67 +730,22 @@ def contact_create(request):
         else:
             status_val = 'customer'
 
-        # Area & Brick resolution
-        area_id = request.POST.get('area_id') or request.POST.get('area')
-        brick_id = request.POST.get('brick_id') or request.POST.get('brick')
-        area = Area.objects.filter(id=area_id).first() if area_id and str(area_id).isdigit() else None
-        brick = Area.objects.filter(id=brick_id).first() if brick_id and str(brick_id).isdigit() else None
-
-        if brick and not area and brick.parent:
-            area = brick.parent
-        elif area and area.parent:
-            if not brick:
-                brick = area
-            area = area.parent
-
-        # Validate area and brick assignment within user's manage scope
+        # Area & Brick resolution + strict manage-scope validation (atomic before Contact.objects.create)
         from accounts.scope_service import ScopeResolutionService
-        manage_scope = ScopeResolutionService.get_user_scope(request.user, 'contacts', 'manage')
-        if manage_scope == 'brick' and request.user.assigned_areas.exists():
-            user_bricks = ScopeResolutionService.get_user_bricks(request.user)
-            if brick and not user_bricks.filter(id=brick.id).exists():
-                messages.error(request, "لا يمكنك إنشاء جهة اتصال خارج خط السير أو المنطقة الجغرافية (Brick) المخصصة لك.")
-                return render_create_form(request, errors={'brick': 'خارج النطاق الجغرافي المصرح به'})
-        elif manage_scope == 'area' and request.user.assigned_areas.exists():
-            managed_areas = ScopeResolutionService.get_user_managed_areas(request.user, 'area')
-            target_a = brick or area
-            if target_a and not managed_areas.filter(id=target_a.id).exists():
-                messages.error(request, "لا يمكنك إنشاء جهة اتصال خارج نطاق منطقتك الجغرافية المصرح بها.")
-                return render_create_form(request, errors={'area': 'خارج النطاق الجغرافي المصرح به'})
+        area_id = request.POST.get('area_id') or request.POST.get('area') or ''
+        brick_id = request.POST.get('brick_id') or request.POST.get('brick') or ''
 
-        custom_values = {}
-
-        contact = Contact.objects.create(
-            name=name,
-            contact_type=contact_type,
-            is_customer=is_customer,
-            is_supplier=is_supplier,
-            is_other=is_other,
-            customer_category=customer_category,
-            specialty=specialty,
-            account_type=account_type,
-            mobile=mobile,
-            phone=phone,
-            email=email,
-            website=website,
-            area=area,
-            brick=brick,
-            tax_id=tax_id,
-            code=code,
-            contact_person=contact_person,
-            visit_timing=visit_timing,
-            job_title=job_title,
-            is_kol=is_kol,
-            is_gold=is_gold,
-            credit_limit=credit_limit,
-            credit_period_days=credit_period_days,
-            status=status_val,
-            notes=notes,
-            custom_values=custom_values,
-            created_by=request.user
+        area, brick, _top_sub_name, top_loc_err, _ = _resolve_and_validate_address_location(
+            request.user,
+            raw_area_id=area_id,
+            raw_brick_id=brick_id,
+            scope_type='manage',
         )
+        if top_loc_err:
+            messages.error(request, top_loc_err)
+            return render_create_form(request, errors={'area': top_loc_err, 'brick': top_loc_err})
 
-        # Handle addresses (each address independently stores its own GPS coordinates)
+        # Pre-validate all address cards BEFORE creating Contact (atomic, fail-closed, preserves form data)
         address_titles = request.POST.getlist('address_title[]')
         address_areas = request.POST.getlist('address_area[]')
         address_bricks = request.POST.getlist('address_brick[]')
@@ -800,43 +755,25 @@ def contact_create(request):
         address_lngs = request.POST.getlist('address_lng[]')
         is_main_flags = _resolve_is_main_flags(request.POST, len(address_areas))
 
-        from accounts.scope_service import ScopeResolutionService
-        allowed_brick_ids = set(
-            ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts').values_list('id', flat=True)
-        )
-
-        # Pre-validate all address cards before creating ContactAddress rows
         parsed_cards = []
         if address_areas:
             for idx, a_id in enumerate(address_areas):
-                card_area = Area.objects.filter(id=a_id).first() if a_id and str(a_id).isdigit() else area
-                b_id = address_bricks[idx] if idx < len(address_bricks) else None
-                sub_name = address_sub_areas[idx] if idx < len(address_sub_areas) else ''
-                card_brick = None
-                if b_id and str(b_id).isdigit():
-                    card_brick = Area.objects.filter(id=int(b_id)).first()
-                elif sub_name and str(sub_name).isdigit():
-                    card_brick = Area.objects.filter(id=int(sub_name)).first()
-                elif sub_name and card_area:
-                    card_brick = Area.objects.filter(parent=card_area, name__iexact=sub_name.strip()).first()
-                if not card_brick:
-                    card_brick = brick
+                b_id = address_bricks[idx] if idx < len(address_bricks) else ''
+                sub_raw = address_sub_areas[idx] if idx < len(address_sub_areas) else ''
+                # Fallback to top-level area/brick ONLY when card itself submitted neither
+                eff_area_raw = a_id if (a_id and str(a_id).strip()) else (str(area.id) if area and not b_id and not sub_raw else '')
+                eff_brick_raw = b_id if (b_id and str(b_id).strip()) else (str(brick.id) if brick and not a_id and not sub_raw else '')
 
-                if card_brick and allowed_brick_ids and card_brick.id not in allowed_brick_ids:
-                    if not (request.user.is_superuser or getattr(request.user, 'is_super_admin', False)):
-                        contact.delete()
-                        messages.error(request, "المنطقة الفرعية المحددة لأحد العناوين تقع خارج نطاقك الجغرافي.")
-                        return redirect('contact_create')
-
-                if card_brick and not card_area and card_brick.parent:
-                    card_area = card_brick.parent
-                elif card_area and card_area.parent:
-                    if not card_brick:
-                        card_brick = card_area
-                    card_area = card_area.parent
-
-                if card_brick:
-                    sub_name = card_brick.name
+                card_area, card_brick, sub_name, card_loc_err, _ = _resolve_and_validate_address_location(
+                    request.user,
+                    raw_area_id=eff_area_raw,
+                    raw_brick_id=eff_brick_raw,
+                    raw_sub_area=sub_raw,
+                    scope_type='manage',
+                )
+                if card_loc_err:
+                    messages.error(request, f"خطأ في موقع العنوان #{idx + 1}: {card_loc_err}")
+                    return render_create_form(request, errors={'brick': card_loc_err})
 
                 street = address_streets[idx] if idx < len(address_streets) else ''
                 title = address_titles[idx] if idx < len(address_titles) else ''
@@ -846,9 +783,8 @@ def contact_create(request):
                 raw_lng = address_lngs[idx] if idx < len(address_lngs) else ''
                 addr_lat, addr_lng, coord_err = _parse_single_address_coords(raw_lat, raw_lng)
                 if coord_err:
-                    contact.delete()
                     messages.error(request, f"خطأ في إحداثيات العنوان #{idx + 1}: {coord_err}")
-                    return redirect('contact_create')
+                    return render_create_form(request, errors={'addresses': coord_err})
                 # Legacy fallback ONLY for the main address when per-card coords were not submitted
                 if is_main and addr_lat is None and addr_lng is None and lat_val is not None and lng_val is not None:
                     addr_lat, addr_lng = lat_val, lng_val
@@ -865,47 +801,80 @@ def contact_create(request):
                         'is_main': is_main,
                     })
 
-        main_addr_created = False
-        if parsed_cards:
-            for card in parsed_cards:
-                ContactAddress.objects.create(
-                    contact=contact,
-                    title=card['title'],
-                    area=card['area'],
-                    brick=card['brick'],
-                    sub_area=card['sub_area'],
-                    street_address=card['street_address'],
-                    latitude=card['latitude'],
-                    longitude=card['longitude'],
-                    is_main=card['is_main'],
-                )
-                if card['is_main']:
+        custom_values = {}
+
+        with transaction.atomic():
+            contact = Contact.objects.create(
+                name=name,
+                contact_type=contact_type,
+                is_customer=is_customer,
+                is_supplier=is_supplier,
+                is_other=is_other,
+                customer_category=customer_category,
+                specialty=specialty,
+                account_type=account_type,
+                mobile=mobile,
+                phone=phone,
+                email=email,
+                website=website,
+                area=area,
+                brick=brick,
+                tax_id=tax_id,
+                code=code,
+                contact_person=contact_person,
+                visit_timing=visit_timing,
+                job_title=job_title,
+                is_kol=is_kol,
+                is_gold=is_gold,
+                credit_limit=credit_limit,
+                credit_period_days=credit_period_days,
+                status=status_val,
+                notes=notes,
+                custom_values=custom_values,
+                created_by=request.user
+            )
+
+            main_addr_created = False
+            if parsed_cards:
+                for card in parsed_cards:
+                    ContactAddress.objects.create(
+                        contact=contact,
+                        title=card['title'],
+                        area=card['area'],
+                        brick=card['brick'],
+                        sub_area=card['sub_area'],
+                        street_address=card['street_address'],
+                        latitude=card['latitude'],
+                        longitude=card['longitude'],
+                        is_main=card['is_main'],
+                    )
+                    if card['is_main']:
+                        main_addr_created = True
+                        update_fields = []
+                        if not contact.brick and card['brick']:
+                            contact.brick = card['brick']
+                            update_fields.append('brick')
+                        if not contact.area and card['area']:
+                            contact.area = card['area']
+                            update_fields.append('area')
+                        if update_fields:
+                            contact.save(update_fields=update_fields)
+            else:
+                street_top = request.POST.get('street_address', '').strip()
+                if area or brick or street_top or lat_val is not None:
+                    sub_name = request.POST.get('sub_area', '')
+                    ContactAddress.objects.create(
+                        contact=contact,
+                        title=request.POST.get('address_title', 'العنوان الرئيسي'),
+                        area=area,
+                        brick=brick,
+                        sub_area=sub_name or (brick.name if brick else ''),
+                        street_address=street_top,
+                        latitude=lat_val,
+                        longitude=lng_val,
+                        is_main=True
+                    )
                     main_addr_created = True
-                    update_fields = []
-                    if not contact.brick and card['brick']:
-                        contact.brick = card['brick']
-                        update_fields.append('brick')
-                    if not contact.area and card['area']:
-                        contact.area = card['area']
-                        update_fields.append('area')
-                    if update_fields:
-                        contact.save(update_fields=update_fields)
-        else:
-            street_top = request.POST.get('street_address', '').strip()
-            if area or brick or street_top or lat_val is not None:
-                sub_name = request.POST.get('sub_area', '')
-                ContactAddress.objects.create(
-                    contact=contact,
-                    title=request.POST.get('address_title', 'العنوان الرئيسي'),
-                    area=area,
-                    brick=brick,
-                    sub_area=sub_name or (brick.name if brick else ''),
-                    street_address=street_top,
-                    latitude=lat_val,
-                    longitude=lng_val,
-                    is_main=True
-                )
-                main_addr_created = True
 
         if not main_addr_created and (lat_val is not None or lng_val is not None):
             contact.set_location(lat_val, lng_val)
@@ -1118,12 +1087,12 @@ def contact_edit(request, pk):
         from accounts.scope_service import ScopeResolutionService
         if explicit_area_id and str(explicit_area_id).isdigit():
             cand_area = Area.objects.filter(id=int(explicit_area_id)).first()
-            scoped_gov_ids = set(ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts').values_list('id', flat=True))
+            scoped_gov_ids = set(ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', scope_type='manage').values_list('id', flat=True))
             if cand_area and (cand_area.id in scoped_gov_ids or (contact.area_id and cand_area.id == contact.area_id)):
                 contact.area = cand_area
         if explicit_brick_id and str(explicit_brick_id).isdigit():
             cand_brick = Area.objects.filter(id=int(explicit_brick_id)).first()
-            scoped_brick_ids = set(ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts').values_list('id', flat=True))
+            scoped_brick_ids = set(ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts', scope_type='manage').values_list('id', flat=True))
             if cand_brick and (cand_brick.id in scoped_brick_ids or (contact.brick_id and cand_brick.id == contact.brick_id)):
                 contact.brick = cand_brick
             elif cand_brick:
@@ -1137,32 +1106,7 @@ def contact_edit(request, pk):
                 contact.brick = contact.area
             contact.area = contact.area.parent
 
-        contact.save()
-
-        # Update communication methods only when submitted or when container array exists cleanly
-        comm_types = request.POST.getlist('comm_method_type[]')
-        comm_values = request.POST.getlist('comm_value[]')
-        comm_labels = request.POST.getlist('comm_label[]')
-        comm_primaries = request.POST.getlist('comm_is_primary[]')
-
-        if comm_values:
-            contact.communication_methods.all().delete()
-            for idx, c_val in enumerate(comm_values):
-                c_val = str(c_val).strip()
-                if not c_val:
-                    continue
-                c_type = comm_types[idx].strip().lower() if idx < len(comm_types) else 'mobile'
-                c_label = comm_labels[idx].strip() if idx < len(comm_labels) else ''
-                c_prim = (str(idx) in comm_primaries) or ('1' in comm_primaries and idx == 0)
-                ContactCommunicationMethod.objects.create(
-                    contact=contact,
-                    method_type=c_type,
-                    value=c_val,
-                    label=c_label,
-                    is_primary=bool(c_prim)
-                )
-
-        # Update addresses IN PLACE by address_id[] to preserve PKs (visits & delivery addresses)
+        # Pre-validate all submitted address cards BEFORE persisting Contact changes
         address_ids = request.POST.getlist('address_id[]')
         address_titles = request.POST.getlist('address_title[]')
         address_areas = request.POST.getlist('address_area[]')
@@ -1174,15 +1118,8 @@ def contact_edit(request, pk):
         is_main_flags = _resolve_is_main_flags(request.POST, len(address_areas))
 
         existing_addrs_by_id = {a.id: a for a in contact.addresses.all()}
-        allowed_brick_ids = set(
-            ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts').values_list('id', flat=True)
-        )
-        is_super_actor = bool(request.user.is_superuser or getattr(request.user, 'is_super_admin', False))
-
-        main_addr_created = False
+        validated_cards = []
         if address_areas:
-            # 1. Validate all submitted cards before mutating any address
-            validated_cards = []
             for idx, a_id in enumerate(address_areas):
                 raw_addr_id = address_ids[idx].strip() if idx < len(address_ids) else ''
                 existing_addr = None
@@ -1200,6 +1137,7 @@ def contact_edit(request, pk):
                     existing_addr=existing_addr,
                     contact=contact,
                     allow_fallback_to_contact=True,
+                    scope_type='manage',
                 )
                 if loc_err:
                     messages.error(request, loc_err)
@@ -1218,7 +1156,6 @@ def contact_edit(request, pk):
                         messages.error(request, f"خطأ في إحداثيات العنوان #{idx + 1}: {coord_err}")
                         return render_edit_form(request, contact, errors={'addresses': coord_err})
                 else:
-                    # Backward-compatible path for legacy callers submitting only top-level latitude/longitude
                     if is_main:
                         addr_lat, addr_lng = lat_val, lng_val
                     elif existing_addr:
@@ -1226,7 +1163,6 @@ def contact_edit(request, pk):
                     else:
                         addr_lat, addr_lng = None, None
 
-                # If main card left per-card coords empty but caller explicitly posted new top-level coords
                 if is_main and addr_lat is None and addr_lng is None and parsed_lat is not None and parsed_lng is not None and not has_per_card_gps_fields:
                     addr_lat, addr_lng = parsed_lat, parsed_lng
 
@@ -1243,6 +1179,34 @@ def contact_edit(request, pk):
                         'is_main': is_main,
                     })
 
+        with transaction.atomic():
+            contact.save()
+
+            # Update communication methods only when submitted or when container array exists cleanly
+            comm_types = request.POST.getlist('comm_method_type[]')
+            comm_values = request.POST.getlist('comm_value[]')
+            comm_labels = request.POST.getlist('comm_label[]')
+            comm_primaries = request.POST.getlist('comm_is_primary[]')
+
+            if comm_values:
+                contact.communication_methods.all().delete()
+                for idx, c_val in enumerate(comm_values):
+                    c_val = str(c_val).strip()
+                    if not c_val:
+                        continue
+                    c_type = comm_types[idx].strip().lower() if idx < len(comm_types) else 'mobile'
+                    c_label = comm_labels[idx].strip() if idx < len(comm_labels) else ''
+                    c_prim = (str(idx) in comm_primaries) or ('1' in comm_primaries and idx == 0)
+                    ContactCommunicationMethod.objects.create(
+                        contact=contact,
+                        method_type=c_type,
+                        value=c_val,
+                        label=c_label,
+                        is_primary=bool(c_prim)
+                    )
+
+        main_addr_created = False
+        if address_areas:
             # 2. Apply diff: update kept addresses in place, create new ones, delete only removed ones
             kept_ids = set()
             addr_changes_summary = []
@@ -2041,13 +2005,14 @@ def _resolve_and_validate_address_location(
     existing_addr=None,
     contact=None,
     allow_fallback_to_contact=False,
+    scope_type='manage',
 ):
     """
-    Canonical server-side Area / Brick validator shared by Contact Edit, Contact Detail
-    Add Address, and Contact Detail Edit Address.
+    Canonical server-side Area / Brick validator shared by Contact Create, Contact Edit,
+    Contact Detail Add Address, and Contact Detail Edit Address.
 
     Enforces:
-    - Scoped Governorate & Brick choices (`ScopeResolutionService`).
+    - Scoped Governorate & Brick choices (`ScopeResolutionService` with `scope_type`).
     - Uniform validation errors that NEVER disclose whether an out-of-scope or
       non-existent Area/Brick ID exists.
     - Strict parent-child consistency (`brick.parent_id == area.id`).
@@ -2062,13 +2027,13 @@ def _resolve_and_validate_address_location(
     brick_str = str(raw_brick_id or '').strip()
     sub_str = str(raw_sub_area or '').strip()
 
-    # In contact_edit, `<select name="address_sub_area[]">` submits brick IDs when bricks exist
+    # In contact_create / contact_edit, `<select name="address_sub_area[]">` submits brick IDs when bricks exist
     if not brick_str and sub_str.isdigit():
         brick_str = sub_str
         sub_str = ''
 
-    allowed_govs_qs = ScopeResolutionService.get_scoped_choices(user, 'governorates', 'contacts')
-    allowed_bricks_qs = ScopeResolutionService.get_scoped_choices(user, 'bricks', 'contacts')
+    allowed_govs_qs = ScopeResolutionService.get_scoped_choices(user, 'governorates', 'contacts', scope_type=scope_type)
+    allowed_bricks_qs = ScopeResolutionService.get_scoped_choices(user, 'bricks', 'contacts', scope_type=scope_type)
 
     existing_area_ids = set()
     existing_brick_ids = set()
@@ -2721,13 +2686,40 @@ def get_subareas(request):
         return JsonResponse({'subareas': []})
     from accounts.scope_service import ScopeResolutionService
     aid = int(area_id)
+    mode = (request.GET.get('mode') or '').strip().lower()
+    scope_type = 'manage' if mode == 'manage' else 'view'
+
     allowed_gov_ids = set(
-        ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts').values_list('id', flat=True)
+        ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', scope_type=scope_type).values_list('id', flat=True)
     )
-    if aid not in allowed_gov_ids:
+    scoped_bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts', scope_type=scope_type)
+
+    # Optionally include ONLY the already-persisted brick on an authorized existing contact/address
+    # so editing an existing address keeps its saved brick selectable without exposing arbitrary bricks.
+    preserved_brick = None
+    preserved_gov_allowed = False
+    raw_contact_id = (request.GET.get('contact_id') or '').strip()
+    raw_address_id = (request.GET.get('address_id') or '').strip()
+    if raw_contact_id.isdigit():
+        c_obj = Contact.objects.filter(pk=int(raw_contact_id)).select_related('area', 'brick').first()
+        if c_obj and can_user_access_object(request.user, c_obj, 'edit'):
+            addr_obj = None
+            if raw_address_id.isdigit():
+                addr_obj = c_obj.addresses.filter(pk=int(raw_address_id)).select_related('area', 'brick').first()
+            target_brick = (addr_obj.brick if addr_obj and addr_obj.brick_id else None) or (c_obj.brick if not addr_obj and c_obj.brick_id else None)
+            if target_brick and target_brick.parent_id == aid:
+                preserved_brick = target_brick
+                preserved_gov_allowed = True
+            elif (addr_obj and addr_obj.area_id == aid) or (not addr_obj and c_obj.area_id == aid):
+                preserved_gov_allowed = True
+
+    if aid not in allowed_gov_ids and not preserved_gov_allowed:
         return JsonResponse({'subareas': []})
-    scoped_bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts')
+
     subareas = list(scoped_bricks.filter(parent_id=aid).order_by('name').values('id', 'name'))
+    if preserved_brick and not any(s['id'] == preserved_brick.id for s in subareas):
+        subareas.append({'id': preserved_brick.id, 'name': preserved_brick.name})
+        subareas.sort(key=lambda s: s['name'])
     return JsonResponse({'subareas': subareas})
 
 
@@ -2847,36 +2839,43 @@ def customers_search_api(request):
     })
 
 
-@require_permission(['contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create'])
+@require_permission(['contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create', 'contacts:contacts/edit'])
 def contacts_search_areas_api(request):
     """
-    Multiselect autocomplete endpoint for Main Areas (Governorates) in Contacts List (Req D).
-    Immediately displays authorized options on open (even when q is empty).
+    Searchable autocomplete endpoint for Main Areas (Governorates) in Contacts List & Address forms.
+    Immediately displays authorized options on open (even when q is empty) and uses Arabic-normalized search.
     """
     from accounts.scope_service import ScopeResolutionService
+    from master_data.search_utils import filter_by_arabic_search
     q = (request.GET.get('q') or '').strip()
-    qs = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts')
+    mode = (request.GET.get('mode') or '').strip().lower()
+    scope_type = 'manage' if mode == 'manage' else 'view'
+    qs = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', scope_type=scope_type)
     if q:
-        qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q))
+        qs = filter_by_arabic_search(qs, q, ['name', 'code'])
     matches = qs.order_by('name')[:100]
     results = [{'id': a.id, 'name': a.name, 'code': a.code or ''} for a in matches]
     return JsonResponse({'results': results})
 
 
-@require_permission(['contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create'])
+@require_permission(['contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create', 'contacts:contacts/edit'])
 def contacts_search_bricks_api(request):
     """
-    Multiselect autocomplete endpoint for Bricks in Contacts List (Requirements C & D).
+    Searchable autocomplete endpoint for Bricks in Contacts List & Address forms.
     Returns authorized bricks immediately on open; restricts to children of selected
     Main Areas if specified, otherwise returns all bricks in user's authorized contacts scope.
+    Uses Arabic-normalized search.
     """
     from accounts.scope_service import ScopeResolutionService
+    from master_data.search_utils import filter_by_arabic_search
     q = (request.GET.get('q') or '').strip()
+    mode = (request.GET.get('mode') or '').strip().lower()
+    scope_type = 'manage' if mode == 'manage' else 'view'
     main_area_ids = _parse_int_list(request.GET, 'main_area', 'main_area[]', 'area_id', 'area_id[]')
 
-    qs = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts')
+    qs = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts', scope_type=scope_type)
     auth_main_areas = set(
-        ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts').values_list('id', flat=True)
+        ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', scope_type=scope_type).values_list('id', flat=True)
     )
     if main_area_ids:
         valid_main_ids = [aid for aid in main_area_ids if aid in auth_main_areas]
@@ -2886,7 +2885,7 @@ def contacts_search_bricks_api(request):
             return JsonResponse({'results': []})
 
     if q:
-        qs = qs.filter(Q(name__icontains=q) | Q(code__icontains=q))
+        qs = filter_by_arabic_search(qs, q, ['name', 'code'])
 
     matches = qs.order_by('name')[:150]
     results = [{

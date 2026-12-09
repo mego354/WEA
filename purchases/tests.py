@@ -880,7 +880,7 @@ class PurchasesSupplierScopingAndSmartSearchTests(TestCase):
             'warehouse': self.wh_cairo.id,
             'order_date': '2026-11-16',
         })
-        self.assertEqual(bad_po.status_code, 302)
+        self.assertEqual(bad_po.status_code, 400)
         self.assertEqual(PurchaseOrder.objects.count(), before)
 
     def test_purchases_orders_search_api_and_total_count(self):

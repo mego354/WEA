@@ -17,6 +17,7 @@ from sales.models import Collection, CustomerAccount, SalesOrder, SalesReturnOrd
 from reports.visit_analytics import (
     COMPLETED_VISIT_Q,
     VisitAnalyticsService,
+    _apply_contact_filters,
     _build_reps_contacts_q,
     safe_div,
 )
@@ -61,6 +62,12 @@ def _restricted_section(sec_meta):
     }
 
 
+def _get_scoped_cached(user, rf, ctx):
+    if 'scoped' not in ctx:
+        ctx['scoped'] = VisitAnalyticsService.build_scoped_querysets(user, rf)
+    return ctx['scoped']
+
+
 def _get_analytics_cached(user, rf, ctx):
     if 'analytics' not in ctx:
         ctx['analytics'] = VisitAnalyticsService.get_analytics_bundle(user, rf, include_daily_series=True)
@@ -71,42 +78,156 @@ def _scoped_customer_financial_filter(qs, rf, customer_field='customer_id'):
     if rf.get('unauthorized_filter'):
         return qs.none()
     rel = customer_field[:-3] if customer_field.endswith('_id') else customer_field
-    if rf.get('contact_id'):
-        qs = qs.filter(**{customer_field: rf['contact_id']})
+    qs = _apply_contact_filters(qs, rf, prefix=f"{rel}__", active_groups=rf.get('active_groups'))
     rep_ids = list(rf.get('rep_ids') or [])
     if not rep_ids and rf.get('rep_id'):
         rep_ids = [rf['rep_id']]
     if rep_ids:
         qs = qs.filter(created_by_id__in=rep_ids)
-    area_ids = rf.get('area_ids') or []
-    if area_ids:
-        qs = qs.filter(
-            Q(**{f"{rel}__area_id__in": area_ids})
-            | Q(**{f"{rel}__brick__parent_id__in": area_ids})
-        )
-    brick_ids = rf.get('brick_ids') or []
-    if brick_ids:
-        qs = qs.filter(**{f"{rel}__brick_id__in": brick_ids})
-    return qs
+    return qs.distinct()
 
 
 def _scoped_customer_account_filter(qs, rf):
     if rf.get('unauthorized_filter'):
         return qs.none()
-    if rf.get('contact_id'):
-        qs = qs.filter(customer_id=rf['contact_id'])
-    area_ids = rf.get('area_ids') or []
-    if area_ids:
-        qs = qs.filter(Q(customer__area_id__in=area_ids) | Q(customer__brick__parent_id__in=area_ids))
-    brick_ids = rf.get('brick_ids') or []
-    if brick_ids:
-        qs = qs.filter(customer__brick_id__in=brick_ids)
+    qs = _apply_contact_filters(qs, rf, prefix='customer__', active_groups=rf.get('active_groups'))
     selected_reps = rf.get('selected_reps') or ([rf['selected_rep']] if rf.get('selected_rep') else [])
     if selected_reps:
         from contacts.models import Contact
         rep_contact_ids = Contact.objects.filter(_build_reps_contacts_q(selected_reps)).values('id')
         qs = qs.filter(customer_id__in=rep_contact_ids)
-    return qs
+    return qs.distinct()
+
+
+def build_financial_per_rep_breakdown(user, rf):
+    """
+    O(1)-query set-based per-representative financial breakdown (Sales Orders & Collections)
+    grouped by `created_by_id` (NULL -> 'غير محدد'), respecting independent permissions
+    (`sales:orders/list` vs `sales:collections/list`) and Decision 1 population rules.
+    Returns `None` when <= 1 rep qualifies or user lacks both financial permissions.
+    """
+    if rf.get('unauthorized_filter'):
+        return None
+    can_orders = has_perm_or_admin(user, 'sales:orders/list') or has_perm_or_admin(user, 'sales:orders/view')
+    can_collections = has_perm_or_admin(user, 'sales:collections/list')
+    if not can_orders and not can_collections:
+        return None
+
+    from accounts.models import User
+    start_d, end_d = rf['start_date'], rf['end_date']
+    orders_by_rep = {}
+    colls_by_rep = {}
+
+    if can_orders:
+        orders_qs = get_scoped_queryset(
+            SalesOrder.objects.exclude(status__in=['cancelled', 'rejected']).filter(
+                order_date__gte=start_d, order_date__lte=end_d
+            ),
+            user,
+            'salesorder',
+        )
+        orders_qs = _scoped_customer_financial_filter(orders_qs, rf)
+        flat_orders = SalesOrder.objects.filter(id__in=orders_qs.values('id'))
+        for row in flat_orders.order_by().values('created_by_id').annotate(
+            cnt=Count('id'), total=Sum('grand_total')
+        ):
+            orders_by_rep[row['created_by_id']] = {
+                'count': int(row['cnt'] or 0),
+                'total': row['total'] or Decimal('0.00'),
+            }
+
+    if can_collections:
+        colls_qs = get_scoped_queryset(
+            Collection.objects.filter(
+                is_reversed=False, collection_date__gte=start_d, collection_date__lte=end_d
+            ),
+            user,
+            'collection',
+        )
+        colls_qs = _scoped_customer_financial_filter(colls_qs, rf)
+        flat_colls = Collection.objects.filter(id__in=colls_qs.values('id'))
+        for row in flat_colls.order_by().values('created_by_id').annotate(
+            cnt=Count('id'), total=Sum('amount')
+        ):
+            colls_by_rep[row['created_by_id']] = {
+                'count': int(row['cnt'] or 0),
+                'total': row['total'] or Decimal('0.00'),
+            }
+
+    explicit_rep_ids = list(rf.get('rep_ids') or [])
+    if explicit_rep_ids:
+        target_ids = list(explicit_rep_ids)
+    else:
+        target_ids = list({*orders_by_rep.keys(), *colls_by_rep.keys()})
+
+    if len(target_ids) <= 1:
+        return None
+
+    non_null_ids = [uid for uid in target_ids if uid is not None]
+    users_map = {
+        u.id: (u.name or u.username)
+        for u in User.objects.filter(pk__in=non_null_ids).only('id', 'name', 'username')
+    }
+
+    rows = []
+    tot_orders_cnt = 0
+    tot_orders_val = Decimal('0.00')
+    tot_colls_cnt = 0
+    tot_colls_val = Decimal('0.00')
+
+    for uid in target_ids:
+        o_m = orders_by_rep.get(uid, {'count': 0, 'total': Decimal('0.00')})
+        c_m = colls_by_rep.get(uid, {'count': 0, 'total': Decimal('0.00')})
+        tot_orders_cnt += o_m['count']
+        tot_orders_val += o_m['total']
+        tot_colls_cnt += c_m['count']
+        tot_colls_val += c_m['total']
+        row_dict = {
+            'rep_id': uid,
+            'rep_name': users_map.get(uid, 'غير محدد') if uid is not None else 'غير محدد',
+        }
+        if can_orders:
+            row_dict['orders_count'] = o_m['count']
+            row_dict['orders_total'] = float(o_m['total'])
+        if can_collections:
+            row_dict['collections_count'] = c_m['count']
+            row_dict['collections_total'] = float(c_m['total'])
+        if can_orders and can_collections:
+            row_dict['collection_rate_pct'] = safe_div(float(c_m['total']) * 100, float(o_m['total']), 1)
+        rows.append(row_dict)
+
+    rows.sort(key=lambda r: (-(r.get('orders_total', r.get('collections_total', 0))), r['rep_name']))
+
+    columns = [{'header': 'المندوب / المنشئ', 'key': 'rep_name', 'width': 24, 'align': 'right'}]
+    summary_row = {'rep_name': f"الإجمالي العام ({len(rows)} مندوب)"}
+    if can_orders:
+        columns.extend([
+            {'header': 'عدد أوامر البيع', 'key': 'orders_count', 'width': 15, 'align': 'center', 'format': '#,##0'},
+            {'header': 'إجمالي المبيعات (ج.م)', 'key': 'orders_total', 'width': 20, 'align': 'center', 'format': '#,##0.00'},
+        ])
+        summary_row['orders_count'] = tot_orders_cnt
+        summary_row['orders_total'] = float(tot_orders_val)
+    if can_collections:
+        columns.extend([
+            {'header': 'عدد التحصيلات', 'key': 'collections_count', 'width': 15, 'align': 'center', 'format': '#,##0'},
+            {'header': 'إجمالي التحصيلات (ج.م)', 'key': 'collections_total', 'width': 20, 'align': 'center', 'format': '#,##0.00'},
+        ])
+        summary_row['collections_count'] = tot_colls_cnt
+        summary_row['collections_total'] = float(tot_colls_val)
+    if can_orders and can_collections:
+        columns.append({'header': 'نسبة التحصيل %', 'key': 'collection_rate_pct', 'width': 15, 'align': 'center', 'format': '0.0"%"'})
+        summary_row['collection_rate_pct'] = safe_div(float(tot_colls_val) * 100, float(tot_orders_val), 1)
+
+    return {
+        'key': 'financial_per_rep_statistics',
+        'sheet_title': 'المالية لكل مندوب',
+        'kind': 'table',
+        'title': 'الإحصائيات المالية لكل مندوب',
+        'columns': columns,
+        'rows': rows,
+        'summary_row': summary_row,
+        'rep_count': len(rows),
+    }
 
 
 # ==============================================================================
@@ -470,8 +591,10 @@ def _handle_unsuccessful_visits(user, rf, ctx):
 
 
 def _handle_top_detailed_products(user, rf, ctx):
-    _, period_visits, _, _ = VisitAnalyticsService.build_scoped_querysets(user, rf)
-    completed = period_visits.filter(COMPLETED_VISIT_Q)
+    from activities.models import Visit
+    _, period_visits, _, _ = _get_scoped_cached(user, rf, ctx)
+    # Flatten period_visits by ID first so M2M contact__addresses joins never multiply detailing counts
+    completed = Visit.objects.filter(id__in=period_visits.values('id')).filter(COMPLETED_VISIT_Q)
     raw = list(
         completed.filter(detailed_products__isnull=False)
         .order_by()
@@ -672,6 +795,16 @@ def _handle_account_balance(user, rf, ctx):
 
 
 def _handle_credit_info(user, rf, ctx):
+    # Strictly require an explicit customer selection to avoid leaking an arbitrary first customer's credit data
+    if not rf.get('contact_id'):
+        return {
+            'key': 'credit_info',
+            'sheet_title': 'الحد الائتماني',
+            'kind': 'callout',
+            'title': 'بيانات الائتمان وفترة السداد',
+            'message': 'يرجى تحديد عميل محدد لعرض بيانات الحد الائتماني وفترة السداد.',
+            'tone': 'slate',
+        }
     qs = get_scoped_queryset(
         CustomerAccount.objects.select_related('customer'),
         user,

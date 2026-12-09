@@ -422,8 +422,8 @@
                             <label class="custom-input-label">
                                 المنطقة <span class="required-star">*</span>
                             </label>
-                            <select name="address_area[]" class="mat-like-select area-select" required>
-                                <option value="" disabled selected>اختر المنطقة...</option>
+                            <select name="address_area[]" class="mat-like-select area-select" data-smart-select="true" required>
+                                <option value="">اختر المنطقة...</option>
                                 {% for gov in governorates %}
                                     <option value="{{ gov.id }}">{{ gov.name }}</option>
                                 {% endfor %}
@@ -439,8 +439,9 @@
                             <label class="custom-input-label">
                                 المنطقة الفرعية <span class="required-star">*</span>
                             </label>
-                            <select name="address_sub_area[]" class="mat-like-select subarea-select" disabled required>
-                                <option value="" disabled selected>اختر المنطقة أولاً...</option>
+                            <input type="hidden" name="address_brick[]" value="" class="erp-address-brick-hidden">
+                            <select class="mat-like-select subarea-select" data-smart-select="true" disabled required>
+                                <option value="">اختر المنطقة أولاً...</option>
                             </select>
                             <div class="subarea-error field-error-text hidden">
                                 <span class="material-symbols-outlined text-sm">error</span>
@@ -687,57 +688,43 @@
         });
 
         // --- 3. DYNAMIC SUB-AREA LOADING ---
+        const CONTACT_CREATE_SUBAREAS_API = "{% url 'contact_subareas_api' %}";
+        const CONTACT_CREATE_GOV_OPTIONS_HTML = `{% for gov in governorates %}<option value="{{ gov.id }}">{{ gov.name|escapejs }}</option>{% endfor %}`;
+
         function attachSubareaListener(card) {
             const areaSelect = card.querySelector('.area-select');
             const subareaSelect = card.querySelector('.subarea-select');
             const removeBtn = card.querySelector('.remove-address-btn');
 
-            if (areaSelect && subareaSelect) {
-                areaSelect.addEventListener('change', function () {
-                    const areaId = this.value;
-                    if (!areaId) {
-                        subareaSelect.innerHTML = '<option value="" disabled selected>اختر المنطقة أولاً...</option>';
-                        subareaSelect.disabled = true;
-                        return;
-                    }
-
-                    subareaSelect.innerHTML = '<option value="" disabled selected>جاري التحميل...</option>';
-                    subareaSelect.disabled = true;
-
-                    fetch(`/contacts/api/subareas/?area_id=${areaId}`, {
-                        headers: { 'X-Skip-Global-Loader': '1' },
-                        skipGlobalLoader: true
-                    })
-                        .then(res => res.json())
-                        .then(data => {
-                            if (data.subareas && data.subareas.length > 0) {
-                                subareaSelect.innerHTML = '<option value="" disabled selected>اختر المنطقة الفرعية...</option>' +
-                                    data.subareas.map(sub => `<option value="${sub.id}">${sub.name}</option>`).join('');
-                                subareaSelect.disabled = false;
-                            } else {
-                                subareaSelect.innerHTML = '<option value="المركز الرئيسي" selected>المركز الرئيسي</option>';
-                                subareaSelect.disabled = false;
-                            }
-                        })
-                        .catch(() => {
-                            subareaSelect.innerHTML = '<option value="المركز الرئيسي" selected>المركز الرئيسي</option>';
-                            subareaSelect.disabled = false;
-                        });
+            if (areaSelect && subareaSelect && window.ERPContactAddressHelper) {
+                window.ERPContactAddressHelper.bindAreaBrickPair(areaSelect, subareaSelect, {
+                    apiUrl: CONTACT_CREATE_SUBAREAS_API,
+                    mode: 'manage',
+                    placeholderNoArea: 'اختر المنطقة أولاً...',
+                    placeholderSelect: 'اختر المنطقة الفرعية...',
                 });
             }
 
-            if (removeBtn) {
+            if (removeBtn && !removeBtn.dataset.erpRemoveBound) {
+                removeBtn.dataset.erpRemoveBound = '1';
                 removeBtn.addEventListener('click', function () {
                     const allCards = document.querySelectorAll('.address-card');
                     if (allCards.length > 1) {
+                        if (window.ERPSmartSelect) window.ERPSmartSelect.destroyAll(card);
                         card.remove();
                     } else {
                         // Clear inputs instead of deleting only card
                         card.querySelectorAll('input').forEach(i => { if (i.type !== 'checkbox') i.value = ''; });
-                        if (areaSelect) areaSelect.value = '';
+                        if (areaSelect) {
+                            areaSelect.value = '';
+                            if (window.ERPSmartSelect) window.ERPSmartSelect.refresh(areaSelect);
+                        }
                         if (subareaSelect) {
-                            subareaSelect.innerHTML = '<option value="" disabled selected>اختر المنطقة أولاً...</option>';
+                            subareaSelect.innerHTML = '<option value="">اختر المنطقة أولاً...</option>';
+                            subareaSelect.value = '';
                             subareaSelect.disabled = true;
+                            if (window.ERPContactAddressHelper) window.ERPContactAddressHelper.syncHiddenBrick(subareaSelect);
+                            if (window.ERPSmartSelect) window.ERPSmartSelect.refresh(subareaSelect);
                         }
                     }
                 });
@@ -760,56 +747,75 @@
         }
 
         addAddressBtn.addEventListener('click', function () {
-            const firstCard = addressWrapper.querySelector('.address-card');
-            if (!firstCard) return;
-
-            const newCard = firstCard.cloneNode(true);
-
-            newCard.querySelectorAll('input').forEach(input => {
-                if (input.type === 'checkbox') {
-                    input.checked = false; // Additional addresses are not main by default.
-                } else if (input.classList.contains('is-main-flag')) {
-                    input.value = '0';
-                } else {
-                    input.value = '';
-                }
-                if (input.id) input.removeAttribute('id');
-                input.classList.remove('has-error');
-            });
-
-            const areaSelect = newCard.querySelector('.area-select');
-            const subareaSelect = newCard.querySelector('.subarea-select');
-            if (areaSelect) {
-                areaSelect.value = '';
-                areaSelect.classList.remove('has-error');
-            }
-            if (subareaSelect) {
-                subareaSelect.innerHTML = '<option value="" disabled selected>اختر المنطقة أولاً...</option>';
-                subareaSelect.disabled = true;
-                subareaSelect.classList.remove('has-error');
-            }
-
-            // Hide validation errors and reset per-address GPS badge on the new card.
-            newCard.querySelectorAll('.field-error-text').forEach(err => err.classList.add('hidden'));
-            newCard.querySelectorAll('.has-error').forEach(el => el.classList.remove('has-error'));
-            const newLat = newCard.querySelector('.addr-lat-input');
-            const newLng = newCard.querySelector('.addr-lng-input');
-            const newBadge = newCard.querySelector('.addr-gps-badge');
-            const newIcon = newCard.querySelector('.addr-gps-icon');
-            const newClear = newCard.querySelector('.addr-gps-clear-btn');
-            if (newLat) newLat.value = '';
-            if (newLng) newLng.value = '';
-            if (newBadge) {
-                newBadge.textContent = 'لم يتم تحديد موقع GPS';
-                newBadge.classList.remove('text-emerald-700', 'font-bold');
-                newBadge.classList.add('text-slate-400');
-            }
-            if (newIcon) {
-                newIcon.classList.remove('text-emerald-600');
-                newIcon.classList.add('text-slate-400');
-            }
-            if (newClear) newClear.classList.add('hidden');
-
+            const newCard = document.createElement('div');
+            newCard.className = 'address-card';
+            newCard.innerHTML = `
+                <div class="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
+                    <div class="flex items-center gap-2">
+                        <span class="material-symbols-outlined text-brand-600 text-lg">home_pin</span>
+                        <span class="font-bold text-sm text-slate-800">عنوان إضافي</span>
+                    </div>
+                    <button type="button" class="remove-address-btn text-slate-400 hover:text-red-500 transition-colors p-1 rounded-full hover:bg-red-50" title="حذف العنوان">
+                        <span class="material-symbols-outlined text-lg">close</span>
+                    </button>
+                </div>
+                <div class="mb-4">
+                    <label class="custom-input-label">اسم العنوان</label>
+                    <input type="text" name="address_title[]" class="mat-like-input" placeholder="">
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+                    <div>
+                        <label class="custom-input-label">المنطقة <span class="required-star">*</span></label>
+                        <select name="address_area[]" class="mat-like-select area-select" data-smart-select="true" required>
+                            <option value="">اختر المنطقة...</option>
+                            ${CONTACT_CREATE_GOV_OPTIONS_HTML}
+                        </select>
+                        <div class="area-error field-error-text hidden">
+                            <span class="material-symbols-outlined text-sm">error</span>
+                            <span>هذا الحقل مطلوب</span>
+                        </div>
+                    </div>
+                    <div>
+                        <label class="custom-input-label">المنطقة الفرعية <span class="required-star">*</span></label>
+                        <input type="hidden" name="address_brick[]" value="" class="erp-address-brick-hidden">
+                        <select class="mat-like-select subarea-select" data-smart-select="true" disabled required>
+                            <option value="">اختر المنطقة أولاً...</option>
+                        </select>
+                        <div class="subarea-error field-error-text hidden">
+                            <span class="material-symbols-outlined text-sm">error</span>
+                            <span>هذا الحقل مطلوب</span>
+                        </div>
+                    </div>
+                </div>
+                <div class="mb-4">
+                    <label class="custom-input-label">العنوان</label>
+                    <input type="text" name="address_street[]" class="mat-like-input" placeholder="">
+                </div>
+                <div class="mb-4 p-2.5 rounded-lg border border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
+                    <input type="hidden" name="address_lat[]" value="" class="addr-lat-input">
+                    <input type="hidden" name="address_lng[]" value="" class="addr-lng-input">
+                    <div class="flex items-center gap-1.5 min-w-0">
+                        <span class="material-symbols-outlined text-base text-slate-400 addr-gps-icon">location_on</span>
+                        <span class="addr-gps-badge text-xs font-mono text-slate-400 truncate">لم يتم تحديد موقع GPS</span>
+                    </div>
+                    <div class="flex items-center gap-1.5 shrink-0">
+                        <button type="button" onclick="openCreateAddressGpsModal(this)"
+                                class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-bold bg-teal-50 text-teal-700 hover:bg-teal-100 border border-teal-200 transition-colors">
+                            <span class="material-symbols-outlined text-sm">pin_drop</span>
+                            <span>تحديد الموقع</span>
+                        </button>
+                        <button type="button" onclick="clearCreateAddressGps(this)"
+                                class="addr-gps-clear-btn hidden p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors" title="مسح الموقع">
+                            <span class="material-symbols-outlined text-sm">close</span>
+                        </button>
+                    </div>
+                </div>
+                <div class="flex items-center gap-2 pt-2">
+                    <input type="hidden" name="address_is_main_flag[]" value="0" class="is-main-flag">
+                    <input type="checkbox" name="address_is_main[]" value="1" class="rounded border-slate-300 text-brand-500 focus:ring-brand-500 w-4 h-4 cursor-pointer">
+                    <span class="text-xs text-slate-700 font-semibold">العنوان الرئيسي</span>
+                </div>
+            `;
             addressWrapper.appendChild(newCard);
             attachSubareaListener(newCard);
         });
@@ -1010,12 +1016,12 @@
             const detail = e.detail;
             if (!detail) return;
 
-            const firstCard = document.querySelector('.address-card');
-            if (!firstCard) return;
+            const targetCard = activeCreateGpsCard || document.querySelector('.address-card');
+            if (!targetCard) return;
 
-            const areaSelect = firstCard.querySelector('.area-select') || firstCard.querySelector('select[name="address_area[]"]');
-            const subareaSelect = firstCard.querySelector('.subarea-select') || firstCard.querySelector('select[name="address_sub_area[]"]');
-            const streetInput = firstCard.querySelector('input[name="address_street[]"]') || document.getElementById('primary_address_street');
+            const areaSelect = targetCard.querySelector('.area-select') || targetCard.querySelector('select[name="address_area[]"]');
+            const subareaSelect = targetCard.querySelector('.subarea-select');
+            const streetInput = targetCard.querySelector('input[name="address_street[]"]') || document.getElementById('primary_address_street');
 
             if (streetInput && (!streetInput.value.trim() || streetInput.value === detail.display_name)) {
                 const parts = [];
@@ -1038,47 +1044,24 @@
                     if (state.includes(optText) || disp.includes(optText) || optText.includes(state)) {
                         matchedAreaId = opt.value;
                         areaSelect.selectedIndex = i;
+                        if (window.ERPSmartSelect) window.ERPSmartSelect.refresh(areaSelect);
                         break;
                     }
                 }
 
-                if (matchedAreaId && subareaSelect) {
-                    subareaSelect.disabled = true;
-                    subareaSelect.innerHTML = '<option value="" disabled selected>جاري التحميل...</option>';
-                    fetch(`/contacts/api/subareas/?area_id=${matchedAreaId}`, {
-                        headers: { 'X-Skip-Global-Loader': '1' },
-                        skipGlobalLoader: true
-                    })
-                        .then(res => res.json())
-                        .then(data => {
-                            if (data.subareas && data.subareas.length > 0) {
-                                subareaSelect.innerHTML = '<option value="" disabled selected>اختر المنطقة الفرعية...</option>' +
-                                    data.subareas.map(sub => `<option value="${sub.id}">${sub.name}</option>`).join('');
-                                subareaSelect.disabled = false;
-
-                                const subSearch = (detail.suburb || detail.city || detail.road || '').toLowerCase();
-                                if (subSearch) {
-                                    for (let j = 0; j < subareaSelect.options.length; j++) {
-                                        const subOpt = subareaSelect.options[j];
-                                        const subText = subOpt.textContent.trim().toLowerCase();
-                                        if (subSearch.includes(subText) || disp.includes(subText) || subText.includes(subSearch)) {
-                                            subareaSelect.selectedIndex = j;
-                                            break;
-                                        }
-                                    }
-                                }
-                            } else {
-                                subareaSelect.innerHTML = '<option value="المركز الرئيسي" selected>المركز الرئيسي</option>';
-                                subareaSelect.disabled = false;
-                            }
-                        })
-                        .catch(() => {
-                            subareaSelect.innerHTML = '<option value="المركز الرئيسي" selected>المركز الرئيسي</option>';
-                            subareaSelect.disabled = false;
-                        });
+                if (matchedAreaId && subareaSelect && window.ERPContactAddressHelper) {
+                    const subSearch = (detail.suburb || detail.city || detail.road || '').trim();
+                    window.ERPContactAddressHelper.loadBricksForArea(subareaSelect, matchedAreaId, {
+                        apiUrl: CONTACT_CREATE_SUBAREAS_API,
+                        mode: 'manage',
+                        selectedSubAreaText: subSearch,
+                        placeholderNoArea: 'اختر المنطقة أولاً...',
+                        placeholderSelect: 'اختر المنطقة الفرعية...',
+                    });
                 }
             }
         });
     });
 </script>
+<script src="{% static 'js/contact_address_area_brick.js' %}"></script>
 {% endblock %}

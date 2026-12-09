@@ -446,10 +446,11 @@ class ERPReportPDFBuilder:
             grp_rows = list(grp.get("rows") or [])
             grp_sub = grp.get("subtitle") or f"{len(grp_rows)} حساب"
 
-            # Colored sub-banner per group
+            # Colored sub-banner per group (balanced 50/50 widths so long Arabic subtitles never squeeze into 38mm)
             sub_p = Paragraph(f"<b>{ar(grp_sub)}</b>", self.styles["td_bold_c"])
             name_p = Paragraph(ar(grp_name), self.styles["h3"])
-            grp_banner = Table([[sub_p, name_p]], colWidths=[38 * mm, self.content_width - 38 * mm])
+            sub_w = min(self.content_width * 0.52, max(62 * mm, self.content_width * 0.45))
+            grp_banner = Table([[sub_p, name_p]], colWidths=[sub_w, self.content_width - sub_w])
             grp_banner.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, -1), TEAL_SOFT),
                 ("BOX", (0, 0), (-1, -1), 0.5, TEAL_BRAND),
@@ -496,6 +497,8 @@ class ERPReportPDFBuilder:
                 empty_message=sec.get("empty_message") or "لا توجد بيانات مطابقة.",
                 badge_text=sec.get("badge_text", ""),
             )
+            if sec.get("footnote"):
+                self.add_callout(sec["footnote"], tone="slate")
         elif kind == "grouped_table":
             self.add_grouped_tables(
                 title=title,
@@ -503,6 +506,32 @@ class ERPReportPDFBuilder:
                 columns=sec.get("columns") or [],
                 empty_message=sec.get("empty_message") or "لا توجد بيانات مطابقة.",
             )
+            # Parity with Excel & HTML: render consolidated group summary & grand totals
+            summary_rows = sec.get("summary_rows") or []
+            grand_totals = sec.get("grand_totals") or {}
+            if summary_rows:
+                sum_cols = [
+                    {"header": "المجموعة", "key": "group_name", "width": 26, "align": "right"},
+                    {"header": "إجمالي الحسابات", "key": "accounts_count", "width": 16, "align": "center"},
+                    {"header": "المزارة", "key": "visited_count", "width": 14, "align": "center"},
+                    {"header": "غير المزارة", "key": "unvisited_count", "width": 14, "align": "center"},
+                    {"header": "نسبة التغطية %", "key": "coverage_pct", "width": 15, "align": "center", "pdf_format": "percent"},
+                    {"header": "الزيارات المحتسبة", "key": "completed_visits_sum", "width": 16, "align": "center"},
+                ]
+                gt_row = {
+                    "group_name": "الإجمالي العام",
+                    "accounts_count": grand_totals.get("total_accounts", 0),
+                    "visited_count": grand_totals.get("visited_count", 0),
+                    "unvisited_count": grand_totals.get("unvisited_count", 0),
+                    "coverage_pct": grand_totals.get("coverage_pct", 0.0),
+                    "completed_visits_sum": grand_totals.get("completed_visits_sum", 0),
+                } if grand_totals else None
+                self.add_table(
+                    title="ملخص التغطية والإجمالي العام للمجموعات",
+                    columns=sum_cols,
+                    rows=summary_rows,
+                    summary_row=gt_row,
+                )
         elif kind == "callout":
             self.add_callout(sec.get("message") or "", tone=sec.get("tone", "slate"))
 

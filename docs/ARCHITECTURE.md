@@ -277,3 +277,17 @@ The `reports` app provides real-time field performance tracking, analytical comp
 - **Extending the System**:
   - *Add a section*: Register a new entry + handler in `reports/section_registry.py` (`SECTION_REGISTRY`) with explicit `required_any_perms` and scoped querysets.
   - *Add a filter*: Register in `reports/filter_registry.py` (`FILTER_REGISTRY`), parse/validate in `resolve_performance_filters`, and wire in `reports/engine.py` & `templates/reports/report_runner.html`.
+
+
+## Canonical Reporting Parity, Per-Representative Statistics & Shared Foundations (Updated)
+
+- **Database Runtime**: Local development runs against MySQL (`wea_local` via `.env`, `utf8mb4` / `STRICT_TRANS_TABLES`); isolated automated test runs use `DB_ENGINE=sqlite`.
+- **Canonical Report Data Flow (`reports/visit_analytics.py`, `reports/section_registry.py`, `reports/engine.py`, `reports/views_performance.py`)**:
+  - `Validated filters (resolve_performance_filters)` → `Scoped querysets (VisitAnalyticsService.build_scoped_querysets)` → `Shared section handlers & O(1) per-representative aggregations` → `HTML (overview.html / report_runner.html) + PDF (master_data/pdf_builder.py) + Excel (master_data/excel_utils.py)`.
+  - Both `/performance/overview/` and `/reports/<slug>/` automatically inject `per_rep_statistics` (`VisitAnalyticsService.get_per_rep_statistics`) and `financial_per_rep_statistics` (`build_financial_per_rep_breakdown`) whenever >1 representative qualifies.
+  - `grouped_table` sections render per-group subtotals, consolidated summary table, and Grand Total identically across HTML, PDF, and Excel.
+  - `top_detailed_products` flattens `period_visits` by ID before M2M aggregation (preventing Cartesian double-counting from `contact__addresses` joins) and is included in Overview exports.
+- **Shared Utilities**:
+  - `master_data/validation_utils.py`: `parse_decimal_input()` (English + Arabic-Indic digits, unambiguous comma/dot normalization, rejects ambiguous thousands & malformed strings).
+  - `static/js/order_form_calc.js`: `window.ERPOrderCalc` shared client-side line/order preview math for Sales & Purchase Orders/Returns (backend services remain authoritative).
+  - `static/js/smart_select.js` + `static/js/contact_address_area_brick.js`: unified searchable single-select Area→Brick lifecycle across Contact Create, Edit, and Detail modals.

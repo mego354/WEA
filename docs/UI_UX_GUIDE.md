@@ -155,3 +155,17 @@ This document outlines the user interface specifications, front-end architecture
 - **Dynamic Report Runner (`templates/reports/report_runner.html`)**: Collapsible mobile filter card (without dropdown-clipping `overflow-hidden`) supporting multiselect Representative filtering (`choice_multiselect.html`), clear required-input prompt, clickable visit/contact links, one-click PDF/Excel exports forwarding active filters, and responsive section cards.
 - **Per-Address Contact GPS & Quick Add Modal (`templates/contacts/contact_create.html`, `contact_edit.html`, `contact_detail.html`)**: Each address card embeds a compact GPS strip backed by one shared responsive modal reusing `templates/components/location_picker.html` (`window.ERPLocationPickers[pid]`). Contact Detail adds a permission-gated (`can_edit_contact`) `إضافة عنوان` modal with scoped Governorates/Bricks (`contact_subareas_api`) and Leaflet GPS picker (`contact_detail_add_addr_gps`).
 - **Global Multiselect Scripts & Mobile Drawer Polish**: `choice_multiselect.js` and `area_brick_multiselect.js` are loaded once in `templates/layouts/base.html`. `.no-scrollbar`, filter drawer body scroll locking, safe-area inset padding on drawers/sticky bars, and non-blocking mobile numeric cost inputs in `memo_create.html` ensure reliable mobile operation.
+
+
+## Smart-Select Lifecycle, Shared Order Math & Unlocalized Numeric Inputs
+
+- **`window.ERPSmartSelect` (`static/js/smart_select.js`)**:
+  - Reads live empty `<option value="">` text on `syncFromSelect()`, mirrors `.has-error` / `border-rose-500` / `aria-invalid` onto `.erp-smart-select-trigger`, stops `Escape` propagation when closing an open dropdown inside a modal, and exposes `ERPSmartSelect.destroy(selectEl)` and `ERPSmartSelect.destroyAll(container)` for dynamic card cleanup.
+- **Single-Select Contact Address Area/Brick (`static/js/contact_address_area_brick.js`)**:
+  - Contact Create, Edit, and Detail Add/Edit Address modals all bind Area/Brick `<select data-smart-select="true">` pairs via `ERPContactAddressHelper.bindAreaBrickPair(...)` (Contacts list filters remain multiselect).
+  - Multi-card address forms pair each `.subarea-select` with a synced hidden `<input type="hidden" name="address_brick[]" class="erp-address-brick-hidden">` so disabled Brick selects never shift POST array indices across cards.
+  - Contact Create uses an HTML card builder (never `cloneNode`) and targets `activeCreateGpsCard` on `erp:location-selected`.
+- **Unlocalized Financial Inputs & `static/js/order_form_calc.js`**:
+  - Under `LANGUAGE_CODE = 'ar'`, never render localized comma decimals into `<input type="number">`, `data-*` numeric attributes, or JS literals; always use `|unlocalize` or `|stringformat:'.2f'`.
+  - Shared client-side preview calculations use `window.ERPOrderCalc` (`round2`, `parseNum`, `calcLine`, `calcOrderTotals`, `formatMoney`).
+- **Visit Detail Customer Navigation**: Customer name in the header and customer card renders as a same-tab link to `contact_detail` iff `can_view_contact`; the Start Visit GPS modal keeps the customer name as plain text.

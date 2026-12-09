@@ -268,8 +268,9 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
             cur_completed_visits_qs = Visit.objects.filter(id__in=cur_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
             prior_completed_visits_qs = Visit.objects.filter(id__in=prior_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
         else:
-            cur_completed_visits_qs = cur_period_visits.filter(COMPLETED_VISIT_Q)
-            prior_completed_visits_qs = prior_period_visits.filter(COMPLETED_VISIT_Q)
+            # Flatten period_visits by ID before M2M detailed_products aggregation to prevent Cartesian double-counting
+            cur_completed_visits_qs = Visit.objects.filter(id__in=cur_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
+            prior_completed_visits_qs = Visit.objects.filter(id__in=prior_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
 
         orders_qs = (
             get_scoped_queryset(SalesOrder.objects.exclude(status__in=['cancelled', 'rejected']), user, 'salesorder')
@@ -282,27 +283,16 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
         expenses_qs = get_scoped_queryset(VisitExpense.objects.all(), user, 'visitexpense')
         coaching_qs = get_scoped_queryset(CoachingEvaluation.objects.all(), user, 'coachingevaluation')
 
+        from reports.visit_analytics import _apply_contact_filters
         effective_rep_ids = rf_cur.get('rep_ids') or ([rf_cur['rep_id']] if rf_cur.get('rep_id') else [])
         if effective_rep_ids:
             orders_qs = orders_qs.filter(created_by_id__in=effective_rep_ids)
             collections_qs = collections_qs.filter(created_by_id__in=effective_rep_ids)
             expenses_qs = expenses_qs.filter(visit__owner_id__in=effective_rep_ids)
             coaching_qs = coaching_qs.filter(rep_id__in=effective_rep_ids)
-        if rf_cur.get('area_ids'):
-            aids = rf_cur['area_ids']
-            orders_qs = orders_qs.filter(Q(customer__area_id__in=aids) | Q(customer__brick__parent_id__in=aids))
-            collections_qs = collections_qs.filter(Q(customer__area_id__in=aids) | Q(customer__brick__parent_id__in=aids))
-            expenses_qs = expenses_qs.filter(Q(visit__contact__area_id__in=aids) | Q(visit__contact__brick__parent_id__in=aids))
-        if rf_cur.get('brick_ids'):
-            bids = rf_cur['brick_ids']
-            orders_qs = orders_qs.filter(customer__brick_id__in=bids)
-            collections_qs = collections_qs.filter(customer__brick_id__in=bids)
-            expenses_qs = expenses_qs.filter(visit__contact__brick_id__in=bids)
-        if rf_cur.get('contact_id'):
-            cid = rf_cur['contact_id']
-            orders_qs = orders_qs.filter(customer_id=cid)
-            collections_qs = collections_qs.filter(customer_id=cid)
-            expenses_qs = expenses_qs.filter(visit__contact_id=cid)
+        orders_qs = _apply_contact_filters(orders_qs, rf_cur, prefix='customer__', active_groups=rf_cur.get('active_groups')).distinct()
+        collections_qs = _apply_contact_filters(collections_qs, rf_cur, prefix='customer__', active_groups=rf_cur.get('active_groups')).distinct()
+        expenses_qs = _apply_contact_filters(expenses_qs, rf_cur, prefix='visit__contact__', active_groups=rf_cur.get('active_groups')).distinct()
 
     def _build_period_dict(bundle, completed_v_qs, s_date, e_date):
         acc = bundle['accounts_summary']

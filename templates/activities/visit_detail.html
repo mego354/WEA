@@ -67,7 +67,15 @@
                     {% endif %}
                 </div>
                 <p class="text-xs text-slate-500 font-medium mt-1 flex items-center gap-1.5 flex-wrap">
-                    <span>{{ visit.contact.name }}</span>
+                    {% if can_view_contact and visit.contact_id %}
+                    <a href="{% url 'contact_detail' visit.contact_id %}" title="عرض ملف العميل"
+                       class="group inline-flex items-center gap-1 font-bold text-slate-700 hover:text-[#27bebe] hover:underline transition-colors py-0.5 -my-0.5 rounded focus-visible:outline-2 focus-visible:outline-[#27bebe]">
+                        <span>{{ visit.contact.name }}</span>
+                        <span class="material-symbols-outlined text-[14px] text-slate-400 group-hover:text-[#27bebe] transition-colors" aria-hidden="true">open_in_new</span>
+                    </a>
+                    {% else %}
+                    <span>{{ visit.contact.name|default:"—" }}</span>
+                    {% endif %}
                     {% if visit.contact.is_gold %}
                     <span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-300"><span class="material-symbols-outlined text-[12px]">workspace_premium</span>Gold</span>
                     {% endif %}
@@ -303,7 +311,15 @@
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                     <div>
                         <span class="text-slate-400 block mb-1">جهة الاتصال (العميل)</span>
-                        <div class="font-bold text-slate-900 text-sm">{{ visit.contact.name }}</div>
+                        {% if can_view_contact and visit.contact_id %}
+                        <a href="{% url 'contact_detail' visit.contact_id %}" title="عرض ملف العميل"
+                           class="group inline-flex items-center gap-1.5 font-bold text-slate-900 hover:text-[#27bebe] hover:underline text-sm transition-colors py-1 -my-1 rounded focus-visible:outline-2 focus-visible:outline-[#27bebe]">
+                            <span>{{ visit.contact.name }}</span>
+                            <span class="material-symbols-outlined text-[16px] text-slate-400 group-hover:text-[#27bebe] transition-colors" aria-hidden="true">open_in_new</span>
+                        </a>
+                        {% else %}
+                        <div class="font-bold text-slate-900 text-sm">{{ visit.contact.name|default:"—" }}</div>
+                        {% endif %}
                     </div>
                     <div>
                         <span class="text-slate-400 block mb-1">المسؤول (المندوب)</span>

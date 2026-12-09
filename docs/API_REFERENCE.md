@@ -645,3 +645,17 @@ Base paths: `/api/v1/notifications/` (versioned mobile/Capacitor API) and `/noti
 - `POST /inventory/memos/<int:pk>/reverse/` (`inventory_memo_reverse`, perm `inventory:memos/reverse`) — Reverses and cancels a standalone manual memo (`InventoryMemoService.reverse_memo()`).
 - `POST /inventory/memos/<int:pk>/delete/` (`inventory_memo_delete`, perm `inventory:memos/delete`) — Reverses (only if `applied`, never double-reversing if `cancelled`) and deletes a standalone manual memo (`InventoryMemoService.delete_memo()`).
 - `GET /inventory/api/warehouse-stock/?warehouse_id=<id>&edit_memo_id=<memo_id>` — Adds `own_order_qty` back into `effective_available` when editing an applied outward manual memo in the same warehouse.
+
+
+## Additional Endpoints, Compatibility Aliases & Updated API Contracts
+
+- **Sales & Purchase Return Edit Compatibility Aliases**:
+  - `GET/POST /sales-return-orders/<int:pk>/edit/` (alias to `sales_return_order_edit`)
+  - `GET/POST /purchase-return-orders/<int:pk>/edit/` (alias to `purchase_return_order_edit`)
+- **Contacts Area/Brick Search & Subareas APIs**:
+  - `GET /contacts/api/search-areas/?q=<text>&mode=view|manage` (`contacts_search_areas_api`, perms: `contacts:contacts/list|view|create|edit`) — Uses `filter_by_arabic_search` on `['name', 'code']` and respects `scope_type='manage'` when `mode=manage`.
+  - `GET /contacts/api/search-bricks/?q=<text>&main_area=<id>&mode=view|manage` (`contacts_search_bricks_api`, perms: `contacts:contacts/list|view|create|edit`) — Arabic-normalized search filtered by parent Area and `mode`.
+  - `GET /contacts/api/subareas/?area_id=<id>&mode=view|manage&contact_id=<id>&address_id=<id>` (`contact_subareas_api`) — Returns scoped bricks for `area_id`; when `contact_id` (+ optional `address_id`) is supplied and the user holds object-level `edit` scope on that contact, includes only that address's already-persisted brick under `area_id`.
+- **Canonical Report Payload Contract (`per_rep_statistics` & `financial_per_rep_statistics`)**:
+  - Automatically injected into `execute_report()` and `build_performance_overview_export_payload()` when >1 rep qualifies:
+    `{ "key": "per_rep_statistics", "kind": "table", "title": "...", "columns": [...], "rows": [...], "summary_row": {...}, "footnote": "...", "rep_count": N }`.

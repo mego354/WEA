@@ -641,7 +641,7 @@ function closeSplitOrderModal() {
                     </div>
                     <div class="w-32">
                         <input type="hidden" name="split_item_id[]" value="{{ itm.id }}">
-                        <input type="number" step="1" min="0" max="{{ itm.quantity }}" name="split_qty[]" value="0" placeholder="0"
+                        <input type="number" step="1" min="0" max="{{ itm.quantity|floatformat:0 }}" name="split_qty[]" value="0" placeholder="0"
                                class="w-full px-2.5 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-slate-800 font-bold font-mono text-center">
                     </div>
                 </div>

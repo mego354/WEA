@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n static %}
 
 {% block title %}تعديل أمر مشتريات #{{ order.order_number }}{% endblock %}
 
@@ -44,7 +45,7 @@
                             class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                         <option value="">-- اختر المورد --</option>
                         {% for s in suppliers %}
-                        <option value="{{ s.id }}" data-subtext="{{ s.formatted_number }}{% if s.area %} | {{ s.area.name }}{% endif %}{% if s.brick and s.brick != s.area %} - {{ s.brick.name }}{% endif %}" data-search="{{ s.serial_num }} {{ s.code }} {{ s.mobile }} {{ s.area.name|default:'' }} {{ s.brick.name|default:'' }}" {% if order.supplier_id == s.id %}selected{% endif %}>{{ s.name }} ({{ s.formatted_number }})</option>
+                        <option value="{{ s.id }}" data-subtext="{{ s.formatted_number }}{% if s.area %} | {{ s.area.name }}{% endif %}{% if s.brick and s.brick != s.area %} - {{ s.brick.name }}{% endif %}" data-search="{{ s.serial_num }} {{ s.code }} {{ s.mobile }} {{ s.area.name|default:'' }} {{ s.brick.name|default:'' }}" {% if form_data %}{% if form_data.supplier|stringformat:'s' == s.id|stringformat:'s' %}selected{% endif %}{% elif order.supplier_id == s.id %}selected{% endif %}>{{ s.name }} ({{ s.formatted_number }})</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -60,7 +61,7 @@
                             data-search-placeholder="ابحث باسم المخزن أو الكود..."
                             class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                         {% for w in warehouses %}
-                        <option value="{{ w.id }}" data-subtext="{{ w.code }}{% if w.area %} | {{ w.area.name }}{% endif %}" data-search="{{ w.code }} {{ w.area.name|default:'' }}" {% if order.target_warehouse_id == w.id %}selected{% endif %}>{{ w.name }}</option>
+                        <option value="{{ w.id }}" data-subtext="{{ w.code }}{% if w.area %} | {{ w.area.name }}{% endif %}" data-search="{{ w.code }} {{ w.area.name|default:'' }}" {% if form_data %}{% if form_data.warehouse|stringformat:'s' == w.id|stringformat:'s' %}selected{% endif %}{% elif order.target_warehouse_id == w.id %}selected{% endif %}>{{ w.name }}</option>
                         {% endfor %}
                     </select>
                 </div>
@@ -68,35 +69,35 @@
                 <!-- Order Date -->
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">تاريخ الطلب</label>
-                    <input type="date" name="order_date" value="{{ order.order_date|date:'Y-m-d' }}"
+                    <input type="date" name="order_date" value="{% if form_data %}{{ form_data.order_date|default:'' }}{% else %}{{ order.order_date|date:'Y-m-d' }}{% endif %}"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-mono text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
 
                 <!-- Delivery Expected Date -->
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">تاريخ الاستلام المتوقع</label>
-                    <input type="date" name="expected_delivery_date" value="{{ order.expected_delivery_date|date:'Y-m-d'|default:'' }}"
+                    <input type="date" name="expected_delivery_date" value="{% if form_data %}{{ form_data.expected_delivery_date|default:'' }}{% else %}{{ order.expected_delivery_date|date:'Y-m-d'|default:'' }}{% endif %}"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-mono text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
 
                 <!-- Due Date -->
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">تاريخ استحقاق السداد</label>
-                    <input type="date" name="due_date" value="{{ order.due_date|date:'Y-m-d'|default:'' }}"
+                    <input type="date" name="due_date" value="{% if form_data %}{{ form_data.due_date|default:'' }}{% else %}{{ order.due_date|date:'Y-m-d'|default:'' }}{% endif %}"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-mono text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
 
                 <!-- Delivery Agent -->
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">مسئول التوصيل</label>
-                    <input type="text" name="delivery_agent" value="{{ order.delivery_agent|default:'' }}" placeholder="اسم مندوب أو سائق التوصيل"
+                    <input type="text" name="delivery_agent" value="{% if form_data %}{{ form_data.delivery_agent|default:'' }}{% else %}{{ order.delivery_agent|default:'' }}{% endif %}" placeholder="اسم مندوب أو سائق التوصيل"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
 
                 <!-- Delivery Time -->
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">وقت التوصيل</label>
-                    <input type="text" name="delivery_time" value="{{ order.delivery_time|default:'' }}" placeholder="مثال: صباحاً أو 10:00 ص"
+                    <input type="text" name="delivery_time" value="{% if form_data %}{{ form_data.delivery_time|default:'' }}{% else %}{{ order.delivery_time|default:'' }}{% endif %}" placeholder="مثال: صباحاً أو 10:00 ص"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
             </div>
@@ -132,6 +133,68 @@
                         </tr>
                     </thead>
                     <tbody id="items-tbody" class="block md:table-row-group space-y-3 md:space-y-0 md:divide-y md:divide-slate-100">
+                        {% if submitted_items %}
+                            {% for item in submitted_items %}
+                            <tr class="item-row block md:table-row bg-slate-50/60 md:bg-transparent p-4 md:p-0 rounded-xl md:rounded-none border border-slate-200 md:border-none shadow-xs md:shadow-none mb-3 md:mb-0 space-y-2 md:space-y-0">
+                                <td class="block md:table-cell py-1.5 md:py-2 px-2">
+                                    <div class="flex items-center justify-between md:hidden mb-1">
+                                        <span class="text-[11px] font-bold text-slate-600">المنتج / الصنف <span class="text-rose-500">*</span></span>
+                                        <button type="button" onclick="removeItemRow(this)" class="p-1 text-slate-400 hover:text-red-500">
+                                            <span class="material-symbols-outlined text-base">delete</span>
+                                        </button>
+                                    </div>
+                                    <select name="product_id[]" required onchange="updatePrice(this)"
+                                            class="w-full px-2.5 py-2 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-[#27bebe] transition-colors">
+                                        <option value="">-- اختر الصنف --</option>
+                                        {% for p in products %}
+                                        <option value="{{ p.id }}" data-price="{{ p.default_purchase_cost|default:p.retail_price|stringformat:'.2f' }}" {% if item.product_id|stringformat:'s' == p.id|stringformat:'s' %}selected{% endif %}>{{ p.name }} ({{ p.sku_code }})</option>
+                                        {% endfor %}
+                                    </select>
+                                </td>
+                                <td class="block md:table-cell py-1 md:py-2 px-2">
+                                    <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">الكمية</label>
+                                    <input type="number" step="1" min="1" inputmode="numeric" pattern="[0-9]*" name="quantity[]" value="{{ item.quantity|unlocalize }}" required oninput="recalculatePOTotals()"
+                                           class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center focus:outline-none focus:border-[#27bebe]">
+                                </td>
+                                <td class="block md:table-cell py-1 md:py-2 px-2">
+                                    <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">سعر الوحدة</label>
+                                    <input type="number" step="0.01" min="0" name="unit_price[]" value="{{ item.unit_price|unlocalize }}" required oninput="recalculatePOTotals()"
+                                           class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center focus:outline-none focus:border-[#27bebe]">
+                                </td>
+                                <td class="block md:table-cell py-1 md:py-2 px-2">
+                                    <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">رقم التشغيل</label>
+                                    <input type="text" name="batch_number[]" value="{{ item.batch_number|default:'' }}" placeholder="رقم التشغيلة"
+                                           class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:border-[#27bebe]">
+                                </td>
+                                <td class="block md:table-cell py-1 md:py-2 px-2">
+                                    <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">تاريخ الصلاحية</label>
+                                    <input type="date" name="expiry_date[]" value="{{ item.expiry_date|default:'' }}"
+                                           class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:border-[#27bebe]">
+                                </td>
+                                <td class="block md:table-cell py-1 md:py-2 px-2">
+                                    <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">الخصم %</label>
+                                    <input type="number" step="0.01" min="0" max="100" name="discount_percentage[]" value="{{ item.discount_percentage|unlocalize }}" oninput="recalculatePOTotals()"
+                                           class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center focus:outline-none focus:border-[#27bebe]">
+                                </td>
+                                <td class="block md:table-cell py-1 md:py-2 px-2">
+                                    <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">الضريبة %</label>
+                                    <input type="number" step="0.01" min="0" max="100" name="tax_percentage[]" value="{{ item.tax_percentage|unlocalize }}" oninput="recalculatePOTotals()"
+                                           class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center focus:outline-none focus:border-[#27bebe]">
+                                </td>
+                                <td class="block md:table-cell py-1.5 md:py-2 px-2 border-t md:border-t-0 border-slate-200/70 mt-1 md:mt-0">
+                                    <div class="flex items-center justify-between md:block md:text-left">
+                                        <span class="text-[11px] font-bold text-slate-500 md:hidden">إجمالي البند:</span>
+                                        <span class="item-row-total font-mono font-bold text-[#1d9696] text-xs whitespace-nowrap">0.00 ج.م</span>
+                                    </div>
+                                </td>
+                                <td class="hidden md:table-cell py-2 px-2 text-center">
+                                    <button type="button" onclick="removeItemRow(this)" class="p-1 text-slate-400 hover:text-red-500">
+                                        <span class="material-symbols-outlined text-base">close</span>
+                                    </button>
+                                </td>
+                            </tr>
+                            {% endfor %}
+                        {% else %}
                         {% for item in order.items.all %}
                         <tr class="item-row block md:table-row bg-slate-50/60 md:bg-transparent p-4 md:p-0 rounded-xl md:rounded-none border border-slate-200 md:border-none shadow-xs md:shadow-none mb-3 md:mb-0 space-y-2 md:space-y-0">
                             <td class="block md:table-cell py-1.5 md:py-2 px-2">
@@ -145,7 +208,7 @@
                                         class="w-full px-2.5 py-2 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-[#27bebe] transition-colors">
                                     <option value="">-- اختر الصنف --</option>
                                     {% for p in products %}
-                                    <option value="{{ p.id }}" data-price="{{ p.default_purchase_cost|default:p.retail_price }}" {% if item.product_id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.sku_code }})</option>
+                                    <option value="{{ p.id }}" data-price="{{ p.default_purchase_cost|default:p.retail_price|stringformat:'.2f' }}" {% if item.product_id == p.id %}selected{% endif %}>{{ p.name }} ({{ p.sku_code }})</option>
                                     {% endfor %}
                                 </select>
                             </td>
@@ -156,7 +219,7 @@
                             </td>
                             <td class="block md:table-cell py-1 md:py-2 px-2">
                                 <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">سعر الوحدة</label>
-                                <input type="number" step="0.01" min="0" name="unit_price[]" value="{{ item.unit_price }}" required oninput="recalculatePOTotals()"
+                                <input type="number" step="0.01" min="0" name="unit_price[]" value="{{ item.unit_price|stringformat:'.2f' }}" required oninput="recalculatePOTotals()"
                                        class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center focus:outline-none focus:border-[#27bebe]">
                             </td>
                             <td class="block md:table-cell py-1 md:py-2 px-2">
@@ -171,12 +234,12 @@
                             </td>
                             <td class="block md:table-cell py-1 md:py-2 px-2">
                                 <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">الخصم %</label>
-                                <input type="number" step="0.01" min="0" max="100" name="discount_percentage[]" value="{{ item.discount_percentage }}" oninput="recalculatePOTotals()"
+                                <input type="number" step="0.01" min="0" max="100" name="discount_percentage[]" value="{{ item.discount_percentage|stringformat:'.2f' }}" oninput="recalculatePOTotals()"
                                        class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center focus:outline-none focus:border-[#27bebe]">
                             </td>
                             <td class="block md:table-cell py-1 md:py-2 px-2">
                                 <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">الضريبة %</label>
-                                <input type="number" step="0.01" min="0" max="100" name="tax_percentage[]" value="{{ item.tax_percentage }}" oninput="recalculatePOTotals()"
+                                <input type="number" step="0.01" min="0" max="100" name="tax_percentage[]" value="{{ item.tax_percentage|stringformat:'.2f' }}" oninput="recalculatePOTotals()"
                                        class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center focus:outline-none focus:border-[#27bebe]">
                             </td>
                             <td class="block md:table-cell py-1.5 md:py-2 px-2 border-t md:border-t-0 border-slate-200/70 mt-1 md:mt-0">
@@ -204,18 +267,18 @@
                                         class="w-full px-2.5 py-2 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-[#27bebe] transition-colors">
                                     <option value="">-- اختر الصنف --</option>
                                     {% for p in products %}
-                                    <option value="{{ p.id }}" data-price="{{ p.default_purchase_cost|default:p.retail_price }}">{{ p.name }} ({{ p.sku_code }})</option>
+                                    <option value="{{ p.id }}" data-price="{{ p.default_purchase_cost|default:p.retail_price|stringformat:'.2f' }}">{{ p.name }} ({{ p.sku_code }})</option>
                                     {% endfor %}
                                 </select>
                             </td>
                             <td class="block md:table-cell py-1 md:py-2 px-2">
                                 <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">الكمية</label>
-                                <input type="number" step="1" min="1" inputmode="numeric" pattern="[0-9]*" name="quantity[]" value="1" required
+                                <input type="number" step="1" min="1" inputmode="numeric" pattern="[0-9]*" name="quantity[]" value="1" required oninput="recalculatePOTotals()"
                                        class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center focus:outline-none focus:border-[#27bebe]">
                             </td>
                             <td class="block md:table-cell py-1 md:py-2 px-2">
                                 <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">سعر الوحدة</label>
-                                <input type="number" step="0.01" min="0" name="unit_price[]" value="0.00" required
+                                <input type="number" step="0.01" min="0" name="unit_price[]" value="0.00" required oninput="recalculatePOTotals()"
                                        class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center focus:outline-none focus:border-[#27bebe]">
                             </td>
                             <td class="block md:table-cell py-1 md:py-2 px-2">
@@ -230,12 +293,12 @@
                             </td>
                             <td class="block md:table-cell py-1 md:py-2 px-2">
                                 <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">الخصم %</label>
-                                <input type="number" step="0.01" min="0" max="100" name="discount_percentage[]" value="0" oninput="recalculatePOTotals()"
+                                <input type="number" step="0.01" min="0" max="100" name="discount_percentage[]" value="0.00" oninput="recalculatePOTotals()"
                                        class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center focus:outline-none focus:border-[#27bebe]">
                             </td>
                             <td class="block md:table-cell py-1 md:py-2 px-2">
                                 <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-0.5">الضريبة %</label>
-                                <input type="number" step="0.01" min="0" max="100" name="tax_percentage[]" value="0" oninput="recalculatePOTotals()"
+                                <input type="number" step="0.01" min="0" max="100" name="tax_percentage[]" value="0.00" oninput="recalculatePOTotals()"
                                        class="w-full px-2 py-1.5 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono text-center focus:outline-none focus:border-[#27bebe]">
                             </td>
                             <td class="block md:table-cell py-1.5 md:py-2 px-2 border-t md:border-t-0 border-slate-200/70 mt-1 md:mt-0">
@@ -251,6 +314,7 @@
                             </td>
                         </tr>
                         {% endfor %}
+                        {% endif %}
                     </tbody>
                 </table>
             </div>
@@ -266,12 +330,12 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">خصم إضافي على الأمر %</label>
-                    <input type="number" step="0.01" min="0" max="100" name="custom_discount_percentage" value="{{ order.custom_discount_percentage }}" oninput="recalculatePOTotals()"
+                    <input type="number" step="0.01" min="0" max="100" name="custom_discount_percentage" value="{% if form_data %}{{ form_data.custom_discount_percentage|unlocalize }}{% else %}{{ order.custom_discount_percentage|stringformat:'.2f' }}{% endif %}" oninput="recalculatePOTotals()"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 font-mono focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">مصاريف الشحن والتوصيل (ج.م)</label>
-                    <input type="number" step="0.01" min="0" name="shipping_fees" value="{{ order.shipping_fees }}" oninput="recalculatePOTotals()"
+                    <input type="number" step="0.01" min="0" name="shipping_fees" value="{% if form_data %}{{ form_data.shipping_fees|unlocalize }}{% else %}{{ order.shipping_fees|stringformat:'.2f' }}{% endif %}" oninput="recalculatePOTotals()"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 font-mono focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
             </div>
@@ -299,7 +363,7 @@
             <div>
                 <label class="block font-bold text-slate-700 mb-1.5">ملاحظات إضافية</label>
                 <textarea name="notes" rows="2" placeholder="أية ملاحظات خاصة بالطلب أو شروط السداد..."
-                          class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">{{ order.notes }}</textarea>
+                          class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">{% if form_data %}{{ form_data.notes|default:'' }}{% else %}{{ order.notes|default:'' }}{% endif %}</textarea>
             </div>
         </div>
 
@@ -318,48 +382,39 @@
     </form>
 </div>
 
+<script src="{% static 'js/order_form_calc.js' %}"></script>
 <script>
 function recalculatePOTotals() {
-    const round2 = (n) => Math.round((n + Number.EPSILON) * 100) / 100;
-    let totalQty = 0;
-    let itemsAfterDisc = 0;
-    let itemsTaxTotal = 0;
+    const calc = window.ERPOrderCalc;
     const fmt = (n) => n.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    let totalQty = 0;
+    const lines = [];
 
     document.querySelectorAll('#items-tbody .item-row').forEach(row => {
-        const qty = parseFloat(row.querySelector('input[name="quantity[]"]')?.value) || 0;
-        const price = parseFloat(row.querySelector('input[name="unit_price[]"]')?.value) || 0;
-        const disc = Math.min(100, Math.max(0, parseFloat(row.querySelector('input[name="discount_percentage[]"]')?.value) || 0));
-        const tax = Math.min(100, Math.max(0, parseFloat(row.querySelector('input[name="tax_percentage[]"]')?.value) || 0));
-
-        const gross = round2(qty * price);
-        const discAmt = round2(gross * (disc / 100));
-        const afterDisc = Math.max(0, round2(gross - discAmt));
-        const taxAmt = tax > 0 ? round2(afterDisc * (tax / 100)) : 0;
-        const rowTotal = round2(afterDisc + taxAmt);
+        const qty = calc.parseNum(row.querySelector('input[name="quantity[]"]')?.value, 0);
+        const price = calc.parseNum(row.querySelector('input[name="unit_price[]"]')?.value, 0);
+        const disc = calc.parseNum(row.querySelector('input[name="discount_percentage[]"]')?.value, 0);
+        const tax = calc.parseNum(row.querySelector('input[name="tax_percentage[]"]')?.value, 0);
+        const line = calc.calcLine(qty, price, disc, tax);
+        lines.push({ quantity: qty, unitPrice: price, discountPct: disc, taxPct: tax });
+        totalQty += line.quantity;
 
         const rowTotalEl = row.querySelector('.item-row-total');
-        if (rowTotalEl) rowTotalEl.textContent = fmt(rowTotal) + ' ج.م';
-
-        totalQty += qty;
-        itemsAfterDisc = round2(itemsAfterDisc + afterDisc);
-        itemsTaxTotal = round2(itemsTaxTotal + taxAmt);
+        if (rowTotalEl) rowTotalEl.textContent = fmt(line.total) + ' ج.م';
     });
 
-    const customDiscPct = Math.min(100, Math.max(0, parseFloat(document.querySelector('input[name="custom_discount_percentage"]')?.value) || 0));
-    const shipping = parseFloat(document.querySelector('input[name="shipping_fees"]')?.value) || 0;
-    const customDiscAmt = customDiscPct > 0 ? round2(itemsAfterDisc * (customDiscPct / 100)) : 0;
-    const afterAllDisc = Math.max(0, round2(itemsAfterDisc - customDiscAmt));
-    const grandTotal = round2(afterAllDisc + itemsTaxTotal + shipping);
+    const customDiscPct = calc.parseNum(document.querySelector('input[name="custom_discount_percentage"]')?.value, 0);
+    const shipping = calc.parseNum(document.querySelector('input[name="shipping_fees"]')?.value, 0);
+    const totals = calc.calcOrderTotals(lines, customDiscPct, shipping);
 
     const qtyEl = document.getElementById('po-summary-qty');
     const subEl = document.getElementById('po-summary-subtotal');
     const adjEl = document.getElementById('po-summary-adj');
     const grandEl = document.getElementById('po-summary-grand');
     if (qtyEl) qtyEl.textContent = totalQty;
-    if (subEl) subEl.textContent = fmt(round2(itemsAfterDisc + itemsTaxTotal));
-    if (adjEl) adjEl.textContent = fmt(round2(shipping - customDiscAmt));
-    if (grandEl) grandEl.textContent = fmt(grandTotal);
+    if (subEl) subEl.textContent = fmt(calc.round2(totals.afterItemsDiscount + totals.taxTotal));
+    if (adjEl) adjEl.textContent = fmt(calc.round2(totals.shipping - totals.customDiscountAmount));
+    if (grandEl) grandEl.textContent = fmt(totals.grandTotal);
 }
 
 function addItemRow() {

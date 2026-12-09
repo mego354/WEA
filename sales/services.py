@@ -724,12 +724,13 @@ class SalesOrderService:
         if delivery_address is not None:
             order.delivery_address = delivery_address
         order.custom_discount_percentage = custom_disc_pct
+        order.custom_discount_amount = Decimal('0.00')
         order.shipping_fees = shipping
         order.notes = notes
         order.save(update_fields=[
             'customer', 'source_warehouse', 'order_date', 'delivery_date',
             'due_date', 'delivery_address', 'custom_discount_percentage',
-            'shipping_fees', 'notes', 'updated_at'
+            'custom_discount_amount', 'shipping_fees', 'notes', 'updated_at'
         ])
 
         # Preserve existing SalesOrderItem IDs by product where possible (protects return FKs)
@@ -746,6 +747,7 @@ class SalesOrderService:
                 obj.quantity = item['quantity']
                 obj.unit_price = item['unit_price']
                 obj.discount_percentage = item['discount_percentage']
+                obj.discount_amount = Decimal('0.00')
                 obj.tax_percentage = item['tax_percentage']
                 obj.save()
                 kept_item_ids.append(obj.id)
@@ -817,7 +819,16 @@ class SalesOrderService:
                 new_acc = locked_accs[new_acc.pk]
 
                 old_acc.current_balance -= old_grand_total
-                old_acc.save(update_fields=['current_balance', 'updated_at'])
+                old_max_open = max(Decimal('0.00'), old_acc.current_balance)
+                old_upd = ['current_balance', 'updated_at']
+                if (old_acc.overdue_balance or Decimal('0.00')) > old_max_open:
+                    old_acc.overdue_balance = old_max_open
+                    old_upd.append('overdue_balance')
+                if (old_acc.due_this_month_balance or Decimal('0.00')) > old_max_open:
+                    old_acc.due_this_month_balance = old_max_open
+                    old_upd.append('due_this_month_balance')
+                old_acc.save(update_fields=old_upd)
+
                 new_acc.current_balance += order.grand_total
                 new_acc.last_transaction_date = timezone.now().date()
                 new_acc.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
@@ -826,8 +837,10 @@ class SalesOrderService:
                 if tx:
                     tx.account = new_acc
                     tx.debit = order.grand_total
+                    if order.due_date is not None:
+                        tx.due_date = order.due_date
                     tx.running_balance = new_acc.current_balance
-                    tx.save(update_fields=['account', 'debit', 'running_balance'])
+                    tx.save(update_fields=['account', 'debit', 'due_date', 'running_balance'])
             else:
                 account = CustomerAccount.get_or_create_for_customer(customer)
                 account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
@@ -835,12 +848,22 @@ class SalesOrderService:
                 if ledger_delta != Decimal('0.00'):
                     account.current_balance += ledger_delta
                     account.last_transaction_date = timezone.now().date()
-                    account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+                    upd_fields = ['current_balance', 'last_transaction_date', 'updated_at']
+                    max_open = max(Decimal('0.00'), account.current_balance)
+                    if (account.overdue_balance or Decimal('0.00')) > max_open:
+                        account.overdue_balance = max_open
+                        upd_fields.append('overdue_balance')
+                    if (account.due_this_month_balance or Decimal('0.00')) > max_open:
+                        account.due_this_month_balance = max_open
+                        upd_fields.append('due_this_month_balance')
+                    account.save(update_fields=upd_fields)
                 tx = find_existing_sales_order_transaction(order, account=account)
                 if tx:
                     tx.debit = order.grand_total
+                    if order.due_date is not None:
+                        tx.due_date = order.due_date
                     tx.running_balance = account.current_balance
-                    tx.save(update_fields=['debit', 'running_balance'])
+                    tx.save(update_fields=['debit', 'due_date', 'running_balance'])
 
         # Build detailed change diff for timeline & audit
         changes = []
@@ -2173,7 +2196,11 @@ class SalesReturnOrderService:
         if not items_data:
             raise ValidationError("يجب إضافة صنف واحد على الأقل في مرتجع المبيعات.")
 
-        parent_order = SalesOrder.objects.select_for_update().get(pk=return_order.sales_order_id)
+        parent_order = (
+            SalesOrder.objects.select_for_update().filter(pk=return_order.sales_order_id).first()
+            if return_order.sales_order_id
+            else None
+        )
         new_wh = target_warehouse or return_order.target_warehouse
         if not new_wh or not new_wh.is_active:
             raise ValidationError("مخزن الاستلام المحدد غير صالح أو معطل.")
@@ -2196,7 +2223,7 @@ class SalesReturnOrderService:
                     lk = (oi.product_id, (oi.batch_number or '').strip() or 'DEFAULT')
                     old_lot_qty[lk] = old_lot_qty.get(lk, Decimal('0.00')) + oi.quantity
 
-        # Validate returnable quantities excluding current return_order
+        # Validate returnable quantities (linked vs standalone)
         normalized_items = []
         new_resalable_by_prod = {}
         new_qty_by_prod = {}
@@ -2204,40 +2231,56 @@ class SalesReturnOrderService:
         qty_by_orig_item = {}
 
         for itm in items_data:
-            orig_item_id = itm.get('original_item_id') or getattr(itm.get('original_item'), 'id', None)
             orig_item = None
-            if orig_item_id:
-                orig_item = parent_order.items.select_for_update().filter(id=orig_item_id).first()
-            elif itm.get('product'):
-                orig_item = parent_order.items.select_for_update().filter(product=itm['product']).first()
-            if not orig_item:
-                raise ValidationError("أحد البنود المحددة غير مرتبط بأمر البيع الأصلي.")
+            if parent_order is not None:
+                orig_item_id = itm.get('original_item_id') or getattr(itm.get('original_item'), 'id', None)
+                if orig_item_id:
+                    orig_item = parent_order.items.select_for_update().filter(id=orig_item_id).first()
+                elif itm.get('product'):
+                    orig_item = parent_order.items.select_for_update().filter(product=itm['product']).first()
+                if not orig_item:
+                    raise ValidationError("أحد البنود المحددة غير مرتبط بأمر البيع الأصلي.")
+                product = orig_item.product
+                # Decision 2: Linked Sales Returns lock price, discount & tax to the original Sales Order item
+                unit_price = orig_item.unit_price
+                disc = orig_item.discount_percentage
+                tax_pct = orig_item.tax_percentage
+            else:
+                product = itm.get('product')
+                if not product:
+                    raise ValidationError("يجب تحديد منتج صالح لكل بند في مرتجع المبيعات.")
+                unit_price = Decimal(str(itm.get('unit_price', 0)))
+                disc = Decimal(str(itm.get('discount_percentage', 0)))
+                tax_pct = Decimal(str(itm.get('tax_percentage', 0)))
+                if unit_price < Decimal('0.00'):
+                    raise ValidationError(f"سعر الوحدة للصنف '{product.name}' لا يمكن أن يكون سالباً.")
+                if disc < Decimal('0.00') or disc > Decimal('100.00'):
+                    raise ValidationError(f"نسبة الخصم للصنف '{product.name}' يجب أن تكون بين 0% و 100%.")
+                if tax_pct < Decimal('0.00') or tax_pct > Decimal('100.00'):
+                    raise ValidationError(f"نسبة الضريبة للصنف '{product.name}' يجب أن تكون بين 0% و 100%.")
 
-            product = orig_item.product
             product_map[product.id] = product
             qty = parse_positive_integer_quantity(itm.get('quantity'), item_label=product.name)
             condition = itm.get('condition') or 'resalable'
             if condition not in ('resalable', 'damaged'):
                 raise ValidationError("حالة الصنف المرتجع غير صالحة.")
-            unit_price = Decimal(str(itm.get('unit_price', orig_item.unit_price)))
-            disc = Decimal(str(itm.get('discount_percentage', orig_item.discount_percentage)))
-            tax_pct = Decimal(str(itm.get('tax_percentage', orig_item.tax_percentage)))
             batch = (itm.get('batch_number') or '').strip()
             expiry = itm.get('expiry_date') or None
 
-            qty_by_orig_item[orig_item.id] = qty_by_orig_item.get(orig_item.id, Decimal('0.00')) + qty
-            other_returned = SalesReturnOrderItem.objects.filter(
-                order__sales_order=parent_order,
-                original_item=orig_item,
-            ).exclude(order=return_order).exclude(order__status__in=['cancelled', 'rejected']).aggregate(
-                s=Sum('quantity')
-            )['s'] or Decimal('0.00')
-            max_returnable = orig_item.quantity - other_returned
-            if qty_by_orig_item[orig_item.id] > max_returnable:
-                raise ValidationError(
-                    f"الكمية المرتجعة للصنف '{product.name}' ({qty_by_orig_item[orig_item.id]:,.0f}) "
-                    f"تتجاوز الكمية المتاحة للإرجاع ({max_returnable:,.0f})."
-                )
+            if parent_order is not None and orig_item is not None:
+                qty_by_orig_item[orig_item.id] = qty_by_orig_item.get(orig_item.id, Decimal('0.00')) + qty
+                other_returned = SalesReturnOrderItem.objects.filter(
+                    order__sales_order=parent_order,
+                    original_item=orig_item,
+                ).exclude(order=return_order).exclude(order__status__in=['cancelled', 'rejected']).aggregate(
+                    s=Sum('quantity')
+                )['s'] or Decimal('0.00')
+                max_returnable = orig_item.quantity - other_returned
+                if qty_by_orig_item[orig_item.id] > max_returnable:
+                    raise ValidationError(
+                        f"الكمية المرتجعة للصنف '{product.name}' ({qty_by_orig_item[orig_item.id]:,.0f}) "
+                        f"تتجاوز الكمية المتاحة للإرجاع ({max_returnable:,.0f})."
+                    )
 
             new_qty_by_prod[product.id] = new_qty_by_prod.get(product.id, Decimal('0.00')) + qty
             if condition == 'resalable':
@@ -2360,13 +2403,7 @@ class SalesReturnOrderService:
                 account.last_transaction_date = timezone.now().date()
                 account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
 
-            token_pat = re.compile(r'(^|[^\dA-Za-z])' + re.escape(return_order.order_number) + r'($|[^\dA-Za-z])')
-            tx = next(
-                (t for t in CustomerTransaction.objects.filter(
-                    account=account, reason='sales_return', description__contains=return_order.order_number
-                ) if token_pat.search(t.description or '')),
-                None
-            )
+            tx = find_existing_sales_return_transaction(return_order, account=account)
             if tx:
                 tx.credit = return_order.grand_total
                 tx.running_balance = account.current_balance

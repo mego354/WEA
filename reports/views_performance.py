@@ -158,9 +158,33 @@ def performance_overview(request):
         initial_accounts = [_serialize_account_row(c) for c in acc_page.object_list]
         initial_unsuccessful_visits = []
 
-    can_view_sales = has_perm_or_admin(request.user, 'sales:orders/list') or has_perm_or_admin(request.user, 'sales:collections/list')
+    can_view_orders = has_perm_or_admin(request.user, 'sales:orders/list') or has_perm_or_admin(request.user, 'sales:orders/view')
+    can_view_collections = has_perm_or_admin(request.user, 'sales:collections/list')
+    can_view_sales = can_view_orders or can_view_collections
     can_export_overview = has_perm_or_admin(request.user, 'performance:overview/export')
     can_manage_report_groups = has_perm_or_admin(request.user, 'settings:reportGroups/manage')
+
+    # Per-Representative breakdown (Decision 1: shown automatically when >1 rep qualifies)
+    acc_s = analytics.get('accounts_summary', {})
+    per_rep_stats = VisitAnalyticsService.get_per_rep_statistics(
+        request.user,
+        rf,
+        overall_kpis={
+            'completed_visits': analytics.get('total_completed_visits', 0),
+            'planned_visits': analytics.get('planned_total', 0),
+            'unplanned_visits': analytics.get('unplanned_completed', 0),
+            'unsuccessful_visits': analytics.get('unsuccessful_finished_visits', 0),
+            'working_days': analytics.get('working_days', 0),
+            'avg_visits_per_working_day': analytics.get('avg_visits_per_working_day', 0.0),
+            'eligible_accounts': acc_s.get('eligible_accounts', 0),
+            'visited_accounts': acc_s.get('visited_accounts', 0),
+            'unvisited_accounts': acc_s.get('unvisited_accounts', 0),
+            'coverage_pct': acc_s.get('coverage_pct', 0.0),
+            'plan_adherence_pct': analytics.get('plan_completion_pct', 0.0),
+        },
+    )
+    from reports.section_registry import build_financial_per_rep_breakdown
+    financial_per_rep = build_financial_per_rep_breakdown(request.user, rf) if can_view_sales else None
 
     chart_payload = {
         'daily_series': analytics['daily_series'],
@@ -229,6 +253,10 @@ def performance_overview(request):
         'default_export_sections': DEFAULT_EXPORT_SECTIONS,
         'export_group_choices': export_group_choices,
         'can_view_sales': can_view_sales,
+        'can_view_orders': can_view_orders,
+        'can_view_collections': can_view_collections,
+        'per_rep_stats': per_rep_stats,
+        'financial_per_rep': financial_per_rep,
         'can_export_overview': can_export_overview,
         'can_manage_report_groups': can_manage_report_groups,
     }
@@ -425,6 +453,47 @@ def build_performance_overview_export_payload(
             ],
             'rows': summary_rows,
         })
+
+        # Inject Per-Representative statistics right after Executive Summary when >1 rep qualifies
+        acc_s = analytics.get('accounts_summary', {})
+        per_rep_visits = VisitAnalyticsService.get_per_rep_statistics(
+            user,
+            rf,
+            overall_kpis={
+                'completed_visits': analytics.get('total_completed_visits', 0),
+                'planned_visits': analytics.get('planned_total', 0),
+                'unplanned_visits': analytics.get('unplanned_completed', 0),
+                'unsuccessful_visits': analytics.get('unsuccessful_finished_visits', 0),
+                'working_days': analytics.get('working_days', 0),
+                'avg_visits_per_working_day': analytics.get('avg_visits_per_working_day', 0.0),
+                'eligible_accounts': acc_s.get('eligible_accounts', 0),
+                'visited_accounts': acc_s.get('visited_accounts', 0),
+                'unvisited_accounts': acc_s.get('unvisited_accounts', 0),
+                'coverage_pct': acc_s.get('coverage_pct', 0.0),
+                'plan_adherence_pct': analytics.get('plan_completion_pct', 0.0),
+            },
+        )
+        if per_rep_visits:
+            sections_payload.append({
+                'key': 'per_rep_statistics',
+                'sheet_title': 'إحصائيات المناديب',
+                'kind': 'table',
+                'title': 'إحصائيات الأداء لكل مندوب',
+                'columns': per_rep_visits['columns'],
+                'rows': per_rep_visits['rows'],
+                'summary_row': per_rep_visits['summary_row'],
+                'footnote': per_rep_visits['footnote'],
+                'rep_count': per_rep_visits['rep_count'],
+            })
+
+        from reports.section_registry import _handle_top_detailed_products, build_financial_per_rep_breakdown
+        fin_per_rep = build_financial_per_rep_breakdown(user, rf)
+        if fin_per_rep:
+            sections_payload.append(fin_per_rep)
+
+        top_prod_sec = _handle_top_detailed_products(user, rf, shared_ctx)
+        if top_prod_sec and top_prod_sec.get('rows'):
+            sections_payload.append(top_prod_sec)
 
     if 'planned_unplanned' in ordered_sections:
         sections_payload.append(_handle_planned_vs_unplanned(user, rf, shared_ctx))

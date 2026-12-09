@@ -271,6 +271,9 @@
                     headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Skip-Global-Loader': '1' },
                     signal: brickAbortController.signal,
                 });
+                if (!resp.ok) {
+                    throw new Error(`HTTP ${resp.status}`);
+                }
                 const data = await resp.json();
                 const results = data.results || [];
                 brickCache.set(cacheKey, results);

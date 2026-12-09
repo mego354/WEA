@@ -1,13 +1,14 @@
 import re
-from decimal import Decimal
+from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
+from django.db.models import Sum
 from django.utils import timezone
 from django.core.exceptions import ValidationError
 from .models import PurchaseOrder, PurchaseOrderItem, PurchaseReturnOrder, PurchaseReturnOrderItem
 from inventory.models import InventoryMemo, InventoryMemoItem, InventoryStock, InventoryLot
 from treasury.models import VendorAccount, VendorTransaction, VendorInstallment
 from accounts.services import AuditLogService
-from master_data.validation_utils import parse_positive_integer_quantity
+from master_data.validation_utils import parse_positive_integer_quantity, parse_decimal_input
 
 
 def find_existing_purchase_order_transaction(order: PurchaseOrder, account: VendorAccount = None):
@@ -230,7 +231,7 @@ class PurchaseOrderService:
             raise ValidationError("مصاريف الشحن لا يمكن أن تكون سالبة.")
 
         # Decision 1: Linked payments & returns guards
-        active_payments_qs = order.vendor_payments.filter(status='cleared')
+        active_payments_qs = order.vendor_payments.filter(status='cleared', is_reversed=False)
         has_payments = active_payments_qs.exists()
         active_returns_qs = order.return_orders.exclude(status__in=['cancelled', 'rejected'])
         has_returns = active_returns_qs.exists()
@@ -280,7 +281,7 @@ class PurchaseOrderService:
         if has_returns:
             returned_by_prod = {}
             for ri in PurchaseReturnOrderItem.objects.filter(
-                order__in=active_returns_qs
+                return_order__in=active_returns_qs
             ).select_related('product'):
                 returned_by_prod[ri.product_id] = returned_by_prod.get(ri.product_id, Decimal('0.00')) + ri.quantity
                 product_map.setdefault(ri.product_id, ri.product)
@@ -359,6 +360,7 @@ class PurchaseOrderService:
         order.expected_delivery_date = expected_delivery_date
         order.due_date = due_date
         order.custom_discount_percentage = custom_discount_percentage
+        order.custom_discount_amount = Decimal('0.00')
         order.shipping_fees = shipping_fees
         if delivery_agent is not None:
             order.delivery_agent = delivery_agent
@@ -369,7 +371,8 @@ class PurchaseOrderService:
         order.save(update_fields=[
             'supplier', 'target_warehouse', 'delivery_address', 'order_date',
             'expected_delivery_date', 'due_date', 'custom_discount_percentage',
-            'shipping_fees', 'delivery_agent', 'delivery_time', 'notes', 'updated_by', 'updated_at'
+            'custom_discount_amount', 'shipping_fees', 'delivery_agent', 'delivery_time',
+            'notes', 'updated_by', 'updated_at'
         ])
 
         # Preserve existing PurchaseOrderItem IDs by product where possible (protects return FKs)
@@ -389,6 +392,7 @@ class PurchaseOrderService:
                 obj.product_batch_number = itm['batch_number']
                 obj.product_expiry_date = itm['expiry_date']
                 obj.discount_percentage = itm['discount_percentage']
+                obj.discount_amount = Decimal('0.00')
                 obj.tax_percentage = itm['tax_percentage']
                 obj.save()
                 kept_item_ids.append(obj.id)
@@ -434,7 +438,9 @@ class PurchaseOrderService:
                     unit_p = new_cost_by_prod.get(pid, Decimal('0.00'))
                     new_q = old_q + delta
                     if new_q > Decimal('0.00') and unit_p > Decimal('0.00'):
-                        st.product_cost = ((old_q * old_c) + (delta * unit_p)) / new_q
+                        st.product_cost = (((old_q * old_c) + (delta * unit_p)) / new_q).quantize(
+                            Decimal('0.01'), rounding=ROUND_HALF_UP
+                        )
                     st.qty_on_hand = new_q
                     st.save(update_fields=['qty_on_hand', 'product_cost', 'updated_at'])
                 else:
@@ -511,8 +517,9 @@ class PurchaseOrderService:
                 account.current_balance += delta
                 account.save(update_fields=['current_balance', 'updated_at'])
 
-            tx = order.vendor_transactions.first()
-            if tx:
+            old_lookup_acc = old_acc if old_supplier.id != order.supplier.id else account
+            tx = order.get_posted_invoice_transaction() or find_existing_purchase_order_transaction(order, account=old_lookup_acc)
+            if tx and tx.transaction_type == 'credit' and tx.reason == 'purchase' and not getattr(tx, 'is_reversed', False):
                 tx.account = account
                 tx.credit = order.grand_total
                 tx.running_balance = account.current_balance
@@ -520,9 +527,11 @@ class PurchaseOrderService:
                 inst = tx.installments.select_for_update().first()
                 if inst:
                     inst.total_amount = order.grand_total
+                    if order.due_date:
+                        inst.due_date = order.due_date
                     inst.open_amount = max(Decimal('0.00'), order.grand_total - inst.closed_amount)
                     inst.is_settled = (inst.open_amount == Decimal('0.00'))
-                    inst.save(update_fields=['total_amount', 'open_amount', 'is_settled'])
+                    inst.save(update_fields=['total_amount', 'due_date', 'open_amount', 'is_settled'])
 
         # 5. Build structured change diff for timeline & audit
         changes = []
@@ -1551,6 +1560,13 @@ class PurchaseReturnOrderService:
                 if not orig_item:
                     orig_item = parent_order.items.select_for_update().filter(product=product).first()
                 if orig_item:
+                    # Decision 2: Linked Purchase Returns lock price & tax to the original Purchase Order item
+                    unit_price = orig_item.unit_price
+                    existing_ret_item = next((oi for oi in old_items if oi.original_item_id == orig_item.id), None)
+                    if 'tax_percentage' in itm or existing_ret_item is None:
+                        tax_pct = orig_item.tax_percentage
+                    else:
+                        tax_pct = existing_ret_item.tax_percentage
                     qty_by_orig_item[orig_item.id] = qty_by_orig_item.get(orig_item.id, Decimal('0.00')) + qty
                     other_returned = PurchaseReturnOrderItem.objects.filter(
                         return_order__purchase_order=parent_order,
@@ -1687,14 +1703,7 @@ class PurchaseReturnOrderService:
                 account.last_transaction_date = timezone.now().date()
                 account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
 
-            token_pat = re.compile(r'(^|[^\dA-Za-z])' + re.escape(return_order.order_number) + r'($|[^\dA-Za-z])')
-            tx = next(
-                (t for t in VendorTransaction.objects.filter(
-                    account=account, reason__in=['purchase_return', 'purchase_returns'],
-                    description__contains=return_order.order_number
-                ) if token_pat.search(t.description or '')),
-                None
-            )
+            tx = find_existing_purchase_return_transaction(return_order, account=account)
             if tx:
                 tx.debit = return_order.grand_total
                 tx.running_balance = account.current_balance

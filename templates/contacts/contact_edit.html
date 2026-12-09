@@ -423,7 +423,7 @@
                         </div>
                         <div>
                             <label class="custom-input-label">المنطقة الرئيسية</label>
-                            <select name="address_area[]" class="mat-like-select area-select">
+                            <select name="address_area[]" class="mat-like-select area-select" data-smart-select="true">
                                 <option value="">اختر المنطقة...</option>
                                 {% for gov in governorates %}
                                 <option value="{{ gov.id }}" {% if addr.effective_area_id == gov.id %}selected{% endif %}>{{ gov.name }}</option>
@@ -435,7 +435,8 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
                         <div>
                             <label class="custom-input-label">المنطقة الفرعية</label>
-                            <select name="address_sub_area[]" class="mat-like-select subarea-select" {% if not addr.effective_area_id %}disabled{% endif %}>
+                            <input type="hidden" name="address_brick[]" value="{{ addr.effective_brick_id|default:'' }}" class="erp-address-brick-hidden">
+                            <select class="mat-like-select subarea-select" data-smart-select="true" {% if not addr.effective_area_id %}disabled{% endif %}>
                                 <option value="">اختر المنطقة الفرعية...</option>
                                 {% for br in addr.available_bricks %}
                                 <option value="{{ br.id }}" {% if addr.effective_brick_id == br.id %}selected{% endif %}>{{ br.name }}</option>
@@ -491,7 +492,7 @@
                         </div>
                         <div>
                             <label class="custom-input-label">المنطقة الرئيسية</label>
-                            <select name="address_area[]" class="mat-like-select area-select">
+                            <select name="address_area[]" class="mat-like-select area-select" data-smart-select="true">
                                 <option value="">اختر المنطقة...</option>
                                 {% for gov in governorates %}
                                 <option value="{{ gov.id }}">{{ gov.name }}</option>
@@ -502,8 +503,9 @@
                     <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
                         <div>
                             <label class="custom-input-label">المنطقة الفرعية</label>
-                            <select name="address_sub_area[]" class="mat-like-select subarea-select" disabled>
-                                <option value="" disabled selected>اختر المنطقة أولاً...</option>
+                            <input type="hidden" name="address_brick[]" value="" class="erp-address-brick-hidden">
+                            <select class="mat-like-select subarea-select" data-smart-select="true" disabled>
+                                <option value="">اختر المنطقة أولاً...</option>
                             </select>
                         </div>
                         <div>
@@ -674,16 +676,28 @@
 
     function attachSubareaListener(card) {
         const areaSelect = card.querySelector('.area-select') || card.querySelector('select[name="address_area[]"]');
-        const subareaSelect = card.querySelector('.subarea-select') || card.querySelector('select[name="address_sub_area[]"]');
+        const subareaSelect = card.querySelector('.subarea-select');
+        const addrIdInput = card.querySelector('input[name="address_id[]"]');
 
         if (areaSelect && subareaSelect && window.ERPContactAddressHelper) {
-            window.ERPContactAddressHelper.bindAreaBrickPair(areaSelect, subareaSelect, {
-                apiUrl: CONTACT_EDIT_SUBAREAS_API,
-                allowLegacyFallbackOption: true,
-                placeholderNoArea: 'اختر المنطقة أولاً...',
-                placeholderSelect: 'اختر المنطقة الفرعية...',
+            window.ERPContactAddressHelper.bindAreaBrickPair(areaSelect, subareaSelect, function () {
+                return {
+                    apiUrl: CONTACT_EDIT_SUBAREAS_API,
+                    mode: 'manage',
+                    contactId: '{{ contact.id }}',
+                    addressId: addrIdInput ? addrIdInput.value : '',
+                    placeholderNoArea: 'اختر المنطقة أولاً...',
+                    placeholderSelect: 'اختر المنطقة الفرعية...',
+                };
             });
         }
+    }
+
+    function removeAddressCard(btn) {
+        const card = btn && btn.closest('.address-card');
+        if (!card) return;
+        if (window.ERPSmartSelect) window.ERPSmartSelect.destroyAll(card);
+        card.remove();
     }
 
     function addNewAddressCard() {
@@ -697,7 +711,7 @@
                     <span class="material-symbols-outlined text-brand-600 text-sm">home</span>
                     <span class="font-bold text-xs text-slate-700">عنوان إضافي (${count})</span>
                 </div>
-                <button type="button" onclick="this.closest('.address-card').remove()" class="text-slate-400 hover:text-red-500">
+                <button type="button" onclick="removeAddressCard(this)" class="text-slate-400 hover:text-red-500">
                     <span class="material-symbols-outlined text-base">close</span>
                 </button>
             </div>
@@ -708,7 +722,7 @@
                 </div>
                 <div>
                     <label class="custom-input-label">المنطقة الرئيسية</label>
-                    <select name="address_area[]" class="mat-like-select area-select">
+                    <select name="address_area[]" class="mat-like-select area-select" data-smart-select="true">
                         <option value="">اختر المنطقة...</option>
                         {% for gov in governorates %}
                         <option value="{{ gov.id }}">{{ gov.name }}</option>
@@ -719,8 +733,9 @@
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-3">
                 <div>
                     <label class="custom-input-label">المنطقة الفرعية</label>
-                    <select name="address_sub_area[]" class="mat-like-select subarea-select" disabled>
-                        <option value="" disabled selected>اختر المنطقة أولاً...</option>
+                    <input type="hidden" name="address_brick[]" value="" class="erp-address-brick-hidden">
+                    <select class="mat-like-select subarea-select" data-smart-select="true" disabled>
+                        <option value="">اختر المنطقة أولاً...</option>
                     </select>
                 </div>
                 <div>

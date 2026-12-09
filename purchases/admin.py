@@ -7,16 +7,36 @@ from master_data.admin_mixins import ControlledServiceDeleteAdminMixin, Immutabl
 
 class PurchaseOrderItemInline(admin.TabularInline):
     model = PurchaseOrderItem
-    extra = 1
-    fields = ('item_order', 'product', 'quantity', 'unit_price', 'discount_percentage', 'tax_percentage', 'subtotal', 'total_price')
-    readonly_fields = ('subtotal', 'total_price')
+    extra = 0
+    fields = ('item_order', 'product', 'quantity', 'unit_price', 'discount_percentage', 'discount_amount', 'tax_percentage', 'subtotal', 'total_price')
+    readonly_fields = ('item_order', 'product', 'quantity', 'unit_price', 'discount_percentage', 'discount_amount', 'tax_percentage', 'subtotal', 'total_price')
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class PurchaseReturnOrderItemInline(admin.TabularInline):
     model = PurchaseReturnOrderItem
-    extra = 1
-    fields = ('item_order', 'product', 'quantity', 'unit_price', 'tax_percentage', 'subtotal', 'total_price')
-    readonly_fields = ('subtotal', 'total_price')
+    extra = 0
+    fields = ('item_order', 'product', 'quantity', 'unit_price', 'tax_percentage', 'subtotal', 'total_price', 'product_batch_number', 'product_expiry_date')
+    readonly_fields = ('item_order', 'product', 'quantity', 'unit_price', 'tax_percentage', 'subtotal', 'total_price', 'product_batch_number', 'product_expiry_date')
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(PurchaseOrder)
@@ -34,10 +54,17 @@ class PurchaseOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
     date_hierarchy = 'order_date'
     inlines = [PurchaseOrderItemInline]
     readonly_fields = (
-        'serial_num', 'order_number', 'items_count', 'items_quantity',
-        'subtotal', 'items_discount_total', 'grand_total', 'created_at', 'updated_at'
+        'serial_num', 'order_number', 'supplier', 'target_warehouse', 'order_date',
+        'expected_delivery_date', 'due_date', 'status', 'payment_status', 'delivery_address',
+        'memo', 'stocked_at', 'invoiced_at', 'items_count', 'items_quantity',
+        'subtotal', 'items_discount_total', 'custom_discount_percentage', 'custom_discount_amount',
+        'tax_amount', 'shipping_fees', 'grand_total', 'approved_by', 'approved_at',
+        'rejection_reason', 'created_by', 'updated_by', 'created_at', 'updated_at',
     )
     actions = ['approve_selected_orders', 'mark_as_hold']
+
+    def has_add_permission(self, request):
+        return False
 
     fieldsets = (
         ('بيانات أمر الشراء', {
@@ -85,7 +112,25 @@ class PurchaseOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
 
     @admin.action(description="تعليق أوامر الشراء المحددة (Hold)")
     def mark_as_hold(self, request, queryset):
-        queryset.update(is_hold=True)
+        from accounts.services import AuditLogService
+        updated = 0
+        for order in queryset.filter(is_hold=False):
+            order.is_hold = True
+            order.updated_by = request.user
+            order.save(update_fields=['is_hold', 'updated_by', 'updated_at'])
+            AuditLogService.log(
+                action_type='PURCHASE_ORDER_UPDATED',
+                module='purchases',
+                actor=request.user,
+                record_id=order.pk,
+                record_name=order.order_number,
+                previous_values={'is_hold': False},
+                new_values={'is_hold': True, 'source': 'django_admin'},
+                description=f"تعليق أمر الشراء {order.order_number} من لوحة الإدارة",
+                request=request,
+            )
+            updated += 1
+        self.message_user(request, f"تم تعليق {updated} أمر شراء بنجاح.")
 
 
 @admin.register(PurchaseOrderItem)
@@ -105,7 +150,14 @@ class PurchaseReturnOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdm
     search_fields = ('order_number', 'supplier__name')
     date_hierarchy = 'order_date'
     inlines = [PurchaseReturnOrderItemInline]
-    readonly_fields = ('serial_num', 'order_number', 'items_count', 'items_quantity', 'subtotal', 'grand_total', 'created_at', 'updated_at')
+    readonly_fields = (
+        'serial_num', 'order_number', 'purchase_order', 'supplier', 'warehouse', 'order_date',
+        'status', 'memo', 'items_count', 'items_quantity', 'subtotal', 'tax_amount', 'grand_total',
+        'approved_by', 'approved_at', 'created_by', 'updated_by', 'created_at', 'updated_at',
+    )
+
+    def has_add_permission(self, request):
+        return False
 
     def status_badge(self, obj):
         mapping = {

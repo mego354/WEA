@@ -10,16 +10,36 @@ from master_data.admin_mixins import ControlledServiceDeleteAdminMixin, Immutabl
 
 class SalesOrderItemInline(admin.TabularInline):
     model = SalesOrderItem
-    extra = 1
-    fields = ('product', 'quantity', 'unit_price', 'discount_percentage', 'subtotal')
-    readonly_fields = ('subtotal',)
+    extra = 0
+    fields = ('product', 'quantity', 'unit_price', 'discount_percentage', 'discount_amount', 'tax_percentage', 'subtotal')
+    readonly_fields = ('product', 'quantity', 'unit_price', 'discount_percentage', 'discount_amount', 'tax_percentage', 'subtotal')
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 class SalesReturnOrderItemInline(admin.TabularInline):
     model = SalesReturnOrderItem
-    extra = 1
-    fields = ('product', 'quantity', 'unit_price', 'subtotal', 'batch_number', 'expiry_date')
-    readonly_fields = ('subtotal',)
+    extra = 0
+    fields = ('product', 'quantity', 'unit_price', 'discount_percentage', 'tax_percentage', 'condition', 'subtotal', 'batch_number', 'expiry_date')
+    readonly_fields = ('product', 'quantity', 'unit_price', 'discount_percentage', 'tax_percentage', 'condition', 'subtotal', 'batch_number', 'expiry_date')
+    can_delete = False
+
+    def has_add_permission(self, request, obj=None):
+        return False
+
+    def has_change_permission(self, request, obj=None):
+        return False
+
+    def has_delete_permission(self, request, obj=None):
+        return False
 
 
 @admin.register(SalesOrder)
@@ -38,8 +58,17 @@ class SalesOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
     search_fields = ('order_number', 'serial_num', 'customer__name', 'customer__code', 'notes')
     date_hierarchy = 'order_date'
     inlines = [SalesOrderItemInline]
-    readonly_fields = ('serial_num', 'order_number', 'subtotal', 'items_discount_total', 'custom_discount_amount', 'grand_total', 'created_at', 'updated_at')
+    readonly_fields = (
+        'serial_num', 'order_number', 'customer', 'delivery_address', 'source_warehouse',
+        'order_date', 'delivery_date', 'due_date', 'status', 'payment_status', 'memo',
+        'subtotal', 'items_discount_total', 'custom_discount_percentage', 'custom_discount_amount',
+        'tax_amount', 'shipping_fees', 'grand_total',
+        'approved_by', 'approved_at', 'rejection_reason', 'created_by', 'created_at', 'updated_at',
+    )
     actions = ['approve_selected_orders']
+
+    def has_add_permission(self, request):
+        return False
 
     fieldsets = (
         ('معلومات أمر البيع', {
@@ -256,6 +285,14 @@ class SalesReturnOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin)
     search_fields = ('order_number', 'customer__name')
     date_hierarchy = 'order_date'
     inlines = [SalesReturnOrderItemInline]
+    readonly_fields = (
+        'serial_num', 'order_number', 'sales_order', 'customer', 'target_warehouse',
+        'order_date', 'status', 'memo', 'subtotal', 'discount_total', 'tax_amount', 'grand_total',
+        'approved_by', 'approved_at', 'created_by', 'updated_by', 'created_at', 'updated_at',
+    )
+
+    def has_add_permission(self, request):
+        return False
 
 
 @admin.register(SalesReturnOrderItem)

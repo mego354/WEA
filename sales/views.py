@@ -12,6 +12,7 @@ from django.urls import reverse
 from django.core.paginator import Paginator
 from master_data.pagination_utils import paginate_queryset
 from master_data.excel_utils import export_to_excel_response
+from master_data.validation_utils import parse_decimal_input, parse_positive_integer_quantity
 from master_data.models import Area
 from contacts.constants import CUSTOMER_CATEGORIES
 from contacts.views import contact_detail, contact_create, contact_edit
@@ -381,25 +382,7 @@ def sales_order_create(request):
         quantities = request.POST.getlist('quantity[]')
         unit_prices = request.POST.getlist('unit_price[]')
         discounts = request.POST.getlist('discount_percentage[]')
-
-        items_data = []
-        for i in range(len(product_ids)):
-            p_id = product_ids[i]
-            if not p_id:
-                continue
-            prod = Product.objects.filter(id=p_id).first()
-            if not prod:
-                continue
-            qty = Decimal(quantities[i] or '1')
-            price = Decimal(unit_prices[i] or '0')
-            disc = Decimal(discounts[i] or '0') if i < len(discounts) else Decimal('0')
-
-            items_data.append({
-                'product': prod,
-                'quantity': qty,
-                'unit_price': price,
-                'discount_percentage': disc,
-            })
+        taxes = request.POST.getlist('tax_percentage[]')
 
         from accounts.services import is_representative, get_representative_warehouse
         is_rep = is_representative(request.user)
@@ -424,8 +407,9 @@ def sales_order_create(request):
                 sub_items.append({
                     'product_id': p_id,
                     'quantity': quantities[idx] if idx < len(quantities) else '1',
-                    'unit_price': unit_prices[idx] if idx < len(unit_prices) else '0',
-                    'discount_percentage': discounts[idx] if idx < len(discounts) else '0',
+                    'unit_price': unit_prices[idx] if idx < len(unit_prices) else '',
+                    'discount_percentage': discounts[idx] if idx < len(discounts) else '0.00',
+                    'tax_percentage': taxes[idx] if idx < len(taxes) else '0.00',
                 })
             customers_qs = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales')
             customers = get_bounded_select_options(customers_qs, selected_id=customer_id, limit=100)
@@ -442,6 +426,66 @@ def sales_order_create(request):
                 'submitted_items': sub_items,
             }
             return render(request, 'sales/sales_order_create.html', ctx)
+
+        items_data = []
+        try:
+            parsed_custom_disc = parse_decimal_input(
+                custom_discount_percentage,
+                field_label="نسبة الخصم الإضافي",
+                required=False,
+                default=Decimal('0.00'),
+                max_value=Decimal('100.00'),
+                quantize_to=Decimal('0.01'),
+            )
+            parsed_shipping = parse_decimal_input(
+                shipping_fees,
+                field_label="مصاريف الشحن",
+                required=False,
+                default=Decimal('0.00'),
+                quantize_to=Decimal('0.01'),
+            )
+            for i in range(len(product_ids)):
+                p_id = product_ids[i]
+                if not p_id:
+                    continue
+                prod = Product.objects.filter(id=p_id).first()
+                if not prod:
+                    continue
+                qty = parse_positive_integer_quantity(
+                    quantities[i] if i < len(quantities) else '',
+                    item_label=prod.name,
+                )
+                price = parse_decimal_input(
+                    unit_prices[i] if i < len(unit_prices) else '',
+                    field_label=f"سعر الوحدة للصنف '{prod.name}'",
+                    required=True,
+                    quantize_to=Decimal('0.01'),
+                )
+                disc = parse_decimal_input(
+                    discounts[i] if i < len(discounts) else '',
+                    field_label=f"نسبة الخصم للصنف '{prod.name}'",
+                    required=False,
+                    default=Decimal('0.00'),
+                    max_value=Decimal('100.00'),
+                    quantize_to=Decimal('0.01'),
+                )
+                tax_pct = parse_decimal_input(
+                    taxes[i] if i < len(taxes) else '',
+                    field_label=f"نسبة الضريبة للصنف '{prod.name}'",
+                    required=False,
+                    default=Decimal('0.00'),
+                    max_value=Decimal('100.00'),
+                    quantize_to=Decimal('0.01'),
+                )
+                items_data.append({
+                    'product': prod,
+                    'quantity': qty,
+                    'unit_price': price,
+                    'discount_percentage': disc,
+                    'tax_percentage': tax_pct,
+                })
+        except ValidationError as e:
+            return render_form_error(str(e.message if hasattr(e, 'message') else '; '.join(e.messages)))
 
         if user_rep_wh:
             if warehouse_id and str(warehouse_id) != str(user_rep_wh.id):
@@ -477,8 +521,8 @@ def sales_order_create(request):
                 user=request.user,
                 delivery_date=delivery_date,
                 due_date=due_date,
-                custom_discount_percentage=Decimal(custom_discount_percentage),
-                shipping_fees=Decimal(shipping_fees),
+                custom_discount_percentage=parsed_custom_disc,
+                shipping_fees=parsed_shipping,
                 notes=notes
             )
             if request.FILES.getlist('attachments'):
@@ -528,6 +572,9 @@ def sales_order_edit(request, pk):
         messages.error(request, "لا يمكن تعديل أمر بيع ملغي.")
         return redirect('sales_order_detail', pk=order.pk)
 
+    existing_prod_ids = list(order.items.values_list('product_id', flat=True))
+    existing_tax_by_prod = {oi.product_id: oi.tax_percentage for oi in order.items.all()}
+
     if request.method == 'POST':
         customer_id = request.POST.get('customer')
         warehouse_id = request.POST.get('warehouse')
@@ -542,37 +589,10 @@ def sales_order_edit(request, pk):
         quantities = request.POST.getlist('quantity[]')
         unit_prices = request.POST.getlist('unit_price[]')
         discounts = request.POST.getlist('discount_percentage[]')
-
-        items_data = []
-        for i in range(len(product_ids)):
-            p_id = product_ids[i]
-            if not p_id:
-                continue
-            prod = Product.objects.filter(id=p_id).first()
-            if not prod:
-                continue
-            qty = Decimal(quantities[i] or '1')
-            price = Decimal(unit_prices[i] or '0')
-            disc = Decimal(discounts[i] or '0') if i < len(discounts) else Decimal('0')
-
-            items_data.append({
-                'product': prod,
-                'quantity': qty,
-                'unit_price': price,
-                'discount_percentage': disc,
-            })
+        taxes = request.POST.getlist('tax_percentage[]')
 
         from accounts.services import get_representative_warehouse
         rep_wh = get_representative_warehouse(request.user)
-
-        if warehouse_id:
-            warehouse = get_object_or_404(Warehouse, id=warehouse_id)
-            if not can_user_access_object(request.user, warehouse, 'operate'):
-                return render_forbidden_response(request, "لا يمكنك إجراء مبيعات من مخزن خارج نطاق صلاحيتك.")
-        elif rep_wh:
-            warehouse = rep_wh
-        else:
-            warehouse = order.source_warehouse
 
         def render_form_error(err_text):
             messages.error(request, err_text)
@@ -581,10 +601,11 @@ def sales_order_edit(request, pk):
                 if not p_id:
                     continue
                 sub_items.append({
-                    'product_id': p_id,
+                    'product_id': str(p_id),
                     'quantity': quantities[idx] if idx < len(quantities) else '1',
-                    'unit_price': unit_prices[idx] if idx < len(unit_prices) else '0',
-                    'discount_percentage': discounts[idx] if idx < len(discounts) else '0',
+                    'unit_price': unit_prices[idx] if idx < len(unit_prices) else '',
+                    'discount_percentage': discounts[idx] if idx < len(discounts) else '0.00',
+                    'tax_percentage': taxes[idx] if idx < len(taxes) else '0.00',
                 })
             customers = get_bounded_select_options(
                 ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales'),
@@ -598,10 +619,10 @@ def sales_order_edit(request, pk):
                 selected_id=warehouse_id,
                 limit=100,
             )
-            from accounts.services import is_representative, get_representative_warehouse
+            from accounts.services import is_representative
             is_rep_ctx = is_representative(request.user)
             user_rep_wh_ctx = get_representative_warehouse(request.user) if is_rep_ctx else None
-            products = Product.objects.filter(is_active=True, sellable=True)
+            products = Product.objects.filter(Q(is_active=True) | Q(id__in=existing_prod_ids)).distinct().order_by('name')
             ctx = {
                 'order': order,
                 'customers': customers,
@@ -623,6 +644,79 @@ def sales_order_edit(request, pk):
             }
             return render(request, 'sales/sales_order_edit.html', ctx)
 
+        items_data = []
+        try:
+            parsed_custom_disc = parse_decimal_input(
+                custom_discount_percentage,
+                field_label="نسبة الخصم الإضافي",
+                required=False,
+                default=Decimal('0.00'),
+                max_value=Decimal('100.00'),
+                quantize_to=Decimal('0.01'),
+            )
+            parsed_shipping = parse_decimal_input(
+                shipping_fees,
+                field_label="مصاريف الشحن",
+                required=False,
+                default=Decimal('0.00'),
+                quantize_to=Decimal('0.01'),
+            )
+            for i in range(len(product_ids)):
+                p_id = product_ids[i]
+                if not p_id:
+                    continue
+                prod = Product.objects.filter(id=p_id).first()
+                if not prod:
+                    continue
+                qty = parse_positive_integer_quantity(
+                    quantities[i] if i < len(quantities) else '',
+                    item_label=prod.name,
+                )
+                price = parse_decimal_input(
+                    unit_prices[i] if i < len(unit_prices) else '',
+                    field_label=f"سعر الوحدة للصنف '{prod.name}'",
+                    required=True,
+                    quantize_to=Decimal('0.01'),
+                )
+                disc = parse_decimal_input(
+                    discounts[i] if i < len(discounts) else '',
+                    field_label=f"نسبة الخصم للصنف '{prod.name}'",
+                    required=False,
+                    default=Decimal('0.00'),
+                    max_value=Decimal('100.00'),
+                    quantize_to=Decimal('0.01'),
+                )
+                if i < len(taxes):
+                    tax_pct = parse_decimal_input(
+                        taxes[i],
+                        field_label=f"نسبة الضريبة للصنف '{prod.name}'",
+                        required=False,
+                        default=Decimal('0.00'),
+                        max_value=Decimal('100.00'),
+                        quantize_to=Decimal('0.01'),
+                    )
+                else:
+                    tax_pct = existing_tax_by_prod.get(prod.id, Decimal('0.00'))
+
+                items_data.append({
+                    'product': prod,
+                    'quantity': qty,
+                    'unit_price': price,
+                    'discount_percentage': disc,
+                    'tax_percentage': tax_pct,
+                })
+        except ValidationError as e:
+            return render_form_error(str(e.message if hasattr(e, 'message') else '; '.join(e.messages)))
+
+        if warehouse_id:
+            warehouse = get_object_or_404(Warehouse, id=warehouse_id)
+            if not can_user_access_object(request.user, warehouse, 'operate'):
+                return render_forbidden_response(request, "لا يمكنك إجراء مبيعات من مخزن خارج نطاق صلاحيتك.")
+        elif rep_wh:
+            warehouse = rep_wh
+        else:
+            warehouse = order.source_warehouse
+
         if not customer_id:
             return render_form_error("يرجى تحديد العميل.")
 
@@ -642,8 +736,8 @@ def sales_order_edit(request, pk):
                 user=request.user,
                 delivery_date=delivery_date,
                 due_date=due_date,
-                custom_discount_percentage=Decimal(custom_discount_percentage),
-                shipping_fees=Decimal(shipping_fees),
+                custom_discount_percentage=parsed_custom_disc,
+                shipping_fees=parsed_shipping,
                 notes=notes,
                 validate_stock=True,
             )
@@ -671,7 +765,7 @@ def sales_order_edit(request, pk):
         selected_id=order.source_warehouse_id,
         limit=100,
     )
-    products = Product.objects.filter(is_active=True)
+    products = Product.objects.filter(Q(is_active=True) | Q(id__in=existing_prod_ids)).distinct().order_by('name')
 
     context = {
         'order': order,
@@ -2480,7 +2574,7 @@ def sales_return_order_detail(request, pk):
 
 @require_permission(['sales:returns/edit', 'sales:returns/manage'])
 def sales_return_order_edit(request, pk):
-    """Net-delta editing view for a SalesReturnOrder."""
+    """Net-delta editing view for both linked and standalone SalesReturnOrders."""
     return_order = get_object_or_404(
         SalesReturnOrder.objects.select_related('customer', 'sales_order', 'target_warehouse')
         .prefetch_related('items__product', 'items__original_item', 'sales_order__items__product'),
@@ -2493,26 +2587,48 @@ def sales_return_order_edit(request, pk):
         return redirect('sales_return_order_detail', pk=return_order.pk)
 
     parent_order = return_order.sales_order
-    existing_by_orig = {it.original_item_id: it for it in return_order.items.all() if it.original_item_id}
+    is_standalone = parent_order is None
 
-    # Build parent order lines with max_returnable excluding this return_order
     editable_lines = []
-    for oi in parent_order.items.select_related('product').all():
-        other_ret = SalesReturnOrderItem.objects.filter(
-            order__sales_order=parent_order,
-            original_item=oi
-        ).exclude(order=return_order).exclude(order__status__in=['cancelled', 'rejected']).aggregate(
-            s=Sum('quantity')
-        )['s'] or Decimal('0.00')
-        max_ret = max(Decimal('0.00'), oi.quantity - other_ret)
-        cur = existing_by_orig.get(oi.id)
-        editable_lines.append({
-            'original_item': oi,
-            'current_qty': int(cur.quantity) if cur else 0,
-            'current_condition': cur.condition if cur else 'resalable',
-            'current_batch': cur.batch_number if cur else '',
-            'max_returnable': int(max_ret),
-        })
+    if parent_order is not None:
+        existing_by_orig = {it.original_item_id: it for it in return_order.items.all() if it.original_item_id}
+        for oi in parent_order.items.select_related('product').all():
+            other_ret = SalesReturnOrderItem.objects.filter(
+                order__sales_order=parent_order,
+                original_item=oi
+            ).exclude(order=return_order).exclude(order__status__in=['cancelled', 'rejected']).aggregate(
+                s=Sum('quantity')
+            )['s'] or Decimal('0.00')
+            max_ret = max(Decimal('0.00'), oi.quantity - other_ret)
+            cur = existing_by_orig.get(oi.id)
+            editable_lines.append({
+                'original_item': oi,
+                'original_item_id': oi.id,
+                'product': oi.product,
+                'current_qty': int(cur.quantity) if cur else 0,
+                'unit_price': oi.unit_price,
+                'discount_percentage': oi.discount_percentage,
+                'tax_percentage': oi.tax_percentage,
+                'current_condition': cur.condition if cur else 'resalable',
+                'current_batch': cur.batch_number if cur else '',
+                'current_expiry': cur.expiry_date.strftime('%Y-%m-%d') if (cur and cur.expiry_date) else '',
+                'max_returnable': int(max_ret),
+            })
+    else:
+        for cur in return_order.items.select_related('product').all():
+            editable_lines.append({
+                'original_item': None,
+                'original_item_id': None,
+                'product': cur.product,
+                'current_qty': int(cur.quantity),
+                'unit_price': cur.unit_price,
+                'discount_percentage': cur.discount_percentage,
+                'tax_percentage': cur.tax_percentage,
+                'current_condition': cur.condition or 'resalable',
+                'current_batch': cur.batch_number or '',
+                'current_expiry': cur.expiry_date.strftime('%Y-%m-%d') if cur.expiry_date else '',
+                'max_returnable': None,
+            })
 
     warehouses = get_bounded_select_options(
         ScopeResolutionService.get_scoped_choices(request.user, 'warehouses', 'sales'),
@@ -2526,33 +2642,117 @@ def sales_return_order_edit(request, pk):
         notes = request.POST.get('notes', '').strip()
 
         orig_ids = request.POST.getlist('original_item_id[]')
+        prod_ids = request.POST.getlist('product_id[]')
         qtys = request.POST.getlist('quantity[]')
+        prices = request.POST.getlist('unit_price[]')
+        discounts = request.POST.getlist('discount_percentage[]')
+        taxes = request.POST.getlist('tax_percentage[]')
         conditions = request.POST.getlist('condition[]')
         batches = request.POST.getlist('batch_number[]')
+        expiries = request.POST.getlist('expiry_date[]')
 
         target_wh = get_object_or_404(Warehouse, id=wh_id) if wh_id else return_order.target_warehouse
         if not can_user_access_object(request.user, target_wh, 'operate'):
             return render_forbidden_response(request, "غير مصرح لك باستخدام هذا المخزن.")
 
-        items_data = []
-        for idx, oid in enumerate(orig_ids):
-            if not oid:
-                continue
-            raw_q = (qtys[idx] if idx < len(qtys) else '0').strip()
-            try:
-                q_dec = Decimal(raw_q or '0')
-            except Exception:
-                q_dec = Decimal('0')
-            if q_dec <= Decimal('0'):
-                continue
-            items_data.append({
-                'original_item_id': int(oid),
-                'quantity': q_dec,
-                'condition': conditions[idx] if idx < len(conditions) else 'resalable',
-                'batch_number': batches[idx].strip() if idx < len(batches) else '',
-            })
+        def render_sr_error(err_text):
+            messages.error(request, err_text)
+            submitted_lines = []
+            for idx, line in enumerate(editable_lines):
+                updated_line = dict(line)
+                if idx < len(qtys):
+                    updated_line['current_qty'] = qtys[idx]
+                if is_standalone:
+                    if idx < len(prices):
+                        updated_line['unit_price'] = prices[idx]
+                    if idx < len(discounts):
+                        updated_line['discount_percentage'] = discounts[idx]
+                    if idx < len(taxes):
+                        updated_line['tax_percentage'] = taxes[idx]
+                if idx < len(conditions):
+                    updated_line['current_condition'] = conditions[idx]
+                if idx < len(batches):
+                    updated_line['current_batch'] = batches[idx]
+                if idx < len(expiries):
+                    updated_line['current_expiry'] = expiries[idx]
+                submitted_lines.append(updated_line)
+            return render(request, 'sales/sales_return_order_edit.html', {
+                'return_order': return_order,
+                'is_standalone': is_standalone,
+                'editable_lines': submitted_lines,
+                'warehouses': warehouses,
+                'form_data': {
+                    'target_warehouse': wh_id or str(return_order.target_warehouse_id or ''),
+                    'order_date': str(order_date or ''),
+                    'notes': notes,
+                },
+            }, status=400)
 
+        items_data = []
         try:
+            row_count = len(orig_ids) if not is_standalone else len(prod_ids)
+            for idx in range(row_count):
+                raw_q = (qtys[idx] if idx < len(qtys) else '0').strip()
+                if not raw_q:
+                    continue
+                q_dec = parse_positive_integer_quantity(raw_q, allow_zero=True)
+                if q_dec <= Decimal('0'):
+                    continue
+                exp_val = expiries[idx].strip() if (idx < len(expiries) and expiries[idx]) else None
+                cond_val = conditions[idx] if idx < len(conditions) else 'resalable'
+                batch_val = batches[idx].strip() if idx < len(batches) else ''
+
+                if not is_standalone:
+                    oid = orig_ids[idx] if idx < len(orig_ids) else ''
+                    if not oid:
+                        continue
+                    items_data.append({
+                        'original_item_id': int(oid),
+                        'quantity': q_dec,
+                        'condition': cond_val,
+                        'batch_number': batch_val,
+                        'expiry_date': exp_val,
+                    })
+                else:
+                    pid = prod_ids[idx] if idx < len(prod_ids) else ''
+                    if not pid:
+                        continue
+                    prod = Product.objects.filter(id=pid).first()
+                    if not prod:
+                        raise ValidationError("أحد المنتجات المحددة غير صالح.")
+                    price_val = parse_decimal_input(
+                        prices[idx] if idx < len(prices) else '',
+                        field_label=f"سعر الوحدة للصنف '{prod.name}'",
+                        required=True,
+                        quantize_to=Decimal('0.01'),
+                    )
+                    disc_val = parse_decimal_input(
+                        discounts[idx] if idx < len(discounts) else '',
+                        field_label=f"نسبة الخصم للصنف '{prod.name}'",
+                        required=False,
+                        default=Decimal('0.00'),
+                        max_value=Decimal('100.00'),
+                        quantize_to=Decimal('0.01'),
+                    )
+                    tax_val = parse_decimal_input(
+                        taxes[idx] if idx < len(taxes) else '',
+                        field_label=f"نسبة الضريبة للصنف '{prod.name}'",
+                        required=False,
+                        default=Decimal('0.00'),
+                        max_value=Decimal('100.00'),
+                        quantize_to=Decimal('0.01'),
+                    )
+                    items_data.append({
+                        'product': prod,
+                        'quantity': q_dec,
+                        'unit_price': price_val,
+                        'discount_percentage': disc_val,
+                        'tax_percentage': tax_val,
+                        'condition': cond_val,
+                        'batch_number': batch_val,
+                        'expiry_date': exp_val,
+                    })
+
             SalesReturnOrderService.update_return_order(
                 return_order=return_order,
                 items_data=items_data,
@@ -2564,10 +2764,11 @@ def sales_return_order_edit(request, pk):
             messages.success(request, f"تم تعديل مرتجع المبيعات {return_order.order_number} وتسوية المخزن وحساب العميل بنجاح.")
             return redirect('sales_return_order_detail', pk=return_order.pk)
         except ValidationError as e:
-            messages.error(request, str(e.message if hasattr(e, 'message') else e))
+            return render_sr_error(str(e.message if hasattr(e, 'message') else '; '.join(e.messages)))
 
     return render(request, 'sales/sales_return_order_edit.html', {
         'return_order': return_order,
+        'is_standalone': is_standalone,
         'editable_lines': editable_lines,
         'warehouses': warehouses,
     })

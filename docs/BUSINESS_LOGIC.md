@@ -497,3 +497,20 @@ All 8 standalone operational/financial reports (`reports/services.py`, `reports/
   - **Excel**: Single `قائمة التغطية` worksheet with `المجموعة` column, sorted by Account Group, top group-summary table, and formula-injection protection.
   - **PDF**: Visually separated group banners with account counts, repeated headers (`repeatRows=1`), and `صفحة X من Y` footer.
 - **Global Configuration**: All `ReportDefinition` changes in `/settings/reports/` apply globally to all authorized users (`created_by`/`updated_by` are audit-only). Built-in reports can be renamed, customized, reordered, or disabled, but never permanently deleted.
+
+
+## Sales/Purchase Editing, Return Pricing Lock & Per-Representative Statistics Rules
+
+- **Locale-Safe Financial Editing (`LANGUAGE_CODE = 'ar'`)**:
+  - All Sales/Purchase Order & Return edit/create forms and Collection edit serialize numeric input values and `data-*` attributes with dot decimals (`|unlocalize` / `|stringformat:'.2f'`) and validate POSTed values via `parse_decimal_input()`.
+  - Editing orders/returns resets `discount_amount` and `custom_discount_amount` cleanly when discount percentages change (including `>0% -> 0%`).
+  - `PurchaseOrderService.update_order` excludes reversed payments (`is_reversed=False`), uses `return_order__in` for active return checks, resolves the posted purchase invoice via `get_posted_invoice_transaction()` / `find_existing_purchase_order_transaction()` (never overwriting payment debit `VendorTransaction`s), syncs `VendorInstallment`, and quantizes WAC (`ROUND_HALF_UP`).
+  - `SalesOrderService.update_order` refreshes `CustomerAccount.overdue_balance` / `due_this_month_balance` and updates `CustomerTransaction.due_date`.
+- **Return Pricing Policy**:
+  - **Linked Returns** (`sales_order` / `purchase_order` set): `unit_price`, `discount_percentage`, and `tax_percentage` are locked server-side to the original order item.
+  - **Standalone Returns** (`sales_order=None` / `purchase_order=None`, including historical imported returns): `SalesReturnOrderService.update_return_order` and `PurchaseReturnOrderService.update_return_order` allow editing supported price/discount/tax/expiry fields with full validation and net-delta stock/ledger reconciliation.
+- **Per-Representative Report Statistics**:
+  - **Zero-activity population rule**: When no explicit `rep` filter is selected, only representatives with activity in the filtered dataset are included. When `rep` IS explicitly selected, all selected representatives (including zero-activity ones) are included.
+  - Single-representative reports omit the redundant breakdown table.
+  - **Non-additive overall totals**: The `summary_row` displays true deduplicated overall totals (`working_days`, `eligible_accounts`, `visited_accounts`, `coverage_pct`), accompanied by an explicit Arabic footnote explaining why per-rep sums may differ from deduplicated team totals on shared bricks/accounts.
+- **ReportDefinition Defaults**: Editing a `ReportDefinition` in `/settings/reports/<pk>/edit/` preserves existing `default_filters` (`period`, `account_status`) unless explicitly changed, and `ReportDefinition.clean()` validates both keys and values.

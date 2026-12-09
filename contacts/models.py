@@ -180,6 +180,14 @@ class Contact(models.Model):
         except ValidationError as ve:
             errors.update(ve.message_dict)
 
+        if self.area_id and self.area and self.area.parent_id is not None:
+            errors['area'] = "يجب اختيار محافظة / منطقة رئيسية صالحة."
+        if self.brick_id and self.brick:
+            if self.brick.parent_id is None:
+                errors['brick'] = "يجب اختيار منطقة فرعية (Brick) صالحة تابعة لمحافظة."
+            elif self.area_id and self.brick.parent_id != self.area_id:
+                errors['brick'] = "المنطقة الفرعية المحددة لا تنتمي إلى المحافظة المختارة."
+
         if errors:
             raise ValidationError(errors)
 
@@ -304,6 +312,19 @@ class ContactAddress(models.Model):
 
     def __str__(self):
         return f"{self.title} - {self.contact.name}"
+
+    def clean(self):
+        super().clean()
+        errors = {}
+        if self.area_id and self.area and self.area.parent_id is not None:
+            errors['area'] = "يجب اختيار محافظة / منطقة رئيسية صالحة."
+        if self.brick_id and self.brick:
+            if self.brick.parent_id is None:
+                errors['brick'] = "يجب اختيار منطقة فرعية (Brick) صالحة تابعة لمحافظة."
+            elif self.area_id and self.brick.parent_id != self.area_id:
+                errors['brick'] = "المنطقة الفرعية المحددة لا تنتمي إلى المحافظة المختارة."
+        if errors:
+            raise ValidationError(errors)
 
     def save(self, *args, **kwargs):
         super().save(*args, **kwargs)

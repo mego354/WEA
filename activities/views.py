@@ -2546,7 +2546,7 @@ def visit_detail(request, pk):
     """
     visit = get_object_or_404(
         Visit.objects.select_related(
-            'contact', 'contact__area', 'contact_address', 'contact_address__area', 'contact_address__brick',
+            'contact', 'contact__area', 'contact__brick', 'contact_address', 'contact_address__area', 'contact_address__brick',
             'template', 'owner', 'approved_by', 'created_by', 'bypassed_by', 'last_edited_by',
         ).prefetch_related(
             'samples__product', 'expenses', 'detailed_products', 'template__questions',
@@ -2988,12 +2988,23 @@ def visit_detail(request, pk):
     elif visit.customer_latitude_snapshot is not None and visit.customer_longitude_snapshot is not None:
         visit_target_lat = visit.customer_latitude_snapshot
         visit_target_lng = visit.customer_longitude_snapshot
-    else:
+    elif visit.contact_id and getattr(visit, 'contact', None):
         visit_target_lat = visit.contact.latitude
         visit_target_lng = visit.contact.longitude
+    else:
+        visit_target_lat = None
+        visit_target_lng = None
+
+    can_view_contact = bool(
+        visit.contact_id
+        and getattr(visit, 'contact', None) is not None
+        and has_perm_or_admin(request.user, 'contacts:contacts/view')
+        and can_user_access_object(request.user, visit.contact, 'view')
+    )
 
     return render(request, 'activities/visit_detail.html', {
         'visit': visit,
+        'can_view_contact': can_view_contact,
         'contact_addresses': contact_addresses,
         'contact_addresses_json': json.dumps(contact_addresses),
         'visit_target_lat': visit_target_lat,

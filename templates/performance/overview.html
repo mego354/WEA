@@ -458,11 +458,13 @@
                     <div class="text-[10px] text-slate-500 font-bold">المصروفات</div>
                     <div class="text-sm font-black text-slate-900 font-mono mt-0.5">{{ current.expenses_total|floatformat:0 }} ج.م</div>
                 </div>
-                {% if can_view_sales %}
+                {% if can_view_orders %}
                 <div class="p-2.5 rounded-xl bg-teal-50/60">
                     <div class="text-[10px] text-teal-700 font-bold">المبيعات ({{ current.sales_count }})</div>
                     <div class="text-sm font-black text-teal-900 font-mono mt-0.5">{{ current.sales_total|floatformat:0 }} ج.م</div>
                 </div>
+                {% endif %}
+                {% if can_view_collections %}
                 <div class="p-2.5 rounded-xl bg-emerald-50/60">
                     <div class="text-[10px] text-emerald-700 font-bold">التحصيلات ({{ current.collections_count }})</div>
                     <div class="text-sm font-black text-emerald-900 font-mono mt-0.5">{{ current.collections_total|floatformat:0 }} ج.م</div>
@@ -497,6 +499,124 @@
             </div>
         </div>
     </div>
+
+    {% if per_rep_stats %}
+    <!-- Per-Representative Visit & Coverage Statistics (Multi-Rep Reports) -->
+    <div id="per-rep-stats-section" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-black text-slate-800 flex items-center gap-2">
+                <span class="material-symbols-outlined text-[#27bebe] text-lg">groups</span>
+                <span>إحصائيات الأداء لكل مندوب ({{ per_rep_stats.rep_count }})</span>
+            </h3>
+            <span class="text-[11px] font-bold text-slate-400">تفصيل حسب المندوب مع الإجمالي العام بدون تكرار</span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-right text-xs whitespace-nowrap">
+                <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                    <tr>
+                        {% for col in per_rep_stats.columns %}
+                        <th class="py-2.5 px-3 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left{% endif %}">{{ col.header }}</th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for r in per_rep_stats.rows %}
+                    <tr class="hover:bg-slate-50">
+                        <td class="py-2.5 px-3 font-bold text-slate-900">{{ r.rep_name }}</td>
+                        <td class="py-2.5 px-3 text-slate-500">{{ r.role_name }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono font-bold text-emerald-700">{{ r.completed_visits }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ r.planned_visits }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ r.unplanned_visits }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono text-rose-600">{{ r.unsuccessful_visits }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ r.working_days }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ r.avg_per_working_day }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ r.eligible_accounts }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono text-emerald-700 font-bold">{{ r.visited_accounts }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono text-amber-700">{{ r.unvisited_accounts }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono font-bold text-[#178c8c]">{{ r.coverage_pct }}%</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ r.plan_adherence_pct }}%</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot class="bg-teal-50/70 font-black border-t-2 border-[#27bebe]/40">
+                    <tr>
+                        <td class="py-2.5 px-3 text-slate-900">{{ per_rep_stats.summary_row.rep_name }}</td>
+                        <td class="py-2.5 px-3 text-slate-500">—</td>
+                        <td class="py-2.5 px-3 text-center font-mono text-emerald-700">{{ per_rep_stats.summary_row.completed_visits }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ per_rep_stats.summary_row.planned_visits }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ per_rep_stats.summary_row.unplanned_visits }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono text-rose-600">{{ per_rep_stats.summary_row.unsuccessful_visits }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ per_rep_stats.summary_row.working_days }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ per_rep_stats.summary_row.avg_per_working_day }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ per_rep_stats.summary_row.eligible_accounts }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono text-emerald-700">{{ per_rep_stats.summary_row.visited_accounts }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono text-amber-700">{{ per_rep_stats.summary_row.unvisited_accounts }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono text-[#178c8c]">{{ per_rep_stats.summary_row.coverage_pct }}%</td>
+                        <td class="py-2.5 px-3 text-center font-mono">{{ per_rep_stats.summary_row.plan_adherence_pct }}%</td>
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+        <div class="px-4 py-2.5 bg-slate-50/80 border-t border-slate-100 text-[11px] text-slate-600">{{ per_rep_stats.footnote }}</div>
+    </div>
+    {% endif %}
+
+    {% if financial_per_rep %}
+    <!-- Per-Representative Financial Statistics (Multi-Rep Reports) -->
+    <div id="financial-per-rep-section" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs overflow-hidden">
+        <div class="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+            <h3 class="text-sm font-black text-slate-800 flex items-center gap-2">
+                <span class="material-symbols-outlined text-[#27bebe] text-lg">payments</span>
+                <span>{{ financial_per_rep.title }} ({{ financial_per_rep.rep_count }})</span>
+            </h3>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-right text-xs whitespace-nowrap">
+                <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
+                    <tr>
+                        {% for col in financial_per_rep.columns %}
+                        <th class="py-2.5 px-3 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left{% endif %}">{{ col.header }}</th>
+                        {% endfor %}
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for r in financial_per_rep.rows %}
+                    <tr class="hover:bg-slate-50">
+                        <td class="py-2.5 px-3 font-bold text-slate-900">{{ r.rep_name }}</td>
+                        {% if can_view_orders %}
+                        <td class="py-2.5 px-3 text-center font-mono">{{ r.orders_count }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono font-bold text-teal-800">{{ r.orders_total|floatformat:2 }}</td>
+                        {% endif %}
+                        {% if can_view_collections %}
+                        <td class="py-2.5 px-3 text-center font-mono">{{ r.collections_count }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono font-bold text-emerald-700">{{ r.collections_total|floatformat:2 }}</td>
+                        {% endif %}
+                        {% if can_view_orders and can_view_collections %}
+                        <td class="py-2.5 px-3 text-center font-mono font-bold text-[#178c8c]">{{ r.collection_rate_pct }}%</td>
+                        {% endif %}
+                    </tr>
+                    {% endfor %}
+                </tbody>
+                <tfoot class="bg-teal-50/70 font-black border-t-2 border-[#27bebe]/40">
+                    <tr>
+                        <td class="py-2.5 px-3 text-slate-900">{{ financial_per_rep.summary_row.rep_name }}</td>
+                        {% if can_view_orders %}
+                        <td class="py-2.5 px-3 text-center font-mono">{{ financial_per_rep.summary_row.orders_count }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono text-teal-800">{{ financial_per_rep.summary_row.orders_total|floatformat:2 }}</td>
+                        {% endif %}
+                        {% if can_view_collections %}
+                        <td class="py-2.5 px-3 text-center font-mono">{{ financial_per_rep.summary_row.collections_count }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono text-emerald-700">{{ financial_per_rep.summary_row.collections_total|floatformat:2 }}</td>
+                        {% endif %}
+                        {% if can_view_orders and can_view_collections %}
+                        <td class="py-2.5 px-3 text-center font-mono text-[#178c8c]">{{ financial_per_rep.summary_row.collection_rate_pct }}%</td>
+                        {% endif %}
+                    </tr>
+                </tfoot>
+            </table>
+        </div>
+    </div>
+    {% endif %}
 
 </div>
 

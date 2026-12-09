@@ -478,8 +478,10 @@ class SalesOrderItem(models.Model):
         disc_amt = Decimal(str(self.discount_amount or '0'))
         tax_pct = Decimal(str(self.tax_percentage or '0'))
 
-        if disc_pct > 0 and disc_amt == Decimal('0.00'):
+        if disc_pct > 0:
             disc_amt = (self.subtotal * (disc_pct / Decimal('100.0'))).quantize(Decimal('0.01'))
+        else:
+            disc_amt = Decimal('0.00') if disc_amt == Decimal('0.00') else disc_amt
 
         self.discount_amount = disc_amt
         after_disc = max(Decimal('0.00'), self.subtotal - disc_amt)
@@ -664,8 +666,10 @@ class SalesReturnOrderItem(models.Model):
         
         disc_pct = Decimal(str(self.discount_percentage or '0'))
         disc_amt = Decimal(str(self.discount_amount or '0'))
-        if disc_pct > 0 and disc_amt == Decimal('0.00'):
+        if disc_pct > 0:
             disc_amt = (self.subtotal * (disc_pct / Decimal('100.0'))).quantize(Decimal('0.01'))
+        else:
+            disc_amt = Decimal('0.00') if disc_amt == Decimal('0.00') else disc_amt
         self.discount_amount = disc_amt
 
         after_disc = max(Decimal('0.00'), self.subtotal - disc_amt)

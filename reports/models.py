@@ -248,6 +248,14 @@ class ReportDefinition(models.Model):
         if unknown_defaults:
             raise ValidationError({'default_filters': f"مفاتيح افتراضية غير مسموحة: {', '.join(sorted(unknown_defaults))}"})
 
+        if 'account_status' in self.default_filters:
+            if self.default_filters['account_status'] not in ('all', 'customer', 'lead'):
+                raise ValidationError({'default_filters': 'قيمة default_filters.account_status غير صالحة.'})
+        if 'period' in self.default_filters:
+            from master_data.date_filter_utils import PRESET_LABELS_AR
+            if self.default_filters['period'] not in PRESET_LABELS_AR:
+                raise ValidationError({'default_filters': 'قيمة default_filters.period غير صالحة.'})
+
     def delete(self, *args, **kwargs):
         from django.core.exceptions import ValidationError
         if self.is_builtin:

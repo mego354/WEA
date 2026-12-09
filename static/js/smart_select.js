@@ -73,25 +73,30 @@
     }
 
     function getPlaceholderText(selectEl) {
-        const explicit = selectEl.getAttribute('data-placeholder');
-        if (explicit) return explicit;
         for (let i = 0; i < selectEl.options.length; i++) {
             const opt = selectEl.options[i];
             if (opt.value === '') {
-                return opt.textContent.trim() || 'اختر...';
+                const liveText = opt.textContent.trim();
+                if (liveText) return liveText;
             }
         }
+        const explicit = selectEl.getAttribute('data-placeholder');
+        if (explicit) return explicit;
         return 'اختر...';
     }
 
     class SmartSelectInstance {
         constructor(selectEl) {
             this.select = selectEl;
+            this._origInlineStyle = selectEl.getAttribute('style');
+            this._origTabIndex = selectEl.getAttribute('tabindex');
+            this._origAriaHidden = selectEl.getAttribute('aria-hidden');
             this.searchUrl = selectEl.getAttribute('data-search-url') || '';
             this.placeholder = getPlaceholderText(selectEl);
             this.searchPlaceholder = selectEl.getAttribute('data-search-placeholder') || 'ابحث بالاسم أو الكود أو الرقم...';
             this.minChars = parseInt(selectEl.getAttribute('data-min-chars') || '0', 10) || 0;
             this.isOpen = false;
+            this.isDestroyed = false;
             this.activeIndex = -1;
             this.debounceTimer = null;
             this.abortController = null;
@@ -241,12 +246,26 @@
             });
 
             this.trigger.addEventListener('keydown', (e) => {
+                if (this.isOpen && e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.close(true);
+                    return;
+                }
                 if (this.select.disabled) return;
                 if (['Enter', ' ', 'ArrowDown', 'ArrowUp'].includes(e.key)) {
                     e.preventDefault();
                     if (!this.isOpen) {
                         this.open();
                     }
+                }
+            });
+
+            this.dropdown.addEventListener('keydown', (e) => {
+                if (this.isOpen && e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.close(true);
                 }
             });
 
@@ -257,6 +276,7 @@
             this.searchInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Escape') {
                     e.preventDefault();
+                    e.stopPropagation();
                     this.close(true);
                 } else if (e.key === 'ArrowDown') {
                     e.preventDefault();
@@ -277,22 +297,24 @@
             });
 
             // Sync if another script changes select.value
-            this.select.addEventListener('change', () => {
+            this._onSelectChange = () => {
                 if (this.suppressNextSelectSync) {
                     this.suppressNextSelectSync = false;
                     return;
                 }
                 this.syncFromSelect();
-            });
+            };
+            this.select.addEventListener('change', this._onSelectChange);
 
             // Show custom invalid styling + open dropdown on failed HTML5 validation
-            this.select.addEventListener('invalid', (e) => {
+            this._onSelectInvalid = (e) => {
                 e.preventDefault();
                 this.trigger.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
                 if (!this.select.disabled) {
                     this.open();
                 }
-            });
+            };
+            this.select.addEventListener('invalid', this._onSelectInvalid);
 
             // Close when clicking outside
             this._onDocClick = (e) => {
@@ -302,6 +324,15 @@
             };
             document.addEventListener('click', this._onDocClick);
 
+            this._onDocKeydownCapture = (e) => {
+                if (this.isOpen && e.key === 'Escape') {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    this.close(true);
+                }
+            };
+            document.addEventListener('keydown', this._onDocKeydownCapture, true);
+
             this._onViewportChange = () => {
                 if (this.isOpen) {
                     this._positionDropdown();
@@ -310,13 +341,14 @@
             window.addEventListener('scroll', this._onViewportChange, true);
             window.addEventListener('resize', this._onViewportChange);
 
-            // Watch dynamic <option> changes / visibility toggles (coalesced per animation frame)
+            // Watch dynamic <option> changes / visibility toggles / validation error classes (coalesced per animation frame)
             if (typeof MutationObserver !== 'undefined') {
                 this._observerRaf = null;
                 this._observer = new MutationObserver(() => {
-                    if (this._observerRaf) return;
+                    if (this._observerRaf || this.isDestroyed) return;
                     const flush = () => {
                         this._observerRaf = null;
+                        if (this.isDestroyed) return;
                         this.syncFromSelect();
                         if (this.isOpen) {
                             this._renderCurrentResults(this.searchInput.value);
@@ -332,12 +364,14 @@
                     childList: true,
                     subtree: true,
                     attributes: true,
-                    attributeFilter: ['style', 'disabled', 'hidden'],
+                    attributeFilter: ['style', 'disabled', 'hidden', 'class', 'aria-invalid'],
                 });
             }
         }
 
         syncFromSelect() {
+            if (this.isDestroyed) return;
+            this.placeholder = getPlaceholderText(this.select);
             const val = this.select.value;
             const hasEmptyOption = Array.from(this.select.options).some((o) => o.value === '');
             let selectedOpt = null;
@@ -346,11 +380,19 @@
                     || Array.from(this.select.options).find((o) => o.value === val);
             }
 
+            const hasExternalError = (
+                this.select.classList.contains('has-error') ||
+                this.select.classList.contains('border-rose-500') ||
+                this.select.getAttribute('aria-invalid') === 'true'
+            );
+
             if (selectedOpt && selectedOpt.value !== '') {
                 this.triggerLabel.textContent = selectedOpt.textContent.trim();
                 this.triggerLabel.classList.remove('text-slate-400');
                 this.triggerLabel.classList.add('text-slate-800', 'font-medium');
-                this.trigger.classList.remove('border-rose-500', 'ring-2', 'ring-rose-200');
+                if (!hasExternalError) {
+                    this.trigger.classList.remove('border-rose-500', 'ring-2', 'ring-rose-200');
+                }
                 if (!this.select.disabled && (!this.select.required || hasEmptyOption)) {
                     this.clearBtn.classList.remove('hidden');
                 } else {
@@ -361,6 +403,12 @@
                 this.triggerLabel.classList.add('text-slate-400');
                 this.triggerLabel.classList.remove('text-slate-800', 'font-medium');
                 this.clearBtn.classList.add('hidden');
+            }
+
+            if (hasExternalError) {
+                this.trigger.classList.add('border-rose-500', 'ring-2', 'ring-rose-200');
+            } else if (!(selectedOpt && selectedOpt.value !== '')) {
+                this.trigger.classList.remove('border-rose-500', 'ring-2', 'ring-rose-200');
             }
 
             if (this.select.disabled) {
@@ -478,6 +526,10 @@
 
             const prevValue = this.select.value;
             this.select.value = targetVal;
+            this.select.classList.remove('has-error', 'border-rose-500');
+            if (this.select.getAttribute('aria-invalid') === 'true') {
+                this.select.removeAttribute('aria-invalid');
+            }
             this.syncFromSelect();
             this.close(true);
 
@@ -606,7 +658,7 @@
                 merged.push({
                     id: key,
                     text: item.text || item.name || '',
-                    subtext: item.subtext || '',
+                    subtext: item.subtext || item.code || '',
                     balance: item.balance !== undefined ? item.balance : undefined,
                     disabled: false,
                 });
@@ -767,13 +819,101 @@
                 }
             });
         }
+
+        destroy() {
+            if (this.isDestroyed) return;
+            this.close(false);
+            this.isDestroyed = true;
+
+            if (this._observer) {
+                this._observer.disconnect();
+                this._observer = null;
+            }
+            if (this._observerRaf && typeof cancelAnimationFrame === 'function') {
+                cancelAnimationFrame(this._observerRaf);
+                this._observerRaf = null;
+            }
+            if (this._onDocClick) {
+                document.removeEventListener('click', this._onDocClick);
+                this._onDocClick = null;
+            }
+            if (this._onDocKeydownCapture) {
+                document.removeEventListener('keydown', this._onDocKeydownCapture, true);
+                this._onDocKeydownCapture = null;
+            }
+            if (this._onViewportChange) {
+                window.removeEventListener('scroll', this._onViewportChange, true);
+                window.removeEventListener('resize', this._onViewportChange);
+                this._onViewportChange = null;
+            }
+            if (this.select) {
+                if (this._onSelectChange) {
+                    this.select.removeEventListener('change', this._onSelectChange);
+                }
+                if (this._onSelectInvalid) {
+                    this.select.removeEventListener('invalid', this._onSelectInvalid);
+                }
+                if (this.select._respFetchController) {
+                    try { this.select._respFetchController.abort(); } catch (e) {}
+                    delete this.select._respFetchController;
+                }
+            }
+            if (this.dropdown && this.dropdown.parentNode) {
+                delete this.dropdown._instance;
+                this.dropdown.parentNode.removeChild(this.dropdown);
+            }
+            if (this.wrapper && this.wrapper.parentNode && this.select) {
+                this.wrapper.parentNode.insertBefore(this.select, this.wrapper);
+                this.wrapper.parentNode.removeChild(this.wrapper);
+            }
+            if (this.select) {
+                if (this._origInlineStyle === null) {
+                    this.select.removeAttribute('style');
+                } else {
+                    this.select.setAttribute('style', this._origInlineStyle);
+                }
+                if (this._origTabIndex === null) {
+                    this.select.removeAttribute('tabindex');
+                } else {
+                    this.select.setAttribute('tabindex', this._origTabIndex);
+                }
+                if (this._origAriaHidden === null) {
+                    this.select.removeAttribute('aria-hidden');
+                } else {
+                    this.select.setAttribute('aria-hidden', this._origAriaHidden);
+                }
+                delete this.select._erpSmartSelect;
+            }
+        }
     }
 
     function initSelect(selectEl) {
-        if (!selectEl || selectEl._erpSmartSelect) return selectEl ? selectEl._erpSmartSelect : null;
+        if (!selectEl) return null;
+        if (selectEl._erpSmartSelect && !selectEl._erpSmartSelect.isDestroyed) {
+            return selectEl._erpSmartSelect;
+        }
         const inst = new SmartSelectInstance(selectEl);
         selectEl._erpSmartSelect = inst;
         return inst;
+    }
+
+    function destroySelect(selectEl) {
+        if (selectEl && selectEl._erpSmartSelect) {
+            selectEl._erpSmartSelect.destroy();
+        }
+    }
+
+    function destroyAll(root) {
+        const container = root || document;
+        if (container.tagName === 'SELECT') {
+            destroySelect(container);
+            return;
+        }
+        if (typeof container.querySelectorAll === 'function') {
+            container.querySelectorAll('select').forEach((sel) => {
+                destroySelect(sel);
+            });
+        }
     }
 
     function initAll(root) {
@@ -786,6 +926,8 @@
     window.ERPSmartSelect = {
         init: initSelect,
         initAll: initAll,
+        destroy: destroySelect,
+        destroyAll: destroyAll,
         refresh: function (selectEl) {
             if (selectEl && selectEl._erpSmartSelect) {
                 selectEl._erpSmartSelect.syncFromSelect();

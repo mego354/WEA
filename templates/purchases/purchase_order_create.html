@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n static %}
 
 {% block title %}أمر مشتريات جديد{% endblock %}
 
@@ -143,7 +144,7 @@
                                         class="w-full px-2.5 py-2 bg-white md:bg-slate-50 border border-slate-200 rounded-lg text-xs focus:outline-none focus:border-[#27bebe] transition-colors">
                                     <option value="">-- اختر الصنف --</option>
                                     {% for p in products %}
-                                    <option value="{{ p.id }}" data-price="{{ p.default_purchase_cost|default:p.retail_price }}">{{ p.name }} ({{ p.sku_code }})</option>
+                                    <option value="{{ p.id }}" data-price="{{ p.default_purchase_cost|default:p.retail_price|stringformat:'.2f' }}">{{ p.name }} ({{ p.sku_code }})</option>
                                     {% endfor %}
                                 </select>
                             </td>

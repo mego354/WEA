@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n static %}
 
 {% block title %}تعديل مرتجع مبيعات {{ return_order.order_number }}{% endblock %}
 
@@ -13,11 +14,18 @@
 {% endblock %}
 
 {% block content %}
-<div class="max-w-5xl mx-auto pb-20 md:pb-8 space-y-5">
+<div class="max-w-6xl mx-auto pb-20 md:pb-8 space-y-5">
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
             <h1 class="text-xl font-black text-slate-900">تعديل مرتجع مبيعات {{ return_order.order_number }}</h1>
-            <p class="text-xs text-slate-500 mt-0.5">العميل: <strong class="text-slate-800">{{ return_order.customer.name }}</strong> | أمر البيع الأصلي: <strong class="font-mono text-slate-800">{{ return_order.sales_order.order_number }}</strong></p>
+            <p class="text-xs text-slate-500 mt-0.5">
+                العميل: <strong class="text-slate-800">{{ return_order.customer.name }}</strong>
+                {% if return_order.sales_order %}
+                | أمر البيع الأصلي: <strong class="font-mono text-slate-800">{{ return_order.sales_order.order_number }}</strong>
+                {% else %}
+                | <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">مرتجع مستقل بدون أمر بيع مرتبط</span>
+                {% endif %}
+            </p>
         </div>
         <a href="{% url 'sales_return_order_detail' return_order.id %}" class="px-3.5 py-2 bg-white border border-slate-200 hover:bg-slate-50 text-slate-700 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 min-h-[40px]">
             <span class="material-symbols-outlined text-base">arrow_forward</span>
@@ -32,58 +40,102 @@
                 <label class="block font-bold text-slate-700 mb-1.5">مخزن الاستلام <span class="text-rose-500">*</span></label>
                 <select name="target_warehouse" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium">
                     {% for wh in warehouses %}
-                    <option value="{{ wh.id }}" {% if return_order.target_warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
+                    <option value="{{ wh.id }}" {% if form_data %}{% if form_data.target_warehouse|stringformat:'s' == wh.id|stringformat:'s' %}selected{% endif %}{% elif return_order.target_warehouse_id == wh.id %}selected{% endif %}>{{ wh.name }}</option>
                     {% endfor %}
                 </select>
             </div>
             <div>
                 <label class="block font-bold text-slate-700 mb-1.5">تاريخ المرتجع</label>
-                <input type="date" name="order_date" value="{{ return_order.order_date|date:'Y-m-d' }}" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono">
+                <input type="date" name="order_date" value="{% if form_data %}{{ form_data.order_date|default:'' }}{% else %}{{ return_order.order_date|date:'Y-m-d' }}{% endif %}" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono">
             </div>
             <div class="sm:col-span-2 lg:col-span-3">
                 <label class="block font-bold text-slate-700 mb-1.5">ملاحظات وأسباب الإرجاع</label>
-                <textarea name="notes" rows="2" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">{{ return_order.notes|default:'' }}</textarea>
+                <textarea name="notes" rows="2" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">{% if form_data %}{{ form_data.notes|default:'' }}{% else %}{{ return_order.notes|default:'' }}{% endif %}</textarea>
             </div>
         </div>
 
         <div class="bg-white rounded-2xl border border-slate-200 shadow-xs overflow-hidden">
-            <div class="px-5 py-3.5 border-b border-slate-100 bg-slate-50/70">
+            <div class="px-5 py-3.5 border-b border-slate-100 bg-slate-50/70 flex items-center justify-between">
                 <h2 class="text-sm font-bold text-slate-900">بنود المرتجع (ضع 0 لإزالة البند)</h2>
+                <span class="text-xs font-bold text-slate-600">الإجمالي المتوقع: <span id="sr-edit-grand-total" class="font-mono font-black text-[#27bebe]">0.00</span> ج.م</span>
             </div>
             <div class="overflow-x-auto">
-                <table class="w-full text-right text-xs">
+                <table class="w-full text-right text-xs min-w-[780px]">
                     <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                         <tr>
                             <th class="p-3">الصنف</th>
-                            <th class="p-3 text-center">المتاح للإرجاع</th>
-                            <th class="p-3 text-center w-28">الكمية المرتجعة</th>
-                            <th class="p-3 text-center w-36">حالة الصنف</th>
-                            <th class="p-3 w-32">التشغيلة</th>
+                            {% if not is_standalone %}
+                            <th class="p-3 text-center">المتاح</th>
+                            {% endif %}
+                            <th class="p-3 text-center w-24">الكمية</th>
+                            <th class="p-3 text-center w-28">سعر الوحدة</th>
+                            <th class="p-3 text-center w-24">الخصم %</th>
+                            <th class="p-3 text-center w-24">الضريبة %</th>
+                            <th class="p-3 text-center w-32">الحالة</th>
+                            <th class="p-3 w-28">التشغيلة</th>
+                            <th class="p-3 w-32">الصلاحية</th>
+                            <th class="p-3 text-left w-28">الإجمالي</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-slate-100">
+                    <tbody id="sr-edit-tbody" class="divide-y divide-slate-100">
                         {% for line in editable_lines %}
-                        <tr>
+                        <tr class="sr-edit-row"
+                            data-unit-price="{{ line.unit_price|stringformat:'.2f' }}"
+                            data-disc="{{ line.discount_percentage|stringformat:'.2f' }}"
+                            data-tax="{{ line.tax_percentage|stringformat:'.2f' }}">
                             <td class="p-3 font-bold text-slate-900">
-                                {{ line.original_item.product.name }}
-                                <input type="hidden" name="original_item_id[]" value="{{ line.original_item.id }}">
-                                <span class="block text-[11px] font-mono text-slate-400">سعر الوحدة: {{ line.original_item.unit_price|floatformat:2 }} ج.م</span>
+                                {{ line.product.name }}
+                                {% if line.original_item_id %}
+                                <input type="hidden" name="original_item_id[]" value="{{ line.original_item_id }}">
+                                {% endif %}
+                                <input type="hidden" name="product_id[]" value="{{ line.product.id }}">
                             </td>
+                            {% if not is_standalone %}
                             <td class="p-3 text-center font-mono font-bold text-teal-700">{{ line.max_returnable }}</td>
+                            {% endif %}
                             <td class="p-3 text-center">
-                                <input type="number" name="quantity[]" min="0" max="{{ line.max_returnable }}" step="1" value="{{ line.current_qty }}"
-                                       class="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-center font-mono font-bold">
+                                <input type="number" name="quantity[]" min="0" {% if line.max_returnable is not None %}max="{{ line.max_returnable }}"{% endif %} step="1" value="{{ line.current_qty|unlocalize }}" oninput="recalcSalesReturnEdit()"
+                                       class="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-lg text-center font-mono font-bold">
                             </td>
                             <td class="p-3 text-center">
-                                <select name="condition[]" class="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
+                                {% if is_standalone %}
+                                <input type="number" name="unit_price[]" min="0" step="0.01" value="{{ line.unit_price|unlocalize }}" required oninput="recalcSalesReturnEdit()"
+                                       class="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-lg text-center font-mono">
+                                {% else %}
+                                <span class="font-mono font-semibold text-slate-700">{{ line.unit_price|floatformat:2 }}</span>
+                                {% endif %}
+                            </td>
+                            <td class="p-3 text-center">
+                                {% if is_standalone %}
+                                <input type="number" name="discount_percentage[]" min="0" max="100" step="0.01" value="{{ line.discount_percentage|unlocalize }}" oninput="recalcSalesReturnEdit()"
+                                       class="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-lg text-center font-mono">
+                                {% else %}
+                                <span class="font-mono text-slate-600">{{ line.discount_percentage|floatformat:2 }}%</span>
+                                {% endif %}
+                            </td>
+                            <td class="p-3 text-center">
+                                {% if is_standalone %}
+                                <input type="number" name="tax_percentage[]" min="0" max="100" step="0.01" value="{{ line.tax_percentage|unlocalize }}" oninput="recalcSalesReturnEdit()"
+                                       class="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-lg text-center font-mono">
+                                {% else %}
+                                <span class="font-mono text-slate-600">{{ line.tax_percentage|floatformat:2 }}%</span>
+                                {% endif %}
+                            </td>
+                            <td class="p-3 text-center">
+                                <select name="condition[]" class="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs">
                                     <option value="resalable" {% if line.current_condition == 'resalable' %}selected{% endif %}>صالح للبيع</option>
                                     <option value="damaged" {% if line.current_condition == 'damaged' %}selected{% endif %}>تالف / منتهي</option>
                                 </select>
                             </td>
                             <td class="p-3">
                                 <input type="text" name="batch_number[]" value="{{ line.current_batch }}" placeholder="اختياري"
-                                       class="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono">
+                                       class="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono">
                             </td>
+                            <td class="p-3">
+                                <input type="date" name="expiry_date[]" value="{{ line.current_expiry }}"
+                                       class="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono">
+                            </td>
+                            <td class="p-3 text-left font-mono font-bold text-[#1d9696] sr-row-total whitespace-nowrap">0.00 ج.م</td>
                         </tr>
                         {% endfor %}
                     </tbody>
@@ -100,4 +152,27 @@
         </div>
     </form>
 </div>
+<script src="{% static 'js/order_form_calc.js' %}"></script>
+<script>
+function recalcSalesReturnEdit() {
+    const calc = window.ERPOrderCalc;
+    let grand = 0;
+    document.querySelectorAll('#sr-edit-tbody .sr-edit-row').forEach((row) => {
+        const qty = calc.parseNum(row.querySelector('input[name="quantity[]"]')?.value, 0);
+        const priceEl = row.querySelector('input[name="unit_price[]"]');
+        const discEl = row.querySelector('input[name="discount_percentage[]"]');
+        const taxEl = row.querySelector('input[name="tax_percentage[]"]');
+        const price = priceEl ? calc.parseNum(priceEl.value, 0) : calc.parseNum(row.dataset.unitPrice, 0);
+        const disc = discEl ? calc.parseNum(discEl.value, 0) : calc.parseNum(row.dataset.disc, 0);
+        const tax = taxEl ? calc.parseNum(taxEl.value, 0) : calc.parseNum(row.dataset.tax, 0);
+        const line = calc.calcLine(qty, price, disc, tax);
+        grand = calc.round2(grand + line.total);
+        const cell = row.querySelector('.sr-row-total');
+        if (cell) cell.textContent = calc.formatMoney(line.total) + ' ج.م';
+    });
+    const gt = document.getElementById('sr-edit-grand-total');
+    if (gt) gt.textContent = calc.formatMoney(grand);
+}
+document.addEventListener('DOMContentLoaded', recalcSalesReturnEdit);
+</script>
 {% endblock %}
