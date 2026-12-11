@@ -182,13 +182,13 @@ def execute_report(request, report_def):
                 sections_out.insert(insert_idx, per_rep_sec)
 
         # Auto-inject Per-Representative Financial Breakdown whenever report has financial sections and >1 rep
-        fin_sec_keys = {'financial_kpis', 'sales_orders', 'collections'}
+        fin_sec_keys = {'sales_and_returns', 'collections_summary', 'account_balance', 'credit_info'}
         if any(k in fin_sec_keys for k in enabled_list):
             from reports.section_registry import build_financial_per_rep_breakdown
             fin_per_rep = build_financial_per_rep_breakdown(request.user, rf)
             if fin_per_rep:
                 insert_idx = next(
-                    (i + 1 for i, s in enumerate(sections_out) if s.get('key') == 'financial_kpis'),
+                    (i + 1 for i, s in enumerate(sections_out) if s.get('key') in ('sales_and_returns', 'collections_summary')),
                     len(sections_out),
                 )
                 sections_out.insert(insert_idx, fin_per_rep)

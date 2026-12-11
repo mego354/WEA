@@ -135,3 +135,18 @@ python manage.py test activities.tests.AgreementWorkflowTests.test_agreement_ant
 - `activities/test_visit_detail_contact_link.py` (4 tests): Visit Detail same-tab `contact_detail` link gated on `contacts:contacts/view` + object scope (including active `started` visits and plain-text GPS modal).
 - `reports/test_parity_and_per_rep.py` (4 tests): Per-representative visit statistics across Performance Overview & Reports (Web + PDF + Excel openpyxl cells) under Decision 1, single-rep omission, deduplicated `working_days`, M2M `top_detailed_products` anti-double-count, explicit Lead auto-visibility, `credit_info` isolation, `ReportDefinition.default_filters` preservation, and fail-closed mixed `area` tampering.
 - Isolated test runner command (PowerShell): `$env:DB_ENGINE="sqlite"; python manage.py test`
+
+
+---
+
+## HR & Accounting Test Suites
+
+Run isolated tests against in-memory SQLite (`$env:DB_ENGINE="sqlite"`):
+
+- `accounting.tests` — COA seeding, FiscalPeriod closing locks, immutable balanced JournalEntry + reversal, ExpenseVoucher, VendorBill, VaultReconciliation.
+- `accounting.tests_erp_regression` — End-to-end ERP-to-GL parity across PurchaseOrder, VendorPayment, SalesOrder (Revenue + WAC COGS), Collection + Collection Edit delta, SalesReturnOrder (resalable vs damaged), Vault Transfer, Manual InventoryMemo + reversal, and closed-period blocking.
+- `accounting.tests_financial_reports` — Trial Balance, Monthly/Annual P&L, Balance Sheet (`is_balanced=True`), Cash Flow, Subledger Reconciliation, and `accounting_init_opening_balances` dry-run + apply + idempotency.
+- `accounting.tests_audit_remediation` (7 tests) — Independent post-implementation audit regressions (`AUD-000`..`AUD-010`, all 11 GET `/finance/*` RBAC checks, string date coercion, PO undo/re-invoice GL re-posting, vault reversal guards, SO stock delta, manual vault/settlement GL hooks, custom COA P&L-to-BS parity, Cash Flow Excel export).
+- `hr.tests` — Independent Employee model (with/without User), National ID validation/masking, Leave calculation (Fri/Sat + PublicHoliday, separate Casual/Annual, manual carry-over, self-approval with permission), Full Daily Attendance + audited correction, EmployeeAdvance disbursement, Monthly Payroll (`مرتبات 2027` + Q3 Gross Accrual + Rep Custody Vault offset + partial/full payout + reversal), EndOfServiceSettlement.
+- `hr.tests_audit_remediation` (6 tests) — Independent post-implementation audit regressions (`AUD-004`..`AUD-012`: `payroll_disburse_entry` IDOR, EOS advance/custody subledger updates, cross-month unpaid leave clipping, double carry-over guard, owner leave cancellation, rendered HTML template verification, edit/export/correct/payroll-entry routes).
+- `master_data.tests_phase0_hygiene` — Phase 0 regression tests for `InventoryMemo.status='reversed'`, `PurchaseOrderService.delete_order` reversed payments, and `reports/engine.py` financial section keys.

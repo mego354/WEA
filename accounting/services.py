@@ -1,0 +1,645 @@
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Max
+from django.utils import timezone
+
+from accounts.services import AuditLogService
+from accounting.models import (
+    Account,
+    ExpenseVoucher,
+    RevenueVoucher,
+    VaultReconciliation,
+    VendorBill,
+)
+from accounting.posting_service import AccountingPostingService, FiscalPeriodService
+from treasury.models import Vault, VaultTransaction, VendorAccount, VendorInstallment, VendorTransaction
+
+TWO_DP = Decimal('0.01')
+
+
+def _q2(val) -> Decimal:
+    return Decimal(str(val or '0')).quantize(TWO_DP, rounding=ROUND_HALF_UP)
+
+
+def _next_doc_number(model_cls, field_name: str, prefix: str) -> str:
+    last_val = (
+        model_cls.objects.select_for_update()
+        .filter(**{f"{field_name}__startswith": prefix})
+        .aggregate(m=Max(field_name))['m']
+    )
+    seq = 1
+    if last_val:
+        try:
+            seq = int(last_val.split('-')[-1]) + 1
+        except (ValueError, IndexError):
+            seq = model_cls.objects.filter(**{f"{field_name}__startswith": prefix}).count() + 1
+    return f"{prefix}{seq:04d}"
+
+
+class ExpenseService:
+    @classmethod
+    @transaction.atomic
+    def create_expense(
+        cls,
+        *,
+        expense_date: date,
+        expense_type,
+        amount,
+        description: str,
+        user,
+        payment_mode: str = 'paid_vault',
+        payment_method: str = 'cash',
+        vault: Vault = None,
+        gl_account: Account = None,
+        supplier=None,
+        area=None,
+        employee=None,
+        department=None,
+        reference_number: str = '',
+        request=None,
+    ) -> ExpenseVoucher:
+        amount = _q2(amount)
+        if amount <= Decimal('0.00'):
+            raise ValidationError("يجب أن تكون قيمة المصروف أكبر من صفر.")
+        if not description or not description.strip():
+            raise ValidationError("بيان المصروف مطلوب.")
+        if hasattr(expense_date, 'date'):
+            expense_date = expense_date.date()
+
+        FiscalPeriodService.assert_period_open(expense_date)
+        settings_obj = AccountingPostingService.get_settings()
+
+        target_gl = gl_account or getattr(expense_type, 'gl_account', None)
+        if not target_gl:
+            target_gl = AccountingPostingService.get_account_by_code('6200')
+
+        if payment_mode == 'paid_vault' and not vault:
+            raise ValidationError("يجب اختيار الخزنة أو الحساب البنكي للمصروف المدفوع.")
+
+        threshold = settings_obj.require_expense_approval_above or Decimal('0.00')
+        from accounts.permissions import has_perm_or_admin
+        needs_approval = (
+            threshold > Decimal('0.00')
+            and amount > threshold
+            and not has_perm_or_admin(user, 'accounting:expenses/approve')
+        )
+
+        voucher_number = _next_doc_number(ExpenseVoucher, 'voucher_number', f"EXP-{expense_date.year}-")
+        voucher_kwargs = {
+            'voucher_number': voucher_number,
+            'expense_date': expense_date,
+            'expense_type': expense_type,
+            'gl_account': target_gl,
+            'amount': amount,
+            'description': description.strip(),
+            'payment_mode': payment_mode,
+            'payment_method': payment_method,
+            'vault': vault if payment_mode == 'paid_vault' else None,
+            'supplier': supplier,
+            'area': area,
+            'reference_number': (reference_number or '')[:100],
+            'status': 'pending_approval' if needs_approval else 'draft',
+            'created_by': user,
+        }
+        # Support optional HR links if present on model
+        v_fields = {f.name for f in ExpenseVoucher._meta.get_fields()}
+        if 'employee' in v_fields and employee is not None:
+            voucher_kwargs['employee'] = employee
+        if 'department' in v_fields and department is not None:
+            voucher_kwargs['department'] = department
+
+        voucher = ExpenseVoucher.objects.create(**voucher_kwargs)
+
+        if not needs_approval:
+            voucher = cls._post_expense(voucher, user, request=request)
+        else:
+            AuditLogService.log(
+                action_type='EXPENSE_PENDING_APPROVAL',
+                module='accounting',
+                actor=user,
+                record_id=voucher.pk,
+                record_name=voucher.voucher_number,
+                new_values={'amount': str(amount), 'expense_type': expense_type.name, 'status': 'pending_approval'},
+                description=f"تسجيل مصروف {voucher.voucher_number} بانتظار الاعتماد بقيمة {amount:,.2f} ج.م",
+                request=request,
+            )
+        return voucher
+
+    @classmethod
+    @transaction.atomic
+    def _post_expense(cls, voucher: ExpenseVoucher, user, request=None) -> ExpenseVoucher:
+        voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
+        if voucher.status == 'posted':
+            return voucher
+        FiscalPeriodService.assert_period_open(voucher.expense_date)
+        settings_obj = AccountingPostingService.get_settings()
+
+        vault_tx = None
+        if voucher.payment_mode == 'paid_vault':
+            vault = Vault.objects.select_for_update().get(pk=voucher.vault_id)
+            if not vault.is_active:
+                raise ValidationError("الخزنة المختارة غير مفعلة.")
+            if vault.current_balance < voucher.amount:
+                raise ValidationError(
+                    f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} ج.م) لا يكفي لصرف المصروف ({voucher.amount:,.2f} ج.م)."
+                )
+            prev_bal = vault.current_balance
+            vault.current_balance = _q2(prev_bal - voucher.amount)
+            vault.save(update_fields=['current_balance'])
+            vault_tx = VaultTransaction.objects.create(
+                vault=vault,
+                transaction_type='outflow',
+                previous_balance=prev_bal,
+                amount=voucher.amount,
+                running_balance=vault.current_balance,
+                reference_type='expense_voucher',
+                reference_id=voucher.pk,
+                description=f"سند مصروف {voucher.voucher_number} - {voucher.expense_type.name}: {voucher.description[:120]}",
+                created_by=user,
+            )
+            credit_account = AccountingPostingService.get_vault_gl_account(vault)
+        else:
+            credit_account = settings_obj.accrued_expenses_account or AccountingPostingService.get_account_by_code('2300')
+
+        je = AccountingPostingService.post_journal_entry(
+            entry_date=voucher.expense_date,
+            description=f"سند مصروف {voucher.voucher_number} ({voucher.expense_type.name}) - {voucher.description[:120]}",
+            lines_data=[
+                {
+                    'account': voucher.gl_account,
+                    'debit': voucher.amount,
+                    'credit': Decimal('0.00'),
+                    'description': voucher.description[:200],
+                    'area': voucher.area,
+                    'contact': voucher.supplier,
+                    'employee': getattr(voucher, 'employee', None),
+                    'department': getattr(voucher, 'department', None),
+                },
+                {
+                    'account': credit_account,
+                    'debit': Decimal('0.00'),
+                    'credit': voucher.amount,
+                    'description': f"سداد/استحقاق {voucher.voucher_number}",
+                    'vault': voucher.vault,
+                    'area': voucher.area,
+                },
+            ],
+            user=user,
+            source_type='expense_voucher',
+            source_model='expensevoucher',
+            source_id=voucher.pk,
+            source_event_key=f"expense_voucher:post:{voucher.pk}",
+            reference=voucher.voucher_number,
+            allow_control_account=True,
+            request=request,
+        )
+
+        voucher.vault_transaction = vault_tx
+        voucher.journal_entry = je
+        voucher.status = 'posted'
+        voucher.approved_by = user
+        voucher.approved_at = timezone.now()
+        voucher.save(update_fields=['vault_transaction', 'journal_entry', 'status', 'approved_by', 'approved_at', 'updated_at'])
+
+        AuditLogService.log(
+            action_type='EXPENSE_POSTED',
+            module='accounting',
+            actor=user,
+            record_id=voucher.pk,
+            record_name=voucher.voucher_number,
+            new_values={'amount': str(voucher.amount), 'gl_account': voucher.gl_account.code, 'journal': je.entry_number},
+            description=f"ترحيل سند مصروف {voucher.voucher_number} بقيمة {voucher.amount:,.2f} ج.م",
+            request=request,
+        )
+        return voucher
+
+    @classmethod
+    @transaction.atomic
+    def approve_expense(cls, voucher: ExpenseVoucher, user, request=None) -> ExpenseVoucher:
+        voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
+        if voucher.status != 'pending_approval':
+            raise ValidationError("هذا المصروف ليس بانتظار الاعتماد.")
+        return cls._post_expense(voucher, user, request=request)
+
+    @classmethod
+    @transaction.atomic
+    def reverse_expense(cls, voucher: ExpenseVoucher, user, reason: str = '', request=None) -> ExpenseVoucher:
+        voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
+        if voucher.status == 'reversed':
+            raise ValidationError("سند المصروف معكوس بالفعل.")
+        if voucher.status != 'posted':
+            raise ValidationError("يمكن عكس سندات المصروفات المرحّلة فقط.")
+        FiscalPeriodService.assert_period_open(timezone.localdate())
+
+        if voucher.vault_transaction_id and voucher.vault_id:
+            vault = Vault.objects.select_for_update().get(pk=voucher.vault_id)
+            prev_bal = vault.current_balance
+            vault.current_balance = _q2(prev_bal + voucher.amount)
+            vault.save(update_fields=['current_balance'])
+            rev_vtx = VaultTransaction.objects.create(
+                vault=vault,
+                transaction_type='inflow',
+                previous_balance=prev_bal,
+                amount=voucher.amount,
+                running_balance=vault.current_balance,
+                reference_type='expense_voucher_reversal',
+                reference_id=voucher.pk,
+                description=f"عكس سند مصروف {voucher.voucher_number}: {reason or 'إلغاء'}",
+                created_by=user,
+            )
+            orig_vtx = voucher.vault_transaction
+            orig_vtx.is_reversed = True
+            orig_vtx.reversed_by = user
+            orig_vtx.reversal_transaction = rev_vtx
+            orig_vtx.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
+
+        if voucher.journal_entry_id and voucher.journal_entry.status == 'posted':
+            AccountingPostingService.reverse_journal_entry(
+                voucher.journal_entry,
+                user=user,
+                reason=reason or f"عكس سند مصروف {voucher.voucher_number}",
+                request=request,
+            )
+
+        voucher.status = 'reversed'
+        voucher.reversed_by = user
+        voucher.reversed_at = timezone.now()
+        voucher.reversal_reason = reason
+        voucher.save(update_fields=['status', 'reversed_by', 'reversed_at', 'reversal_reason', 'updated_at'])
+
+        AuditLogService.log(
+            action_type='EXPENSE_REVERSED',
+            module='accounting',
+            actor=user,
+            record_id=voucher.pk,
+            record_name=voucher.voucher_number,
+            reason=reason,
+            new_values={'status': 'reversed', 'amount': str(voucher.amount)},
+            description=f"عكس سند مصروف {voucher.voucher_number} بقيمة {voucher.amount:,.2f} ج.م",
+            request=request,
+        )
+        return voucher
+
+
+class RevenueService:
+    @classmethod
+    @transaction.atomic
+    def create_revenue(
+        cls,
+        *,
+        revenue_date: date,
+        amount,
+        description: str,
+        vault: Vault,
+        user,
+        gl_account: Account = None,
+        payment_method: str = 'cash',
+        area=None,
+        reference_number: str = '',
+        request=None,
+    ) -> RevenueVoucher:
+        amount = _q2(amount)
+        if amount <= Decimal('0.00'):
+            raise ValidationError("يجب أن تكون قيمة الإيراد أكبر من صفر.")
+        if not vault:
+            raise ValidationError("يجب اختيار الخزنة أو البنك.")
+        if hasattr(revenue_date, 'date'):
+            revenue_date = revenue_date.date()
+
+        FiscalPeriodService.assert_period_open(revenue_date)
+        settings_obj = AccountingPostingService.get_settings()
+        target_gl = gl_account or settings_obj.other_revenue_account or AccountingPostingService.get_account_by_code('4200')
+
+        vault = Vault.objects.select_for_update().get(pk=vault.pk)
+        if not vault.is_active:
+            raise ValidationError("الخزنة المختارة غير مفعلة.")
+
+        voucher_number = _next_doc_number(RevenueVoucher, 'voucher_number', f"REV-{revenue_date.year}-")
+        voucher = RevenueVoucher.objects.create(
+            voucher_number=voucher_number,
+            revenue_date=revenue_date,
+            gl_account=target_gl,
+            amount=amount,
+            description=description.strip(),
+            payment_method=payment_method,
+            vault=vault,
+            area=area,
+            reference_number=(reference_number or '')[:100],
+            status='posted',
+            created_by=user,
+        )
+
+        prev_bal = vault.current_balance
+        vault.current_balance = _q2(prev_bal + amount)
+        vault.save(update_fields=['current_balance'])
+        vault_tx = VaultTransaction.objects.create(
+            vault=vault,
+            transaction_type='inflow',
+            previous_balance=prev_bal,
+            amount=amount,
+            running_balance=vault.current_balance,
+            reference_type='revenue_voucher',
+            reference_id=voucher.pk,
+            description=f"سند إيراد آخر {voucher.voucher_number}: {voucher.description[:120]}",
+            created_by=user,
+        )
+
+        debit_account = AccountingPostingService.get_vault_gl_account(vault)
+        je = AccountingPostingService.post_journal_entry(
+            entry_date=revenue_date,
+            description=f"سند إيراد آخر {voucher.voucher_number}: {voucher.description[:120]}",
+            lines_data=[
+                {'account': debit_account, 'debit': amount, 'credit': Decimal('0.00'), 'vault': vault, 'area': area},
+                {'account': target_gl, 'debit': Decimal('0.00'), 'credit': amount, 'area': area},
+            ],
+            user=user,
+            source_type='revenue_voucher',
+            source_model='revenuevoucher',
+            source_id=voucher.pk,
+            source_event_key=f"revenue_voucher:post:{voucher.pk}",
+            reference=voucher.voucher_number,
+            allow_control_account=True,
+            request=request,
+        )
+        voucher.vault_transaction = vault_tx
+        voucher.journal_entry = je
+        voucher.save(update_fields=['vault_transaction', 'journal_entry'])
+        AuditLogService.log(
+            action_type='JOURNAL_POSTED',
+            module='accounting',
+            actor=user,
+            record_id=voucher.pk,
+            record_name=voucher.voucher_number,
+            new_values={'amount': str(voucher.amount), 'gl_account': voucher.gl_account.code, 'journal': je.entry_number},
+            description=f"ترحيل سند إيراد آخر {voucher.voucher_number} بقيمة {voucher.amount:,.2f} ج.م",
+            request=request,
+        )
+        return voucher
+
+    @classmethod
+    @transaction.atomic
+    def reverse_revenue(cls, voucher: RevenueVoucher, user, reason: str = '', request=None) -> RevenueVoucher:
+        voucher = RevenueVoucher.objects.select_for_update().get(pk=voucher.pk)
+        if voucher.status != 'posted':
+            raise ValidationError("يمكن عكس سندات الإيرادات المرحّلة فقط.")
+        FiscalPeriodService.assert_period_open(timezone.localdate())
+
+        vault = Vault.objects.select_for_update().get(pk=voucher.vault_id)
+        if vault.current_balance < voucher.amount:
+            raise ValidationError("رصيد الخزنة لا يكفي لعكس سند الإيراد.")
+        prev_bal = vault.current_balance
+        vault.current_balance = _q2(prev_bal - voucher.amount)
+        vault.save(update_fields=['current_balance'])
+        rev_vtx = VaultTransaction.objects.create(
+            vault=vault,
+            transaction_type='outflow',
+            previous_balance=prev_bal,
+            amount=voucher.amount,
+            running_balance=vault.current_balance,
+            reference_type='revenue_voucher_reversal',
+            reference_id=voucher.pk,
+            description=f"عكس سند إيراد {voucher.voucher_number}: {reason or 'إلغاء'}",
+            created_by=user,
+        )
+        if voucher.vault_transaction_id:
+            orig = voucher.vault_transaction
+            orig.is_reversed = True
+            orig.reversed_by = user
+            orig.reversal_transaction = rev_vtx
+            orig.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
+
+        if voucher.journal_entry_id and voucher.journal_entry.status == 'posted':
+            AccountingPostingService.reverse_journal_entry(voucher.journal_entry, user=user, reason=reason, request=request)
+
+        voucher.status = 'reversed'
+        voucher.reversed_by = user
+        voucher.reversed_at = timezone.now()
+        voucher.reversal_reason = reason
+        voucher.save(update_fields=['status', 'reversed_by', 'reversed_at', 'reversal_reason', 'updated_at'])
+        AuditLogService.log(
+            action_type='JOURNAL_REVERSED',
+            module='accounting',
+            actor=user,
+            record_id=voucher.pk,
+            record_name=voucher.voucher_number,
+            reason=reason,
+            new_values={'status': 'reversed', 'amount': str(voucher.amount)},
+            description=f"عكس سند إيراد آخر {voucher.voucher_number}",
+            request=request,
+        )
+        return voucher
+
+
+class VendorBillService:
+    """
+    Posts non-inventory supplier bills (toll manufacturing, packaging, printing plates, setup, freight)
+    directly to treasury.VendorAccount (so supplier can be paid via VendorPayment) AND to the General Ledger.
+    """
+
+    @classmethod
+    @transaction.atomic
+    def create_bill(
+        cls,
+        *,
+        supplier,
+        expense_type,
+        amount,
+        bill_date: date,
+        description: str,
+        user,
+        gl_account: Account = None,
+        due_date: date = None,
+        supplier_invoice_ref: str = '',
+        request=None,
+    ) -> VendorBill:
+        amount = _q2(amount)
+        if amount <= Decimal('0.00'):
+            raise ValidationError("يجب أن تكون قيمة الفاتورة أكبر من صفر.")
+        if not getattr(supplier, 'is_supplier', False):
+            raise ValidationError("جهة الاتصال المختارة ليست مورداً.")
+        if hasattr(bill_date, 'date'):
+            bill_date = bill_date.date()
+
+        FiscalPeriodService.assert_period_open(bill_date)
+        settings_obj = AccountingPostingService.get_settings()
+        target_gl = gl_account or getattr(expense_type, 'gl_account', None) or AccountingPostingService.get_account_by_code('5200')
+        ap_account = settings_obj.ap_account or AccountingPostingService.get_account_by_code('2100')
+
+        bill_number = _next_doc_number(VendorBill, 'bill_number', f"VB-{bill_date.year}-")
+        bill = VendorBill.objects.create(
+            bill_number=bill_number,
+            supplier_invoice_ref=(supplier_invoice_ref or '')[:100],
+            bill_date=bill_date,
+            due_date=due_date or bill_date,
+            supplier=supplier,
+            expense_type=expense_type,
+            gl_account=target_gl,
+            amount=amount,
+            description=description.strip(),
+            status='posted',
+            created_by=user,
+        )
+
+        # Update existing VendorAccount subledger atomically
+        va = VendorAccount.get_or_create_for_supplier(supplier)
+        va = VendorAccount.objects.select_for_update().get(pk=va.pk)
+        va.current_balance = _q2(va.current_balance + amount)
+        va.last_transaction_date = bill_date
+        va.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+
+        vtx = VendorTransaction.objects.create(
+            account=va,
+            transaction_type='credit',
+            reason='expense_bill',
+            transaction_date=bill_date,
+            due_date=bill.due_date,
+            credit=amount,
+            debit=Decimal('0.00'),
+            running_balance=va.current_balance,
+            description=f"فاتورة خدمات مورد {bill.bill_number}: {bill.description[:150]}",
+            notes=bill.supplier_invoice_ref,
+            created_by=user,
+        )
+        VendorInstallment.objects.create(
+            transaction=vtx,
+            total_amount=amount,
+            closed_amount=Decimal('0.00'),
+            open_amount=amount,
+            due_date=bill.due_date,
+            is_settled=False,
+        )
+
+        je = AccountingPostingService.post_journal_entry(
+            entry_date=bill_date,
+            description=f"فاتورة خدمات مورد {bill.bill_number} - {supplier.name}: {bill.description[:120]}",
+            lines_data=[
+                {'account': target_gl, 'debit': amount, 'credit': Decimal('0.00'), 'contact': supplier, 'description': bill.description[:200]},
+                {'account': ap_account, 'debit': Decimal('0.00'), 'credit': amount, 'contact': supplier, 'description': f"استحقاق مورد {bill.bill_number}"},
+            ],
+            user=user,
+            source_type='vendor_bill',
+            source_model='vendorbill',
+            source_id=bill.pk,
+            source_event_key=f"vendor_bill:post:{bill.pk}",
+            reference=bill.bill_number,
+            allow_control_account=True,
+            request=request,
+        )
+
+        bill.vendor_transaction = vtx
+        bill.journal_entry = je
+        bill.save(update_fields=['vendor_transaction', 'journal_entry'])
+
+        AuditLogService.log(
+            action_type='VENDOR_BILL_POSTED',
+            module='accounting',
+            actor=user,
+            record_id=bill.pk,
+            record_name=bill.bill_number,
+            new_values={'supplier_id': supplier.pk, 'amount': str(amount), 'gl_account': target_gl.code, 'journal': je.entry_number},
+            description=f"ترحيل فاتورة خدمات مورد {bill.bill_number} ({supplier.name}) بقيمة {amount:,.2f} ج.م",
+            request=request,
+        )
+        return bill
+
+    @classmethod
+    @transaction.atomic
+    def reverse_bill(cls, bill: VendorBill, user, reason: str = '', request=None) -> VendorBill:
+        bill = VendorBill.objects.select_for_update().get(pk=bill.pk)
+        if bill.status != 'posted':
+            raise ValidationError("يمكن عكس فواتير خدمات الموردين المرحّلة فقط.")
+        FiscalPeriodService.assert_period_open(timezone.localdate())
+
+        if bill.vendor_transaction_id:
+            if VendorInstallment.objects.filter(transaction=bill.vendor_transaction, closed_amount__gt=Decimal('0.00')).exists():
+                raise ValidationError("لا يمكن عكس فاتورة مورد تم سداد جزء منها. يرجى عكس سندات الصرف أولاً.")
+            va = VendorAccount.objects.select_for_update().get(pk=bill.vendor_transaction.account_id)
+            va.current_balance = _q2(va.current_balance - bill.amount)
+            va.last_transaction_date = timezone.localdate()
+            va.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+
+            rev_vtx = VendorTransaction.objects.create(
+                account=va,
+                transaction_type='debit',
+                reason='adjustment',
+                transaction_date=timezone.localdate(),
+                credit=Decimal('0.00'),
+                debit=bill.amount,
+                running_balance=va.current_balance,
+                description=f"عكس فاتورة خدمات مورد {bill.bill_number}: {reason or 'إلغاء'}",
+                created_by=user,
+            )
+            orig_vtx = bill.vendor_transaction
+            orig_vtx.is_reversed = True
+            orig_vtx.reversal_transaction = rev_vtx
+            orig_vtx.save(update_fields=['is_reversed', 'reversal_transaction'])
+            VendorInstallment.objects.filter(transaction=orig_vtx).update(open_amount=Decimal('0.00'), is_settled=True)
+
+        if bill.journal_entry_id and bill.journal_entry.status == 'posted':
+            AccountingPostingService.reverse_journal_entry(bill.journal_entry, user=user, reason=reason, request=request)
+
+        bill.status = 'reversed'
+        bill.reversed_by = user
+        bill.reversed_at = timezone.now()
+        bill.reversal_reason = reason
+        bill.save(update_fields=['status', 'reversed_by', 'reversed_at', 'reversal_reason', 'updated_at'])
+
+        AuditLogService.log(
+            action_type='VENDOR_BILL_REVERSED',
+            module='accounting',
+            actor=user,
+            record_id=bill.pk,
+            record_name=bill.bill_number,
+            reason=reason,
+            new_values={'status': 'reversed'},
+            description=f"عكس فاتورة خدمات مورد {bill.bill_number}",
+            request=request,
+        )
+        return bill
+
+
+class VaultReconciliationService:
+    @classmethod
+    @transaction.atomic
+    def create_and_reconcile(
+        cls,
+        *,
+        vault: Vault,
+        reconciliation_date: date,
+        statement_balance,
+        user,
+        notes: str = '',
+        finalize: bool = True,
+        request=None,
+    ) -> VaultReconciliation:
+        vault = Vault.objects.select_for_update().get(pk=vault.pk)
+        stmt_bal = _q2(statement_balance)
+        sys_bal = _q2(vault.current_balance)
+        diff = _q2(stmt_bal - sys_bal)
+
+        recon = VaultReconciliation.objects.create(
+            vault=vault,
+            reconciliation_date=reconciliation_date,
+            system_balance=sys_bal,
+            statement_balance=stmt_bal,
+            difference=diff,
+            notes=notes,
+            status='reconciled' if finalize else 'draft',
+            reconciled_by=user if finalize else None,
+            reconciled_at=timezone.now() if finalize else None,
+            created_by=user,
+        )
+        AuditLogService.log(
+            action_type='VAULT_RECONCILED',
+            module='accounting',
+            actor=user,
+            record_id=recon.pk,
+            record_name=str(recon),
+            new_values={'system_balance': str(sys_bal), 'statement_balance': str(stmt_bal), 'difference': str(diff)},
+            description=f"مطابقة خزنة/بنك {vault.name} بتاريخ {reconciliation_date} (الفرق: {diff:,.2f} ج.م)",
+            request=request,
+        )
+        return recon

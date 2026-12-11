@@ -31,3 +31,6 @@ Every contributor and AI agent must consult these documents before modifying sys
 
 For AI coding agents, the primary entry point is the root contract:
 [`AGENTS.md`](../AGENTS.md)
+
+
+- [`BLOCKERS_AND_DECISIONS.md`](BLOCKERS_AND_DECISIONS.md): Approved business decisions (Q1–Q8) and open pre-production blockers (leave quotas, attendance policies, supplier reconciliation, opening equity classification, production cutover approval).

@@ -1,0 +1,82 @@
+{% extends 'layouts/base.html' %}
+{% block title %}كشف مرتبات {{ run.run_code }}{% endblock %}
+{% block breadcrumb %}<a href="{% url 'hr_payroll_list' %}" class="hover:underline">كشوف المرتبات</a> / <span class="font-bold text-slate-800">{{ run.run_code }}</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">كشف مرتبات {{ run.run_code }} ({{ run.year }}-{{ run.month|stringformat:'02d' }})</h1>
+      <p class="text-xs text-slate-500">الحالة: {{ run.get_status_display }} {% if run.accrual_journal_entry %}&bull; قيد الاستحقاق: {{ run.accrual_journal_entry.entry_number }}{% endif %}</p>
+    </div>
+    <div class="erp-hero-actions">
+      {% if can_export %}<a href="{% url 'hr_payroll_export' run.pk %}" class="px-3.5 py-2 rounded-xl border bg-white text-xs font-bold">تصدير Excel</a>{% endif %}
+      {% if can_approve %}
+      <form method="post" action="{% url 'hr_payroll_approve' run.pk %}">{% csrf_token %}<button class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">اعتماد وترحيل الكشف</button></form>
+      {% endif %}
+      {% if can_reverse %}
+      <form method="post" action="{% url 'hr_payroll_reverse' run.pk %}" class="flex items-center gap-1">{% csrf_token %}<input name="reason" required placeholder="سبب العكس..." class="h-9 px-2 border rounded-lg text-xs"><button class="px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">عكس الكشف</button></form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="erp-stat-grid">
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي المستحقات (H)</span><span class="erp-stat-value font-bold" dir="ltr">{{ run.total_gross|floatformat:2 }}</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي الخصومات (N)</span><span class="erp-stat-value font-bold text-rose-600" dir="ltr">{{ run.total_deductions|floatformat:2 }}</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">صافي المستحق للصرف (O)</span><span class="erp-stat-value font-extrabold text-brand-700" dir="ltr">{{ run.total_net|floatformat:2 }}</span></div>
+  </div>
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-[11px]">
+      <thead class="bg-slate-50 border-b">
+        <tr>
+          <th class="p-2">الموظف</th>
+          <th class="p-2">أساسي (D)</th>
+          <th class="p-2">بدلات (E)</th>
+          <th class="p-2">إضافي (F)</th>
+          <th class="p-2">حوافز (G)</th>
+          <th class="p-2">الإجمالي (H)</th>
+          <th class="p-2">موبايل (I)</th>
+          <th class="p-2">تأمينات (J)</th>
+          <th class="p-2">أخرى (K)</th>
+          <th class="p-2">عهدة (L)</th>
+          <th class="p-2">سلفة (M)</th>
+          <th class="p-2">الصافي (O)</th>
+          <th class="p-2">المنصرف</th>
+          <th class="p-2">صرف</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for e in entries %}
+        <tr>
+          <td class="p-2 font-bold">{{ e.employee.full_name }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ e.basic_salary|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ e.allowances|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ e.overtime|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ e.incentives_bonuses|floatformat:2 }}</td>
+          <td class="p-2 font-mono font-bold" dir="ltr">{{ e.gross_earnings|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ e.mobile_deduction|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ e.insurance_deduction|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ e.other_deductions|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ e.collection_custody_deduction|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ e.advance_deduction|floatformat:2 }}</td>
+          <td class="p-2 font-mono font-extrabold text-brand-700" dir="ltr">{{ e.net_salary|floatformat:2 }}</td>
+          <td class="p-2 font-mono text-emerald-700" dir="ltr">{{ e.paid_amount|floatformat:2 }}</td>
+          <td class="p-2">
+            {% if can_pay and e.remaining_to_pay > 0 %}
+            <form method="post" action="{% url 'hr_payroll_disburse_entry' e.id %}" class="flex items-center gap-1">
+              {% csrf_token %}
+              <select name="vault" required class="h-7 border rounded px-1 text-[10px]">{% for v in vaults %}<option value="{{ v.id }}">{{ v.name }}</option>{% endfor %}</select>
+              <input type="number" step="0.01" name="amount" value="{{ e.remaining_to_pay }}" class="w-20 h-7 border rounded px-1 text-[10px]">
+              <button class="px-2 py-1 bg-brand-500 text-white rounded text-[10px] font-bold">صرف</button>
+            </form>
+            {% else %}
+            <span class="text-slate-400">{{ e.get_payment_status_display }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

@@ -1,0 +1,373 @@
+import hashlib
+from datetime import date, time
+from decimal import Decimal, ROUND_HALF_UP
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Sum
+from django.utils import timezone
+
+from accounts.services import AuditLogService
+from hr.models import (
+    Administration,
+    Department,
+    Employee,
+    EmployeeAdvance,
+    EmployeeDocument,
+    EmployeeSalaryHistory,
+    EmployeeStatusHistory,
+    HRSettings,
+    JobTitle,
+    LeaveType,
+    PayrollEntry,
+    WorkSchedule,
+)
+from inventory.models import InventoryStock, Warehouse
+from master_data.media_service import validate_uploaded_file
+from treasury.models import Vault
+
+TWO_DP = Decimal('0.01')
+
+
+def _q2(val) -> Decimal:
+    return Decimal(str(val or '0')).quantize(TWO_DP, rounding=ROUND_HALF_UP)
+
+
+class HRSeedService:
+    @classmethod
+    @transaction.atomic
+    def ensure_defaults(cls):
+        """Idempotently seeds HRSettings, default LeaveTypes (provisional quotas), and default WorkSchedule."""
+        hr_settings = HRSettings.get_settings()
+
+        default_leave_types = [
+            # (code, name, is_paid, provisional_quota, requires_attachment, allow_carry_over)
+            ('annual', 'إجازة اعتيادي', True, hr_settings.default_annual_days, False, True),
+            ('casual', 'إجازة عارضة', True, hr_settings.default_casual_days, False, False),
+            ('sick', 'إجازة مرضي', True, hr_settings.default_sick_days, True, False),
+            ('unpaid', 'إجازة بدون أجر', False, Decimal('0.0'), False, False),
+        ]
+        for code, name, is_paid, quota, req_att, carry in default_leave_types:
+            LeaveType.objects.get_or_create(
+                code=code,
+                defaults={
+                    'name': name,
+                    'is_paid': is_paid,
+                    'default_annual_quota': quota,
+                    'requires_attachment': req_att,
+                    'allow_carry_over': carry,
+                    'is_active': True,
+                },
+            )
+
+        WorkSchedule.objects.get_or_create(
+            name='الدوام القياسي (09:00 - 17:00)',
+            defaults={
+                'start_time': time(9, 0),
+                'end_time': time(17, 0),
+                'grace_minutes': 15,
+                'early_departure_grace_minutes': 15,
+                'min_half_day_hours': Decimal('4.00'),
+                'standard_work_hours': Decimal('8.00'),
+                'require_gps': False,
+                'is_default': True,
+                'is_active': True,
+            },
+        )
+        return hr_settings
+
+
+class EmployeeService:
+    @classmethod
+    @transaction.atomic
+    def _generate_next_employee_code(cls) -> str:
+        """Concurrency-safe employee code generation via row-locked HRSettings sequence."""
+        HRSettings.get_settings()
+        cfg = HRSettings.objects.select_for_update().get(pk=1)
+        next_seq = cfg.employee_code_seq + 1
+        prefix = cfg.employee_code_prefix or 'EMP-'
+        while Employee.objects.filter(employee_code=f"{prefix}{next_seq:04d}").exists():
+            next_seq += 1
+        cfg.employee_code_seq = next_seq
+        cfg.save(update_fields=['employee_code_seq', 'updated_at'])
+        return f"{prefix}{next_seq:04d}"
+
+    @classmethod
+    @transaction.atomic
+    def create_employee(cls, *, actor, request=None, **data) -> Employee:
+        HRSeedService.ensure_defaults()
+        nid = (data.get('national_id') or '').strip()
+        if nid:
+            # Row-lock check for MySQL conditional uniqueness safety
+            if Employee.objects.select_for_update().filter(national_id=nid).exists():
+                raise ValidationError({'national_id': "الرقم القومي مسجل بالفعل لموظف آخر."})
+
+        employee_code = data.pop('employee_code', None) or cls._generate_next_employee_code()
+        basic_salary = _q2(data.get('basic_salary', 0))
+        allowances = _q2(data.get('default_allowances', 0))
+        if basic_salary < 0 or allowances < 0:
+            raise ValidationError("لا يمكن أن يكون الراتب أو البدلات قيمة سالبة.")
+
+        data['basic_salary'] = basic_salary
+        data['default_allowances'] = allowances
+        data['default_mobile_deduction'] = _q2(data.get('default_mobile_deduction', 0))
+        data['default_insurance_deduction'] = _q2(data.get('default_insurance_deduction', 0))
+        data['employee_code'] = employee_code
+        data['created_by'] = actor
+
+        emp = Employee(**data)
+        emp.full_clean()
+        emp.save()
+
+        EmployeeSalaryHistory.objects.create(
+            employee=emp,
+            previous_basic_salary=Decimal('0.00'),
+            new_basic_salary=emp.basic_salary,
+            previous_allowances=Decimal('0.00'),
+            new_allowances=emp.default_allowances,
+            effective_date=emp.hiring_date or timezone.localdate(),
+            reason='التعيين الأولي',
+            changed_by=actor,
+        )
+
+        AuditLogService.log(
+            action_type='EMPLOYEE_CREATED',
+            module='hr',
+            actor=actor,
+            record_id=emp.pk,
+            record_name=str(emp),
+            new_values={'employee_code': emp.employee_code, 'full_name': emp.full_name, 'status': emp.employment_status},
+            description=f"إنشاء ملف موظف جديد: {emp.employee_code} - {emp.full_name}",
+            request=request,
+        )
+        return emp
+
+    @classmethod
+    @transaction.atomic
+    def update_employee(cls, emp: Employee, *, actor, can_edit_salary: bool = False, salary_reason: str = '', request=None, **updates) -> Employee:
+        emp = Employee.objects.select_for_update().get(pk=emp.pk)
+        prev_basic = emp.basic_salary
+        prev_allow = emp.default_allowances
+
+        salary_fields = {'basic_salary', 'default_allowances', 'default_mobile_deduction', 'default_insurance_deduction'}
+        if not can_edit_salary:
+            for sf in salary_fields:
+                updates.pop(sf, None)
+
+        # Prevent silent employment_status bypass (must use change_status)
+        updates.pop('employment_status', None)
+        updates.pop('employee_code', None)
+
+        for k, v in updates.items():
+            if k in salary_fields:
+                v = _q2(v)
+            setattr(emp, k, v)
+
+        emp.full_clean()
+        emp.save()
+
+        if can_edit_salary and (emp.basic_salary != prev_basic or emp.default_allowances != prev_allow):
+            EmployeeSalaryHistory.objects.create(
+                employee=emp,
+                previous_basic_salary=prev_basic,
+                new_basic_salary=emp.basic_salary,
+                previous_allowances=prev_allow,
+                new_allowances=emp.default_allowances,
+                effective_date=timezone.localdate(),
+                reason=salary_reason or 'تعديل الراتب / البدلات',
+                changed_by=actor,
+            )
+            AuditLogService.log(
+                action_type='EMPLOYEE_SALARY_CHANGED',
+                module='hr',
+                actor=actor,
+                record_id=emp.pk,
+                record_name=str(emp),
+                previous_values={'basic_salary': str(prev_basic), 'allowances': str(prev_allow)},
+                new_values={'basic_salary': str(emp.basic_salary), 'allowances': str(emp.default_allowances)},
+                reason=salary_reason,
+                description=f"تعديل راتب الموظف {emp.employee_code}",
+                request=request,
+            )
+
+        AuditLogService.log(
+            action_type='EMPLOYEE_UPDATED',
+            module='hr',
+            actor=actor,
+            record_id=emp.pk,
+            record_name=str(emp),
+            description=f"تحديث بيانات الموظف {emp.employee_code} - {emp.full_name}",
+            request=request,
+        )
+        return emp
+
+    @classmethod
+    def get_offboarding_clearance_checklist(cls, emp: Employee) -> dict:
+        """Returns live clearance obligations before dismissal/resignation."""
+        open_advances = (
+            EmployeeAdvance.objects.filter(employee=emp, status__in=('disbursed', 'partially_repaid'))
+            .aggregate(total=Sum('remaining_amount'))['total']
+            or Decimal('0.00')
+        )
+        unpaid_payroll = (
+            PayrollEntry.objects.filter(
+                employee=emp,
+                payroll_run__status__in=('approved', 'partially_paid'),
+                payment_status__in=('unpaid', 'partial'),
+            )
+            .aggregate(total=Sum('net_salary') - Sum('paid_amount'))['total']
+            or Decimal('0.00')
+        )
+        rep_vault_balance = Decimal('0.00')
+        rep_vault_name = ''
+        warehouse_stock_qty = Decimal('0.00')
+        warehouse_name = ''
+        if emp.user_id:
+            vault = Vault.objects.filter(assigned_user_id=emp.user_id, is_active=True).first()
+            if vault:
+                rep_vault_balance = vault.current_balance
+                rep_vault_name = vault.name
+            wh = Warehouse.objects.filter(assigned_user_id=emp.user_id, is_active=True).first()
+            if wh:
+                warehouse_name = wh.name
+                warehouse_stock_qty = (
+                    InventoryStock.objects.filter(warehouse=wh).aggregate(q=Sum('qty_on_hand'))['q']
+                    or Decimal('0.00')
+                )
+        has_blockers = (
+            open_advances > 0
+            or rep_vault_balance != 0
+            or warehouse_stock_qty > 0
+            or unpaid_payroll > 0
+        )
+        return {
+            'open_advances': open_advances,
+            'unpaid_payroll': unpaid_payroll,
+            'rep_vault_balance': rep_vault_balance,
+            'rep_vault_name': rep_vault_name,
+            'warehouse_stock_qty': warehouse_stock_qty,
+            'warehouse_name': warehouse_name,
+            'has_obligations': has_blockers,
+        }
+
+    @classmethod
+    @transaction.atomic
+    def change_status(
+        cls,
+        emp: Employee,
+        *,
+        new_status: str,
+        actor,
+        reason: str = '',
+        effective_date: date = None,
+        deactivate_linked_user: bool = False,
+        request=None,
+    ) -> Employee:
+        emp = Employee.objects.select_for_update().get(pk=emp.pk)
+        valid_statuses = {k for k, _ in Employee.STATUS_CHOICES}
+        if new_status not in valid_statuses:
+            raise ValidationError("حالة الموظف غير صالحة.")
+        if new_status == emp.employment_status:
+            raise ValidationError("حالة الموظف مطابقة للحالة الحالية بالفعل.")
+
+        eff_date = effective_date or timezone.localdate()
+        if new_status in ('dismissed', 'resigned') and not (reason or '').strip():
+            raise ValidationError("يجب كتابة سبب الاستقالة أو الفصل.")
+
+        prev_status = emp.employment_status
+        emp.employment_status = new_status
+        if new_status in ('dismissed', 'resigned'):
+            emp.leaving_date = eff_date
+            emp.leaving_reason = reason.strip()
+        elif new_status == 'active':
+            emp.leaving_date = None
+            emp.leaving_reason = ''
+        emp.save(update_fields=['employment_status', 'leaving_date', 'leaving_reason', 'updated_at'])
+
+        EmployeeStatusHistory.objects.create(
+            employee=emp,
+            previous_status=prev_status,
+            new_status=new_status,
+            effective_date=eff_date,
+            reason=reason.strip(),
+            changed_by=actor,
+        )
+
+        # Never silently deactivate User; only when explicitly requested by actor
+        if deactivate_linked_user and new_status in ('dismissed', 'resigned') and emp.user_id:
+            if not emp.user.is_superuser:
+                emp.user.is_active = False
+                emp.user.save(update_fields=['is_active'])
+
+        AuditLogService.log(
+            action_type='EMPLOYEE_STATUS_CHANGED',
+            module='hr',
+            actor=actor,
+            record_id=emp.pk,
+            record_name=str(emp),
+            previous_values={'employment_status': prev_status},
+            new_values={'employment_status': new_status, 'effective_date': str(eff_date), 'user_deactivated': bool(deactivate_linked_user)},
+            reason=reason.strip(),
+            description=f"تغيير حالة الموظف {emp.employee_code} من {prev_status} إلى {new_status}",
+            request=request,
+        )
+        return emp
+
+    @classmethod
+    @transaction.atomic
+    def upload_document(
+        cls,
+        emp: Employee,
+        *,
+        uploaded_file,
+        document_type: str,
+        title: str,
+        actor,
+        issue_date: date = None,
+        expiry_date: date = None,
+        notes: str = '',
+        replace_document: EmployeeDocument = None,
+        request=None,
+    ) -> EmployeeDocument:
+        validate_uploaded_file(uploaded_file)
+        uploaded_file.seek(0)
+        raw_bytes = uploaded_file.read()
+        file_hash = hashlib.sha256(raw_bytes).hexdigest()
+        uploaded_file.seek(0)
+
+        doc = EmployeeDocument(
+            employee=emp,
+            document_type=document_type,
+            title=(title or uploaded_file.name)[:200],
+            file=uploaded_file,
+            file_hash=file_hash,
+            original_filename=uploaded_file.name[:255],
+            mime_type=getattr(uploaded_file, 'content_type', '')[:100],
+            file_size_bytes=len(raw_bytes),
+            issue_date=issue_date,
+            expiry_date=expiry_date,
+            is_current=True,
+            is_archived=False,
+            notes=notes,
+            uploaded_by=actor,
+        )
+        doc.save()
+        doc.storage_key = doc.file.name
+        doc.save(update_fields=['storage_key'])
+
+        if replace_document is not None and replace_document.employee_id == emp.pk:
+            replace_document.is_current = False
+            replace_document.replaced_by = doc
+            replace_document.save(update_fields=['is_current', 'replaced_by'])
+
+        AuditLogService.log(
+            action_type='EMPLOYEE_DOCUMENT_UPLOADED',
+            module='hr',
+            actor=actor,
+            record_id=doc.pk,
+            record_name=f"{emp.employee_code} - {doc.title}",
+            new_values={'document_type': document_type, 'replaced_id': replace_document.pk if replace_document else None},
+            description=f"رفع مستند ({doc.get_document_type_display()}) للموظف {emp.employee_code}",
+            request=request,
+        )
+        return doc

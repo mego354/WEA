@@ -1,0 +1,71 @@
+{% extends 'layouts/base.html' %}
+{% block title %}دليل الموظفين{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">دليل الموظفين</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">دليل الموظفين</h1>
+      <p class="text-xs text-slate-500">إدارة ملفات العاملين (سواء بحساب ERP أو بدون حساب دخول)</p>
+    </div>
+    <div class="erp-hero-actions">
+      {% if can_export %}
+      <a href="{% url 'hr_employees_export' %}?search={{ search|urlencode }}&department={{ selected_dept|urlencode }}&status={{ selected_status|urlencode }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">
+        تصدير Excel
+      </a>
+      {% endif %}
+      {% if can_create %}
+      <a href="{% url 'hr_employee_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">
+        <span class="material-symbols-outlined text-base">person_add</span> موظف جديد
+      </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
+    <div class="flex-1 min-w-[180px]"><label class="mat-like-label">بحث</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="كود الموظف / الاسم / الموبايل"></div>
+    <div class="w-40"><label class="mat-like-label">القسم</label><select name="department" class="mat-like-control"><option value="">الكل</option>{% for d in departments %}<option value="{{ d.id }}" {% if selected_dept == d.id|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>{% endfor %}</select></div>
+    <div class="w-36"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
+  </form>
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+        <tr>
+          <th class="p-3 font-bold">الكود</th>
+          <th class="p-3 font-bold">الاسم</th>
+          <th class="p-3 font-bold">المسمى الوظيفي</th>
+          <th class="p-3 font-bold">القسم</th>
+          <th class="p-3 font-bold">المنطقة</th>
+          <th class="p-3 font-bold">حساب ERP</th>
+          <th class="p-3 font-bold">الحالة</th>
+          {% if can_view_salary %}<th class="p-3 font-bold">الأساسي</th>{% endif %}
+          <th class="p-3 font-bold">ملف</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for emp in page_obj %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono font-bold text-brand-700"><a href="{% url 'hr_employee_detail' emp.pk %}">{{ emp.employee_code }}</a></td>
+          <td class="p-3 font-bold text-slate-900">
+            {{ emp.full_name }}
+            {% if emp.pk in active_leave_emp_ids %}<span class="mr-1 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 text-[10px]">في إجازة حالياً</span>{% endif %}
+          </td>
+          <td class="p-3">{{ emp.job_title.title|default:'-' }}</td>
+          <td class="p-3">{{ emp.department.name|default:'-' }}</td>
+          <td class="p-3">{{ emp.region.name|default:'-' }}</td>
+          <td class="p-3">{% if emp.user %}<span class="text-emerald-700 font-bold">{{ emp.user.username }}</span>{% else %}<span class="text-slate-400">بدون حساب</span>{% endif %}</td>
+          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if emp.employment_status == 'active' %}bg-emerald-50 text-emerald-700{% elif emp.employment_status == 'on_leave' %}bg-sky-50 text-sky-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ emp.get_employment_status_display }}</span></td>
+          {% if can_view_salary %}<td class="p-3 font-mono font-bold" dir="ltr">{{ emp.basic_salary|floatformat:2 }}</td>{% endif %}
+          <td class="p-3"><a href="{% url 'hr_employee_detail' emp.pk %}" class="text-brand-600 font-bold hover:underline">عرض</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="p-6 text-center text-slate-400">لا يوجد موظفون مطابقون</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'components/pagination.html' %}
+</div>
+{% endblock %}

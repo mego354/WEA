@@ -637,6 +637,15 @@ class PurchaseOrderService:
             previous_values=prev_values,
             new_values=new_values
         )
+        old_gt = Decimal(str(prev_values.get('grand_total', '0.00')))
+        if order.financial_posted and old_gt != order.grand_total:
+            from accounting.erp_integration import ERPAccountingBridge
+            ERPAccountingBridge.on_purchase_order_financial_delta(
+                order,
+                order.grand_total - old_gt,
+                Decimal('0.00'),
+                user,
+            )
         return order
 
     @classmethod
@@ -653,7 +662,7 @@ class PurchaseOrderService:
         """
         order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
 
-        if order.vendor_payments.exists():
+        if order.vendor_payments.filter(is_reversed=False).exists():
             raise ValidationError("لا يمكن حذف أمر شراء مرتبط بسندات صرف مسجلة. يرجى إلغاء سندات الصرف أولاً.")
 
         if VendorInstallment.objects.filter(transaction__purchase_order=order, closed_amount__gt=Decimal('0.00')).exists():
@@ -724,6 +733,8 @@ class PurchaseOrderService:
             order.vendor_transactions.all().delete()
 
         # 4. Delete inventory memo
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('purchaseorder', order.pk, user, reason=f"حذف أمر شراء {order.order_number}")
         if order.memo:
             memo = order.memo
             order.memo = None
@@ -907,6 +918,8 @@ class PurchaseOrderService:
         order.financial_posted = True
         order.financial_posted_at = order.financial_posted_at or now_dt
         order.save(update_fields=['invoiced_at', 'financial_posted', 'financial_posted_at'])
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_purchase_order_financial_posted(order, user)
         return tx
 
     @staticmethod
@@ -1026,6 +1039,8 @@ class PurchaseOrderService:
         order.financial_posted = False
         order.financial_posted_at = None
         order.save(update_fields=['invoiced_at', 'financial_posted', 'financial_posted_at'])
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('purchaseorder', order.pk, user, reason=reason_text or f"عكس أمر شراء {order.order_number}")
         return True
 
     @staticmethod
@@ -1339,6 +1354,9 @@ class PurchaseOrderService:
         order.updated_by = user
         order.save(update_fields=['invoiced_at', 'financial_posted', 'financial_posted_at', 'status', 'updated_by', 'updated_at'])
 
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_purchase_order_financial_posted(order, user)
+
         AuditLogService.log(
             action_type='PURCHASE_ORDER_SETTLED',
             module='purchases',
@@ -1421,6 +1439,11 @@ class PurchaseOrderService:
         order.financial_posted_at = None
         order.updated_by = user
         order.save(update_fields=['status', 'invoiced_at', 'financial_posted', 'financial_posted_at', 'updated_by', 'updated_at'])
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals(
+            'purchaseorder', order.pk, user, reason=f"إلغاء فوترة أمر شراء {order.order_number}"
+        )
 
         AuditLogService.log(
             action_type='PURCHASE_ORDER_UPDATED',
@@ -1696,6 +1719,8 @@ class PurchaseReturnOrderService:
         return_order.financial_posted = True
         return_order.financial_posted_at = return_order.financial_posted_at or now_dt
         return_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_purchase_return_financial_posted(return_order, user)
         return tx
 
     @staticmethod
@@ -1797,6 +1822,8 @@ class PurchaseReturnOrderService:
         return_order.settled_at = None
         return_order.financial_posted = False
         return_order.financial_posted_at = None
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('purchasereturnorder', return_order.pk, user, reason=reason_text or f"عكس مرتجع مشتريات {return_order.order_number}")
         return_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
         return True
 

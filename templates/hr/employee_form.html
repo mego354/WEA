@@ -1,0 +1,50 @@
+{% extends 'layouts/base.html' %}
+{% block title %}{% if is_edit %}تعديل بيانات {{ emp.full_name }}{% else %}إضافة موظف جديد{% endif %}{% endblock %}
+{% block breadcrumb %}<a href="{% url 'hr_employees_list' %}" class="hover:underline">دليل الموظفين</a> / <span class="font-bold text-slate-800">{% if is_edit %}تعديل {{ emp.employee_code }}{% else %}موظف جديد{% endif %}</span>{% endblock %}
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-4">
+  <h1 class="text-xl font-extrabold text-slate-900">{% if is_edit %}تعديل ملف الموظف {{ emp.employee_code }}{% else %}إضافة ملف موظف جديد{% endif %}</h1>
+  <form method="post" class="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+    {% csrf_token %}
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div><label class="mat-like-label">الاسم الكامل (عربي) *</label><input name="full_name" value="{{ emp.full_name|default:'' }}" required class="mat-like-control"></div>
+      <div><label class="mat-like-label">الاسم (إنجليزي)</label><input name="full_name_en" value="{{ emp.full_name_en|default:'' }}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">الرقم القومي (14 رقم)</label><input name="national_id" value="{{ emp.national_id|default:'' }}" maxlength="14" class="mat-like-control"></div>
+      <div><label class="mat-like-label">الموبايل</label><input name="mobile" value="{{ emp.mobile|default:'' }}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">تاريخ الميلاد</label><input type="date" name="date_of_birth" value="{{ emp.date_of_birth|date:'Y-m-d'|default:'' }}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">الحالة الاجتماعية</label><select name="marital_status" class="mat-like-control">{% for v, l in marital_choices %}<option value="{{ v }}" {% if emp and emp.marital_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      <div class="sm:col-span-2"><label class="mat-like-label">العنوان</label><input name="address" value="{{ emp.address|default:'' }}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">المؤهل الدراسي</label><input name="educational_qualification" value="{{ emp.educational_qualification|default:'' }}" class="mat-like-control"></div>
+    </div>
+
+    <div class="border-t pt-3 grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div><label class="mat-like-label">الإدارة</label><select name="administration" class="mat-like-control"><option value="">-- اختر --</option>{% for a in administrations %}<option value="{{ a.id }}" {% if emp and emp.administration_id == a.id %}selected{% endif %}>{{ a.name }}</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">القسم</label><select name="department" class="mat-like-control"><option value="">-- اختر --</option>{% for d in departments %}<option value="{{ d.id }}" {% if emp and emp.department_id == d.id %}selected{% endif %}>{{ d.name }}</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">المسمى الوظيفي</label><select name="job_title" class="mat-like-control"><option value="">-- اختر --</option>{% for j in job_titles %}<option value="{{ j.id }}" {% if emp and emp.job_title_id == j.id %}selected{% endif %}>{{ j.title }}</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">المنطقة</label><select name="region" class="mat-like-control"><option value="">-- اختر --</option>{% for ar in areas %}<option value="{{ ar.id }}" {% if emp and emp.region_id == ar.id %}selected{% endif %}>{{ ar.name }}</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">المدير المباشر</label><select name="direct_manager" class="mat-like-control"><option value="">-- بدون --</option>{% for m in managers %}<option value="{{ m.id }}" {% if emp and emp.direct_manager_id == m.id %}selected{% endif %}>{{ m.full_name }}</option>{% endfor %}</select></div>
+      {% if not is_edit %}
+      <div><label class="mat-like-label">حساب ERP المرتبط (اختياري)</label><select name="user" class="mat-like-control"><option value="">-- بدون حساب دخول --</option>{% for u in unlinked_users %}<option value="{{ u.id }}">{{ u.name|default:u.username }} ({{ u.username }})</option>{% endfor %}</select></div>
+      {% endif %}
+      <div><label class="mat-like-label">تاريخ التعيين *</label><input type="date" name="hiring_date" value="{% if emp %}{{ emp.hiring_date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required class="mat-like-control"></div>
+      {% if can_edit_salary %}
+      <div><label class="mat-like-label">الراتب الأساسي (ج.م)</label><input type="number" step="0.01" name="basic_salary" value="{{ emp.basic_salary|default:'0' }}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">البدلات الافتراضية</label><input type="number" step="0.01" name="default_allowances" value="{{ emp.default_allowances|default:'0' }}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">خصم الموبايل الافتراضي</label><input type="number" step="0.01" name="default_mobile_deduction" value="{{ emp.default_mobile_deduction|default:'0' }}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">خصم التأمينات الافتراضي</label><input type="number" step="0.01" name="default_insurance_deduction" value="{{ emp.default_insurance_deduction|default:'0' }}" class="mat-like-control"></div>
+      {% if is_edit %}
+      <div><label class="mat-like-label">سبب تعديل الراتب (اختياري)</label><input type="text" name="salary_reason" class="mat-like-control"></div>
+      {% endif %}
+      {% endif %}
+      <div><label class="mat-like-label">طريقة الصرف</label><select name="payout_method" class="mat-like-control">{% for v, l in payout_methods %}<option value="{{ v }}" {% if emp and emp.payout_method == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">اسم البنك</label><input name="payout_bank_name" value="{{ emp.payout_bank_name|default:'' }}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">رقم الحساب / المحفظة</label><input name="payout_account_ref" value="{{ emp.payout_account_ref|default:'' }}" class="mat-like-control"></div>
+    </div>
+
+    <div class="flex justify-end gap-2 pt-2">
+      <a href="{% if is_edit %}{% url 'hr_employee_detail' emp.pk %}{% else %}{% url 'hr_employees_list' %}{% endif %}" class="px-4 py-2 rounded-xl border text-xs font-bold">إلغاء</a>
+      <button type="submit" class="px-5 py-2 rounded-xl bg-brand-500 text-white text-xs font-bold">{% if is_edit %}حفظ التعديلات{% else %}حفظ ملف الموظف{% endif %}</button>
+    </div>
+  </form>
+</div>
+{% endblock %}

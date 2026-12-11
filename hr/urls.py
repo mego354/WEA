@@ -1,0 +1,31 @@
+from django.urls import path
+from hr import views
+
+urlpatterns = [
+    path('my-profile/', views.my_profile, name='hr_my_profile'),
+    path('employees/', views.employees_list, name='hr_employees_list'),
+    path('employees/export/', views.employees_export, name='hr_employees_export'),
+    path('employees/create/', views.employee_create, name='hr_employee_create'),
+    path('employees/<int:pk>/', views.employee_detail, name='hr_employee_detail'),
+    path('employees/<int:pk>/edit/', views.employee_edit, name='hr_employee_edit'),
+    path('employees/<int:pk>/change-status/', views.employee_change_status, name='hr_employee_change_status'),
+    path('employees/<int:pk>/documents/upload/', views.employee_document_upload, name='hr_employee_document_upload'),
+    path('documents/<int:doc_id>/download/', views.employee_document_download, name='hr_employee_document_download'),
+    path('leaves/', views.leaves_list, name='hr_leaves_list'),
+    path('leaves/create/', views.leave_request_create, name='hr_leave_create'),
+    path('leaves/<int:pk>/action/<str:action>/', views.leave_request_action, name='hr_leave_action'),
+    path('attendance/', views.attendance_list, name='hr_attendance_list'),
+    path('attendance/punch/<str:action>/', views.attendance_punch, name='hr_attendance_punch'),
+    path('attendance/<int:pk>/correct/', views.attendance_correct, name='hr_attendance_correct'),
+    path('advances/', views.advances_list, name='hr_advances_list'),
+    path('advances/create/', views.advance_create, name='hr_advance_create'),
+    path('advances/<int:pk>/disburse/', views.advance_disburse, name='hr_advance_disburse'),
+    path('payroll/', views.payroll_list, name='hr_payroll_list'),
+    path('payroll/generate/', views.payroll_generate, name='hr_payroll_generate'),
+    path('payroll/<int:pk>/', views.payroll_detail, name='hr_payroll_detail'),
+    path('payroll/<int:pk>/approve/', views.payroll_approve, name='hr_payroll_approve'),
+    path('payroll/<int:pk>/reverse/', views.payroll_reverse, name='hr_payroll_reverse'),
+    path('payroll/<int:pk>/export/', views.payroll_export_excel, name='hr_payroll_export'),
+    path('payroll/entry/<int:entry_id>/edit/', views.payroll_entry_update, name='hr_payroll_entry_update'),
+    path('payroll/entry/<int:entry_id>/disburse/', views.payroll_disburse_entry, name='hr_payroll_disburse_entry'),
+]

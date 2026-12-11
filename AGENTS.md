@@ -38,7 +38,9 @@ Django project package: `config`. Custom user: `accounts.User`. UI language: Ara
 | `sales` | Sales orders, sales returns, collections, customer accounts/transactions |
 | `activities` | Visits, planned visits, visit plans, agreements, visit templates, agenda, approval hub, GPS integrity |
 | `reports` | Performance analytics workspace (`/performance/overview/`) and DB-driven composable Reports Engine (`/reports/<slug>/`) with HTML/PDF/Excel parity and per-representative statistics |
-| `notifications` | Centralized Capacitor-ready notification system (61 events across 11 apps, Role Settings rules, 4-layer DataScope, `/api/v1/notifications/` & device registration) |
+| `notifications` | Centralized Capacitor-ready notification system (79 events across 12 apps, Role Settings rules, 4-layer DataScope, `/api/v1/notifications/` & device registration) |
+| `accounting` | Double-entry General Ledger (`/finance/`), Chart of Accounts (`1000`–`6800`), Fiscal Years/Periods, immutable balanced Journal Entries, Operating Expense Vouchers, Non-Inventory Vendor Bills, Vault/Bank Reconciliation, automated ERP-to-GL bridge (`ERPAccountingBridge`), SQL-aggregated Financial Statements & Subledger Reconciliation, and `accounting_init_opening_balances` cutover command |
+| `hr` | Employee Management (`/hr/`) independent of `accounts.User`, Org Structure, private R2 versioned documents, Leave Management (Fri/Sat + holidays, separate Casual/Annual, manual carry-over, self-approval with `hr:leaves/approve`), Full Daily Attendance, Monthly Payroll (`مرتبات 2027` parity + Q3 gross accrual + atomic Rep Custody offsets), Advances & EOS Settlements, and `hr_bootstrap_employees` command |
 
 Business mutations for sales, purchases, treasury, and stock transfers belong in `*/services.py` with `@transaction.atomic`. HTTP views authenticate, authorize, validate input, call services, and render templates. Shared UI: `templates/layouts/base.html` (Tailwind CDN, Cairo, Material Symbols, Leaflet). Full map: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 

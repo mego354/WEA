@@ -16,9 +16,11 @@ ERP/
 ├── master_data/            # Territorial hierarchy (governorate/brick), singleton system settings, executive dashboard
 ├── purchases/              # Purchase orders, stock receiving, supplier invoice settlement, return orders
 ├── sales/                  # Sales orders, collections, customer ledgers, payment terms, returns
-├── treasury/               # Cash vaults, deposits, withdrawals, internal transfers, vendor payments
-├── notifications/          # Centralized Capacitor-ready notifications (61 events, RoleNotificationRule, /api/v1/notifications/, device registry)
-├── reports/                # Performance dashboards and 8 standalone Excel/print reports
+├── treasury/               # Cash vaults, banks, wallets, rep custody, deposits, withdrawals, transfers, vendor payments
+├── accounting/             # Double-entry GL (/finance/), COA (1000-6800), Fiscal Periods, Journals, Expenses, Vendor Bills, Financial Statements & Subledger Reconciliation
+├── hr/                     # HR (/hr/): Employees (optional User 1:1), Org, Private R2 Documents, Leaves, Full Attendance, Payroll, Advances & EOS Settlements
+├── notifications/          # Centralized Capacitor-ready notifications (79 events across 12 apps, RoleNotificationRule, /api/v1/notifications/, device registry)
+├── reports/                # Performance dashboards and DB-driven Reports Engine
 ├── config/                 # Django settings, root URL routing, WSGI/ASGI handlers
 ├── templates/              # Server-rendered HTML templates (Tailwind RTL, components, layouts)
 ├── static/                 # Static assets (JS table column manager, styles)

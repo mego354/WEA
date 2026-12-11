@@ -1,0 +1,168 @@
+{% extends 'layouts/base.html' %}
+{% block title %}{{ emp.full_name }} ({{ emp.employee_code }}){% endblock %}
+{% block breadcrumb %}<a href="{% url 'hr_employees_list' %}" class="hover:underline">دليل الموظفين</a> / <span class="font-bold text-slate-800">{{ emp.full_name }}</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="bg-white p-4 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-3">
+      <div class="w-12 h-12 rounded-2xl bg-brand-100 text-brand-700 flex items-center justify-center font-extrabold text-base">{{ emp.full_name|slice:":2" }}</div>
+      <div>
+        <div class="flex items-center gap-2 flex-wrap">
+          <h1 class="text-lg font-extrabold text-slate-900">{{ emp.full_name }}</h1>
+          <span class="font-mono text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700">{{ emp.employee_code }}</span>
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-bold {% if emp.employment_status == 'active' %}bg-emerald-50 text-emerald-700{% elif emp.employment_status == 'on_leave' %}bg-sky-50 text-sky-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ emp.get_employment_status_display }}</span>
+          {% if active_leave_today %}
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">في إجازة حالياً ({{ active_leave_today.start_date }} — {{ active_leave_today.end_date }})</span>
+          {% endif %}
+        </div>
+        <p class="text-xs text-slate-500">{{ emp.job_title.title|default:'-' }} &bull; {{ emp.department.name|default:'-' }} &bull; {{ emp.region.name|default:'-' }}</p>
+      </div>
+    </div>
+    {% if can_edit %}
+    <a href="{% url 'hr_employee_edit' emp.pk %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">
+      <span class="material-symbols-outlined text-base">edit</span> تعديل البيانات
+    </a>
+    {% endif %}
+  </div>
+
+  <!-- 6 Organized Profile Tabs -->
+  <div class="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2 text-xs font-bold">
+    <a href="?tab=profile" class="px-3 py-2 rounded-lg {% if tab == 'profile' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">1. البيانات الأساسية والوظيفية</a>
+    {% if can_view_docs %}<a href="?tab=documents" class="px-3 py-2 rounded-lg {% if tab == 'documents' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">2. المستندات</a>{% endif %}
+    <a href="?tab=leaves" class="px-3 py-2 rounded-lg {% if tab == 'leaves' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">3. الإجازات والأرصدة</a>
+    <a href="?tab=attendance" class="px-3 py-2 rounded-lg {% if tab == 'attendance' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">4. الحضور والانصراف</a>
+    {% if can_view_salary %}<a href="?tab=finance" class="px-3 py-2 rounded-lg {% if tab == 'finance' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">5. الراتب والسلف وكشف الحساب</a>{% endif %}
+    <a href="?tab=history" class="px-3 py-2 rounded-lg {% if tab == 'history' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">6. سجل التغييرات</a>
+  </div>
+
+  {% if tab == 'profile' %}
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="bg-white p-4 rounded-xl border border-slate-200 space-y-2 text-xs">
+      <h2 class="font-bold text-sm text-slate-800 border-b pb-2">البيانات الأساسية والشخصية</h2>
+      <div class="flex justify-between py-1"><span class="text-slate-500">الرقم القومي</span><span class="font-mono font-bold">{% if can_view_sensitive %}{{ emp.national_id|default:'-' }}{% else %}{{ emp.masked_national_id }}{% endif %}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">الموبايل</span><span class="font-mono">{{ emp.mobile|default:'-' }}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">العنوان</span><span>{{ emp.address|default:'-' }}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">تاريخ الميلاد</span><span>{{ emp.date_of_birth|default:'-' }}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">الحالة الاجتماعية</span><span>{{ emp.get_marital_status_display }}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">المؤهل الدراسي</span><span>{{ emp.educational_qualification|default:'-' }}</span></div>
+    </div>
+
+    <div class="bg-white p-4 rounded-xl border border-slate-200 space-y-2 text-xs">
+      <h2 class="font-bold text-sm text-slate-800 border-b pb-2">البيانات الوظيفية وتغيير الحالة</h2>
+      <div class="flex justify-between py-1"><span class="text-slate-500">الإدارة / القسم</span><span>{{ emp.administration.name|default:'-' }} / {{ emp.department.name|default:'-' }}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">المدير المباشر</span><span>{{ emp.direct_manager.full_name|default:'-' }}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">تاريخ التعيين</span><span>{{ emp.hiring_date }}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">حساب ERP المرتبط</span><span>{{ emp.user.username|default:'بدون حساب دخول' }}</span></div>
+      {% if emp.leaving_reason %}<div class="p-2 bg-rose-50 rounded-lg text-rose-800">سبب ترك العمل ({{ emp.leaving_date }}): {{ emp.leaving_reason }}</div>{% endif %}
+
+      {% if can_change_status %}
+      <form method="post" action="{% url 'hr_employee_change_status' emp.pk %}" class="pt-3 mt-2 border-t space-y-2">
+        {% csrf_token %}
+        <div class="font-bold text-slate-700">تغيير حالة الموظف</div>
+        {% if clearance and clearance.has_obligations %}
+        <div class="p-2 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[11px]">
+          تنبيه إخلاء الطرف: سلف متبقية ({{ clearance.open_advances|floatformat:2 }} ج.م) &bull; عهدة تحصيل ({{ clearance.rep_vault_balance|floatformat:2 }} ج.م) &bull; مرتبات غير منصرفة ({{ clearance.unpaid_payroll|floatformat:2 }} ج.م){% if clearance.warehouse_stock_qty > 0 %} &bull; عهدة مخزون ({{ clearance.warehouse_stock_qty|floatformat:0 }}){% endif %}
+        </div>
+        {% endif %}
+        <div class="grid grid-cols-2 gap-2">
+          <select name="new_status" class="mat-like-control">{% for v, l in status_choices %}<option value="{{ v }}" {% if emp.employment_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+          <input type="date" name="effective_date" class="mat-like-control">
+        </div>
+        <input type="text" name="reason" placeholder="السبب (إلزامي للاستقالة والفصل)" class="mat-like-control">
+        <label class="flex items-center gap-2 text-[11px]"><input type="checkbox" name="deactivate_linked_user"> إيقاف حساب ERP المرتبط عند إنهاء الخدمة</label>
+        <button type="submit" class="px-4 py-2 rounded-lg bg-slate-800 text-white text-xs font-bold">تحديث الحالة</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  {% elif tab == 'documents' and can_view_docs %}
+  <div class="bg-white p-4 rounded-xl border border-slate-200 space-y-4">
+    {% if can_manage_docs %}
+    <form method="post" enctype="multipart/form-data" action="{% url 'hr_employee_document_upload' emp.pk %}" class="grid grid-cols-1 sm:grid-cols-4 gap-2 p-3 bg-slate-50 rounded-xl">
+      {% csrf_token %}
+      <div><label class="mat-like-label">النوع</label><select name="document_type" class="mat-like-control">{% for v, l in document_types %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">العنوان</label><input name="title" required class="mat-like-control"></div>
+      <div><label class="mat-like-label">تاريخ الانتهاء</label><input type="date" name="expiry_date" class="mat-like-control"></div>
+      <div><label class="mat-like-label">الملف</label><input type="file" name="file" required class="mat-like-control pt-1.5"></div>
+      <div class="sm:col-span-4 flex justify-end"><button type="submit" class="px-4 py-2 rounded-lg bg-brand-500 text-white text-xs font-bold">رفع مستند آمن</button></div>
+    </form>
+    {% endif %}
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">النوع</th><th class="p-2.5">العنوان</th><th class="p-2.5">الإصدار</th><th class="p-2.5">الانتهاء</th><th class="p-2.5">تحميل</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for doc in documents %}
+        <tr><td class="p-2.5 font-bold">{{ doc.get_document_type_display }}</td><td class="p-2.5">{{ doc.title }}</td><td class="p-2.5">{% if doc.is_current %}<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">الحالي</span>{% else %}<span class="text-slate-400">سابق</span>{% endif %}</td><td class="p-2.5">{{ doc.expiry_date|default:'-' }}</td><td class="p-2.5"><a href="{% url 'hr_employee_document_download' doc.id %}" class="text-brand-600 font-bold hover:underline">تحميل</a></td></tr>
+        {% empty %}
+        <tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد مستندات مرفوعة</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% elif tab == 'leaves' %}
+  <div class="space-y-3">
+    <div class="erp-stat-grid">
+      {% for b in leave_balances %}
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">{{ b.leave_type.name }} ({{ b.year }})</span><span class="erp-stat-value font-extrabold text-brand-700">{{ b.remaining_days }} يوم</span><span class="text-[10px] text-slate-400">رصيد: {{ b.entitled_days }} | مستخدم: {{ b.used_days }} | معلق: {{ b.pending_days }}</span></div>
+      {% endfor %}
+    </div>
+    <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">رقم الطلب</th><th class="p-2.5">النوع</th><th class="p-2.5">من — إلى</th><th class="p-2.5">الأيام</th><th class="p-2.5">الحالة</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for lr in leave_requests %}
+          <tr><td class="p-2.5 font-mono">{{ lr.request_number }}</td><td class="p-2.5 font-bold">{{ lr.leave_type.name }}</td><td class="p-2.5">{{ lr.start_date }} — {{ lr.end_date }}</td><td class="p-2.5">{{ lr.days_count }}</td><td class="p-2.5">{{ lr.get_status_display }}</td></tr>
+          {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد طلبات إجازات</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% elif tab == 'attendance' %}
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">الحضور</th><th class="p-2.5">الانصراف</th><th class="p-2.5">تأخير (د)</th><th class="p-2.5">إضافي (د)</th><th class="p-2.5">الحالة</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for a in attendance_records %}
+        <tr><td class="p-2.5 font-bold">{{ a.work_date }}</td><td class="p-2.5 font-mono">{{ a.check_in_at|date:'H:i'|default:'-' }}</td><td class="p-2.5 font-mono">{{ a.check_out_at|date:'H:i'|default:'-' }}</td><td class="p-2.5">{{ a.late_minutes }}</td><td class="p-2.5">{{ a.overtime_minutes }}</td><td class="p-2.5">{{ a.get_status_display }}</td></tr>
+        {% empty %}<tr><td colspan="6" class="p-4 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% elif tab == 'finance' and can_view_salary %}
+  <div class="space-y-4">
+    <div class="erp-stat-grid">
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">الراتب الأساسي</span><span class="erp-stat-value font-extrabold" dir="ltr">{{ emp.basic_salary|floatformat:2 }}</span></div>
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">البدلات الافتراضية</span><span class="erp-stat-value font-bold" dir="ltr">{{ emp.default_allowances|floatformat:2 }}</span></div>
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">خصم الموبايل</span><span class="erp-stat-value font-bold text-rose-600" dir="ltr">{{ emp.default_mobile_deduction|floatformat:2 }}</span></div>
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">خصم التأمينات</span><span class="erp-stat-value font-bold text-rose-600" dir="ltr">{{ emp.default_insurance_deduction|floatformat:2 }}</span></div>
+    </div>
+    <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+      <div class="p-3 font-bold text-xs border-b">كشوف المرتبات</div>
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الكشف</th><th class="p-2.5">الإجمالي</th><th class="p-2.5">الخصومات</th><th class="p-2.5">الصافي</th><th class="p-2.5">المنصرف</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for pe in payroll_entries %}
+          <tr><td class="p-2.5 font-mono font-bold">{{ pe.payroll_run.run_code }}</td><td class="p-2.5 font-mono" dir="ltr">{{ pe.gross_earnings|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ pe.total_deductions|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold" dir="ltr">{{ pe.net_salary|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ pe.paid_amount|floatformat:2 }}</td></tr>
+          {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد كشوف مرتبات</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  {% elif tab == 'history' %}
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">من</th><th class="p-2.5">إلى</th><th class="p-2.5">السبب</th><th class="p-2.5">بواسطة</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for h in status_history %}
+        <tr><td class="p-2.5">{{ h.effective_date }}</td><td class="p-2.5">{{ h.get_previous_status_display }}</td><td class="p-2.5 font-bold">{{ h.get_new_status_display }}</td><td class="p-2.5">{{ h.reason|default:'-' }}</td><td class="p-2.5">{{ h.changed_by.name|default:'-' }}</td></tr>
+        {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد تغييرات حالة مسجلة</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

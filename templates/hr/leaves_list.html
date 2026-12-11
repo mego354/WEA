@@ -1,0 +1,54 @@
+{% extends 'layouts/base.html' %}
+{% block title %}إدارة الإجازات{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">إدارة الإجازات</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">إدارة الإجازات</h1>
+      <p class="text-xs text-slate-500">يتم استبعاد الجمعة والسبت والعطلات الرسمية تلقائياً من حساب أيام الإجازة</p>
+    </div>
+  </div>
+
+  {% if can_create %}
+  <form method="post" enctype="multipart/form-data" action="{% url 'hr_leave_create' %}" class="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-7 gap-2 items-end">
+    {% csrf_token %}
+    <div><label class="mat-like-label">الموظف</label><select name="employee" class="mat-like-control"><option value="">ملفي الشخصي</option>{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
+    <div><label class="mat-like-label">نوع الإجازة</label><select name="leave_type" required class="mat-like-control">{% for lt in leave_types %}<option value="{{ lt.id }}">{{ lt.name }}{% if lt.requires_attachment %} *{% endif %}</option>{% endfor %}</select></div>
+    <div><label class="mat-like-label">من</label><input type="date" name="start_date" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control"></div>
+    <div><label class="mat-like-label">إلى</label><input type="date" name="end_date" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control"></div>
+    <div><label class="mat-like-label">السبب</label><input type="text" name="reason" placeholder="السبب..." class="mat-like-control"></div>
+    <div><label class="mat-like-label">مرفق طبي / مستند</label><input type="file" name="attachment" class="mat-like-control pt-1.5 text-[11px]"></div>
+    <button type="submit" class="h-10 px-4 rounded-lg bg-brand-500 text-white text-xs font-bold">تقديم الطلب</button>
+  </form>
+  {% endif %}
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">رقم الطلب</th><th class="p-3">الموظف</th><th class="p-3">النوع</th><th class="p-3">الفترة</th><th class="p-3">الأيام</th><th class="p-3">الحالة</th><th class="p-3">إجراءات</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for lr in page_obj %}
+        <tr>
+          <td class="p-3 font-mono font-bold">{{ lr.request_number }}</td>
+          <td class="p-3 font-bold">{{ lr.employee.full_name }}</td>
+          <td class="p-3">{{ lr.leave_type.name }}</td>
+          <td class="p-3">{{ lr.start_date }} — {{ lr.end_date }}</td>
+          <td class="p-3 font-bold">{{ lr.days_count }}</td>
+          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if lr.status == 'approved' %}bg-emerald-50 text-emerald-700{% elif lr.status == 'rejected' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">{{ lr.get_status_display }}</span></td>
+          <td class="p-3 flex gap-1">
+            {% if lr.status == 'pending' and can_approve %}
+            <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}">{% csrf_token %}<button class="px-2 py-1 bg-emerald-600 text-white rounded text-[11px]">اعتماد</button></form>
+            <form method="post" action="{% url 'hr_leave_action' lr.pk 'reject' %}">{% csrf_token %}<button class="px-2 py-1 bg-rose-600 text-white rounded text-[11px]">رفض</button></form>
+            {% endif %}
+            {% if lr.status == 'pending' or lr.status == 'approved' and can_approve %}
+            <form method="post" action="{% url 'hr_leave_action' lr.pk 'cancel' %}">{% csrf_token %}<button class="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[11px]">إلغاء</button></form>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}<tr><td colspan="7" class="p-6 text-center text-slate-400">لا توجد طلبات إجازات</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'components/pagination.html' %}
+</div>
+{% endblock %}

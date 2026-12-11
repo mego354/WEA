@@ -1,0 +1,43 @@
+{% extends 'layouts/base.html' %}
+{% block title %}كشوف المرتبات{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">كشوف المرتبات</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">كشوف المرتبات الشهرية</h1>
+      <p class="text-xs text-slate-500">إعداد واعتماد وصرف المرتبات بالربط الآلي مع عهد التحصيل والسلف والأستاذ العام</p>
+    </div>
+  </div>
+
+  {% if can_prepare %}
+  <form method="post" action="{% url 'hr_payroll_generate' %}" class="bg-white p-4 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
+    {% csrf_token %}
+    <div class="w-28"><label class="mat-like-label">السنة</label><input type="number" name="year" value="{{ cur_year }}" required class="mat-like-control"></div>
+    <div class="w-28"><label class="mat-like-label">الشهر</label><input type="number" min="1" max="12" name="month" value="{{ cur_month }}" required class="mat-like-control"></div>
+    <div class="flex-1 min-w-[200px]"><label class="mat-like-label">ملاحظات</label><input type="text" name="notes" class="mat-like-control"></div>
+    <button type="submit" class="h-10 px-4 rounded-lg bg-brand-500 text-white text-xs font-bold">إنشاء مسودة كشف الشهر</button>
+  </form>
+  {% endif %}
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">كود الكشف</th><th class="p-3">الشهر</th><th class="p-3">إجمالي المستحقات</th><th class="p-3">إجمالي الخصومات</th><th class="p-3">صافي المرتبات</th><th class="p-3">الحالة</th><th class="p-3">عرض</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for run in page_obj %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono font-bold text-brand-700"><a href="{% url 'hr_payroll_detail' run.pk %}">{{ run.run_code }}</a></td>
+          <td class="p-3">{{ run.year }}-{{ run.month|stringformat:'02d' }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ run.total_gross|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-rose-600" dir="ltr">{{ run.total_deductions|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-bold text-emerald-700" dir="ltr">{{ run.total_net|floatformat:2 }}</td>
+          <td class="p-3">{{ run.get_status_display }}</td>
+          <td class="p-3"><a href="{% url 'hr_payroll_detail' run.pk %}" class="text-brand-600 font-bold hover:underline">تفاصيل وصرف</a></td>
+        </tr>
+        {% empty %}<tr><td colspan="7" class="p-6 text-center text-slate-400">لا توجد كشوف مرتبات</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'components/pagination.html' %}
+</div>
+{% endblock %}

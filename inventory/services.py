@@ -252,7 +252,7 @@ class InventoryMemoService:
         if not warehouse.is_active:
             raise ValidationError("المخزن المحدد غير صالح أو معطل حالياً.")
 
-        return cls._apply_memo_core(
+        memo = cls._apply_memo_core(
             warehouse=warehouse,
             memo_type=memo_type,
             statement=statement,
@@ -262,6 +262,11 @@ class InventoryMemoService:
             enforce_profile_batch=True,
             emit_audit=True,
         )
+        # Post GL ONLY for manual standalone memos (system memos are posted by SO/PO/Transfers)
+        total_val = sum((it.quantity * (it.unit_cost or Decimal('0.00')) for it in memo.items.all()), Decimal('0.00'))
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_manual_inventory_memo(memo, total_val, user)
+        return memo
 
     @staticmethod
     def assert_manual_memo(memo: InventoryMemo):
@@ -581,6 +586,9 @@ class InventoryMemoService:
         memo.reversal_reason = clean_reason
         memo.updated_by = user
         memo.save(update_fields=['status', 'reversed_at', 'reversed_by', 'reversal_reason', 'updated_by', 'updated_at'])
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('inventorymemo', memo.pk, user, reason=clean_reason)
 
         AuditLogService.log(
             action='update',

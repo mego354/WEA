@@ -98,6 +98,14 @@ def contact_relation_label(contact) -> str:
 # route_key -> (url_name, needs_pk, query_param_for_pk_or_none, extra_query_dict)
 DESTINATION_ROUTES: Dict[str, Tuple[str, bool, Optional[str], Optional[Dict[str, str]]]] = {
     'sales.order_detail': ('sales_order_detail', True, None, None),
+    'hr.employee_detail': ('hr_employee_detail', True, None, None),
+    'hr.leaves_list': ('hr_leaves_list', False, None, None),
+    'hr.advances_list': ('hr_advances_list', False, None, None),
+    'hr.payroll_detail': ('hr_payroll_detail', True, None, None),
+    'accounting.expenses_list': ('accounting_expenses_list', False, None, None),
+    'accounting.vendor_bills_list': ('accounting_vendor_bills_list', False, None, None),
+    'accounting.journal_detail': ('accounting_journal_detail', True, None, None),
+    'accounting.periods_list': ('accounting_periods_list', False, None, None),
     'sales.orders_list': ('sales_orders_list', False, None, None),
     'sales.return_detail': ('sales_return_order_detail', True, None, None),
     'sales.returns_list': ('sales_return_orders_list', False, None, None),
@@ -223,6 +231,26 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     # Reports (2)
     'reports.target_assigned': 'performance.overview',
     'reports.coaching_evaluated': 'performance.detailed',
+    # HR (10)
+    'hr.employee_created': 'hr.employee_detail',
+    'hr.employee_status_changed': 'hr.employee_detail',
+    'hr.salary_changed': 'hr.employee_detail',
+    'hr.document_expiring': 'hr.employee_detail',
+    'hr.leave_requested': 'hr.leaves_list',
+    'hr.leave_approved': 'hr.leaves_list',
+    'hr.leave_rejected': 'hr.leaves_list',
+    'hr.advance_disbursed': 'hr.advances_list',
+    'hr.payroll_approved': 'hr.payroll_detail',
+    'hr.payroll_paid': 'hr.payroll_detail',
+    # Accounting (8)
+    'accounting.expense_pending': 'accounting.expenses_list',
+    'accounting.expense_posted': 'accounting.expenses_list',
+    'accounting.expense_reversed': 'accounting.expenses_list',
+    'accounting.vendor_bill_posted': 'accounting.vendor_bills_list',
+    'accounting.journal_posted': 'accounting.journal_detail',
+    'accounting.journal_reversed': 'accounting.journal_detail',
+    'accounting.period_closed': 'accounting.periods_list',
+    'accounting.reconciliation_completed': 'accounting.periods_list',
     # System
     'system.test_push': 'notifications.inbox',
 }

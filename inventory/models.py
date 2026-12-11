@@ -115,6 +115,7 @@ class InventoryMemo(models.Model):
         ('draft', 'مسودة'),
         ('applied', 'منفّذ'),
         ('cancelled', 'ملغي'),
+        ('reversed', 'معكوس'),
     ]
 
     memo_number = models.CharField(max_length=60, unique=True, verbose_name="رقم الإذن")

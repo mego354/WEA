@@ -338,6 +338,8 @@ class RoleModuleScope(models.Model):
     MODULE_TREASURY = 'treasury'
     MODULE_CATALOG = 'catalog'
     MODULE_ACCOUNTS = 'accounts'
+    MODULE_ACCOUNTING = 'accounting'
+    MODULE_HR = 'hr'
 
     MODULE_CHOICES = [
         (MODULE_CONTACTS, 'جهات الاتصال (العملاء والموردين)'),
@@ -348,6 +350,8 @@ class RoleModuleScope(models.Model):
         (MODULE_TREASURY, 'الخزينة والمالية والمدفوعات'),
         (MODULE_CATALOG, 'دليل المنتجات والكتالوج'),
         (MODULE_ACCOUNTS, 'المستخدمين وإدارة الأدوار'),
+        (MODULE_ACCOUNTING, 'الحسابات العامة والمصروفات'),
+        (MODULE_HR, 'الموارد البشرية والرواتب'),
     ]
 
     MODULE_KEYS = [
@@ -359,6 +363,8 @@ class RoleModuleScope(models.Model):
         MODULE_TREASURY,
         MODULE_CATALOG,
         MODULE_ACCOUNTS,
+        MODULE_ACCOUNTING,
+        MODULE_HR,
     ]
 
     role = models.ForeignKey(Role, on_delete=models.CASCADE, related_name='module_scopes', verbose_name="الدور الوظيفي")
@@ -399,6 +405,8 @@ class SecurityAuditLog(models.Model):
         ('sales', 'المبيعات والطلبات'),
         ('purchases', 'المشتريات والتوريدات'),
         ('treasury', 'الخزينة والمالية'),
+        ('accounting', 'الحسابات العامة والمصروفات'),
+        ('hr', 'الموارد البشرية والرواتب'),
         ('areas', 'المناطق الجغرافية'),
         ('settings', 'الإعدادات العامة'),
     ]
@@ -531,6 +539,39 @@ class SecurityAuditLog(models.Model):
         'TREASURY_TRANSFER': {'ar': 'تحويل بين الخزن', 'en': 'Treasury Transfer'},
         'VAULT_BALANCE_SETTLED': {'ar': 'تصفير رصيد خزنة (تسوية رصيد)', 'en': 'Vault Balance Zeroed'},
         'VAULT_SETTLEMENT_REVERSED': {'ar': 'عكس تسوية تصفير رصيد خزنة', 'en': 'Vault Settlement Reversed'},
+
+        # Accounting & General Ledger
+        'JOURNAL_DRAFT_CREATED': {'ar': 'إنشاء مسودة قيد يومية', 'en': 'Journal Draft Created'},
+        'JOURNAL_POSTED': {'ar': 'ترحيل قيد يومية', 'en': 'Journal Posted'},
+        'JOURNAL_REVERSED': {'ar': 'عكس قيد يومية', 'en': 'Journal Reversed'},
+        'EXPENSE_PENDING_APPROVAL': {'ar': 'سند مصروف بانتظار الاعتماد', 'en': 'Expense Pending Approval'},
+        'EXPENSE_POSTED': {'ar': 'ترحيل سند مصروف تشغيلي', 'en': 'Expense Posted'},
+        'EXPENSE_REVERSED': {'ar': 'عكس سند مصروف تشغيلي', 'en': 'Expense Reversed'},
+        'VENDOR_BILL_POSTED': {'ar': 'ترحيل فاتورة خدمات مورد', 'en': 'Vendor Bill Posted'},
+        'VENDOR_BILL_REVERSED': {'ar': 'عكس فاتورة خدمات مورد', 'en': 'Vendor Bill Reversed'},
+        'FISCAL_PERIOD_CLOSED': {'ar': 'إغلاق فترة محاسبية', 'en': 'Fiscal Period Closed'},
+        'FISCAL_PERIOD_REOPENED': {'ar': 'إعادة فتح فترة محاسبية', 'en': 'Fiscal Period Reopened'},
+        'VAULT_RECONCILED': {'ar': 'مطابقة خزنة / حساب بنكي', 'en': 'Vault Reconciled'},
+        'OPENING_BALANCE_POSTED': {'ar': 'ترحيل قيد الأرصدة الافتتاحية', 'en': 'Opening Balance Posted'},
+
+        # HR, Leaves, Attendance & Payroll
+        'EMPLOYEE_CREATED': {'ar': 'إنشاء ملف موظف', 'en': 'Employee Created'},
+        'EMPLOYEE_UPDATED': {'ar': 'تعديل بيانات موظف', 'en': 'Employee Updated'},
+        'EMPLOYEE_STATUS_CHANGED': {'ar': 'تغيير حالة موظف', 'en': 'Employee Status Changed'},
+        'EMPLOYEE_SALARY_CHANGED': {'ar': 'تعديل راتب موظف', 'en': 'Employee Salary Changed'},
+        'EMPLOYEE_DOCUMENT_UPLOADED': {'ar': 'رفع مستند موظف', 'en': 'Employee Document Uploaded'},
+        'LEAVE_REQUESTED': {'ar': 'تقديم طلب إجازة', 'en': 'Leave Requested'},
+        'LEAVE_APPROVED': {'ar': 'اعتماد طلب إجازة', 'en': 'Leave Approved'},
+        'LEAVE_REJECTED': {'ar': 'رفض طلب إجازة', 'en': 'Leave Rejected'},
+        'LEAVE_CANCELLED': {'ar': 'إلغاء طلب إجازة', 'en': 'Leave Cancelled'},
+        'ATTENDANCE_CORRECTED': {'ar': 'تصحيح سجل حضور وانصراف', 'en': 'Attendance Corrected'},
+        'ADVANCE_REQUESTED': {'ar': 'تقديم طلب سلفة موظف', 'en': 'Advance Requested'},
+        'ADVANCE_DISBURSED': {'ar': 'صرف سلفة موظف', 'en': 'Advance Disbursed'},
+        'PAYROLL_SUBMITTED': {'ar': 'تقديم كشف مرتبات للاعتماد', 'en': 'Payroll Submitted'},
+        'PAYROLL_APPROVED': {'ar': 'اعتماد وترحيل كشف المرتبات', 'en': 'Payroll Approved'},
+        'PAYROLL_PAID': {'ar': 'صرف مرتبات العاملين', 'en': 'Payroll Paid'},
+        'PAYROLL_REVERSED': {'ar': 'عكس كشف مرتبات', 'en': 'Payroll Reversed'},
+        'EOS_SETTLEMENT_POSTED': {'ar': 'تسوية نهاية خدمة موظف', 'en': 'End of Service Settlement Posted'},
 
         # Areas
         'AREA_CREATED': {'ar': 'إنشاء منطقة جغرافية', 'en': 'Area Created'},

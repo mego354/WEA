@@ -1,0 +1,104 @@
+{% extends 'layouts/base.html' %}
+{% block title %}شجرة الحسابات{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">شجرة الحسابات</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">شجرة الحسابات</h1>
+      <p class="text-xs text-slate-500">الأرصدة المجمّعة مباشرة من القيود المرحلة في الأستاذ العام</p>
+    </div>
+    {% if can_manage_coa %}
+    <button type="button" onclick="document.getElementById('newAccountModal').classList.toggle('hidden')" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs">
+      <span class="material-symbols-outlined text-base">add</span> حساب جديد
+    </button>
+    {% endif %}
+  </div>
+
+  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
+    <div class="flex-1 min-w-[180px]">
+      <label class="mat-like-label">بحث بالكود أو الاسم</label>
+      <input type="text" name="search" value="{{ search }}" placeholder="مثال: 1110 أو المبيعات..." class="mat-like-control">
+    </div>
+    <div class="w-44">
+      <label class="mat-like-label">نوع الحساب</label>
+      <select name="account_type" class="mat-like-control">
+        <option value="">الكل</option>
+        {% for val, lbl in account_types %}
+        <option value="{{ val }}" {% if selected_type == val %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
+  </form>
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+        <tr>
+          <th class="p-3 font-bold">الكود</th>
+          <th class="p-3 font-bold">اسم الحساب</th>
+          <th class="p-3 font-bold">النوع</th>
+          <th class="p-3 font-bold">الطبيعة</th>
+          <th class="p-3 font-bold">إجمالي المدين</th>
+          <th class="p-3 font-bold">إجمالي الدائن</th>
+          <th class="p-3 font-bold">الرصيد الصافي (ج.م)</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for row in accounts_data %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono font-bold text-brand-700">{{ row.account.code }}</td>
+          <td class="p-3 font-bold text-slate-800">
+            {{ row.account.name }}
+            {% if row.account.is_control_account %}<span class="mr-1 px-1.5 py-0.5 text-[10px] rounded bg-amber-50 text-amber-700 border border-amber-200">مراقبة</span>{% endif %}
+          </td>
+          <td class="p-3 text-slate-600">{{ row.account.get_account_type_display }}</td>
+          <td class="p-3 text-slate-500">{{ row.account.get_normal_balance_display }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ row.total_debit|floatformat:2 }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ row.total_credit|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-bold {% if row.balance < 0 %}text-rose-600{% else %}text-slate-900{% endif %}" dir="ltr">{{ row.balance|floatformat:2 }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="p-6 text-center text-slate-400">لا توجد حسابات مطابقة</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+{% if can_manage_coa %}
+<div id="newAccountModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl">
+    <div class="flex items-center justify-between">
+      <h2 class="font-bold text-slate-900">إضافة حساب محاسبي جديد</h2>
+      <button type="button" onclick="document.getElementById('newAccountModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700">&times;</button>
+    </div>
+    <form method="post" action="{% url 'accounting_account_create' %}" class="space-y-3">
+      {% csrf_token %}
+      <div><label class="mat-like-label">كود الحساب</label><input name="code" required class="mat-like-control" placeholder="مثال: 6900"></div>
+      <div><label class="mat-like-label">اسم الحساب (عربي)</label><input name="name" required class="mat-like-control"></div>
+      <div><label class="mat-like-label">اسم الحساب (إنجليزي - اختياري)</label><input name="name_en" class="mat-like-control"></div>
+      <div>
+        <label class="mat-like-label">نوع الحساب</label>
+        <select name="account_type" class="mat-like-control">
+          {% for val, lbl in account_types %}<option value="{{ val }}">{{ lbl }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">الحساب الرئيسي (اختياري)</label>
+        <select name="parent" class="mat-like-control">
+          <option value="">-- بدون --</option>
+          {% for p in parent_accounts %}<option value="{{ p.id }}">{{ p.code }} - {{ p.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <label class="flex items-center gap-2 text-xs text-slate-700"><input type="checkbox" name="allow_manual_posting" checked> السماح بالترحيل اليدوي</label>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('newAccountModal').classList.add('hidden')" class="px-4 py-2 rounded-lg border text-xs">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-lg bg-brand-500 text-white text-xs font-bold">حفظ الحساب</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

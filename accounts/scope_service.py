@@ -50,6 +50,32 @@ class ScopeResolutionService:
         'inventorylot': 'inventory',
         'user': 'accounts',
         'area': 'contacts',
+        # Accounting
+        'account': 'accounting',
+        'fiscalyear': 'accounting',
+        'fiscalperiod': 'accounting',
+        'journalentry': 'accounting',
+        'journalentryline': 'accounting',
+        'expensevoucher': 'accounting',
+        'revenuevoucher': 'accounting',
+        'vendorbill': 'accounting',
+        'vaultreconciliation': 'accounting',
+        # HR
+        'administration': 'hr',
+        'department': 'hr',
+        'jobtitle': 'hr',
+        'employee': 'hr',
+        'employeedocument': 'hr',
+        'employeestatushistory': 'hr',
+        'employeesalaryhistory': 'hr',
+        'leavebalance': 'hr',
+        'leaverequest': 'hr',
+        'attendancerecord': 'hr',
+        'employeeadvance': 'hr',
+        'payrollrun': 'hr',
+        'payrollentry': 'hr',
+        'payrolldisbursement': 'hr',
+        'endofservicesettlement': 'hr',
     }
 
     @classmethod
@@ -100,7 +126,7 @@ class ScopeResolutionService:
                 elif getattr(role, 'is_rep', False):
                     scope = 'brick' if module == 'contacts' else 'own'
                 elif role.name in ['accountant', 'Accountant']:
-                    scope = 'all' if module in ['sales', 'purchases', 'treasury', 'inventory', 'contacts'] else 'own'
+                    scope = 'all' if module in ['sales', 'purchases', 'treasury', 'inventory', 'contacts', 'accounting'] else 'own'
                 else:
                     scope = 'own'
             else:
@@ -1002,6 +1028,80 @@ class ScopeResolutionService:
             managed = cls.get_user_managed_areas(user, scope)
             return queryset.filter(pk__in=managed.values('pk'))
 
+        # 23. Accounting Models
+        elif m_name in ('account', 'fiscalyear', 'fiscalperiod', 'vaultreconciliation'):
+            return queryset if scope == 'all' else queryset.none()
+
+        elif m_name == 'journalentry':
+            if scope == 'own':
+                return queryset.filter(created_by=user)
+            return queryset.none()
+
+        elif m_name == 'journalentryline':
+            from accounting.models import JournalEntry
+            scoped_jes = cls.get_scoped_queryset(JournalEntry.objects.all(), user, 'journalentry', scope_type)
+            return queryset.filter(journal_entry__in=scoped_jes)
+
+        elif m_name in ('expensevoucher', 'revenuevoucher'):
+            if scope == 'own':
+                return queryset.filter(created_by=user)
+            elif scope == 'brick':
+                return queryset.filter(Q(created_by=user) | Q(area__in=user_bricks)).distinct()
+            elif scope == 'area':
+                if not managed_areas.exists():
+                    return queryset.none()
+                return queryset.filter(
+                    Q(created_by__in=managed_subordinates) | Q(area__in=managed_areas)
+                ).distinct()
+
+        elif m_name == 'vendorbill':
+            if scope == 'own':
+                return queryset.filter(created_by=user)
+            elif scope == 'area':
+                if not managed_areas.exists():
+                    return queryset.none()
+                return queryset.filter(
+                    Q(created_by__in=managed_subordinates) | Q(supplier__area__in=managed_areas)
+                ).distinct()
+            return queryset.filter(created_by=user)
+
+        # 24. HR Models (OWN / BRICK / AREA + direct_manager hierarchy / ALL)
+        elif m_name in ('administration', 'department', 'jobtitle'):
+            return queryset
+
+        elif m_name == 'employee':
+            if scope == 'own':
+                return queryset.filter(user=user)
+            elif scope == 'brick':
+                q = Q(user=user) | Q(direct_manager__user=user)
+                brick_ids = cls.get_user_brick_ids(user)
+                if brick_ids:
+                    q |= Q(brick_id__in=brick_ids) | Q(user__assigned_areas__id__in=brick_ids)
+                return queryset.filter(q).distinct()
+            elif scope == 'area':
+                q = Q(user=user) | Q(direct_manager__user=user)
+                area_ids = cls.get_user_managed_area_ids(user, 'area')
+                if area_ids:
+                    q |= Q(region_id__in=area_ids) | Q(brick_id__in=area_ids) | Q(user__assigned_areas__id__in=area_ids)
+                return queryset.filter(q).distinct()
+
+        elif m_name in (
+            'employeedocument', 'employeestatushistory', 'employeesalaryhistory',
+            'leavebalance', 'leaverequest', 'attendancerecord', 'employeeadvance',
+            'payrollentry', 'endofservicesettlement',
+        ):
+            from hr.models import Employee
+            scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
+            return queryset.filter(employee__in=scoped_emps)
+
+        elif m_name == 'payrolldisbursement':
+            from hr.models import Employee
+            scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
+            return queryset.filter(payroll_entry__employee__in=scoped_emps)
+
+        elif m_name == 'payrollrun':
+            return queryset if scope == 'all' else queryset.none()
+
         # Fail closed for any unhandled model
         return queryset.none()
 
@@ -1037,6 +1137,10 @@ class ScopeResolutionService:
                 'purchasereturnorder': 'purchases:returns/approve',
                 'producttransferrequest': 'inventory:transfers/approve',
                 'vaulttransaction': 'treasury:transactions/approve',
+                'leaverequest': 'hr:leaves/approve',
+                'employeeadvance': 'hr:advances/approve',
+                'payrollrun': 'hr:payroll/approve',
+                'expensevoucher': 'accounting:expenses/approve',
             }
             req_perm = approve_perm_map.get(m_name)
             if req_perm:

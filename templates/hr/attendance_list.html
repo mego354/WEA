@@ -1,0 +1,62 @@
+{% extends 'layouts/base.html' %}
+{% block title %}الحضور والانصراف{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">الحضور والانصراف</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">الحضور والانصراف اليومي</h1>
+      <p class="text-xs text-slate-500">تاريخ اليوم: {{ today }}</p>
+    </div>
+  </div>
+
+  {% if can_checkin and my_emp %}
+  <div class="bg-white p-4 rounded-2xl border border-brand-200 flex flex-wrap items-center justify-between gap-3 shadow-xs">
+    <div>
+      <div class="text-sm font-extrabold text-slate-900">تسجيل حضور وانصراف اليوم — {{ my_emp.full_name }}</div>
+      <div class="text-xs text-slate-500">
+        {% if my_today %}
+          الحضور: <strong class="font-mono">{{ my_today.check_in_at|date:'H:i'|default:'-' }}</strong> &bull;
+          الانصراف: <strong class="font-mono">{{ my_today.check_out_at|date:'H:i'|default:'-' }}</strong> &bull;
+          الحالة: <strong>{{ my_today.get_status_display }}</strong>
+        {% else %}
+          لم يتم تسجيل الحضور اليوم بعد.
+        {% endif %}
+      </div>
+    </div>
+    <div class="flex gap-2">
+      {% if not my_today or not my_today.check_in_at %}
+      <form method="post" action="{% url 'hr_attendance_punch' 'in' %}">{% csrf_token %}
+        <button type="submit" class="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold min-h-[44px]">تسجيل حضور</button>
+      </form>
+      {% elif not my_today.check_out_at %}
+      <form method="post" action="{% url 'hr_attendance_punch' 'out' %}">{% csrf_token %}
+        <button type="submit" class="px-5 py-2.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold min-h-[44px]">تسجيل انصراف</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+  {% endif %}
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">الموظف</th><th class="p-3">التاريخ</th><th class="p-3">الحضور</th><th class="p-3">الانصراف</th><th class="p-3">تأخير (د)</th><th class="p-3">انصراف مبكر</th><th class="p-3">إضافي (د)</th><th class="p-3">الحالة</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for a in page_obj %}
+        <tr>
+          <td class="p-3 font-bold">{{ a.employee.full_name }}</td>
+          <td class="p-3">{{ a.work_date }}</td>
+          <td class="p-3 font-mono">{{ a.check_in_at|date:'H:i'|default:'-' }}</td>
+          <td class="p-3 font-mono">{{ a.check_out_at|date:'H:i'|default:'-' }}</td>
+          <td class="p-3">{{ a.late_minutes }}</td>
+          <td class="p-3">{{ a.early_departure_minutes }}</td>
+          <td class="p-3">{{ a.overtime_minutes }}</td>
+          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">{{ a.get_status_display }}</span></td>
+        </tr>
+        {% empty %}<tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'components/pagination.html' %}
+</div>
+{% endblock %}

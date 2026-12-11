@@ -1,0 +1,62 @@
+{% extends 'layouts/base.html' %}
+{% block title %}قيد {{ entry.entry_number }}{% endblock %}
+{% block breadcrumb %}<a href="{% url 'accounting_journals_list' %}" class="hover:underline">قيود اليومية</a> / <span class="font-bold text-slate-800">{{ entry.entry_number }}</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">القيد المحاسبي {{ entry.entry_number }}</h1>
+      <p class="text-xs text-slate-500">{{ entry.entry_date }} &bull; {{ entry.get_source_type_display }} &bull; {{ entry.get_status_display }}</p>
+    </div>
+    <div class="erp-hero-actions">
+      {% if can_post %}
+      <form method="post" action="{% url 'accounting_journal_post' entry.pk %}">{% csrf_token %}
+        <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">ترحيل القيد</button>
+      </form>
+      {% endif %}
+      {% if can_reverse %}
+      <form method="post" action="{% url 'accounting_journal_reverse' entry.pk %}" class="flex items-center gap-2">{% csrf_token %}
+        <input name="reason" required placeholder="سبب العكس..." class="h-9 px-3 border rounded-lg text-xs">
+        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">عكس القيد</button>
+      </form>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+    <div><span class="text-slate-400 block">البيان</span><span class="font-bold text-slate-800">{{ entry.description }}</span></div>
+    <div><span class="text-slate-400 block">المرجع</span><span class="font-mono font-bold">{{ entry.reference|default:'-' }}</span></div>
+    <div><span class="text-slate-400 block">الفترة المحاسبية</span><span class="font-bold">{{ entry.fiscal_period|default:'-' }}</span></div>
+  </div>
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+        <tr>
+          <th class="p-3 font-bold">الحساب</th>
+          <th class="p-3 font-bold">البيان</th>
+          <th class="p-3 font-bold">مدين (ج.م)</th>
+          <th class="p-3 font-bold">دائن (ج.م)</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for line in lines %}
+        <tr>
+          <td class="p-3 font-bold">{{ line.account.code }} - {{ line.account.name }}</td>
+          <td class="p-3 text-slate-600">{{ line.description|default:'-' }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ line.debit|floatformat:2 }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ line.credit|floatformat:2 }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot class="bg-slate-50 font-bold border-t border-slate-200">
+        <tr>
+          <td colspan="2" class="p-3">الإجمالي</td>
+          <td class="p-3 font-mono" dir="ltr">{{ entry.total_debit|floatformat:2 }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ entry.total_credit|floatformat:2 }}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+{% endblock %}

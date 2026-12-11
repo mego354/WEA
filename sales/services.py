@@ -197,6 +197,9 @@ class CustomerAccountService:
         except Exception:
             pass
 
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_customer_settlement(tx, user)
+
         return tx, previous_balance
 
     @classmethod
@@ -303,6 +306,9 @@ class CustomerAccountService:
             request=request,
         )
 
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_customer_settlement(tx, user)
+
         return tx, previous_balance
 
     @classmethod
@@ -368,6 +374,9 @@ class CustomerAccountService:
             reason=clean_reason,
             request=request,
         )
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('customertransaction', tx.pk, user, reason=clean_reason)
 
         return rev_tx
 
@@ -842,12 +851,19 @@ class SalesOrderService:
 
         # Apply net-delta stock / reservation reconciliation
         if was_stocked and old_wh:
+            delta_cogs = Decimal('0.00')
             for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
                 if delta == Decimal('0.00'):
                     continue
                 st = stocks_map[(wh_id, pid)]
+                unit_wac = st.product_cost if (st.product_cost and st.product_cost > 0) else st.product.default_purchase_cost
+                delta_cogs += (-delta) * (unit_wac or Decimal('0.00'))
                 st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand + delta)
                 st.save(update_fields=['qty_on_hand', 'updated_at'])
+
+            if delta_cogs != Decimal('0.00'):
+                from accounting.erp_integration import ERPAccountingBridge
+                ERPAccountingBridge.on_sales_order_stock_delta(order, delta_cogs, user)
 
             if order.memo:
                 order.memo.warehouse = source_warehouse
@@ -929,6 +945,16 @@ class SalesOrderService:
                     tx.running_balance = account.current_balance
                     tx.save(update_fields=['debit', 'due_date', 'running_balance'])
                     CustomerAccountService.recalculate_account_ledger(account)
+
+            if old_grand_total != order.grand_total:
+                from accounting.erp_integration import ERPAccountingBridge
+                old_tax = Decimal(str(previous_values.get('tax_amount', '0.00'))) if 'tax_amount' in previous_values else Decimal('0.00')
+                ERPAccountingBridge.on_sales_order_financial_delta(
+                    order,
+                    order.grand_total - old_grand_total,
+                    Decimal('0.00') if 'tax_amount' not in previous_values else (order.tax_amount - old_tax),
+                    user,
+                )
 
         # Build detailed change diff for timeline & audit
         changes = []
@@ -1057,8 +1083,11 @@ class SalesOrderService:
                 quantity=item.quantity,
                 unit_cost=item.product.default_purchase_cost,
             )
+        total_cogs = Decimal('0.00')
         for pid, total_qty in sorted(agg_qty.items()):
             stock = stocks_map[(order.source_warehouse_id, pid)]
+            unit_wac = stock.product_cost if (stock.product_cost and stock.product_cost > 0) else prod_map[pid].default_purchase_cost
+            total_cogs += total_qty * (unit_wac or Decimal('0.00'))
             stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - total_qty)
             if release_reserved:
                 stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - total_qty)
@@ -1068,6 +1097,8 @@ class SalesOrderService:
         order.stock_posted = True
         order.stock_posted_at = now_dt
         order.save(update_fields=['memo', 'stock_posted', 'stock_posted_at'])
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_sales_order_stock_posted(order, total_cogs, user)
         return memo
 
     @classmethod
@@ -1108,6 +1139,8 @@ class SalesOrderService:
         order.financial_posted = True
         order.financial_posted_at = now_dt
         order.save(update_fields=['financial_posted', 'financial_posted_at'])
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_sales_order_financial_posted(order, user)
         return tx
 
     @classmethod
@@ -1188,6 +1221,8 @@ class SalesOrderService:
         order.financial_posted = False
         order.financial_posted_at = None
         order.save(update_fields=['financial_posted', 'financial_posted_at'])
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('salesorder', order.pk, user, reason=reason or f"عكس أمر بيع {order.order_number}")
 
     @classmethod
     def _post_order_stock_and_ledger(cls, order: SalesOrder, user, release_reserved: bool = False):
@@ -1689,6 +1724,8 @@ class SalesOrderService:
                 CustomerAccountService.recalculate_account_ledger(account)
 
         # 3. Delete outward InventoryMemo if exists
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('salesorder', order.pk, user, reason=f"حذف أمر بيع {order.order_number}")
         memo = order.memo
         if memo:
             order.memo = None
@@ -1828,6 +1865,9 @@ class CollectionService:
             account.due_this_month_balance = max_open
             update_acc_fields.append('due_this_month_balance')
         account.save(update_fields=update_acc_fields)
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_collection_created(collection, user)
 
         from accounts.services import AuditLogService
         AuditLogService.log(
@@ -2086,6 +2126,9 @@ class CollectionService:
             'payment_method', 'notes', 'updated_by', 'updated_at',
         ])
 
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_collection_updated(collection, old_amount, old_vault, user)
+
         from accounts.services import AuditLogService
         AuditLogService.log(
             action='update',
@@ -2200,6 +2243,9 @@ class CollectionService:
         collection.reversal_reason = clean_reason
         collection.updated_by = user
         collection.save(update_fields=['is_reversed', 'reversed_at', 'reversed_by', 'reversal_reason', 'updated_by', 'updated_at'])
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('collection', collection.pk, user, reason=clean_reason)
 
         audit_code = 'COLLECTION_DELETED' if action_label == 'delete' else 'COLLECTION_REVERSED'
         action_verb = 'حذف وعكس' if action_label == 'delete' else 'عكس'
@@ -2810,6 +2856,17 @@ class SalesReturnOrderService:
         locked_order.stock_posted = True
         locked_order.stock_posted_at = now_dt
         locked_order.save(update_fields=['memo', 'stocked_at', 'stock_posted', 'stock_posted_at'])
+        resalable_cogs = Decimal('0.00')
+        damaged_cogs = Decimal('0.00')
+        for item in locked_order.items.select_related('product'):
+            st = InventoryStock.objects.filter(warehouse=locked_order.target_warehouse, product=item.product).first()
+            wac = (st.product_cost if (st and st.product_cost and st.product_cost > 0) else item.product.default_purchase_cost) or Decimal('0.00')
+            if item.condition == 'resalable':
+                resalable_cogs += item.quantity * wac
+            else:
+                damaged_cogs += item.quantity * wac
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_sales_return_stock_posted(locked_order, resalable_cogs, damaged_cogs, user)
         return memo
 
     @classmethod
@@ -2847,6 +2904,8 @@ class SalesReturnOrderService:
         locked_order.financial_posted = True
         locked_order.financial_posted_at = now_dt
         locked_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_sales_return_financial_posted(locked_order, user)
         return tx
 
     @classmethod
@@ -2943,6 +3002,8 @@ class SalesReturnOrderService:
         locked_order.settled_at = None
         locked_order.financial_posted = False
         locked_order.financial_posted_at = None
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('salesreturnorder', locked_order.pk, user, reason=reason or f"عكس مرتجع مبيعات {locked_order.order_number}")
         locked_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
 
     @classmethod

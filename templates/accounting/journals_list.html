@@ -1,0 +1,63 @@
+{% extends 'layouts/base.html' %}
+{% block title %}قيود اليومية{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">قيود اليومية ودفتر الأستاذ</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">قيود اليومية ودفتر الأستاذ</h1>
+      <p class="text-xs text-slate-500">جميع القيود الآلية واليدوية المتوازنة وغير القابلة للتعديل المباشر بعد الترحيل</p>
+    </div>
+    {% if can_create_journal %}
+    <a href="{% url 'accounting_journal_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">
+      <span class="material-symbols-outlined text-base">add</span> قيد يومية يدوي
+    </a>
+    {% endif %}
+  </div>
+
+  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
+    <div class="flex-1 min-w-[180px]"><label class="mat-like-label">بحث</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم القيد / البيان / المرجع"></div>
+    <div class="w-40"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="w-44"><label class="mat-like-label">المصدر</label><select name="source_type" class="mat-like-control"><option value="">الكل</option>{% for v, l in source_choices %}<option value="{{ v }}" {% if selected_source == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
+  </form>
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+        <tr>
+          <th class="p-3 font-bold">رقم القيد</th>
+          <th class="p-3 font-bold">التاريخ</th>
+          <th class="p-3 font-bold">المصدر</th>
+          <th class="p-3 font-bold">البيان</th>
+          <th class="p-3 font-bold">المدين</th>
+          <th class="p-3 font-bold">الدائن</th>
+          <th class="p-3 font-bold">الحالة</th>
+          <th class="p-3 font-bold">عرض</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for je in page_obj %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono font-bold text-brand-700"><a href="{% url 'accounting_journal_detail' je.pk %}">{{ je.entry_number }}</a></td>
+          <td class="p-3">{{ je.entry_date }}</td>
+          <td class="p-3">{{ je.get_source_type_display }}</td>
+          <td class="p-3 text-slate-700">{{ je.description|truncatechars:70 }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ je.total_debit|floatformat:2 }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ je.total_credit|floatformat:2 }}</td>
+          <td class="p-3">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if je.status == 'posted' %}bg-emerald-50 text-emerald-700{% elif je.status == 'reversed' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">
+              {{ je.get_status_display }}
+            </span>
+          </td>
+          <td class="p-3"><a href="{% url 'accounting_journal_detail' je.pk %}" class="text-brand-600 font-bold hover:underline">تفاصيل</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد قيود يومية</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'components/pagination.html' %}
+</div>
+{% endblock %}

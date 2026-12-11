@@ -24,6 +24,8 @@ MODULE_INFO = [
     {'key': 'treasury', 'name': 'الخزينة والمالية والمدفوعات', 'icon': 'payments'},
     {'key': 'catalog', 'name': 'دليل المنتجات والكتالوج', 'icon': 'category'},
     {'key': 'accounts', 'name': 'المستخدمين وإدارة الأدوار', 'icon': 'manage_accounts'},
+    {'key': 'accounting', 'name': 'الحسابات العامة والمصروفات', 'icon': 'account_balance'},
+    {'key': 'hr', 'name': 'الموارد البشرية والرواتب', 'icon': 'badge'},
 ]
 
 SCOPE_OPTIONS = [

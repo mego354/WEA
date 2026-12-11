@@ -1,0 +1,62 @@
+{% extends 'layouts/base.html' %}
+{% block title %}الفترات المالية والمطابقة البنكية{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">الفترات المالية والمطابقة</span>{% endblock %}
+{% block content %}
+<div class="space-y-5">
+  <h1 class="text-xl font-extrabold text-slate-900">الفترات المالية وإقفال الشهور ومطابقة الخزن والبنوك</h1>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+      <h2 class="font-bold text-sm text-slate-800">السنوات والفترات المحاسبية</h2>
+      {% for fy in fiscal_years %}
+      <div class="border border-slate-100 rounded-lg p-3 space-y-2">
+        <div class="font-bold text-xs text-brand-700">{{ fy.name }} ({{ fy.start_date }} — {{ fy.end_date }})</div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          {% for p in fy.periods.all %}
+          <div class="p-2 rounded-lg border text-xs flex items-center justify-between {% if p.status == 'closed' %}bg-rose-50 border-rose-200{% else %}bg-emerald-50/40 border-emerald-200{% endif %}">
+            <span class="font-mono font-bold">{{ p.year }}-{{ p.month|stringformat:'02d' }}</span>
+            {% if can_close_period %}
+            <form method="post" action="{% url 'accounting_period_toggle' p.pk %}">
+              {% csrf_token %}
+              <input type="hidden" name="action" value="{% if p.status == 'closed' %}reopen{% else %}close{% endif %}">
+              <input type="hidden" name="reason" value="تحديث حالة الفترة">
+              <button class="text-[10px] font-bold underline {% if p.status == 'closed' %}text-rose-700{% else %}text-emerald-700{% endif %}">{% if p.status == 'closed' %}إعادة فتح{% else %}إغلاق{% endif %}</button>
+            </form>
+            {% endif %}
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% empty %}
+      <p class="text-xs text-slate-400">سيتم إنشاء الفترات تلقائياً مع أول قيد محاسبي.</p>
+      {% endfor %}
+    </div>
+
+    <div class="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
+      <h2 class="font-bold text-sm text-slate-800">مطابقة الخزن والحسابات البنكية</h2>
+      {% if can_reconcile %}
+      <form method="post" action="{% url 'accounting_vault_reconciliation_create' %}" class="grid grid-cols-1 sm:grid-cols-2 gap-2 p-3 bg-slate-50 rounded-xl">
+        {% csrf_token %}
+        <div><label class="mat-like-label">الخزنة / البنك</label><select name="vault" required class="mat-like-control">{% for v in vaults %}<option value="{{ v.id }}">{{ v.name }} ({{ v.current_balance|floatformat:2 }})</option>{% endfor %}</select></div>
+        <div><label class="mat-like-label">تاريخ الكشف</label><input type="date" name="reconciliation_date" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control"></div>
+        <div><label class="mat-like-label">رصيد كشف البنك / الجرد الفعلي</label><input type="number" step="0.01" name="statement_balance" required class="mat-like-control"></div>
+        <div><label class="mat-like-label">ملاحظات</label><input type="text" name="notes" class="mat-like-control"></div>
+        <div class="sm:col-span-2 flex justify-end"><button type="submit" class="px-4 py-2 rounded-lg bg-brand-500 text-white text-xs font-bold">اعتماد المطابقة</button></div>
+      </form>
+      {% endif %}
+      <div class="overflow-x-auto">
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-50 border-b"><tr><th class="p-2">الخزنة</th><th class="p-2">التاريخ</th><th class="p-2">النظام</th><th class="p-2">الكشف</th><th class="p-2">الفرق</th></tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for r in reconciliations %}
+            <tr><td class="p-2 font-bold">{{ r.vault.name }}</td><td class="p-2">{{ r.reconciliation_date }}</td><td class="p-2 font-mono" dir="ltr">{{ r.system_balance|floatformat:2 }}</td><td class="p-2 font-mono" dir="ltr">{{ r.statement_balance|floatformat:2 }}</td><td class="p-2 font-mono font-bold {% if r.difference != 0 %}text-rose-600{% else %}text-emerald-600{% endif %}" dir="ltr">{{ r.difference|floatformat:2 }}</td></tr>
+            {% empty %}
+            <tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد مطابقات مسجلة</td></tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

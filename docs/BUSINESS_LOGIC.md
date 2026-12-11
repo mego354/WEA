@@ -514,3 +514,28 @@ All 8 standalone operational/financial reports (`reports/services.py`, `reports/
   - Single-representative reports omit the redundant breakdown table.
   - **Non-additive overall totals**: The `summary_row` displays true deduplicated overall totals (`working_days`, `eligible_accounts`, `visited_accounts`, `coverage_pct`), accompanied by an explicit Arabic footnote explaining why per-rep sums may differ from deduplicated team totals on shared bricks/accounts.
 - **ReportDefinition Defaults**: Editing a `ReportDefinition` in `/settings/reports/<pk>/edit/` preserves existing `default_filters` (`period`, `account_status`) unless explicitly changed, and `ReportDefinition.clean()` validates both keys and values.
+
+
+---
+
+## HR, Payroll & Double-Entry Accounting Integration (Phases 0–6)
+
+1. **Perpetual Inventory & WAC COGS (Q1)**:
+   - Inventory purchases debit `1300` (Inventory) and credit `2100` (AP); non-inventory services (`VendorBill`) debit `5200` (Manufacturing/Packaging) or operating expense accounts directly without fake catalog items.
+   - Posted Sales Orders recognize revenue (`4100`) and WAC COGS (`DR 5100 / CR 1300`).
+   - Sales Returns reverse revenue (`4110`) and AR (`1200`), restoring resalable stock to `1300` and expensing damaged returns to `5300` (Inventory Adjustments).
+2. **Accrual Revenue (Q2)**:
+   - Monthly/Annual P&L uses accrual net sales (`4100 - 4110 + 4200`). Collections reduce AR (`1200`) and increase Cash/Bank/Custody (`1110`/`1120`/`1130`) and appear in Cash Flow.
+3. **Gross Accrual Payroll & Rep Custody Offset (Q3)**:
+   - Monthly payroll matches WEA `مرتبات 2027` columns (`D`–`Q`).
+   - Approval posts balanced GL: `DR 6100 (Gross - K)`, `CR 6200 (Mobile I)`, `CR 2210 (Insurance J)`, `CR 1130 (Rep Custody L)`, `CR 1400 (Advances M)`, `CR 2200 (Net Payable O)`.
+   - Rep custody deduction atomically deducts from the representative's `Vault(is_rep_vault=True)` via `VaultTransaction` and links the transaction for full audited reversal.
+4. **Leave & Full Daily Attendance (Q4, Q5, Q6)**:
+   - Friday and Saturday + `PublicHoliday` excluded from leave day counts.
+   - Casual leave is separate from Annual leave; unused annual leave requires explicit HR carry-over approval; self-approval is permitted when the actor holds `hr:leaves/approve` within DataScope.
+   - Short approved leaves keep `employment_status='active'` and show derived badge `في إجازة حالياً`.
+   - Daily attendance (`AttendanceRecord`) supports check-in/out, late/early/overtime calculation, audited manual corrections, and never infers attendance silently from `activities.Visit`.
+5. **Opening Balance Cutover (Q7)**:
+   - `python manage.py accounting_init_opening_balances --cutoff-date 2027-01-01` runs in dry-run mode by default and posts the balancing plug strictly to `3300` (Opening Balance Equity). Requires explicit `--apply --confirm` after Blocker 3 supplier reconciliation sign-off.
+6. **DataScope (Q8)**:
+   - Uses existing `OWN` / `BRICK` / `AREA` / `ALL` module scopes + `direct_manager` hierarchy in `accounts.ScopeResolutionService`. No `DEPARTMENT` scope added.

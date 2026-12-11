@@ -1,0 +1,103 @@
+{% extends 'layouts/base.html' %}
+{% block title %}القوائم المالية والمطابقة{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">القوائم المالية</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">القوائم المالية والتقارير المحاسبية</h1>
+      <p class="text-xs text-slate-500">محسوبة مباشرة من قيود الأستاذ العام المرحلة (أساس الاستحقاق + المخزون المستمر WAC)</p>
+    </div>
+    {% if can_export %}
+    <a href="{% url 'accounting_statements_export' %}?tab={{ tab }}&year={{ year }}&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">تصدير Excel</a>
+    {% endif %}
+  </div>
+
+  <div class="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2 text-xs font-bold">
+    <a href="?tab=pnl&year={{ year }}" class="px-3 py-2 rounded-lg {% if tab == 'pnl' %}bg-brand-500 text-white{% else %}bg-white text-slate-600 border{% endif %}">الأرباح والخسائر</a>
+    <a href="?tab=trial_balance&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}" class="px-3 py-2 rounded-lg {% if tab == 'trial_balance' %}bg-brand-500 text-white{% else %}bg-white text-slate-600 border{% endif %}">ميزان المراجعة</a>
+    <a href="?tab=balance_sheet&end_date={{ end_date|date:'Y-m-d' }}" class="px-3 py-2 rounded-lg {% if tab == 'balance_sheet' %}bg-brand-500 text-white{% else %}bg-white text-slate-600 border{% endif %}">الميزانية العمومية</a>
+    <a href="?tab=cash_flow&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}" class="px-3 py-2 rounded-lg {% if tab == 'cash_flow' %}bg-brand-500 text-white{% else %}bg-white text-slate-600 border{% endif %}">التدفقات النقدية</a>
+    <a href="?tab=reconciliation" class="px-3 py-2 rounded-lg {% if tab == 'reconciliation' %}bg-brand-500 text-white{% else %}bg-white text-slate-600 border{% endif %}">مطابقة الأستاذ المساعد</a>
+  </div>
+
+  {% if tab != 'reconciliation' %}
+  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    {% if tab == 'pnl' %}
+    <div class="w-32"><label class="mat-like-label">السنة المالية</label><input type="number" name="year" value="{{ year }}" class="mat-like-control"></div>
+    {% elif tab == 'balance_sheet' %}
+    <div class="w-44"><label class="mat-like-label">حتى تاريخ</label><input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" class="mat-like-control"></div>
+    {% else %}
+    <div class="w-44"><label class="mat-like-label">من تاريخ</label><input type="date" name="start_date" value="{{ start_date|date:'Y-m-d' }}" class="mat-like-control"></div>
+    <div class="w-44"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" class="mat-like-control"></div>
+    {% endif %}
+    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">عرض التقرير</button>
+  </form>
+  {% endif %}
+
+  {% if tab == 'pnl' and pnl %}
+  <div class="erp-stat-grid">
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">صافي الإيرادات ({{ year }})</span><span class="erp-stat-value font-extrabold" dir="ltr">{{ pnl.ytd.net_revenue|floatformat:2 }}</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">مجمل الربح</span><span class="erp-stat-value font-extrabold text-brand-700" dir="ltr">{{ pnl.ytd.gross_profit|floatformat:2 }}</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي المصروفات</span><span class="erp-stat-value font-extrabold text-rose-600" dir="ltr">{{ pnl.ytd.total_expenses|floatformat:2 }}</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">صافي الربح ({{ pnl.ytd.margin_pct }}%)</span><span class="erp-stat-value font-extrabold {% if pnl.ytd.net_profit >= 0 %}text-emerald-600{% else %}text-rose-600{% endif %}" dir="ltr">{{ pnl.ytd.net_profit|floatformat:2 }}</span></div>
+  </div>
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الشهر</th><th class="p-2.5">المبيعات</th><th class="p-2.5">المرتجعات</th><th class="p-2.5">صافي الإيراد</th><th class="p-2.5">تكلفة البضاعة</th><th class="p-2.5">مجمل الربح</th><th class="p-2.5">المصروفات</th><th class="p-2.5">صافي الربح</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for m in pnl.months %}
+        <tr><td class="p-2.5 font-bold">{{ m.month_name }}</td><td class="p-2.5 font-mono" dir="ltr">{{ m.sales_revenue|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ m.sales_returns|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold" dir="ltr">{{ m.net_revenue|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ m.cogs|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ m.gross_profit|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ m.total_expenses|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold" dir="ltr">{{ m.net_profit|floatformat:2 }}</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif tab == 'trial_balance' and trial_balance %}
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الحساب</th><th class="p-2.5">افتتاحي مدين</th><th class="p-2.5">افتتاحي دائن</th><th class="p-2.5">حركة مدين</th><th class="p-2.5">حركة دائن</th><th class="p-2.5">ختامي مدين</th><th class="p-2.5">ختامي دائن</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for r in trial_balance.rows %}
+        <tr><td class="p-2.5 font-bold">{{ r.account.code }} - {{ r.account.name }}</td><td class="p-2.5 font-mono" dir="ltr">{{ r.open_dr|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ r.open_cr|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ r.mov_dr|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ r.mov_cr|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold" dir="ltr">{{ r.close_dr|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold" dir="ltr">{{ r.close_cr|floatformat:2 }}</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot class="bg-slate-50 font-bold border-t"><tr><td class="p-2.5">الإجمالي ({% if trial_balance.is_balanced %}متوازن{% else %}غير متوازن{% endif %})</td><td class="p-2.5 font-mono" dir="ltr">{{ trial_balance.totals.open_dr|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ trial_balance.totals.open_cr|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ trial_balance.totals.mov_dr|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ trial_balance.totals.mov_cr|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ trial_balance.totals.close_dr|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ trial_balance.totals.close_cr|floatformat:2 }}</td></tr></tfoot>
+    </table>
+  </div>
+  {% elif tab == 'balance_sheet' and balance_sheet %}
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="bg-white p-4 rounded-xl border border-slate-200"><h3 class="font-bold text-sm mb-2">الأصول (الإجمالي: {{ balance_sheet.total_assets|floatformat:2 }})</h3>{% for a in balance_sheet.assets %}<div class="flex justify-between py-1.5 border-b text-xs"><span>{{ a.code }} - {{ a.name }}</span><span class="font-mono font-bold" dir="ltr">{{ a.balance|floatformat:2 }}</span></div>{% endfor %}</div>
+    <div class="bg-white p-4 rounded-xl border border-slate-200"><h3 class="font-bold text-sm mb-2">الالتزامات وحقوق الملكية (الإجمالي: {{ balance_sheet.total_liabilities_and_equity|floatformat:2 }})</h3>{% for l in balance_sheet.liabilities %}<div class="flex justify-between py-1.5 border-b text-xs"><span>{{ l.code }} - {{ l.name }}</span><span class="font-mono font-bold" dir="ltr">{{ l.balance|floatformat:2 }}</span></div>{% endfor %}{% for e in balance_sheet.equity %}<div class="flex justify-between py-1.5 border-b text-xs"><span>{{ e.code }} - {{ e.name }}</span><span class="font-mono font-bold" dir="ltr">{{ e.balance|floatformat:2 }}</span></div>{% endfor %}<div class="flex justify-between py-1.5 text-xs font-bold text-brand-700"><span>صافي ربح/خسارة الفترة</span><span class="font-mono" dir="ltr">{{ balance_sheet.current_net_income|floatformat:2 }}</span></div></div>
+  </div>
+  {% elif tab == 'cash_flow' and cash_flow %}
+  <div class="erp-stat-grid">
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">رصيد نقدية افتتاحي</span><span class="erp-stat-value font-bold" dir="ltr">{{ cash_flow.opening_cash|floatformat:2 }} ج.م</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي التدفقات الداخلة</span><span class="erp-stat-value font-bold text-emerald-600" dir="ltr">{{ cash_flow.total_inflows|floatformat:2 }} ج.م</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي التدفقات الخارجة</span><span class="erp-stat-value font-bold text-rose-600" dir="ltr">{{ cash_flow.total_outflows|floatformat:2 }} ج.م</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">رصيد النقدية الختامي</span><span class="erp-stat-value font-extrabold text-brand-700" dir="ltr">{{ cash_flow.closing_cash|floatformat:2 }} ج.م</span></div>
+  </div>
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">المصدر</th><th class="p-3">التدفقات الداخلة (ج.م)</th><th class="p-3">التدفقات الخارجة (ج.م)</th><th class="p-3">الصافي (ج.م)</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for b in cash_flow.breakdown %}
+        <tr><td class="p-3 font-bold">{{ b.source_type }}</td><td class="p-3 font-mono text-emerald-700" dir="ltr">{{ b.inflow|floatformat:2 }}</td><td class="p-3 font-mono text-rose-600" dir="ltr">{{ b.outflow|floatformat:2 }}</td><td class="p-3 font-mono font-bold" dir="ltr">{{ b.net|floatformat:2 }}</td></tr>
+        {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد حركات نقدية خلال الفترة</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% elif tab == 'reconciliation' and reconciliation %}
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">حساب المراقبة</th><th class="p-3">الأستاذ العام (GL)</th><th class="p-3">الأستاذ المساعد</th><th class="p-3">الفرق</th><th class="p-3">الحالة</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for r in reconciliation %}
+        <tr><td class="p-3 font-bold">{{ r.label }}</td><td class="p-3 font-mono" dir="ltr">{{ r.gl_balance|floatformat:2 }}</td><td class="p-3 font-mono" dir="ltr">{{ r.subledger_balance|floatformat:2 }}</td><td class="p-3 font-mono font-bold {% if not r.is_matched %}text-rose-600{% else %}text-emerald-600{% endif %}" dir="ltr">{{ r.variance|floatformat:2 }}</td><td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if r.is_matched %}bg-emerald-50 text-emerald-700{% else %}bg-rose-50 text-rose-700{% endif %}">{% if r.is_matched %}متطابق{% else %}يوجد فرق{% endif %}</span></td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

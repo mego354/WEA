@@ -1,0 +1,47 @@
+{% extends 'layouts/base.html' %}
+{% block title %}سلف وقروض الموظفين{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">السلف والقروض</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <h1 class="text-xl font-extrabold text-slate-900">سلف وقروض العاملين</h1>
+
+  {% if can_create %}
+  <form method="post" action="{% url 'hr_advance_create' %}" class="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-5 gap-2 items-end">
+    {% csrf_token %}
+    <div><label class="mat-like-label">الموظف</label><select name="employee" required class="mat-like-control">{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
+    <div><label class="mat-like-label">المبلغ (ج.م)</label><input type="number" step="0.01" min="1" name="amount" required class="mat-like-control"></div>
+    <div><label class="mat-like-label">عدد الأقساط</label><input type="number" min="1" max="36" name="installments_count" value="1" required class="mat-like-control"></div>
+    <div><label class="mat-like-label">السبب</label><input type="text" name="reason" class="mat-like-control"></div>
+    <button type="submit" class="h-10 px-4 rounded-lg bg-brand-500 text-white text-xs font-bold">تسجيل سلفة</button>
+  </form>
+  {% endif %}
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">الرقم</th><th class="p-3">الموظف</th><th class="p-3">المبلغ</th><th class="p-3">الأقساط</th><th class="p-3">المتبقي</th><th class="p-3">الحالة</th><th class="p-3">صرف</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for adv in page_obj %}
+        <tr>
+          <td class="p-3 font-mono font-bold">{{ adv.advance_number }}</td>
+          <td class="p-3 font-bold">{{ adv.employee.full_name }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ adv.amount|floatformat:2 }}</td>
+          <td class="p-3">{{ adv.installments_count }}</td>
+          <td class="p-3 font-mono font-bold text-rose-600" dir="ltr">{{ adv.remaining_amount|floatformat:2 }}</td>
+          <td class="p-3">{{ adv.get_status_display }}</td>
+          <td class="p-3">
+            {% if adv.status == 'pending' and can_approve %}
+            <form method="post" action="{% url 'hr_advance_disburse' adv.pk %}" class="flex items-center gap-1">
+              {% csrf_token %}
+              <select name="vault" required class="h-8 border rounded px-1.5 text-[11px]">{% for v in vaults %}<option value="{{ v.id }}">{{ v.name }}</option>{% endfor %}</select>
+              <button class="px-2.5 py-1 bg-emerald-600 text-white rounded text-[11px] font-bold">اعتماد وصرف</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}<tr><td colspan="7" class="p-6 text-center text-slate-400">لا توجد سلف مسجلة</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'components/pagination.html' %}
+</div>
+{% endblock %}

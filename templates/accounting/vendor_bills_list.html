@@ -1,0 +1,54 @@
+{% extends 'layouts/base.html' %}
+{% block title %}فواتير خدمات الموردين{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">فواتير خدمات الموردين غير المخزنية</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">فواتير خدمات الموردين (تصنيع / تغليف / نقل / تسجيل)</h1>
+      <p class="text-xs text-slate-500">ترحيل مباشر لحساب المورد والأستاذ العام دون إنشاء أصناف مخزنية وهمية</p>
+    </div>
+    {% if can_create %}<a href="{% url 'accounting_vendor_bill_create' %}" class="px-4 py-2 rounded-xl bg-brand-500 text-white text-xs font-bold">+ فاتورة خدمة جديدة</a>{% endif %}
+  </div>
+
+  <div class="erp-stat-grid">
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي فواتير الخدمات المرحلة</span><span class="erp-stat-value font-extrabold text-slate-900" dir="ltr">{{ total_posted|floatformat:2 }} ج.م</span></div>
+  </div>
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+        <tr>
+          <th class="p-3 font-bold">رقم الفاتورة</th>
+          <th class="p-3 font-bold">المورد</th>
+          <th class="p-3 font-bold">التاريخ</th>
+          <th class="p-3 font-bold">البند</th>
+          <th class="p-3 font-bold">المبلغ (ج.م)</th>
+          <th class="p-3 font-bold">الحالة</th>
+          <th class="p-3 font-bold">إجراء</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for b in page_obj %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono font-bold">{{ b.bill_number }}</td>
+          <td class="p-3 font-bold">{{ b.supplier.name }}</td>
+          <td class="p-3">{{ b.bill_date }}</td>
+          <td class="p-3">{{ b.expense_type.name }}</td>
+          <td class="p-3 font-mono font-bold" dir="ltr">{{ b.amount|floatformat:2 }}</td>
+          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if b.status == 'posted' %}bg-emerald-50 text-emerald-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ b.get_status_display }}</span></td>
+          <td class="p-3">
+            {% if b.status == 'posted' and can_reverse %}
+            <form method="post" action="{% url 'accounting_vendor_bill_reverse' b.pk %}">{% csrf_token %}<input type="hidden" name="reason" value="عكس فاتورة خدمة"><button class="px-2 py-1 bg-rose-600 text-white rounded text-[11px]">عكس</button></form>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="p-6 text-center text-slate-400">لا توجد فواتير خدمات موردين</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'components/pagination.html' %}
+</div>
+{% endblock %}

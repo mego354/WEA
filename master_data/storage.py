@@ -26,6 +26,8 @@ PRIVATE_KEY_PREFIXES = (
     'purchase_orders/attachments/',
     'visits/',
     'avatars/',
+    'hr/documents/',
+    'hr/photos/',
 )
 
 

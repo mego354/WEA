@@ -1,0 +1,48 @@
+{% extends 'layouts/base.html' %}
+{% block title %}قيد يومية يدوي{% endblock %}
+{% block breadcrumb %}<a href="{% url 'accounting_journals_list' %}" class="hover:underline">قيود اليومية</a> / <span class="font-bold text-slate-800">قيد جديد</span>{% endblock %}
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-4">
+  <h1 class="text-xl font-extrabold text-slate-900">إنشاء قيد يومية يدوي</h1>
+  <form method="post" class="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+    {% csrf_token %}
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div><label class="mat-like-label">تاريخ القيد</label><input type="date" name="entry_date" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control"></div>
+      <div><label class="mat-like-label">المرجع (اختياري)</label><input type="text" name="reference" class="mat-like-control"></div>
+      <div><label class="mat-like-label">البيان العام</label><input type="text" name="description" required class="mat-like-control"></div>
+    </div>
+
+    <div class="overflow-x-auto">
+    <div class="space-y-2 min-w-[600px]" id="jeLines">
+      <div class="grid grid-cols-12 gap-2 text-xs font-bold text-slate-500">
+        <div class="col-span-5">الحساب (غير مراقب)</div>
+        <div class="col-span-2">مدين</div>
+        <div class="col-span-2">دائن</div>
+        <div class="col-span-3">البيان</div>
+      </div>
+      {% for i in "12" %}
+      <div class="grid grid-cols-12 gap-2">
+        <div class="col-span-5">
+          <select name="account_id[]" required class="mat-like-control">
+            <option value="">-- اختر حساباً --</option>
+            {% for acc in accounts %}<option value="{{ acc.id }}">{{ acc.code }} - {{ acc.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="col-span-2"><input type="number" step="0.01" min="0" name="debit[]" value="0" class="mat-like-control"></div>
+        <div class="col-span-2"><input type="number" step="0.01" min="0" name="credit[]" value="0" class="mat-like-control"></div>
+        <div class="col-span-3"><input type="text" name="line_description[]" class="mat-like-control"></div>
+      </div>
+      {% endfor %}
+    </div>
+    </div>
+
+    <div class="flex justify-between items-center pt-2">
+      <button type="button" onclick="const r=document.querySelector('#jeLines .grid:last-child').cloneNode(true);r.querySelectorAll('input').forEach(i=>i.value=i.type==='number'?'0':'');document.getElementById('jeLines').appendChild(r);" class="text-xs font-bold text-brand-600 hover:underline">+ إضافة سطر</button>
+      <div class="flex gap-2">
+        <button type="submit" name="action" value="draft" class="px-4 py-2 rounded-xl border border-slate-300 text-xs font-bold">حفظ كمسودة</button>
+        <button type="submit" name="action" value="post" class="px-5 py-2 rounded-xl bg-brand-500 text-white text-xs font-bold">ترحيل القيد</button>
+      </div>
+    </div>
+  </form>
+</div>
+{% endblock %}

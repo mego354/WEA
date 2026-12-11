@@ -92,6 +92,8 @@ INSTALLED_APPS = [
     'activities.apps.ActivitiesConfig',
     'reports.apps.ReportsConfig',
     'notifications.apps.NotificationsConfig',
+    'accounting.apps.AccountingConfig',
+    'hr.apps.HrConfig',
 ]
 
 MIDDLEWARE = [
