@@ -776,6 +776,7 @@ class Visit(models.Model):
     bypassed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='visits_bypassed', verbose_name="تم التجاوز بواسطة")
     bypassed_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ ووقت التجاوز")
     bypass_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب التجاوز")
+    duplicate_confirmed = models.BooleanField(default=False, db_index=True, verbose_name="تأكيد إنشاء زيارة مكررة")
 
     approval_notes = models.TextField(blank=True, default='', verbose_name="ملاحظات الاعتماد / الرفض")
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='visits_approved', verbose_name="معتمد بواسطة")

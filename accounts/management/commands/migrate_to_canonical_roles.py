@@ -1,4 +1,7 @@
-from django.core.management.base import BaseCommand
+import os
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from accounts.models import User, Role, SecurityAuditLog
 
@@ -6,7 +9,24 @@ from accounts.models import User, Role, SecurityAuditLog
 class Command(BaseCommand):
     help = "Migrates all existing users and roles safely into the 5 canonical roles: superadmin, manager, accountant, rep, medical_rep."
 
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--confirm-destructive',
+            action='store_true',
+            help='Required in production to confirm permanent deletion of all non-canonical/custom roles.',
+        )
+
     def handle(self, *args, **options):
+        is_prod = (
+            getattr(settings, 'DJANGO_ENV', '') == 'production'
+            or os.environ.get('DJANGO_ENV', '').strip().lower() == 'production'
+        )
+        if is_prod and not options.get('confirm_destructive'):
+            raise CommandError(
+                "SAFETY BLOCK: `migrate_to_canonical_roles` permanently deletes all custom/non-canonical roles "
+                "(such as `rep_bypass_gps`) and reassigns users. Pass `--confirm-destructive` only if you "
+                "deliberately intend to wipe custom roles in production."
+            )
         self.stdout.write(self.style.NOTICE("Starting User Role Consolidation migration..."))
 
         with transaction.atomic():

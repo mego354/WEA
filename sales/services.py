@@ -30,7 +30,15 @@ def _build_order_token_regex(order_number: str, serial_num=None):
 
 
 def find_existing_sales_order_transaction(order: SalesOrder, account: CustomerAccount = None):
-    """Finds an already-posted CustomerTransaction(reason='sales') matching this SalesOrder."""
+    """Finds an already-posted, non-reversed CustomerTransaction(reason='sales') matching this SalesOrder."""
+    qs_base = CustomerTransaction.objects.filter(reason='sales', is_reversed=False)
+    if account is not None:
+        qs_base = qs_base.filter(account=account)
+    # 1. Explicit FK lookup (primary mechanism for all new postings)
+    by_fk = qs_base.filter(sales_order_id=order.pk).order_by('id').first()
+    if by_fk:
+        return by_fk
+    # 2. Bounded legacy fallback for historical rows without FK
     if account is None:
         account = CustomerAccount.objects.filter(customer=order.customer).first()
     if not account:
@@ -39,7 +47,7 @@ def find_existing_sales_order_transaction(order: SalesOrder, account: CustomerAc
     if not pat:
         return None
     raw_key = (order.order_number or '').lstrip('#').strip()
-    qs = CustomerTransaction.objects.filter(account=account, reason='sales')
+    qs = CustomerTransaction.objects.filter(account=account, reason='sales', is_reversed=False, sales_order__isnull=True)
     if raw_key:
         qs = qs.filter(description__icontains=raw_key)
     for tx in qs.order_by('id'):
@@ -49,7 +57,15 @@ def find_existing_sales_order_transaction(order: SalesOrder, account: CustomerAc
 
 
 def find_existing_sales_return_transaction(return_order, account: CustomerAccount = None):
-    """Finds an already-posted CustomerTransaction(reason='sales_return') matching this SalesReturnOrder."""
+    """Finds an already-posted, non-reversed CustomerTransaction(reason='sales_return') matching this SalesReturnOrder."""
+    qs_base = CustomerTransaction.objects.filter(reason='sales_return', is_reversed=False)
+    if account is not None:
+        qs_base = qs_base.filter(account=account)
+    # 1. Explicit FK lookup (primary mechanism for all new postings)
+    by_fk = qs_base.filter(sales_return_order_id=return_order.pk).order_by('id').first()
+    if by_fk:
+        return by_fk
+    # 2. Bounded legacy fallback for historical rows without FK
     if account is None:
         account = CustomerAccount.objects.filter(customer=return_order.customer).first()
     if not account:
@@ -58,7 +74,7 @@ def find_existing_sales_return_transaction(return_order, account: CustomerAccoun
     if not pat:
         return None
     raw_key = (return_order.order_number or '').lstrip('#').strip()
-    qs = CustomerTransaction.objects.filter(account=account, reason='sales_return')
+    qs = CustomerTransaction.objects.filter(account=account, reason='sales_return', is_reversed=False, sales_return_order__isnull=True)
     if raw_key:
         qs = qs.filter(description__icontains=raw_key)
     for tx in qs.order_by('id'):
@@ -69,6 +85,35 @@ def find_existing_sales_return_transaction(return_order, account: CustomerAccoun
 
 class CustomerAccountService:
     """Service layer for safe non-cash customer account adjustments (e.g., تصفير الحساب)."""
+
+    @staticmethod
+    def recalculate_account_ledger(account: CustomerAccount):
+        """
+        Recomputes chronological running_balance across all CustomerTransactions of `account`
+        (ordered by serial, id) and syncs `account.current_balance` to the exact cumulative
+        Sum(debit) - Sum(credit) whenever transactions exist.
+        """
+        txs = list(
+            CustomerTransaction.objects.filter(account=account)
+            .order_by('serial', 'id')
+            .only('id', 'debit', 'credit', 'running_balance')
+        )
+        if not txs:
+            return account.current_balance
+
+        running = Decimal('0.00')
+        to_update = []
+        for tx in txs:
+            running += (tx.debit or Decimal('0.00')) - (tx.credit or Decimal('0.00'))
+            if tx.running_balance != running:
+                tx.running_balance = running
+                to_update.append(tx)
+        if to_update:
+            CustomerTransaction.objects.bulk_update(to_update, ['running_balance'])
+        if account.current_balance != running:
+            account.current_balance = running
+            account.save(update_fields=['current_balance', 'updated_at'])
+        return running
 
     @classmethod
     @transaction.atomic
@@ -444,7 +489,16 @@ class SalesOrderService:
         sales_settings = SalesSettings.get_settings()
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         is_approver = is_super or has_perm_or_admin(user, 'sales:orders/approve')
-        needs_approval = bool(getattr(sales_settings, 'require_manager_approval', False)) and not is_approver
+        require_mgr = bool(getattr(sales_settings, 'require_manager_approval', False))
+        apply_stock_sub = bool(getattr(sales_settings, 'apply_stock_on_submission', False))
+        apply_fin_sub = bool(getattr(sales_settings, 'apply_financial_on_submission', False))
+        needs_approval = require_mgr and not is_approver
+
+        policy_snapshot = {
+            'require_manager_approval': require_mgr,
+            'apply_stock_on_submission': apply_stock_sub,
+            'apply_financial_on_submission': apply_fin_sub,
+        }
 
         order = SalesOrder(
             customer=customer,
@@ -458,6 +512,7 @@ class SalesOrderService:
             status='pending' if needs_approval else 'invoiced',
             approved_by=None if needs_approval else user,
             approved_at=None if needs_approval else timezone.now(),
+            posting_policy_snapshot=policy_snapshot,
             notes=notes,
             created_by=user
         )
@@ -468,19 +523,26 @@ class SalesOrderService:
             qty = Decimal(str(item['quantity']))
             price = Decimal(str(item['unit_price']))
             disc = Decimal(str(item.get('discount_percentage', 0)))
+            tax_pct = Decimal(str(item.get('tax_percentage', 0)))
 
             SalesOrderItem.objects.create(
                 order=order,
                 product=product,
                 quantity=qty,
                 unit_price=price,
-                discount_percentage=disc
+                discount_percentage=disc,
+                tax_percentage=tax_pct,
             )
 
         order.recalculate_totals()
 
         if not needs_approval:
             cls._post_order_stock_and_ledger(order, user)
+        else:
+            if apply_stock_sub:
+                cls._post_stock(order, user)
+            if apply_fin_sub:
+                cls._post_financials(order, user)
 
         from activities.models import ApprovalAuditLog
         ApprovalAuditLog.objects.create(
@@ -652,9 +714,9 @@ class SalesOrderService:
         old_custom_disc = order.custom_discount_percentage
         old_shipping = order.shipping_fees
         old_notes = order.notes or ''
-        was_stocked = bool(order.memo_id) or order.status in ('delivered', 'invoiced')
+        was_stocked = bool(order.stock_posted or order.memo_id) or order.status in ('delivered', 'invoiced')
         was_reserved = (order.status == 'preparing' and not was_stocked)
-        was_invoiced = (order.status == 'invoiced') or (find_existing_sales_order_transaction(order) is not None)
+        was_invoiced = bool(order.financial_posted) or (order.status == 'invoiced') or (find_existing_sales_order_transaction(order) is not None)
 
         # Compute deterministic net stock deltas & lock all affected (warehouse_id, product_id) rows
         stock_pairs = set()
@@ -841,6 +903,8 @@ class SalesOrderService:
                         tx.due_date = order.due_date
                     tx.running_balance = new_acc.current_balance
                     tx.save(update_fields=['account', 'debit', 'due_date', 'running_balance'])
+                    CustomerAccountService.recalculate_account_ledger(old_acc)
+                    CustomerAccountService.recalculate_account_ledger(new_acc)
             else:
                 account = CustomerAccount.get_or_create_for_customer(customer)
                 account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
@@ -864,6 +928,7 @@ class SalesOrderService:
                         tx.due_date = order.due_date
                     tx.running_balance = account.current_balance
                     tx.save(update_fields=['debit', 'due_date', 'running_balance'])
+                    CustomerAccountService.recalculate_account_ledger(account)
 
         # Build detailed change diff for timeline & audit
         changes = []
@@ -931,73 +996,207 @@ class SalesOrderService:
         return order
 
     @classmethod
-    def _post_order_stock_and_ledger(cls, order: SalesOrder, user, release_reserved: bool = False):
-        """
-        Centralized, idempotent automatic posting for SalesOrder:
-        1. Deducts stock & creates outward InventoryMemo ONLY if order.memo is None.
-        2. Posts debit CustomerTransaction ONLY if no matching sales transaction already exists.
-        Must be called inside @transaction.atomic with order locked.
-        """
-        memo = order.memo
-        if not memo:
-            memo_number = f"MEMO-OUT-{order.serial_num}"
-            memo, created_memo = InventoryMemo.objects.get_or_create(
-                memo_number=memo_number,
-                defaults={
-                    'memo_type': 'outward',
-                    'warehouse': order.source_warehouse,
-                    'statement': f"صرف أمر بيع رقم {order.order_number} للعميل {order.customer.name}",
-                    'status': 'applied',
-                    'applied_at': timezone.now(),
-                    'notes': f"Generated from Sales Order #{order.order_number}",
-                    'created_by': user,
-                }
-            )
-            if created_memo:
-                for item in order.items.select_related('product'):
-                    InventoryMemoItem.objects.get_or_create(
-                        memo=memo,
-                        product=item.product,
-                        defaults={
-                            'quantity': item.quantity,
-                            'unit_cost': item.product.default_purchase_cost,
-                        }
-                    )
-                    stock, _ = InventoryStock.objects.select_for_update().get_or_create(
-                        warehouse=order.source_warehouse,
-                        product=item.product,
-                        defaults={
-                            'qty_on_hand': Decimal('0.00'),
-                            'qty_reserved': Decimal('0.00'),
-                            'product_cost': item.product.default_purchase_cost,
-                        }
-                    )
-                    stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - item.quantity)
-                    if release_reserved:
-                        stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - item.quantity)
-                    stock.save(update_fields=['qty_on_hand', 'qty_reserved', 'updated_at'])
-            order.memo = memo
-            order.save(update_fields=['memo'])
+    def _next_unique_memo_number(cls, base_number: str) -> str:
+        if not InventoryMemo.objects.filter(memo_number=base_number).exists():
+            return base_number
+        idx = 2
+        while InventoryMemo.objects.filter(memo_number=f"{base_number}-R{idx}").exists():
+            idx += 1
+        return f"{base_number}-R{idx}"
 
+    @classmethod
+    def _post_stock(cls, order: SalesOrder, user, release_reserved: bool = False):
+        """
+        Idempotently posts outward stock movement for SalesOrder inside @transaction.atomic.
+        No-op if `order.stock_posted` is already True or an active memo is already linked.
+        """
+        if order.stock_posted or (order.memo_id and getattr(order.memo, 'status', '') == 'applied'):
+            if not order.stock_posted:
+                order.stock_posted = True
+                order.stock_posted_at = order.stock_posted_at or timezone.now()
+                order.save(update_fields=['stock_posted', 'stock_posted_at'])
+            return order.memo
+
+        from inventory.services import InventoryMemoService
+        items_list = list(order.items.select_related('product'))
+        agg_qty = {}
+        prod_map = {}
+        for item in items_list:
+            prod_map[item.product_id] = item.product
+            agg_qty[item.product_id] = agg_qty.get(item.product_id, Decimal('0.00')) + item.quantity
+
+        stocks_map = InventoryMemoService.lock_stocks_canonical(
+            [(order.source_warehouse_id, pid) for pid in agg_qty.keys()],
+            product_map=prod_map,
+        )
+        for pid, total_qty in sorted(agg_qty.items()):
+            stock = stocks_map[(order.source_warehouse_id, pid)]
+            effective_avail = stock.qty_available + (total_qty if release_reserved else Decimal('0.00'))
+            if effective_avail < total_qty:
+                raise ValidationError(
+                    f"الرصيد المتاح من الصنف '{prod_map[pid].name}' في {order.source_warehouse.name} "
+                    f"({effective_avail:,.2f}) غير كافٍ للكمية المطلوبة ({total_qty:,.2f})."
+                )
+
+        now_dt = timezone.now()
+        memo_number = cls._next_unique_memo_number(f"MEMO-OUT-{order.serial_num}")
+        memo = InventoryMemo.objects.create(
+            memo_number=memo_number,
+            memo_type='outward',
+            warehouse=order.source_warehouse,
+            statement=f"صرف أمر بيع رقم {order.order_number} للعميل {order.customer.name}",
+            status='applied',
+            applied_at=now_dt,
+            notes=f"Generated from Sales Order #{order.order_number}",
+            created_by=user,
+        )
+        for item in items_list:
+            InventoryMemoItem.objects.create(
+                memo=memo,
+                product=item.product,
+                quantity=item.quantity,
+                unit_cost=item.product.default_purchase_cost,
+            )
+        for pid, total_qty in sorted(agg_qty.items()):
+            stock = stocks_map[(order.source_warehouse_id, pid)]
+            stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - total_qty)
+            if release_reserved:
+                stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - total_qty)
+            stock.save(update_fields=['qty_on_hand', 'qty_reserved', 'updated_at'])
+
+        order.memo = memo
+        order.stock_posted = True
+        order.stock_posted_at = now_dt
+        order.save(update_fields=['memo', 'stock_posted', 'stock_posted_at'])
+        return memo
+
+    @classmethod
+    def _post_financials(cls, order: SalesOrder, user):
+        """
+        Idempotently posts debit CustomerTransaction for SalesOrder inside @transaction.atomic.
+        No-op if `order.financial_posted` is already True or an active non-reversed tx exists.
+        """
         account = CustomerAccount.get_or_create_for_customer(order.customer)
         account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_sales_order_transaction(order, account=account)
-        if not existing_tx:
-            new_balance = account.current_balance + order.grand_total
-            CustomerTransaction.objects.create(
+        if order.financial_posted or existing_tx:
+            if not order.financial_posted:
+                order.financial_posted = True
+                order.financial_posted_at = order.financial_posted_at or timezone.now()
+                order.save(update_fields=['financial_posted', 'financial_posted_at'])
+            return existing_tx
+
+        now_dt = timezone.now()
+        new_balance = account.current_balance + order.grand_total
+        tx = CustomerTransaction.objects.create(
+            account=account,
+            sales_order=order,
+            transaction_type='debit',
+            reason='sales',
+            transaction_date=now_dt.date(),
+            due_date=order.due_date,
+            debit=order.grand_total,
+            credit=Decimal('0.00'),
+            running_balance=new_balance,
+            description=f"فاتورة مبيعات أمر بيع #{order.order_number}",
+            created_by=user,
+        )
+        account.current_balance = new_balance
+        account.last_transaction_date = now_dt.date()
+        account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+
+        order.financial_posted = True
+        order.financial_posted_at = now_dt
+        order.save(update_fields=['financial_posted', 'financial_posted_at'])
+        return tx
+
+    @classmethod
+    def _reverse_stock(cls, order: SalesOrder, user, reason: str = ''):
+        """
+        Atomically reverses already-posted outward stock for a SalesOrder on rejection/cancellation.
+        Preserves historical InventoryMemo by marking it 'reversed' (never hard-deletes).
+        """
+        if not order.stock_posted and not (order.memo_id and getattr(order.memo, 'status', '') == 'applied'):
+            return
+        from inventory.services import InventoryMemoService
+        items_list = list(order.items.select_related('product'))
+        agg_qty = {}
+        prod_map = {}
+        for item in items_list:
+            prod_map[item.product_id] = item.product
+            agg_qty[item.product_id] = agg_qty.get(item.product_id, Decimal('0.00')) + item.quantity
+
+        if agg_qty and order.source_warehouse_id:
+            stocks_map = InventoryMemoService.lock_stocks_canonical(
+                [(order.source_warehouse_id, pid) for pid in agg_qty.keys()],
+                product_map=prod_map,
+            )
+            for pid, qty in sorted(agg_qty.items()):
+                stock = stocks_map[(order.source_warehouse_id, pid)]
+                stock.qty_on_hand += qty
+                stock.save(update_fields=['qty_on_hand', 'updated_at'])
+
+        if order.memo_id:
+            memo = order.memo
+            memo.status = 'reversed'
+            if hasattr(memo, 'reversed_at'):
+                memo.reversed_at = timezone.now()
+            if hasattr(memo, 'reversed_by'):
+                memo.reversed_by = user
+            if hasattr(memo, 'reversal_reason'):
+                memo.reversal_reason = reason or f"عكس صرف أمر بيع #{order.order_number}"
+            memo.save()
+        order.memo = None
+        order.stock_posted = False
+        order.stock_posted_at = None
+        order.save(update_fields=['memo', 'stock_posted', 'stock_posted_at'])
+
+    @classmethod
+    def _reverse_financials(cls, order: SalesOrder, user, reason: str = ''):
+        """
+        Atomically reverses already-posted CustomerTransaction for a SalesOrder via a
+        compensating credit adjustment entry (never hard-deletes ledger history).
+        """
+        if not order.financial_posted:
+            return
+        account = CustomerAccount.get_or_create_for_customer(order.customer)
+        account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
+        orig_tx = find_existing_sales_order_transaction(order, account=account)
+        if orig_tx and not orig_tx.is_reversed:
+            rev_amount = orig_tx.debit
+            new_balance = account.current_balance - rev_amount
+            rev_tx = CustomerTransaction.objects.create(
                 account=account,
-                transaction_type='debit',
-                reason='sales',
+                sales_order=order,
+                transaction_type='credit',
+                reason='adjustment',
                 transaction_date=timezone.now().date(),
-                debit=order.grand_total,
-                credit=Decimal('0.00'),
+                debit=Decimal('0.00'),
+                credit=rev_amount,
                 running_balance=new_balance,
-                description=f"فاتورة مبيعات أمر بيع #{order.order_number}",
+                description=f"عكس قيد أمر بيع #{order.order_number}" + (f" - {reason}" if reason else ""),
                 created_by=user,
             )
+            orig_tx.is_reversed = True
+            orig_tx.reversal_transaction = rev_tx
+            orig_tx.save(update_fields=['is_reversed', 'reversal_transaction'])
+
             account.current_balance = new_balance
             account.last_transaction_date = timezone.now().date()
             account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+
+        order.financial_posted = False
+        order.financial_posted_at = None
+        order.save(update_fields=['financial_posted', 'financial_posted_at'])
+
+    @classmethod
+    def _post_order_stock_and_ledger(cls, order: SalesOrder, user, release_reserved: bool = False):
+        """
+        Centralized, idempotent posting for SalesOrder delegating to decoupled
+        `_post_stock` and `_post_financials`.
+        """
+        memo = cls._post_stock(order, user, release_reserved=release_reserved)
+        cls._post_financials(order, user)
         return memo
 
     @classmethod
@@ -1140,6 +1339,12 @@ class SalesOrderService:
         if not clean_reason:
             raise ValidationError("يرجى كتابة سبب رفض أمر البيع.")
 
+        # Block rejection if active linked collections or active returns exist
+        if order.collections.filter(is_reversed=False).exists():
+            raise ValidationError("لا يمكن رفض أمر بيع مرتبط بتحصيلات نشطة. يرجى عكس التحصيلات أولاً.")
+        if order.return_orders.exclude(status__in=['cancelled', 'rejected']).exists():
+            raise ValidationError("لا يمكن رفض أمر بيع مرتبط بمرتجعات نشطة.")
+
         # Release reserved stock if order was in preparing status (canonical lock order)
         if order.status == 'preparing' and order.source_warehouse_id:
             qty_by_prod = {}
@@ -1153,6 +1358,12 @@ class SalesOrderService:
                 if stock:
                     stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - release_qty)
                     stock.save(update_fields=['qty_reserved'])
+
+        # Atomically reverse any stock/financial effects that were posted at submission
+        if order.stock_posted:
+            cls._reverse_stock(order, user, reason=clean_reason)
+        if order.financial_posted:
+            cls._reverse_financials(order, user, reason=clean_reason)
 
         status_before = order.status
         order.status = 'rejected'
@@ -1190,14 +1401,31 @@ class SalesOrderService:
     def resubmit_order(cls, order, user):
         """
         Resubmits a rejected sales order after correction.
+        Records a fresh posting policy snapshot and applies submission posting flags safely.
         """
+        order = SalesOrder.objects.select_for_update().get(pk=order.pk)
         if order.status != 'rejected':
             raise ValidationError("لا يمكن إعادة تقديم إلا الطلبات المرفوضة.")
+
+        from master_data.models import SalesSettings
+        sales_settings = SalesSettings.get_settings()
+        apply_stock_sub = bool(getattr(sales_settings, 'apply_stock_on_submission', False))
+        apply_fin_sub = bool(getattr(sales_settings, 'apply_financial_on_submission', False))
 
         status_before = order.status
         order.status = 'pending'
         order.rejection_reason = ''
-        order.save(update_fields=['status', 'rejection_reason', 'updated_at'])
+        order.posting_policy_snapshot = {
+            'require_manager_approval': bool(getattr(sales_settings, 'require_manager_approval', False)),
+            'apply_stock_on_submission': apply_stock_sub,
+            'apply_financial_on_submission': apply_fin_sub,
+        }
+        order.save(update_fields=['status', 'rejection_reason', 'posting_policy_snapshot', 'updated_at'])
+
+        if apply_stock_sub:
+            cls._post_stock(order, user)
+        if apply_fin_sub:
+            cls._post_financials(order, user)
 
         from activities.models import ApprovalAuditLog
         ApprovalAuditLog.objects.create(
@@ -1367,6 +1595,10 @@ class SalesOrderService:
             raise ValidationError("أمر البيع ملغي بالفعل.")
         if order.status in ['delivered', 'invoiced']:
             raise ValidationError("لا يمكن إلغاء أمر بيع تم تسليمه أو فوترته.")
+        if order.collections.filter(is_reversed=False).exists():
+            raise ValidationError("لا يمكن إلغاء أمر بيع مرتبط بتحصيلات نشطة. يرجى عكس التحصيلات أولاً.")
+        if order.return_orders.exclude(status__in=['cancelled', 'rejected']).exists():
+            raise ValidationError("لا يمكن إلغاء أمر بيع مرتبط بمرتجعات نشطة.")
 
         if order.status == 'preparing' and order.source_warehouse_id:
             # Release reserved stock in canonical ascending product_id order
@@ -1381,6 +1613,11 @@ class SalesOrderService:
                 if stock:
                     stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - release_qty)
                     stock.save(update_fields=['qty_reserved'])
+
+        if order.stock_posted:
+            cls._reverse_stock(order, user, reason='إلغاء أمر البيع')
+        if order.financial_posted:
+            cls._reverse_financials(order, user, reason='إلغاء أمر البيع')
 
         status_before = order.status
         order.status = 'cancelled'
@@ -1449,6 +1686,7 @@ class SalesOrderService:
             matched_ids = [t.id for t in candidate_txs if token_pat.search(t.description or '')]
             if matched_ids:
                 CustomerTransaction.objects.filter(id__in=matched_ids).delete()
+                CustomerAccountService.recalculate_account_ledger(account)
 
         # 3. Delete outward InventoryMemo if exists
         memo = order.memo
@@ -2085,68 +2323,36 @@ class SalesReturnOrderService:
 
         return_order.recalculate_totals()
 
-        # Immediate warehouse execution: Inward InventoryMemo + stock increment (Requirement B2)
-        memo_number = f"MEMO-IN-RET-{return_order.serial_num}"
-        memo = InventoryMemo.objects.create(
-            memo_number=memo_number,
-            memo_type='inward',
-            warehouse=return_order.target_warehouse,
-            statement=f"استلام مرتجع مبيعات رقم {return_order.order_number} لأمر البيع {parent_order.order_number}",
-            status='applied',
-            applied_at=timezone.now(),
-            notes=f"Generated from Sales Return #{return_order.order_number}",
-            created_by=user
-        )
-        for itm in return_order.items.select_related('product'):
-            InventoryMemoItem.objects.create(
-                memo=memo,
-                product=itm.product,
-                quantity=itm.quantity,
-                unit_cost=itm.product.default_purchase_cost
-            )
-            if itm.condition == 'resalable':
-                stock, _ = InventoryStock.objects.select_for_update().get_or_create(
-                    warehouse=return_order.target_warehouse,
-                    product=itm.product,
-                    defaults={'qty_on_hand': Decimal('0.00'), 'qty_reserved': Decimal('0.00'), 'product_cost': itm.product.default_purchase_cost}
-                )
-                stock.qty_on_hand += itm.quantity
-                stock.save(update_fields=['qty_on_hand', 'updated_at'])
-                if itm.batch_number or itm.expiry_date:
-                    lot, _ = InventoryLot.objects.select_for_update().get_or_create(
-                        stock=stock,
-                        batch_number=itm.batch_number or 'DEFAULT',
-                        defaults={'expiry_date': itm.expiry_date, 'quantity': Decimal('0.00')}
-                    )
-                    lot.quantity += itm.quantity
-                    if itm.expiry_date and not lot.expiry_date:
-                        lot.expiry_date = itm.expiry_date
-                    lot.save(update_fields=['quantity', 'expiry_date'])
+        from master_data.models import SalesSettings
+        from accounts.permissions import has_perm_or_admin
+        sales_settings = SalesSettings.get_settings()
+        is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
+        is_approver = is_super or has_perm_or_admin(user, 'sales:returns/approve')
+        require_mgr = bool(getattr(sales_settings, 'require_manager_approval', False))
+        apply_stock_sub = bool(getattr(sales_settings, 'apply_stock_on_submission', False))
+        apply_fin_sub = bool(getattr(sales_settings, 'apply_financial_on_submission', False))
+        needs_approval = require_mgr and not is_approver
 
-        return_order.memo = memo
-        return_order.status = 'settled'
-        return_order.stocked_at = timezone.now()
-        return_order.settled_at = timezone.now()
-        return_order.save(update_fields=['memo', 'status', 'stocked_at', 'settled_at'])
+        return_order.posting_policy_snapshot = {
+            'require_manager_approval': require_mgr,
+            'apply_stock_on_submission': apply_stock_sub,
+            'apply_financial_on_submission': apply_fin_sub,
+        }
 
-        # Immediate financial execution: Post credit note to CustomerAccount (allow negative balance = customer credit)
-        account = CustomerAccount.get_or_create_for_customer(return_order.customer)
-        account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
-        new_balance = account.current_balance - return_order.grand_total
-        CustomerTransaction.objects.create(
-            account=account,
-            transaction_type='credit',
-            reason='sales_return',
-            transaction_date=timezone.now().date(),
-            debit=Decimal('0.00'),
-            credit=return_order.grand_total,
-            running_balance=new_balance,
-            description=f"إشعار دائن مرتجع مبيعات #{return_order.order_number}",
-            created_by=user
-        )
-        account.current_balance = new_balance
-        account.last_transaction_date = timezone.now().date()
-        account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+        if not needs_approval:
+            return_order.approved_by = user
+            return_order.approved_at = timezone.now()
+            return_order.status = 'settled'
+            return_order.save(update_fields=['posting_policy_snapshot', 'approved_by', 'approved_at', 'status'])
+            cls._post_stock(return_order, user)
+            cls._post_financials(return_order, user)
+        else:
+            return_order.status = 'pending'
+            return_order.save(update_fields=['posting_policy_snapshot', 'status'])
+            if apply_stock_sub:
+                cls._post_stock(return_order, user)
+            if apply_fin_sub:
+                cls._post_financials(return_order, user)
 
         ApprovalAuditLog.objects.create(
             record_type='sales_return',
@@ -2154,9 +2360,13 @@ class SalesReturnOrderService:
             action='created',
             actor=user,
             status_before='',
-            status_after='settled',
-            reason=f"إنشاء وتنفيذ إشعار مرتجع مبيعات لأمر البيع #{parent_order.order_number}",
-            changes=[{'field': 'الحالة', 'old': '-', 'new': 'مرحل بالحسابات'}],
+            status_after=return_order.status,
+            reason=(
+                f"إنشاء مرتجع مبيعات بانتظار الاعتماد لأمر البيع #{parent_order.order_number}"
+                if needs_approval
+                else f"إنشاء وتنفيذ إشعار مرتجع مبيعات لأمر البيع #{parent_order.order_number}"
+            ),
+            changes=[{'field': 'الحالة', 'old': '-', 'new': return_order.status_display_ar}],
         )
 
         from accounts.services import AuditLogService
@@ -2166,13 +2376,16 @@ class SalesReturnOrderService:
             actor=user,
             record_id=return_order.id,
             record_name=f"{return_order.order_number} ({return_order.customer.name})",
-            description=f"إنشاء وتنفيذ مرتجع مبيعات {return_order.order_number} لأمر البيع {parent_order.order_number} بمبلغ {return_order.grand_total:,.2f} ج.م",
+            description=f"إنشاء مرتجع مبيعات {return_order.order_number} لأمر البيع {parent_order.order_number} بمبلغ {return_order.grand_total:,.2f} ج.م",
             new_values={
                 'order_number': return_order.order_number,
                 'sales_order': parent_order.order_number,
                 'customer': return_order.customer.name,
                 'warehouse': return_order.target_warehouse.name,
-                'grand_total': str(return_order.grand_total)
+                'grand_total': str(return_order.grand_total),
+                'status': return_order.status,
+                'stock_posted': return_order.stock_posted,
+                'financial_posted': return_order.financial_posted,
             }
         )
         return return_order
@@ -2207,8 +2420,8 @@ class SalesReturnOrderService:
 
         old_wh = return_order.target_warehouse
         old_grand_total = return_order.grand_total
-        was_stocked = bool(return_order.memo_id) or return_order.status in ('delivered', 'settled')
-        was_settled = (return_order.status == 'settled')
+        was_stocked = bool(return_order.stock_posted or return_order.memo_id) or return_order.status in ('delivered', 'settled')
+        was_settled = bool(return_order.financial_posted) or (return_order.status == 'settled')
 
         old_items = list(return_order.items.select_related('product', 'original_item'))
         product_map = {oi.product_id: oi.product for oi in old_items}
@@ -2408,6 +2621,7 @@ class SalesReturnOrderService:
                 tx.credit = return_order.grand_total
                 tx.running_balance = account.current_balance
                 tx.save(update_fields=['credit', 'running_balance'])
+                CustomerAccountService.recalculate_account_ledger(account)
 
         changes = []
         if old_wh and old_wh.id != new_wh.id:
@@ -2507,6 +2721,7 @@ class SalesReturnOrderService:
             matched_ids = [t.id for t in candidate_txs if token_pat.search(t.description or '')]
             if matched_ids:
                 CustomerTransaction.objects.filter(id__in=matched_ids).delete()
+                CustomerAccountService.recalculate_account_ledger(account)
 
         memo = return_order.memo
         if memo:
@@ -2535,76 +2750,205 @@ class SalesReturnOrderService:
         return_order.delete()
 
     @classmethod
-    def _post_return_stock_and_ledger(cls, locked_order, user):
-        """Centralized idempotent stock receipt & customer credit posting for SalesReturnOrder."""
-        from inventory.models import InventoryLot
-        now_dt = timezone.now()
-        if not locked_order.memo_id:
-            memo_number = f"MEMO-IN-SRET-{locked_order.serial_num}"
-            memo, created_memo = InventoryMemo.objects.get_or_create(
-                memo_number=memo_number,
-                defaults={
-                    'memo_type': 'inward',
-                    'warehouse': locked_order.target_warehouse,
-                    'statement': f"إذن إضافة استلام مرتجع مبيعات {locked_order.order_number} من العميل {locked_order.customer.name}",
-                    'status': 'applied',
-                    'applied_at': now_dt,
-                    'created_by': user,
-                }
-            )
-            if created_memo:
-                for item in locked_order.items.select_related('product'):
-                    InventoryMemoItem.objects.create(
-                        memo=memo,
-                        product=item.product,
-                        quantity=item.quantity,
-                        unit_cost=item.unit_price,
-                        batch_number=item.batch_number,
-                        expiry_date=item.expiry_date,
-                    )
-                    if item.condition == 'resalable':
-                        stock, _ = InventoryStock.objects.select_for_update().get_or_create(
-                            warehouse=locked_order.target_warehouse,
-                            product=item.product,
-                            defaults={'qty_on_hand': Decimal('0.00'), 'qty_reserved': Decimal('0.00')}
-                        )
-                        stock.qty_on_hand += item.quantity
-                        stock.save(update_fields=['qty_on_hand', 'updated_at'])
-                        if item.batch_number:
-                            lot, _ = InventoryLot.objects.get_or_create(
-                                stock=stock,
-                                batch_number=item.batch_number,
-                                defaults={'quantity': Decimal('0.00'), 'expiry_date': item.expiry_date}
-                            )
-                            lot.quantity += item.quantity
-                            if item.expiry_date and not lot.expiry_date:
-                                lot.expiry_date = item.expiry_date
-                            lot.save()
-            locked_order.memo = memo
-            locked_order.stocked_at = now_dt
+    def _post_stock(cls, locked_order: SalesReturnOrder, user):
+        """Idempotently posts inward stock & lots for resalable items of a SalesReturnOrder."""
+        if locked_order.stock_posted or (locked_order.memo_id and getattr(locked_order.memo, 'status', '') == 'applied'):
+            if not locked_order.stock_posted:
+                locked_order.stock_posted = True
+                locked_order.stock_posted_at = locked_order.stock_posted_at or locked_order.stocked_at or timezone.now()
+                locked_order.save(update_fields=['stock_posted', 'stock_posted_at'])
+            return locked_order.memo
 
+        from inventory.services import InventoryMemoService
+        now_dt = timezone.now()
+        items_list = list(locked_order.items.select_related('product'))
+        resalable_pairs = set()
+        prod_map = {}
+        for item in items_list:
+            prod_map[item.product_id] = item.product
+            if item.condition == 'resalable':
+                resalable_pairs.add((locked_order.target_warehouse_id, item.product_id))
+
+        stocks_map = InventoryMemoService.lock_stocks_canonical(resalable_pairs, product_map=prod_map) if resalable_pairs else {}
+        memo_number = SalesOrderService._next_unique_memo_number(f"MEMO-IN-RET-{locked_order.serial_num}")
+        memo = InventoryMemo.objects.create(
+            memo_number=memo_number,
+            memo_type='inward',
+            warehouse=locked_order.target_warehouse,
+            statement=f"إذن إضافة استلام مرتجع مبيعات {locked_order.order_number} من العميل {locked_order.customer.name}",
+            status='applied',
+            applied_at=now_dt,
+            notes=f"Generated from Sales Return #{locked_order.order_number}",
+            created_by=user,
+        )
+        for item in items_list:
+            InventoryMemoItem.objects.create(
+                memo=memo,
+                product=item.product,
+                quantity=item.quantity,
+                unit_cost=item.product.default_purchase_cost,
+                batch_number=item.batch_number,
+                expiry_date=item.expiry_date,
+            )
+            if item.condition == 'resalable':
+                stock = stocks_map[(locked_order.target_warehouse_id, item.product_id)]
+                stock.qty_on_hand += item.quantity
+                stock.save(update_fields=['qty_on_hand', 'updated_at'])
+                if item.batch_number or item.expiry_date:
+                    lot, _ = InventoryLot.objects.select_for_update().get_or_create(
+                        stock=stock,
+                        batch_number=item.batch_number or 'DEFAULT',
+                        defaults={'quantity': Decimal('0.00'), 'expiry_date': item.expiry_date},
+                    )
+                    lot.quantity += item.quantity
+                    if item.expiry_date and not lot.expiry_date:
+                        lot.expiry_date = item.expiry_date
+                    lot.save(update_fields=['quantity', 'expiry_date'])
+
+        locked_order.memo = memo
+        locked_order.stocked_at = now_dt
+        locked_order.stock_posted = True
+        locked_order.stock_posted_at = now_dt
+        locked_order.save(update_fields=['memo', 'stocked_at', 'stock_posted', 'stock_posted_at'])
+        return memo
+
+    @classmethod
+    def _post_financials(cls, locked_order: SalesReturnOrder, user):
+        """Idempotently posts credit CustomerTransaction for a SalesReturnOrder."""
         account = CustomerAccount.get_or_create_for_customer(locked_order.customer)
         account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_sales_return_transaction(locked_order, account=account)
-        if not existing_tx:
-            new_balance = account.current_balance - locked_order.grand_total
-            tx = CustomerTransaction.objects.create(
+        if locked_order.financial_posted or existing_tx:
+            if not locked_order.financial_posted:
+                locked_order.financial_posted = True
+                locked_order.financial_posted_at = locked_order.financial_posted_at or locked_order.settled_at or timezone.now()
+                locked_order.save(update_fields=['financial_posted', 'financial_posted_at'])
+            return existing_tx
+
+        now_dt = timezone.now()
+        new_balance = account.current_balance - locked_order.grand_total
+        tx = CustomerTransaction.objects.create(
+            account=account,
+            sales_return_order=locked_order,
+            transaction_type='credit',
+            reason='sales_return',
+            transaction_date=now_dt.date(),
+            credit=locked_order.grand_total,
+            debit=Decimal('0.00'),
+            running_balance=new_balance,
+            description=f"إشعار دائن مرتجع مبيعات {locked_order.order_number}" + (f" (أمر بيع #{locked_order.sales_order.order_number})" if locked_order.sales_order else ""),
+            created_by=user,
+        )
+        account.current_balance = new_balance
+        account.last_transaction_date = tx.transaction_date
+        account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+
+        locked_order.settled_at = locked_order.settled_at or now_dt
+        locked_order.financial_posted = True
+        locked_order.financial_posted_at = now_dt
+        locked_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        return tx
+
+    @classmethod
+    def _reverse_stock(cls, locked_order: SalesReturnOrder, user, reason: str = ''):
+        """
+        Atomically reverses already-posted inward stock for a SalesReturnOrder.
+        Verifies sufficient available quantity before deducting (never creates negative stock).
+        """
+        if not locked_order.stock_posted and not (locked_order.memo_id and getattr(locked_order.memo, 'status', '') == 'applied'):
+            return
+        from inventory.services import InventoryMemoService
+        items_list = list(locked_order.items.select_related('product'))
+        agg_resalable = {}
+        prod_map = {}
+        for item in items_list:
+            if item.condition == 'resalable':
+                prod_map[item.product_id] = item.product
+                agg_resalable[item.product_id] = agg_resalable.get(item.product_id, Decimal('0.00')) + item.quantity
+
+        if agg_resalable and locked_order.target_warehouse_id:
+            stocks_map = InventoryMemoService.lock_stocks_canonical(
+                [(locked_order.target_warehouse_id, pid) for pid in agg_resalable.keys()],
+                product_map=prod_map,
+            )
+            for pid, qty in sorted(agg_resalable.items()):
+                stock = stocks_map[(locked_order.target_warehouse_id, pid)]
+                if stock.qty_available < qty:
+                    raise ValidationError(
+                        f"لا يمكن عكس مخزون المرتجع لأن الرصيد المتاح من '{prod_map[pid].name}' "
+                        f"({stock.qty_available:,.2f}) أقل من الكمية المطلوب خصمها ({qty:,.2f})."
+                    )
+            for pid, qty in sorted(agg_resalable.items()):
+                stock = stocks_map[(locked_order.target_warehouse_id, pid)]
+                stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - qty)
+                stock.save(update_fields=['qty_on_hand', 'updated_at'])
+            for item in items_list:
+                if item.condition == 'resalable' and (item.batch_number or item.expiry_date):
+                    stock = stocks_map[(locked_order.target_warehouse_id, item.product_id)]
+                    lot = InventoryLot.objects.select_for_update().filter(
+                        stock=stock, batch_number=item.batch_number or 'DEFAULT'
+                    ).first()
+                    if lot:
+                        lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
+                        lot.save(update_fields=['quantity'])
+
+        if locked_order.memo_id:
+            memo = locked_order.memo
+            memo.status = 'reversed'
+            if hasattr(memo, 'reversed_at'):
+                memo.reversed_at = timezone.now()
+            if hasattr(memo, 'reversed_by'):
+                memo.reversed_by = user
+            if hasattr(memo, 'reversal_reason'):
+                memo.reversal_reason = reason or f"عكس استلام مرتجع مبيعات {locked_order.order_number}"
+            memo.save()
+
+        locked_order.memo = None
+        locked_order.stocked_at = None
+        locked_order.stock_posted = False
+        locked_order.stock_posted_at = None
+        locked_order.save(update_fields=['memo', 'stocked_at', 'stock_posted', 'stock_posted_at'])
+
+    @classmethod
+    def _reverse_financials(cls, locked_order: SalesReturnOrder, user, reason: str = ''):
+        """Atomically reverses already-posted credit CustomerTransaction via compensating debit adjustment."""
+        if not locked_order.financial_posted:
+            return
+        account = CustomerAccount.get_or_create_for_customer(locked_order.customer)
+        account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
+        orig_tx = find_existing_sales_return_transaction(locked_order, account=account)
+        if orig_tx and not orig_tx.is_reversed:
+            rev_amount = orig_tx.credit
+            new_balance = account.current_balance + rev_amount
+            rev_tx = CustomerTransaction.objects.create(
                 account=account,
-                transaction_type='credit',
-                reason='sales_return',
-                transaction_date=now_dt.date(),
-                credit=locked_order.grand_total,
-                debit=Decimal('0.00'),
+                sales_return_order=locked_order,
+                transaction_type='debit',
+                reason='adjustment',
+                transaction_date=timezone.now().date(),
+                debit=rev_amount,
+                credit=Decimal('0.00'),
                 running_balance=new_balance,
-                description=f"إشعار دائن مرتجع مبيعات {locked_order.order_number}" + (f" (أمر بيع #{locked_order.sales_order.order_number})" if locked_order.sales_order else ""),
+                description=f"عكس إشعار دائن مرتجع مبيعات {locked_order.order_number}" + (f" - {reason}" if reason else ""),
                 created_by=user,
             )
+            orig_tx.is_reversed = True
+            orig_tx.reversal_transaction = rev_tx
+            orig_tx.save(update_fields=['is_reversed', 'reversal_transaction'])
+
             account.current_balance = new_balance
-            account.last_transaction_date = tx.transaction_date
+            account.last_transaction_date = timezone.now().date()
             account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
-        else:
-            tx = existing_tx
-        locked_order.settled_at = locked_order.settled_at or now_dt
+
+        locked_order.settled_at = None
+        locked_order.financial_posted = False
+        locked_order.financial_posted_at = None
+        locked_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+
+    @classmethod
+    def _post_return_stock_and_ledger(cls, locked_order: SalesReturnOrder, user):
+        cls._post_stock(locked_order, user)
+        tx = cls._post_financials(locked_order, user)
         locked_order.status = 'settled'
         return tx
 
@@ -2670,6 +3014,11 @@ class SalesReturnOrderService:
             raise ValidationError(f"لا يمكن رفض مرتجع بحالة: {locked_order.status_display_ar}")
 
         status_before = locked_order.status
+        if locked_order.stock_posted:
+            cls._reverse_stock(locked_order, user, reason=rejection_reason or "رفض مرتجع المبيعات")
+        if locked_order.financial_posted:
+            cls._reverse_financials(locked_order, user, reason=rejection_reason or "رفض مرتجع المبيعات")
+
         locked_order.status = 'rejected'
         locked_order.rejection_reason = rejection_reason
         locked_order.approved_by = user
@@ -2872,6 +3221,11 @@ class SalesReturnOrderService:
             raise ValidationError("لا يمكن إلغاء أمر مرتجع بعد استلام البضاعة في المخزن أو ترحيله للحسابات.")
 
         status_before = locked_order.status
+        if locked_order.stock_posted:
+            cls._reverse_stock(locked_order, user, reason=reason or "إلغاء مرتجع المبيعات")
+        if locked_order.financial_posted:
+            cls._reverse_financials(locked_order, user, reason=reason or "إلغاء مرتجع المبيعات")
+
         locked_order.status = 'cancelled'
         locked_order.updated_by = user
         locked_order.save(update_fields=['status', 'updated_by', 'updated_at'])

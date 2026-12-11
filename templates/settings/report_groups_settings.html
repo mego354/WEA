@@ -58,6 +58,11 @@
                             {% else %}
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">معطلة</span>
                             {% endif %}
+                            {% if g.default_selected %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">محددة افتراضياً</span>
+                            {% else %}
+                            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">غير محددة افتراضياً</span>
+                            {% endif %}
                             <span class="text-[11px] text-slate-500 font-medium">{{ g.contacts_count }} حساب نشط</span>
                         </div>
                         <div class="flex flex-wrap gap-1.5 mt-2">
@@ -122,6 +127,35 @@
         {% endfor %}
     </div>
 
+    <!-- Synthetic Unclassified Bucket Default Setting -->
+    <div class="bg-white rounded-2xl border border-slate-200/90 p-3.5 sm:p-4 shadow-2xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="flex items-center gap-3 min-w-0">
+            <div class="w-10 h-10 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-xl">more_horiz</span>
+            </div>
+            <div class="min-w-0">
+                <div class="flex flex-wrap items-center gap-2">
+                    <h2 class="text-sm font-black text-slate-900">أنواع أخرى غير مصنفة</h2>
+                    {% if unclassified_default_selected %}
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-teal-50 text-teal-700 border border-teal-200">محددة افتراضياً</span>
+                    {% else %}
+                    <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">غير محددة افتراضياً</span>
+                    {% endif %}
+                </div>
+                <p class="text-[11px] text-slate-500 mt-0.5">تتحكم في تحديد مجموعة (أنواع أخرى غير مصنفة) تلقائياً عند فتح التقارير مع إبقائها قابلة للاختيار دائماً.</p>
+            </div>
+        </div>
+        <form method="POST" action="{% url 'report_group_toggle_unclassified_default' %}" class="shrink-0">
+            {% csrf_token %}
+            <input type="hidden" name="unclassified_default_selected" value="{% if unclassified_default_selected %}0{% else %}1{% endif %}">
+            <button type="submit"
+                    class="px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors min-h-[38px] inline-flex items-center gap-1.5 {% if unclassified_default_selected %}bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100{% else %}bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100{% endif %}">
+                <span class="material-symbols-outlined text-base">{% if unclassified_default_selected %}toggle_on{% else %}toggle_off{% endif %}</span>
+                <span>{% if unclassified_default_selected %}إلغاء التحديد الافتراضي{% else %}تفعيل التحديد الافتراضي{% endif %}</span>
+            </button>
+        </form>
+    </div>
+
     <!-- Unassigned Active Account Types Bar -->
     {% if unassigned_types %}
     <div class="bg-amber-50/70 rounded-2xl border border-amber-200/80 p-3.5 sm:p-4">
@@ -178,11 +212,18 @@
                         {% endfor %}
                     </select>
                 </div>
-                <label class="inline-flex items-center gap-2.5 pt-4 cursor-pointer select-none">
-                    <input type="checkbox" name="is_active" id="groupActiveInput" checked
-                           class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
-                    <span class="text-xs font-bold text-slate-700">تفعيل المجموعة بالتقارير</span>
-                </label>
+                <div class="flex flex-col gap-2 pt-3">
+                    <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                        <input type="checkbox" name="is_active" id="groupActiveInput" checked
+                               class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                        <span class="text-xs font-bold text-slate-700">تفعيل المجموعة بالتقارير</span>
+                    </label>
+                    <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
+                        <input type="checkbox" name="default_selected" id="groupDefaultSelectedInput" checked
+                               class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                        <span class="text-xs font-bold text-slate-700">محددة افتراضياً عند فتح التقرير</span>
+                    </label>
+                </div>
             </div>
 
             <div>
@@ -263,6 +304,7 @@
         document.getElementById('groupOrderInput').value = DEFAULT_NEXT_ORDER;
         document.getElementById('groupIconSelect').value = "category";
         document.getElementById('groupActiveInput').checked = true;
+        document.getElementById('groupDefaultSelectedInput').checked = true;
         _resetCheckboxes([], null);
         document.getElementById('groupModal').classList.remove('hidden');
     }
@@ -276,6 +318,7 @@
         document.getElementById('groupOrderInput').value = grp.display_order;
         document.getElementById('groupIconSelect').value = grp.icon || "category";
         document.getElementById('groupActiveInput').checked = Boolean(grp.is_active);
+        document.getElementById('groupDefaultSelectedInput').checked = grp.default_selected !== false;
         _resetCheckboxes(grp.account_types, groupId);
         document.getElementById('groupModal').classList.remove('hidden');
     }

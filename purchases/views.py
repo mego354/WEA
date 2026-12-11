@@ -1004,13 +1004,15 @@ def purchase_order_action(request, pk, action):
 
 @require_permission('purchases:orders/view')
 def purchase_order_print(request, pk):
+    from master_data.invoice_context import build_order_invoice_context
     order = get_object_or_404(
-        PurchaseOrder.objects.select_related('supplier', 'supplier__area', 'target_warehouse', 'created_by').prefetch_related('items__product'),
+        PurchaseOrder.objects.select_related('supplier', 'supplier__area', 'target_warehouse', 'created_by', 'memo').prefetch_related('items__product'),
         pk=pk
     )
     if not can_user_access_object(request.user, order, 'view'):
         return render_forbidden_response(request, "غير مصرح لك باستعراض أو طباعة أمر الشراء هذا.")
-    return render(request, 'purchases/purchase_order_print.html', {'order': order})
+    invoice = build_order_invoice_context(order, user=request.user)
+    return render(request, 'sales/sales_order_print.html', {'order': order, 'invoice': invoice})
 
 
 @require_permission('purchases:orders/export')
@@ -1727,13 +1729,15 @@ def purchase_return_order_action(request, pk, action):
 
 @require_permission('purchases:returns/view')
 def purchase_return_order_print(request, pk):
+    from master_data.invoice_context import build_order_invoice_context
     return_order = get_object_or_404(
-        PurchaseReturnOrder.objects.select_related('supplier', 'supplier__area', 'warehouse', 'created_by').prefetch_related('items__product'),
+        PurchaseReturnOrder.objects.select_related('supplier', 'supplier__area', 'purchase_order', 'warehouse', 'created_by', 'memo').prefetch_related('items__product'),
         pk=pk
     )
     if not can_user_access_object(request.user, return_order, 'view'):
         return render_forbidden_response(request, "لا يمكنك طباعة هذا المرتجع خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
-    return render(request, 'purchases/purchase_return_order_print.html', {'return_order': return_order})
+    invoice = build_order_invoice_context(return_order, user=request.user)
+    return render(request, 'sales/sales_order_print.html', {'return_order': return_order, 'invoice': invoice})
 
 
 @require_permission('purchases:returns/export')

@@ -574,6 +574,11 @@ def update_classification(
                 if changed:
                     VisitTemplate.objects.filter(pk=tmpl.pk).update(restrict_account_types=updated_list)
                     affected["visit_templates"] += 1
+            from master_data.models import LocationSettings
+            for loc_cfg in LocationSettings.objects.all():
+                updated_list, changed = _replace_in_json_list(loc_cfg.duplicate_visit_account_types, old_key, new_name)
+                if changed:
+                    LocationSettings.objects.filter(pk=loc_cfg.pk).update(duplicate_visit_account_types=updated_list)
 
     SettingsService.clear_cache()
 

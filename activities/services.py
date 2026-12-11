@@ -562,6 +562,7 @@ def format_answer_for_display(question, raw_val, product_map=None):
     suggested_products IDs) into human-readable Arabic display text.
     Returns '' for empty values so callers can apply context-appropriate placeholders.
     """
+    import datetime
     from activities.models import Visit
 
     if raw_val is None or raw_val == '' or raw_val == []:
@@ -639,6 +640,7 @@ def get_open_visit_for_owner(owner_or_id, exclude_visit_id=None):
     Returns an active open visit (status='started', ended_at IS NULL) owned by `owner_or_id`,
     or None if no open visit exists. Applies strictly per `visit.owner`.
     """
+    import datetime
     from activities.models import Visit
     owner_id = getattr(owner_or_id, 'pk', owner_or_id)
     if not owner_id:
@@ -732,6 +734,7 @@ def start_visit(visit, user, request=None, lat=None, lng=None, accuracy=None, ph
     """
     from django.contrib.auth import get_user_model
     from django.db import IntegrityError, transaction
+    import datetime
     from activities.models import Visit, ApprovalAuditLog
 
     UserModel = get_user_model()
@@ -794,6 +797,9 @@ def start_visit(visit, user, request=None, lat=None, lng=None, accuracy=None, ph
 
         # Enforce GPS check-in verification when enabled or when coordinates/bypass are provided
         loc_settings = LocationSettings.get_settings()
+        effective_lat = lat if lat is not None else visit.latitude
+        effective_lng = lng if lng is not None else visit.longitude
+        gps_missing = (effective_lat is None or effective_lng is None)
         should_verify_start = bool(
             loc_settings.verify_visits or
             lat is not None or lng is not None or force_bypass
@@ -801,8 +807,8 @@ def start_visit(visit, user, request=None, lat=None, lng=None, accuracy=None, ph
         if should_verify_start:
             verify_visit_location(
                 visit, user, visit.contact,
-                visit_lat=lat if lat is not None else visit.latitude,
-                visit_lng=lng if lng is not None else visit.longitude,
+                visit_lat=effective_lat,
+                visit_lng=effective_lng,
                 device_accuracy=accuracy if accuracy is not None else visit.device_accuracy,
                 force_bypass=force_bypass, bypass_reason=bypass_reason,
                 stage='start',
@@ -826,7 +832,13 @@ def start_visit(visit, user, request=None, lat=None, lng=None, accuracy=None, ph
             )
 
         ip = request.META.get('REMOTE_ADDR') if request else None
-        if force_bypass or visit.gps_forced_start:
+        bypass_occurred = bool(
+            force_bypass
+            or visit.gps_forced_start
+            or visit.verification_status == 'force_bypassed'
+        )
+        if bypass_occurred:
+            stage_key = 'start_planned' if visit.is_planned else 'start_unplanned'
             ApprovalAuditLog.objects.create(
                 record_type='visit',
                 visit=visit,
@@ -834,8 +846,16 @@ def start_visit(visit, user, request=None, lat=None, lng=None, accuracy=None, ph
                 actor=user,
                 status_before=status_before,
                 status_after='started',
-                reason=f"تجاوز GPS عند بدء الزيارة: {bypass_reason or 'تجاوز بصلاحية تجاوز GPS'}",
+                reason=f"تجاوز GPS عند بدء الزيارة: {visit.bypass_reason or bypass_reason or 'تجاوز بصلاحية تجاوز GPS'}",
                 ip_address=ip
+            )
+            _record_gps_bypass_audit_and_notify(
+                visit=visit,
+                user=user,
+                stage_key=stage_key,
+                bypass_reason=visit.bypass_reason or bypass_reason,
+                gps_missing=gps_missing,
+                request=request,
             )
         ApprovalAuditLog.objects.create(
             record_type='visit',
@@ -867,6 +887,272 @@ def start_visit(visit, user, request=None, lat=None, lng=None, accuracy=None, ph
         return visit
 
 
+def _record_gps_bypass_audit_and_notify(
+    visit,
+    user,
+    stage_key: str,
+    *,
+    bypass_reason: str = '',
+    gps_missing: bool = False,
+    request=None,
+):
+    """
+    Centralized audit & leadership notification dispatcher for all 3 GPS bypass stages:
+    - 'start_unplanned' -> activities.visit_gps_bypass_start_unplanned (default OFF)
+    - 'start_planned'   -> activities.visit_gps_bypass_start_planned (default OFF)
+    - 'end'             -> activities.visit_gps_bypass_end (default ON)
+
+    Emits via NotificationService.emit() which runs inside transaction.on_commit(),
+    ensuring failed/rolled-back transactions never create notifications.
+    """
+    from accounts.services import AuditLogService
+    from notifications.services import NotificationService
+
+    stage_meta = {
+        'start_unplanned': (
+            'notify_on_gps_bypass_start_unplanned',
+            'activities.visit_gps_bypass_start_unplanned',
+            'تجاوز GPS عند بدء زيارة غير مخططة',
+        ),
+        'start_planned': (
+            'notify_on_gps_bypass_start_planned',
+            'activities.visit_gps_bypass_start_planned',
+            'تجاوز GPS عند بدء زيارة مخططة',
+        ),
+        'end': (
+            'notify_on_gps_bypass_end',
+            'activities.visit_gps_bypass_end',
+            'تجاوز GPS عند إنهاء الزيارة',
+        ),
+    }
+    setting_attr, event_code, stage_label = stage_meta.get(
+        stage_key,
+        ('notify_on_gps_bypass_end', 'activities.visit_gps_bypass_end', 'تجاوز GPS'),
+    )
+    reason_clean = (bypass_reason or getattr(visit, 'bypass_reason', '') or '').strip()
+
+    AuditLogService.log(
+        action_type='VISIT_DISTANCE_BYPASSED',
+        module='visits',
+        actor=user,
+        request=request,
+        record_id=visit.pk,
+        record_name=str(visit.serial_num),
+        description=f"{stage_label} للزيارة #{visit.serial_num}",
+        new_values={
+            'stage': stage_key,
+            'distance': float(visit.distance) if visit.distance is not None else None,
+            'allowed_distance': visit.allowed_distance,
+            'bypass_reason': reason_clean,
+            'gps_missing': bool(gps_missing),
+            'visit_id': visit.pk,
+            'actor_id': getattr(user, 'pk', None),
+            'approval_status': visit.approval_status,
+        },
+        status='SUCCESS',
+    )
+
+    loc_settings = LocationSettings.get_settings()
+    if not getattr(loc_settings, setting_attr, False):
+        return
+
+    actor_name = getattr(user, 'name', None) or getattr(user, 'username', '')
+    contact_name = getattr(visit.contact, 'name', '') if getattr(visit, 'contact', None) else ''
+    dist_part = f"المسافة: {int(visit.distance)}م (المسموح: {visit.allowed_distance}م)" if visit.distance is not None else "إحداثيات GPS غير متوفرة"
+    reason_part = f" — السبب: {reason_clean}" if reason_clean else ""
+
+    NotificationService.emit(
+        event_code=event_code,
+        actor=user,
+        target_obj=visit,
+        title=f"{stage_label} (#{visit.serial_num})",
+        body=f"قام {actor_name} بـ{stage_label} للعميل ({contact_name}). {dist_part}{reason_part}",
+        severity='warning',
+        dedupe_key=f"gps_bypass:{stage_key}:visit:{visit.pk}",
+        metadata={
+            'stage': stage_key,
+            'visit_id': visit.pk,
+            'serial_num': visit.serial_num,
+            'distance': float(visit.distance) if visit.distance is not None else None,
+            'allowed_distance': float(visit.allowed_distance) if visit.allowed_distance is not None else None,
+            'gps_missing': bool(gps_missing),
+            'bypass_reason': reason_clean,
+        },
+    )
+
+
+def check_duplicate_visit(
+    owner,
+    contact,
+    target_date,
+    *,
+    exclude_visit_id=None,
+    exclude_planned_item_id=None,
+):
+    """
+    Authoritative duplicate visit detector for WEA Pharma ERP.
+
+    Business rules:
+    - Identity: Visit.owner ONLY (same representative; never other users, never created_by).
+    - Status: ONLY finished visits (`status='finished'`) excluding disapproved (`approval_status='disapproved'`).
+      Planned, started, cancelled, and disapproved visits do NOT count.
+    - Date window: Strictly backward-looking `[target_date - (window_days - 1), target_date]`
+      (default 7 days = `[D - 6, D]`). Future visits do NOT count.
+    - Account types: Only contacts whose normalized `account_type` is in
+      `LocationSettings.duplicate_visit_account_types` (default `["Clinic", "Polyclinic"]`).
+      An empty configured list disables duplicate confirmation for all account types.
+    """
+    import datetime
+    from activities.models import Visit
+    from master_data.classification_service import (
+        LEGACY_ACCOUNT_TYPE_MAP,
+        normalize_classification_key,
+    )
+
+    loc_settings = LocationSettings.get_settings()
+    window_days = max(1, int(getattr(loc_settings, 'duplicate_visit_window_days', 7) or 7))
+    window_end = target_date or timezone.localdate()
+    window_start = window_end - datetime.timedelta(days=window_days - 1)
+
+    base_result = {
+        'is_duplicate': False,
+        'has_duplicate': False,
+        'matches': [],
+        'visits_count': 0,
+        'planned_count': 0,
+        'window_days': window_days,
+        'window_start': window_start,
+        'window_end': window_end,
+        'matched_account_type': '',
+        'message': '',
+    }
+
+    if not owner or not contact:
+        return base_result
+
+    configured_types = list(getattr(loc_settings, 'duplicate_visit_account_types', None) or [])
+    if not configured_types:
+        return base_result
+
+    def _canon(val):
+        k = normalize_classification_key(val)
+        if not k:
+            return ''
+        mapped = LEGACY_ACCOUNT_TYPE_MAP.get(k)
+        return normalize_classification_key(mapped) if mapped else k
+
+    allowed_keys = {_canon(t) for t in configured_types if t}
+    allowed_keys.discard('')
+    contact_type_raw = (getattr(contact, 'account_type', '') or '').strip()
+    contact_type_key = _canon(contact_type_raw)
+    if not contact_type_key or contact_type_key not in allowed_keys:
+        return base_result
+
+    qs = (
+        Visit.objects.filter(
+            owner_id=owner.pk,
+            contact_id=contact.pk,
+            status='finished',
+            date__gte=window_start,
+            date__lte=window_end,
+        )
+        .exclude(approval_status='disapproved')
+        .order_by('-date', '-id')
+    )
+    if exclude_visit_id:
+        qs = qs.exclude(pk=exclude_visit_id)
+
+    matched_visits = list(qs[:10])
+    total_matches = qs.count()
+    if total_matches == 0:
+        return base_result
+
+    matches_payload = [
+        {
+            'id': v.pk,
+            'serial_num': v.serial_num,
+            'date': v.date.strftime('%Y-%m-%d'),
+            'status': v.status,
+            'approval_status': v.approval_status,
+        }
+        for v in matched_visits
+    ]
+    latest_date_str = matches_payload[0]['date']
+    msg = (
+        f"تنبيه تكرار الزيارة: لديك بالفعل ({total_matches}) زيارة منتهية للعميل ({contact.name}) "
+        f"خلال آخر {window_days} أيام (آخر زيارة بتاريخ {latest_date_str}). "
+        f"يرجى تأكيد الرغبة في المتابعة لإنشاء زيارة مكررة."
+    )
+    base_result.update({
+        'is_duplicate': True,
+        'has_duplicate': True,
+        'matches': matches_payload,
+        'visits_count': total_matches,
+        'matched_account_type': contact_type_raw,
+        'message': msg,
+    })
+    return base_result
+
+
+def emit_duplicate_visit_confirmed_notification(visit, actor, dup_info, request=None):
+    """
+    Logs SecurityAuditLog(VISIT_DUPLICATE_CONFIRMED) and (when enabled in LocationSettings)
+    emits `activities.visit_duplicate_confirmed` inside transaction.on_commit().
+    """
+    from accounts.services import AuditLogService
+    from notifications.services import NotificationService
+
+    match_ids = [m['id'] for m in (dup_info.get('matches') or [])]
+    match_dates = [m['date'] for m in (dup_info.get('matches') or [])]
+
+    AuditLogService.log(
+        action_type='VISIT_DUPLICATE_CONFIRMED',
+        module='visits',
+        actor=actor,
+        request=request,
+        record_id=visit.pk,
+        record_name=str(visit.serial_num),
+        description=f"تأكيد إنشاء زيارة مكررة #{visit.serial_num} للعميل {visit.contact.name}",
+        new_values={
+            'visit_id': visit.pk,
+            'owner_id': visit.owner_id,
+            'contact_id': visit.contact_id,
+            'account_type': dup_info.get('matched_account_type', ''),
+            'window_days': dup_info.get('window_days', 7),
+            'matched_visit_ids': match_ids,
+            'matched_dates': match_dates,
+        },
+        status='SUCCESS',
+    )
+
+    loc_settings = LocationSettings.get_settings()
+    if not getattr(loc_settings, 'notify_on_duplicate_visit_confirmed', True):
+        return
+
+    actor_name = getattr(actor, 'name', None) or getattr(actor, 'username', '')
+    latest_date = match_dates[0] if match_dates else ''
+    NotificationService.emit(
+        event_code='activities.visit_duplicate_confirmed',
+        actor=actor,
+        target_obj=visit,
+        title=f"تأكيد إنشاء زيارة مكررة (#{visit.serial_num})",
+        body=(
+            f"أكد {actor_name} إنشاء زيارة مكررة للعميل ({visit.contact.name}) "
+            f"رغم وجود زيارة منتهية خلال آخر {dup_info.get('window_days', 7)} أيام"
+            + (f" (آخر زيارة: {latest_date})." if latest_date else ".")
+        ),
+        severity='warning',
+        dedupe_key=f"duplicate_visit_confirmed:visit:{visit.pk}",
+        metadata={
+            'visit_id': visit.pk,
+            'serial_num': visit.serial_num,
+            'matched_visit_ids': match_ids,
+            'matched_dates': match_dates,
+            'window_days': dup_info.get('window_days', 7),
+        },
+    )
+
+
 def create_and_start_unplanned_visit(
     user,
     contact,
@@ -885,6 +1171,7 @@ def create_and_start_unplanned_visit(
     checkin_answers=None,
     detailed_product_ids=None,
     contact_address_id=None,
+    confirm_duplicate=False,
     request=None,
 ):
     """
@@ -896,6 +1183,7 @@ def create_and_start_unplanned_visit(
     """
     from django.contrib.auth import get_user_model
     from django.db import IntegrityError, transaction
+    import datetime
     from activities.models import Visit, ApprovalAuditLog
     from catalog.models import Product
     from accounts.permissions import can_user_access_contact_for_visit
@@ -938,6 +1226,14 @@ def create_and_start_unplanned_visit(
 
         visit_date = timezone.localdate()
         now_ts = timezone.now()
+
+        # Authoritative server-side duplicate check inside transaction (never trust frontend flag alone)
+        dup_info = check_duplicate_visit(target_owner, contact, visit_date)
+        actual_duplicate_confirmed = False
+        if dup_info['is_duplicate']:
+            if not confirm_duplicate:
+                raise ValidationError(dup_info['message'])
+            actual_duplicate_confirmed = True
 
         visit = Visit(
             contact=contact,
@@ -1056,6 +1352,10 @@ def create_and_start_unplanned_visit(
             raise ValidationError(
                 "لا يمكن بدء الزيارة لوجود زيارة أخرى مفتوحة حالياً لنفس المسؤول. يرجى إنهاء الزيارة الجارية أولاً."
             )
+        if actual_duplicate_confirmed:
+            visit.duplicate_confirmed = True
+            visit.save(update_fields=['duplicate_confirmed'])
+            emit_duplicate_visit_confirmed_notification(visit, user, dup_info, request=request)
         return visit
 
 
@@ -1152,6 +1452,7 @@ def end_visit(visit, user, request=None, answers=None, detailed_product_ids=None
     """
     import datetime
     from django.db import transaction
+    import datetime
     from activities.models import Visit, ApprovalAuditLog, PlannedVisitItem
     from catalog.models import Product
 
@@ -1245,6 +1546,7 @@ def end_visit(visit, user, request=None, answers=None, detailed_product_ids=None
         ip = request.META.get('REMOTE_ADDR') if request else None
         from accounts.services import AuditLogService
 
+        gps_missing = (lat is None or lng is None)
         if force_bypass or visit.gps_forced_end or visit.verification_status == 'force_bypassed':
             ApprovalAuditLog.objects.create(
                 record_type='visit',
@@ -1253,7 +1555,7 @@ def end_visit(visit, user, request=None, answers=None, detailed_product_ids=None
                 actor=user,
                 status_before=status_before,
                 status_after='finished',
-                reason=f"تجاوز GPS عند إنهاء الزيارة: {bypass_reason or 'تجاوز بصلاحية تجاوز GPS'}",
+                reason=f"تجاوز GPS عند إنهاء الزيارة: {visit.bypass_reason or bypass_reason or 'تجاوز بصلاحية تجاوز GPS'}",
                 ip_address=ip
             )
             ApprovalAuditLog.objects.create(
@@ -1269,21 +1571,13 @@ def end_visit(visit, user, request=None, answers=None, detailed_product_ids=None
                 ),
                 ip_address=ip
             )
-            AuditLogService.log(
-                action_type='VISIT_DISTANCE_BYPASSED',
-                module='visits',
-                actor=user,
+            _record_gps_bypass_audit_and_notify(
+                visit=visit,
+                user=user,
+                stage_key='end',
+                bypass_reason=visit.bypass_reason or bypass_reason,
+                gps_missing=gps_missing,
                 request=request,
-                record_id=visit.pk,
-                record_name=str(visit.serial_num),
-                description=f"تجاوز شرط المسافة للزيارة #{visit.serial_num} بصلاحية إدارية",
-                new_values={
-                    'distance': str(visit.distance or ''),
-                    'allowed_distance': str(visit.allowed_distance or ''),
-                    'bypass_reason': visit.bypass_reason,
-                    'approval_status': visit.approval_status,
-                },
-                status='SUCCESS',
             )
 
         ApprovalAuditLog.objects.create(
@@ -1631,6 +1925,7 @@ def _delete_visit_and_related_records(visit, user, request=None):
     """
     from django.contrib.contenttypes.models import ContentType
     from django.db import transaction
+    import datetime
     from activities.models import Visit, PlannedVisitItem, VisitPlan
     from accounts.services import AuditLogService
     from master_data.models import ERPAttachment
@@ -1732,6 +2027,7 @@ def delete_unended_visit(visit, user, request=None):
     and object-level DataScope.
     """
     from django.db import transaction
+    import datetime
     from activities.models import Visit
 
     with transaction.atomic():
@@ -1787,6 +2083,7 @@ def update_visit_questionnaire_answers(visit, user, post_data, request=None):
       and updates creator-edit tracking (`edited_by_creator`, `last_edited_by`, `last_edited_at`).
     """
     from django.db import transaction
+    import datetime
     from activities.models import Visit, ApprovalAuditLog
     from accounts.services import AuditLogService
     from catalog.models import Product

@@ -86,6 +86,7 @@ urlpatterns = [
     path('settings/report-groups/<int:pk>/toggle/', views.report_group_toggle, name='report_group_toggle'),
     path('settings/report-groups/<int:pk>/reorder/', views.report_group_reorder, name='report_group_reorder'),
     path('settings/report-groups/<int:pk>/delete/', views.report_group_delete, name='report_group_delete'),
+    path('settings/report-groups/unclassified-default/', views.report_group_toggle_unclassified_default, name='report_group_toggle_unclassified_default'),
 
     # Global Report Definitions Configuration (/settings/reports/)
     path('settings/reports/', reports_settings_views.reports_settings_list, name='reports_settings_list'),

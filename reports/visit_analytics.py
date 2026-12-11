@@ -167,7 +167,12 @@ def _build_rep_contacts_q(rep_user):
     if brick_ids:
         q |= Q(brick_id__in=brick_ids) | Q(addresses__brick_id__in=brick_ids)
     if gov_ids:
-        q |= Q(area_id__in=gov_ids) | Q(brick__parent_id__in=gov_ids) | Q(addresses__area_id__in=gov_ids)
+        q |= (
+            Q(area_id__in=gov_ids)
+            | Q(brick__parent_id__in=gov_ids)
+            | Q(addresses__area_id__in=gov_ids)
+            | Q(addresses__brick__parent_id__in=gov_ids)
+        )
     return q
 
 
@@ -299,6 +304,7 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
         t for t in parse_multi_str(params, 'export_groups', 'account_groups')
         if t.lower() not in ('all', '')
     ]
+    export_groups_selective = (params.get('groups_selective') or '').strip().lower() in ('1', 'true', 'yes')
     export_group_keys = []
     if raw_export_groups:
         valid_by_id = {str(g.id): str(g.id) for g in active_groups}
@@ -317,6 +323,13 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
                     export_group_keys.append(norm_k)
             else:
                 unauthorized_filter = True
+    export_groups_empty = bool(export_groups_selective and not export_group_keys)
+
+    company_profile = SettingsService.get_company_profile(request=request)
+    unclassified_default_selected = bool(getattr(company_profile, 'unclassified_report_group_default_selected', True))
+    default_group_keys = [str(g.id) for g in active_groups if getattr(g, 'default_selected', True)]
+    if unclassified_default_selected:
+        default_group_keys.append(UNCLASSIFIED_GROUP_CODE)
 
     account_types = parse_multi_str(params, 'account_type', 'account_types')
     account_types = [t for t in account_types if t.lower() not in ('all', 'nan', 'none')]
@@ -410,6 +423,20 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
         active_filters.append({'label': 'المجموعة', 'value': UNCLASSIFIED_GROUP_NAME, 'param': 'group'})
         filter_summary.append(f"المجموعة: {UNCLASSIFIED_GROUP_NAME}")
 
+    if export_groups_empty:
+        active_filters.append({'label': 'مجموعات الحسابات', 'value': 'لا يوجد (0 محددة)', 'param': 'groups_selective'})
+        filter_summary.append("مجموعات الحسابات: لا يوجد (0 محددة)")
+    elif export_group_keys:
+        grp_name_map = {str(g.id): g.name for g in active_groups}
+        grp_name_map[UNCLASSIFIED_GROUP_CODE] = UNCLASSIFIED_GROUP_NAME
+        selected_grp_names = []
+        for gk in export_group_keys:
+            g_lbl = grp_name_map.get(gk, gk)
+            selected_grp_names.append(g_lbl)
+            active_filters.append({'label': 'المجموعة', 'value': g_lbl, 'param': 'export_groups', 'remove_value': gk})
+        if selected_grp_names:
+            filter_summary.append("مجموعات الحسابات: " + "، ".join(selected_grp_names))
+
     for at in account_types:
         active_filters.append({'label': 'نوع الحساب', 'value': at, 'param': 'account_type', 'remove_value': at})
     if account_types:
@@ -453,6 +480,10 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
         'selected_group': selected_group,
         'selected_group_code': selected_group_code,
         'export_group_keys': export_group_keys,
+        'export_groups_selective': export_groups_selective,
+        'export_groups_empty': export_groups_empty,
+        'default_group_keys': default_group_keys,
+        'unclassified_default_selected': unclassified_default_selected,
         'account_types': account_types,
         'account_status': account_status,
         'contact_id': contact_id,
@@ -519,6 +550,9 @@ def _apply_contact_filters(qs, rf, prefix='', active_groups=None):
             qs = qs.exclude(assigned_q)
 
     # Multi-group filter (`export_groups` / `account_groups`) — applied universally across all KPIs, tables & exports
+    if rf.get('export_groups_empty'):
+        return qs.none()
+
     export_group_keys = rf.get('export_group_keys') or []
     if export_group_keys:
         groups_list = active_groups if active_groups is not None else SettingsService.get_account_type_report_groups(active_only=True)
@@ -726,14 +760,34 @@ class VisitAnalyticsService:
         account_type_groups = []
         unclassified_bucket = None
         has_unclassified = False
+        include_unclassified_bucket = False
 
-        if include_groups:
+        if include_groups and not rf.get('export_groups_empty'):
             type_to_group_key = {}
             group_buckets = {}
             ordered_group_keys = []
 
+            selected_multi_keys = set(rf.get('export_group_keys') or [])
+            selected_single_group = rf.get('selected_group')
+            selected_single_code = rf.get('selected_group_code') or ''
+
+            def _is_group_included(g_key_str):
+                if selected_single_group and str(selected_single_group.id) != g_key_str:
+                    return False
+                if selected_single_code == UNCLASSIFIED_GROUP_CODE and g_key_str != UNCLASSIFIED_GROUP_CODE:
+                    return False
+                if selected_multi_keys and g_key_str not in selected_multi_keys:
+                    return False
+                return True
+
             for grp in active_groups:
                 g_key = str(grp.id)
+                for t in (grp.account_types or []):
+                    t_low = str(t).strip().lower()
+                    if t_low and t_low not in type_to_group_key:
+                        type_to_group_key[t_low] = g_key
+                if not _is_group_included(g_key):
+                    continue
                 ordered_group_keys.append(g_key)
                 group_buckets[g_key] = {
                     'id': grp.id,
@@ -755,10 +809,8 @@ class VisitAnalyticsService:
                     'unvisited_accounts': 0,
                     'coverage_pct': 0.0,
                 }
-                for t in (grp.account_types or []):
-                    t_low = str(t).strip().lower()
-                    if t_low and t_low not in type_to_group_key:
-                        type_to_group_key[t_low] = g_key
+
+            include_unclassified_bucket = _is_group_included(UNCLASSIFIED_GROUP_CODE)
 
             unclassified_bucket = {
                 'id': None,
@@ -787,7 +839,9 @@ class VisitAnalyticsService:
                 low = val.lower()
                 g_key = type_to_group_key.get(low)
                 if g_key is not None:
-                    return group_buckets[g_key]
+                    return group_buckets.get(g_key)
+                if not include_unclassified_bucket:
+                    return None
                 if val and low not in unclassified_seen_types:
                     unclassified_seen_types.add(low)
                     unclassified_bucket['account_types'].append(val)
@@ -801,6 +855,8 @@ class VisitAnalyticsService:
                 u_prog=Count('id', filter=UNPLANNED_INPROGRESS_Q if False else UNPLANNED_IN_PROGRESS_Q),
             ):
                 b = _get_bucket(row['contact__account_type'])
+                if b is None:
+                    continue
                 b['planned_completed'] += row['p_comp'] or 0
                 b['planned_incomplete'] += row['p_inc'] or 0
                 b['unplanned_completed'] += row['u_comp'] or 0
@@ -810,6 +866,8 @@ class VisitAnalyticsService:
             if unlinked_incomplete:
                 for row in unlinked_clean_qs.order_by().values('contact__account_type').annotate(cnt=Count('id')):
                     b = _get_bucket(row['contact__account_type'])
+                    if b is None:
+                        continue
                     b['planned_incomplete'] += row['cnt'] or 0
 
             # 3c. Single Exists scan: eligible & visited accounts grouped by account_type (also yields grand totals!)
@@ -826,6 +884,8 @@ class VisitAnalyticsService:
                 eligible_accounts += elig_n
                 visited_accounts += vis_n
                 b = _get_bucket(row['account_type'])
+                if b is None:
+                    continue
                 b['eligible_accounts'] += elig_n
                 b['visited_accounts'] += vis_n
 
@@ -944,8 +1004,8 @@ class VisitAnalyticsService:
                 'visit_frequency': visit_frequency,
             },
             'account_type_groups': account_type_groups,
-            'unclassified_group': unclassified_bucket if has_unclassified else None,
-            'all_group_rows': account_type_groups + ([unclassified_bucket] if has_unclassified else []),
+            'unclassified_group': unclassified_bucket if (has_unclassified and include_unclassified_bucket) else None,
+            'all_group_rows': account_type_groups + ([unclassified_bucket] if (has_unclassified and include_unclassified_bucket) else []),
             'daily_series': daily_series,
         }
 
@@ -1346,23 +1406,22 @@ class VisitAnalyticsService:
             return None
 
         if precomputed_scoped is not None:
-            eligible_contacts_qs, period_visits_qs, _, _ = precomputed_scoped
+            eligible_contacts_qs, period_visits_qs, period_unlinked_planned_qs, _ = precomputed_scoped
         else:
-            eligible_contacts_qs, period_visits_qs, _, _ = cls.build_scoped_querysets(user, rf)
+            eligible_contacts_qs, period_visits_qs, period_unlinked_planned_qs, _ = cls.build_scoped_querysets(user, rf)
 
-        flat_visits = Visit.objects.filter(id__in=period_visits_qs.values('id')).exclude(
-            status='cancelled'
-        ).exclude(approval_status='disapproved')
+        flat_visits = Visit.objects.filter(id__in=period_visits_qs.values('id'))
+        flat_unlinked = PlannedVisitItem.objects.filter(id__in=period_unlinked_planned_qs.values('id'))
 
-        # 1. Single bulk aggregation by owner_id
+        # 1. Single bulk aggregation by owner_id (exact parity with get_analytics_bundle)
         agg_rows = list(
             flat_visits.order_by()
             .values('owner_id')
             .annotate(
                 completed_visits=Count('id', filter=COMPLETED_VISIT_Q),
-                planned_visits=Count('id', filter=Q(is_planned=True)),
-                planned_completed=Count('id', filter=Q(is_planned=True) & COMPLETED_VISIT_Q),
-                unplanned_completed=Count('id', filter=Q(is_planned=False) & COMPLETED_VISIT_Q),
+                planned_completed=Count('id', filter=PLANNED_COMPLETED_Q),
+                planned_incomplete=Count('id', filter=PLANNED_INCOMPLETE_Q),
+                unplanned_completed=Count('id', filter=UNPLANNED_COMPLETED_Q),
                 unsuccessful_visits=Count('id', filter=UNSUCCESSFUL_FINISHED_VISIT_Q),
                 working_days=Count('date', filter=COMPLETED_VISIT_Q, distinct=True),
                 visited_accounts=Count('contact_id', filter=COMPLETED_VISIT_Q, distinct=True),
@@ -1370,18 +1429,32 @@ class VisitAnalyticsService:
         )
         agg_by_owner = {r['owner_id']: r for r in agg_rows if r['owner_id']}
 
+        unlinked_rows = list(
+            flat_unlinked.order_by()
+            .values('plan_day__assignee_id')
+            .annotate(cnt=Count('id'))
+        )
+        unlinked_by_owner = {r['plan_day__assignee_id']: int(r['cnt'] or 0) for r in unlinked_rows if r['plan_day__assignee_id']}
+
         explicit_rep_ids = list(rf.get('rep_ids') or [])
         if explicit_rep_ids:
             # Decision 1: explicit rep filter -> include ALL selected reps (including zero-activity)
             target_rep_ids = explicit_rep_ids
         else:
             # Decision 1: no explicit rep filter -> only reps with activity in filtered dataset
-            target_rep_ids = [
-                oid for oid, r in agg_by_owner.items()
-                if (r['completed_visits'] or 0) > 0
-                or (r['planned_visits'] or 0) > 0
-                or (r['unsuccessful_visits'] or 0) > 0
-            ]
+            active_owner_ids = set()
+            for oid, r in agg_by_owner.items():
+                if (
+                    (r['completed_visits'] or 0) > 0
+                    or (r['planned_completed'] or 0) > 0
+                    or (r['planned_incomplete'] or 0) > 0
+                    or (r['unsuccessful_visits'] or 0) > 0
+                ):
+                    active_owner_ids.add(oid)
+            for oid, cnt in unlinked_by_owner.items():
+                if cnt > 0:
+                    active_owner_ids.add(oid)
+            target_rep_ids = list(active_owner_ids)
 
         if len(target_rep_ids) <= 1:
             return None
@@ -1396,11 +1469,34 @@ class VisitAnalyticsService:
         if len(reps_list) <= 1:
             return None
 
-        # 3. Bulk eligible contacts & per-rep visited contact IDs (2 flat queries total)
+        # 3. Bulk eligible contacts (including addresses & assigned_team — 100% parity with _build_rep_contacts_q)
+        from contacts.models import ContactAddress
+
         eligible_contacts_rows = list(
-            eligible_contacts_qs.values_list('id', 'area_id', 'brick_id', 'created_by_id')
+            eligible_contacts_qs.values_list('id', 'area_id', 'brick_id', 'brick__parent_id', 'created_by_id').distinct()
         )
         all_eligible_ids = {r[0] for r in eligible_contacts_rows}
+
+        addr_areas_by_cid = {}
+        addr_bricks_by_cid = {}
+        addr_brick_parents_by_cid = {}
+        team_cids_by_uid = {}
+        if all_eligible_ids:
+            for cid, a_aid, a_bid, a_bpid in ContactAddress.objects.filter(
+                contact_id__in=all_eligible_ids
+            ).values_list('contact_id', 'area_id', 'brick_id', 'brick__parent_id'):
+                if a_aid:
+                    addr_areas_by_cid.setdefault(cid, set()).add(a_aid)
+                if a_bid:
+                    addr_bricks_by_cid.setdefault(cid, set()).add(a_bid)
+                if a_bpid:
+                    addr_brick_parents_by_cid.setdefault(cid, set()).add(a_bpid)
+
+            for cid, uid in Contact.assigned_team.through.objects.filter(
+                contact_id__in=all_eligible_ids,
+                user_id__in=[u.id for u in reps_list],
+            ).values_list('contact_id', 'user_id'):
+                team_cids_by_uid.setdefault(uid, set()).add(cid)
 
         visited_pairs = list(
             flat_visits.filter(COMPLETED_VISIT_Q, owner_id__in=[u.id for u in reps_list])
@@ -1412,43 +1508,51 @@ class VisitAnalyticsService:
             if cid:
                 visited_by_rep.setdefault(oid, set()).add(cid)
 
-        # Resolve each rep's eligible account count within the already-filtered eligible_contacts_qs
+        # Resolve each rep's exact eligible account count matching _build_rep_contacts_q(rep)
         calendar_days = max(1, (rf['end_date'] - rf['start_date']).days + 1)
         rows = []
         for rep in reps_list:
             m = agg_by_owner.get(rep.id, {})
-            comp = int(m.get('completed_visits') or 0)
-            planned = int(m.get('planned_visits') or 0)
             planned_comp = int(m.get('planned_completed') or 0)
+            planned_incomp = int(m.get('planned_incomplete') or 0) + unlinked_by_owner.get(rep.id, 0)
+            planned = planned_comp + planned_incomp
             unplanned = int(m.get('unplanned_completed') or 0)
+            comp = int(m.get('completed_visits') or 0)
             unsucc = int(m.get('unsuccessful_visits') or 0)
             wdays = int(m.get('working_days') or 0)
 
             rep_visited_ids = visited_by_rep.get(rep.id, set())
 
-            # Determine this rep's eligible subset of eligible_contacts_rows
+            assigned = list(rep.assigned_areas.all())
+            rep_brick_ids = {a.id for a in assigned if a.parent_id is not None}
+            rep_gov_ids = {a.id for a in assigned if a.parent_id is None}
+            rep_team_cids = team_cids_by_uid.get(rep.id, set())
+
             rep_is_super = bool(rep.is_superuser or getattr(rep, 'is_super_admin', False))
-            rep_scope = 'all' if rep_is_super else ScopeResolutionService.get_user_scope(rep, 'contacts', 'view')
-            if rep_scope == 'all':
+            if rep_is_super and not rep_brick_ids and not rep_gov_ids and not rep_team_cids:
                 rep_eligible_ids = all_eligible_ids
             else:
-                assigned = list(rep.assigned_areas.all())
-                rep_brick_ids = {a.id for a in assigned if a.parent_id is not None}
-                rep_gov_ids = {a.id for a in assigned if a.parent_id is None}
                 rep_eligible_ids = set()
-                for cid, aid, bid, creator_id in eligible_contacts_rows:
-                    if rep_scope == 'area':
-                        if aid in rep_gov_ids or bid in rep_brick_ids or creator_id == rep.id:
-                            rep_eligible_ids.add(cid)
-                    elif rep_scope == 'brick':
-                        if bid in rep_brick_ids or creator_id == rep.id:
-                            rep_eligible_ids.add(cid)
-                    else:  # own
-                        if creator_id == rep.id or bid in rep_brick_ids or cid in rep_visited_ids:
-                            rep_eligible_ids.add(cid)
+                for cid, aid, bid, b_parent_id, creator_id in eligible_contacts_rows:
+                    if cid in rep_team_cids or creator_id == rep.id:
+                        rep_eligible_ids.add(cid)
+                        continue
+                    if rep_brick_ids and (
+                        bid in rep_brick_ids
+                        or bool(addr_bricks_by_cid.get(cid, set()) & rep_brick_ids)
+                    ):
+                        rep_eligible_ids.add(cid)
+                        continue
+                    if rep_gov_ids and (
+                        aid in rep_gov_ids
+                        or b_parent_id in rep_gov_ids
+                        or bool(addr_areas_by_cid.get(cid, set()) & rep_gov_ids)
+                        or bool(addr_brick_parents_by_cid.get(cid, set()) & rep_gov_ids)
+                    ):
+                        rep_eligible_ids.add(cid)
 
-            visited_elig = len(rep_visited_ids & rep_eligible_ids) if rep_eligible_ids else len(rep_visited_ids)
-            elig_count = len(rep_eligible_ids) if rep_eligible_ids else visited_elig
+            visited_elig = len(rep_visited_ids & rep_eligible_ids)
+            elig_count = len(rep_eligible_ids)
             unvisited_count = max(0, elig_count - visited_elig)
             cov_pct = safe_div(visited_elig * 100, elig_count, 1)
             plan_adh = safe_div(planned_comp * 100, planned, 1)
@@ -1478,15 +1582,16 @@ class VisitAnalyticsService:
 
         # True deduplicated overall totals (never naively summing non-additive metrics)
         if overall_kpis is None:
-            tot_comp = int(flat_visits.filter(COMPLETED_VISIT_Q).count())
-            tot_planned = int(flat_visits.filter(is_planned=True).count())
-            tot_planned_comp = int(flat_visits.filter(is_planned=True).filter(COMPLETED_VISIT_Q).count())
-            tot_unplanned = int(flat_visits.filter(is_planned=False).filter(COMPLETED_VISIT_Q).count())
+            tot_planned_comp = int(flat_visits.filter(PLANNED_COMPLETED_Q).count())
+            tot_planned_incomp = int(flat_visits.filter(PLANNED_INCOMPLETE_Q).count()) + int(flat_unlinked.count())
+            tot_planned = tot_planned_comp + tot_planned_incomp
+            tot_unplanned = int(flat_visits.filter(UNPLANNED_COMPLETED_Q).count())
+            tot_comp = tot_planned_comp + tot_unplanned
             tot_unsucc = int(flat_visits.filter(UNSUCCESSFUL_FINISHED_VISIT_Q).count())
             tot_wdays = int(flat_visits.filter(COMPLETED_VISIT_Q).values('date').distinct().count())
             tot_elig = len(all_eligible_ids)
             all_visited = set().union(*visited_by_rep.values()) if visited_by_rep else set()
-            tot_visited = len(all_visited & all_eligible_ids) if all_eligible_ids else len(all_visited)
+            tot_visited = len(all_visited & all_eligible_ids)
             tot_unvisited = max(0, tot_elig - tot_visited)
             tot_cov = safe_div(tot_visited * 100, tot_elig, 1)
             tot_adh = safe_div(tot_planned_comp * 100, tot_planned, 1)

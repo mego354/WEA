@@ -37,9 +37,36 @@
                     <label class="flex items-center justify-between gap-3 cursor-pointer">
                         <div>
                             <span class="text-xs sm:text-sm font-bold text-slate-800 block">طلب اعتماد المدير لأوامر الشراء</span>
-                            <span class="text-[11px] text-slate-500 block mt-0.5">تتطلب أوامر الشراء اعتماد المدير قبل استلام البضاعة بالمخزن وترحيل الفاتورة للمورد.</span>
+                            <span class="text-[11px] text-slate-500 block mt-0.5">تتطلب أوامر ومرتجعات الشراء اعتماد المدير، وتُعتمد أوامر المصرح لهم بالاعتماد تلقائياً.</span>
                         </div>
                         <input type="checkbox" name="require_manager_approval" {% if settings.require_manager_approval %}checked{% endif %} class="sr-only peer">
+                        <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                    </label>
+                </div>
+            </div>
+
+            <!-- Section 2: سياسة الترحيل عند التقديم (قبل الاعتماد) -->
+            <div>
+                <input type="hidden" name="submission_posting_submitted" value="1">
+                <h2 class="text-sm font-bold text-slate-800 mb-3 flex items-center gap-2">
+                    <span class="material-symbols-outlined text-[#27bebe] text-lg">sync_alt</span>
+                    <span>الأثر المخزني والمالي عند تقديم الطلب (قبل الاعتماد)</span>
+                </h2>
+                <div class="divide-y divide-slate-200/70 rounded-xl border border-slate-200/80 bg-slate-50/50 px-4">
+                    <label class="flex items-center justify-between gap-3 cursor-pointer py-3.5">
+                        <div>
+                            <span class="text-xs sm:text-sm font-bold text-slate-800 block">تطبيق أثر المخزون فور تقديم الطلب / المرتجع</span>
+                            <span class="text-[11px] text-slate-500 block mt-0.5">يُضاف/يُخصم المخزون فور التقديم حتى لو كان الطلب بانتظار الاعتماد، ويُعكس تلقائياً عند الرفض أو الإلغاء.</span>
+                        </div>
+                        <input type="checkbox" name="apply_stock_on_submission" {% if settings.apply_stock_on_submission %}checked{% endif %} class="sr-only peer">
+                        <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                    </label>
+                    <label class="flex items-center justify-between gap-3 cursor-pointer py-3.5">
+                        <div>
+                            <span class="text-xs sm:text-sm font-bold text-slate-800 block">تطبيق الأثر المالي فور تقديم الطلب / المرتجع</span>
+                            <span class="text-[11px] text-slate-500 block mt-0.5">يُرحّل القيد على حساب المورد فور التقديم حتى قبل الاعتماد، ويُعكس تلقائياً عند الرفض أو الإلغاء.</span>
+                        </div>
+                        <input type="checkbox" name="apply_financial_on_submission" {% if settings.apply_financial_on_submission %}checked{% endif %} class="sr-only peer">
                         <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
                     </label>
                 </div>

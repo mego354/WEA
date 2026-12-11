@@ -44,6 +44,10 @@ from master_data.pdf_core import (
     _get_styles,
     _xml_escape,
     ar,
+    fmt_money,
+    fmt_qty,
+    rtl_kv_paragraph,
+    ar,
 )
 
 
@@ -280,9 +284,8 @@ class ERPReportPDFBuilder:
                 if not item:
                     row.append("")
                 else:
-                    lbl = ar(item.get("label", ""))
-                    val = ar(_format_cell_value(item.get("value"), item.get("format")))
-                    row.append(Paragraph(f"<b>{lbl}:</b> {val}", self.styles["body"]))
+                    raw_val = _format_cell_value(item.get("value"), item.get("format"))
+                    row.append(rtl_kv_paragraph(item.get("label", ""), raw_val, self.styles["body"]))
             rows_data.append(row)
 
         tbl = Table(rows_data, colWidths=[col_w] * cols)

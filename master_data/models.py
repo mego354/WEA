@@ -1,4 +1,9 @@
 from django.db import models
+from django.core.validators import MinValueValidator, MaxValueValidator
+
+
+def default_duplicate_visit_account_types():
+    return ["Clinic", "Polyclinic"]
 
 
 class Area(models.Model):
@@ -54,6 +59,10 @@ class CompanyProfile(models.Model):
     use_expiry_date = models.BooleanField(default=True, verbose_name="تفعيل تواريخ الصلاحية (Expiry)")
     is_batch_mandatory = models.BooleanField(default=False, verbose_name="رقم التشغيل إلزامي")
     is_expiry_mandatory = models.BooleanField(default=False, verbose_name="تاريخ الصلاحية إلزامي")
+    unclassified_report_group_default_selected = models.BooleanField(
+        default=True,
+        verbose_name="تحديد مجموعة (أنواع أخرى غير مصنفة) افتراضياً في التقارير",
+    )
 
     # Configurable Role Permissions for Warehouse Operations
     roles_can_stock_in = models.ManyToManyField(
@@ -170,6 +179,38 @@ class LocationSettings(models.Model):
         blank=True,
         related_name='location_settings_bypass_ending',
         verbose_name="الأدوار المصرح لها بتجاوز المسافة عند الإنهاء بدون اعتماد"
+    )
+
+    # GPS Bypass Leadership Notification Toggles (only End Visit enabled by default)
+    notify_on_gps_bypass_start_unplanned = models.BooleanField(
+        default=False,
+        verbose_name="إشعار القادة عند تجاوز GPS لبدء زيارة غير مخططة",
+    )
+    notify_on_gps_bypass_start_planned = models.BooleanField(
+        default=False,
+        verbose_name="إشعار القادة عند تجاوز GPS لبدء زيارة مخططة",
+    )
+    notify_on_gps_bypass_end = models.BooleanField(
+        default=True,
+        verbose_name="إشعار القادة عند تجاوز GPS لإنهاء الزيارة",
+    )
+
+    # Duplicate Visit Confirmation Settings
+    duplicate_visit_window_days = models.PositiveIntegerField(
+        default=7,
+        validators=[MinValueValidator(1), MaxValueValidator(365)],
+        verbose_name="فترة كشف الزيارة المكررة (أيام)",
+        help_text="عدد الأيام (نظرة خلفية شاملة يوم الزيارة، افتراضياً 7 أيام = [D-6, D]).",
+    )
+    duplicate_visit_account_types = models.JSONField(
+        default=default_duplicate_visit_account_types,
+        blank=True,
+        verbose_name="أنواع الحسابات الخاضعة لتأكيد الزيارة المكررة",
+        help_text="قائمة بأنواع الحسابات (مثل Clinic, Polyclinic). القائمة الفارغة تعطل تنبيه التكرار.",
+    )
+    notify_on_duplicate_visit_confirmed = models.BooleanField(
+        default=True,
+        verbose_name="إشعار القادة عند تأكيد إنشاء زيارة مكررة",
     )
 
     def get_effective_tolerance(self, template=None) -> int:
@@ -360,6 +401,14 @@ class SalesSettings(models.Model):
         default=True,
         verbose_name="طلب موافقة المدير إذا لم يكن المنشئ مديراً أو أعلى"
     )
+    apply_stock_on_submission = models.BooleanField(
+        default=False,
+        verbose_name="تطبيق أثر المخزون فور تقديم الطلب (قبل الاعتماد)",
+    )
+    apply_financial_on_submission = models.BooleanField(
+        default=False,
+        verbose_name="تطبيق الأثر المالي فور تقديم الطلب (قبل الاعتماد)",
+    )
 
     class Meta:
         verbose_name = "إعدادات المبيعات"
@@ -405,6 +454,14 @@ class PurchaseSettings(models.Model):
     require_manager_approval = models.BooleanField(
         default=True,
         verbose_name="طلب موافقة المدير إذا لم يكن المنشئ مديراً أو أعلى"
+    )
+    apply_stock_on_submission = models.BooleanField(
+        default=False,
+        verbose_name="تطبيق أثر المخزون فور تقديم الطلب (قبل الاعتماد)",
+    )
+    apply_financial_on_submission = models.BooleanField(
+        default=False,
+        verbose_name="تطبيق الأثر المالي فور تقديم الطلب (قبل الاعتماد)",
     )
 
     class Meta:
@@ -693,6 +750,11 @@ class AccountTypeReportGroup(models.Model):
     display_order = models.PositiveIntegerField(default=10, db_index=True, verbose_name="ترتيب العرض")
     icon = models.CharField(max_length=50, default='category', blank=True, verbose_name="الأيقونة")
     is_active = models.BooleanField(default=True, db_index=True, verbose_name="مفعلة")
+    default_selected = models.BooleanField(
+        default=True,
+        db_index=True,
+        verbose_name="محددة افتراضياً في التقارير",
+    )
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإنشاء")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ التحديث")
 

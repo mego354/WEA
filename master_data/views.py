@@ -752,6 +752,8 @@ def location_settings_view(request):
 
     return render(request, 'settings/location_settings.html', {
         'settings': loc_settings,
+        'account_types': SettingsService.get_account_type_names(request=request),
+        'selected_dup_account_types': list(loc_settings.duplicate_visit_account_types or []),
     })
 
 
@@ -1555,10 +1557,14 @@ def report_groups_settings_view(request):
             'display_order': g.display_order,
             'icon': g.icon or 'category',
             'is_active': g.is_active,
+            'default_selected': g.default_selected,
             'contacts_count': sum(type_counts.get(str(t).strip().lower(), 0) for t in (g.account_types or [])),
         }
         for g in groups
     ]
+
+    from master_data.services import SettingsService
+    company_profile = SettingsService.get_company_profile(request=request)
 
     return render(request, 'settings/report_groups_settings.html', {
         'groups': groups,
@@ -1566,6 +1572,7 @@ def report_groups_settings_view(request):
         'groups_json': json.dumps(groups_payload, ensure_ascii=False),
         'available_type_items': available_type_items,
         'unassigned_types': unassigned_types,
+        'unclassified_default_selected': bool(getattr(company_profile, 'unclassified_report_group_default_selected', True)),
         'icon_choices': AccountTypeReportGroup.ICON_CHOICES,
         'next_order': (max((g.display_order for g in groups), default=0) + 1),
     })
@@ -1584,6 +1591,7 @@ def report_group_create(request):
     name = (request.POST.get('name') or '').strip()
     icon = (request.POST.get('icon') or 'category').strip() or 'category'
     is_active = request.POST.get('is_active') in ('on', '1', 'true', 'True')
+    default_selected = request.POST.get('default_selected') in ('on', '1', 'true', 'True')
     try:
         display_order = max(1, int(request.POST.get('display_order') or 1))
     except (TypeError, ValueError):
@@ -1595,6 +1603,7 @@ def report_group_create(request):
         icon=icon,
         display_order=display_order,
         is_active=is_active,
+        default_selected=default_selected,
         account_types=account_types,
     )
     try:
@@ -1648,6 +1657,7 @@ def report_group_edit(request, pk):
     group.name = (request.POST.get('name') or '').strip()
     group.icon = (request.POST.get('icon') or 'category').strip() or 'category'
     group.is_active = request.POST.get('is_active') in ('on', '1', 'true', 'True')
+    group.default_selected = request.POST.get('default_selected') in ('on', '1', 'true', 'True')
     try:
         group.display_order = max(1, int(request.POST.get('display_order') or group.display_order))
     except (TypeError, ValueError):
@@ -1681,6 +1691,41 @@ def report_group_edit(request, pk):
         for errs in ve.message_dict.values():
             for e in errs:
                 messages.error(request, e)
+    return redirect('report_groups_settings')
+
+
+@require_permission('settings:reportGroups/manage')
+def report_group_toggle_unclassified_default(request):
+    from master_data.models import CompanyProfile
+    from master_data.services import SettingsService
+    from accounts.services import AuditLogService
+
+    if request.method != 'POST':
+        return redirect('report_groups_settings')
+
+    profile, _ = CompanyProfile.objects.get_or_create(id=1)
+    prev_val = bool(profile.unclassified_report_group_default_selected)
+    if 'unclassified_default_selected' in request.POST:
+        new_val = request.POST.get('unclassified_default_selected') in ('on', '1', 'true', 'True')
+    else:
+        new_val = not prev_val
+    profile.unclassified_report_group_default_selected = new_val
+    profile.save(update_fields=['unclassified_report_group_default_selected'])
+    SettingsService.clear_cache()
+
+    AuditLogService.log(
+        action_type='REPORT_GROUP_UPDATED',
+        module='settings',
+        actor=request.user,
+        record_id=profile.pk,
+        record_name='أنواع أخرى غير مصنفة',
+        previous_values={'unclassified_report_group_default_selected': prev_val},
+        new_values={'unclassified_report_group_default_selected': new_val},
+        description="تحديث التحديد الافتراضي لمجموعة (أنواع أخرى غير مصنفة) بالتقارير",
+        status='SUCCESS',
+        request=request,
+    )
+    messages.success(request, "تم تحديث إعداد التحديد الافتراضي لمجموعة (أنواع أخرى غير مصنفة).")
     return redirect('report_groups_settings')
 
 

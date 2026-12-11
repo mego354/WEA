@@ -33,9 +33,13 @@ from master_data.pdf_core import (
     _rtl_table,
     _xml_escape,
     ar,
+    ar_multiline,
     fmt_money,
+    fmt_money_rtl,
     fmt_qty,
+    rtl_kv_paragraph,
 )
+from master_data.invoice_context import build_order_invoice_context
 
 
 def generate_order_pdf(doc_type, order, options=None, user=None):
@@ -60,72 +64,24 @@ def generate_order_pdf(doc_type, order, options=None, user=None):
     buf = io.BytesIO()
     footer_user = (user.get_full_name() or user.username) if user else ""
 
-    if doc_type == "salesorder":
-        doc_title = "فاتورة مبيعات / أمر بيع"
-        doc_num = order.order_number
-        party = order.customer
-        party_label = "بيانات العميل"
-        wh_name = order.source_warehouse.name if order.source_warehouse else "—"
-        status_label = order.get_status_display()
-        date_str = order.order_date.strftime("%Y-%m-%d") if order.order_date else "—"
-        items = list(order.items.select_related("product").all())
-        payments = list(order.collections.select_related("vault").all()) if opts["include_payments"] else []
-        returns = list(order.return_orders.all()) if opts["include_returns"] else []
-        paid_total = None
-        balance_due = None
-        items_disc = getattr(order, "items_discount_total", Decimal("0.00"))
-        custom_disc = getattr(order, "custom_discount_amount", Decimal("0.00"))
-        shipping = getattr(order, "shipping_fees", Decimal("0.00"))
-    elif doc_type == "purchaseorder":
-        doc_title = "فاتورة مشتريات / أمر شراء"
-        doc_num = order.order_number
-        party = order.supplier
-        party_label = "بيانات المورد"
-        wh_name = order.target_warehouse.name if order.target_warehouse else "—"
-        status_label = order.get_status_display()
-        date_str = order.order_date.strftime("%Y-%m-%d") if order.order_date else "—"
-        items = list(order.items.select_related("product").all())
-        payments = list(order.vendor_payments.select_related("vault").all()) if opts["include_payments"] else []
-        returns = list(order.return_orders.all()) if opts["include_returns"] else []
-        paid_total = None
-        balance_due = None
-        items_disc = getattr(order, "items_discount_total", Decimal("0.00"))
-        custom_disc = getattr(order, "custom_discount_amount", Decimal("0.00"))
-        shipping = getattr(order, "shipping_fees", Decimal("0.00"))
-    elif doc_type == "salesreturnorder":
-        doc_title = "إشعار دائن / مرتجع مبيعات"
-        doc_num = order.order_number
-        party = order.customer
-        party_label = "بيانات العميل"
-        wh_name = order.target_warehouse.name if order.target_warehouse else "—"
-        status_label = order.get_status_display()
-        date_str = order.order_date.strftime("%Y-%m-%d") if order.order_date else "—"
-        items = list(order.items.select_related("product").all())
-        payments = []
-        returns = []
-        paid_total = None
-        balance_due = None
-        items_disc = getattr(order, "discount_total", Decimal("0.00"))
-        custom_disc = Decimal("0.00")
-        shipping = Decimal("0.00")
-    elif doc_type == "purchasereturnorder":
-        doc_title = "إشعار مدين / مرتجع مشتريات"
-        doc_num = order.order_number
-        party = order.supplier
-        party_label = "بيانات المورد"
-        wh_name = order.warehouse.name if order.warehouse else "—"
-        status_label = order.get_status_display()
-        date_str = order.order_date.strftime("%Y-%m-%d") if order.order_date else "—"
-        items = list(order.items.select_related("product").all())
-        payments = []
-        returns = []
-        paid_total = None
-        balance_due = None
-        items_disc = Decimal("0.00")
-        custom_disc = Decimal("0.00")
-        shipping = Decimal("0.00")
-    else:
-        raise ValueError(f"Unsupported PDF document type: {doc_type}")
+    ctx = build_order_invoice_context(order, user=user)
+    doc_title = ctx["doc_title"]
+    doc_num = ctx["order_number"]
+    date_str = ctx["order_date_str"]
+    party = ctx["party"]
+    party_label = ctx["party_label"]
+    wh_name = ctx["warehouse_name"]
+    status_label = ctx["status_ar"]
+    lines = ctx["lines"]
+    payments = ctx["payments"] if opts["include_payments"] else []
+    returns = ctx["returns"] if opts["include_returns"] else []
+    paid_total = ctx["total_paid"]
+    returned_total = ctx["total_returned"]
+    balance_due = ctx["remaining_due"]
+    items_disc = ctx["items_discount_total"]
+    custom_disc = ctx["custom_discount_amount"]
+    custom_disc_pct = ctx["custom_discount_percentage"]
+    shipping = ctx["shipping_fees"]
 
     doc = SimpleDocTemplate(
         buf,
@@ -139,6 +95,15 @@ def generate_order_pdf(doc_type, order, options=None, user=None):
 
     story = []
     extra_meta = [("الحالة", status_label), ("المخزن", wh_name)]
+    if ctx["payment_status_ar"]:
+        extra_meta.append(("حالة السداد", ctx["payment_status_ar"]))
+    if ctx["due_date_str"]:
+        extra_meta.append(("تاريخ الاستحقاق", ctx["due_date_str"]))
+    if ctx["parent_order_number"]:
+        extra_meta.append(("الطلب الأصلي", ctx["parent_order_number"]))
+    if ctx["memo_number"]:
+        extra_meta.append(("إذن المخزن", ctx["memo_number"]))
+
     _build_header(
         story,
         styles,
@@ -149,25 +114,31 @@ def generate_order_pdf(doc_type, order, options=None, user=None):
         extra_meta=extra_meta,
     )
 
-    # Party info card
+    # Party info card (RTL-safe KV rows, saved delivery address preferred, NO overall account balance)
     if opts["include_party_info"] and party:
-        party_phone = getattr(party, "mobile", None) or getattr(party, "phone", None) or "—"
-        party_area = party.area.name if getattr(party, "area", None) else "—"
-        party_addr = getattr(party, "address", None) or "—"
         party_rows = [
             [
-                Paragraph(f"<b>{ar('المنطقة:')}</b> {ar(party_area)}", styles["body"]),
-                Paragraph(f"<b>{ar('الاسم:')}</b> {ar(party.name)}", styles["body_bold"]),
+                rtl_kv_paragraph("المنطقة", ctx["party_area"], styles["body"]),
+                rtl_kv_paragraph("الاسم", ctx["party_name"], styles["body_bold"]),
             ],
             [
-                Paragraph(f"<b>{ar('الهاتف:')}</b> {_xml_escape(party_phone)}", styles["body"]),
-                Paragraph(f"<b>{ar('العنوان:')}</b> {ar(party_addr)}", styles["body"]),
+                rtl_kv_paragraph("الهاتف", ctx["party_phone"], styles["body"], value_is_ltr=True),
+                Paragraph(
+                    f"{ar_multiline(ctx['party_address'], font_size=8.5, max_width=76 * mm)} <b>{ar('العنوان:')}</b>",
+                    styles["body"],
+                ),
             ],
         ]
+        if ctx["party_tax_card"]:
+            party_rows.append([
+                Paragraph("", styles["body"]),
+                rtl_kv_paragraph("البطاقة الضريبية", ctx["party_tax_card"], styles["body"], value_is_ltr=True),
+            ])
         ptbl = Table(party_rows, colWidths=[85 * mm, 97 * mm])
         ptbl.setStyle(TableStyle([
             ("BOX", (0, 0), (-1, -1), 0.5, SLATE_200),
             ("BACKGROUND", (0, 0), (-1, -1), colors.white),
+            ("VALIGN", (0, 0), (-1, -1), "TOP"),
             ("TOPPADDING", (0, 0), (-1, -1), 5),
             ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
             ("LEFTPADDING", (0, 0), (-1, -1), 7),
@@ -177,61 +148,77 @@ def generate_order_pdf(doc_type, order, options=None, user=None):
         story.append(ptbl)
         story.append(Spacer(1, 5 * mm))
 
-    # Items Table
+    # Items Table (complete line breakdown including SKU, batch/expiry, condition, discount %/amt, tax %/amt)
     if opts["include_items"]:
         _build_section_title(story, styles, "بنود الأصناف")
-        headers = ["#", "الصنف", "الكمية", "سعر الوحدة", "الخصم", "الضريبة", "الإجمالي"]
-        widths = [10 * mm, 64 * mm, 18 * mm, 24 * mm, 20 * mm, 20 * mm, 26 * mm]
+        headers = ["#", "الصنف", "الكمية", "السعر", "الخصم", "الضريبة", "الإجمالي"]
+        widths = [9 * mm, 67 * mm, 16 * mm, 22 * mm, 22 * mm, 21 * mm, 25 * mm]
         t_rows = []
-        for idx, item in enumerate(items, 1):
-            line_disc = getattr(item, "discount_amount", Decimal("0.00")) or Decimal("0.00")
-            line_tax = getattr(item, "tax_amount", Decimal("0.00")) or Decimal("0.00")
-            line_total = getattr(item, "total_price", None)
-            if line_total is None:
-                line_total = getattr(item, "total", None)
-            if line_total is None:
-                line_total = max(Decimal("0.00"), (getattr(item, "subtotal", Decimal("0.00")) or Decimal("0.00")) - line_disc) + line_tax
-            prod_label = f"[{item.product.sku_code}] {item.product.name}" if getattr(item.product, "sku_code", None) else item.product.name
+        for ln in lines:
+            prod_parts = []
+            if ln["sku_code"]:
+                prod_parts.append(f"{ln['product_name']} ({ln['sku_code']})")
+            else:
+                prod_parts.append(ln["product_name"])
+            meta_bits = []
+            if ctx["show_batch_expiry"] and ln["batch_number"]:
+                meta_bits.append(f"تشغيلة: {ln['batch_number']}")
+            if ctx["show_batch_expiry"] and ln["expiry_date"]:
+                meta_bits.append(f"صلاحية: {ln['expiry_date']}")
+            if ctx["show_condition"] and ln["condition_ar"]:
+                meta_bits.append(f"الحالة: {ln['condition_ar']}")
+            full_prod_text = "\n".join([prod_parts[0]] + ([" | ".join(meta_bits)] if meta_bits else []))
+
+            disc_display = fmt_money(ln["discount_amount"])
+            if ln["discount_percentage"]:
+                disc_display = f"{disc_display}<br/>({ln['discount_percentage']:g}%)"
+            tax_display = fmt_money(ln["tax_amount"])
+            if ln["tax_percentage"]:
+                tax_display = f"{tax_display}<br/>({ln['tax_percentage']:g}%)"
+
             t_rows.append([
-                Paragraph(str(idx), styles["td_c"]),
-                Paragraph(ar(prod_label), styles["td_r"]),
-                Paragraph(fmt_qty(item.quantity), styles["td_c"]),
-                Paragraph(fmt_money(item.unit_price), styles["td_c"]),
-                Paragraph(fmt_money(line_disc), styles["td_c"]),
-                Paragraph(fmt_money(line_tax), styles["td_c"]),
-                Paragraph(fmt_money(line_total), styles["td_bold_c"]),
+                Paragraph(str(ln["index"]), styles["td_c"]),
+                Paragraph(ar_multiline(full_prod_text, font_size=7.8, max_width=62 * mm), styles["td_r"]),
+                Paragraph(fmt_qty(ln["quantity"]), styles["td_c"]),
+                Paragraph(fmt_money(ln["unit_price"]), styles["td_c"]),
+                Paragraph(disc_display, styles["td_c"]),
+                Paragraph(tax_display, styles["td_c"]),
+                Paragraph(fmt_money(ln["net_total"]), styles["td_bold_c"]),
             ])
         if not t_rows:
             t_rows.append([Paragraph(ar("لا توجد بنود"), styles["td_c"])] + [Paragraph("", styles["td_c"])] * 6)
         story.append(_rtl_table(headers, t_rows, widths, styles))
         story.append(Spacer(1, 5 * mm))
 
-    # Totals summary
+    # Totals summary (strictly order-level financials, NO overall customer/vendor account balance)
     if opts["include_totals"]:
         total_lines = [
-            ("الإجمالي قبل الخصم", f"{fmt_money(order.subtotal)} {ar('ج.م')}"),
+            ("الإجمالي قبل الخصم", fmt_money_rtl(ctx["subtotal"])),
         ]
         if items_disc:
-            total_lines.append(("خصم الأصناف", f"{fmt_money(items_disc)} {ar('ج.م')}"))
+            total_lines.append(("خصم الأصناف", fmt_money_rtl(items_disc)))
         if custom_disc:
-            total_lines.append(("خصم إضافي", f"{fmt_money(custom_disc)} {ar('ج.م')}"))
-        if order.tax_amount:
-            total_lines.append(("إجمالي الضريبة", f"{fmt_money(order.tax_amount)} {ar('ج.م')}"))
+            disc_lbl = f"خصم إضافي ({custom_disc_pct:g}%)" if custom_disc_pct else "خصم إضافي"
+            total_lines.append((disc_lbl, fmt_money_rtl(custom_disc)))
+        if ctx["tax_amount"]:
+            total_lines.append(("إجمالي الضريبة", fmt_money_rtl(ctx["tax_amount"])))
         if shipping:
-            total_lines.append(("مصاريف الشحن", f"{fmt_money(shipping)} {ar('ج.م')}"))
-        total_lines.append(("الإجمالي النهائي", f"{fmt_money(order.grand_total)} {ar('ج.م')}"))
-        if paid_total is not None:
-            total_lines.append(("إجمالي المسدد / المحصل", f"{fmt_money(paid_total)} {ar('ج.م')}"))
-            total_lines.append(("المتبقي المستحق", f"{fmt_money(balance_due)} {ar('ج.م')}"))
+            total_lines.append(("مصاريف الشحن", fmt_money_rtl(shipping)))
+        total_lines.append(("الإجمالي النهائي", fmt_money_rtl(ctx["grand_total"])))
+        if ctx["has_payment_tracking"] and paid_total is not None:
+            total_lines.append(("إجمالي المسدد / المحصل", fmt_money_rtl(paid_total)))
+            if returned_total:
+                total_lines.append(("إجمالي المرتجعات", fmt_money_rtl(returned_total)))
+            total_lines.append(("المتبقي المستحق على الطلب", fmt_money_rtl(balance_due)))
 
         sum_rows = []
         for label, val in total_lines:
-            is_grand = label == "الإجمالي النهائي"
+            is_grand = label in ("الإجمالي النهائي", "المتبقي المستحق على الطلب")
             style_k = styles["body_bold"] if is_grand else styles["body"]
             style_v = styles["td_bold_c"] if is_grand else styles["td_c"]
             sum_rows.append([Paragraph(val, style_v), Paragraph(ar(label), style_k)])
 
-        sum_tbl = Table(sum_rows, colWidths=[45 * mm, 50 * mm], hAlign="LEFT")
+        sum_tbl = Table(sum_rows, colWidths=[48 * mm, 54 * mm], hAlign="LEFT")
         sum_tbl.setStyle(TableStyle([
             ("BOX", (0, 0), (-1, -1), 0.6, SLATE_200),
             ("GRID", (0, 0), (-1, -1), 0.3, SLATE_200),
@@ -242,27 +229,24 @@ def generate_order_pdf(doc_type, order, options=None, user=None):
         story.append(sum_tbl)
         story.append(Spacer(1, 5 * mm))
 
-    # Linked Payments
+    # Linked Active Non-Reversed Payments
     if opts["include_payments"] and payments:
         _build_section_title(story, styles, "الدفعات / التحصيلات المرتبطة")
         p_headers = ["#", "التاريخ", "الخزنة", "الطريقة", "المبلغ"]
         p_widths = [18 * mm, 32 * mm, 52 * mm, 40 * mm, 40 * mm]
         p_rows = []
         for p in payments:
-            p_date = getattr(p, "collection_date", None) or getattr(p, "payment_date", None) or p.created_at
-            p_date_str = p_date.strftime("%Y-%m-%d") if p_date else "—"
-            p_method = p.get_payment_method_display() if hasattr(p, "get_payment_method_display") else "—"
             p_rows.append([
-                Paragraph(f"#{getattr(p, 'serial_num', p.pk)}", styles["td_c"]),
-                Paragraph(p_date_str, styles["td_c"]),
-                Paragraph(ar(p.vault.name if p.vault else "—"), styles["td_r"]),
-                Paragraph(ar(p_method), styles["td_c"]),
-                Paragraph(f"{fmt_money(p.amount)} {ar('ج.م')}", styles["td_bold_c"]),
+                Paragraph(f"#{p['serial_num']}", styles["td_c"]),
+                Paragraph(p["date_str"], styles["td_c"]),
+                Paragraph(ar(p["vault_name"]), styles["td_r"]),
+                Paragraph(ar(p["method_ar"]), styles["td_c"]),
+                Paragraph(fmt_money_rtl(p["amount"]), styles["td_bold_c"]),
             ])
         story.append(_rtl_table(p_headers, p_rows, p_widths, styles))
         story.append(Spacer(1, 5 * mm))
 
-    # Linked Returns
+    # Linked Active Returns
     if opts["include_returns"] and returns:
         _build_section_title(story, styles, "المرتجعات المرتبطة")
         r_headers = ["رقم المرتجع", "التاريخ", "الحالة", "الإجمالي"]
@@ -270,27 +254,27 @@ def generate_order_pdf(doc_type, order, options=None, user=None):
         r_rows = []
         for r in returns:
             r_rows.append([
-                Paragraph(r.order_number, styles["td_c"]),
-                Paragraph(r.order_date.strftime("%Y-%m-%d") if r.order_date else "—", styles["td_c"]),
-                Paragraph(ar(r.get_status_display()), styles["td_c"]),
-                Paragraph(f"{fmt_money(r.grand_total)} {ar('ج.م')}", styles["td_bold_c"]),
+                Paragraph(r["order_number"], styles["td_c"]),
+                Paragraph(r["date_str"], styles["td_c"]),
+                Paragraph(ar(r["status_ar"]), styles["td_c"]),
+                Paragraph(fmt_money_rtl(r["grand_total"]), styles["td_bold_c"]),
             ])
         story.append(_rtl_table(r_headers, r_rows, r_widths, styles))
         story.append(Spacer(1, 5 * mm))
 
-    # Notes
-    if opts["include_notes"] and getattr(order, "notes", None):
+    # Notes (line-aware Arabic wrapping)
+    if opts["include_notes"] and ctx["notes"]:
         _build_section_title(story, styles, "ملاحظات")
-        story.append(Paragraph(ar(order.notes), styles["body"]))
+        story.append(Paragraph(ar_multiline(ctx["notes"], font_size=8.5, max_width=178 * mm), styles["body"]))
         story.append(Spacer(1, 5 * mm))
 
-    # Signatures
+    # Signatures (proper <br/><br/> markup)
     if opts["include_signatures"]:
         sig_tbl = Table(
             [[
-                Paragraph(ar("توقيع المستلم / العميل\n\n........................"), styles["td_c"]),
-                Paragraph(ar("اعتماد الحسابات\n\n........................"), styles["td_c"]),
-                Paragraph(ar("توقيع المسئول\n\n........................"), styles["td_c"]),
+                Paragraph(f"{ar('توقيع المستلم / العميل')}<br/><br/>........................", styles["td_c"]),
+                Paragraph(f"{ar('اعتماد الحسابات')}<br/><br/>........................", styles["td_c"]),
+                Paragraph(f"{ar('توقيع المسئول')}<br/><br/>........................", styles["td_c"]),
             ]],
             colWidths=[60 * mm, 60 * mm, 62 * mm],
         )

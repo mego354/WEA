@@ -34,6 +34,7 @@ from catalog.models import Product
 from .services import (
     verify_visit_location, can_start_visit, start_visit,
     create_and_start_unplanned_visit, extract_checkin_answers_from_post, get_open_visit_for_owner,
+    check_duplicate_visit, emit_duplicate_visit_confirmed_notification,
     can_submit_answers, can_end_visit, end_visit,
     build_visit_timeline, can_delete_unended_visit, delete_unended_visit,
     _delete_visit_and_related_records,
@@ -2662,7 +2663,7 @@ def visit_detail(request, pk):
                 else:
                     answers.pop(str(q.id), None)
 
-        # Handle Location Verification (must validate fresh end coordinates; never reuse start coords)
+        # Handle Location Verification (delegated to canonical end_visit() service below)
         lat = request.POST.get('latitude')
         lng = request.POST.get('longitude')
         acc = request.POST.get('device_accuracy')
@@ -2671,24 +2672,6 @@ def visit_detail(request, pk):
             validation_errors.append("عذراً، لا تملك صلاحية تجاوز التحقق الجغرافي (GPS).")
         force_bypass = bool(force_bypass_raw)
         bypass_reason = (request.POST.get('bypass_reason') or '').strip()
-
-        # Enforce GPS and Distance Validation when completing visit (unified through verify_visit_location)
-        if action == 'complete' and not validation_errors:
-            try:
-                verify_visit_location(
-                    visit, request.user, visit.contact,
-                    visit_lat=lat, visit_lng=lng, device_accuracy=acc,
-                    force_bypass=force_bypass,
-                    bypass_reason=bypass_reason, stage='end',
-                    allow_bypass=can_bypass_gps,
-                    strict_distance=bool(location_settings.verify_visits and location_settings.verify_end_visit_distance),
-                    contact_address=visit.contact_address,
-                )
-            except ValidationError as ve:
-                err_text = ve.message if hasattr(ve, 'message') else (ve.messages[0] if hasattr(ve, 'messages') and ve.messages else str(ve))
-                validation_errors.append(err_text)
-            except Exception as e:
-                validation_errors.append(f"خطأ في معالجة الموقع: {str(e)}")
 
         if validation_errors:
             # Preserve answers when a validation error occurs!
@@ -2703,137 +2686,85 @@ def visit_detail(request, pk):
                 }, status=400)
             for err in validation_errors:
                 messages.error(request, err)
-        else:
-            with transaction.atomic():
-                visit.questionnaire_answers = answers
+        elif action == 'complete':
+            try:
+                with transaction.atomic():
+                    visit.questionnaire_answers = answers
 
-                # Centralized visit outcome & analytics eligibility synchronization
-                from activities.visit_outcome import sync_visit_outcome_fields
-                sync_visit_outcome_fields(visit)
+                    # Centralized visit outcome & analytics eligibility synchronization
+                    from activities.visit_outcome import sync_visit_outcome_fields
+                    sync_visit_outcome_fields(visit)
 
-                # Product Detailing (Requirement 8): Restricted to the three templates
-                if template and template.is_product_detailing_supported():
-                    if template.has_suggested_products_question():
-                        sp_union_ids = []
-                        for q in template.get_active_questions():
-                            if q.question_type == 'suggested_products':
-                                for pid in (answers.get(str(q.id)) or []):
-                                    if str(pid).isdigit() and int(pid) not in sp_union_ids:
-                                        sp_union_ids.append(int(pid))
-                        visit.detailed_products.set(sp_union_ids)
+                    # Product Detailing (Requirement 8): Restricted to the three templates
+                    if template and template.is_product_detailing_supported():
+                        if template.has_suggested_products_question():
+                            sp_union_ids = []
+                            for q in template.get_active_questions():
+                                if q.question_type == 'suggested_products':
+                                    for pid in (answers.get(str(q.id)) or []):
+                                        if str(pid).isdigit() and int(pid) not in sp_union_ids:
+                                            sp_union_ids.append(int(pid))
+                            visit.detailed_products.set(sp_union_ids)
+                        else:
+                            detailed_product_ids = request.POST.getlist('detailed_products')
+                            if detailed_product_ids:
+                                eligible_ids = set(Product.get_eligible_for_visits().values_list('id', flat=True))
+                                historical_ids = set(visit.detailed_products.values_list('id', flat=True))
+                                allowed_ids = eligible_ids | historical_ids
+                                valid_ids = [int(pid) for pid in detailed_product_ids if str(pid).isdigit() and int(pid) in allowed_ids]
+                                visit.detailed_products.set(valid_ids)
+                            elif 'detailed_products_submitted' in request.POST:
+                                visit.detailed_products.clear()
                     else:
-                        detailed_product_ids = request.POST.getlist('detailed_products')
-                        if detailed_product_ids:
-                            eligible_ids = set(Product.get_eligible_for_visits().values_list('id', flat=True))
-                            historical_ids = set(visit.detailed_products.values_list('id', flat=True))
-                            allowed_ids = eligible_ids | historical_ids
-                            valid_ids = [int(pid) for pid in detailed_product_ids if str(pid).isdigit() and int(pid) in allowed_ids]
-                            visit.detailed_products.set(valid_ids)
-                        elif 'detailed_products_submitted' in request.POST:
-                            visit.detailed_products.clear()
-                else:
-                    visit.detailed_products.clear()
+                        visit.detailed_products.clear()
 
-                if action == 'complete':
-                    old_status = visit.status
-                    visit.status = 'finished'
-                    visit.ended_at = timezone.now()
-                    if visit.started_at:
-                        visit.duration = max(1, int((visit.ended_at - visit.started_at).total_seconds()))
-                    else:
-                        visit.started_at = visit.ended_at - datetime.timedelta(minutes=15)
-                        visit.duration = 900
+                    visit.save(update_fields=['questionnaire_answers', 'is_successful', 'outcome_eligibility'])
 
-                    visit.save()
-
-                    # Mark planned item as executed upon visit completion
-                    planned_item = PlannedVisitItem.objects.filter(visit=visit).first()
-                    if planned_item:
-                        planned_item.is_executed = True
-                        planned_item.save(update_fields=['is_executed'])
-
-                    if visit.verification_status == 'force_bypassed' or visit.gps_forced_end:
-                        ApprovalAuditLog.objects.create(
-                            record_type='visit',
-                            visit=visit,
-                            action='distance_bypass',
-                            actor=request.user,
-                            status_before=old_status,
-                            status_after=visit.approval_status,
-                            reason=f"تجاوز المسافة عند الإنهاء ({visit.distance or 0}م مقابل المسموح {visit.allowed_distance}م): {bypass_reason or 'تجاوز مباشر بصلاحية المدير/المشرف'}",
-                            ip_address=request.META.get('REMOTE_ADDR')
-                        )
-                        AuditLogService.log(
-                            action='update',
-                            action_type='VISIT_DISTANCE_BYPASSED',
-                            module='visits',
-                            user=request.user,
-                            request=request,
-                            record_id=visit.pk,
-                            object_repr=f"Visit #{visit.serial_num}",
-                            new_values={
-                                'stage': 'end',
-                                'distance': float(visit.distance) if visit.distance is not None else None,
-                                'allowed_distance': visit.allowed_distance,
-                                'distance_discrepancy': visit.distance_discrepancy,
-                                'bypassed_by': request.user.username,
-                                'bypass_reason': bypass_reason,
-                            }
-                        )
-
-                    ApprovalAuditLog.objects.create(
-                        record_type='visit',
-                        visit=visit,
-                        action='status_changed',
-                        actor=request.user,
-                        status_before=old_status,
-                        status_after='finished',
-                        reason='إنهاء الزيارة وتوثيق الإجراءات رسمياً (Check-out)',
-                        ip_address=request.META.get('REMOTE_ADDR')
-                    )
-                    AuditLogService.log(
-                        action='update',
-                        action_type='VISIT_COMPLETED',
-                        module='visits',
-                        user=request.user,
+                    # Delegate to canonical end_visit() service (single source of truth for GPS, audit & leadership notifications)
+                    visit = end_visit(
+                        visit,
+                        request.user,
                         request=request,
-                        record_id=visit.pk,
-                        object_repr=f"Visit #{visit.serial_num}",
-                        previous_values={'status': old_status},
-                        new_values={
-                            'status': 'finished',
-                            'duration': visit.duration,
-                            'verification_status': visit.verification_status,
-                            'approval_status': visit.approval_status,
-                        }
+                        lat=lat if (lat not in (None, '')) else None,
+                        lng=lng if (lng not in (None, '')) else None,
+                        accuracy=acc if (acc not in (None, '')) else None,
+                        force_bypass=force_bypass,
+                        bypass_reason=bypass_reason,
                     )
-                    if visit.requires_approval_due_to_distance:
-                        messages.warning(
-                            request,
-                            f"تم إنهاء الزيارة #{visit.serial_num} وإرسالها لاعتماد المدير بسبب تجاوز المسافة المسموح بها ({visit.distance}م مقابل {visit.allowed_distance}م)."
-                        )
-                    else:
-                        messages.success(request, f"تم إنهاء وتوثيق الزيارة #{visit.serial_num} بنجاح. استغرقت الزيارة {visit.duration_formatted}.")
-                else:
-                    msg = "تم إيقاف حفظ المسودات للزيارات؛ يرجى إنهاء وتوثيق الزيارة مباشرة."
-                    is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
-                    if is_ajax:
-                        return JsonResponse({'success': False, 'message': msg}, status=400)
-                    messages.warning(request, msg)
-                    return redirect('visit_detail', pk=visit.pk)
 
+                if visit.requires_approval_due_to_distance:
+                    messages.warning(
+                        request,
+                        f"تم إنهاء الزيارة #{visit.serial_num} وإرسالها لاعتماد المدير بسبب تجاوز المسافة المسموح بها ({visit.distance}م مقابل {visit.allowed_distance}م)."
+                    )
+                else:
+                    messages.success(request, f"تم إنهاء وتوثيق الزيارة #{visit.serial_num} بنجاح. استغرقت الزيارة {visit.duration_formatted}.")
+
+                is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+                if is_ajax:
+                    return JsonResponse({
+                        'success': True,
+                        'status': visit.status,
+                        'approval_status': visit.approval_status,
+                        'message': f"تم إنهاء الزيارة #{visit.serial_num} بنجاح.",
+                        'redirect_url': reverse('visit_detail', kwargs={'pk': visit.pk}),
+                    })
+                return redirect('visit_detail', pk=visit.pk)
+            except ValidationError as ve:
+                err_text = ve.message if hasattr(ve, 'message') else (ve.messages[0] if hasattr(ve, 'messages') and ve.messages else str(ve))
+                visit.refresh_from_db()
+                visit.questionnaire_answers = answers
+                visit.save(update_fields=['questionnaire_answers'])
+                is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+                if is_ajax:
+                    return JsonResponse({'success': False, 'message': err_text, 'errors': [err_text]}, status=400)
+                messages.error(request, err_text)
+        else:
+            msg = "تم إيقاف حفظ المسودات للزيارات؛ يرجى إنهاء وتوثيق الزيارة مباشرة."
             is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
             if is_ajax:
-                return JsonResponse({
-                    'success': True,
-                    'status': visit.status,
-                    'approval_status': visit.approval_status,
-                    'requires_approval_due_to_distance': visit.requires_approval_due_to_distance,
-                    'serial_num': visit.serial_num,
-                    'duration': visit.duration,
-                    'duration_formatted': visit.duration_formatted,
-                    'message': f"تم إنهاء وتوثيق الزيارة #{visit.serial_num} بنجاح (استغرقت {visit.duration_formatted})." if action == 'complete' else "تم حفظ البيانات بنجاح."
-                })
+                return JsonResponse({'success': False, 'message': msg}, status=400)
+            messages.warning(request, msg)
             return redirect('visit_detail', pk=visit.pk)
 
     # GET Request: prepare structured questionnaire answers and questions
@@ -3049,44 +2980,52 @@ def visit_detail(request, pk):
 @require_permission(['activities:visits/create', 'activities:visits/list', 'activities:planned/list'])
 def visit_check_duplicate_api(request):
     """
-    AJAX endpoint checking whether the selected client already has a scheduled
-    or recorded visit on the selected date (Section 4.D).
+    AJAX endpoint delegating to authoritative `check_duplicate_visit`:
+    same Visit.owner, same Contact, finished visits only, strict lookback window
+    [D - (window_days - 1), D], and configurable account types.
     """
     contact_id = (request.GET.get('contact_id') or request.GET.get('contact') or '').strip()
     date_str = (request.GET.get('date') or '').strip()
     planned_item_id = (request.GET.get('planned_item_id') or '').strip()
+    exclude_visit_id = (request.GET.get('exclude_visit_id') or '').strip()
+    owner_id = (request.GET.get('owner_id') or '').strip()
 
     if not contact_id or not contact_id.isdigit() or not date_str:
-        return JsonResponse({'has_duplicate': False, 'visits_count': 0, 'planned_count': 0})
+        return JsonResponse({'has_duplicate': False, 'is_duplicate': False, 'visits_count': 0, 'planned_count': 0, 'matches': []})
 
     try:
         target_date = datetime.datetime.strptime(date_str, '%Y-%m-%d').date()
     except ValueError:
-        return JsonResponse({'has_duplicate': False, 'visits_count': 0, 'planned_count': 0})
+        return JsonResponse({'has_duplicate': False, 'is_duplicate': False, 'visits_count': 0, 'planned_count': 0, 'matches': []})
 
     contact = Contact.objects.filter(pk=int(contact_id)).select_related('area', 'area__parent').first()
     if not contact or not can_user_access_contact_for_visit(request.user, contact):
-        return JsonResponse({'has_duplicate': False, 'visits_count': 0, 'planned_count': 0})
+        return JsonResponse({'has_duplicate': False, 'is_duplicate': False, 'visits_count': 0, 'planned_count': 0, 'matches': []})
 
-    existing_visits = Visit.objects.filter(contact=contact, date=target_date).exclude(status='cancelled')
-    existing_plans = PlannedVisitItem.objects.filter(contact=contact, plan_day__date=target_date, visit__isnull=True)
-    if planned_item_id and planned_item_id.isdigit():
-        existing_plans = existing_plans.exclude(pk=int(planned_item_id))
+    target_owner = request.user
+    if owner_id and owner_id.isdigit() and can_assign_other_representative(request.user):
+        candidate = get_user_model().objects.filter(pk=int(owner_id), is_active=True).first()
+        if candidate:
+            target_owner = candidate
 
-    v_count = existing_visits.count()
-    p_count = existing_plans.count()
-    has_dup = (v_count + p_count) > 0
-    msg = ""
-    if has_dup:
-        msg = (
-            f"تنبيه: يوجد بالفعل ({v_count} زيارة مسجلة و {p_count} زيارة مجدولة) "
-            f"للعميل '{contact.name}' في تاريخ {date_str}. يرجى تأكيد الرغبة في المتابعة لإنشاء زيارة إضافية في نفس اليوم."
-        )
+    dup = check_duplicate_visit(
+        target_owner,
+        contact,
+        target_date,
+        exclude_visit_id=int(exclude_visit_id) if exclude_visit_id.isdigit() else None,
+        exclude_planned_item_id=int(planned_item_id) if planned_item_id.isdigit() else None,
+    )
     return JsonResponse({
-        'has_duplicate': has_dup,
-        'visits_count': v_count,
-        'planned_count': p_count,
-        'message': msg,
+        'has_duplicate': dup['is_duplicate'],
+        'is_duplicate': dup['is_duplicate'],
+        'visits_count': dup['visits_count'],
+        'planned_count': 0,
+        'matches': dup['matches'],
+        'window_days': dup['window_days'],
+        'window_start': dup['window_start'].strftime('%Y-%m-%d'),
+        'window_end': dup['window_end'].strftime('%Y-%m-%d'),
+        'matched_account_type': dup['matched_account_type'],
+        'message': dup['message'],
     })
 
 
@@ -3168,38 +3107,28 @@ def visit_create(request):
 
                 visit_date = planned_item.plan_day.date if planned_item else today_date
 
-                # Duplicate Visit Confirmation (Section 4.D):
-                # If a client already has a visit scheduled or recorded for the same date,
-                # display a clear warning and ask the user to confirm before creating.
-                existing_same_day_visits = Visit.objects.filter(
-                    contact=contact,
-                    date=visit_date
-                ).exclude(status='cancelled')
-                existing_same_day_plans = PlannedVisitItem.objects.filter(
-                    contact=contact,
-                    plan_day__date=visit_date,
-                    visit__isnull=True
+                # Authoritative Duplicate Visit Confirmation (same owner, finished visits, strict lookback, configurable account types)
+                dup_info = check_duplicate_visit(
+                    owner,
+                    contact,
+                    visit_date,
+                    exclude_planned_item_id=planned_item.pk if planned_item else None,
                 )
-                if planned_item:
-                    existing_same_day_plans = existing_same_day_plans.exclude(pk=planned_item.pk)
-
-                has_same_day_duplicate = existing_same_day_visits.exists() or existing_same_day_plans.exists()
                 confirm_duplicate = request.POST.get('confirm_duplicate') in ('1', 'true', 'True', 'on', 'yes')
 
-                if has_same_day_duplicate and not confirm_duplicate:
+                if dup_info['is_duplicate'] and not confirm_duplicate:
                     duplicate_warning = True
-                    dup_msg = (
-                        f"تنبيه تكرار الزيارة: يوجد بالفعل زيارة مسجلة أو مجدولة للعميل ({contact.name}) "
-                        f"في تاريخ {visit_date.strftime('%Y-%m-%d')}. يرجى تأكيد الرغبة في المتابعة لإنشاء زيارة إضافية في نفس اليوم."
-                    )
+                    dup_msg = dup_info['message']
                     is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
                     if is_ajax:
                         return JsonResponse({
                             'success': False,
                             'duplicate_warning': True,
                             'message': dup_msg,
-                            'visits_count': existing_same_day_visits.count(),
-                            'planned_count': existing_same_day_plans.count(),
+                            'visits_count': dup_info['visits_count'],
+                            'planned_count': 0,
+                            'matches': dup_info['matches'],
+                            'window_days': dup_info['window_days'],
                         }, status=409)
                     messages.warning(request, dup_msg)
                 elif not is_planned_visit:
@@ -3228,6 +3157,7 @@ def visit_create(request):
                             bypass_reason=bypass_reason,
                             checkin_answers=checkin_answers,
                             contact_address_id=request.POST.get('contact_address_id') or None,
+                            confirm_duplicate=confirm_duplicate,
                             request=request,
                         )
                         msg = f"تم إنشاء وبدء الزيارة #{visit.serial_num} للعميل {contact.name} بنجاح."
@@ -3352,6 +3282,11 @@ def visit_create(request):
                                 )
 
                         # Audit logs
+                        if dup_info['is_duplicate'] and confirm_duplicate:
+                            visit.duplicate_confirmed = True
+                            visit.save(update_fields=['duplicate_confirmed'])
+                            emit_duplicate_visit_confirmed_notification(visit, request.user, dup_info, request=request)
+
                         ApprovalAuditLog.objects.create(
                             record_type='visit',
                             visit=visit,
@@ -3546,6 +3481,29 @@ def visit_edit(request, pk):
                 cleaned_template = form.cleaned_data.get('template')
                 cleaned_doubled = bool(form.cleaned_data.get('doubled', False))
 
+                # Authoritative duplicate check on visit edit when date changes (excluding self)
+                edit_dup_info = None
+                if str(cleaned_date) != str(prev_date):
+                    edit_dup_info = check_duplicate_visit(
+                        visit.owner,
+                        visit.contact,
+                        cleaned_date,
+                        exclude_visit_id=visit.pk,
+                    )
+                    confirm_dup = request.POST.get('confirm_duplicate') in ('1', 'true', 'True', 'on', 'yes')
+                    if edit_dup_info['is_duplicate'] and not confirm_dup:
+                        is_ajax = request.headers.get('x-requested-with') == 'XMLHttpRequest' or 'application/json' in request.headers.get('accept', '')
+                        if is_ajax:
+                            return JsonResponse({
+                                'success': False,
+                                'duplicate_warning': True,
+                                'message': edit_dup_info['message'],
+                                'visits_count': edit_dup_info['visits_count'],
+                                'matches': edit_dup_info['matches'],
+                            }, status=409)
+                        messages.warning(request, edit_dup_info['message'])
+                        return redirect('visit_edit', pk=visit.pk)
+
                 visit.date = cleaned_date
                 visit.template = cleaned_template
                 visit.doubled = cleaned_doubled
@@ -3609,7 +3567,12 @@ def visit_edit(request, pk):
                     if visit.created_by_id and request.user.id == visit.created_by_id:
                         visit.edited_by_creator = True
                     fields_to_save.extend(['edited_by_creator', 'last_edited_by', 'last_edited_at'])
+                if edit_dup_info and edit_dup_info['is_duplicate']:
+                    visit.duplicate_confirmed = True
+                    fields_to_save.append('duplicate_confirmed')
                 visit.save(update_fields=fields_to_save)
+                if edit_dup_info and edit_dup_info['is_duplicate']:
+                    emit_duplicate_visit_confirmed_notification(visit, request.user, edit_dup_info, request=request)
 
                 new_values = {
                     'template_id': visit.template_id,

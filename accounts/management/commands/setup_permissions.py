@@ -1,7 +1,10 @@
-from django.core.management.base import BaseCommand
+import os
+
+from django.conf import settings
+from django.core.management.base import BaseCommand, CommandError
 from django.contrib.auth.models import Permission
-from django.contrib.contenttypes.models import ContentType
 from accounts.models import Role, User, SecurityAuditLog, RoleModuleScope
+from accounts.management.commands.sync_permissions import sync_registered_permissions
 from accounts.permission_registry import (
     ERP_PERMISSIONS_CATALOG,
     get_all_registered_permissions,
@@ -9,65 +12,66 @@ from accounts.permission_registry import (
 )
 
 
+def _is_production_env():
+    return (
+        getattr(settings, 'DJANGO_ENV', '') == 'production'
+        or os.environ.get('DJANGO_ENV', '').strip().lower() == 'production'
+    )
+
+
 class Command(BaseCommand):
-    help = "Seeds and updates all centralized permissions and standard roles for WEA Pharma ERP."
+    help = (
+        "Bootstraps centralized permissions and standard canonical roles for fresh/test databases. "
+        "WARNING: Resets canonical role permissions and deactivates non-canonical roles. "
+        "For production deployments, use `python manage.py sync_permissions` instead."
+    )
 
     def add_arguments(self, parser):
         parser.add_argument('--no-audit', action='store_true', help='Skip recording security audit log.')
+        parser.add_argument(
+            '--permissions-only',
+            action='store_true',
+            help='Only register missing permissions without touching roles, scopes, or custom roles.',
+        )
+        parser.add_argument(
+            '--force-reset-roles',
+            action='store_true',
+            help='Explicitly allow resetting canonical role permissions in production (requires --confirm-reset).',
+        )
+        parser.add_argument(
+            '--confirm-reset',
+            action='store_true',
+            help='Confirm destructive role permission reset in production.',
+        )
 
     def handle(self, *args, **options):
+        if options.get('permissions_only'):
+            self.stdout.write(self.style.NOTICE("Running permissions-only safe synchronization..."))
+            created_perm_objs, created_count, updated_count = sync_registered_permissions()
+            self.stdout.write(self.style.SUCCESS(
+                f"Permissions-only sync complete: {len(created_perm_objs)} registered "
+                f"(Created: {created_count}, Labels updated: {updated_count})."
+            ))
+            return
+
+        if _is_production_env() and not (options.get('force_reset_roles') and options.get('confirm_reset')):
+            raise CommandError(
+                "SAFETY BLOCK: `setup_permissions` resets canonical role permissions and deactivates custom roles, "
+                "which is forbidden during routine production deployments (DJANGO_ENV=production). "
+                "Use `python manage.py sync_permissions` to safely register new permissions without overwriting "
+                "hosted Role Settings. If a deliberate full reset is genuinely required, pass BOTH "
+                "`--force-reset-roles --confirm-reset`."
+            )
+
         self.stdout.write(self.style.NOTICE("Starting ERP permissions synchronization..."))
 
-        # Map each module key to a primary ContentType
-        def _get_ct(app_lbl, mdl):
-            ct, _ = ContentType.objects.get_or_create(app_label=app_lbl, model=mdl)
-            return ct
-
-        app_ct_map = {
-            'accounts': _get_ct('accounts', 'role'),
-            'catalog': _get_ct('catalog', 'product'),
-            'contacts': _get_ct('contacts', 'contact'),
-            'purchases': _get_ct('purchases', 'purchaseorder'),
-            'sales': _get_ct('sales', 'salesorder'),
-            'inventory': _get_ct('inventory', 'inventorystock'),
-            'treasury': _get_ct('treasury', 'vault'),
-            'activities': _get_ct('activities', 'visit'),
-            'performance': _get_ct('activities', 'visit'),
-            'reports': _get_ct('reports', 'salestarget'),
-            'settings': _get_ct('master_data', 'companyprofile'),
-            'notifications': _get_ct('notifications', 'notification'),
-        }
-
-        registered = get_all_registered_permissions()
-        created_count = 0
-        updated_count = 0
-
-        created_perm_objs = {}
-
-        for p_info in registered:
-            codename = p_info['codename']
-            name = p_info['name']
-            mod_key = p_info['module_key']
-            ct = app_ct_map.get(mod_key, app_ct_map['accounts'])
-
-            perm_obj, created = Permission.objects.update_or_create(
-                codename=codename,
-                defaults={
-                    'name': name,
-                    'content_type': ct,
-                }
-            )
-            created_perm_objs[codename] = perm_obj
-            if created:
-                created_count += 1
-            else:
-                updated_count += 1
+        created_perm_objs, created_count, updated_count = sync_registered_permissions()
 
         # Remove obsolete permissions no longer registered
         Permission.objects.filter(codename='activities:visits/evidence').delete()
 
         self.stdout.write(self.style.SUCCESS(
-            f"Successfully processed {len(registered)} permissions (Created: {created_count}, Updated: {updated_count})."
+            f"Successfully processed {len(created_perm_objs)} permissions (Created: {created_count}, Updated: {updated_count})."
         ))
 
         # Setup / Ensure Standard Enterprise Roles
@@ -82,7 +86,7 @@ class Command(BaseCommand):
                     module='roles',
                     record_name='تهيئة الصلاحيات والأدوار',
                     status='success',
-                    reason=f"Permissions seeded: {len(registered)} registered permissions synchronized across standard roles."
+                    reason=f"Permissions seeded: {len(created_perm_objs)} registered permissions synchronized across standard roles."
                 )
                 self.stdout.write(self.style.SUCCESS("Recorded security audit log entry."))
             except Exception:

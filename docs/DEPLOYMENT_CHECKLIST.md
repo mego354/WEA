@@ -26,9 +26,10 @@ Use this short checklist every time you deploy or sync your local database.
   git checkout -- staticfiles/
   INSTALL_DEPS=1 bash /home/Projecting/WEA/scripts/pa_safe_deploy.sh
   ```
-- [ ] Sync permissions (if any new permissions were added):
+- [ ] Sync missing permission definitions & notification rules safely (already run automatically inside `pa_safe_deploy.sh`; **NEVER** run `setup_permissions` on production as it resets customized Role Settings and deactivates custom roles):
   ```bash
-  /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py setup_permissions
+  /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py sync_permissions
+  /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py seed_notification_rules
   ```
 
 ### 3. Quick Verify

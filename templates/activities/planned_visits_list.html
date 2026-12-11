@@ -103,6 +103,10 @@
                                         <span class="material-symbols-outlined text-xs text-[#27bebe]">assignment</span>
                                         <span>{{ pl_group.plan_id }}</span>
                                     </span>
+                                    <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 border border-slate-200 text-[11px] font-bold">
+                                        <span class="material-symbols-outlined text-xs text-slate-400">calendar_today</span>
+                                        <span>{{ day.weekday_ar }}</span>
+                                    </span>
                                     {% if pl_group.assignee %}
                                     <span class="inline-flex items-center gap-1 text-xs text-slate-600 font-medium">
                                         <span class="material-symbols-outlined text-xs text-slate-400">person</span>

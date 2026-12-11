@@ -14,6 +14,7 @@ from master_data.pagination_utils import paginate_queryset
 from master_data.excel_utils import export_to_excel_response
 from master_data.validation_utils import parse_decimal_input, parse_positive_integer_quantity
 from master_data.models import Area
+from master_data.services import SettingsService
 from contacts.constants import CUSTOMER_CATEGORIES
 from contacts.views import contact_detail, contact_create, contact_edit
 from .models import (
@@ -50,6 +51,7 @@ def _apply_sales_orders_list_filters(request, qs):
     creator (`created_by`) and responsible-user (`responsible_user`) scope intersection.
     """
     from master_data.filter_utils import (
+        apply_account_type_filter,
         parse_multi_str,
         parse_single_int,
         resolve_scoped_area_brick_filters,
@@ -125,6 +127,13 @@ def _apply_sales_orders_list_filters(request, qs):
             active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer'})
         else:
             qs = qs.none()
+
+    qs, selected_account_types = apply_account_type_filter(
+        request,
+        qs,
+        field_path='customer__account_type',
+        active_filters=active_filters,
+    )
 
     active_filters.extend(creator_chips)
     active_filters.extend(responsible_chips)
@@ -247,6 +256,7 @@ def _apply_sales_orders_list_filters(request, qs):
         'selected_responsible_ids': selected_responsible_ids,
         'selected_responsible_items': selected_responsible_items,
         'scoped_customers_qs': scoped_customers_qs,
+        'selected_account_types': selected_account_types,
         'active_filters': active_filters,
     }
 
@@ -348,6 +358,8 @@ def sales_orders_list(request):
         'date_from': date_from,
         'date_to': date_to,
         'selected_customer': customer_filter,
+        'account_types': SettingsService.get_account_type_names(request=request),
+        'selected_account_types': f_state['selected_account_types'],
         'selected_date_from': date_from,
         'selected_date_to': date_to,
         'selected_total_min': total_min,
@@ -1610,30 +1622,109 @@ def _apply_accounting_customers_filters(request, qs):
     }
 
 
+def _annotate_customer_account_effective_balance(qs):
+    """
+    Annotates each CustomerAccount with `effective_balance` derived from the exact
+    CustomerTransaction ledger (`Sum(debit) - Sum(credit)`) via Subquery (zero join
+    multiplication), falling back to `current_balance` only when an account has zero
+    ledger transactions.
+    """
+    from django.db.models import OuterRef, Subquery, Case, When, F, DecimalField, IntegerField
+    from django.db.models.functions import Coalesce
+
+    tx_net_subq = (
+        CustomerTransaction.objects.filter(account_id=OuterRef('pk'))
+        .values('account_id')
+        .annotate(
+            net=Coalesce(Sum('debit'), Decimal('0.00')) - Coalesce(Sum('credit'), Decimal('0.00'))
+        )
+        .values('net')[:1]
+    )
+    tx_cnt_subq = (
+        CustomerTransaction.objects.filter(account_id=OuterRef('pk'))
+        .values('account_id')
+        .annotate(cnt=Count('id'))
+        .values('cnt')[:1]
+    )
+    return qs.annotate(
+        _tx_count=Coalesce(Subquery(tx_cnt_subq, output_field=IntegerField()), 0),
+        _ledger_balance=Coalesce(
+            Subquery(tx_net_subq, output_field=DecimalField(max_digits=14, decimal_places=2)),
+            Decimal('0.00'),
+        ),
+    ).annotate(
+        effective_balance=Case(
+            When(_tx_count__gt=0, then=F('_ledger_balance')),
+            default=F('current_balance'),
+            output_field=DecimalField(max_digits=14, decimal_places=2),
+        )
+    )
+
+
+def _hydrate_customer_transaction_running_balances(tx_list):
+    """
+    Computes exact, mathematically continuous per-account running balances
+    (`tx.display_running_balance`) for a list of CustomerTransaction rows in 1 bulk query,
+    guaranteeing row-to-row balance continuity even if legacy cached running_balance drifted.
+    """
+    if not tx_list:
+        return tx_list
+    account_ids = {tx.account_id for tx in tx_list if tx.account_id}
+    if not account_ids:
+        return tx_list
+    tx_ids_needed = {tx.id for tx in tx_list}
+    all_rows = (
+        CustomerTransaction.objects.filter(account_id__in=account_ids)
+        .order_by('account_id', 'serial', 'id')
+        .values_list('id', 'account_id', 'debit', 'credit')
+    )
+    running_by_tx_id = {}
+    cur_acc_id = None
+    running = Decimal('0.00')
+    for tid, aid, d, c in all_rows:
+        if aid != cur_acc_id:
+            cur_acc_id = aid
+            running = Decimal('0.00')
+        running += (d or Decimal('0.00')) - (c or Decimal('0.00'))
+        if tid in tx_ids_needed:
+            running_by_tx_id[tid] = running
+    for tx in tx_list:
+        tx.display_running_balance = running_by_tx_id.get(tx.id, tx.running_balance)
+    return tx_list
+
+
 @require_permission('sales:customers/accounting')
 def accounting_customers_list(request):
     """
     Customer Statements & Balances (حسابات العملاء).
     """
-    qs = CustomerAccount.objects.select_related('customer', 'customer__area', 'customer__brick').order_by('-current_balance')
+    qs = CustomerAccount.objects.select_related('customer', 'customer__area', 'customer__brick')
     qs = get_scoped_queryset(qs, request.user, 'customeraccount')
     qs, f_state = _apply_accounting_customers_filters(request, qs)
 
-    acc_agg = qs.aggregate(
+    # Deduplicate before aggregating & ordering to prevent SQL join multiplication on M2M/reverse-FK scopes
+    flat_qs = _annotate_customer_account_effective_balance(
+        CustomerAccount.objects.filter(id__in=qs.values('id'))
+        .select_related('customer', 'customer__area', 'customer__brick')
+    ).order_by('-effective_balance', '-id')
+
+    acc_agg = flat_qs.aggregate(
         total_customers=Count('id'),
-        total_receivable=Sum('current_balance', filter=Q(current_balance__gt=0)),
+        total_receivable=Sum('effective_balance', filter=Q(effective_balance__gt=0)),
+        net_balance=Sum('effective_balance'),
         total_overdue=Sum('overdue_balance', filter=Q(overdue_balance__gt=0)),
         total_credit_limit=Sum('credit_limit'),
     )
     account_stats = {
         'total_customers': acc_agg['total_customers'] or 0,
         'total_receivable': acc_agg['total_receivable'] or Decimal('0.00'),
+        'net_balance': acc_agg['net_balance'] or Decimal('0.00'),
         'total_overdue': acc_agg['total_overdue'] or Decimal('0.00'),
         'total_credit_limit': acc_agg['total_credit_limit'] or Decimal('0.00'),
     }
 
     paginator, page_obj = paginate_queryset(
-        request, qs, default_per_page=25, max_per_page=100, total_count=account_stats['total_customers']
+        request, flat_qs, default_per_page=25, max_per_page=100, total_count=account_stats['total_customers']
     )
     customers = get_bounded_select_options(
         f_state['scoped_customers_qs'],
@@ -1667,16 +1758,20 @@ def accounting_customers_list(request):
 @require_permission('sales:customers/accounting_export')
 def accounting_customers_export(request):
     """Export Customer Statements & Balances to Excel (respecting all active filters & DataScope)."""
-    qs = CustomerAccount.objects.select_related('customer', 'customer__area', 'customer__brick').order_by('-current_balance')
+    qs = CustomerAccount.objects.select_related('customer', 'customer__area', 'customer__brick')
     qs = get_scoped_queryset(qs, request.user, 'customeraccount')
     qs, _ = _apply_accounting_customers_filters(request, qs)
+    flat_qs = _annotate_customer_account_effective_balance(
+        CustomerAccount.objects.filter(id__in=qs.values('id'))
+        .select_related('customer', 'customer__area', 'customer__brick')
+    ).order_by('-effective_balance', '-id')
 
     columns = [
         {'header': 'كود العميل', 'key': lambda a: a.customer.code or '', 'width': 16, 'align': 'center'},
         {'header': 'اسم العميل', 'key': lambda a: a.customer.name, 'width': 35, 'align': 'right'},
         {'header': 'نوع العميل', 'key': lambda a: a.customer.account_type or '', 'width': 18, 'align': 'center'},
         {'header': 'المنطقة', 'key': lambda a: a.customer.area.name if a.customer.area else '', 'width': 20, 'align': 'right'},
-        {'header': 'الرصيد المدين المستحق', 'key': lambda a: float(a.current_balance or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
+        {'header': 'الرصيد المدين المستحق', 'key': lambda a: float(a.effective_balance or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
         {'header': 'المديونية المتأخرة', 'key': lambda a: float(a.overdue_balance or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
         {'header': 'واجب السداد الشهر الحالي', 'key': lambda a: float(a.due_this_month_balance or 0), 'format': '#,##0.00', 'width': 22, 'align': 'right'},
         {'header': 'حد الائتمان', 'key': lambda a: float(a.credit_limit or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
@@ -1684,7 +1779,7 @@ def accounting_customers_export(request):
         {'header': 'تاريخ آخر معاملة', 'key': lambda a: a.last_transaction_date.strftime('%Y-%m-%d') if a.last_transaction_date else '', 'width': 18, 'align': 'center'},
     ]
     return export_to_excel_response(
-        qs,
+        flat_qs,
         columns,
         filename="customer_accounts_export",
         sheet_title="حسابات العملاء",
@@ -1932,7 +2027,14 @@ def customer_transactions_list(request):
         limit=100,
     )
 
-    tx_agg = qs.aggregate(
+    # Deduplicate before aggregating & paginating to prevent SQL join multiplication on M2M/reverse-FK scopes
+    flat_qs = (
+        CustomerTransaction.objects.filter(id__in=qs.values('id'))
+        .select_related('account', 'account__customer', 'account__customer__area', 'account__customer__brick', 'created_by')
+        .order_by('-serial', '-id')
+    )
+
+    tx_agg = flat_qs.aggregate(
         total_count=Count('id'),
         total_debit=Sum('debit'),
         total_credit=Sum('credit'),
@@ -1944,10 +2046,13 @@ def customer_transactions_list(request):
     }
     tx_stats['net_balance'] = tx_stats['total_debit'] - tx_stats['total_credit']
 
-    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
+    paginator, page_obj = paginate_queryset(
+        request, flat_qs, default_per_page=25, max_per_page=100, total_count=tx_stats['total_count']
+    )
+    page_transactions = _hydrate_customer_transaction_running_balances(list(page_obj.object_list))
 
     context = {
-        'transactions': page_obj.object_list,
+        'transactions': page_transactions,
         'page_obj': page_obj,
         'paginator': paginator,
         'customers': customers,
@@ -2046,6 +2151,13 @@ def customer_transactions_export(request):
     if search:
         qs = filter_by_arabic_search(qs, search, ['serial', 'description', 'account__customer__name'])
 
+    flat_qs = (
+        CustomerTransaction.objects.filter(id__in=qs.values('id'))
+        .select_related('account', 'account__customer', 'account__customer__area', 'account__customer__brick', 'created_by')
+        .order_by('-serial', '-id')
+    )
+    export_rows = _hydrate_customer_transaction_running_balances(list(flat_qs))
+
     columns = [
         {'header': 'رقم الإشعار', 'key': 'serial', 'width': 14, 'align': 'center'},
         {'header': 'تاريخ الحركة', 'key': lambda t: t.transaction_date.strftime('%Y-%m-%d') if t.transaction_date else '', 'width': 16, 'align': 'center'},
@@ -2053,11 +2165,11 @@ def customer_transactions_export(request):
         {'header': 'البيان', 'key': 'description', 'width': 35, 'align': 'right'},
         {'header': 'مدين (ج.م)', 'key': lambda t: float(t.debit or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'دائن (ج.م)', 'key': lambda t: float(t.credit or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
-        {'header': 'الرصيد بعد الحركة', 'key': lambda t: float(t.running_balance or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
+        {'header': 'الرصيد بعد الحركة', 'key': lambda t: float(getattr(t, 'display_running_balance', t.running_balance) or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'المسؤول', 'key': lambda t: t.created_by.get_full_name() or t.created_by.username if t.created_by else '', 'width': 20, 'align': 'right'},
     ]
     return export_to_excel_response(
-        qs,
+        export_rows,
         columns,
         filename="customer_transactions_export",
         sheet_title="عمليات العملاء",
@@ -2131,6 +2243,7 @@ def _apply_sales_returns_list_filters(request, qs):
     and responsible-user (`responsible_user`) scope intersection.
     """
     from master_data.filter_utils import (
+        apply_account_type_filter,
         parse_multi_str,
         parse_single_int,
         resolve_scoped_area_brick_filters,
@@ -2193,6 +2306,13 @@ def _apply_sales_returns_list_filters(request, qs):
             active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer'})
         else:
             qs = qs.none()
+
+    qs, selected_account_types = apply_account_type_filter(
+        request,
+        qs,
+        field_path='customer__account_type',
+        active_filters=active_filters,
+    )
 
     active_filters.extend(creator_chips)
     active_filters.extend(responsible_chips)
@@ -2257,6 +2377,7 @@ def _apply_sales_returns_list_filters(request, qs):
         'selected_responsible_ids': selected_responsible_ids,
         'selected_responsible_items': selected_responsible_items,
         'scoped_customers_qs': scoped_customers_qs,
+        'selected_account_types': selected_account_types,
         'active_filters': active_filters,
     }
 
@@ -2318,6 +2439,8 @@ def sales_return_orders_list(request):
         'selected_responsible_items': f_state['selected_responsible_items'],
         'active_preset': active_preset,
         'selected_customer': customer_filter,
+        'account_types': SettingsService.get_account_type_names(request=request),
+        'selected_account_types': f_state['selected_account_types'],
         'selected_date_from': date_from,
         'selected_date_to': date_to,
         'selected_total_min': total_min,
@@ -2868,17 +2991,34 @@ def sales_return_orders_export(request):
     )
 
 
+@require_permission('sales:orders/view')
+def sales_order_print(request, pk):
+    from master_data.invoice_context import build_order_invoice_context
+    order = get_object_or_404(
+        SalesOrder.objects.select_related(
+            'customer', 'customer__area', 'source_warehouse', 'created_by', 'approved_by', 'memo'
+        ).prefetch_related('items__product'),
+        pk=pk
+    )
+    if not can_user_access_object(request.user, order, 'view'):
+        return render_forbidden_response(request, "غير مصرح لك بطباعة أمر البيع هذا خارج نطاقك الجغرافي.")
+    invoice = build_order_invoice_context(order, user=request.user)
+    return render(request, 'sales/sales_order_print.html', {'order': order, 'invoice': invoice})
+
+
 @require_permission('sales:returns/view')
 def sales_return_order_print(request, pk):
+    from master_data.invoice_context import build_order_invoice_context
     return_order = get_object_or_404(
         SalesReturnOrder.objects.select_related(
-            'customer', 'customer__area', 'sales_order', 'target_warehouse', 'created_by', 'approved_by'
+            'customer', 'customer__area', 'sales_order', 'target_warehouse', 'created_by', 'approved_by', 'memo'
         ).prefetch_related('items__product', 'items__original_item'),
         pk=pk
     )
     if not can_user_access_object(request.user, return_order, 'view'):
         return render_forbidden_response(request, "غير مصرح لك بطباعة هذا المرتجع خارج نطاقك الجغرافي.")
-    return render(request, 'sales/sales_return_order_print.html', {'return_order': return_order})
+    invoice = build_order_invoice_context(return_order, user=request.user)
+    return render(request, 'sales/sales_order_print.html', {'return_order': return_order, 'invoice': invoice})
 
 
 @login_required

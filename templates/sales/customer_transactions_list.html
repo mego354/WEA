@@ -175,7 +175,7 @@
                             {% if tx.credit > 0 %}{{ tx.credit|floatformat:2 }} ج.م{% else %}—{% endif %}
                         </td>
                         <td data-col="running_balance" class="py-3.5 px-4 text-left font-mono font-bold text-slate-900 text-sm">
-                            {{ tx.running_balance|floatformat:2 }} ج.م
+                            {{ tx.display_running_balance|default:tx.running_balance|floatformat:2 }} ج.م
                         </td>
                         <td data-col="created_by" class="py-3.5 px-4 text-xs text-slate-500">
                             {{ tx.created_by|default:"النظام" }}

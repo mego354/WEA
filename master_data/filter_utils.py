@@ -56,6 +56,35 @@ def parse_single_int(query_dict, *param_names: str) -> Optional[int]:
     return None
 
 
+def apply_account_type_filter(
+    request,
+    qs,
+    field_path: str = 'account_type',
+    active_filters=None,
+    param_names: Tuple[str, ...] = ('account_type',),
+    chip_label: str = 'نوع الاكونت',
+):
+    """
+    Reusable multi-select Account Type filter helper for list & export views.
+    Must be called AFTER outer DataScope (`get_scoped_queryset`) has been applied.
+
+    Supports repeated (?account_type=A&account_type=B), bracketed (?account_type[]=A),
+    and comma-separated (?account_type=A,B) query params.
+    """
+    selected_account_types = parse_multi_str(request.GET, *param_names)
+    if selected_account_types:
+        qs = qs.filter(**{f'{field_path}__in': selected_account_types})
+        if active_filters is not None:
+            for at in selected_account_types:
+                active_filters.append({
+                    'label': chip_label,
+                    'value': at,
+                    'param': param_names[0],
+                    'remove_value': at,
+                })
+    return qs, selected_account_types
+
+
 def resolve_scoped_area_brick_filters(
     request,
     module: str,

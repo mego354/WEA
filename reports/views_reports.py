@@ -154,7 +154,10 @@ def report_detail(request, slug):
 
     selected_group_keys = result['selected_export_groups']
     if selected_group_keys is None:
-        selected_group_keys = [g['key'] for g in group_choices]
+        selected_group_keys = list(rf.get('default_group_keys') or [g['key'] for g in group_choices])
+
+    group_options = [{'value': g['key'], 'label': g['name']} for g in group_choices]
+    selected_group_items = [o for o in group_options if o['value'] in selected_group_keys]
 
     # Build clean export querystring (strip stale pagination & export_format keys)
     export_qd = request.GET.copy()
@@ -176,6 +179,8 @@ def report_detail(request, slug):
         'enabled_filter_keys': result['enabled_filter_keys'],
         'coverage_tab': result['coverage_tab'],
         'group_choices': group_choices,
+        'group_options': group_options,
+        'selected_group_items': selected_group_items,
         'selected_group_keys': selected_group_keys,
         'export_querystring': export_querystring,
         'payload': result['payload'],

@@ -61,6 +61,7 @@ class SalesOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
     readonly_fields = (
         'serial_num', 'order_number', 'customer', 'delivery_address', 'source_warehouse',
         'order_date', 'delivery_date', 'due_date', 'status', 'payment_status', 'memo',
+        'stock_posted', 'stock_posted_at', 'financial_posted', 'financial_posted_at', 'posting_policy_snapshot',
         'subtotal', 'items_discount_total', 'custom_discount_percentage', 'custom_discount_amount',
         'tax_amount', 'shipping_fees', 'grand_total',
         'approved_by', 'approved_at', 'rejection_reason', 'created_by', 'created_at', 'updated_at',
@@ -75,7 +76,12 @@ class SalesOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
             'fields': ('serial_num', 'order_number', 'customer', 'delivery_address', 'source_warehouse', 'order_date', 'delivery_date', 'status', 'payment_status')
         }),
         ('الربط المخزني والمالي', {
-            'fields': ('memo', 'subtotal', 'items_discount_total', 'custom_discount_percentage', 'custom_discount_amount', 'shipping_fees', 'grand_total')
+            'fields': (
+                'memo', 'stock_posted', 'stock_posted_at', 'financial_posted', 'financial_posted_at',
+                'posting_policy_snapshot',
+                'subtotal', 'items_discount_total', 'custom_discount_percentage', 'custom_discount_amount',
+                'tax_amount', 'shipping_fees', 'grand_total',
+            )
         }),
         ('الاعتماد والملاحظات', {
             'fields': ('approved_by', 'approved_at', 'rejection_reason', 'notes', 'created_by', 'created_at', 'updated_at')
@@ -287,7 +293,9 @@ class SalesReturnOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin)
     inlines = [SalesReturnOrderItemInline]
     readonly_fields = (
         'serial_num', 'order_number', 'sales_order', 'customer', 'target_warehouse',
-        'order_date', 'status', 'memo', 'subtotal', 'discount_total', 'tax_amount', 'grand_total',
+        'order_date', 'status', 'memo', 'stock_posted', 'stock_posted_at',
+        'financial_posted', 'financial_posted_at', 'posting_policy_snapshot',
+        'subtotal', 'discount_total', 'tax_amount', 'grand_total',
         'approved_by', 'approved_at', 'created_by', 'updated_by', 'created_at', 'updated_at',
     )
 

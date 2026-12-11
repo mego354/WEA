@@ -1,0 +1,212 @@
+{% load humanize erp_tags %}
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <title>{{ invoice.doc_title }} - {{ invoice.order_number }}</title>
+    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { font-family: 'Cairo', sans-serif; }
+        @media print {
+            .no-print { display: none !important; }
+            body { background: white; padding: 0; }
+        }
+    </style>
+</head>
+<body class="bg-slate-100 p-4 sm:p-6 text-slate-800">
+
+    <div class="max-w-4xl mx-auto mb-4 no-print flex justify-end gap-3">
+        <button onclick="window.print()" class="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs rounded-lg shadow">
+            طباعة الفاتورة
+        </button>
+        <button onclick="window.close()" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-lg">
+            إغلاق
+        </button>
+    </div>
+
+    <div class="max-w-4xl mx-auto bg-white p-6 sm:p-8 rounded-2xl shadow border border-slate-200 text-xs space-y-5">
+        <!-- Header -->
+        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-4">
+            <div class="space-y-0.5">
+                <h1 class="text-xl font-black text-slate-900">{{ invoice.company.company_name|default:"WEA Pharma" }}</h1>
+                {% if invoice.company.address %}<p class="text-slate-500">{{ invoice.company.address }}</p>{% endif %}
+                <p class="text-slate-500">
+                    {{ invoice.company.commercial_registry }} {% if invoice.company.tax_id %}| {{ invoice.company.tax_id }}{% endif %}
+                </p>
+                {% if invoice.company.phone %}<p class="text-slate-500">هاتف: <span dir="ltr" class="inline-block font-mono">{{ invoice.company.phone }}</span></p>{% endif %}
+            </div>
+            <div class="sm:text-left space-y-0.5">
+                <h2 class="text-lg font-extrabold text-teal-700">{{ invoice.doc_title }}</h2>
+                <p class="font-bold text-slate-900 text-sm">الرقم: <span dir="ltr" class="inline-block font-mono">{{ invoice.order_number }}</span></p>
+                <p class="text-slate-600">التاريخ: <span dir="ltr" class="inline-block font-mono">{{ invoice.order_date_str }}</span></p>
+                <p class="text-slate-600">الحالة: <span class="font-bold text-slate-900">{{ invoice.status_ar }}</span></p>
+                {% if invoice.payment_status_ar %}<p class="text-slate-600">حالة السداد: <span class="font-bold text-slate-900">{{ invoice.payment_status_ar }}</span></p>{% endif %}
+                {% if invoice.due_date_str %}<p class="text-slate-600">تاريخ الاستحقاق: <span dir="ltr" class="inline-block font-mono">{{ invoice.due_date_str }}</span></p>{% endif %}
+                {% if invoice.memo_number %}<p class="text-slate-600">إذن المخزن: <span dir="ltr" class="inline-block font-mono">{{ invoice.memo_number }}</span></p>{% endif %}
+            </div>
+        </div>
+
+        <!-- Party & Warehouse Info -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 p-3.5 bg-slate-50 rounded-xl border border-slate-200/70">
+            <div class="space-y-1">
+                <h3 class="font-bold text-slate-900 mb-1">{{ invoice.party_label }}</h3>
+                <p>الاسم: <strong>{{ invoice.party_name }}</strong></p>
+                <p>المنطقة: {{ invoice.party_area }}</p>
+                <p>العنوان: {{ invoice.party_address }}</p>
+                <p>الهاتف: <span dir="ltr" class="inline-block font-mono">{{ invoice.party_phone }}</span></p>
+                {% if invoice.party_tax_card %}<p>البطاقة الضريبية: <span dir="ltr" class="inline-block font-mono">{{ invoice.party_tax_card }}</span></p>{% endif %}
+            </div>
+            <div class="space-y-1">
+                <h3 class="font-bold text-slate-900 mb-1">بيانات المستند</h3>
+                <p>المخزن: <strong>{{ invoice.warehouse_name }}</strong></p>
+                {% if invoice.parent_order_number %}<p>الطلب الأصلي: <span dir="ltr" class="inline-block font-mono font-bold">{{ invoice.parent_order_number }}</span></p>{% endif %}
+            </div>
+        </div>
+
+        <!-- Items Table -->
+        <div class="overflow-x-auto">
+            <table class="w-full text-right border-collapse">
+                <thead>
+                    <tr class="border-b-2 border-slate-300 bg-slate-100 font-bold text-slate-700">
+                        <th class="p-2 text-center">#</th>
+                        <th class="p-2">الصنف</th>
+                        <th class="p-2 text-center">الكمية</th>
+                        <th class="p-2 text-center">سعر الوحدة</th>
+                        <th class="p-2 text-center">الإجمالي الفرعي</th>
+                        <th class="p-2 text-center">الخصم</th>
+                        <th class="p-2 text-center">الضريبة</th>
+                        <th class="p-2 text-left">الصافي</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for ln in invoice.lines %}
+                    <tr class="border-b border-slate-200">
+                        <td class="p-2 text-center font-mono text-slate-400">{{ ln.index }}</td>
+                        <td class="p-2">
+                            <div class="font-bold text-slate-900">{{ ln.product_name }}</div>
+                            {% if ln.sku_code %}<div class="text-[11px] text-slate-500 font-mono" dir="ltr">{{ ln.sku_code }}</div>{% endif %}
+                            {% if invoice.show_batch_expiry and ln.batch_number %}
+                            <div class="text-[11px] text-slate-500">تشغيلة: <span dir="ltr" class="font-mono">{{ ln.batch_number }}</span>{% if ln.expiry_date %} | صلاحية: <span dir="ltr" class="font-mono">{{ ln.expiry_date }}</span>{% endif %}</div>
+                            {% endif %}
+                            {% if invoice.show_condition and ln.condition_ar %}
+                            <div class="text-[11px] text-slate-500">الحالة: {{ ln.condition_ar }}</div>
+                            {% endif %}
+                        </td>
+                        <td class="p-2 text-center font-mono font-bold"><span dir="ltr">{{ ln.quantity|floatformat:0 }}</span></td>
+                        <td class="p-2 text-center font-mono"><span dir="ltr">{{ ln.unit_price|floatformat:2|intcomma }}</span></td>
+                        <td class="p-2 text-center font-mono"><span dir="ltr">{{ ln.subtotal|floatformat:2|intcomma }}</span></td>
+                        <td class="p-2 text-center font-mono">
+                            <span dir="ltr">{{ ln.discount_amount|floatformat:2|intcomma }}</span>
+                            {% if ln.discount_percentage %}<span class="block text-[10px] text-slate-400" dir="ltr">({{ ln.discount_percentage|floatformat:2 }}%)</span>{% endif %}
+                        </td>
+                        <td class="p-2 text-center font-mono">
+                            <span dir="ltr">{{ ln.tax_amount|floatformat:2|intcomma }}</span>
+                            {% if ln.tax_percentage %}<span class="block text-[10px] text-slate-400" dir="ltr">({{ ln.tax_percentage|floatformat:2 }}%)</span>{% endif %}
+                        </td>
+                        <td class="p-2 text-left font-mono font-bold text-slate-900"><span dir="ltr">{{ ln.net_total|floatformat:2|intcomma }}</span> ج.م</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+
+        <!-- Financial Summary (Order-Level Only — No Overall Account Balance) -->
+        <div class="flex justify-end">
+            <div class="w-full sm:w-80 bg-slate-50 rounded-xl border border-slate-200 p-3.5 space-y-1.5">
+                <div class="flex justify-between">
+                    <span class="text-slate-600">الإجمالي قبل الخصم:</span>
+                    <span class="font-mono font-bold"><span dir="ltr">{{ invoice.subtotal|floatformat:2|intcomma }}</span> ج.م</span>
+                </div>
+                {% if invoice.items_discount_total %}
+                <div class="flex justify-between text-rose-700">
+                    <span>خصم الأصناف:</span>
+                    <span class="font-mono font-bold"><span dir="ltr">-{{ invoice.items_discount_total|floatformat:2|intcomma }}</span> ج.م</span>
+                </div>
+                {% endif %}
+                {% if invoice.custom_discount_amount %}
+                <div class="flex justify-between text-rose-700">
+                    <span>خصم إضافي{% if invoice.custom_discount_percentage %} ({{ invoice.custom_discount_percentage|floatformat:2 }}%){% endif %}:</span>
+                    <span class="font-mono font-bold"><span dir="ltr">-{{ invoice.custom_discount_amount|floatformat:2|intcomma }}</span> ج.م</span>
+                </div>
+                {% endif %}
+                {% if invoice.tax_amount %}
+                <div class="flex justify-between">
+                    <span class="text-slate-600">إجمالي الضريبة:</span>
+                    <span class="font-mono font-bold"><span dir="ltr">+{{ invoice.tax_amount|floatformat:2|intcomma }}</span> ج.م</span>
+                </div>
+                {% endif %}
+                {% if invoice.shipping_fees %}
+                <div class="flex justify-between">
+                    <span class="text-slate-600">مصاريف الشحن:</span>
+                    <span class="font-mono font-bold"><span dir="ltr">+{{ invoice.shipping_fees|floatformat:2|intcomma }}</span> ج.م</span>
+                </div>
+                {% endif %}
+                <div class="flex justify-between pt-2 border-t border-slate-300 text-sm font-black text-teal-800">
+                    <span>الإجمالي النهائي:</span>
+                    <span class="font-mono"><span dir="ltr">{{ invoice.grand_total|floatformat:2|intcomma }}</span> ج.م</span>
+                </div>
+                {% if invoice.has_payment_tracking %}
+                <div class="flex justify-between pt-1.5 border-t border-slate-200 text-emerald-700">
+                    <span>إجمالي المسدد / المحصل:</span>
+                    <span class="font-mono font-bold"><span dir="ltr">{{ invoice.total_paid|floatformat:2|intcomma }}</span> ج.م</span>
+                </div>
+                {% if invoice.total_returned %}
+                <div class="flex justify-between text-amber-700">
+                    <span>إجمالي المرتجعات:</span>
+                    <span class="font-mono font-bold"><span dir="ltr">{{ invoice.total_returned|floatformat:2|intcomma }}</span> ج.م</span>
+                </div>
+                {% endif %}
+                <div class="flex justify-between font-extrabold text-slate-900">
+                    <span>المتبقي المستحق على الطلب:</span>
+                    <span class="font-mono"><span dir="ltr">{{ invoice.remaining_due|floatformat:2|intcomma }}</span> ج.م</span>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+
+        {% if invoice.payments %}
+        <div class="space-y-2">
+            <h3 class="font-bold text-slate-800">الدفعات / التحصيلات المرتبطة</h3>
+            <table class="w-full text-right border-collapse border border-slate-200">
+                <thead>
+                    <tr class="bg-slate-50 border-b border-slate-200 font-bold">
+                        <th class="p-2">#</th>
+                        <th class="p-2">التاريخ</th>
+                        <th class="p-2">الخزنة</th>
+                        <th class="p-2">الطريقة</th>
+                        <th class="p-2 text-left">المبلغ</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for p in invoice.payments %}
+                    <tr class="border-b border-slate-100">
+                        <td class="p-2 font-mono" dir="ltr">#{{ p.serial_num }}</td>
+                        <td class="p-2 font-mono" dir="ltr">{{ p.date_str }}</td>
+                        <td class="p-2">{{ p.vault_name }}</td>
+                        <td class="p-2">{{ p.method_ar }}</td>
+                        <td class="p-2 text-left font-mono font-bold"><span dir="ltr">{{ p.amount|floatformat:2|intcomma }}</span> ج.م</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+        {% endif %}
+
+        {% if invoice.notes %}
+        <div class="p-3 bg-slate-50 rounded-xl border border-slate-200">
+            <div class="font-bold text-slate-700 mb-1">ملاحظات:</div>
+            <div class="text-slate-600 whitespace-pre-line">{{ invoice.notes }}</div>
+        </div>
+        {% endif %}
+
+        <!-- Signatures -->
+        <div class="grid grid-cols-3 gap-6 pt-10 text-center border-t border-slate-200">
+            <div><p class="font-bold mb-8">توقيع العميل / المستلم</p><div class="border-b border-dashed border-slate-300 w-32 mx-auto"></div></div>
+            <div><p class="font-bold mb-8">اعتماد الحسابات</p><div class="border-b border-dashed border-slate-300 w-32 mx-auto"></div></div>
+            <div><p class="font-bold mb-8">توقيع المسئول</p><div class="border-b border-dashed border-slate-300 w-32 mx-auto"></div></div>
+        </div>
+    </div>
+
+</body>
+</html>

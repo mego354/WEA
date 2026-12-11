@@ -107,7 +107,7 @@
                     <div>
                         <span class="text-slate-400 block mb-1">نوع الاتفاقية</span>
                         <span class="px-2.5 py-1 rounded-md bg-slate-100 text-slate-800 font-semibold inline-block">
-                            {{ agreement.type.name }}
+                            {% if agreement.type %}{{ agreement.type.name }}{% else %}—{% endif %}
                         </span>
                     </div>
                     <div>
@@ -144,7 +144,7 @@
                 <div class="space-y-3 text-xs">
                     <div>
                         <span class="text-slate-400 block">المنشئ</span>
-                        <span class="font-bold text-slate-800">{{ agreement.created_by.get_full_name|default:agreement.created_by.username }}</span>
+                        <span class="font-bold text-slate-800">{% if agreement.created_by %}{{ agreement.created_by.get_full_name|default:agreement.created_by.username }}{% else %}النظام{% endif %}</span>
                     </div>
                     <div>
                         <span class="text-slate-400 block">تاريخ الإنشاء</span>

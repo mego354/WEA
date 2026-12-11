@@ -45,16 +45,25 @@ if ($DownloadFromPA) {
     Write-Host "`n=== 3. Downloading latest verified backup from PythonAnywhere ===" -ForegroundColor Cyan
     $localDir = Join-Path $RepoRoot "backups\db"
     New-Item -ItemType Directory -Force -Path $localDir | Out-Null
-    $latestRemote = ssh "$PAUser@$PAHost" "ls -1t $PARemoteBackupDir/mysql_*.sql.gz 2>/dev/null | head -n 1"
-    if (-not $latestRemote) {
-        throw "No MySQL backup (.sql.gz) found in $PARemoteBackupDir on $PAHost."
+    $prevEap = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $latestRemote = ssh "$PAUser@$PAHost" "ls -1t $PARemoteBackupDir/mysql_*.sql.gz 2>/dev/null | head -n 1"
+        if ($LASTEXITCODE -ne 0 -or -not $latestRemote) {
+            throw "No MySQL backup (.sql.gz) found in $PARemoteBackupDir on $PAHost."
+        }
+        $latestRemote = ($latestRemote | Select-Object -Last 1).Trim()
+        $fileName = Split-Path -Leaf $latestRemote
+        $BackupFile = Join-Path $localDir $fileName
+        Write-Host "Downloading $latestRemote -> $BackupFile ..."
+        scp "$PAUser@$PAHost`:$latestRemote" "$BackupFile"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Failed to download $latestRemote via scp."
+        }
+        scp "$PAUser@$PAHost`:$latestRemote.sha256" "$BackupFile.sha256"
+    } finally {
+        $ErrorActionPreference = $prevEap
     }
-    $latestRemote = $latestRemote.Trim()
-    $fileName = Split-Path -Leaf $latestRemote
-    $BackupFile = Join-Path $localDir $fileName
-    Write-Host "Downloading $latestRemote -> $BackupFile ..."
-    scp "$PAUser@$PAHost`:$latestRemote" "$BackupFile"
-    scp "$PAUser@$PAHost`:$latestRemote.sha256" "$BackupFile.sha256" 2>$null
 }
 
 if (-not $BackupFile -or -not (Test-Path $BackupFile)) {

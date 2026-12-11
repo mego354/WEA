@@ -609,6 +609,11 @@ class SalesReturnOrderWorkflowTests(TestCase):
         )
         self.cust_acc.current_balance = Decimal('400.00')
         self.cust_acc.save()
+        # These workflow tests verify immediate-settle return behavior when approval is not required.
+        from master_data.models import SalesSettings
+        ss = SalesSettings.get_settings()
+        ss.require_manager_approval = False
+        ss.save(update_fields=['require_manager_approval'])
 
     def test_sales_return_creation_and_quantity_limit(self):
         """Cannot return more than original delivered quantity."""

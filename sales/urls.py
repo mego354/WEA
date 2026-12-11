@@ -7,6 +7,7 @@ urlpatterns = [
     path('export/', views.sales_orders_export, name='sales_orders_export'),
     path('create/', views.sales_order_create, name='sales_order_create'),
     path('<int:pk>/', views.sales_order_detail, name='sales_order_detail'),
+    path('<int:pk>/print/', views.sales_order_print, name='sales_order_print'),
     path('<int:pk>/pdf/', pdf_views.sales_order_pdf, name='sales_order_pdf'),
     path('<int:pk>/edit/', views.sales_order_edit, name='sales_order_edit'),
     path('<int:pk>/delete/', views.sales_order_delete, name='sales_order_delete'),

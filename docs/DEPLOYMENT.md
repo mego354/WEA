@@ -44,7 +44,8 @@ pip install -r requirements.txt
 # 4. Run database migrations
 python manage.py migrate
 
-# 5. Initialize roles, permissions, and territorial areas
+# 5. Initialize roles, permissions, and territorial areas (FRESH LOCAL/DEV DATABASE ONLY)
+# WARNING: Never run setup_permissions or migrate_to_canonical_roles on an existing production database!
 python manage.py setup_permissions
 python manage.py migrate_to_canonical_roles
 python manage.py setup_egypt_areas
@@ -56,6 +57,29 @@ python manage.py collectstatic --noinput
 # 7. Start development server
 python manage.py runserver 0.0.0.0:8000
 ```
+
+### Safe Routine Production Deployment Sequence (Preserves Hosted DB & Settings)
+
+The hosted PythonAnywhere database is the authoritative source for all roles, custom role permissions, `RoleModuleScope`, `RoleNotificationRule`, and singleton settings (`SalesSettings`, `PurchaseSettings`, `LocationSettings`, etc.). Never reset or overwrite it:
+
+```bash
+# 1. Pull latest code (never overwrite hosted DB)
+git pull origin main
+
+# 2. Apply additive schema/data migrations
+python manage.py migrate --noinput
+
+# 3. Non-destructive permission catalog sync (adds missing permissions only; preserves all roles & scopes)
+python manage.py sync_permissions --no-audit
+
+# 4. Additive notification rule seeding (get_or_create only; preserves customized rules)
+python manage.py seed_notification_rules
+
+# 5. Collect static files and reload WSGI
+python manage.py collectstatic --noinput
+```
+
+> **Production Safety Guards**: When `DEBUG=False`, `setup_permissions` (without `--permissions-only`), `migrate_to_canonical_roles`, and `seed_notification_rules --overwrite` all refuse to run unless explicit destructive confirmation flags (`--force-reset-roles --confirm-reset`, `--confirm-destructive`, or `--confirm-overwrite`) are passed.
 
 ---
 

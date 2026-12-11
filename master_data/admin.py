@@ -50,11 +50,10 @@ class CompanyProfileAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
 class LocationSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
     list_display = (
         'tolerance_display', 'max_verified_accuracy', 'verify_visits_badge',
-        'allow_template_distance_override', 'verify_unplanned_visit_distance',
-        'verify_end_visit_distance', 'bypass_reason_mandatory',
-        'distance_bypass_requires_approval', 'require_manager_approval_for_visits',
-        'require_manager_approval_for_agreements',
-        'enable_product_suggestions', 'suggested_products_count'
+        'notify_on_gps_bypass_start_unplanned', 'notify_on_gps_bypass_start_planned',
+        'notify_on_gps_bypass_end', 'duplicate_visit_window_days',
+        'notify_on_duplicate_visit_confirmed', 'bypass_reason_mandatory',
+        'require_manager_approval_for_visits', 'suggested_products_count',
     )
     filter_horizontal = ('suggested_products',)
     exclude = ('roles_can_bypass_distance_creation', 'roles_can_bypass_distance_ending')
@@ -81,6 +80,7 @@ class LocationSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
 class SalesSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
     list_display = (
         'tax_mode', 'default_packaging_unit', 'require_manager_approval',
+        'apply_stock_on_submission', 'apply_financial_on_submission',
         'allow_all_users_to_create'
     )
 
@@ -92,6 +92,7 @@ class SalesSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
 class PurchaseSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
     list_display = (
         'tax_mode', 'default_packaging_unit', 'require_manager_approval',
+        'apply_stock_on_submission', 'apply_financial_on_submission',
         'allow_all_users_to_create'
     )
 
@@ -193,8 +194,9 @@ class PendingStorageDeletionAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
 
 @admin.register(AccountTypeReportGroup)
 class AccountTypeReportGroupAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
-    list_display = ('display_order', 'name', 'code', 'account_types_display', 'is_active', 'updated_at')
-    list_filter = ('is_active',)
+    list_display = ('display_order', 'name', 'code', 'account_types_display', 'default_selected', 'is_active', 'updated_at')
+    list_filter = ('is_active', 'default_selected')
+    list_editable = ('default_selected',)
     search_fields = ('name', 'code')
     ordering = ('display_order', 'id')
 

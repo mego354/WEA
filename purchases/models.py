@@ -70,6 +70,11 @@ class PurchaseOrder(models.Model):
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="approved_purchase_orders", verbose_name="المعتمد")
     approved_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الاعتماد")
     rejection_reason = models.TextField(blank=True, default="", verbose_name="سبب الرفض")
+    stock_posted = models.BooleanField(default=False, db_index=True, verbose_name="تم ترحيل المخزون")
+    stock_posted_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ ترحيل المخزون")
+    financial_posted = models.BooleanField(default=False, db_index=True, verbose_name="تم الترحيل المالي")
+    financial_posted_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الترحيل المالي")
+    posting_policy_snapshot = models.JSONField(default=dict, blank=True, verbose_name="سياسة الترحيل عند التقديم")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإنشاء")
     updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ التحديث")
 
@@ -514,6 +519,11 @@ class PurchaseReturnOrder(models.Model):
     memo = models.OneToOneField(InventoryMemo, on_delete=models.SET_NULL, null=True, blank=True, related_name="purchase_return_order", verbose_name="إذن صرف المخزن")
     dispatched_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ خروج البضاعة من المخزن")
     settled_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الترحيل للحسابات (إثبات إشعار الخصم)")
+    stock_posted = models.BooleanField(default=False, db_index=True, verbose_name="تم ترحيل المخزون")
+    stock_posted_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ ترحيل المخزون")
+    financial_posted = models.BooleanField(default=False, db_index=True, verbose_name="تم الترحيل المالي")
+    financial_posted_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الترحيل المالي")
+    posting_policy_snapshot = models.JSONField(default=dict, blank=True, verbose_name="سياسة الترحيل عند التقديم")
 
     items_count = models.PositiveIntegerField(default=0, verbose_name="عدد الأصناف")
     items_quantity = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="إجمالي الكميات المرتجعة")

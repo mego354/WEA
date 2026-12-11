@@ -83,6 +83,7 @@ class VendorTransaction(models.Model):
     serial = models.PositiveIntegerField(unique=True, db_index=True, verbose_name="رقم الحركة")
     account = models.ForeignKey(VendorAccount, on_delete=models.CASCADE, related_name="transactions", verbose_name="حساب المورد")
     purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.SET_NULL, null=True, blank=True, related_name="vendor_transactions", verbose_name="أمر الشراء المرتبط")
+    purchase_return_order = models.ForeignKey('purchases.PurchaseReturnOrder', on_delete=models.SET_NULL, null=True, blank=True, related_name="vendor_transactions", verbose_name="أمر إرجاع المشتريات المرتبط")
     
     transaction_type = models.CharField(max_length=10, choices=TX_TYPES, verbose_name="نوع القيد")
     reason = models.CharField(max_length=30, choices=REASONS, default='purchase', verbose_name="البيان")

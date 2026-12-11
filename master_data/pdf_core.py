@@ -119,16 +119,79 @@ def _ar_cached(s, escape_xml):
     if not _ARABIC_CHAR_RE.search(s):
         return _xml_escape(s) if escape_xml else s
     reshaped = _ARABIC_RESHAPER.reshape(s)
-    result = get_display(reshaped)
+    result = get_display(reshaped, base_dir="R")
     return _xml_escape(result) if escape_xml else result
 
 
 def ar(text, escape_xml=True):
-    """Reshape and apply BiDi algorithm for Arabic/mixed RTL rendering in ReportLab."""
+    """Reshape and apply BiDi algorithm with explicit RTL base_dir='R' for ReportLab."""
     if text is None:
         return ""
     s = text if isinstance(text, str) else str(text)
     return _ar_cached(s, bool(escape_xml))
+
+
+def ar_multiline(text, font_name=None, font_size=8.5, max_width=None, escape_xml=True):
+    """
+    Line-aware Arabic/BiDi text wrapper for ReportLab Paragraphs.
+    Splits logical text into lines (respecting explicit newlines and word wrapping
+    by actual font metrics) BEFORE applying arabic_reshaper + get_display(base_dir='R')
+    to each visual line so multi-line Arabic paragraphs never wrap in reverse order.
+    """
+    if text is None:
+        return ""
+    raw = str(text)
+    if not raw.strip():
+        return ""
+
+    reg_font, _ = _ensure_arabic_fonts()
+    fname = font_name or reg_font
+    logical_paragraphs = raw.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    visual_lines = []
+
+    for para in logical_paragraphs:
+        if not para.strip():
+            visual_lines.append("")
+            continue
+        if not max_width or max_width <= 0:
+            visual_lines.append(ar(para, escape_xml=escape_xml))
+            continue
+
+        words = para.split(" ")
+        current_line = ""
+        for w in words:
+            candidate = f"{current_line} {w}".strip() if current_line else w
+            try:
+                cand_w = pdfmetrics.stringWidth(ar(candidate, escape_xml=False), fname, font_size)
+            except Exception:
+                cand_w = len(candidate) * font_size * 0.5
+            if cand_w <= max_width or not current_line:
+                current_line = candidate
+            else:
+                visual_lines.append(ar(current_line, escape_xml=escape_xml))
+                current_line = w
+        if current_line:
+            visual_lines.append(ar(current_line, escape_xml=escape_xml))
+
+    return "<br/>".join(visual_lines)
+
+
+def rtl_kv_paragraph(label, value, style, value_is_ltr=False):
+    """
+    Build a ReportLab Paragraph for an Arabic RTL key/value pair.
+    Because ReportLab lays out inline XML runs left-to-right even when alignment=TA_RIGHT,
+    placing the value run BEFORE the bold label+colon run renders visually right-to-left:
+        [value] :[label]   (read right-to-left: label: value)
+    """
+    lbl_text = str(label or "").rstrip(":").strip()
+    lbl_ar = ar(f"{lbl_text}:")
+    if value is None or str(value) == "":
+        val_str = "—"
+    elif value_is_ltr:
+        val_str = _xml_escape(str(value))
+    else:
+        val_str = ar(str(value))
+    return Paragraph(f"{val_str} <b>{lbl_ar}</b>", style)
 
 
 def fmt_money(val):
@@ -137,6 +200,11 @@ def fmt_money(val):
     except Exception:
         d = Decimal("0.00")
     return f"{d:,.2f}"
+
+
+def fmt_money_rtl(val, currency="ج.م"):
+    """Format currency for ReportLab LTR inline runs so '1,000.00 ج.م' reads right-to-left."""
+    return f"{ar(currency)} {fmt_money(val)}"
 
 
 def fmt_qty(val):
@@ -158,7 +226,7 @@ class NumberedCanvas(canvas.Canvas):
         self._footer_user = footer_user
         now_str = timezone.localtime(timezone.now()).strftime("%Y-%m-%d %H:%M")
         if footer_user:
-            self._footer_meta = f"{ar('بواسطة: ' + footer_user, escape_xml=False)}  |  {now_str}"
+            self._footer_meta = f"{now_str}  |  {ar('بواسطة: ' + footer_user, escape_xml=False)}"
         else:
             self._footer_meta = now_str
 
@@ -249,26 +317,29 @@ def _build_header(story, styles, doc_title, doc_number, doc_date_str, include_co
 
     left_lines = [Paragraph(ar(doc_title), styles["title"])]
     if doc_number:
-        left_lines.append(Paragraph(f"<b>{ar('الرقم:')}</b> {_xml_escape(doc_number)}", styles["body"]))
+        left_lines.append(rtl_kv_paragraph("الرقم", doc_number, styles["body"], value_is_ltr=True))
     if doc_date_str:
-        left_lines.append(Paragraph(f"<b>{ar('التاريخ / الفترة:')}</b> {ar(doc_date_str)}", styles["body"]))
+        is_pure_ltr_date = not _ARABIC_CHAR_RE.search(str(doc_date_str))
+        left_lines.append(rtl_kv_paragraph("التاريخ / الفترة", doc_date_str, styles["body"], value_is_ltr=is_pure_ltr_date))
     for k, v in (extra_meta or []):
-        left_lines.append(Paragraph(f"<b>{ar(k)}:</b> {ar(v)}", styles["body"]))
+        is_ltr_val = not _ARABIC_CHAR_RE.search(str(v or ""))
+        left_lines.append(rtl_kv_paragraph(k, v, styles["body"], value_is_ltr=is_ltr_val))
 
     total_w = content_width or (182 * mm)
     left_w = total_w * 0.52
     right_w = total_w - left_w
 
     if include_company_info and company:
+        comp_w = (right_w - 28 * mm) if logo_img else (right_w - 4 * mm)
         comp_lines = [Paragraph(ar(company.company_name), styles["h2"])]
         if company.address:
-            comp_lines.append(Paragraph(ar(company.address), styles["small_muted"]))
+            comp_lines.append(Paragraph(ar_multiline(company.address, font_size=7.5, max_width=comp_w), styles["small_muted"]))
         contact_parts = [p for p in [company.phone, company.email] if p]
         if contact_parts:
-            comp_lines.append(Paragraph(ar(" | ".join(contact_parts)), styles["small_muted"]))
+            comp_lines.append(Paragraph(ar_multiline(" | ".join(contact_parts), font_size=7.5, max_width=comp_w), styles["small_muted"]))
         reg_parts = [p for p in [company.commercial_registry, company.tax_id] if p]
         if reg_parts:
-            comp_lines.append(Paragraph(ar(" | ".join(reg_parts)), styles["small_muted"]))
+            comp_lines.append(Paragraph(ar_multiline(" | ".join(reg_parts), font_size=7.5, max_width=comp_w), styles["small_muted"]))
 
         if logo_img:
             right_cell = Table([[comp_lines, logo_img]], colWidths=[right_w - 26 * mm, 24 * mm])

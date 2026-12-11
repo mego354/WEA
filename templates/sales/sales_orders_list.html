@@ -99,6 +99,7 @@
                 {% for st in selected_statuses %}<input type="hidden" name="status" value="{{ st }}">{% endfor %}
                 {% for ma in selected_main_areas_chips %}<input type="hidden" name="main_area" value="{{ ma.id }}">{% endfor %}
                 {% for br in selected_bricks_chips %}<input type="hidden" name="brick" value="{{ br.id }}">{% endfor %}
+                {% for at in selected_account_types %}<input type="hidden" name="account_type" value="{{ at }}">{% endfor %}
                 {% if active_preset and active_preset != 'all_time' %}<input type="hidden" name="preset" value="{{ active_preset }}">{% endif %}
                 {% if selected_date_from %}<input type="hidden" name="date_from" value="{{ selected_date_from }}">{% endif %}
                 {% if selected_date_to %}<input type="hidden" name="date_to" value="{{ selected_date_to }}">{% endif %}
@@ -290,6 +291,9 @@
 
             <!-- Payment Status (Multi-select) -->
             {% include 'components/choice_multiselect.html' with component_id='sales_payment_status' field_name='payment_status' label='حالة السداد التجارية (اختيار متعدد)' options=payment_status_options selected_items=selected_payment_status_items selected_values=selected_payment_statuses placeholder='اختر حالة السداد...' %}
+
+            <!-- Account Type (Multi-select) -->
+            {% include 'components/account_type_multiselect.html' with component_id='sales_orders' field_name='account_type' available_account_types=account_types selected_account_types=selected_account_types label='نوع الاكونت (اختيار متعدد)' %}
 
             <!-- Area & Brick (Multi-select) -->
             {% url 'contacts_search_areas_api' as sales_areas_url %}

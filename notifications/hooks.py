@@ -82,7 +82,6 @@ AUDIT_ACTION_MAP = {
     'VISIT_CREATED': ('activities.visit_created', 'activities.Visit', 'visit_detail', 'visits_list'),
     'VISIT_APPROVED': ('activities.visit_approved', 'activities.Visit', 'visit_detail', 'visits_list'),
     'VISIT_REJECTED': ('activities.visit_rejected', 'activities.Visit', 'visit_detail', 'visits_list'),
-    'VISIT_DISTANCE_BYPASSED': ('activities.visit_gps_suspicious', 'activities.Visit', 'visit_detail', 'visits_list'),
     'VISIT_RESUBMITTED': ('activities.visit_reapproval_required', 'activities.Visit', 'visit_detail', 'visits_list'),
     'VISIT_PLAN_CREATED': ('activities.plan_submitted', 'activities.VisitPlan', None, 'planned_visits_list'),
     'VISIT_PLAN_APPROVED': ('activities.plan_approved', 'activities.VisitPlan', None, 'planned_visits_list'),

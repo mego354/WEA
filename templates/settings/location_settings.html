@@ -117,6 +117,70 @@
                 <a href="{% url 'roles_list' %}" class="font-bold text-[#27bebe] hover:underline">إدارة الأدوار</a>
             </div>
             {% endif %}
+        </div>
+
+        <!-- Card 3: إشعارات تجاوز GPS -->
+        <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 sm:p-6 space-y-4">
+            <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                <span class="material-symbols-outlined text-[#27bebe] text-lg">notifications_active</span>
+                <span>إشعارات القادة عند تجاوز قيد GPS</span>
+            </h2>
+            <div class="divide-y divide-slate-100">
+                <label class="flex items-center justify-between gap-3 cursor-pointer py-3">
+                    <div>
+                        <span class="text-xs font-bold text-slate-700 block">إشعار عند تجاوز GPS لإنهاء الزيارة</span>
+                        <span class="text-[11px] text-slate-400">مفعّل افتراضياً — يرسل إشعاراً للقادة في نفس النطاق عند إنهاء الزيارة بتجاوز المسافة</span>
+                    </div>
+                    <input type="checkbox" name="notify_on_gps_bypass_end" {% if settings.notify_on_gps_bypass_end %}checked{% endif %} class="sr-only peer">
+                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                </label>
+
+                <label class="flex items-center justify-between gap-3 cursor-pointer py-3">
+                    <div>
+                        <span class="text-xs font-bold text-slate-700 block">إشعار عند تجاوز GPS لبدء زيارة غير مخططة</span>
+                        <span class="text-[11px] text-slate-400">معطّل افتراضياً — يرسل إشعاراً للقادة عند بدء زيارة حرة بتجاوز المسافة</span>
+                    </div>
+                    <input type="checkbox" name="notify_on_gps_bypass_start_unplanned" {% if settings.notify_on_gps_bypass_start_unplanned %}checked{% endif %} class="sr-only peer">
+                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                </label>
+
+                <label class="flex items-center justify-between gap-3 cursor-pointer py-3">
+                    <div>
+                        <span class="text-xs font-bold text-slate-700 block">إشعار عند تجاوز GPS لبدء زيارة مخططة</span>
+                        <span class="text-[11px] text-slate-400">معطّل افتراضياً — يرسل إشعاراً للقادة عند بدء زيارة مخططة بتجاوز المسافة</span>
+                    </div>
+                    <input type="checkbox" name="notify_on_gps_bypass_start_planned" {% if settings.notify_on_gps_bypass_start_planned %}checked{% endif %} class="sr-only peer">
+                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                </label>
+            </div>
+        </div>
+
+        <!-- Card 4: إعدادات تأكيد الزيارة المكررة -->
+        <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 sm:p-6 space-y-4">
+            <input type="hidden" name="duplicate_visit_settings_submitted" value="1">
+            <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
+                <span class="material-symbols-outlined text-[#27bebe] text-lg">content_copy</span>
+                <span>إعدادات تأكيد الزيارة المكررة</span>
+            </h2>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <div>
+                    <label for="id_duplicate_visit_window_days" class="block text-xs font-semibold text-slate-600 mb-1.5">فترة الكشف الخلفية (أيام)</label>
+                    <input id="id_duplicate_visit_window_days" type="number" name="duplicate_visit_window_days" min="1" max="365" value="{{ settings.duplicate_visit_window_days|default:7 }}" required
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe]">
+                    <span class="text-[11px] text-slate-400 mt-1 block">افتراضياً 7 أيام شاملة يوم الزيارة للزيارات المنتهية لنفس المندوب</span>
+                </div>
+                <div>
+                    {% include 'components/account_type_multiselect.html' with component_id='loc_dup_account_types' field_name='duplicate_visit_account_types' available_account_types=account_types selected_account_types=selected_dup_account_types label='أنواع الحسابات الخاضعة لتأكيد التكرار' %}
+                </div>
+            </div>
+            <label class="flex items-center justify-between gap-3 cursor-pointer py-2 border-t border-slate-100">
+                <div>
+                    <span class="text-xs font-bold text-slate-700 block">إشعار القادة عند تأكيد إنشاء زيارة مكررة</span>
+                    <span class="text-[11px] text-slate-400">مفعّل افتراضياً — يرسل إشعاراً للقادة بعد تأكيد المندوب ومتابعة إنشاء الزيارة المكررة</span>
+                </div>
+                <input type="checkbox" name="notify_on_duplicate_visit_confirmed" {% if settings.notify_on_duplicate_visit_confirmed %}checked{% endif %} class="sr-only peer">
+                <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+            </label>
 
             <!-- Save Button -->
             <div class="pt-3 flex items-center justify-end border-t border-slate-100">

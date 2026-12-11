@@ -66,6 +66,10 @@ chmod 600 "${BACKUP_DIR}"/mysql_*.sql.gz "${BACKUP_DIR}"/mysql_*.sha256 2>/dev/n
 echo "=== 6. Applying migrations ==="
 "${VENV_PYTHON}" manage.py migrate --noinput
 
+echo "=== 6b. Safely syncing missing permission definitions (non-destructive) ==="
+"${VENV_PYTHON}" manage.py sync_permissions --no-audit
+"${VENV_PYTHON}" manage.py seed_notification_rules
+
 echo "=== 7. Collecting static files ==="
 "${VENV_PYTHON}" manage.py collectstatic --noinput
 

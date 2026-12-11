@@ -248,10 +248,22 @@
                     <span>إجمالي البنود</span>
                     <span class="font-bold text-slate-900 font-mono">{{ order.subtotal|intcomma }} ج.م</span>
                 </div>
+                {% if order.items_discount_total > 0 %}
+                <div class="flex items-center justify-between text-slate-600">
+                    <span>خصم الأصناف</span>
+                    <span class="font-bold text-rose-600 font-mono">- {{ order.items_discount_total|intcomma }} ج.م</span>
+                </div>
+                {% endif %}
                 {% if order.custom_discount_percentage > 0 %}
                 <div class="flex items-center justify-between text-slate-600">
                     <span>خصم إضافي ({{ order.custom_discount_percentage }}%)</span>
                     <span class="font-bold text-rose-600 font-mono">- {{ order.custom_discount_amount|default:0|intcomma }} ج.م</span>
+                </div>
+                {% endif %}
+                {% if order.tax_amount > 0 %}
+                <div class="flex items-center justify-between text-slate-600">
+                    <span>إجمالي الضريبة</span>
+                    <span class="font-bold text-slate-900 font-mono">+ {{ order.tax_amount|intcomma }} ج.م</span>
                 </div>
                 {% endif %}
                 {% if order.shipping_fees > 0 %}

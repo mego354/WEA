@@ -218,6 +218,12 @@ class SettingsService:
             'verify_end_visit_distance': loc.verify_end_visit_distance,
             'bypass_reason_mandatory': loc.bypass_reason_mandatory,
             'require_manager_approval_for_agreements': loc.require_manager_approval_for_agreements,
+            'notify_on_gps_bypass_start_unplanned': loc.notify_on_gps_bypass_start_unplanned,
+            'notify_on_gps_bypass_start_planned': loc.notify_on_gps_bypass_start_planned,
+            'notify_on_gps_bypass_end': loc.notify_on_gps_bypass_end,
+            'duplicate_visit_window_days': loc.duplicate_visit_window_days,
+            'duplicate_visit_account_types': list(loc.duplicate_visit_account_types or []),
+            'notify_on_duplicate_visit_confirmed': loc.notify_on_duplicate_visit_confirmed,
         }
 
         try:
@@ -238,6 +244,39 @@ class SettingsService:
         loc.bypass_reason_mandatory = data.get('bypass_reason_mandatory') in ('on', '1', 'true', True)
         if 'require_manager_approval_for_agreements' in data or 'distance_governance_submitted' in data:
             loc.require_manager_approval_for_agreements = data.get('require_manager_approval_for_agreements') in ('on', '1', 'true', True)
+
+        if 'distance_governance_submitted' in data or any(
+            k in data for k in (
+                'notify_on_gps_bypass_start_unplanned',
+                'notify_on_gps_bypass_start_planned',
+                'notify_on_gps_bypass_end',
+            )
+        ):
+            loc.notify_on_gps_bypass_start_unplanned = data.get('notify_on_gps_bypass_start_unplanned') in ('on', '1', 'true', True)
+            loc.notify_on_gps_bypass_start_planned = data.get('notify_on_gps_bypass_start_planned') in ('on', '1', 'true', True)
+            loc.notify_on_gps_bypass_end = data.get('notify_on_gps_bypass_end') in ('on', '1', 'true', True)
+
+        if 'duplicate_visit_window_days' in data:
+            try:
+                loc.duplicate_visit_window_days = max(1, min(365, int(data.get('duplicate_visit_window_days', loc.duplicate_visit_window_days))))
+            except (ValueError, TypeError):
+                pass
+
+        if 'duplicate_visit_settings_submitted' in data or 'duplicate_visit_account_types' in data:
+            raw_types = data.getlist('duplicate_visit_account_types') if hasattr(data, 'getlist') else (data.get('duplicate_visit_account_types') or [])
+            if isinstance(raw_types, str):
+                raw_types = [p.strip() for p in raw_types.split(',') if p.strip()]
+            from master_data.classification_service import validate_account_types_list
+            loc.duplicate_visit_account_types = validate_account_types_list(
+                raw_types,
+                allow_empty=True,
+                existing_values=loc.duplicate_visit_account_types or [],
+                field_name='duplicate_visit_account_types',
+                request=request,
+            )
+
+        if 'duplicate_visit_settings_submitted' in data or 'notify_on_duplicate_visit_confirmed' in data:
+            loc.notify_on_duplicate_visit_confirmed = data.get('notify_on_duplicate_visit_confirmed') in ('on', '1', 'true', True)
 
         # Preserve legacy fields unless explicitly supplied in request payload
         for legacy_bool in (
@@ -260,6 +299,12 @@ class SettingsService:
             'verify_end_visit_distance': loc.verify_end_visit_distance,
             'bypass_reason_mandatory': loc.bypass_reason_mandatory,
             'require_manager_approval_for_agreements': loc.require_manager_approval_for_agreements,
+            'notify_on_gps_bypass_start_unplanned': loc.notify_on_gps_bypass_start_unplanned,
+            'notify_on_gps_bypass_start_planned': loc.notify_on_gps_bypass_start_planned,
+            'notify_on_gps_bypass_end': loc.notify_on_gps_bypass_end,
+            'duplicate_visit_window_days': loc.duplicate_visit_window_days,
+            'duplicate_visit_account_types': list(loc.duplicate_visit_account_types or []),
+            'notify_on_duplicate_visit_confirmed': loc.notify_on_duplicate_visit_confirmed,
         }
 
         AuditLogService.log(
@@ -283,10 +328,16 @@ class SettingsService:
         sales = cls.get_sales_settings(force_refresh=True)
         old_values = {
             'require_manager_approval': sales.require_manager_approval,
+            'apply_stock_on_submission': sales.apply_stock_on_submission,
+            'apply_financial_on_submission': sales.apply_financial_on_submission,
         }
 
         # Active configuration fields
         sales.require_manager_approval = data.get('require_manager_approval') in ('on', '1', 'true', True)
+        if 'apply_stock_on_submission' in data or 'submission_posting_submitted' in data:
+            sales.apply_stock_on_submission = data.get('apply_stock_on_submission') in ('on', '1', 'true', True)
+        if 'apply_financial_on_submission' in data or 'submission_posting_submitted' in data:
+            sales.apply_financial_on_submission = data.get('apply_financial_on_submission') in ('on', '1', 'true', True)
         if data.get('tax_mode'):
             sales.tax_mode = data.get('tax_mode')
         if data.get('default_packaging_unit'):
@@ -307,6 +358,8 @@ class SettingsService:
 
         new_values = {
             'require_manager_approval': sales.require_manager_approval,
+            'apply_stock_on_submission': sales.apply_stock_on_submission,
+            'apply_financial_on_submission': sales.apply_financial_on_submission,
         }
 
         AuditLogService.log(
@@ -330,10 +383,16 @@ class SettingsService:
         purch = cls.get_purchase_settings(force_refresh=True)
         old_values = {
             'require_manager_approval': purch.require_manager_approval,
+            'apply_stock_on_submission': purch.apply_stock_on_submission,
+            'apply_financial_on_submission': purch.apply_financial_on_submission,
         }
 
         # Active configuration fields
         purch.require_manager_approval = data.get('require_manager_approval') in ('on', '1', 'true', True)
+        if 'apply_stock_on_submission' in data or 'submission_posting_submitted' in data:
+            purch.apply_stock_on_submission = data.get('apply_stock_on_submission') in ('on', '1', 'true', True)
+        if 'apply_financial_on_submission' in data or 'submission_posting_submitted' in data:
+            purch.apply_financial_on_submission = data.get('apply_financial_on_submission') in ('on', '1', 'true', True)
         if data.get('tax_mode'):
             purch.tax_mode = data.get('tax_mode')
         if data.get('default_packaging_unit'):
@@ -353,6 +412,8 @@ class SettingsService:
 
         new_values = {
             'require_manager_approval': purch.require_manager_approval,
+            'apply_stock_on_submission': purch.apply_stock_on_submission,
+            'apply_financial_on_submission': purch.apply_financial_on_submission,
         }
 
         AuditLogService.log(

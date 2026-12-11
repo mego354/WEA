@@ -13,9 +13,30 @@ from django.db import transaction
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
+from openpyxl.worksheet.views import Selection
 
 # Security: Characters that can trigger formula execution in spreadsheet software
 FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
+
+
+def apply_safe_freeze_panes(ws, cell_coord, is_first_sheet=False):
+    """
+    Apply freeze_panes with valid, cross-version Excel OpenXML metadata.
+
+    openpyxl 3.1.x sets `<pane ySplit=... topLeftCell=cell_coord activePane="bottomLeft" state="frozen"/>`
+    while leaving `<selection pane="bottomLeft" activeCell="A1" sqref="A1"/>` (inside the frozen top pane)
+    and omitting `sheetView.topLeftCell="A1"`. Under RTL (`rightToLeft="1"`) and merged banner rows,
+    different Excel builds misinterpret that invalid selection and freeze/scroll inconsistently.
+    """
+    sv = ws.views.sheetView[0]
+    sv.tabSelected = True if is_first_sheet else None
+    if not cell_coord:
+        return
+
+    ws.freeze_panes = cell_coord
+    sv.topLeftCell = "A1"
+    active_pane = sv.pane.activePane if getattr(sv, 'pane', None) and sv.pane.activePane else "bottomLeft"
+    sv.selection = [Selection(pane=active_pane, activeCell=cell_coord, sqref=cell_coord)]
 
 
 def sanitize_excel_cell(val):
@@ -134,7 +155,7 @@ def export_to_excel_response(
         cell.alignment = header_alignment
         cell.border = cell_border
     ws.row_dimensions[header_row_idx].height = 28
-    ws.freeze_panes = f"A{header_row_idx + 1}"
+    apply_safe_freeze_panes(ws, f"A{header_row_idx + 1}", is_first_sheet=True)
 
     # Write Data Rows
     row_idx = header_row_idx + 1
@@ -427,6 +448,7 @@ def export_multisheet_excel_response(
         ws = wb.create_sheet(title=title_candidate)
         ws.sheet_view.rightToLeft = True
         ws.views.sheetView[0].showGridLines = True
+        ws.views.sheetView[0].tabSelected = True if idx == 1 else None
 
         stacked_sections = spec.get('stacked_sections')
         columns = spec.get('columns') or []
@@ -614,7 +636,7 @@ def export_multisheet_excel_response(
 
             for col_idx, width_val in enumerate(col_widths, start=1):
                 ws.column_dimensions[get_column_letter(col_idx)].width = max(12, min(width_val, 50))
-            ws.freeze_panes = "A4"
+            apply_safe_freeze_panes(ws, "A4", is_first_sheet=(idx == 1))
             ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
             ws.page_setup.paperSize = ws.PAPERSIZE_A4
             ws.sheet_properties.pageSetUpPr.fitToPage = True
@@ -694,7 +716,7 @@ def export_multisheet_excel_response(
 
         # Freeze ONLY when header sits near top of sheet so detailed data is never hidden
         if header_row_idx <= 8:
-            ws.freeze_panes = f"A{header_row_idx + 1}"
+            apply_safe_freeze_panes(ws, f"A{header_row_idx + 1}", is_first_sheet=(idx == 1))
 
         _ms_align_cache = {}
 

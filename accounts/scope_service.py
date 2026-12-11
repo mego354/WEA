@@ -703,7 +703,14 @@ class ScopeResolutionService:
         # 7b. Sales: CustomerTransaction
         elif m_name == 'customertransaction':
             if scope == 'own':
-                return queryset.filter(created_by=user).distinct()
+                return queryset.filter(
+                    Q(created_by=user) |
+                    Q(account__customer__created_by=user) |
+                    Q(account__customer__assigned_team=user) |
+                    Q(account__customer__sales_orders__created_by=user) |
+                    Q(account__customer__sales_return_orders__created_by=user) |
+                    Q(account__customer__collections__created_by=user)
+                ).distinct()
             elif scope == 'brick':
                 if not user_bricks.exists():
                     return queryset.none()

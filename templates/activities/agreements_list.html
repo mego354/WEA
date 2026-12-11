@@ -206,7 +206,7 @@
                         </td>
                         <td data-col="type" class="py-3 px-4">
                             <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[11px] font-semibold">
-                                {{ a.type.name }}
+                                {% if a.type %}{{ a.type.name }}{% else %}—{% endif %}
                             </span>
                         </td>
                         <td data-col="amount" class="py-3 px-4 font-bold text-slate-900 font-mono">
@@ -216,7 +216,7 @@
                             {{ a.date|date:"d/m/Y" }}
                         </td>
                         <td data-col="creator" class="py-3 px-4 text-slate-600">
-                            {{ a.created_by.get_full_name|default:a.created_by.username }}
+                            {% if a.created_by %}{{ a.created_by.get_full_name|default:a.created_by.username }}{% else %}النظام{% endif %}
                         </td>
                         <td data-col="status" class="py-3 px-4 text-center">
                             <span class="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border {{ a.status_badge_class }}">

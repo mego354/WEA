@@ -93,9 +93,12 @@ def execute_report(request, report_def):
     if coverage_tab not in ('visited', 'unvisited', 'all'):
         coverage_tab = 'all'
 
-    raw_groups = request.GET.getlist('export_groups')
+    raw_groups = request.GET.getlist('export_groups') or request.GET.getlist('account_groups')
+    has_explicit_group_selection = bool(
+        raw_groups or request.GET.get('groups_selective') in ('1', 'true', 'yes')
+    )
     selected_export_groups = None
-    if raw_groups or request.GET.get('groups_selective') in ('1', 'true', 'yes'):
+    if has_explicit_group_selection:
         expanded = []
         for g in raw_groups:
             for part in str(g).split(','):
@@ -103,6 +106,23 @@ def execute_report(request, report_def):
                 if part:
                     expanded.append(part)
         selected_export_groups = expanded
+    elif 'account_groups' in enabled_filter_keys:
+        # Apply configured default_selected groups from AccountTypeReportGroup + unclassified default
+        default_keys = list(rf.get('default_group_keys') or [])
+        all_possible_keys = [str(g.id) for g in (rf.get('active_groups') or [])] + ['unclassified']
+        selected_export_groups = default_keys
+        if set(default_keys) != set(all_possible_keys):
+            rf['export_group_keys'] = default_keys
+            rf['export_groups_selective'] = True
+            rf['export_groups_empty'] = len(default_keys) == 0
+            # Keep filter_summary accurate when defaults restrict the groups
+            if rf['export_groups_empty']:
+                suffix = "مجموعات الحسابات: لا يوجد (0 محددة)"
+            else:
+                g_map = {str(g.id): g.name for g in (rf.get('active_groups') or [])}
+                g_map['unclassified'] = 'أنواع أخرى غير مصنفة'
+                suffix = "مجموعات الحسابات: " + "، ".join(g_map.get(k, k) for k in default_keys)
+            rf['filter_summary'] = f"{rf['filter_summary']} | {suffix}" if rf.get('filter_summary') else suffix
 
     sections_out = []
     ready = len(missing_filters) == 0

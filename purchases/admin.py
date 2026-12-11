@@ -56,7 +56,9 @@ class PurchaseOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
     readonly_fields = (
         'serial_num', 'order_number', 'supplier', 'target_warehouse', 'order_date',
         'expected_delivery_date', 'due_date', 'status', 'payment_status', 'delivery_address',
-        'memo', 'stocked_at', 'invoiced_at', 'items_count', 'items_quantity',
+        'memo', 'stocked_at', 'invoiced_at',
+        'stock_posted', 'stock_posted_at', 'financial_posted', 'financial_posted_at', 'posting_policy_snapshot',
+        'items_count', 'items_quantity',
         'subtotal', 'items_discount_total', 'custom_discount_percentage', 'custom_discount_amount',
         'tax_amount', 'shipping_fees', 'grand_total', 'approved_by', 'approved_at',
         'rejection_reason', 'created_by', 'updated_by', 'created_at', 'updated_at',
@@ -71,7 +73,10 @@ class PurchaseOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
             'fields': ('serial_num', 'order_number', 'supplier', 'target_warehouse', 'order_date', 'expected_delivery_date', 'status', 'is_hold')
         }),
         ('التوصيل والاستلام', {
-            'fields': ('delivery_address', 'delivery_agent', 'delivery_time', 'memo', 'stocked_at')
+            'fields': (
+                'delivery_address', 'delivery_agent', 'delivery_time', 'memo', 'stocked_at', 'invoiced_at',
+                'stock_posted', 'stock_posted_at', 'financial_posted', 'financial_posted_at', 'posting_policy_snapshot',
+            )
         }),
         ('القيم المالية والخصومات', {
             'fields': ('items_count', 'items_quantity', 'subtotal', 'items_discount_total', 'custom_discount_percentage', 'custom_discount_amount', 'tax_amount', 'shipping_fees', 'grand_total')
@@ -152,7 +157,9 @@ class PurchaseReturnOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdm
     inlines = [PurchaseReturnOrderItemInline]
     readonly_fields = (
         'serial_num', 'order_number', 'purchase_order', 'supplier', 'warehouse', 'order_date',
-        'status', 'memo', 'items_count', 'items_quantity', 'subtotal', 'tax_amount', 'grand_total',
+        'status', 'memo', 'stock_posted', 'stock_posted_at',
+        'financial_posted', 'financial_posted_at', 'posting_policy_snapshot',
+        'items_count', 'items_quantity', 'subtotal', 'tax_amount', 'grand_total',
         'approved_by', 'approved_at', 'created_by', 'updated_by', 'created_at', 'updated_at',
     )
 

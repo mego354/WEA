@@ -12,8 +12,17 @@ from master_data.validation_utils import parse_positive_integer_quantity, parse_
 
 
 def find_existing_purchase_order_transaction(order: PurchaseOrder, account: VendorAccount = None):
-    """Finds an already-posted VendorTransaction(reason='purchase') for this PurchaseOrder."""
-    tx = VendorTransaction.objects.filter(purchase_order=order, reason='purchase', transaction_type='credit').order_by('id').first()
+    """Finds an active (non-reversed) VendorTransaction(reason='purchase') for this PurchaseOrder."""
+    tx = (
+        VendorTransaction.objects.filter(
+            purchase_order=order,
+            reason='purchase',
+            transaction_type='credit',
+            is_reversed=False,
+        )
+        .order_by('id')
+        .first()
+    )
     if tx:
         return tx
     if account is None:
@@ -22,14 +31,33 @@ def find_existing_purchase_order_transaction(order: PurchaseOrder, account: Vend
         return None
     raw_key = order.order_number.lstrip('#').strip()
     pat = re.compile(r'(^|[^\dA-Za-z])(#?' + re.escape(raw_key) + r')($|[^\dA-Za-z])')
-    for cand in VendorTransaction.objects.filter(account=account, reason='purchase', description__icontains=raw_key).order_by('id'):
+    for cand in VendorTransaction.objects.filter(
+        account=account,
+        purchase_order__isnull=True,
+        reason='purchase',
+        transaction_type='credit',
+        is_reversed=False,
+        description__icontains=raw_key,
+    ).order_by('id'):
         if pat.search(cand.description or ''):
             return cand
     return None
 
 
 def find_existing_purchase_return_transaction(return_order: PurchaseReturnOrder, account: VendorAccount = None):
-    """Finds an already-posted VendorTransaction(reason in purchase_return/purchase_returns) for this PurchaseReturnOrder."""
+    """Finds an active (non-reversed) VendorTransaction(reason in purchase_return/purchase_returns) for this PurchaseReturnOrder."""
+    tx = (
+        VendorTransaction.objects.filter(
+            purchase_return_order=return_order,
+            reason__in=['purchase_returns', 'purchase_return'],
+            transaction_type='debit',
+            is_reversed=False,
+        )
+        .order_by('id')
+        .first()
+    )
+    if tx:
+        return tx
     if account is None:
         account = VendorAccount.objects.filter(supplier=return_order.supplier).first()
     if not account or not return_order.order_number:
@@ -38,7 +66,10 @@ def find_existing_purchase_return_transaction(return_order: PurchaseReturnOrder,
     pat = re.compile(r'(^|[^\dA-Za-z])(#?' + re.escape(raw_key) + r')($|[^\dA-Za-z])')
     for cand in VendorTransaction.objects.filter(
         account=account,
+        purchase_return_order__isnull=True,
         reason__in=['purchase_returns', 'purchase_return'],
+        transaction_type='debit',
+        is_reversed=False,
         description__icontains=raw_key,
     ).order_by('id'):
         if pat.search(cand.description or ''):
@@ -118,7 +149,15 @@ class PurchaseOrderService:
         pur_settings = PurchaseSettings.get_settings()
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
         is_approver = is_super or has_perm_or_admin(user, 'purchases:orders/approve')
-        needs_approval = bool(getattr(pur_settings, 'require_manager_approval', False)) and not is_approver
+        require_approval = bool(getattr(pur_settings, 'require_manager_approval', False))
+        apply_stock_on_sub = bool(getattr(pur_settings, 'apply_stock_on_submission', False))
+        apply_fin_on_sub = bool(getattr(pur_settings, 'apply_financial_on_submission', False))
+        needs_approval = require_approval and not is_approver
+        policy_snapshot = {
+            'apply_stock_on_submission': apply_stock_on_sub,
+            'apply_financial_on_submission': apply_fin_on_sub,
+            'require_manager_approval': require_approval,
+        }
 
         now_dt = timezone.now()
         order = PurchaseOrder.objects.create(
@@ -137,8 +176,11 @@ class PurchaseOrderService:
             payment_status='credit',
             approved_by=None if needs_approval else user,
             approved_at=None if needs_approval else now_dt,
-            stocked_at=None if needs_approval else now_dt,
-            invoiced_at=None if needs_approval else now_dt,
+            stocked_at=None,
+            invoiced_at=None,
+            stock_posted=False,
+            financial_posted=False,
+            posting_policy_snapshot=policy_snapshot,
         )
 
         for idx, itm in enumerate(items_data, start=1):
@@ -157,7 +199,13 @@ class PurchaseOrderService:
         order.recalculate_totals()
 
         if not needs_approval:
-            PurchaseOrderService._post_order_stock_and_ledger(order, user)
+            PurchaseOrderService._post_stock(order, user)
+            PurchaseOrderService._post_financials(order, user)
+        else:
+            if apply_stock_on_sub:
+                PurchaseOrderService._post_stock(order, user)
+            if apply_fin_on_sub:
+                PurchaseOrderService._post_financials(order, user)
 
         from activities.models import ApprovalAuditLog
         ApprovalAuditLog.objects.create(
@@ -297,7 +345,7 @@ class PurchaseOrderService:
         old_custom_disc = order.custom_discount_percentage
         old_shipping = order.shipping_fees
         old_notes = order.notes or ''
-        was_stocked = bool(order.memo_id) or order.status in ('picked', 'settled')
+        was_stocked = bool(order.stock_posted) or bool(order.memo_id) or order.status in ('picked', 'settled')
         active_credit_txs = list(
             order.vendor_transactions.filter(
                 transaction_type='credit',
@@ -305,7 +353,7 @@ class PurchaseOrderService:
                 is_reversed=False,
             )
         )
-        was_invoiced = bool(active_credit_txs) or order.status == 'settled'
+        was_invoiced = bool(order.financial_posted) or bool(active_credit_txs) or order.status == 'settled'
 
         old_items = list(order.items.select_related('product'))
         old_qty_by_prod = {}
@@ -614,7 +662,7 @@ class PurchaseOrderService:
         if order.return_orders.exclude(status='cancelled').exists():
             raise ValidationError("لا يمكن حذف أمر الشراء لوجود أوامر إرجاع مسجلة عليه. يجب حذف أو إلغاء المرتجعات أولاً.")
 
-        was_stocked = bool(order.memo_id) or order.status in ('picked', 'settled')
+        was_stocked = bool(order.stock_posted) or bool(order.memo_id) or order.status in ('picked', 'settled')
         active_credit_txs = list(
             order.vendor_transactions.filter(
                 transaction_type='credit',
@@ -622,7 +670,7 @@ class PurchaseOrderService:
                 is_reversed=False,
             )
         )
-        was_invoiced = bool(active_credit_txs) or order.status == 'settled'
+        was_invoiced = bool(order.financial_posted) or bool(active_credit_txs) or order.status == 'settled'
 
         # 1. Verify warehouse stock (aggregated per product, using qty_available) and reverse ONLY if posted
         if was_stocked and order.target_warehouse:
@@ -735,64 +783,94 @@ class PurchaseOrderService:
         return order
 
     @staticmethod
-    def _post_order_stock_and_ledger(order: PurchaseOrder, user):
+    def _next_unique_memo_number(base_number: str) -> str:
+        candidate = base_number
+        suffix = 2
+        while InventoryMemo.objects.filter(memo_number=candidate).exists():
+            candidate = f"{base_number}-R{suffix}"
+            suffix += 1
+        return candidate
+
+    @staticmethod
+    def _post_stock(order: PurchaseOrder, user):
         """
-        Centralized, idempotent automatic posting for PurchaseOrder:
-        1. Receives stock & creates inward InventoryMemo ONLY if order.memo is None.
-        2. Posts VendorTransaction(reason='purchase') + VendorInstallment ONLY if not already posted.
+        Idempotent inward stock posting for PurchaseOrder:
+        - Locks stocks canonically via InventoryMemoService.lock_stocks_canonical.
+        - Creates inward InventoryMemo + InventoryMemoItems.
+        - Increments qty_on_hand, updates WAC, and updates InventoryLot.
+        - Sets order.memo, order.stocked_at, order.stock_posted=True, order.stock_posted_at.
+        """
+        from inventory.services import InventoryMemoService
+
+        if order.stock_posted and order.memo_id:
+            return order.memo
+
+        now_dt = timezone.now()
+        items = list(order.items.select_related('product'))
+        if not items:
+            return None
+
+        product_map = {item.product_id: item.product for item in items}
+        keys = [(order.target_warehouse_id, item.product_id) for item in items]
+        stocks_map = InventoryMemoService.lock_stocks_canonical(keys, product_map=product_map)
+
+        memo_number = PurchaseOrderService._next_unique_memo_number(f"MEMO-IN-{order.serial_num}")
+        memo = InventoryMemo.objects.create(
+            memo_number=memo_number,
+            memo_type='inward',
+            warehouse=order.target_warehouse,
+            statement=f"إذن إضافة استلام أمر مشتريات #{order.order_number}",
+            status='applied',
+            applied_at=now_dt,
+            created_by=user,
+        )
+
+        for item in items:
+            InventoryMemoItem.objects.create(
+                memo=memo,
+                product=item.product,
+                quantity=item.quantity,
+                unit_cost=item.unit_price,
+                batch_number=item.product_batch_number,
+                expiry_date=item.product_expiry_date,
+            )
+            stock = stocks_map[(order.target_warehouse_id, item.product_id)]
+            stock_qty = Decimal(str(stock.qty_on_hand or '0'))
+            stock_cost = Decimal(str(stock.product_cost or '0'))
+            item_qty = Decimal(str(item.quantity))
+            item_price = Decimal(str(item.unit_price))
+            new_total_qty = stock_qty + item_qty
+            if new_total_qty > 0:
+                weighted_avg_cost = (stock_qty * stock_cost + item_qty * item_price) / new_total_qty
+                stock.product_cost = weighted_avg_cost.quantize(Decimal('0.01'))
+            stock.qty_on_hand = new_total_qty
+            stock.save(update_fields=['qty_on_hand', 'product_cost', 'updated_at'])
+            if item.product_batch_number or item.product_expiry_date:
+                lot, _ = InventoryLot.objects.select_for_update().get_or_create(
+                    stock=stock,
+                    batch_number=item.product_batch_number or "DEFAULT",
+                    expiry_date=item.product_expiry_date,
+                    defaults={'quantity': Decimal('0.00')}
+                )
+                lot.quantity += item.quantity
+                lot.save(update_fields=['quantity'])
+
+        order.memo = memo
+        order.stocked_at = order.stocked_at or now_dt
+        order.stock_posted = True
+        order.stock_posted_at = order.stock_posted_at or now_dt
+        order.save(update_fields=['memo', 'stocked_at', 'stock_posted', 'stock_posted_at'])
+        return memo
+
+    @staticmethod
+    def _post_financials(order: PurchaseOrder, user):
+        """
+        Idempotent financial posting for PurchaseOrder:
+        - Locks VendorAccount via select_for_update().
+        - Creates credit VendorTransaction(reason='purchase') + VendorInstallment if not already posted.
+        - Sets order.invoiced_at, order.financial_posted=True, order.financial_posted_at.
         """
         now_dt = timezone.now()
-        if not order.memo_id:
-            memo_number = f"MEMO-IN-{order.serial_num}"
-            memo, created_memo = InventoryMemo.objects.get_or_create(
-                memo_number=memo_number,
-                defaults={
-                    'memo_type': 'inward',
-                    'warehouse': order.target_warehouse,
-                    'statement': f"إذن إضافة استلام أمر مشتريات #{order.order_number}",
-                    'status': 'applied',
-                    'applied_at': now_dt,
-                    'created_by': user,
-                }
-            )
-            if created_memo:
-                for item in order.items.select_related('product'):
-                    InventoryMemoItem.objects.create(
-                        memo=memo,
-                        product=item.product,
-                        quantity=item.quantity,
-                        unit_cost=item.unit_price,
-                        batch_number=item.product_batch_number,
-                        expiry_date=item.product_expiry_date,
-                    )
-                    stock, _ = InventoryStock.objects.select_for_update().get_or_create(
-                        warehouse=order.target_warehouse,
-                        product=item.product,
-                        defaults={'product_cost': item.unit_price, 'qty_on_hand': Decimal('0.00'), 'qty_reserved': Decimal('0.00')}
-                    )
-                    stock_qty = Decimal(str(stock.qty_on_hand or '0'))
-                    stock_cost = Decimal(str(stock.product_cost or '0'))
-                    item_qty = Decimal(str(item.quantity))
-                    item_price = Decimal(str(item.unit_price))
-                    new_total_qty = stock_qty + item_qty
-                    if new_total_qty > 0:
-                        weighted_avg_cost = (stock_qty * stock_cost + item_qty * item_price) / new_total_qty
-                        stock.product_cost = weighted_avg_cost.quantize(Decimal('0.01'))
-                    stock.qty_on_hand = new_total_qty
-                    stock.save(update_fields=['qty_on_hand', 'product_cost', 'updated_at'])
-                    if item.product_batch_number or item.product_expiry_date:
-                        lot, _ = InventoryLot.objects.get_or_create(
-                            stock=stock,
-                            batch_number=item.product_batch_number or "DEFAULT",
-                            expiry_date=item.product_expiry_date,
-                            defaults={'quantity': Decimal('0.00')}
-                        )
-                        lot.quantity += item.quantity
-                        lot.save(update_fields=['quantity'])
-            order.memo = memo
-            order.stocked_at = order.stocked_at or now_dt
-            order.save(update_fields=['memo', 'stocked_at'])
-
         account = VendorAccount.get_or_create_for_supplier(order.supplier)
         account = VendorAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_purchase_order_transaction(order, account=account)
@@ -824,15 +902,147 @@ class PurchaseOrderService:
             account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
         else:
             tx = existing_tx
+
         order.invoiced_at = order.invoiced_at or now_dt
+        order.financial_posted = True
+        order.financial_posted_at = order.financial_posted_at or now_dt
+        order.save(update_fields=['invoiced_at', 'financial_posted', 'financial_posted_at'])
         return tx
+
+    @staticmethod
+    def _reverse_stock(order: PurchaseOrder, user):
+        """
+        Idempotent inward stock reversal for PurchaseOrder:
+        - Verifies qty_available >= qty for every item before modifying stock (never creates negative stock).
+        - Decrements qty_on_hand & InventoryLot, marks memo reversed, clears stock_posted flags.
+        """
+        from inventory.services import InventoryMemoService
+
+        if not order.stock_posted and not order.memo_id:
+            return False
+
+        items = list(order.items.select_related('product'))
+        qty_by_prod = {}
+        lot_by_key = {}
+        product_map = {}
+        for item in items:
+            product_map[item.product_id] = item.product
+            qty_by_prod[item.product_id] = qty_by_prod.get(item.product_id, Decimal('0.00')) + item.quantity
+            if item.product_batch_number or item.product_expiry_date:
+                lk = (item.product_id, (item.product_batch_number or '').strip() or "DEFAULT", item.product_expiry_date)
+                lot_by_key[lk] = lot_by_key.get(lk, Decimal('0.00')) + item.quantity
+
+        wh_id = order.memo.warehouse_id if order.memo_id else order.target_warehouse_id
+        keys = [(wh_id, pid) for pid in qty_by_prod.keys()]
+        stocks_map = InventoryMemoService.lock_stocks_canonical(keys, product_map=product_map)
+
+        for pid, qty in sorted(qty_by_prod.items()):
+            st = stocks_map[(wh_id, pid)]
+            if st.qty_available < qty:
+                raise ValidationError(
+                    f"لا يمكن عكس استلام الصنف '{product_map[pid].name}' لأن الرصيد المتاح بالمخزن "
+                    f"({st.qty_available:,.0f}) أقل من الكمية المطلوب خصمها ({qty:,.0f}) بسبب صرف جزء منه مسبقاً."
+                )
+
+        for pid, qty in sorted(qty_by_prod.items()):
+            st = stocks_map[(wh_id, pid)]
+            st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand - qty)
+            st.save(update_fields=['qty_on_hand', 'updated_at'])
+
+        for (pid, batch, exp), lqty in sorted(lot_by_key.items()):
+            st = stocks_map[(wh_id, pid)]
+            lot = InventoryLot.objects.select_for_update().filter(
+                stock=st, batch_number=batch, expiry_date=exp
+            ).first()
+            if lot:
+                lot.quantity = max(Decimal('0.00'), lot.quantity - lqty)
+                lot.save(update_fields=['quantity'])
+
+        if order.memo_id:
+            memo = order.memo
+            memo.status = 'reversed'
+            memo.save(update_fields=['status'])
+
+        order.memo = None
+        order.stocked_at = None
+        order.stock_posted = False
+        order.stock_posted_at = None
+        order.save(update_fields=['memo', 'stocked_at', 'stock_posted', 'stock_posted_at'])
+        return True
+
+    @staticmethod
+    def _reverse_financials(order: PurchaseOrder, user, reason_text: str = ""):
+        """
+        Idempotent financial reversal for PurchaseOrder:
+        - Blocks if active vendor payments or partially settled installments exist.
+        - Marks original credit VendorTransaction as reversed, posts compensating debit transaction,
+          closes open installments, updates VendorAccount.current_balance, and clears financial_posted flags.
+        """
+        if order.vendor_payments.filter(is_reversed=False).exists():
+            raise ValidationError(
+                "لا يمكن عكس الفاتورة لوجود سندات صرف فعالة مرتبطة بأمر الشراء. يرجى عكس سندات الصرف أولاً."
+            )
+
+        account = VendorAccount.get_or_create_for_supplier(order.supplier)
+        account = VendorAccount.objects.select_for_update().get(pk=account.pk)
+        tx = find_existing_purchase_order_transaction(order, account=account)
+        if tx is None and not order.financial_posted and not order.invoiced_at:
+            return False
+
+        if tx:
+            tx = VendorTransaction.objects.select_for_update().get(pk=tx.pk)
+            if tx.installments.filter(closed_amount__gt=Decimal('0.00')).exists():
+                raise ValidationError(
+                    "لا يمكن عكس الفاتورة لوجود مدفوعات مسجلة ومخصصة لها. يرجى إلغاء تسوية المدفوعات أولاً."
+                )
+
+            reversal_amount = tx.credit
+            reversal_balance = account.current_balance - reversal_amount
+            reversal_tx = VendorTransaction.objects.create(
+                account=account,
+                purchase_order=order,
+                transaction_type='debit',
+                reason='adjustment',
+                transaction_date=timezone.now().date(),
+                credit=Decimal('0.00'),
+                debit=reversal_amount,
+                running_balance=reversal_balance,
+                description=reason_text or f"إلغاء فاتورة مشتريات {order.order_number}",
+                created_by=user,
+            )
+            tx.is_reversed = True
+            tx.reversal_transaction = reversal_tx
+            tx.save(update_fields=['is_reversed', 'reversal_transaction'])
+
+            tx.installments.filter(is_settled=False).update(
+                open_amount=Decimal('0.00'),
+                is_settled=True,
+            )
+
+            account.current_balance = reversal_balance
+            account.save(update_fields=['current_balance', 'updated_at'])
+
+        order.invoiced_at = None
+        order.financial_posted = False
+        order.financial_posted_at = None
+        order.save(update_fields=['invoiced_at', 'financial_posted', 'financial_posted_at'])
+        return True
+
+    @staticmethod
+    def _post_order_stock_and_ledger(order: PurchaseOrder, user):
+        """
+        Centralized, idempotent automatic posting for PurchaseOrder:
+        1. Receives stock & creates inward InventoryMemo ONLY if not already posted.
+        2. Posts VendorTransaction(reason='purchase') + VendorInstallment ONLY if not already posted.
+        """
+        PurchaseOrderService._post_stock(order, user)
+        return PurchaseOrderService._post_financials(order, user)
 
     @staticmethod
     @transaction.atomic
     def approve_order(order: PurchaseOrder, user, notes=""):
         """
-        Approves purchase order with anti-self-approval and automatically executes
-        warehouse stock receipt and supplier ledger posting directly to 'settled'.
+        Approves purchase order and posts any unposted stock and/or financial effects idempotently.
         """
         order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
         if order.status not in ['pending', 'rejected']:
@@ -843,7 +1053,8 @@ class PurchaseOrderService:
             raise ValidationError("ليس لديك صلاحية اعتماد أوامر الشراء.")
 
         status_before = order.status
-        tx = PurchaseOrderService._post_order_stock_and_ledger(order, user)
+        PurchaseOrderService._post_stock(order, user)
+        tx = PurchaseOrderService._post_financials(order, user)
         order.status = 'settled'
         order.approved_by = user
         order.approved_at = timezone.now()
@@ -878,15 +1089,28 @@ class PurchaseOrderService:
     @staticmethod
     @transaction.atomic
     def reject_order(order: PurchaseOrder, user, reason=""):
-        """Rejects purchase order with mandatory rejection reason and audit trail."""
+        """Rejects pending purchase order, safely reversing any submission-posted stock/financials."""
+        order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
         from accounts.permissions import has_perm_or_admin
         if not has_perm_or_admin(user, 'purchases:orders/approve'):
             raise ValidationError("عذراً، لا تملك صلاحية رفض أوامر الشراء.")
+        if order.status != 'pending':
+            raise ValidationError(f"لا يمكن رفض أمر شراء بحالة: {order.status_label_ar}")
         reason = (reason or '').strip()
         if not reason:
             raise ValidationError("يرجى توضيح سبب رفض أمر الشراء لتوجيه مسؤول المشتريات.")
 
+        if order.return_orders.exclude(status__in=['cancelled', 'rejected']).exists():
+            raise ValidationError("لا يمكن رفض أمر شراء مرتبط بمرتجعات مشتريات فعالة.")
+
         status_before = order.status
+        if order.financial_posted or order.invoiced_at:
+            PurchaseOrderService._reverse_financials(
+                order, user, reason_text=f"عكس فاتورة أمر مشتريات مرفوض {order.order_number}"
+            )
+        if order.stock_posted or order.memo_id:
+            PurchaseOrderService._reverse_stock(order, user)
+
         order.status = 'rejected'
         order.rejection_reason = reason
         order.approved_by = user
@@ -920,15 +1144,35 @@ class PurchaseOrderService:
     @staticmethod
     @transaction.atomic
     def resubmit_order(order: PurchaseOrder, user):
-        """Allows purchaser to resubmit rejected order for approval."""
+        """Allows purchaser to resubmit rejected order for approval with fresh policy snapshot."""
+        from master_data.models import PurchaseSettings
+
+        order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
         if order.status != 'rejected':
             raise ValidationError("لا يمكن إعادة تقديم أمر الشراء إلا إذا كان في حالة مرفوض.")
+        if order.stock_posted or order.financial_posted:
+            raise ValidationError("تعذر إعادة التقديم لوجود ترحيل مخزني أو مالي غير معكوس على الطلب.")
+
+        pur_settings = PurchaseSettings.get_settings()
+        apply_stock_on_sub = bool(getattr(pur_settings, 'apply_stock_on_submission', False))
+        apply_fin_on_sub = bool(getattr(pur_settings, 'apply_financial_on_submission', False))
+        require_approval = bool(getattr(pur_settings, 'require_manager_approval', False))
 
         status_before = order.status
         order.status = 'pending'
         order.rejection_reason = ""
+        order.posting_policy_snapshot = {
+            'apply_stock_on_submission': apply_stock_on_sub,
+            'apply_financial_on_submission': apply_fin_on_sub,
+            'require_manager_approval': require_approval,
+        }
         order.updated_by = user
-        order.save(update_fields=['status', 'rejection_reason', 'updated_by', 'updated_at'])
+        order.save(update_fields=['status', 'rejection_reason', 'posting_policy_snapshot', 'updated_by', 'updated_at'])
+
+        if apply_stock_on_sub:
+            PurchaseOrderService._post_stock(order, user)
+        if apply_fin_on_sub:
+            PurchaseOrderService._post_financials(order, user)
 
         from activities.models import ApprovalAuditLog
         ApprovalAuditLog.objects.create(
@@ -1025,9 +1269,11 @@ class PurchaseOrderService:
 
         order.memo = memo
         order.stocked_at = timezone.now()
+        order.stock_posted = True
+        order.stock_posted_at = order.stocked_at
         order.status = 'picked'
         order.updated_by = user
-        order.save(update_fields=['memo', 'stocked_at', 'status', 'updated_by', 'updated_at'])
+        order.save(update_fields=['memo', 'stocked_at', 'stock_posted', 'stock_posted_at', 'status', 'updated_by', 'updated_at'])
 
         AuditLogService.log(
             action_type='PURCHASE_ORDER_PICKED',
@@ -1087,9 +1333,11 @@ class PurchaseOrderService:
             new_balance = account.current_balance
 
         order.invoiced_at = order.invoiced_at or timezone.now()
+        order.financial_posted = True
+        order.financial_posted_at = order.financial_posted_at or order.invoiced_at
         order.status = 'settled'
         order.updated_by = user
-        order.save(update_fields=['invoiced_at', 'status', 'updated_by', 'updated_at'])
+        order.save(update_fields=['invoiced_at', 'financial_posted', 'financial_posted_at', 'status', 'updated_by', 'updated_at'])
 
         AuditLogService.log(
             action_type='PURCHASE_ORDER_SETTLED',
@@ -1169,8 +1417,10 @@ class PurchaseOrderService:
 
         order.status = 'picked'
         order.invoiced_at = None
+        order.financial_posted = False
+        order.financial_posted_at = None
         order.updated_by = user
-        order.save(update_fields=['status', 'invoiced_at', 'updated_by', 'updated_at'])
+        order.save(update_fields=['status', 'invoiced_at', 'financial_posted', 'financial_posted_at', 'updated_by', 'updated_at'])
 
         AuditLogService.log(
             action_type='PURCHASE_ORDER_UPDATED',
@@ -1187,13 +1437,23 @@ class PurchaseOrderService:
     @staticmethod
     @transaction.atomic
     def cancel_order(order: PurchaseOrder, user):
-        """Cancels a pending or approved order before stocking (row-locked)."""
+        """Cancels a pending, rejected, or approved order, reversing any submission-posted stock/financials safely."""
         order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
         if order.status == 'cancelled':
             raise ValidationError("أمر الشراء ملغي بالفعل.")
-        if order.status in ['picked', 'settled'] or order.memo_id is not None:
+        if order.status in ['picked', 'settled']:
             raise ValidationError("لا يمكن إلغاء طلب تم استلامه أو فوترته. يجب استخدام أمر المرتجعات.")
+        if order.return_orders.exclude(status__in=['cancelled', 'rejected']).exists():
+            raise ValidationError("لا يمكن إلغاء أمر شراء مرتبط بمرتجعات مشتريات فعالة.")
+
         status_before = order.status
+        if order.financial_posted or order.invoiced_at:
+            PurchaseOrderService._reverse_financials(
+                order, user, reason_text=f"إلغاء فاتورة أمر مشتريات {order.order_number}"
+            )
+        if order.stock_posted or order.memo_id:
+            PurchaseOrderService._reverse_stock(order, user)
+
         order.status = 'cancelled'
         order.updated_by = user
         order.save(update_fields=['status', 'updated_by', 'updated_at'])
@@ -1296,13 +1556,262 @@ class PurchaseOrderService:
 class PurchaseReturnOrderService:
 
     @staticmethod
+    def _next_unique_memo_number(base_number: str) -> str:
+        candidate = base_number
+        suffix = 2
+        while InventoryMemo.objects.filter(memo_number=candidate).exists():
+            candidate = f"{base_number}-R{suffix}"
+            suffix += 1
+        return candidate
+
+    @staticmethod
+    def _post_stock(return_order: PurchaseReturnOrder, user):
+        """
+        Idempotent outward stock posting for PurchaseReturnOrder:
+        - Locks stocks canonically via InventoryMemoService.lock_stocks_canonical.
+        - Verifies qty_available >= qty for every item before deducting.
+        - Creates outward InventoryMemo + InventoryMemoItems, decrements qty_on_hand & InventoryLot.
+        - Sets return_order.memo, dispatched_at, stock_posted=True, stock_posted_at.
+        """
+        from inventory.services import InventoryMemoService
+
+        if return_order.stock_posted and return_order.memo_id:
+            return return_order.memo
+
+        now_dt = timezone.now()
+        items = list(return_order.items.select_related('product'))
+        if not items:
+            return None
+
+        qty_by_prod = {}
+        product_map = {}
+        for item in items:
+            product_map[item.product_id] = item.product
+            qty_by_prod[item.product_id] = qty_by_prod.get(item.product_id, Decimal('0.00')) + item.quantity
+
+        keys = [(return_order.warehouse_id, pid) for pid in qty_by_prod.keys()]
+        stocks_map = InventoryMemoService.lock_stocks_canonical(keys, product_map=product_map)
+
+        for pid, needed_qty in sorted(qty_by_prod.items()):
+            st = stocks_map[(return_order.warehouse_id, pid)]
+            if st.qty_available < needed_qty:
+                raise ValidationError(
+                    f"الرصيد المتاح من الصنف '{product_map[pid].name}' في مخزن '{return_order.warehouse.name}' غير كافٍ للإرجاع "
+                    f"({st.qty_available:,.0f} متاح / {needed_qty:,.0f} مطلوب)."
+                )
+
+        memo_number = PurchaseReturnOrderService._next_unique_memo_number(f"MEMO-OUT-RO-{return_order.serial_num}")
+        memo = InventoryMemo.objects.create(
+            memo_number=memo_number,
+            memo_type='outward',
+            warehouse=return_order.warehouse,
+            statement=f"إذن صرف إرجاع مشتريات #{return_order.order_number} للمورد {return_order.supplier.name}",
+            status='applied',
+            applied_at=now_dt,
+            created_by=user,
+        )
+
+        for item in items:
+            InventoryMemoItem.objects.create(
+                memo=memo,
+                product=item.product,
+                quantity=item.quantity,
+                unit_cost=item.unit_price,
+                batch_number=item.product_batch_number,
+                expiry_date=item.product_expiry_date,
+            )
+            st = stocks_map[(return_order.warehouse_id, item.product_id)]
+            st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand - item.quantity)
+            st.save(update_fields=['qty_on_hand', 'updated_at'])
+            if item.product_batch_number:
+                lot = InventoryLot.objects.select_for_update().filter(
+                    stock=st, batch_number=item.product_batch_number
+                ).first()
+                if lot:
+                    lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
+                    lot.save(update_fields=['quantity'])
+
+        return_order.memo = memo
+        return_order.dispatched_at = return_order.dispatched_at or now_dt
+        return_order.stock_posted = True
+        return_order.stock_posted_at = return_order.stock_posted_at or now_dt
+        return_order.save(update_fields=['memo', 'dispatched_at', 'stock_posted', 'stock_posted_at'])
+        return memo
+
+    @staticmethod
+    def _post_financials(return_order: PurchaseReturnOrder, user):
+        """
+        Idempotent financial posting for PurchaseReturnOrder:
+        - Locks VendorAccount via select_for_update().
+        - Creates debit VendorTransaction(purchase_return_order=return_order, reason='purchase_returns').
+        - Decrements VendorAccount.current_balance and reconciles open VendorInstallments FIFO.
+        - Sets return_order.settled_at, financial_posted=True, financial_posted_at.
+        """
+        now_dt = timezone.now()
+        account = VendorAccount.get_or_create_for_supplier(return_order.supplier)
+        account = VendorAccount.objects.select_for_update().get(pk=account.pk)
+        existing_tx = find_existing_purchase_return_transaction(return_order, account=account)
+        if not existing_tx:
+            new_balance = account.current_balance - return_order.grand_total
+            tx = VendorTransaction.objects.create(
+                account=account,
+                purchase_order=return_order.purchase_order,
+                purchase_return_order=return_order,
+                transaction_type='debit',
+                reason='purchase_returns',
+                transaction_date=return_order.order_date or now_dt.date(),
+                credit=Decimal('0.00'),
+                debit=return_order.grand_total,
+                running_balance=new_balance,
+                description=f"إشعار خصم مرتجع مشتريات #{return_order.order_number} ({return_order.supplier.name})",
+                created_by=user,
+            )
+            account.current_balance = new_balance
+            account.last_transaction_date = tx.transaction_date
+            account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+
+            if return_order.purchase_order_id:
+                remaining_to_deduct = return_order.grand_total
+                for inst in VendorInstallment.objects.select_for_update().filter(
+                    transaction__purchase_order_id=return_order.purchase_order_id,
+                    is_settled=False,
+                ).order_by('due_date'):
+                    if remaining_to_deduct <= Decimal('0.00'):
+                        break
+                    inst_rem = inst.open_amount
+                    if remaining_to_deduct >= inst_rem:
+                        inst.closed_amount = inst.total_amount
+                        inst.open_amount = Decimal('0.00')
+                        inst.is_settled = True
+                        remaining_to_deduct -= inst_rem
+                    else:
+                        inst.closed_amount += remaining_to_deduct
+                        inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
+                        remaining_to_deduct = Decimal('0.00')
+                    inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
+        else:
+            tx = existing_tx
+
+        return_order.settled_at = return_order.settled_at or now_dt
+        return_order.financial_posted = True
+        return_order.financial_posted_at = return_order.financial_posted_at or now_dt
+        return_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        return tx
+
+    @staticmethod
+    def _reverse_stock(return_order: PurchaseReturnOrder, user):
+        """
+        Idempotent outward stock reversal for PurchaseReturnOrder:
+        - Restores qty_on_hand & InventoryLot to the warehouse.
+        - Marks memo reversed and clears stock_posted flags.
+        """
+        from inventory.services import InventoryMemoService
+
+        if not return_order.stock_posted and not return_order.memo_id:
+            return False
+
+        items = list(return_order.items.select_related('product'))
+        wh_id = return_order.memo.warehouse_id if return_order.memo_id else return_order.warehouse_id
+        product_map = {item.product_id: item.product for item in items}
+        keys = [(wh_id, item.product_id) for item in items]
+        stocks_map = InventoryMemoService.lock_stocks_canonical(keys, product_map=product_map)
+
+        for item in items:
+            st = stocks_map[(wh_id, item.product_id)]
+            st.qty_on_hand += item.quantity
+            st.save(update_fields=['qty_on_hand', 'updated_at'])
+            if item.product_batch_number:
+                lot = InventoryLot.objects.select_for_update().filter(
+                    stock=st, batch_number=item.product_batch_number
+                ).first()
+                if lot:
+                    lot.quantity += item.quantity
+                    lot.save(update_fields=['quantity'])
+
+        if return_order.memo_id:
+            memo = return_order.memo
+            memo.status = 'reversed'
+            memo.save(update_fields=['status'])
+
+        return_order.memo = None
+        return_order.dispatched_at = None
+        return_order.stock_posted = False
+        return_order.stock_posted_at = None
+        return_order.save(update_fields=['memo', 'dispatched_at', 'stock_posted', 'stock_posted_at'])
+        return True
+
+    @staticmethod
+    def _reverse_financials(return_order: PurchaseReturnOrder, user, reason_text: str = ""):
+        """
+        Idempotent financial reversal for PurchaseReturnOrder:
+        - Marks original debit VendorTransaction as reversed, posts compensating credit transaction.
+        - Restores VendorAccount.current_balance and parent PO VendorInstallments.
+        - Clears financial_posted flags.
+        """
+        account = VendorAccount.get_or_create_for_supplier(return_order.supplier)
+        account = VendorAccount.objects.select_for_update().get(pk=account.pk)
+        orig_tx = find_existing_purchase_return_transaction(return_order, account=account)
+        if orig_tx is None and not return_order.financial_posted and not return_order.settled_at:
+            return False
+
+        rev_amount = orig_tx.debit if orig_tx else return_order.grand_total
+        if rev_amount > Decimal('0.00'):
+            new_balance = account.current_balance + rev_amount
+            reversal_tx = VendorTransaction.objects.create(
+                account=account,
+                purchase_order=return_order.purchase_order,
+                purchase_return_order=return_order,
+                transaction_type='credit',
+                reason='adjustment',
+                transaction_date=timezone.now().date(),
+                credit=rev_amount,
+                debit=Decimal('0.00'),
+                running_balance=new_balance,
+                description=reason_text or f"عكس إشعار خصم مرتجع مشتريات #{return_order.order_number}",
+                created_by=user,
+            )
+            if orig_tx:
+                orig_tx = VendorTransaction.objects.select_for_update().get(pk=orig_tx.pk)
+                orig_tx.is_reversed = True
+                orig_tx.reversal_transaction = reversal_tx
+                orig_tx.save(update_fields=['is_reversed', 'reversal_transaction'])
+
+            account.current_balance = new_balance
+            account.save(update_fields=['current_balance', 'updated_at'])
+
+            if return_order.purchase_order_id:
+                rem_restore = rev_amount
+                for inst in VendorInstallment.objects.select_for_update().filter(
+                    transaction__purchase_order_id=return_order.purchase_order_id,
+                    closed_amount__gt=Decimal('0.00'),
+                ).order_by('-due_date'):
+                    if rem_restore <= Decimal('0.00'):
+                        break
+                    reducible = min(inst.closed_amount, rem_restore)
+                    inst.closed_amount -= reducible
+                    inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
+                    inst.is_settled = (inst.open_amount == Decimal('0.00'))
+                    inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
+                    rem_restore -= reducible
+
+        return_order.settled_at = None
+        return_order.financial_posted = False
+        return_order.financial_posted_at = None
+        return_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        return True
+
+    @staticmethod
     @transaction.atomic
     def create_return_order(supplier=None, warehouse=None, order_date=None, items_data=None, user=None,
                             purchase_order=None, delivery_agent="", delivery_time="", notes="", **kwargs):
         """
         Creates a new purchase return order with line items.
-        If linked to a purchase order, strictly validates eligible status and Returnable Quantity = Original Ordered Quantity - Previously Returned Quantity.
+        Respects PurchaseSettings.require_manager_approval, purchases:returns/approve,
+        apply_stock_on_submission, and apply_financial_on_submission.
         """
+        from master_data.models import PurchaseSettings
+        from accounts.permissions import has_perm_or_admin
+
         supplier = supplier or kwargs.get('vendor')
         warehouse = warehouse or kwargs.get('target_warehouse')
         if not items_data:
@@ -1323,17 +1832,23 @@ class PurchaseReturnOrderService:
         if not warehouse or not warehouse.is_active:
             raise ValidationError("مخزن الصرف للإرجاع المحدد غير صالح أو معطل.")
 
-        # Backend stock availability verification with select_for_update (Requirement B4)
         for itm in items_data:
             p = itm['product']
             q = parse_positive_integer_quantity(itm.get('quantity'), item_label=p.name)
             itm['quantity'] = q
-            stock = InventoryStock.objects.select_for_update().filter(warehouse=warehouse, product=p).first()
-            avail = stock.qty_available if stock else Decimal('0.00')
-            if avail < q:
-                raise ValidationError(
-                    f"الرصيد المتاح من الصنف '{p.name}' في مخزن '{warehouse.name}' غير كافٍ للإرجاع ({avail:,.0f} متاح / {q:,.0f} مطلوب)."
-                )
+
+        pur_settings = PurchaseSettings.get_settings()
+        is_super = bool(user and (user.is_superuser or getattr(user, 'is_super_admin', False)))
+        is_approver = is_super or (bool(user) and has_perm_or_admin(user, 'purchases:returns/approve'))
+        require_approval = bool(getattr(pur_settings, 'require_manager_approval', False))
+        apply_stock_on_sub = bool(getattr(pur_settings, 'apply_stock_on_submission', False))
+        apply_fin_on_sub = bool(getattr(pur_settings, 'apply_financial_on_submission', False))
+        needs_approval = require_approval and not is_approver
+        policy_snapshot = {
+            'apply_stock_on_submission': apply_stock_on_sub,
+            'apply_financial_on_submission': apply_fin_on_sub,
+            'require_manager_approval': require_approval,
+        }
 
         now_dt = timezone.now()
         return_order = PurchaseReturnOrder.objects.create(
@@ -1346,9 +1861,14 @@ class PurchaseReturnOrderService:
             notes=notes,
             created_by=user,
             updated_by=user,
-            status='settled',
-            dispatched_at=now_dt,
-            settled_at=now_dt
+            status='pending' if needs_approval else 'settled',
+            approved_by=None if needs_approval else user,
+            approved_at=None if needs_approval else now_dt,
+            dispatched_at=None,
+            settled_at=None,
+            stock_posted=False,
+            financial_posted=False,
+            posting_policy_snapshot=policy_snapshot,
         )
 
         for idx, itm in enumerate(items_data, start=1):
@@ -1392,79 +1912,14 @@ class PurchaseReturnOrderService:
 
         return_order.recalculate_totals()
 
-        # Immediate warehouse dispatch: Outward InventoryMemo & decrement stock (Requirement B2, B4)
-        memo_number = f"MEMO-OUT-RO-{return_order.serial_num}"
-        memo = InventoryMemo.objects.create(
-            memo_number=memo_number,
-            memo_type='outward',
-            warehouse=return_order.warehouse,
-            statement=f"إذن صرف إرجاع مشتريات #{return_order.order_number} للمورد {return_order.supplier.name}",
-            status='applied',
-            applied_at=now_dt,
-            created_by=user
-        )
-
-        for item in return_order.items.select_related('product'):
-            InventoryMemoItem.objects.create(
-                memo=memo,
-                product=item.product,
-                quantity=item.quantity,
-                unit_cost=item.unit_price,
-                batch_number=item.product_batch_number,
-                expiry_date=item.product_expiry_date
-            )
-
-            stock = InventoryStock.objects.select_for_update().get(warehouse=return_order.warehouse, product=item.product)
-            stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - item.quantity)
-            stock.save(update_fields=['qty_on_hand', 'updated_at'])
-
-            if item.product_batch_number:
-                lot = InventoryLot.objects.filter(stock=stock, batch_number=item.product_batch_number).first()
-                if lot:
-                    lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
-                    lot.save(update_fields=['quantity'])
-
-        return_order.memo = memo
-        return_order.save(update_fields=['memo'])
-
-        # Immediate financial execution: debit note on VendorAccount & VendorTransaction (Requirement B2)
-        account = VendorAccount.get_or_create_for_supplier(return_order.supplier)
-        account = VendorAccount.objects.select_for_update().get(pk=account.pk)
-        new_balance = account.current_balance - return_order.grand_total
-
-        tx = VendorTransaction.objects.create(
-            account=account,
-            purchase_order=parent_order,
-            transaction_type='debit',
-            reason='purchase_returns',
-            transaction_date=return_order.order_date or now_dt.date(),
-            credit=Decimal('0.00'),
-            debit=return_order.grand_total,
-            running_balance=new_balance,
-            description=f"إشعار خصم مرتجع مشتريات #{return_order.order_number} ({return_order.supplier.name})",
-            created_by=user
-        )
-
-        account.current_balance = new_balance
-        account.last_transaction_date = tx.transaction_date
-        account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
-
-        if parent_order:
-            remaining_to_deduct = return_order.grand_total
-            for inst in VendorInstallment.objects.filter(transaction__purchase_order=parent_order, is_settled=False).order_by('due_date'):
-                if remaining_to_deduct <= Decimal('0.00'):
-                    break
-                inst_rem = inst.open_amount
-                if remaining_to_deduct >= inst_rem:
-                    inst.closed_amount = inst.total_amount
-                    inst.open_amount = Decimal('0.00')
-                    inst.is_settled = True
-                    remaining_to_deduct -= inst_rem
-                else:
-                    inst.closed_amount += remaining_to_deduct
-                    inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
-                    remaining_to_deduct = Decimal('0.00')
-                inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
+        if not needs_approval:
+            PurchaseReturnOrderService._post_stock(return_order, user)
+            PurchaseReturnOrderService._post_financials(return_order, user)
+        else:
+            if apply_stock_on_sub:
+                PurchaseReturnOrderService._post_stock(return_order, user)
+            if apply_fin_on_sub:
+                PurchaseReturnOrderService._post_financials(return_order, user)
 
         from activities.models import ApprovalAuditLog
         ApprovalAuditLog.objects.create(
@@ -1473,8 +1928,8 @@ class PurchaseReturnOrderService:
             action='submitted',
             actor=user,
             status_before='',
-            status_after='settled',
-            reason="إنشاء وتنفيذ مرتجع المشتريات مباشرة في المخزن والحسابات"
+            status_after=return_order.status,
+            reason="إنشاء مرتجع مشتريات بانتظار اعتماد الإدارة" if needs_approval else "إنشاء وتنفيذ مرتجع المشتريات مباشرة في المخزن والحسابات"
         )
 
         AuditLogService.log(
@@ -1488,7 +1943,8 @@ class PurchaseReturnOrderService:
                 'order_number': return_order.order_number,
                 'supplier': return_order.supplier.name,
                 'warehouse': return_order.warehouse.name,
-                'grand_total': str(return_order.grand_total)
+                'grand_total': str(return_order.grand_total),
+                'status': return_order.status,
             }
         )
         return return_order
@@ -1523,8 +1979,8 @@ class PurchaseReturnOrderService:
 
         old_wh = return_order.warehouse
         old_grand_total = return_order.grand_total
-        was_stocked = bool(return_order.memo_id) or return_order.status in ('delivered', 'settled')
-        was_settled = (return_order.status == 'settled')
+        was_stocked = bool(return_order.stock_posted) or bool(return_order.memo_id) or return_order.status in ('delivered', 'settled')
+        was_settled = bool(return_order.financial_posted) or (return_order.status == 'settled')
 
         old_items = list(return_order.items.select_related('product', 'original_item'))
         product_map = {oi.product_id: oi.product for oi in old_items}
@@ -1776,15 +2232,18 @@ class PurchaseReturnOrderService:
     @transaction.atomic
     def approve_return_order(return_order: PurchaseReturnOrder, user):
         """
-        Approves a pending PurchaseReturnOrder with anti-self-approval and
-        automatically executes stock dispatch and supplier debit posting ('settled').
+        Approves a pending/rejected PurchaseReturnOrder and idempotently posts any unposted
+        stock and financial effects ('settled').
         """
-        from accounts.permissions import can_user_access_object
+        from accounts.permissions import can_user_access_object, has_perm_or_admin
         from activities.models import ApprovalAuditLog
 
         locked_order = return_order.__class__.objects.select_for_update().get(pk=return_order.pk)
-        if locked_order.status != 'pending':
+        if locked_order.status not in ('pending', 'rejected'):
             raise ValidationError(f"لا يمكن اعتماد مرتجع بحالة: {locked_order.get_status_display()}")
+
+        if not has_perm_or_admin(user, 'purchases:returns/approve'):
+            raise ValidationError("ليس لديك صلاحية اعتماد مرتجعات المشتريات.")
 
         if not can_user_access_object(user, locked_order, 'approve'):
             raise ValidationError("غير مصرح لك باعتماد أمر الإرجاع خارج نطاق صلاحياتك.")
@@ -1792,92 +2251,15 @@ class PurchaseReturnOrderService:
         status_before = locked_order.status
         now_dt = timezone.now()
 
-        if not locked_order.memo_id:
-            for item in locked_order.items.select_related('product'):
-                stock = InventoryStock.objects.select_for_update().filter(warehouse=locked_order.warehouse, product=item.product).first()
-                available = stock.qty_available if stock else Decimal('0.00')
-                if available < item.quantity:
-                    raise ValidationError(
-                        f"الرصيد المتاح من الصنف '{item.product.name}' في مخزن '{locked_order.warehouse.name}' غير كافٍ للإرجاع ({available:,.2f} متاح / {item.quantity:,.2f} مطلوب)."
-                    )
-            memo_number = f"MEMO-OUT-RO-{locked_order.serial_num}"
-            memo, created_memo = InventoryMemo.objects.get_or_create(
-                memo_number=memo_number,
-                defaults={
-                    'memo_type': 'outward',
-                    'warehouse': locked_order.warehouse,
-                    'statement': f"إذن صرف إرجاع مشتريات {locked_order.order_number} للمورد {locked_order.supplier.name}",
-                    'status': 'applied',
-                    'applied_at': now_dt,
-                    'created_by': user,
-                }
-            )
-            if created_memo:
-                for item in locked_order.items.select_related('product'):
-                    InventoryMemoItem.objects.create(
-                        memo=memo,
-                        product=item.product,
-                        quantity=item.quantity,
-                        unit_cost=item.unit_price,
-                        batch_number=item.product_batch_number,
-                        expiry_date=item.product_expiry_date,
-                    )
-                    stock = InventoryStock.objects.select_for_update().get(warehouse=locked_order.warehouse, product=item.product)
-                    stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - item.quantity)
-                    stock.save(update_fields=['qty_on_hand', 'updated_at'])
-                    if item.product_batch_number:
-                        lot = InventoryLot.objects.filter(stock=stock, batch_number=item.product_batch_number).first()
-                        if lot:
-                            lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
-                            lot.save(update_fields=['quantity'])
-            locked_order.memo = memo
-            locked_order.dispatched_at = now_dt
-
-        account = VendorAccount.get_or_create_for_supplier(locked_order.supplier)
-        account = VendorAccount.objects.select_for_update().get(pk=account.pk)
-        existing_tx = find_existing_purchase_return_transaction(locked_order, account=account)
-        if not existing_tx:
-            new_balance = account.current_balance - locked_order.grand_total
-            tx = VendorTransaction.objects.create(
-                account=account,
-                purchase_order=locked_order.purchase_order,
-                transaction_type='debit',
-                reason='purchase_returns',
-                transaction_date=now_dt.date(),
-                credit=Decimal('0.00'),
-                debit=locked_order.grand_total,
-                running_balance=new_balance,
-                description=f"إشعار خصم مرتجع مشتريات {locked_order.order_number} ({locked_order.supplier.name})",
-                created_by=user,
-            )
-            account.current_balance = new_balance
-            account.last_transaction_date = tx.transaction_date
-            account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
-            if locked_order.purchase_order:
-                remaining_to_deduct = locked_order.grand_total
-                for inst in VendorInstallment.objects.filter(transaction__purchase_order=locked_order.purchase_order, is_settled=False).order_by('due_date'):
-                    if remaining_to_deduct <= Decimal('0.00'):
-                        break
-                    inst_rem = inst.open_amount
-                    if remaining_to_deduct >= inst_rem:
-                        inst.closed_amount = inst.total_amount
-                        inst.open_amount = Decimal('0.00')
-                        inst.is_settled = True
-                        remaining_to_deduct -= inst_rem
-                    else:
-                        inst.closed_amount += remaining_to_deduct
-                        inst.open_amount -= remaining_to_deduct
-                        remaining_to_deduct = Decimal('0.00')
-                    inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
-        else:
-            tx = existing_tx
+        PurchaseReturnOrderService._post_stock(locked_order, user)
+        tx = PurchaseReturnOrderService._post_financials(locked_order, user)
 
         locked_order.status = 'settled'
         locked_order.approved_by = user
         locked_order.approved_at = now_dt
-        locked_order.settled_at = now_dt
+        locked_order.rejection_reason = ""
         locked_order.updated_by = user
-        locked_order.save(update_fields=['status', 'memo', 'dispatched_at', 'approved_by', 'approved_at', 'settled_at', 'updated_by', 'updated_at'])
+        locked_order.save(update_fields=['status', 'approved_by', 'approved_at', 'rejection_reason', 'updated_by', 'updated_at'])
 
         ApprovalAuditLog.objects.create(
             record_type='purchase_return',
@@ -1905,7 +2287,7 @@ class PurchaseReturnOrderService:
     @staticmethod
     @transaction.atomic
     def reject_return_order(return_order: PurchaseReturnOrder, user, rejection_reason=""):
-        """Rejects a pending purchase return order."""
+        """Rejects a pending purchase return order and safely reverses any submission-posted effects."""
         from activities.models import ApprovalAuditLog
 
         locked_order = return_order.__class__.objects.select_for_update().get(pk=return_order.pk)
@@ -1913,6 +2295,13 @@ class PurchaseReturnOrderService:
             raise ValidationError(f"لا يمكن رفض مرتجع بحالة: {locked_order.get_status_display()}")
 
         status_before = locked_order.status
+        if locked_order.financial_posted or locked_order.settled_at:
+            PurchaseReturnOrderService._reverse_financials(
+                locked_order, user, reason_text=f"عكس إشعار خصم مرتجع مشتريات مرفوض #{locked_order.order_number}"
+            )
+        if locked_order.stock_posted or locked_order.memo_id:
+            PurchaseReturnOrderService._reverse_stock(locked_order, user)
+
         locked_order.status = 'rejected'
         locked_order.rejection_reason = rejection_reason
         locked_order.approved_by = user
@@ -1940,6 +2329,51 @@ class PurchaseReturnOrderService:
             description=f"رفض أمر إرجاع مشتريات {locked_order.order_number}: {rejection_reason}",
             previous_values={'status': status_before},
             new_values={'status': 'rejected', 'rejection_reason': rejection_reason}
+        )
+        return locked_order
+
+    @staticmethod
+    @transaction.atomic
+    def resubmit_return_order(return_order: PurchaseReturnOrder, user):
+        """Resubmits a rejected purchase return order with fresh policy snapshot."""
+        from master_data.models import PurchaseSettings
+        from activities.models import ApprovalAuditLog
+
+        locked_order = return_order.__class__.objects.select_for_update().get(pk=return_order.pk)
+        if locked_order.status != 'rejected':
+            raise ValidationError("لا يمكن إعادة تقديم أمر المرتجع إلا إذا كان في حالة مرفوض.")
+        if locked_order.stock_posted or locked_order.financial_posted:
+            raise ValidationError("تعذر إعادة التقديم لوجود ترحيل مخزني أو مالي غير معكوس على المرتجع.")
+
+        pur_settings = PurchaseSettings.get_settings()
+        apply_stock_on_sub = bool(getattr(pur_settings, 'apply_stock_on_submission', False))
+        apply_fin_on_sub = bool(getattr(pur_settings, 'apply_financial_on_submission', False))
+        require_approval = bool(getattr(pur_settings, 'require_manager_approval', False))
+
+        status_before = locked_order.status
+        locked_order.status = 'pending'
+        locked_order.rejection_reason = ""
+        locked_order.posting_policy_snapshot = {
+            'apply_stock_on_submission': apply_stock_on_sub,
+            'apply_financial_on_submission': apply_fin_on_sub,
+            'require_manager_approval': require_approval,
+        }
+        locked_order.updated_by = user
+        locked_order.save(update_fields=['status', 'rejection_reason', 'posting_policy_snapshot', 'updated_by', 'updated_at'])
+
+        if apply_stock_on_sub:
+            PurchaseReturnOrderService._post_stock(locked_order, user)
+        if apply_fin_on_sub:
+            PurchaseReturnOrderService._post_financials(locked_order, user)
+
+        ApprovalAuditLog.objects.create(
+            record_type='purchase_return',
+            purchase_return=locked_order,
+            action='resubmitted',
+            actor=user,
+            status_before=status_before,
+            status_after='pending',
+            reason="إعادة تقديم مرتجع المشتريات للاعتماد",
         )
         return locked_order
 
@@ -2000,9 +2434,11 @@ class PurchaseReturnOrderService:
 
         return_order.memo = memo
         return_order.dispatched_at = timezone.now()
+        return_order.stock_posted = True
+        return_order.stock_posted_at = return_order.dispatched_at
         return_order.status = 'delivered'
         return_order.updated_by = user
-        return_order.save(update_fields=['memo', 'dispatched_at', 'status', 'updated_by', 'updated_at'])
+        return_order.save(update_fields=['memo', 'dispatched_at', 'stock_posted', 'stock_posted_at', 'status', 'updated_by', 'updated_at'])
 
         from activities.models import ApprovalAuditLog
         ApprovalAuditLog.objects.create(
@@ -2087,9 +2523,11 @@ class PurchaseReturnOrderService:
                 inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
 
         return_order.settled_at = timezone.now()
+        return_order.financial_posted = True
+        return_order.financial_posted_at = return_order.settled_at
         return_order.status = 'settled'
         return_order.updated_by = user
-        return_order.save(update_fields=['settled_at', 'status', 'updated_by', 'updated_at'])
+        return_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at', 'status', 'updated_by', 'updated_at'])
 
         from activities.models import ApprovalAuditLog
         ApprovalAuditLog.objects.create(
@@ -2118,13 +2556,19 @@ class PurchaseReturnOrderService:
     @staticmethod
     @transaction.atomic
     def cancel_return_order(return_order: PurchaseReturnOrder, user):
-        """Cancels a pending or approved return order before unstocking (row-locked)."""
+        """Cancels a pending, rejected, or approved return order, reversing any submission-posted effects."""
         return_order = PurchaseReturnOrder.objects.select_for_update().get(pk=return_order.pk)
         if return_order.status == 'cancelled':
             raise ValidationError("أمر المرتجع ملغي بالفعل.")
         if return_order.status in ['delivered', 'settled']:
             raise ValidationError("لا يمكن إلغاء أمر مرتجع بعد خروج البضاعة من المخزن أو ترحيله للحسابات.")
         status_before = return_order.status
+        if return_order.financial_posted or return_order.settled_at:
+            PurchaseReturnOrderService._reverse_financials(
+                return_order, user, reason_text=f"إلغاء إشعار خصم مرتجع مشتريات #{return_order.order_number}"
+            )
+        if return_order.stock_posted or return_order.memo_id:
+            PurchaseReturnOrderService._reverse_stock(return_order, user)
         return_order.status = 'cancelled'
         return_order.updated_by = user
         return_order.save(update_fields=['status', 'updated_by', 'updated_at'])
