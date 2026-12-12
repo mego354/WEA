@@ -8,6 +8,7 @@ Produces:
 - Automated Subledger-to-GL Reconciliation (مطابقة الأستاذ المساعد بالأستاذ العام)
 """
 
+import calendar
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -20,7 +21,7 @@ from accounting.posting_service import AccountingSeedService
 from hr.models import EmployeeAdvance, PayrollEntry
 from inventory.models import InventoryStock
 from sales.models import CustomerAccount
-from treasury.models import Vault, VendorAccount
+from treasury.models import Vault, VendorAccount, VendorTransaction
 
 TWO_DP = Decimal('0.01')
 
@@ -149,7 +150,19 @@ class FinancialReportingService:
             dr, cr = data.get((m, code), (Decimal('0.00'), Decimal('0.00')))
             return _q2(dr - cr)
 
-        expense_codes = ['6100', '6200', '6250', '6300', '5200', '6400', '6500', '6600', '6700', '5300', '6800']
+        # Exact 9 workbook categories (Cols E, G, I, K, M, O, Q, S, U) + inventory adjustments & settlements
+        workbook_categories = [
+            ('6100', 'مرتبات وحوافز', 'Salaries & Incentives'),
+            ('6200', 'مصروفات إدارية', 'Administrative Expenses'),
+            ('6250', 'مصروفات مكتبية', 'Office Expenses'),
+            ('6300', 'الحسابات والضرائب', 'Taxes & Accountant'),
+            ('5200', 'تكاليف تصنيع', 'Manufacturing Costs'),
+            ('6400', 'نقل وتوزيع', 'Transportation & Distribution'),
+            ('6700', 'رسوم تسجيل وترخيص', 'Regulatory Fees'),
+            ('6500', 'مصروفات الدعاية', 'Promotional Expenses'),
+            ('6600', 'مصروفات التسويق', 'Marketing Expenses'),
+        ]
+        expense_codes = ['6100', '6200', '6250', '6300', '5200', '6400', '6700', '6500', '6600', '5300', '6800']
         months_rows = []
         ytd = {
             'sales_revenue': Decimal('0.00'),
@@ -159,12 +172,15 @@ class FinancialReportingService:
             'cogs': Decimal('0.00'),
             'gross_profit': Decimal('0.00'),
             'expenses_by_code': {c: Decimal('0.00') for c in expense_codes},
+            'expense_pcts': {c: Decimal('0.00') for c in expense_codes},
             'other_expenses': Decimal('0.00'),
             'total_expenses': Decimal('0.00'),
+            'expense_to_revenue_pct': Decimal('0.00'),
             'net_profit': Decimal('0.00'),
         }
 
         for m in range(1, 13):
+            last_day = calendar.monthrange(year, m)[1]
             sales_rev = _cr_net(m, '4100')
             sales_ret = _dr_net(m, '4110')
             other_rev = _q2(_cr_net(m, '4200') + custom_rev_by_m[m])
@@ -175,12 +191,19 @@ class FinancialReportingService:
             exp_map = {c: _dr_net(m, c) for c in expense_codes}
             other_exp = _q2(custom_exp_by_m[m])
             total_exp = _q2(sum(exp_map.values(), Decimal('0.00')) + other_exp)
+            exp_pcts = {
+                c: (_q2((exp_map[c] / total_exp) * Decimal('100')) if total_exp > 0 else Decimal('0.00'))
+                for c in expense_codes
+            }
+            exp_to_rev_pct = _q2((total_exp / net_rev) * Decimal('100')) if net_rev > 0 else Decimal('0.00')
             net_profit = _q2(gross_profit - total_exp)
             margin_pct = _q2((net_profit / net_rev) * Decimal('100')) if net_rev > 0 else Decimal('0.00')
 
             months_rows.append({
                 'month': m,
                 'month_name': MONTH_NAMES_AR[m],
+                'start_date': date(year, m, 1),
+                'end_date': date(year, m, last_day),
                 'sales_revenue': sales_rev,
                 'sales_returns': sales_ret,
                 'other_revenue': other_rev,
@@ -188,10 +211,16 @@ class FinancialReportingService:
                 'cogs': cogs,
                 'gross_profit': gross_profit,
                 'expenses': exp_map,
+                'expense_pcts': exp_pcts,
                 'other_expenses': other_exp,
                 'total_expenses': total_exp,
+                'expense_to_revenue_pct': exp_to_rev_pct,
                 'net_profit': net_profit,
                 'margin_pct': margin_pct,
+                'category_cells': [
+                    {'code': c, 'amount': exp_map[c], 'pct': exp_pcts[c]}
+                    for c, _, _ in workbook_categories
+                ],
             })
 
             ytd['sales_revenue'] += sales_rev
@@ -206,8 +235,26 @@ class FinancialReportingService:
             ytd['total_expenses'] += total_exp
             ytd['net_profit'] += net_profit
 
+        for c in expense_codes:
+            ytd['expense_pcts'][c] = (
+                _q2((ytd['expenses_by_code'][c] / ytd['total_expenses']) * Decimal('100'))
+                if ytd['total_expenses'] > 0 else Decimal('0.00')
+            )
+        ytd['expense_to_revenue_pct'] = (
+            _q2((ytd['total_expenses'] / ytd['net_revenue']) * Decimal('100'))
+            if ytd['net_revenue'] > 0 else Decimal('0.00')
+        )
         ytd['margin_pct'] = _q2((ytd['net_profit'] / ytd['net_revenue']) * Decimal('100')) if ytd['net_revenue'] > 0 else Decimal('0.00')
-        return {'year': year, 'months': months_rows, 'ytd': ytd}
+        ytd['category_cells'] = [
+            {'code': c, 'amount': ytd['expenses_by_code'][c], 'pct': ytd['expense_pcts'][c]}
+            for c, _, _ in workbook_categories
+        ]
+        return {
+            'year': year,
+            'workbook_categories': workbook_categories,
+            'months': months_rows,
+            'ytd': ytd,
+        }
 
     @classmethod
     def get_balance_sheet(cls, as_of_date: date) -> dict:
@@ -391,3 +438,138 @@ class FinancialReportingService:
             }
             for label, gl_b, sub_b in items
         ]
+
+    @classmethod
+    def get_account_ledger(cls, account: Account, start_date: date = None, end_date: date = None, search: str = '') -> dict:
+        """Chronological General Ledger statement for a single COA Account with opening & running balances."""
+        base_qs = JournalEntryLine.objects.filter(
+            account=account,
+            journal_entry__status__in=POSTED_STATUSES,
+        ).select_related('journal_entry', 'contact', 'vault', 'area')
+
+        opening_balance = Decimal('0.00')
+        if start_date:
+            open_agg = base_qs.filter(journal_entry__entry_date__lt=start_date).aggregate(
+                dr=Sum('debit'), cr=Sum('credit')
+            )
+            o_dr, o_cr = _q2(open_agg['dr']), _q2(open_agg['cr'])
+            opening_balance = _q2(o_dr - o_cr) if account.normal_balance == 'debit' else _q2(o_cr - o_dr)
+
+        period_qs = base_qs
+        if start_date:
+            period_qs = period_qs.filter(journal_entry__entry_date__gte=start_date)
+        if end_date:
+            period_qs = period_qs.filter(journal_entry__entry_date__lte=end_date)
+        if search:
+            period_qs = period_qs.filter(
+                Q(journal_entry__entry_number__icontains=search)
+                | Q(journal_entry__reference__icontains=search)
+                | Q(description__icontains=search)
+                | Q(journal_entry__description__icontains=search)
+            )
+        period_qs = period_qs.order_by('journal_entry__entry_date', 'journal_entry_id', 'line_order', 'id')
+
+        running = opening_balance
+        total_dr = Decimal('0.00')
+        total_cr = Decimal('0.00')
+        rows = []
+        for line in period_qs:
+            dr = _q2(line.debit)
+            cr = _q2(line.credit)
+            total_dr += dr
+            total_cr += cr
+            if account.normal_balance == 'debit':
+                running = _q2(running + dr - cr)
+            else:
+                running = _q2(running + cr - dr)
+            rows.append({
+                'line': line,
+                'entry': line.journal_entry,
+                'date': line.journal_entry.entry_date,
+                'debit': dr,
+                'credit': cr,
+                'running_balance': running,
+            })
+
+        return {
+            'account': account,
+            'start_date': start_date,
+            'end_date': end_date,
+            'opening_balance': opening_balance,
+            'total_debit': total_dr,
+            'total_credit': total_cr,
+            'closing_balance': running,
+            'rows': rows,
+        }
+
+    @classmethod
+    def get_supplier_statement(cls, supplier, start_date: date = None, end_date: date = None, reason: str = '', search: str = '') -> dict:
+        """
+        Chronological Supplier Account Statement matching workbook 'حسابات موردين',
+        backed directly by the authoritative treasury.VendorAccount + VendorTransaction subledger.
+        """
+        account = VendorAccount.objects.filter(supplier=supplier).first()
+        if not account:
+            return {
+                'supplier': supplier,
+                'account': None,
+                'opening_balance': Decimal('0.00'),
+                'total_credit': Decimal('0.00'),
+                'total_debit': Decimal('0.00'),
+                'closing_balance': Decimal('0.00'),
+                'current_balance': Decimal('0.00'),
+                'rows': [],
+            }
+
+        base_qs = VendorTransaction.objects.filter(account=account).select_related('purchase_order', 'created_by')
+        opening_balance = Decimal('0.00')
+        if start_date:
+            open_agg = base_qs.filter(transaction_date__lt=start_date).aggregate(
+                cr=Sum('credit'), dr=Sum('debit')
+            )
+            opening_balance = _q2(_q2(open_agg['cr']) - _q2(open_agg['dr']))
+
+        tx_qs = base_qs
+        if start_date:
+            tx_qs = tx_qs.filter(transaction_date__gte=start_date)
+        if end_date:
+            tx_qs = tx_qs.filter(transaction_date__lte=end_date)
+        if reason:
+            tx_qs = tx_qs.filter(reason=reason)
+        if search:
+            tx_qs = tx_qs.filter(
+                Q(description__icontains=search)
+                | Q(notes__icontains=search)
+                | Q(purchase_order__order_number__icontains=search)
+            )
+        tx_qs = tx_qs.order_by('transaction_date', 'id')
+
+        running = opening_balance
+        tot_cr = Decimal('0.00')
+        tot_dr = Decimal('0.00')
+        rows = []
+        for tx in tx_qs:
+            cr = _q2(tx.credit)
+            dr = _q2(tx.debit)
+            tot_cr += cr
+            tot_dr += dr
+            running = _q2(running + cr - dr)
+            rows.append({
+                'tx': tx,
+                'date': tx.transaction_date,
+                'doc_type': tx.get_reason_display(),
+                'credit': cr,
+                'debit': dr,
+                'running_balance': running,
+            })
+
+        return {
+            'supplier': supplier,
+            'account': account,
+            'opening_balance': opening_balance,
+            'total_credit': tot_cr,
+            'total_debit': tot_dr,
+            'closing_balance': running,
+            'current_balance': _q2(account.current_balance),
+            'rows': rows,
+        }

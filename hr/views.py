@@ -201,7 +201,7 @@ def employee_detail(request, pk):
         'payroll_entries': emp.payroll_entries.select_related('payroll_run')[:12] if can_view_salary else [],
         'advances': emp.advances.all()[:12] if can_view_salary else [],
         'status_history': emp.status_history.select_related('changed_by')[:20],
-        'clearance': EmployeeService.get_offboarding_clearance_checklist(emp) if can_change_status else None,
+        'clearance': EmployeeService.get_offboarding_clearance_checklist(emp) if (can_change_status or can_view_salary) else None,
         'document_types': EmployeeDocument.DOCUMENT_TYPES,
         'status_choices': Employee.STATUS_CHOICES,
         'active_leave_today': emp.active_leave_today,
@@ -405,26 +405,68 @@ def employee_document_download(request, doc_id):
 
 @require_permission(['hr:leaves/list', 'hr:self_service/view'])
 def leaves_list(request):
-    HRSeedService.ensure_defaults()
+    hr_cfg = HRSeedService.ensure_defaults()
     qs = get_scoped_queryset(
         LeaveRequest.objects.select_related('employee', 'leave_type', 'approved_by'),
         request.user, 'leaverequest', 'view'
     )
     status = request.GET.get('status', '').strip()
+    emp_id = request.GET.get('employee', '').strip()
+    lt_id = request.GET.get('leave_type', '').strip()
+    search = request.GET.get('search', '').strip()
     if status:
         qs = qs.filter(status=status)
+    if emp_id:
+        qs = qs.filter(employee_id=emp_id)
+    if lt_id:
+        qs = qs.filter(leave_type_id=lt_id)
+    if search:
+        qs = qs.filter(Q(request_number__icontains=search) | Q(employee__full_name__icontains=search) | Q(reason__icontains=search))
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
     scoped_emps = get_scoped_queryset(Employee.objects.filter(employment_status='active'), request.user, 'employee', 'view')
+    today = timezone.localdate()
+    team_calendar = get_scoped_queryset(
+        LeaveRequest.objects.filter(status='approved', end_date__gte=today).select_related('employee', 'leave_type').order_by('start_date')[:20],
+        request.user, 'leaverequest', 'view'
+    ) if has_perm_or_admin(request.user, 'hr:leaves/calendar') else []
     return render(request, 'hr/leaves_list.html', {
         'page_obj': page_obj,
         'employees': scoped_emps,
         'leave_types': LeaveType.objects.filter(is_active=True),
+        'carryover_types': LeaveType.objects.filter(is_active=True, allow_carry_over=True),
         'status_choices': LeaveRequest.STATUS_CHOICES,
         'selected_status': status,
+        'selected_emp': emp_id,
+        'selected_lt': lt_id,
+        'search': search,
+        'team_calendar': team_calendar,
+        'quotas_confirmed': hr_cfg.quotas_confirmed,
         'can_create': has_perm_or_admin(request.user, 'hr:leaves/create'),
         'can_approve': has_perm_or_admin(request.user, 'hr:leaves/approve'),
-        'today': timezone.localdate(),
+        'can_manage_balances': has_perm_or_admin(request.user, 'hr:leaves/manage_balances'),
+        'today': today,
+        'cur_year': today.year,
     })
+
+
+@require_POST
+@require_permission('hr:leaves/manage_balances')
+def leave_carryover_approve(request):
+    scoped_emps = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
+    try:
+        emp = get_object_or_404(scoped_emps, pk=request.POST.get('employee'))
+        lt = get_object_or_404(LeaveType, pk=request.POST.get('leave_type'))
+        from_year = int(request.POST.get('from_year'))
+        to_year = int(request.POST.get('to_year'))
+        days = parse_decimal_input(request.POST.get('days'), required=True)
+        LeaveService.approve_carryover(
+            employee=emp, leave_type=lt, from_year=from_year, to_year=to_year,
+            days=days, actor=request.user, notes=request.POST.get('notes', ''), request=request,
+        )
+        messages.success(request, f"تم اعتماد ترحيل {days} يوم إجازة للموظف {emp.full_name} من {from_year} إلى {to_year}.")
+    except (ValidationError, ValueError, TypeError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('hr_leaves_list')
 
 
 @require_POST
@@ -492,23 +534,107 @@ def leave_request_action(request, pk, action):
 
 @require_permission(['hr:attendance/list', 'hr:attendance/checkin', 'hr:self_service/view'])
 def attendance_list(request):
-    HRSeedService.ensure_defaults()
+    hr_cfg = HRSeedService.ensure_defaults()
     qs = get_scoped_queryset(
         AttendanceRecord.objects.select_related('employee', 'schedule'),
         request.user, 'attendancerecord', 'view'
     )
+    emp_id = request.GET.get('employee', '').strip()
+    status = request.GET.get('status', '').strip()
+    start_str = request.GET.get('start_date', '').strip()
+    end_str = request.GET.get('end_date', '').strip()
+    if emp_id:
+        qs = qs.filter(employee_id=emp_id)
+    if status:
+        qs = qs.filter(status=status)
+    if start_str:
+        try:
+            qs = qs.filter(work_date__gte=date.fromisoformat(start_str))
+        except ValueError:
+            pass
+    if end_str:
+        try:
+            qs = qs.filter(work_date__lte=date.fromisoformat(end_str))
+        except ValueError:
+            pass
     today = timezone.localdate()
     my_emp = getattr(request.user, 'employee_profile', None)
     my_today = AttendanceRecord.objects.filter(employee=my_emp, work_date=today).first() if my_emp else None
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
+    scoped_emps = get_scoped_queryset(Employee.objects.filter(employment_status='active'), request.user, 'employee', 'view')
     return render(request, 'hr/attendance_list.html', {
         'page_obj': page_obj,
+        'employees': scoped_emps,
+        'status_choices': AttendanceRecord.STATUS_CHOICES,
+        'selected_emp': emp_id,
+        'selected_status': status,
+        'start_date': start_str,
+        'end_date': end_str,
         'my_emp': my_emp,
         'my_today': my_today,
         'today': today,
+        'policy_confirmed': hr_cfg.attendance_policy_confirmed,
         'can_checkin': has_perm_or_admin(request.user, 'hr:attendance/checkin'),
         'can_correct': has_perm_or_admin(request.user, 'hr:attendance/correct'),
+        'can_export': has_perm_or_admin(request.user, 'hr:attendance/export'),
     })
+
+
+@require_permission('hr:attendance/export')
+def attendance_export(request):
+    qs = get_scoped_queryset(
+        AttendanceRecord.objects.select_related('employee', 'schedule'),
+        request.user, 'attendancerecord', 'view'
+    )
+    emp_id = request.GET.get('employee', '').strip()
+    status = request.GET.get('status', '').strip()
+    start_str = request.GET.get('start_date', '').strip()
+    end_str = request.GET.get('end_date', '').strip()
+    if emp_id:
+        qs = qs.filter(employee_id=emp_id)
+    if status:
+        qs = qs.filter(status=status)
+    if start_str:
+        try:
+            qs = qs.filter(work_date__gte=date.fromisoformat(start_str))
+        except ValueError:
+            pass
+    if end_str:
+        try:
+            qs = qs.filter(work_date__lte=date.fromisoformat(end_str))
+        except ValueError:
+            pass
+    headers = ['كود الموظف', 'الموظف', 'التاريخ', 'الحضور', 'الانصراف', 'ساعات العمل (د)', 'تأخير (د)', 'انصراف مبكر (د)', 'إضافي (د)', 'الحالة']
+    rows = [
+        [
+            a.employee.employee_code, a.employee.full_name, str(a.work_date),
+            timezone.localtime(a.check_in_at).strftime('%H:%M') if a.check_in_at else '-',
+            timezone.localtime(a.check_out_at).strftime('%H:%M') if a.check_out_at else '-',
+            a.worked_minutes, a.late_minutes, a.early_departure_minutes, a.overtime_minutes,
+            a.get_status_display(),
+        ]
+        for a in qs
+    ]
+    return _export_excel_rows(
+        headers=headers, rows=rows,
+        filename=f"WEA_Attendance_{timezone.localdate()}",
+        title="سجل الحضور والانصراف",
+        user=request.user,
+    )
+
+
+@require_POST
+@require_permission('hr:attendance/correct')
+def attendance_mark_absent(request):
+    scoped_emps = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
+    try:
+        emp = get_object_or_404(scoped_emps, pk=request.POST.get('employee'))
+        w_date = date.fromisoformat(request.POST.get('work_date') or str(timezone.localdate()))
+        AttendanceService.mark_absent(employee=emp, work_date=w_date, actor=request.user, notes=request.POST.get('notes', ''))
+        messages.success(request, f"تم تسجيل غياب {emp.full_name} بتاريخ {w_date}.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('hr_attendance_list')
 
 
 @require_POST
@@ -569,6 +695,15 @@ def advances_list(request):
         EmployeeAdvance.objects.select_related('employee', 'vault', 'approved_by'),
         request.user, 'employeeadvance', 'view'
     )
+    emp_id = request.GET.get('employee', '').strip()
+    status = request.GET.get('status', '').strip()
+    search = request.GET.get('search', '').strip()
+    if emp_id:
+        qs = qs.filter(employee_id=emp_id)
+    if status:
+        qs = qs.filter(status=status)
+    if search:
+        qs = qs.filter(Q(advance_number__icontains=search) | Q(employee__full_name__icontains=search) | Q(reason__icontains=search))
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
     employees = get_scoped_queryset(Employee.objects.filter(employment_status='active'), request.user, 'employee', 'view')
@@ -576,6 +711,10 @@ def advances_list(request):
         'page_obj': page_obj,
         'vaults': vaults,
         'employees': employees,
+        'status_choices': EmployeeAdvance.STATUS_CHOICES,
+        'selected_emp': emp_id,
+        'selected_status': status,
+        'search': search,
         'can_create': has_perm_or_admin(request.user, 'hr:advances/create'),
         'can_approve': has_perm_or_admin(request.user, 'hr:advances/approve'),
         'today': timezone.localdate(),
@@ -615,6 +754,25 @@ def advance_disburse(request, pk):
         EmployeeAdvanceService.approve_and_disburse(adv, vault=vault, actor=request.user, request=request)
         messages.success(request, f"تم اعتماد وصرف السلفة {adv.advance_number} من {vault.name}.")
     except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('hr_advances_list')
+
+
+@require_POST
+@require_permission('hr:advances/approve')
+def advance_repay(request, pk):
+    scoped = get_scoped_queryset(EmployeeAdvance.objects.all(), request.user, 'employeeadvance', 'manage')
+    adv = get_object_or_404(scoped, pk=pk)
+    vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
+    try:
+        vault = get_object_or_404(vaults, pk=request.POST.get('vault'))
+        amount = parse_decimal_input(request.POST.get('amount'), required=True)
+        EmployeeAdvanceService.record_cash_repayment(
+            adv, vault=vault, amount=amount, actor=request.user,
+            notes=request.POST.get('notes', ''), request=request,
+        )
+        messages.success(request, f"تم تسجيل سداد نقدي للسلفة {adv.advance_number} بمبلغ {amount:,.2f} ج.م.")
+    except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return redirect('hr_advances_list')
 
@@ -732,6 +890,45 @@ def payroll_disburse_entry(request, entry_id):
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return redirect('hr_payroll_detail', pk=entry.payroll_run_id)
+
+
+@require_permission(['hr:payroll/view', 'hr:self_service/view'])
+def payroll_entry_payslip(request, entry_id):
+    entry = get_object_or_404(
+        PayrollEntry.objects.select_related(
+            'payroll_run', 'employee', 'employee__department', 'employee__job_title', 'custody_vault'
+        ).prefetch_related('disbursements__vault'),
+        pk=entry_id,
+    )
+    is_self = bool(entry.employee.user_id and entry.employee.user_id == request.user.pk)
+    if not is_self:
+        if not has_perm_or_admin(request.user, 'hr:payroll/view'):
+            raise PermissionDenied("غير مصرح لك بعرض قسيمة راتب هذا الموظف.")
+        if not can_user_access_object(request.user, entry.payroll_run, 'view'):
+            raise PermissionDenied("قسيمة الراتب خارج نطاق صلاحياتك.")
+    return render(request, 'hr/payroll_payslip.html', {
+        'entry': entry,
+        'run': entry.payroll_run,
+        'disbursements': entry.disbursements.select_related('vault', 'created_by').all(),
+        'can_reverse_disb': has_perm_or_admin(request.user, 'hr:payroll/reverse') and can_user_access_object(request.user, entry.payroll_run, 'manage'),
+    })
+
+
+@require_POST
+@require_permission('hr:payroll/reverse')
+def payroll_disbursement_reverse(request, disb_id):
+    scoped_runs = get_scoped_queryset(PayrollRun.objects.all(), request.user, 'payrollrun', 'manage')
+    disb = get_object_or_404(
+        PayrollDisbursement.objects.select_related('payroll_entry', 'payroll_entry__payroll_run'),
+        pk=disb_id,
+        payroll_entry__payroll_run__in=scoped_runs,
+    )
+    try:
+        PayrollService.reverse_disbursement(disb, actor=request.user, reason=request.POST.get('reason', ''), request=request)
+        messages.success(request, f"تم عكس سند الصرف بقيمة {disb.amount:,.2f} ج.م بنجاح.")
+    except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('hr_payroll_entry_payslip', entry_id=disb.payroll_entry_id)
 
 
 @require_POST

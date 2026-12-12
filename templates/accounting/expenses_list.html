@@ -9,7 +9,7 @@
       <p class="text-xs text-slate-500">إدارة مصروفات الشركة التسعة مع الترحيل الآلي للأستاذ العام والخزن</p>
     </div>
     <div class="erp-hero-actions">
-      {% if can_export %}<a href="{% url 'accounting_expenses_export' %}?search={{ search|urlencode }}&expense_type={{ selected_expense_type|urlencode }}&status={{ selected_status|urlencode }}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700">تصدير Excel</a>{% endif %}
+      {% if can_export %}<a href="{% url 'accounting_expenses_export' %}?search={{ search|urlencode }}&expense_type={{ selected_expense_type|urlencode }}&status={{ selected_status|urlencode }}&payment_mode={{ selected_payment_mode|urlencode }}&vault={{ selected_vault|urlencode }}&start_date={{ start_date|urlencode }}&end_date={{ end_date|urlencode }}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700">تصدير Excel</a>{% endif %}
       {% if can_create %}<a href="{% url 'accounting_expense_create' %}" class="px-4 py-2 rounded-xl bg-brand-500 text-white text-xs font-bold">+ سند مصروف جديد</a>{% endif %}
     </div>
   </div>
@@ -20,10 +20,15 @@
   </div>
 
   <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
-    <div class="flex-1 min-w-[180px]"><label class="mat-like-label">بحث</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم السند أو البيان"></div>
-    <div class="w-44"><label class="mat-like-label">البند</label><select name="expense_type" class="mat-like-control"><option value="">الكل</option>{% for et in expense_types %}<option value="{{ et.id }}" {% if selected_expense_type == et.id|stringformat:'s' %}selected{% endif %}>{{ et.name }}</option>{% endfor %}</select></div>
-    <div class="w-40"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="flex-1 min-w-[160px]"><label class="mat-like-label">بحث</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم السند أو البيان"></div>
+    <div class="w-40"><label class="mat-like-label">البند</label><select name="expense_type" class="mat-like-control"><option value="">الكل</option>{% for et in expense_types %}<option value="{{ et.id }}" {% if selected_expense_type == et.id|stringformat:'s' %}selected{% endif %}>{{ et.name }}</option>{% endfor %}</select></div>
+    <div class="w-36"><label class="mat-like-label">الخزنة</label><select name="vault" class="mat-like-control"><option value="">الكل</option>{% for vl in vaults %}<option value="{{ vl.id }}" {% if selected_vault == vl.id|stringformat:'s' %}selected{% endif %}>{{ vl.name }}</option>{% endfor %}</select></div>
+    <div class="w-36"><label class="mat-like-label">السداد</label><select name="payment_mode" class="mat-like-control"><option value="">الكل</option>{% for v, l in payment_modes %}<option value="{{ v }}" {% if selected_payment_mode == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="w-32"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="w-36"><label class="mat-like-label">من</label><input type="date" name="start_date" value="{{ start_date }}" class="mat-like-control"></div>
+    <div class="w-36"><label class="mat-like-label">إلى</label><input type="date" name="end_date" value="{{ end_date }}" class="mat-like-control"></div>
     <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
+    <a href="{% url 'accounting_expenses_list' %}" class="h-10 px-3 rounded-lg border border-slate-200 inline-flex items-center text-xs font-bold text-slate-600">إعادة ضبط</a>
   </form>
 
   <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
@@ -50,9 +55,15 @@
           <td class="p-3 font-mono font-bold" dir="ltr">{{ v.amount|floatformat:2 }}</td>
           <td class="p-3">{{ v.vault.name|default:'مستحق' }}</td>
           <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if v.status == 'posted' %}bg-emerald-50 text-emerald-700{% elif v.status == 'reversed' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">{{ v.get_status_display }}</span></td>
-          <td class="p-3 flex gap-1">
-            {% if v.status == 'pending_approval' and can_approve %}
+          <td class="p-3 flex flex-wrap gap-1">
+            {% if v.status == 'pending_approval' or v.status == 'draft' %}
+            {% if can_create %}<a href="{% url 'accounting_expense_edit' v.pk %}" class="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[11px] font-bold">تعديل</a>{% endif %}
+            {% if can_approve %}
             <form method="post" action="{% url 'accounting_expense_approve' v.pk %}">{% csrf_token %}<button class="px-2 py-1 bg-emerald-600 text-white rounded text-[11px]">اعتماد</button></form>
+            {% endif %}
+            {% if can_create or can_approve %}
+            <form method="post" action="{% url 'accounting_expense_cancel' v.pk %}">{% csrf_token %}<input type="hidden" name="reason" value="إلغاء قبل الاعتماد"><button class="px-2 py-1 bg-amber-600 text-white rounded text-[11px]">إلغاء</button></form>
+            {% endif %}
             {% endif %}
             {% if v.status == 'posted' and can_reverse %}
             <form method="post" action="{% url 'accounting_expense_reverse' v.pk %}">{% csrf_token %}<input type="hidden" name="reason" value="عكس سند مصروف"><button class="px-2 py-1 bg-rose-600 text-white rounded text-[11px]">عكس</button></form>

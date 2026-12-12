@@ -14,7 +14,8 @@
   </div>
 
   <div class="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2 text-xs font-bold">
-    <a href="?tab=pnl&year={{ year }}" class="px-3 py-2 rounded-lg {% if tab == 'pnl' %}bg-brand-500 text-white{% else %}bg-white text-slate-600 border{% endif %}">الأرباح والخسائر</a>
+    <a href="?tab=pnl&year={{ year }}" class="px-3 py-2 rounded-lg {% if tab == 'pnl' %}bg-brand-500 text-white{% else %}bg-white text-slate-600 border{% endif %}">تفصيلي الإيرادات والمصروفات</a>
+    <a href="?tab=annual_summary&year={{ year }}" class="px-3 py-2 rounded-lg {% if tab == 'annual_summary' %}bg-brand-500 text-white{% else %}bg-white text-slate-600 border{% endif %}">الملخص السنوي (إجمالي)</a>
     <a href="?tab=trial_balance&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}" class="px-3 py-2 rounded-lg {% if tab == 'trial_balance' %}bg-brand-500 text-white{% else %}bg-white text-slate-600 border{% endif %}">ميزان المراجعة</a>
     <a href="?tab=balance_sheet&end_date={{ end_date|date:'Y-m-d' }}" class="px-3 py-2 rounded-lg {% if tab == 'balance_sheet' %}bg-brand-500 text-white{% else %}bg-white text-slate-600 border{% endif %}">الميزانية العمومية</a>
     <a href="?tab=cash_flow&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}" class="px-3 py-2 rounded-lg {% if tab == 'cash_flow' %}bg-brand-500 text-white{% else %}bg-white text-slate-600 border{% endif %}">التدفقات النقدية</a>
@@ -24,7 +25,7 @@
   {% if tab != 'reconciliation' %}
   <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
     <input type="hidden" name="tab" value="{{ tab }}">
-    {% if tab == 'pnl' %}
+    {% if tab == 'pnl' or tab == 'annual_summary' %}
     <div class="w-32"><label class="mat-like-label">السنة المالية</label><input type="number" name="year" value="{{ year }}" class="mat-like-control"></div>
     {% elif tab == 'balance_sheet' %}
     <div class="w-44"><label class="mat-like-label">حتى تاريخ</label><input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" class="mat-like-control"></div>
@@ -38,19 +39,93 @@
 
   {% if tab == 'pnl' and pnl %}
   <div class="erp-stat-grid">
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">صافي الإيرادات ({{ year }})</span><span class="erp-stat-value font-extrabold" dir="ltr">{{ pnl.ytd.net_revenue|floatformat:2 }}</span></div>
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">مجمل الربح</span><span class="erp-stat-value font-extrabold text-brand-700" dir="ltr">{{ pnl.ytd.gross_profit|floatformat:2 }}</span></div>
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي المصروفات</span><span class="erp-stat-value font-extrabold text-rose-600" dir="ltr">{{ pnl.ytd.total_expenses|floatformat:2 }}</span></div>
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">صافي الربح ({{ pnl.ytd.margin_pct }}%)</span><span class="erp-stat-value font-extrabold {% if pnl.ytd.net_profit >= 0 %}text-emerald-600{% else %}text-rose-600{% endif %}" dir="ltr">{{ pnl.ytd.net_profit|floatformat:2 }}</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">صافي الإيرادات ({{ year }})</span><span class="erp-stat-value font-extrabold" dir="ltr">{{ pnl.ytd.net_revenue|floatformat:2 }} ج.م</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">مجمل الربح</span><span class="erp-stat-value font-extrabold text-brand-700" dir="ltr">{{ pnl.ytd.gross_profit|floatformat:2 }} ج.م</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي المصروفات ({{ pnl.ytd.expense_to_revenue_pct }}%)</span><span class="erp-stat-value font-extrabold text-rose-600" dir="ltr">{{ pnl.ytd.total_expenses|floatformat:2 }} ج.م</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">صافي الربح ({{ pnl.ytd.margin_pct }}%)</span><span class="erp-stat-value font-extrabold {% if pnl.ytd.net_profit >= 0 %}text-emerald-600{% else %}text-rose-600{% endif %}" dir="ltr">{{ pnl.ytd.net_profit|floatformat:2 }} ج.م</span></div>
   </div>
   <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-    <table class="w-full text-right text-xs">
-      <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الشهر</th><th class="p-2.5">المبيعات</th><th class="p-2.5">المرتجعات</th><th class="p-2.5">صافي الإيراد</th><th class="p-2.5">تكلفة البضاعة</th><th class="p-2.5">مجمل الربح</th><th class="p-2.5">المصروفات</th><th class="p-2.5">صافي الربح</th></tr></thead>
+    <table class="w-full text-right text-[11px] whitespace-nowrap">
+      <thead class="bg-slate-50 border-b">
+        <tr>
+          <th class="p-2 font-bold">الشهر</th>
+          {% for code, ar_lbl, en_lbl in pnl.workbook_categories %}
+          <th class="p-2 font-bold">{{ ar_lbl }}</th>
+          <th class="p-2 text-slate-400">%</th>
+          {% endfor %}
+          <th class="p-2 font-bold">إجمالي المصروفات</th>
+          <th class="p-2 font-bold">صافي الإيرادات</th>
+          <th class="p-2 font-bold">تكلفة البضاعة</th>
+          <th class="p-2 font-bold">صافي الربح</th>
+          <th class="p-2 font-bold">الهامش %</th>
+        </tr>
+      </thead>
       <tbody class="divide-y divide-slate-100">
         {% for m in pnl.months %}
-        <tr><td class="p-2.5 font-bold">{{ m.month_name }}</td><td class="p-2.5 font-mono" dir="ltr">{{ m.sales_revenue|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ m.sales_returns|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold" dir="ltr">{{ m.net_revenue|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ m.cogs|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ m.gross_profit|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ m.total_expenses|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold" dir="ltr">{{ m.net_profit|floatformat:2 }}</td></tr>
+        <tr class="hover:bg-slate-50">
+          <td class="p-2 font-bold">{{ m.month_name }}</td>
+          {% for cell in m.category_cells %}
+          <td class="p-2 font-mono" dir="ltr">{{ cell.amount|floatformat:2 }}</td>
+          <td class="p-2 font-mono text-slate-400" dir="ltr">{{ cell.pct|floatformat:1 }}%</td>
+          {% endfor %}
+          <td class="p-2 font-mono font-bold text-rose-600" dir="ltr">{{ m.total_expenses|floatformat:2 }}</td>
+          <td class="p-2 font-mono font-bold" dir="ltr">{{ m.net_revenue|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ m.cogs|floatformat:2 }}</td>
+          <td class="p-2 font-mono font-bold {% if m.net_profit >= 0 %}text-emerald-700{% else %}text-rose-600{% endif %}" dir="ltr">{{ m.net_profit|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ m.margin_pct|floatformat:1 }}%</td>
+        </tr>
         {% endfor %}
       </tbody>
+      <tfoot class="bg-slate-100 font-extrabold border-t-2 border-slate-200">
+        <tr>
+          <td class="p-2">إجمالي {{ year }}</td>
+          {% for cell in pnl.ytd.category_cells %}
+          <td class="p-2 font-mono" dir="ltr">{{ cell.amount|floatformat:2 }}</td>
+          <td class="p-2 font-mono text-slate-500" dir="ltr">{{ cell.pct|floatformat:1 }}%</td>
+          {% endfor %}
+          <td class="p-2 font-mono text-rose-700" dir="ltr">{{ pnl.ytd.total_expenses|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ pnl.ytd.net_revenue|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ pnl.ytd.cogs|floatformat:2 }}</td>
+          <td class="p-2 font-mono {% if pnl.ytd.net_profit >= 0 %}text-emerald-700{% else %}text-rose-700{% endif %}" dir="ltr">{{ pnl.ytd.net_profit|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr">{{ pnl.ytd.margin_pct|floatformat:1 }}%</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  {% elif tab == 'annual_summary' and pnl %}
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b">
+        <tr>
+          <th class="p-3 font-bold">م</th>
+          <th class="p-3 font-bold">الشهر</th>
+          <th class="p-3 font-bold">إجمالي المصروفات (ج.م)</th>
+          <th class="p-3 font-bold">صافي الإيرادات (ج.م)</th>
+          <th class="p-3 font-bold">صافي الربح (ج.م)</th>
+          <th class="p-3 font-bold">نسبة صافي الربح %</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for m in pnl.months %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono">{{ m.month }}</td>
+          <td class="p-3 font-bold">{{ m.month_name }}</td>
+          <td class="p-3 font-mono text-rose-600" dir="ltr">{{ m.total_expenses|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-bold" dir="ltr">{{ m.net_revenue|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-bold {% if m.net_profit >= 0 %}text-emerald-700{% else %}text-rose-600{% endif %}" dir="ltr">{{ m.net_profit|floatformat:2 }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ m.margin_pct|floatformat:1 }}%</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot class="bg-slate-100 font-extrabold border-t-2 border-slate-200">
+        <tr>
+          <td colspan="2" class="p-3">إجمالي {{ year }}</td>
+          <td class="p-3 font-mono text-rose-700" dir="ltr">{{ pnl.ytd.total_expenses|floatformat:2 }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ pnl.ytd.net_revenue|floatformat:2 }}</td>
+          <td class="p-3 font-mono {% if pnl.ytd.net_profit >= 0 %}text-emerald-700{% else %}text-rose-700{% endif %}" dir="ltr">{{ pnl.ytd.net_profit|floatformat:2 }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ pnl.ytd.margin_pct|floatformat:1 }}%</td>
+        </tr>
+      </tfoot>
     </table>
   </div>
   {% elif tab == 'trial_balance' and trial_balance %}

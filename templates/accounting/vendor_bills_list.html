@@ -15,6 +15,14 @@
     <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي فواتير الخدمات المرحلة</span><span class="erp-stat-value font-extrabold text-slate-900" dir="ltr">{{ total_posted|floatformat:2 }} ج.م</span></div>
   </div>
 
+  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
+    <div class="flex-1 min-w-[160px]"><label class="mat-like-label">بحث</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم الفاتورة / المورد / الوصف"></div>
+    <div class="w-48"><label class="mat-like-label">المورد</label><select name="supplier" class="mat-like-control"><option value="">الكل</option>{% for s in suppliers %}<option value="{{ s.id }}" {% if selected_supplier == s.id|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>{% endfor %}</select></div>
+    <div class="w-36"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
+    <a href="{% url 'accounting_vendor_bills_list' %}" class="h-10 px-3 rounded-lg border border-slate-200 inline-flex items-center text-xs font-bold text-slate-600">إعادة ضبط</a>
+  </form>
+
   <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
     <table class="w-full text-right text-xs">
       <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
@@ -32,7 +40,7 @@
         {% for b in page_obj %}
         <tr class="hover:bg-slate-50">
           <td class="p-3 font-mono font-bold">{{ b.bill_number }}</td>
-          <td class="p-3 font-bold">{{ b.supplier.name }}</td>
+          <td class="p-3 font-bold"><a href="{% url 'accounting_supplier_statement' b.supplier_id %}" class="text-brand-700 hover:underline">{{ b.supplier.name }}</a></td>
           <td class="p-3">{{ b.bill_date }}</td>
           <td class="p-3">{{ b.expense_type.name }}</td>
           <td class="p-3 font-mono font-bold" dir="ltr">{{ b.amount|floatformat:2 }}</td>

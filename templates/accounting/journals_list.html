@@ -16,10 +16,13 @@
   </div>
 
   <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
-    <div class="flex-1 min-w-[180px]"><label class="mat-like-label">بحث</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم القيد / البيان / المرجع"></div>
-    <div class="w-40"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-    <div class="w-44"><label class="mat-like-label">المصدر</label><select name="source_type" class="mat-like-control"><option value="">الكل</option>{% for v, l in source_choices %}<option value="{{ v }}" {% if selected_source == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="flex-1 min-w-[160px]"><label class="mat-like-label">بحث</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم القيد / البيان / المرجع"></div>
+    <div class="w-36"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="w-40"><label class="mat-like-label">المصدر</label><select name="source_type" class="mat-like-control"><option value="">الكل</option>{% for v, l in source_choices %}<option value="{{ v }}" {% if selected_source == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="w-36"><label class="mat-like-label">من تاريخ</label><input type="date" name="start_date" value="{{ start_date }}" class="mat-like-control"></div>
+    <div class="w-36"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="end_date" value="{{ end_date }}" class="mat-like-control"></div>
     <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
+    <a href="{% url 'accounting_journals_list' %}" class="h-10 px-3 rounded-lg border border-slate-200 inline-flex items-center text-xs font-bold text-slate-600">إعادة ضبط</a>
   </form>
 
   <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">

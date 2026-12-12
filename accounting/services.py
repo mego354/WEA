@@ -218,6 +218,105 @@ class ExpenseService:
 
     @classmethod
     @transaction.atomic
+    def update_expense(
+        cls,
+        voucher: ExpenseVoucher,
+        *,
+        user,
+        expense_date: date = None,
+        expense_type=None,
+        amount=None,
+        description: str = None,
+        payment_mode: str = None,
+        payment_method: str = None,
+        vault: Vault = None,
+        supplier=None,
+        area=None,
+        reference_number: str = None,
+        request=None,
+    ) -> ExpenseVoucher:
+        """Allows editing ONLY unposted (draft / pending_approval) expense vouchers."""
+        voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
+        if voucher.status not in ('draft', 'pending_approval'):
+            raise ValidationError("لا يمكن تعديل سند مصروف مرحّل أو معكوس. يرجى استخدام العكس المحاسبي.")
+
+        prev_vals = {'amount': str(voucher.amount), 'expense_type': voucher.expense_type.name, 'description': voucher.description}
+        if expense_date is not None:
+            if hasattr(expense_date, 'date'):
+                expense_date = expense_date.date()
+            FiscalPeriodService.assert_period_open(expense_date)
+            voucher.expense_date = expense_date
+        if expense_type is not None:
+            voucher.expense_type = expense_type
+            voucher.gl_account = getattr(expense_type, 'gl_account', None) or AccountingPostingService.get_account_by_code('6200')
+        if amount is not None:
+            amt = _q2(amount)
+            if amt <= Decimal('0.00'):
+                raise ValidationError("يجب أن تكون قيمة المصروف أكبر من صفر.")
+            voucher.amount = amt
+        if description is not None:
+            if not description.strip():
+                raise ValidationError("بيان المصروف مطلوب.")
+            voucher.description = description.strip()
+        if payment_mode is not None:
+            voucher.payment_mode = payment_mode
+        if payment_method is not None:
+            voucher.payment_method = payment_method
+        if voucher.payment_mode == 'paid_vault':
+            target_vault = vault if vault is not None else voucher.vault
+            if not target_vault:
+                raise ValidationError("يجب اختيار الخزنة أو الحساب البنكي للمصروف المدفوع.")
+            voucher.vault = target_vault
+        else:
+            voucher.vault = None
+        if supplier is not None or 'supplier' in (request.POST if request else {}):
+            voucher.supplier = supplier
+        if area is not None or 'area' in (request.POST if request else {}):
+            voucher.area = area
+        if reference_number is not None:
+            voucher.reference_number = (reference_number or '')[:100]
+
+        voucher.save()
+        AuditLogService.log(
+            action_type='EXPENSE_PENDING_APPROVAL',
+            module='accounting',
+            actor=user,
+            record_id=voucher.pk,
+            record_name=voucher.voucher_number,
+            previous_values=prev_vals,
+            new_values={'amount': str(voucher.amount), 'expense_type': voucher.expense_type.name},
+            description=f"تعديل مسودة/طلب مصروف {voucher.voucher_number}",
+            request=request,
+        )
+        return voucher
+
+    @classmethod
+    @transaction.atomic
+    def cancel_pending_expense(cls, voucher: ExpenseVoucher, user, reason: str = '', request=None) -> ExpenseVoucher:
+        """Cancels an unposted (draft / pending_approval) expense without deleting audit history."""
+        voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
+        if voucher.status not in ('draft', 'pending_approval'):
+            raise ValidationError("يمكن إلغاء المسودات والطلبات المعلقة فقط؛ للسندات المرحّلة استخدم العكس.")
+        voucher.status = 'reversed'
+        voucher.reversed_by = user
+        voucher.reversed_at = timezone.now()
+        voucher.reversal_reason = (reason or 'إلغاء قبل الاعتماد').strip()
+        voucher.save(update_fields=['status', 'reversed_by', 'reversed_at', 'reversal_reason', 'updated_at'])
+        AuditLogService.log(
+            action_type='EXPENSE_REVERSED',
+            module='accounting',
+            actor=user,
+            record_id=voucher.pk,
+            record_name=voucher.voucher_number,
+            reason=voucher.reversal_reason,
+            new_values={'status': 'reversed'},
+            description=f"إلغاء طلب مصروف غير مرحّل {voucher.voucher_number}",
+            request=request,
+        )
+        return voucher
+
+    @classmethod
+    @transaction.atomic
     def approve_expense(cls, voucher: ExpenseVoucher, user, request=None) -> ExpenseVoucher:
         voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
         if voucher.status != 'pending_approval':

@@ -1,0 +1,88 @@
+{% extends 'layouts/base.html' %}
+{% block title %}قسيمة راتب — {{ entry.employee.full_name }}{% endblock %}
+{% block breadcrumb %}<a href="{% url 'hr_payroll_list' %}" class="hover:underline">كشوف المرتبات</a> / <a href="{% url 'hr_payroll_detail' run.pk %}" class="hover:underline">{{ run.run_code }}</a> / <span class="font-bold text-slate-800">{{ entry.employee.full_name }}</span>{% endblock %}
+{% block content %}
+<div class="max-w-4xl mx-auto space-y-4">
+  <div class="erp-page-hero print:hidden">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">قسيمة راتب شهر {{ run.year }}-{{ run.month|stringformat:'02d' }}</h1>
+      <p class="text-xs text-slate-500">{{ entry.employee.employee_code }} — {{ entry.employee.full_name }} ({{ entry.employee.job_title.title|default:'-' }})</p>
+    </div>
+    <div class="erp-hero-actions">
+      <button type="button" onclick="window.print()" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-xs font-bold">طباعة القسيمة</button>
+      <a href="{% url 'hr_payroll_detail' run.pk %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">عودة للكشف</a>
+    </div>
+  </div>
+
+  <div class="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+    <div class="flex flex-wrap justify-between gap-2 border-b pb-3 text-xs">
+      <div>
+        <div class="font-extrabold text-base text-slate-900">{{ entry.employee.full_name }}</div>
+        <div class="text-slate-500">{{ entry.employee.employee_code }} &bull; {{ entry.employee.job_title.title|default:'-' }} &bull; {{ entry.employee.department.name|default:'-' }}</div>
+      </div>
+      <div class="text-left">
+        <div class="font-mono font-bold text-brand-700">{{ run.run_code }}</div>
+        <div class="text-slate-500">طريقة الصرف: {{ entry.get_payout_method_display }} {% if entry.payout_reference %}({{ entry.payout_reference }}){% endif %}</div>
+      </div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+      <div class="p-3 rounded-xl bg-emerald-50/40 border border-emerald-100 space-y-1.5">
+        <h2 class="font-bold text-emerald-800 border-b border-emerald-200 pb-1">المستحقات</h2>
+        <div class="flex justify-between"><span>الراتب الأساسي (D)</span><span class="font-mono font-bold" dir="ltr">{{ entry.basic_salary|floatformat:2 }} ج.م</span></div>
+        <div class="flex justify-between"><span>البدلات (E)</span><span class="font-mono" dir="ltr">{{ entry.allowances|floatformat:2 }} ج.م</span></div>
+        <div class="flex justify-between"><span>إضافي (F)</span><span class="font-mono" dir="ltr">{{ entry.overtime|floatformat:2 }} ج.م</span></div>
+        <div class="flex justify-between"><span>حوافز / مكافآت (G)</span><span class="font-mono" dir="ltr">{{ entry.incentives_bonuses|floatformat:2 }} ج.م</span></div>
+        <div class="flex justify-between pt-2 border-t border-emerald-200 font-extrabold text-emerald-900"><span>إجمالي المستحقات (H)</span><span class="font-mono" dir="ltr">{{ entry.gross_earnings|floatformat:2 }} ج.م</span></div>
+      </div>
+
+      <div class="p-3 rounded-xl bg-rose-50/40 border border-rose-100 space-y-1.5">
+        <h2 class="font-bold text-rose-800 border-b border-rose-200 pb-1">الاستقطاعات والخصومات</h2>
+        <div class="flex justify-between"><span>خط الموبايل (I)</span><span class="font-mono" dir="ltr">{{ entry.mobile_deduction|floatformat:2 }} ج.م</span></div>
+        <div class="flex justify-between"><span>التأمين الطبي/الاجتماعي (J)</span><span class="font-mono" dir="ltr">{{ entry.insurance_deduction|floatformat:2 }} ج.م</span></div>
+        <div class="flex justify-between"><span>خصومات / غياب (K)</span><span class="font-mono" dir="ltr">{{ entry.other_deductions|floatformat:2 }} ج.م</span></div>
+        <div class="flex justify-between"><span>عهدة تحصيلات (L)</span><span class="font-mono" dir="ltr">{{ entry.collection_custody_deduction|floatformat:2 }} ج.م</span></div>
+        <div class="flex justify-between"><span>أقساط السلف (M)</span><span class="font-mono" dir="ltr">{{ entry.advance_deduction|floatformat:2 }} ج.م</span></div>
+        <div class="flex justify-between pt-2 border-t border-rose-200 font-extrabold text-rose-900"><span>إجمالي الخصومات (N)</span><span class="font-mono" dir="ltr">{{ entry.total_deductions|floatformat:2 }} ج.م</span></div>
+      </div>
+    </div>
+
+    <div class="p-4 rounded-xl bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
+      <div><span class="text-xs text-slate-300 block">صافي الراتب المستحق (O)</span><span class="text-2xl font-extrabold font-mono" dir="ltr">{{ entry.net_salary|floatformat:2 }} ج.م</span></div>
+      <div><span class="text-xs text-slate-300 block">المصروف فعلياً</span><span class="text-lg font-bold font-mono text-emerald-400" dir="ltr">{{ entry.paid_amount|floatformat:2 }} ج.م</span></div>
+      <div><span class="text-xs text-slate-300 block">المتبقي للصرف</span><span class="text-lg font-bold font-mono text-amber-300" dir="ltr">{{ entry.remaining_to_pay|floatformat:2 }} ج.م</span></div>
+    </div>
+    {% if entry.notes %}<div class="p-3 rounded-lg bg-slate-50 text-xs text-slate-700"><strong>ملاحظات:</strong> {{ entry.notes }}</div>{% endif %}
+  </div>
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto print:hidden">
+    <div class="p-3 border-b font-bold text-xs text-slate-800">سندات صرف هذا الراتب</div>
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">الخزنة / البنك</th><th class="p-2.5">الطريقة</th><th class="p-2.5">المرجع</th><th class="p-2.5">المبلغ</th><th class="p-2.5">الحالة</th><th class="p-2.5">إجراء</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for d in disbursements %}
+        <tr>
+          <td class="p-2.5">{{ d.payment_date }}</td>
+          <td class="p-2.5 font-bold">{{ d.vault.name }}</td>
+          <td class="p-2.5">{{ d.get_payment_method_display }}</td>
+          <td class="p-2.5 font-mono">{{ d.reference_number|default:'-' }}</td>
+          <td class="p-2.5 font-mono font-bold" dir="ltr">{{ d.amount|floatformat:2 }} ج.م</td>
+          <td class="p-2.5">{% if d.is_reversed %}<span class="text-rose-600 font-bold">معكوس</span>{% else %}<span class="text-emerald-700 font-bold">مصروف</span>{% endif %}</td>
+          <td class="p-2.5">
+            {% if not d.is_reversed and can_reverse_disb %}
+            <form method="post" action="{% url 'hr_payroll_disbursement_reverse' d.pk %}" class="flex items-center gap-1">
+              {% csrf_token %}
+              <input name="reason" required placeholder="سبب العكس" class="h-7 px-1.5 border rounded text-[10px] w-28">
+              <button class="px-2 py-1 bg-rose-600 text-white rounded text-[10px] font-bold">عكس</button>
+            </form>
+            {% endif %}
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="p-4 text-center text-slate-400">لم يتم صرف دفعات لهذا الراتب بعد</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

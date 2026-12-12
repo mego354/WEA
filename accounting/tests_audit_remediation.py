@@ -214,3 +214,151 @@ class AccountingAuditRemediationTests(TestCase):
         for url in get_urls:
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 403, f"Rep should be 403 on {url}")
+
+    def test_workbook_9_category_pnl_percentages_and_annual_summary(self):
+        """Verify 9 workbook expense categories, % breakdowns, zero-revenue safety, and annual_summary tab/export."""
+        # Post 2027-01 sales revenue 100,000 and 2 expense categories (6200 Admin 15,000, 6250 Office 5,000 -> total 20,000)
+        AccountingPostingService.post_journal_entry(
+            entry_date=date(2027, 1, 15),
+            description='إيراد مبيعات يناير',
+            lines_data=[
+                {'account': '1200', 'debit': Decimal('100000.00'), 'credit': Decimal('0.00')},
+                {'account': '4100', 'debit': Decimal('0.00'), 'credit': Decimal('100000.00')},
+            ],
+            user=self.admin,
+            source_type='sales_order',
+            allow_control_account=True,
+        )
+        AccountingPostingService.post_journal_entry(
+            entry_date=date(2027, 1, 20),
+            description='مصروفات يناير',
+            lines_data=[
+                {'account': '6200', 'debit': Decimal('15000.00'), 'credit': Decimal('0.00')},
+                {'account': '6250', 'debit': Decimal('5000.00'), 'credit': Decimal('0.00')},
+                {'account': '2300', 'debit': Decimal('0.00'), 'credit': Decimal('20000.00')},
+            ],
+            user=self.admin,
+            source_type='manual',
+        )
+        pnl = FinancialReportingService.get_monthly_pnl(2027)
+        self.assertEqual(len(pnl['workbook_categories']), 9)
+        jan = pnl['months'][0]
+        feb = pnl['months'][1]
+        self.assertEqual(jan['net_revenue'], Decimal('100000.00'))
+        self.assertEqual(jan['total_expenses'], Decimal('20000.00'))
+        self.assertEqual(jan['net_profit'], Decimal('80000.00'))
+        self.assertEqual(jan['margin_pct'], Decimal('80.00'))
+        self.assertEqual(jan['expense_to_revenue_pct'], Decimal('20.00'))
+        self.assertEqual(jan['expenses']['6200'], Decimal('15000.00'))
+        self.assertEqual(jan['expense_pcts']['6200'], Decimal('75.00'))
+        self.assertEqual(jan['expenses']['6250'], Decimal('5000.00'))
+        self.assertEqual(jan['expense_pcts']['6250'], Decimal('25.00'))
+        # Zero-revenue month must never raise ZeroDivisionError
+        self.assertEqual(feb['margin_pct'], Decimal('0.00'))
+        self.assertEqual(feb['expense_to_revenue_pct'], Decimal('0.00'))
+
+        self.client.force_login(self.admin)
+        for tab in ('pnl', 'annual_summary'):
+            r_html = self.client.get(reverse('accounting_statements') + f'?tab={tab}&year=2027')
+            self.assertEqual(r_html.status_code, 200)
+            r_xlsx = self.client.get(reverse('accounting_statements_export') + f'?tab={tab}&year=2027')
+            self.assertEqual(r_xlsx.status_code, 200)
+            self.assertIn('.xlsx', r_xlsx['Content-Disposition'])
+
+    def test_account_ledger_and_supplier_statement_routes_and_exports(self):
+        """Verify GL account ledger and supplier account statement match subledger balances and enforce RBAC."""
+        from accounting.services import VendorBillService
+
+        # Create a non-inventory vendor bill (5200 Manufacturing Costs) + vendor payment
+        mfg_type = ExpenseType.objects.filter(gl_account__code='5200').first() or self.exp_type
+        VendorBillService.create_bill(
+            supplier=self.supplier,
+            bill_date=date(2026, 12, 11),
+            expense_type=mfg_type,
+            amount=Decimal('5000.00'),
+            description='تكلفة تصنيع وتعبئة',
+            user=self.admin,
+        )
+        TreasuryService.record_vendor_payment(
+            supplier=self.supplier,
+            vault=self.vault,
+            amount=Decimal('2000.00'),
+            user=self.admin,
+            payment_date=date(2026, 12, 12),
+            notes='دفعة تحت الحساب',
+        )
+        stmt = FinancialReportingService.get_supplier_statement(self.supplier)
+        self.assertEqual(stmt['current_balance'], Decimal('3000.00'))
+        self.assertEqual(stmt['closing_balance'], Decimal('3000.00'))
+
+        ap_acc = Account.objects.get(code='2100')
+        self.client.force_login(self.admin)
+        for url in [
+            reverse('accounting_account_ledger', args=[ap_acc.pk]),
+            reverse('accounting_account_ledger', args=[ap_acc.pk]) + '?export=excel',
+            reverse('accounting_supplier_statement', args=[self.supplier.pk]),
+            reverse('accounting_supplier_statement', args=[self.supplier.pk]) + '?export=excel',
+        ]:
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 200, f"Admin failed on {url}")
+
+        self.client.force_login(self.rep)
+        for url in [
+            reverse('accounting_account_ledger', args=[ap_acc.pk]),
+            reverse('accounting_supplier_statement', args=[self.supplier.pk]),
+        ]:
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 403, f"Rep must be 403 on {url}")
+
+    def test_expense_edit_and_cancel_draft_only_blocks_posted(self):
+        """Pending expenses can be edited and cancelled; posted expenses cannot be edited or cancelled."""
+        from accounting.models import AccountingSettings
+        cfg = AccountingSettings.get_settings()
+        cfg.require_expense_approval_above = Decimal('100.00')
+        cfg.save(update_fields=['require_expense_approval_above'])
+
+        pending = ExpenseService.create_expense(
+            expense_date=date(2026, 12, 11),
+            expense_type=self.exp_type,
+            amount=Decimal('300.00'),
+            description='مصروف مبدئي',
+            user=self.rep,
+            payment_mode='paid_vault',
+            vault=self.vault,
+        )
+        self.assertEqual(pending.status, 'pending_approval')
+
+        self.client.force_login(self.admin)
+        r_edit = self.client.post(reverse('accounting_expense_edit', args=[pending.pk]), {
+            'expense_date': '2026-12-12',
+            'expense_type': str(self.exp_type.pk),
+            'amount': '425.00',
+            'description': 'مصروف محدث',
+            'payment_mode': 'paid_vault',
+            'vault': str(self.vault.pk),
+        })
+        self.assertEqual(r_edit.status_code, 302)
+        pending.refresh_from_db()
+        self.assertEqual(pending.amount, Decimal('425.00'))
+        self.assertEqual(pending.description, 'مصروف محدث')
+
+        r_cancel = self.client.post(reverse('accounting_expense_cancel', args=[pending.pk]), {'reason': 'إلغاء مبدئي'})
+        self.assertEqual(r_cancel.status_code, 302)
+        pending.refresh_from_db()
+        self.assertEqual(pending.status, 'reversed')
+
+        # Posted expense (created by admin -> auto-approved & posted) must refuse update and cancel
+        posted = ExpenseService.create_expense(
+            expense_date=date(2026, 12, 11),
+            expense_type=self.exp_type,
+            amount=Decimal('500.00'),
+            description='مصروف مرحل',
+            user=self.admin,
+            payment_mode='paid_vault',
+            vault=self.vault,
+        )
+        self.assertEqual(posted.status, 'posted')
+        with self.assertRaises(ValidationError):
+            ExpenseService.update_expense(posted, user=self.admin, amount=Decimal('999.00'))
+        with self.assertRaises(ValidationError):
+            ExpenseService.cancel_pending_expense(posted, user=self.admin)

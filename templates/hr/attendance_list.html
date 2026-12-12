@@ -6,9 +6,23 @@
   <div class="erp-page-hero">
     <div>
       <h1 class="text-xl font-extrabold text-slate-900">الحضور والانصراف اليومي</h1>
-      <p class="text-xs text-slate-500">تاريخ اليوم: {{ today }}</p>
+      <p class="text-xs text-slate-500">تاريخ اليوم: {{ today }} &bull; يتم تسجيل الوقت من الخادم مباشرةً</p>
+    </div>
+    <div class="erp-hero-actions">
+      {% if can_export %}
+      <a href="{% url 'hr_attendance_export' %}?employee={{ selected_emp|urlencode }}&status={{ selected_status|urlencode }}&start_date={{ start_date|urlencode }}&end_date={{ end_date|urlencode }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">
+        تصدير Excel
+      </a>
+      {% endif %}
     </div>
   </div>
+
+  {% if not policy_confirmed %}
+  <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
+    <span class="material-symbols-outlined text-base text-amber-600">info</span>
+    <span><strong>سياسة حضور مؤقتة:</strong> مواعيد العمل وفترة السماح وقواعد الإضافي/التأخير قابلة للتخصيص ولم يتم ربطها تلقائياً بخصم المرتبات لحين اعتماد الإدارة.</span>
+  </div>
+  {% endif %}
 
   {% if can_checkin and my_emp %}
   <div class="bg-white p-4 rounded-2xl border border-brand-200 flex flex-wrap items-center justify-between gap-3 shadow-xs">
@@ -38,25 +52,84 @@
   </div>
   {% endif %}
 
+  <!-- Filter Bar -->
+  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
+    <div class="w-48"><label class="mat-like-label">الموظف</label><select name="employee" class="mat-like-control"><option value="">الكل</option>{% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}</select></div>
+    <div class="w-36"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="w-36"><label class="mat-like-label">من تاريخ</label><input type="date" name="start_date" value="{{ start_date }}" class="mat-like-control"></div>
+    <div class="w-36"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="end_date" value="{{ end_date }}" class="mat-like-control"></div>
+    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
+    <a href="{% url 'hr_attendance_list' %}" class="h-10 px-3 rounded-lg border border-slate-200 text-slate-600 text-xs font-bold inline-flex items-center">إعادة تعيين</a>
+  </form>
+
+  {% if can_correct %}
+  <form method="post" action="{% url 'hr_attendance_mark_absent' %}" class="bg-white p-3 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-4 gap-2 items-end">
+    {% csrf_token %}
+    <div><label class="mat-like-label">تسجيل غياب لموظف</label><select name="employee" required class="mat-like-control">{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
+    <div><label class="mat-like-label">التاريخ</label><input type="date" name="work_date" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control"></div>
+    <div><label class="mat-like-label">ملاحظات</label><input type="text" name="notes" placeholder="سبب الغياب..." class="mat-like-control"></div>
+    <button type="submit" class="h-10 px-4 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">تسجيل غياب</button>
+  </form>
+  {% endif %}
+
   <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
     <table class="w-full text-right text-xs">
-      <thead class="bg-slate-50 border-b"><tr><th class="p-3">الموظف</th><th class="p-3">التاريخ</th><th class="p-3">الحضور</th><th class="p-3">الانصراف</th><th class="p-3">تأخير (د)</th><th class="p-3">انصراف مبكر</th><th class="p-3">إضافي (د)</th><th class="p-3">الحالة</th></tr></thead>
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">الموظف</th><th class="p-3">التاريخ</th><th class="p-3">الحضور</th><th class="p-3">الانصراف</th><th class="p-3">تأخير (د)</th><th class="p-3">انصراف مبكر</th><th class="p-3">إضافي (د)</th><th class="p-3">الحالة</th>{% if can_correct %}<th class="p-3">تصحيح</th>{% endif %}</tr></thead>
       <tbody class="divide-y divide-slate-100">
         {% for a in page_obj %}
-        <tr>
-          <td class="p-3 font-bold">{{ a.employee.full_name }}</td>
-          <td class="p-3">{{ a.work_date }}</td>
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-bold"><a href="{% url 'hr_employee_detail' a.employee_id %}?tab=attendance" class="text-brand-700 hover:underline">{{ a.employee.full_name }}</a></td>
+          <td class="p-3 font-mono">{{ a.work_date }}</td>
           <td class="p-3 font-mono">{{ a.check_in_at|date:'H:i'|default:'-' }}</td>
           <td class="p-3 font-mono">{{ a.check_out_at|date:'H:i'|default:'-' }}</td>
           <td class="p-3">{{ a.late_minutes }}</td>
           <td class="p-3">{{ a.early_departure_minutes }}</td>
           <td class="p-3">{{ a.overtime_minutes }}</td>
-          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">{{ a.get_status_display }}</span></td>
+          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if a.status == 'present' %}bg-emerald-50 text-emerald-700{% elif a.status == 'absent' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">{{ a.get_status_display }}</span></td>
+          {% if can_correct %}
+          <td class="p-3">
+            <button type="button" onclick="openAttendanceCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.employee.full_name|escapejs }}', '{{ a.work_date }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2 py-1 rounded border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-bold">تصحيح</button>
+          </td>
+          {% endif %}
         </tr>
-        {% empty %}<tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
+        {% empty %}<tr><td colspan="{% if can_correct %}9{% else %}8{% endif %}" class="p-6 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>
   {% include 'components/pagination.html' %}
 </div>
+
+{% if can_correct %}
+<div id="attCorrectModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl">
+    <div class="flex items-center justify-between border-b pb-2">
+      <h2 class="font-extrabold text-sm text-slate-900">تصحيح سجل الحضور — <span id="attModalTitle" class="text-brand-700"></span></h2>
+      <button type="button" onclick="document.getElementById('attCorrectModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700">&times;</button>
+    </div>
+    <form id="attCorrectForm" method="post" class="space-y-3 text-xs">
+      {% csrf_token %}
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="mat-like-label">وقت الحضور</label><input type="time" name="check_in_time" id="attModalIn" class="mat-like-control"></div>
+        <div><label class="mat-like-label">وقت الانصراف</label><input type="time" name="check_out_time" id="attModalOut" class="mat-like-control"></div>
+      </div>
+      <div><label class="mat-like-label">الحالة</label><select name="status" id="attModalStatus" class="mat-like-control">{% for v, l in status_choices %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">سبب التصحيح *</label><input type="text" name="reason" required placeholder="إلزامي لسجل المراجعة..." class="mat-like-control"></div>
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="document.getElementById('attCorrectModal').classList.add('hidden')" class="px-4 py-2 rounded-lg border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-lg bg-brand-500 text-white font-bold">حفظ التصحيح</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function openAttendanceCorrectModal(actionUrl, name, wdate, ci, co, status) {
+  document.getElementById('attCorrectForm').action = actionUrl;
+  document.getElementById('attModalTitle').textContent = name + ' (' + wdate + ')';
+  document.getElementById('attModalIn').value = ci || '';
+  document.getElementById('attModalOut').value = co || '';
+  document.getElementById('attModalStatus').value = status || 'present';
+  document.getElementById('attCorrectModal').classList.remove('hidden');
+}
+</script>
+{% endif %}
 {% endblock %}

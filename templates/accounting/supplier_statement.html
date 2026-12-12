@@ -1,0 +1,70 @@
+{% extends 'layouts/base.html' %}
+{% block title %}كشف حساب مورد — {{ stmt.supplier.name }}{% endblock %}
+{% block breadcrumb %}<a href="{% url 'accounting_vendor_bills_list' %}" class="hover:underline">فواتير الموردين</a> / <span class="font-bold text-slate-800">كشف حساب {{ stmt.supplier.name }}</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">كشف حساب مورد: {{ stmt.supplier.name }}</h1>
+      <p class="text-xs text-slate-500">كشف حساب تفصيلي مطابق للأستاذ المساعد للموردين والأستاذ العام</p>
+    </div>
+    <div class="erp-hero-actions">
+      {% if can_export %}
+      <a href="?start_date={{ start_date|urlencode }}&end_date={{ end_date|urlencode }}&reason={{ selected_reason|urlencode }}&search={{ search|urlencode }}&export=excel" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">تصدير Excel</a>
+      {% endif %}
+      <a href="{% url 'accounting_vendor_bills_list' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">عودة للفواتير</a>
+    </div>
+  </div>
+
+  <div class="erp-stat-grid">
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">رصيد سابق (افتتاحي)</span><span class="erp-stat-value font-bold" dir="ltr">{{ stmt.opening_balance|floatformat:2 }} ج.م</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي الفواتير (دائن)</span><span class="erp-stat-value font-bold text-rose-600" dir="ltr">{{ stmt.total_credit|floatformat:2 }} ج.م</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي السداد والمرتجع (مدين)</span><span class="erp-stat-value font-bold text-emerald-700" dir="ltr">{{ stmt.total_debit|floatformat:2 }} ج.م</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">الرصيد الحالي للمورد</span><span class="erp-stat-value font-extrabold text-brand-700" dir="ltr">{{ stmt.current_balance|floatformat:2 }} ج.م</span></div>
+  </div>
+
+  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
+    <div class="w-52">
+      <label class="mat-like-label">تبديل المورد</label>
+      <select onchange="if(this.value) window.location='/finance/suppliers/' + this.value + '/statement/';" class="mat-like-control">
+        {% for s in suppliers %}<option value="{{ s.id }}" {% if s.id == stmt.supplier.id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="flex-1 min-w-[160px]"><label class="mat-like-label">بحث في البيان</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم فاتورة أو بيان..."></div>
+    <div class="w-40"><label class="mat-like-label">نوع المستند</label><select name="reason" class="mat-like-control"><option value="">الكل</option>{% for v, l in reason_choices %}<option value="{{ v }}" {% if selected_reason == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="w-36"><label class="mat-like-label">من تاريخ</label><input type="date" name="start_date" value="{{ start_date }}" class="mat-like-control"></div>
+    <div class="w-36"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="end_date" value="{{ end_date }}" class="mat-like-control"></div>
+    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
+    <a href="{% url 'accounting_supplier_statement' stmt.supplier.pk %}" class="h-10 px-3 rounded-lg border border-slate-200 inline-flex items-center text-xs font-bold text-slate-600">إعادة ضبط</a>
+  </form>
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+        <tr>
+          <th class="p-3 font-bold">التاريخ</th>
+          <th class="p-3 font-bold">المستند</th>
+          <th class="p-3 font-bold">البيان</th>
+          <th class="p-3 font-bold">حركة دائن (فواتير)</th>
+          <th class="p-3 font-bold">حركة مدين (سداد/مرتجع)</th>
+          <th class="p-3 font-bold">الرصيد المتحرك (ج.م)</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for r in stmt.rows %}
+        <tr class="hover:bg-slate-50 {% if r.tx.is_reversed %}opacity-50 line-through{% endif %}">
+          <td class="p-3 whitespace-nowrap">{{ r.date }}</td>
+          <td class="p-3 font-bold">{{ r.doc_type }}</td>
+          <td class="p-3 text-slate-700">{{ r.tx.description }}</td>
+          <td class="p-3 font-mono text-rose-600" dir="ltr">{{ r.credit|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-emerald-700" dir="ltr">{{ r.debit|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-bold" dir="ltr">{{ r.running_balance|floatformat:2 }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="p-6 text-center text-slate-400">لا توجد حركات مسجلة لهذا المورد خلال الفترة المحددة</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

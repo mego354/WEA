@@ -48,9 +48,9 @@
       <tbody class="divide-y divide-slate-100">
         {% for row in accounts_data %}
         <tr class="hover:bg-slate-50">
-          <td class="p-3 font-mono font-bold text-brand-700">{{ row.account.code }}</td>
+          <td class="p-3 font-mono font-bold text-brand-700"><a href="{% url 'accounting_account_ledger' row.account.pk %}" class="hover:underline">{{ row.account.code }}</a></td>
           <td class="p-3 font-bold text-slate-800">
-            {{ row.account.name }}
+            <a href="{% url 'accounting_account_ledger' row.account.pk %}" class="hover:text-brand-600">{{ row.account.name }}</a>
             {% if row.account.is_control_account %}<span class="mr-1 px-1.5 py-0.5 text-[10px] rounded bg-amber-50 text-amber-700 border border-amber-200">مراقبة</span>{% endif %}
           </td>
           <td class="p-3 text-slate-600">{{ row.account.get_account_type_display }}</td>

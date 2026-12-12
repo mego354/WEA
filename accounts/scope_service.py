@@ -1070,19 +1070,29 @@ class ScopeResolutionService:
             return queryset
 
         elif m_name == 'employee':
+            non_global_user_q = (
+                Q(region__isnull=True, brick__isnull=True, user__is_superuser=False)
+                & ~Q(user__role__is_super=True)
+                & ~Q(user__role__module_scopes__module='hr', user__role__module_scopes__view_scope='all')
+                & ~Q(user__role__name__in=['superadmin', 'accountant', 'Accountant'])
+            )
             if scope == 'own':
                 return queryset.filter(user=user)
             elif scope == 'brick':
                 q = Q(user=user) | Q(direct_manager__user=user)
                 brick_ids = cls.get_user_brick_ids(user)
                 if brick_ids:
-                    q |= Q(brick_id__in=brick_ids) | Q(user__assigned_areas__id__in=brick_ids)
+                    q |= Q(brick_id__in=brick_ids) | (non_global_user_q & Q(user__assigned_areas__id__in=brick_ids))
                 return queryset.filter(q).distinct()
             elif scope == 'area':
                 q = Q(user=user) | Q(direct_manager__user=user)
                 area_ids = cls.get_user_managed_area_ids(user, 'area')
                 if area_ids:
-                    q |= Q(region_id__in=area_ids) | Q(brick_id__in=area_ids) | Q(user__assigned_areas__id__in=area_ids)
+                    q |= (
+                        Q(region_id__in=area_ids)
+                        | Q(brick_id__in=area_ids)
+                        | (non_global_user_q & Q(user__assigned_areas__id__in=area_ids))
+                    )
                 return queryset.filter(q).distinct()
 
         elif m_name in (

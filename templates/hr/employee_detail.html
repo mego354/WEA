@@ -134,21 +134,84 @@
   {% elif tab == 'finance' and can_view_salary %}
   <div class="space-y-4">
     <div class="erp-stat-grid">
-      <div class="erp-stat-card"><span class="text-xs text-slate-500">الراتب الأساسي</span><span class="erp-stat-value font-extrabold" dir="ltr">{{ emp.basic_salary|floatformat:2 }}</span></div>
-      <div class="erp-stat-card"><span class="text-xs text-slate-500">البدلات الافتراضية</span><span class="erp-stat-value font-bold" dir="ltr">{{ emp.default_allowances|floatformat:2 }}</span></div>
-      <div class="erp-stat-card"><span class="text-xs text-slate-500">خصم الموبايل</span><span class="erp-stat-value font-bold text-rose-600" dir="ltr">{{ emp.default_mobile_deduction|floatformat:2 }}</span></div>
-      <div class="erp-stat-card"><span class="text-xs text-slate-500">خصم التأمينات</span><span class="erp-stat-value font-bold text-rose-600" dir="ltr">{{ emp.default_insurance_deduction|floatformat:2 }}</span></div>
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">الراتب الأساسي</span><span class="erp-stat-value font-extrabold" dir="ltr">{{ emp.basic_salary|floatformat:2 }} ج.م</span></div>
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">البدلات الافتراضية</span><span class="erp-stat-value font-bold" dir="ltr">{{ emp.default_allowances|floatformat:2 }} ج.م</span></div>
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">خصم الموبايل / التأمينات</span><span class="erp-stat-value font-bold text-rose-600 text-sm" dir="ltr">{{ emp.default_mobile_deduction|floatformat:2 }} / {{ emp.default_insurance_deduction|floatformat:2 }} ج.م</span></div>
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">طريقة الصرف</span><span class="erp-stat-value font-bold text-sm text-brand-700">{{ emp.get_payout_method_display }}</span><span class="text-[10px] text-slate-400 font-mono">{{ emp.payout_account_ref|default:'-' }}</span></div>
     </div>
+
+    {% if clearance %}
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+      <div class="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+        <span class="text-slate-500 font-bold">رصيد السلف المتبقي</span>
+        <span class="font-mono font-extrabold text-rose-600" dir="ltr">{{ clearance.open_advances|floatformat:2 }} ج.م</span>
+      </div>
+      <div class="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+        <span class="text-slate-500 font-bold">عهدة التحصيلات {% if clearance.rep_vault_name %}({{ clearance.rep_vault_name }}){% endif %}</span>
+        <span class="font-mono font-extrabold {% if clearance.rep_vault_balance < 0 %}text-rose-600{% else %}text-amber-700{% endif %}" dir="ltr">{{ clearance.rep_vault_balance|floatformat:2 }} ج.م{% if clearance.rep_vault_balance < 0 %} (عجز){% endif %}</span>
+      </div>
+      <div class="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
+        <span class="text-slate-500 font-bold">مستحقات مرتبات غير منصرفة</span>
+        <span class="font-mono font-extrabold text-emerald-700" dir="ltr">{{ clearance.unpaid_payroll|floatformat:2 }} ج.م</span>
+      </div>
+    </div>
+    {% endif %}
+
     <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-      <div class="p-3 font-bold text-xs border-b">كشوف المرتبات</div>
+      <div class="p-3 font-bold text-xs border-b bg-slate-50/70">كشوف المرتبات والقسائم</div>
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الكشف</th><th class="p-2.5">الإجمالي</th><th class="p-2.5">الخصومات</th><th class="p-2.5">الصافي</th><th class="p-2.5">المنصرف</th></tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الكشف</th><th class="p-2.5">إجمالي المستحقات</th><th class="p-2.5">إجمالي الخصومات</th><th class="p-2.5">صافي الراتب</th><th class="p-2.5">المنصرف</th><th class="p-2.5">الحالة</th><th class="p-2.5">القسيمة</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for pe in payroll_entries %}
-          <tr><td class="p-2.5 font-mono font-bold">{{ pe.payroll_run.run_code }}</td><td class="p-2.5 font-mono" dir="ltr">{{ pe.gross_earnings|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ pe.total_deductions|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold" dir="ltr">{{ pe.net_salary|floatformat:2 }}</td><td class="p-2.5 font-mono" dir="ltr">{{ pe.paid_amount|floatformat:2 }}</td></tr>
-          {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد كشوف مرتبات</td></tr>{% endfor %}
+          <tr class="hover:bg-slate-50">
+            <td class="p-2.5 font-mono font-bold">{{ pe.payroll_run.run_code }}</td>
+            <td class="p-2.5 font-mono" dir="ltr">{{ pe.gross_earnings|floatformat:2 }} ج.م</td>
+            <td class="p-2.5 font-mono text-rose-600" dir="ltr">{{ pe.total_deductions|floatformat:2 }} ج.م</td>
+            <td class="p-2.5 font-mono font-bold text-emerald-700" dir="ltr">{{ pe.net_salary|floatformat:2 }} ج.م</td>
+            <td class="p-2.5 font-mono" dir="ltr">{{ pe.paid_amount|floatformat:2 }} ج.م</td>
+            <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">{{ pe.get_payment_status_display }}</span></td>
+            <td class="p-2.5"><a href="{% url 'hr_payroll_entry_payslip' pe.id %}" class="text-brand-600 font-bold hover:underline">عرض القسيمة</a></td>
+          </tr>
+          {% empty %}<tr><td colspan="7" class="p-4 text-center text-slate-400">لا توجد كشوف مرتبات</td></tr>{% endfor %}
         </tbody>
       </table>
+    </div>
+
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+        <div class="p-3 font-bold text-xs border-b bg-slate-50/70">السلف والقروض</div>
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الرقم</th><th class="p-2.5">المبلغ</th><th class="p-2.5">الأقساط</th><th class="p-2.5">المتبقي</th><th class="p-2.5">الحالة</th></tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for adv in advances %}
+            <tr>
+              <td class="p-2.5 font-mono font-bold">{{ adv.advance_number }}</td>
+              <td class="p-2.5 font-mono" dir="ltr">{{ adv.amount|floatformat:2 }}</td>
+              <td class="p-2.5">{{ adv.installments_count }}</td>
+              <td class="p-2.5 font-mono font-bold text-rose-600" dir="ltr">{{ adv.remaining_amount|floatformat:2 }}</td>
+              <td class="p-2.5">{{ adv.get_status_display }}</td>
+            </tr>
+            {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد سلف مسجلة</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+        <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل تعديلات الراتب</div>
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">السابق</th><th class="p-2.5">الجديد</th><th class="p-2.5">السبب</th></tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for sh in salary_history %}
+            <tr>
+              <td class="p-2.5">{{ sh.effective_date }}</td>
+              <td class="p-2.5 font-mono" dir="ltr">{{ sh.previous_basic_salary|floatformat:2 }}</td>
+              <td class="p-2.5 font-mono font-bold text-emerald-700" dir="ltr">{{ sh.new_basic_salary|floatformat:2 }}</td>
+              <td class="p-2.5">{{ sh.reason|default:'-' }}</td>
+            </tr>
+            {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تعديلات سابقة للراتب</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
 

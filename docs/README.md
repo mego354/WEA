@@ -34,3 +34,4 @@ For AI coding agents, the primary entry point is the root contract:
 
 
 - [`BLOCKERS_AND_DECISIONS.md`](BLOCKERS_AND_DECISIONS.md): Approved business decisions (Q1–Q8) and open pre-production blockers (leave quotas, attendance policies, supplier reconciliation, opening equity classification, production cutover approval).
+- [`WORKBOOK_2027_MAPPING.md`](WORKBOOK_2027_MAPPING.md): Exact `__حسابات WEA 2027_.xlsx` 6-sheet mapping, financial & supplier reconciliation, 16-staff HR onboarding table, and HR/Accounting route coverage matrix.

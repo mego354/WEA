@@ -1,6 +1,6 @@
 # WEA Pharma ERP — HR & Accounting Expansion Blockers & Decisions Tracker
 
-**Last Updated:** 2026-12-11  
+**Last Updated:** 2026-12-12  
 **Approved Accounting Cutover Date:** `2027-01-01`
 
 ---
@@ -52,3 +52,15 @@
 ### Blocker 6 — Existing Workflow Conflicts
 - **Verified**: Existing Sales/Purchase order editing (including net-delta edits with linked payments), collection editing/reversal, and submission-time vs. approval-time posting flags (`stock_posted`/`financial_posted`) are preserved 100% by posting delta/reversal journals inside `AccountingPostingService` rather than restricting existing workflows.
 - **Fiscal Period Lock Note**: Once a `FiscalPeriod` is explicitly closed (`status='closed'`), mutating or backdating operational financial records into that closed period is blocked with a clear Arabic validation message; open periods remain completely unrestricted.
+
+---
+
+## 3. Verified Anomalies in `__حسابات WEA 2027_.xlsx` (Preserved & Documented)
+
+Direct formula-and-value inspection of all 6 worksheets (including hidden sheets) confirmed the following workbook discrepancies that were **not** silently fabricated or overwritten:
+
+1. **Hidden `DATA` Sheet vs. `تفصيلي ايرادات ومصروفات 2027` Category Count:** `DATA` lists only 8 expense categories (omits `Office Expenses / مصروفات مكتبية` and includes a trailing non-breaking space `\xa0` on `Transportation & Distribution Expenses`). The ERP seeds and reconciles **all 9 categories** from `تفصيلي ايرادات ومصروفات 2027` (`6100, 6200, 6250, 6300, 5200, 6400, 6700, 6500, 6600`) plus links legacy operational `ExpenseType` records (`بدل انتقال وزيارات → 6400`, `ضيافة وهدايا عينات → 6500`).
+2. **`مرتبات 2027` Template Date & Payment Method Drift:** Month 2 header (Row 37) contains date `2026-02-27` instead of `2027-02-01`; Months 8–12 change `INSTA` to `insta` and clear Shahd Nadi's payment method; Rows 22–25 are blank template placeholders; all 12 months are recurring templates with zero actual bonuses/overtime/advances. Imported strictly as Employee master & recurring salary settings (`16` staff, monthly Basic/Gross `235,000.00`, Mobile `2,100.00`, Insurance `4,700.00`, Net `228,200.00`), **not** 12 fake payroll runs.
+3. **`مصروفات 2027` Empty Data:** Contains only the 5-column header row (`Month`, `التاريخ`, `البند`, `بيان المصروفات`, `القيمة`) and **0 populated rows**. Zero fabricated expenses were created.
+4. **Inconsistent Year Labels & `#DIV/0!` on Summary Sheets:** `تفصيلي ايرادات ومصروفات 2027` displays `WEA 2026` in the title and `اجمالى 2025` on Row 15 while Columns C/D span `2027-01-01..2027-12-31`, and hidden sheet `اجمالي 2026 ` displays `عن سنه 2025` while linking to `'تفصيلي ايرادات ومصروفات 2027'!W3..AA14`. All ERP percentages are division-by-zero protected (`0.00%` when denominator is zero) and follow the approved `2027` fiscal year.
+5. **`حسابات موردين` Historical Ledger Formula Bug (Row 101):** All 8 supplier ledgers contain historical 2023–2026 movements (not imported as 2027 transactions per Q7). Row 101 contains an Excel copy-paste formula bug referencing `B19` instead of `B100`. See [`WORKBOOK_2027_MAPPING.md`](WORKBOOK_2027_MAPPING.md) for the exact 8-supplier reconciliation against `wea_local`.

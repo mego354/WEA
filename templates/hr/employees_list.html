@@ -27,6 +27,7 @@
     <div class="w-40"><label class="mat-like-label">القسم</label><select name="department" class="mat-like-control"><option value="">الكل</option>{% for d in departments %}<option value="{{ d.id }}" {% if selected_dept == d.id|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>{% endfor %}</select></div>
     <div class="w-36"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
     <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
+    <a href="{% url 'hr_employees_list' %}" class="h-10 px-3 rounded-lg border border-slate-200 text-slate-600 text-xs font-bold inline-flex items-center">إعادة تعيين</a>
   </form>
 
   <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">

@@ -224,3 +224,141 @@ class HRAuditRemediationTests(TestCase):
         self.assertContains(r_pay, '350')
         self.assertContains(r_pay, '500')
         self.assertContains(r_pay, '11350')
+
+    def test_regional_manager_datascope_excludes_hq_ceo_and_accountant(self):
+        """P1 Security Fix: AREA manager must NOT see CEO/superadmin or HQ accountant via user.assigned_areas."""
+        from accounts.permissions import get_scoped_queryset
+        from accounts.models import RoleModuleScope
+
+        mgr_role = Role.objects.get(name='manager')
+        acc_role = Role.objects.get(name='accountant')
+        RoleModuleScope.objects.update_or_create(
+            role=mgr_role, module='hr', defaults={'view_scope': 'area', 'manage_scope': 'area'}
+        )
+        other_area = Area.objects.create(name='الجيزة', code='GIZ-HR')
+
+        # Admin (CEO) has both areas assigned, region=None (HQ)
+        self.admin.assigned_areas.add(self.area, other_area)
+        ceo_emp = EmployeeService.create_employee(
+            actor=self.admin, full_name='الرئيس التنفيذي', user=self.admin,
+            basic_salary=Decimal('30000.00'), region=None, brick=None,
+        )
+        acc_user = User.objects.create_user(
+            username='hr_hq_acc', password='Password123!', name='HQ Accountant', role=acc_role,
+        )
+        acc_user.assigned_areas.add(self.area, other_area)
+        acc_emp = EmployeeService.create_employee(
+            actor=self.admin, full_name='المحاسب العام', user=acc_user,
+            basic_salary=Decimal('6000.00'), region=None, brick=None,
+        )
+
+        mgr_user = User.objects.create_user(
+            username='hr_cairo_mgr', password='Password123!', name='Cairo Manager', role=mgr_role,
+        )
+        mgr_user.assigned_areas.add(self.area)
+        mgr_emp = EmployeeService.create_employee(
+            actor=self.admin, full_name='مدير القاهرة', user=mgr_user,
+            basic_salary=Decimal('20000.00'), region=self.area,
+        )
+
+        scoped_ids = set(
+            get_scoped_queryset(Employee.objects.all(), mgr_user, 'employee', 'view').values_list('id', flat=True)
+        )
+        self.assertIn(mgr_emp.pk, scoped_ids)
+        self.assertIn(self.emp.pk, scoped_ids)  # self.emp is in self.area (Cairo)
+        self.assertNotIn(ceo_emp.pk, scoped_ids)
+        self.assertNotIn(acc_emp.pk, scoped_ids)
+
+    def test_payslip_rbac_disbursement_reversal_carryover_attendance_export_and_advance_repay(self):
+        """Verify payslip self-service + RBAC, disbursement reversal, carryover UI, attendance export/absent, advance cash repay."""
+        from accounts.models import Permission
+
+        # Grant self_service to rep_role and create peer rep
+        self.rep_role.permissions.add(*Permission.objects.filter(codename__in=['module:hr', 'hr:self_service/view']))
+        peer_user = User.objects.create_user(username='hr_peer_rep', password='Password123!', name='Peer', role=self.rep_role)
+
+        run = PayrollService.generate_payroll_run(year=2026, month=9, actor=self.admin)
+        PayrollService.approve_payroll_run(run, actor=self.admin)
+        entry = run.entries.get(employee=self.emp)
+        disb = PayrollService.disburse_entry(entry, vault=self.company_vault, amount=Decimal('1000.00'), actor=self.admin)
+
+        # Own payslip -> 200; peer rep -> 403
+        self.client.force_login(self.rep_user)
+        self.assertEqual(self.client.get(reverse('hr_payroll_entry_payslip', args=[entry.pk])).status_code, 200)
+        self.client.force_login(peer_user)
+        self.assertEqual(self.client.get(reverse('hr_payroll_entry_payslip', args=[entry.pk])).status_code, 403)
+
+        # Admin reverses disbursement -> paid_amount returns to 0
+        self.client.force_login(self.admin)
+        r_rev = self.client.post(reverse('hr_payroll_disbursement_reverse', args=[disb.pk]), {'reason': 'صرف بالخطأ'})
+        self.assertEqual(r_rev.status_code, 302)
+        entry.refresh_from_db()
+        self.assertEqual(entry.paid_amount, Decimal('0.00'))
+
+        # Leave carryover UI
+        annual = LeaveType.objects.get(code='annual')
+        LeaveService.ensure_employee_balances(self.emp, 2026)
+        r_co = self.client.post(reverse('hr_leave_carryover'), {
+            'employee': str(self.emp.pk), 'leave_type': str(annual.pk),
+            'from_year': '2026', 'to_year': '2027', 'days': '5.0', 'notes': 'اعتماد سنوي',
+        })
+        self.assertEqual(r_co.status_code, 302)
+        self.assertEqual(LeaveBalance.objects.get(employee=self.emp, leave_type=annual, year=2027).carried_over_days, Decimal('5.0'))
+
+        # Mark absent + attendance Excel export
+        r_abs = self.client.post(reverse('hr_attendance_mark_absent'), {
+            'employee': str(self.emp.pk), 'work_date': '2026-12-08', 'notes': 'غياب بدون إذن',
+        })
+        self.assertEqual(r_abs.status_code, 302)
+        r_aexp = self.client.get(reverse('hr_attendance_export') + f'?employee={self.emp.pk}')
+        self.assertEqual(r_aexp.status_code, 200)
+        self.assertIn('WEA_Attendance_', r_aexp['Content-Disposition'])
+
+        # Advance cash repayment UI
+        adv = EmployeeAdvanceService.create_advance(
+            employee=self.emp, amount=Decimal('600.00'), installments_count=2, actor=self.admin,
+        )
+        EmployeeAdvanceService.approve_and_disburse(adv, vault=self.company_vault, actor=self.admin)
+        r_rep = self.client.post(reverse('hr_advance_repay', args=[adv.pk]), {
+            'vault': str(self.company_vault.pk), 'amount': '600.00', 'notes': 'سداد كامل',
+        })
+        self.assertEqual(r_rep.status_code, 302)
+        adv.refresh_from_db()
+        self.assertEqual(adv.remaining_amount, Decimal('0.00'))
+
+    def test_hr_bootstrap_employees_dry_run_apply_and_idempotency(self):
+        """Verify hr_bootstrap_employees reads real 2027 workbook, creates 16 employees idempotently, excludes IT/test."""
+        import os
+        from io import StringIO
+        from django.core.management import call_command
+        from django.db.models import Sum
+
+        if not os.path.exists('__حسابات WEA 2027_.xlsx'):
+            self.skipTest('Workbook file not present in workspace')
+
+        # Create excluded accounts to prove they are NEVER onboarded
+        User.objects.create_user(username='mahmoudmegahd010000@gmail.com', password='Password123!', name='Technical Support', role=self.super_role)
+        User.objects.create_user(username='test@bricks-rep.com', password='Password123!', name='test', role=self.rep_role)
+
+        before_count = Employee.objects.count()
+        out = StringIO()
+        call_command('hr_bootstrap_employees', stdout=out)
+        self.assertEqual(Employee.objects.count(), before_count)
+        self.assertIn('DRY-RUN COMPLETE', out.getvalue())
+
+        out_apply = StringIO()
+        call_command('hr_bootstrap_employees', apply=True, confirm='IMPORT EMPLOYEES', stdout=out_apply)
+        self.assertEqual(Employee.objects.count(), before_count + 16)
+        self.assertFalse(Employee.objects.filter(user__username='mahmoudmegahd010000@gmail.com').exists())
+        self.assertFalse(Employee.objects.filter(user__username='test@bricks-rep.com').exists())
+        self.assertTrue(Employee.objects.filter(full_name='Sara Faisal', user__isnull=True).exists())
+
+        # Re-run must be 100% idempotent
+        call_command('hr_bootstrap_employees', apply=True, confirm='IMPORT EMPLOYEES', stdout=StringIO())
+        self.assertEqual(Employee.objects.count(), before_count + 16)
+
+        wb_emps = Employee.objects.exclude(pk=self.emp.pk)
+        agg = wb_emps.aggregate(b=Sum('basic_salary'), m=Sum('default_mobile_deduction'), i=Sum('default_insurance_deduction'))
+        self.assertEqual(agg['b'], Decimal('235000.00'))
+        self.assertEqual(agg['m'], Decimal('2100.00'))
+        self.assertEqual(agg['i'], Decimal('4700.00'))

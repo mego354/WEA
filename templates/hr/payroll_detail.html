@@ -42,13 +42,14 @@
           <th class="p-2">سلفة (M)</th>
           <th class="p-2">الصافي (O)</th>
           <th class="p-2">المنصرف</th>
-          <th class="p-2">صرف</th>
+          <th class="p-2">طريقة الصرف (Q)</th>
+          <th class="p-2">إجراءات</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-slate-100">
         {% for e in entries %}
         <tr>
-          <td class="p-2 font-bold">{{ e.employee.full_name }}</td>
+          <td class="p-2 font-bold"><a href="{% url 'hr_payroll_entry_payslip' e.id %}" class="text-brand-700 hover:underline">{{ e.employee.full_name }}</a></td>
           <td class="p-2 font-mono" dir="ltr">{{ e.basic_salary|floatformat:2 }}</td>
           <td class="p-2 font-mono" dir="ltr">{{ e.allowances|floatformat:2 }}</td>
           <td class="p-2 font-mono" dir="ltr">{{ e.overtime|floatformat:2 }}</td>
@@ -61,17 +62,22 @@
           <td class="p-2 font-mono" dir="ltr">{{ e.advance_deduction|floatformat:2 }}</td>
           <td class="p-2 font-mono font-extrabold text-brand-700" dir="ltr">{{ e.net_salary|floatformat:2 }}</td>
           <td class="p-2 font-mono text-emerald-700" dir="ltr">{{ e.paid_amount|floatformat:2 }}</td>
+          <td class="p-2 text-[10px]">{{ e.get_payout_method_display }}{% if e.payout_reference %}<div class="font-mono text-slate-400">{{ e.payout_reference }}</div>{% endif %}</td>
           <td class="p-2">
-            {% if can_pay and e.remaining_to_pay > 0 %}
-            <form method="post" action="{% url 'hr_payroll_disburse_entry' e.id %}" class="flex items-center gap-1">
-              {% csrf_token %}
-              <select name="vault" required class="h-7 border rounded px-1 text-[10px]">{% for v in vaults %}<option value="{{ v.id }}">{{ v.name }}</option>{% endfor %}</select>
-              <input type="number" step="0.01" name="amount" value="{{ e.remaining_to_pay }}" class="w-20 h-7 border rounded px-1 text-[10px]">
-              <button class="px-2 py-1 bg-brand-500 text-white rounded text-[10px] font-bold">صرف</button>
-            </form>
-            {% else %}
-            <span class="text-slate-400">{{ e.get_payment_status_display }}</span>
-            {% endif %}
+            <div class="flex flex-wrap items-center gap-1">
+              <a href="{% url 'hr_payroll_entry_payslip' e.id %}" class="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[10px] font-bold">قسيمة</a>
+              {% if can_prepare %}
+              <button type="button" onclick="openPayrollEditModal({{ e.id }}, '{{ e.employee.full_name|escapejs }}', '{{ e.basic_salary }}', '{{ e.allowances }}', '{{ e.overtime }}', '{{ e.incentives_bonuses }}', '{{ e.mobile_deduction }}', '{{ e.insurance_deduction }}', '{{ e.other_deductions }}', '{{ e.collection_custody_deduction }}', '{{ e.advance_deduction }}', '{{ e.notes|escapejs }}')" class="px-2 py-1 bg-amber-100 text-amber-800 rounded text-[10px] font-bold">تعديل</button>
+              {% endif %}
+              {% if can_pay and e.remaining_to_pay > 0 %}
+              <form method="post" action="{% url 'hr_payroll_disburse_entry' e.id %}" class="flex items-center gap-1">
+                {% csrf_token %}
+                <select name="vault" required class="h-7 border rounded px-1 text-[10px]">{% for v in vaults %}<option value="{{ v.id }}">{{ v.name }}</option>{% endfor %}</select>
+                <input type="number" step="0.01" name="amount" value="{{ e.remaining_to_pay }}" class="w-20 h-7 border rounded px-1 text-[10px]">
+                <button class="px-2 py-1 bg-brand-500 text-white rounded text-[10px] font-bold">صرف</button>
+              </form>
+              {% endif %}
+            </div>
           </td>
         </tr>
         {% endfor %}
@@ -79,4 +85,48 @@
     </table>
   </div>
 </div>
+
+{% if can_prepare %}
+<div id="payrollEditModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 shadow-xl">
+    <div class="flex items-center justify-between"><h2 class="font-bold text-sm text-slate-900" id="peModalTitle">تعديل قسيمة راتب</h2><button type="button" onclick="document.getElementById('payrollEditModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
+    <form method="post" id="peEditForm" class="space-y-2 text-xs">
+      {% csrf_token %}
+      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
+        <div><label class="mat-like-label">الأساسي (D)</label><input type="number" step="0.01" min="0" name="basic_salary" id="pe_basic" class="mat-like-control"></div>
+        <div><label class="mat-like-label">بدلات (E)</label><input type="number" step="0.01" min="0" name="allowances" id="pe_allow" class="mat-like-control"></div>
+        <div><label class="mat-like-label">إضافي (F)</label><input type="number" step="0.01" min="0" name="overtime" id="pe_ot" class="mat-like-control"></div>
+        <div><label class="mat-like-label">حوافز (G)</label><input type="number" step="0.01" min="0" name="incentives_bonuses" id="pe_inc" class="mat-like-control"></div>
+        <div><label class="mat-like-label">موبايل (I)</label><input type="number" step="0.01" min="0" name="mobile_deduction" id="pe_mob" class="mat-like-control"></div>
+        <div><label class="mat-like-label">تأمينات (J)</label><input type="number" step="0.01" min="0" name="insurance_deduction" id="pe_ins" class="mat-like-control"></div>
+        <div><label class="mat-like-label">خصومات (K)</label><input type="number" step="0.01" min="0" name="other_deductions" id="pe_oth" class="mat-like-control"></div>
+        <div><label class="mat-like-label">عهدة تحصيلات (L)</label><input type="number" step="0.01" min="0" name="collection_custody_deduction" id="pe_cust" class="mat-like-control"></div>
+        <div><label class="mat-like-label">السلف (M)</label><input type="number" step="0.01" min="0" name="advance_deduction" id="pe_adv" class="mat-like-control"></div>
+      </div>
+      <div><label class="mat-like-label">ملاحظات (P)</label><input type="text" name="notes" id="pe_notes" class="mat-like-control"></div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('payrollEditModal').classList.add('hidden')" class="px-4 py-2 rounded-lg border text-xs">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-lg bg-brand-500 text-white text-xs font-bold">حفظ التعديلات</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function openPayrollEditModal(id, name, b, al, ot, inc, mob, ins, oth, cust, adv, notes) {
+  document.getElementById('peModalTitle').textContent = 'تعديل قسيمة راتب: ' + name;
+  document.getElementById('peEditForm').action = '/hr/payroll/entry/' + id + '/edit/';
+  document.getElementById('pe_basic').value = b;
+  document.getElementById('pe_allow').value = al;
+  document.getElementById('pe_ot').value = ot;
+  document.getElementById('pe_inc').value = inc;
+  document.getElementById('pe_mob').value = mob;
+  document.getElementById('pe_ins').value = ins;
+  document.getElementById('pe_oth').value = oth;
+  document.getElementById('pe_cust').value = cust;
+  document.getElementById('pe_adv').value = adv;
+  document.getElementById('pe_notes').value = notes || '';
+  document.getElementById('payrollEditModal').classList.remove('hidden');
+}
+</script>
+{% endif %}
 {% endblock %}
