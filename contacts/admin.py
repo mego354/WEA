@@ -143,6 +143,7 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     list_filter = ('contact_type', 'is_customer', 'is_supplier', 'is_gold', 'status', 'area', 'brick', 'account_type', 'is_kol')
     search_fields = ('name', 'serial_num', 'code', 'mobile', 'phone', 'email', 'tax_id', 'contact_person')
     filter_horizontal = ('assigned_team',)
+    raw_id_fields = ('parent_org', 'created_by')
     inlines = [ContactCommunicationMethodInline, ContactAddressInline, ContactCommentInline, ContactTodoInline]
     date_hierarchy = 'created_at'
     actions = ['mark_customer', 'mark_lead', 'mark_inactive', 'mark_gold', 'unmark_gold']
@@ -161,7 +162,7 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
             'fields': ('tax_id', 'tax_card', 'commercial_registry')
         }),
         ('فريق العمل والمؤسسة التابعة', {
-            'fields': ('parent_org', 'assigned_team', 'created_by', 'notes')
+            'fields': ('parent_org', 'assigned_team', 'created_by', 'notes', 'custom_values')
         }),
     )
     readonly_fields = ('serial_num', 'location_coords_display')

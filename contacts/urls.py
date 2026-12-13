@@ -26,6 +26,7 @@ urlpatterns = [
     path('<int:pk>/todos/<int:todo_id>/toggle/', views.contact_toggle_todo, name='contact_toggle_todo'),
     path('<int:pk>/todos/<int:todo_id>/delete/', views.contact_delete_todo, name='contact_delete_todo'),
     path('<int:pk>/timeline/events/', views.contact_timeline_events, name='contact_timeline_events'),
+    path('<int:pk>/visits/api/', views.contact_visits_api, name='contact_visits_api'),
     path('<int:pk>/attachments/upload/', views.contact_upload_attachment, name='contact_upload_attachment'),
     path('attachments/<int:attachment_id>/view/', views.contact_attachment_view, name='contact_attachment_view'),
     path('attachments/<int:attachment_id>/download/', views.contact_attachment_download, name='contact_attachment_download'),

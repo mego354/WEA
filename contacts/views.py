@@ -503,9 +503,36 @@ def contacts_list(request):
 
 @require_permission('contacts:contacts/view')
 def contact_detail(request, pk):
+    from django.core.exceptions import ObjectDoesNotExist
+    from django.db.models import Prefetch
+    from contacts.detail_service import (
+        get_active_custom_fields,
+        get_contact_agreements_page,
+        get_contact_detail_permissions,
+        get_contact_kpis,
+        get_contact_planned_visits,
+        get_contact_purchases_bundle,
+        get_contact_sales_bundle,
+        get_contact_visits_page,
+        get_scoped_branches_and_parent,
+    )
+    from contacts.timeline_service import build_contact_timeline
+
     base_qs = (
-        Contact.objects.select_related('area', 'brick', 'created_by', 'parent_org')
-        .prefetch_related('addresses__area', 'addresses__area__parent', 'addresses__brick', 'addresses__brick__parent', 'assigned_team', 'branches', 'communication_methods')
+        Contact.objects.select_related(
+            'area', 'brick', 'created_by', 'created_by__role',
+            'parent_org', 'customer_account', 'vendor_account',
+        )
+        .prefetch_related(
+            Prefetch(
+                'addresses',
+                queryset=ContactAddress.objects.select_related(
+                    'area', 'area__parent', 'brick', 'brick__parent'
+                ).order_by('-is_main', 'id'),
+            ),
+            Prefetch('assigned_team', queryset=User.objects.select_related('role')),
+            'communication_methods',
+        )
     )
     scoped_contacts = get_scoped_queryset(base_qs, request.user, 'contact')
     contact = scoped_contacts.filter(pk=pk).first()
@@ -518,83 +545,159 @@ def contact_detail(request, pk):
             perm_codename='contacts:contacts/view',
         )
 
-    ALLOWED_TABS = ['overview', 'activities', 'sales', 'purchases', 'attachments', 'todos', 'tasks']
+    perms = get_contact_detail_permissions(request.user, contact)
+
+    ALLOWED_TABS = ['overview', 'visits', 'activities', 'sales', 'purchases', 'attachments', 'todos', 'timeline', 'tasks']
     active_tab = request.GET.get('tab', 'overview').strip().lower()
+    if active_tab == 'tasks':
+        active_tab = 'todos'
     if active_tab not in ALLOWED_TABS:
         active_tab = 'overview'
+    # Enforce tab-level permission gates (fallback to overview if unauthorized)
+    if active_tab == 'visits' and not perms['can_see_visits_tab']:
+        active_tab = 'overview'
+    elif active_tab == 'sales' and not perms['can_see_sales_tab']:
+        active_tab = 'overview'
+    elif active_tab == 'purchases' and not perms['can_see_purchases_tab']:
+        active_tab = 'overview'
 
-    addresses = list(contact.addresses.select_related('area', 'area__parent', 'brick', 'brick__parent').order_by('-is_main', 'id'))
-    addresses_serialized = [_serialize_contact_address(a, contact.id) for a in addresses]
-    comments = contact.comments.select_related('author').order_by('-created_at')
-    attachments = contact.attachments.select_related('uploaded_by').order_by('-created_at')
-    todos = contact.todos.select_related('created_by').order_by('is_completed', '-created_at')
-    activities = contact.activities.select_related('performed_by').order_by('-created_at')
-
-    # Top 5 recent timeline activities for overview
-    recent_timeline = activities[:5]
-    total_timeline_count = activities.count()
-    communication_methods = contact.communication_methods.all()
-
-    # Transactions & accounting relationships (strictly permission & scope enforced)
-    sales_orders = []
-    collections = []
-    purchase_orders = []
-    customer_account = None
-    vendor_account = None
-
-    raw_ca = getattr(contact, 'customer_account', None)
-    if raw_ca and has_perm_or_admin(request.user, 'sales:customers/accounting') and can_user_access_object(request.user, raw_ca, 'view'):
-        customer_account = raw_ca
-
-    raw_va = getattr(contact, 'vendor_account', None)
-    if raw_va and has_perm_or_admin(request.user, 'treasury:vendors/accounting') and can_user_access_object(request.user, raw_va, 'view'):
-        vendor_account = raw_va
-
-    if contact.is_customer and has_perm_or_admin(request.user, 'sales:orders/list'):
-        so_qs = get_scoped_queryset(contact.sales_orders.select_related('created_by'), request.user, 'salesorder')
-        sales_orders = so_qs.order_by('-created_at')[:20]
-
-    if contact.is_customer and has_perm_or_admin(request.user, 'sales:collections/list'):
-        col_qs = get_scoped_queryset(contact.collections.select_related('created_by'), request.user, 'collection')
-        collections = col_qs.order_by('-created_at')[:20]
-
-    if contact.is_supplier and has_perm_or_admin(request.user, 'purchases:orders/list'):
-        po_qs = get_scoped_queryset(contact.purchase_orders.select_related('created_by'), request.user, 'purchaseorder')
-        purchase_orders = po_qs.order_by('-created_at')[:20]
-
-    from accounts.scope_service import ScopeResolutionService
-    gov_list = list(ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts'))
-    gov_by_id = {g.id: g for g in gov_list}
-    for a in addresses:
-        eff_gov = (a.area.parent if (a.area and a.area.parent_id) else a.area) or (a.brick.parent if (a.brick and a.brick.parent_id) else None)
-        if eff_gov and eff_gov.id not in gov_by_id:
-            gov_by_id[eff_gov.id] = eff_gov
-    governorates = sorted(gov_by_id.values(), key=lambda g: g.name)
-
-    can_edit_contact = (
-        has_perm_or_admin(request.user, 'contacts:contacts/edit')
-        and can_user_access_object(request.user, contact, 'edit')
-    )
-    can_delete_contact = (
-        has_perm_or_admin(request.user, 'contacts:contacts/delete')
-        and can_user_access_object(request.user, contact, 'delete')
-    )
-    can_delete_address = _can_user_delete_contact_address(request.user, contact)
-    can_manage_gold = (
-        has_perm_or_admin(request.user, 'contacts:contacts/manage_gold')
-        and can_user_access_object(request.user, contact, 'edit')
-    )
+    # Reuse prefetched addresses (single pass, single serialization)
+    addresses = list(contact.addresses.all())
     addresses_serialized = [
-        _serialize_contact_address(a, contact.id, can_delete_address=can_delete_address)
+        _serialize_contact_address(a, contact.id, can_delete_address=perms['can_delete_address'])
         for a in addresses
     ]
+    communication_methods = list(contact.communication_methods.all())
+
+    # Strictly scoped customer & vendor accounts (zero extra queries via select_related)
+    customer_account = None
+    vendor_account = None
+    try:
+        raw_ca = contact.customer_account
+    except ObjectDoesNotExist:
+        raw_ca = None
+    if raw_ca and perms['can_view_customer_accounting'] and can_user_access_object(request.user, raw_ca, 'view'):
+        customer_account = raw_ca
+
+    try:
+        raw_va = contact.vendor_account
+    except ObjectDoesNotExist:
+        raw_va = None
+    if raw_va and perms['can_view_vendor_accounting'] and can_user_access_object(request.user, raw_va, 'view'):
+        vendor_account = raw_va
+
+    # Scoped branches & parent_org check
+    branches, can_view_parent_org = get_scoped_branches_and_parent(request.user, contact)
+
+    # Lightweight KPI aggregates (1 indexed query per authorized module)
+    open_todos_count = contact.todos.filter(is_completed=False).count()
+    kpis = get_contact_kpis(
+        request.user,
+        contact,
+        perms,
+        customer_account=customer_account,
+        vendor_account=vendor_account,
+        open_todos_count=open_todos_count,
+    )
+
+    # Tab-aware lazy loading: only load heavy data for the active tab
+    comments = []
+    attachments = []
+    todos = []
+    custom_fields = []
+    recent_timeline = []
+    total_timeline_count = 0
+    visits_page = None
+    planned_visits = []
+    agreements_page = None
+    sales_bundle = {'sales_orders_page': None, 'sales_returns_page': None, 'products_purchased': [], 'collections_page': None}
+    purchases_bundle = {'purchase_orders_page': None, 'purchase_returns_page': None, 'vendor_payments_page': None}
+    timeline_data = None
+    governorates = []
+
+    visit_filters = {
+        'status': request.GET.get('v_status', '').strip(),
+        'approval_status': request.GET.get('v_approval', '').strip(),
+        'outcome': request.GET.get('v_outcome', '').strip(),
+        'date_from': request.GET.get('v_date_from', '').strip(),
+        'date_to': request.GET.get('v_date_to', '').strip(),
+    }
+
+    if active_tab == 'overview':
+        comments = list(contact.comments.select_related('author').order_by('-created_at')[:50])
+        custom_fields = get_active_custom_fields(contact)
+        tl_preview = build_contact_timeline(request.user, contact, page=1, per_page=5)
+        recent_timeline = tl_preview['events']
+        total_timeline_count = tl_preview['total_count']
+        if perms['can_edit_contact']:
+            from accounts.scope_service import ScopeResolutionService
+            gov_list = list(ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts'))
+            gov_by_id = {g.id: g for g in gov_list}
+            for a in addresses:
+                eff_gov = (a.area.parent if (a.area and a.area.parent_id) else a.area) or (a.brick.parent if (a.brick and a.brick.parent_id) else None)
+                if eff_gov and eff_gov.id not in gov_by_id:
+                    gov_by_id[eff_gov.id] = eff_gov
+            governorates = sorted(gov_by_id.values(), key=lambda g: g.name)
+    elif active_tab == 'visits':
+        visits_page = get_contact_visits_page(
+            request.user,
+            contact,
+            perms,
+            page=request.GET.get('v_page', 1),
+            per_page=request.GET.get('v_per_page', 15),
+            status=visit_filters['status'],
+            approval_status=visit_filters['approval_status'],
+            outcome=visit_filters['outcome'],
+            date_from=visit_filters['date_from'],
+            date_to=visit_filters['date_to'],
+        )
+        planned_visits = get_contact_planned_visits(request.user, contact, perms, limit=10)
+    elif active_tab == 'activities':
+        agreements_page = get_contact_agreements_page(
+            request.user, contact, perms, page=request.GET.get('ag_page', 1), per_page=10
+        )
+        visits_page = get_contact_visits_page(
+            request.user, contact, perms, page=request.GET.get('v_page', 1), per_page=10
+        )
+    elif active_tab == 'sales':
+        sales_bundle = get_contact_sales_bundle(
+            request.user,
+            contact,
+            perms,
+            orders_page=request.GET.get('so_page', 1),
+            returns_page=request.GET.get('sr_page', 1),
+            collections_page=request.GET.get('col_page', 1),
+            per_page=10,
+        )
+    elif active_tab == 'purchases':
+        purchases_bundle = get_contact_purchases_bundle(
+            request.user,
+            contact,
+            perms,
+            orders_page=request.GET.get('po_page', 1),
+            returns_page=request.GET.get('pr_page', 1),
+            payments_page=request.GET.get('vp_page', 1),
+            per_page=10,
+        )
+    elif active_tab == 'attachments':
+        attachments = list(contact.attachments.select_related('uploaded_by').order_by('-created_at'))
+    elif active_tab == 'todos':
+        todos = list(contact.todos.select_related('created_by').order_by('is_completed', 'due_date', '-created_at'))
+    elif active_tab == 'timeline':
+        timeline_data = build_contact_timeline(
+            request.user,
+            contact,
+            q=request.GET.get('q', ''),
+            activity_type=request.GET.get('activity_type', 'all'),
+            date_from=request.GET.get('date_from', ''),
+            date_to=request.GET.get('date_to', ''),
+            page=request.GET.get('page', 1),
+            per_page=15,
+        )
 
     context = {
         'contact': contact,
-        'can_edit_contact': can_edit_contact,
-        'can_delete_contact': can_delete_contact,
-        'can_delete_address': can_delete_address,
-        'can_manage_gold': can_manage_gold,
+        **perms,
         'active_tab': active_tab,
         'addresses': addresses,
         'addresses_serialized': addresses_serialized,
@@ -602,16 +705,30 @@ def contact_detail(request, pk):
         'comments': comments,
         'attachments': attachments,
         'todos': todos,
-        'activities': activities,
+        'custom_fields': custom_fields,
         'recent_timeline': recent_timeline,
         'total_timeline_count': total_timeline_count,
-        'sales_orders': sales_orders,
-        'collections': collections,
-        'purchase_orders': purchase_orders,
+        'timeline_data': timeline_data,
+        'kpis': kpis,
+        'visits_page': visits_page,
+        'visit_filters': visit_filters,
+        'planned_visits': planned_visits,
+        'agreements_page': agreements_page,
+        'sales_orders_page': sales_bundle['sales_orders_page'],
+        'sales_returns_page': sales_bundle['sales_returns_page'],
+        'products_purchased': sales_bundle['products_purchased'],
+        'collections_page': sales_bundle['collections_page'],
+        'sales_orders': sales_bundle['sales_orders_page'].object_list if sales_bundle['sales_orders_page'] else [],
+        'collections': sales_bundle['collections_page'].object_list if sales_bundle['collections_page'] else [],
+        'purchase_orders_page': purchases_bundle['purchase_orders_page'],
+        'purchase_returns_page': purchases_bundle['purchase_returns_page'],
+        'vendor_payments_page': purchases_bundle['vendor_payments_page'],
+        'purchase_orders': purchases_bundle['purchase_orders_page'].object_list if purchases_bundle['purchase_orders_page'] else [],
         'customer_account': customer_account,
         'vendor_account': vendor_account,
-        'assigned_team': contact.assigned_team.all(),
-        'branches': contact.branches.all(),
+        'assigned_team': list(contact.assigned_team.all()),
+        'branches': branches,
+        'can_view_parent_org': can_view_parent_org,
         'governorates': governorates,
     }
     return render(request, 'contacts/contact_detail.html', context)
@@ -1779,10 +1896,18 @@ def contact_create_todo(request, pk):
 
     if request.method == 'POST':
         title = request.POST.get('title', '').strip()
+        raw_due_date = request.POST.get('due_date', '').strip()
+        due_date_val = None
+        if raw_due_date:
+            try:
+                due_date_val = datetime.strptime(raw_due_date, '%Y-%m-%d').date()
+            except ValueError:
+                due_date_val = None
         if title:
             todo = ContactTodo.objects.create(
                 contact=contact,
                 title=title,
+                due_date=due_date_val,
                 created_by=request.user
             )
             AuditLogService.log(
@@ -1791,7 +1916,12 @@ def contact_create_todo(request, pk):
                 user=request.user,
                 record_id=todo.id,
                 record_name=f"مهمة: {title}",
-                new_values={'contact_id': contact.id, 'title': title, 'is_completed': False},
+                new_values={
+                    'contact_id': contact.id,
+                    'title': title,
+                    'due_date': str(due_date_val) if due_date_val else None,
+                    'is_completed': False,
+                },
                 ip_address=AuditLogService.get_client_ip(request),
                 user_agent=request.META.get('HTTP_USER_AGENT', ''),
             )
@@ -1810,6 +1940,8 @@ def contact_create_todo(request, pk):
                         'id': todo.id,
                         'title': todo.title,
                         'is_completed': todo.is_completed,
+                        'due_date': todo.due_date.strftime('%d/%m/%Y') if todo.due_date else '',
+                        'created_by': request.user.name if request.user else '',
                         'created_at': todo.created_at.strftime('%d/%m/%Y'),
                     }
                 })
@@ -1890,67 +2022,82 @@ def contact_delete_todo(request, pk, todo_id):
 
 @require_permission('contacts:contacts/view')
 def contact_timeline_events(request, pk):
-    contact = get_object_or_404(Contact, pk=pk)
-    if not can_user_access_object(request.user, contact, 'view'):
+    from contacts.timeline_service import build_contact_timeline
+
+    scoped_contacts = get_scoped_queryset(Contact.objects.all(), request.user, 'contact')
+    contact = scoped_contacts.filter(pk=pk).first()
+    if contact is None or not can_user_access_object(request.user, contact, 'view'):
         return JsonResponse({'error': 'Unauthorized'}, status=403)
 
-    qs = contact.activities.select_related('performed_by').order_by('-created_at')
+    payload = build_contact_timeline(
+        request.user,
+        contact,
+        q=request.GET.get('q', ''),
+        activity_type=request.GET.get('activity_type', 'all'),
+        actor=request.GET.get('actor', ''),
+        date_from=request.GET.get('date_from', ''),
+        date_to=request.GET.get('date_to', ''),
+        page=request.GET.get('page', 1),
+        per_page=request.GET.get('per_page', 10),
+    )
+    return JsonResponse(payload)
 
-    # Filters
-    q = request.GET.get('q', '').strip()
-    if q:
-        qs = qs.filter(Q(title__icontains=q) | Q(notes__icontains=q))
 
-    activity_type = request.GET.get('activity_type', '').strip()
-    if activity_type and activity_type != 'all':
-        qs = qs.filter(activity_type=activity_type)
+@require_permission('contacts:contacts/view')
+def contact_visits_api(request, pk):
+    """AJAX paginated Visits endpoint for Contact Detail (strictly permission & DataScope gated)."""
+    from contacts.detail_service import get_contact_detail_permissions, get_contact_visits_page
 
-    actor = request.GET.get('actor', '').strip()
-    if actor:
-        qs = qs.filter(performed_by__name__icontains=actor)
+    scoped_contacts = get_scoped_queryset(Contact.objects.all(), request.user, 'contact')
+    contact = scoped_contacts.filter(pk=pk).first()
+    if contact is None or not can_user_access_object(request.user, contact, 'view'):
+        return JsonResponse({'error': 'Unauthorized'}, status=403)
 
-    date_from = request.GET.get('date_from', '').strip()
-    if date_from:
-        try:
-            dt_from = datetime.strptime(date_from, '%Y-%m-%d')
-            qs = qs.filter(created_at__gte=timezone.make_aware(datetime.combine(dt_from, time.min)))
-        except ValueError:
-            pass
+    perms = get_contact_detail_permissions(request.user, contact)
+    if not perms['can_view_visits_list']:
+        return JsonResponse({'error': 'Forbidden'}, status=403)
 
-    date_to = request.GET.get('date_to', '').strip()
-    if date_to:
-        try:
-            dt_to = datetime.strptime(date_to, '%Y-%m-%d')
-            qs = qs.filter(created_at__lte=timezone.make_aware(datetime.combine(dt_to, time.max)))
-        except ValueError:
-            pass
+    page_obj = get_contact_visits_page(
+        request.user,
+        contact,
+        perms,
+        page=request.GET.get('page', 1),
+        per_page=request.GET.get('per_page', 15),
+        status=request.GET.get('status', '').strip(),
+        approval_status=request.GET.get('approval_status', '').strip(),
+        outcome=request.GET.get('outcome', '').strip(),
+        date_from=request.GET.get('date_from', '').strip(),
+        date_to=request.GET.get('date_to', '').strip(),
+    )
 
-    page = request.GET.get('page', 1)
-    per_page = int(request.GET.get('per_page', 10))
-    paginator = Paginator(qs, per_page)
-    try:
-        page_obj = paginator.page(page)
-    except Exception:
-        page_obj = paginator.page(1)
-
-    events_data = []
-    for act in page_obj.object_list:
-        events_data.append({
-            'id': act.id,
-            'activity_type': act.activity_type,
-            'type_label': act.get_activity_type_display(),
-            'title': act.title,
-            'notes': act.notes,
-            'performed_by': act.performed_by.name if act.performed_by else "النظام",
-            'created_at': act.created_at.strftime('%d/%m/%Y %I:%M %p'),
-            'date_formatted': act.created_at.strftime('%d/%m/%Y'),
+    rows = []
+    for v in page_obj.object_list:
+        rows.append({
+            'id': v.pk,
+            'serial_num': v.serial_num,
+            'date': v.date.strftime('%Y-%m-%d') if v.date else '',
+            'date_display': v.date.strftime('%d/%m/%Y') if v.date else '—',
+            'time': v.display_time,
+            'duration': v.duration_formatted or '',
+            'notes': v.display_notes,
+            'qa_list': getattr(v, 'qa_display_list', []),
+            'outcome': v.display_outcome,
+            'outcome_eligibility': v.outcome_eligibility,
+            'status': v.status,
+            'status_label': v.status_display_ar,
+            'approval_status': v.approval_status,
+            'approval_label': v.approval_display_ar,
+            'owner': v.owner.name if v.owner else '—',
+            'template': v.template.display_name_ar if v.template else 'زيارة',
+            'is_planned': bool(v.is_planned),
+            'detail_url': v.detail_url,
         })
 
     return JsonResponse({
-        'events': events_data,
+        'visits': rows,
         'page': page_obj.number,
-        'total_pages': paginator.num_pages,
-        'total_count': paginator.count,
+        'total_pages': page_obj.paginator.num_pages,
+        'total_count': page_obj.paginator.count,
         'has_next': page_obj.has_next(),
         'has_previous': page_obj.has_previous(),
     })

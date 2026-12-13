@@ -88,6 +88,10 @@ Unauthorized requests return HTTP 401 Unauthorized or HTTP 403 Forbidden with `{
 - **Validation**: Shared `_resolve_and_validate_address_location` enforces scoped Governorate & Brick choices with uniform 400 error responses (zero existence leaks) and strict `brick.parent_id == area.id` consistency.
 - **AJAX Success Response**: `{"success": true, "message": "...", "address_id": 5, "can_delete_address": true, "address": {"id": 5, "title": "...", "can_delete": true, "delete_url": "...", "area_id": 1, "area_name": "القاهرة", "brick_id": 12, "brick_name": "مدينة نصر", "location_display": "القاهرة | مدينة نصر", ...}, "addresses": [...], "addresses_count": 2}`.
 
+### 2.2c Contact Detail Paginated Visits & Unified Timeline APIs (`contact_visits_api`, `contact_timeline_events`)
+- **Visits API**: `GET /contacts/<pk>/visits/api/` (`contacts:contacts/view` + `contact` scope + `activities:visits/list` + `'visit'` DataScope). Query params: `page`, `per_page` (default 15, max 50), `status`, `approval_status`, `outcome` (`counted`|`unsuccessful`|`unknown`), `date_from`, `date_to`. Returns `{visits: [{id, serial_num, date, date_display, time, duration, notes, qa_list, outcome, outcome_eligibility, status, status_label, approval_status, approval_label, owner, template, is_planned, detail_url}], page, total_pages, total_count, has_next, has_previous}`.
+- **Unified Timeline API**: `GET /contacts/<pk>/timeline/events/` (`contacts:contacts/view` + `contact` scope; each cross-module source independently gated by its Role Settings list/view permission and `get_scoped_queryset`). Query params: `q`, `activity_type`, `actor`, `date_from`, `date_to`, `page`, `per_page`. Returns `{events: [{id, event_key, activity_type, type_label, source_module, title, notes, performed_by, status, status_label, amount, url, icon, color, created_at, date_formatted}], page, total_pages, total_count, has_next, has_previous}`.
+
 ### 2.3 Contact Communication Methods CRUD
 - **Add**: `POST /contacts/<pk>/communication-methods/add/`
   - Body: `method_type` (mobile, phone, email, whatsapp, website, other), `value`, `label`, `is_primary`.

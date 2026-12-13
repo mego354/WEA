@@ -134,12 +134,12 @@
                 </div>
 
                 <div>
-                    <!-- Parent Org link -->
+                    <!-- Parent Org link (DataScope-checked) -->
                     <div class="text-xs text-slate-400 mb-1">
-                        {% if contact.parent_org %}
+                        {% if contact.parent_org and can_view_parent_org %}
                         <span>تابع لـ: </span>
                         <a href="{% url 'contact_detail_overview' contact.parent_org.id %}" class="text-brand-600 hover:underline font-semibold">{{ contact.parent_org.name }}</a>
-                        {% elif request.user|has_permission:'contacts:contacts/edit' %}
+                        {% elif not contact.parent_org and can_edit_contact %}
                         <a href="{% url 'contact_edit' contact.id %}" class="hover:text-brand-600 hover:underline">اضف مؤسسة</a>
                         {% endif %}
                     </div>
@@ -235,8 +235,8 @@
                 </form>
                 {% endif %}
 
-                {% if contact.is_customer and request.user|has_permission:'activities:visits/create' %}
-                <!-- Register Visit Button (Canonical Workflow) -->
+                {% if can_create_visit %}
+                <!-- Register Visit Button (Canonical Workflow: Customer only + permission) -->
                 <a href="{% url 'visit_create' %}?contact_id={{ contact.id }}" class="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition-colors min-h-[40px]" title="تسجيل زيارة لهذا العميل">
                     <span class="material-symbols-outlined text-sm">add_location_alt</span>
                     <span>تسجيل زيارة</span>
@@ -255,29 +255,29 @@
                         <span class="material-symbols-outlined text-[20px]">more_vert</span>
                     </button>
                     <div class="detail-action-dropdown hidden fixed z-[110] min-w-[210px] max-w-[260px] rounded-xl bg-white border border-slate-200 shadow-2xl py-1.5 text-xs font-semibold text-slate-700">
-                        {% if contact.is_customer and request.user|has_permission:'sales:statements/pdf' %}
+                        {% if contact.is_customer and can_view_customer_statement_pdf %}
                         <button type="button" onclick="openStatementPdfModal('{% url 'customer_statement_pdf' contact.id %}', '{{ contact.name|escapejs }}')" class="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-[#27bebe] hover:bg-teal-50 text-right">
                             <span class="material-symbols-outlined text-base">receipt_long</span>
                             <span>كشف حساب عميل PDF</span>
                         </button>
                         {% endif %}
-                        {% if contact.is_supplier and request.user|has_permission:'purchases:statements/pdf' %}
+                        {% if contact.is_supplier and can_view_vendor_statement_pdf %}
                         <button type="button" onclick="openStatementPdfModal('{% url 'vendor_statement_pdf' contact.id %}', '{{ contact.name|escapejs }}')" class="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-indigo-700 hover:bg-indigo-50 text-right">
                             <span class="material-symbols-outlined text-base">receipt_long</span>
                             <span>كشف حساب مورد PDF</span>
                         </button>
                         {% endif %}
-                        <a href="?tab=overview#timeline" class="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50">
+                        <a href="?tab=timeline" class="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50">
                             <span class="material-symbols-outlined text-base text-brand-600">timeline</span>
-                            <span>تسلسل الأحداث</span>
+                            <span>السجل الزمني الموحد</span>
                         </a>
-                        {% if request.user|has_permission:'contacts:contacts/edit' %}
+                        {% if can_edit_contact %}
                         <a href="{% url 'contact_edit' contact.id %}" class="flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50">
                             <span class="material-symbols-outlined text-base text-brand-600">edit</span>
                             <span>تعديل</span>
                         </a>
                         {% endif %}
-                        {% if request.user|has_permission:'contacts:contacts/delete' %}
+                        {% if can_delete_contact %}
                         <div class="border-t border-slate-100 my-1"></div>
                         <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'contact_delete' contact.id %}', title: 'تأكيد مسح جهة الاتصال', itemName: '{{ contact.name|escapejs }}', message: 'هل أنت متأكد من مسح جهة الاتصال {{ contact.name|escapejs }}؟' })" class="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-medium text-red-600 hover:bg-red-50 text-right">
                             <span class="material-symbols-outlined text-base text-red-500">delete</span>
@@ -295,30 +295,68 @@
 
         </div>
 
-        <!-- 2. NAVIGATION TABS BAR -->
-        <div class="flex items-center gap-2 border-b border-slate-200 mt-6 overflow-x-auto select-none">
-            <a href="?tab=overview" class="erp-tab-btn {% if active_tab == 'overview' %}active{% endif %}">
-                نظرة عامة
-            </a>
-            <a href="?tab=activities" class="erp-tab-btn {% if active_tab == 'activities' %}active{% endif %}">
-                الأنشطة
-            </a>
-            {% if contact.is_customer %}
-            <a href="?tab=sales" class="erp-tab-btn {% if active_tab == 'sales' %}active{% endif %}">
-                المبيعات
+        <!-- Compact Permission-Gated KPI Strip -->
+        <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 mt-4">
+            {% if kpis.visits %}
+            <a href="?tab=visits" class="p-3 rounded-xl bg-slate-50/80 hover:bg-teal-50/60 border border-slate-200/80 transition-colors block min-w-0">
+                <span class="block text-[10px] font-bold text-slate-500">الزيارات المحتسبة</span>
+                <span class="text-base font-black font-mono text-slate-900 block mt-0.5">{{ kpis.visits.qualifying|intcomma }}</span>
+                <span class="text-[10px] text-slate-400 block truncate">آخر زيارة: {{ kpis.visits.last_visit_date|date:"d/m/Y"|default:"—" }}</span>
             </a>
             {% endif %}
-            {% if contact.is_supplier %}
-            <a href="?tab=purchases" class="erp-tab-btn {% if active_tab == 'purchases' %}active{% endif %}">
-                المشتريات
+            {% if kpis.sales %}
+            <a href="?tab=sales" class="p-3 rounded-xl bg-slate-50/80 hover:bg-emerald-50/60 border border-slate-200/80 transition-colors block min-w-0">
+                <span class="block text-[10px] font-bold text-slate-500">صافي المبيعات</span>
+                <span class="text-base font-black font-mono text-emerald-700 block mt-0.5 truncate">{{ kpis.sales.net_sales|floatformat:0|intcomma }} ج.م</span>
+                <span class="text-[10px] text-slate-400 block">{{ kpis.sales.orders_count }} أمر بيع</span>
             </a>
             {% endif %}
-            <a href="?tab=attachments" class="erp-tab-btn {% if active_tab == 'attachments' %}active{% endif %}">
-                المرفقات
+            {% if kpis.collections %}
+            <a href="?tab=sales" class="p-3 rounded-xl bg-slate-50/80 hover:bg-blue-50/60 border border-slate-200/80 transition-colors block min-w-0">
+                <span class="block text-[10px] font-bold text-slate-500">إجمالي التحصيلات</span>
+                <span class="text-base font-black font-mono text-blue-700 block mt-0.5 truncate">{{ kpis.collections.total|floatformat:0|intcomma }} ج.م</span>
+                <span class="text-[10px] text-slate-400 block">{{ kpis.collections.count }} سند تحصيل</span>
             </a>
-            <a href="?tab=todos" class="erp-tab-btn {% if active_tab == 'todos' %}active{% endif %}">
-                المهام اليومية
+            {% endif %}
+            {% if kpis.customer_balance %}
+            <a href="?tab=sales" class="p-3 rounded-xl bg-slate-50/80 hover:bg-amber-50/60 border border-slate-200/80 transition-colors block min-w-0">
+                <span class="block text-[10px] font-bold text-slate-500">الرصيد المستحق</span>
+                <span class="text-base font-black font-mono {% if kpis.customer_balance.is_exceeded %}text-rose-600{% else %}text-slate-900{% endif %} block mt-0.5 truncate">{{ kpis.customer_balance.current_balance|floatformat:0|intcomma }} ج.م</span>
+                <span class="text-[10px] text-slate-400 block truncate">هذا الشهر: {{ kpis.customer_balance.due_this_month_balance|floatformat:0|intcomma }} ج.م</span>
             </a>
+            {% endif %}
+            {% if kpis.vendor_balance %}
+            <a href="?tab=purchases" class="p-3 rounded-xl bg-slate-50/80 hover:bg-purple-50/60 border border-slate-200/80 transition-colors block min-w-0">
+                <span class="block text-[10px] font-bold text-slate-500">رصيد المورد</span>
+                <span class="text-base font-black font-mono text-rose-600 block mt-0.5 truncate">{{ kpis.vendor_balance.current_balance|floatformat:0|intcomma }} ج.م</span>
+                <span class="text-[10px] text-slate-400 block">حساب المورد</span>
+            </a>
+            {% endif %}
+            <a href="?tab=todos" class="p-3 rounded-xl bg-slate-50/80 hover:bg-slate-100 border border-slate-200/80 transition-colors block min-w-0">
+                <span class="block text-[10px] font-bold text-slate-500">المهام المفتوحة</span>
+                <span class="text-base font-black font-mono text-slate-900 block mt-0.5">{{ kpis.open_todos_count }}</span>
+                <span class="text-[10px] text-slate-400 block">مهام متابعة</span>
+            </a>
+        </div>
+
+        <!-- 2. NAVIGATION TABS BAR (Permission & Relation Gated) -->
+        <div class="flex items-center gap-2 border-b border-slate-200 mt-5 overflow-x-auto no-scrollbar select-none">
+            <a href="?tab=overview" class="erp-tab-btn {% if active_tab == 'overview' %}active{% endif %}">نظرة عامة</a>
+            {% if can_see_visits_tab %}
+            <a href="?tab=visits" class="erp-tab-btn {% if active_tab == 'visits' %}active{% endif %}">الزيارات</a>
+            {% endif %}
+            {% if can_see_sales_tab %}
+            <a href="?tab=sales" class="erp-tab-btn {% if active_tab == 'sales' %}active{% endif %}">المبيعات</a>
+            {% endif %}
+            {% if can_see_purchases_tab %}
+            <a href="?tab=purchases" class="erp-tab-btn {% if active_tab == 'purchases' %}active{% endif %}">المشتريات</a>
+            {% endif %}
+            {% if can_see_activities_tab %}
+            <a href="?tab=activities" class="erp-tab-btn {% if active_tab == 'activities' %}active{% endif %}">الأنشطة والاتفاقيات</a>
+            {% endif %}
+            <a href="?tab=todos" class="erp-tab-btn {% if active_tab == 'todos' %}active{% endif %}">المهام اليومية</a>
+            <a href="?tab=attachments" class="erp-tab-btn {% if active_tab == 'attachments' %}active{% endif %}">المرفقات</a>
+            <a href="?tab=timeline" class="erp-tab-btn {% if active_tab == 'timeline' %}active{% endif %}">السجل الزمني</a>
         </div>
     </div>
 
@@ -429,65 +467,108 @@
                     <span id="icon-sec-additional" class="material-symbols-outlined text-slate-400">expand_less</span>
                 </div>
                 <div id="sec-additional" class="divide-y divide-slate-50">
+                    {% if contact.area or contact.brick %}
+                    <div class="erp-detail-row">
+                        <span class="erp-detail-label">المنطقة / البريك</span>
+                        <span class="erp-detail-val">{{ contact.area.name|default:"" }}{% if contact.area and contact.brick %} | {% endif %}{{ contact.brick.name|default:"" }}</span>
+                    </div>
+                    {% endif %}
+                    <div class="erp-detail-row">
+                        <span class="erp-detail-label">جهة التواصل</span>
+                        {% if contact.contact_person %}
+                        <span class="erp-detail-val">{{ contact.contact_person }}</span>
+                        {% elif can_edit_contact %}
+                        <a href="{% url 'contact_edit' contact.id %}" class="erp-detail-action-link">اضف</a>
+                        {% else %}
+                        <span class="text-xs text-slate-400">—</span>
+                        {% endif %}
+                    </div>
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">ملاحظة</span>
                         {% if contact.notes %}
                         <span class="erp-detail-val max-w-xs">{{ contact.notes }}</span>
-                        {% else %}
+                        {% elif can_edit_contact %}
                         <a href="{% url 'contact_edit' contact.id %}" class="erp-detail-action-link">اضف</a>
+                        {% else %}
+                        <span class="text-xs text-slate-400">—</span>
                         {% endif %}
                     </div>
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">المعرف الضريبي</span>
                         {% if contact.tax_id %}
                         <span class="erp-detail-val font-mono">{{ contact.tax_id }}</span>
-                        {% else %}
+                        {% elif can_edit_contact %}
                         <a href="{% url 'contact_edit' contact.id %}" class="erp-detail-action-link">اضف</a>
+                        {% else %}
+                        <span class="text-xs text-slate-400">—</span>
                         {% endif %}
                     </div>
+                    {% if contact.tax_card %}
+                    <div class="erp-detail-row">
+                        <span class="erp-detail-label">البطاقة الضريبية</span>
+                        <span class="erp-detail-val font-mono">{{ contact.tax_card }}</span>
+                    </div>
+                    {% endif %}
+                    {% if contact.commercial_registry %}
+                    <div class="erp-detail-row">
+                        <span class="erp-detail-label">السجل التجاري</span>
+                        <span class="erp-detail-val font-mono">{{ contact.commercial_registry }}</span>
+                    </div>
+                    {% endif %}
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">الوظيفة / المسمى</span>
                         {% if contact.job_title %}
                         <span class="erp-detail-val">{{ contact.job_title }}</span>
-                        {% else %}
+                        {% elif can_edit_contact %}
                         <a href="{% url 'contact_edit' contact.id %}" class="erp-detail-action-link">اضف</a>
+                        {% else %}
+                        <span class="text-xs text-slate-400">—</span>
                         {% endif %}
                     </div>
+                    {% for cf in custom_fields %}
+                    <div class="erp-detail-row">
+                        <span class="erp-detail-label">{{ cf.label }}</span>
+                        <span class="erp-detail-val">{{ cf.value }}</span>
+                    </div>
+                    {% endfor %}
                 </div>
             </div>
 
-
-
-            <!-- 3. حساب العميل / حساب المورد -->
+            <!-- 3. حساب العميل / حساب المورد (Strictly gated by accounting permissions) -->
+            {% if customer_account or vendor_account %}
             <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
                 <div class="erp-accordion-header" onclick="toggleAccordion('sec-account')">
-                    <span>{% if contact.is_customer %}حساب العميل{% elif contact.is_supplier %}حساب المورد{% else %}الحساب المالي{% endif %}</span>
+                    <span>{% if customer_account and vendor_account %}الحسابات المالية{% elif customer_account %}حساب العميل{% else %}حساب المورد{% endif %}</span>
                     <span id="icon-sec-account" class="material-symbols-outlined text-slate-400">expand_less</span>
                 </div>
                 <div id="sec-account" class="p-3 space-y-2">
+                    {% if customer_account and kpis.customer_balance %}
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">حد الائتمان</span>
-                        <span class="erp-detail-val font-bold text-slate-900">{{ contact.credit_limit|intcomma }} ج.م</span>
+                        <span class="erp-detail-val font-bold text-slate-900">{{ kpis.customer_balance.credit_limit|intcomma }} ج.م</span>
                     </div>
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">فترة الائتمان</span>
-                        <span class="erp-detail-val font-bold">{{ contact.credit_period_days }} يوم</span>
+                        <span class="erp-detail-val font-bold">{{ kpis.customer_balance.credit_period_days }} يوم</span>
                     </div>
-                    {% if contact.is_customer %}
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">المديونية الحالية</span>
-                        <span class="erp-detail-val font-bold {% if contact.is_credit_limit_exceeded %}text-rose-600{% else %}text-slate-900{% endif %}">
-                            {{ contact.total_outstanding_balance|intcomma }} ج.م
+                        <span class="erp-detail-val font-bold {% if kpis.customer_balance.is_exceeded %}text-rose-600{% else %}text-slate-900{% endif %}">
+                            {{ kpis.customer_balance.current_balance|floatformat:2|intcomma }} ج.م
                         </span>
                     </div>
                     <div class="erp-detail-row">
+                        <span class="erp-detail-label">المستحق هذا الشهر</span>
+                        <span class="erp-detail-val font-bold text-amber-700">{{ kpis.customer_balance.due_this_month_balance|floatformat:2|intcomma }} ج.م</span>
+                    </div>
+                    <div class="erp-detail-row">
                         <span class="erp-detail-label">حالة الائتمان</span>
-                        {% if contact.credit_limit > 0 and contact.is_credit_limit_exceeded %}
+                        {% if kpis.customer_balance.credit_limit > 0 and kpis.customer_balance.is_exceeded %}
                         <span class="inline-flex items-center gap-1 text-xs font-bold text-rose-600 bg-rose-50 px-2 py-0.5 rounded-full border border-rose-200">
                             <span class="material-symbols-outlined text-xs">warning</span>
                             <span>تجاوز حد الائتمان</span>
                         </span>
-                        {% elif contact.credit_limit > 0 %}
+                        {% elif kpis.customer_balance.credit_limit > 0 %}
                         <span class="inline-flex items-center gap-1 text-xs font-bold text-emerald-600 bg-emerald-50 px-2 py-0.5 rounded-full border border-emerald-200">
                             <span class="material-symbols-outlined text-xs">check_circle</span>
                             <span>ضمن الحد المسموح</span>
@@ -496,14 +577,22 @@
                         <span class="text-xs text-slate-400">غير محدد</span>
                         {% endif %}
                     </div>
+                    {% if can_view_customer_transactions %}
+                    <div class="pt-1 text-center">
+                        <a href="{% url 'customer_transactions_list' %}?customer_id={{ contact.id }}" class="inline-flex items-center gap-1.5 text-xs text-brand-600 font-bold hover:underline">
+                            <span class="material-symbols-outlined text-sm">receipt_long</span>
+                            <span>عرض كشف حركات العميل</span>
+                        </a>
+                    </div>
+                    {% endif %}
                     {% endif %}
                     {% if vendor_account %}
-                    <div class="erp-detail-row">
-                        <span class="erp-detail-label">الرصيد القائم</span>
-                        <span class="erp-detail-val font-bold text-rose-600">{{ vendor_account.current_balance|intcomma }} ج.م</span>
+                    <div class="erp-detail-row {% if customer_account %}pt-2 border-t border-slate-100{% endif %}">
+                        <span class="erp-detail-label">رصيد المورد القائم</span>
+                        <span class="erp-detail-val font-bold text-rose-600">{{ vendor_account.current_balance|floatformat:2|intcomma }} ج.م</span>
                     </div>
-                    {% if request.user|has_permission:'treasury:vendors/transactions' %}
-                    <div class="pt-2 text-center">
+                    {% if can_view_vendor_transactions %}
+                    <div class="pt-1 text-center">
                         <a href="{% url 'vendor_transactions_list' %}?vendor_id={{ contact.id }}" class="inline-flex items-center gap-1.5 text-xs text-brand-600 font-bold hover:underline">
                             <span class="material-symbols-outlined text-sm">receipt_long</span>
                             <span>عرض كشف حساب المورد</span>
@@ -513,6 +602,7 @@
                     {% endif %}
                 </div>
             </div>
+            {% endif %}
 
             <!-- 4. العناوين (Addresses) -->
             <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
@@ -708,49 +798,48 @@
                 </div>
             </div>
 
-            <!-- 7. الشركاء -->
-            <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-                <div class="erp-accordion-header" onclick="toggleAccordion('sec-partners')">
-                    <span>الشركاء</span>
-                    <span id="icon-sec-partners" class="material-symbols-outlined text-slate-400">expand_less</span>
-                </div>
-                <div id="sec-partners" class="p-4 text-center text-xs text-slate-400">
-                    لا يوجد جهات اتصال مرتبطة
-                </div>
-            </div>
-
-            <!-- 8. الفروع -->
+            <!-- 7. الفروع (DataScope-filtered branches; empty Partners placeholder removed per Decision 1) -->
             <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
                 <div class="erp-accordion-header" onclick="toggleAccordion('sec-branches')">
-                    <span>الفروع</span>
+                    <div class="flex items-center gap-2">
+                        <span>الفروع</span>
+                        <span class="text-[11px] font-bold px-1.5 py-0.5 rounded-full bg-slate-100 text-slate-600">{{ branches|length }}</span>
+                    </div>
                     <span id="icon-sec-branches" class="material-symbols-outlined text-slate-400">expand_less</span>
                 </div>
-                <div id="sec-branches" class="p-3">
+                <div id="sec-branches" class="p-3 space-y-2">
                     {% for branch in branches %}
-                    <a href="{% url 'contact_detail_overview' branch.id %}" class="block p-2 rounded hover:bg-slate-50 text-xs font-bold text-slate-700">
-                        [{{ branch.formatted_number }}] {{ branch.name }}
+                    <a href="{% url 'contact_detail_overview' branch.id %}" class="block p-2.5 rounded-lg border border-slate-100 hover:border-brand-200 hover:bg-slate-50/80 transition-colors">
+                        <div class="flex items-center justify-between gap-2">
+                            <span class="text-xs font-bold text-slate-800 truncate">[{{ branch.formatted_number }}] {{ branch.name }}</span>
+                            <span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-100 text-slate-600 shrink-0">{{ branch.status_label }}</span>
+                        </div>
+                        <div class="flex items-center gap-2 flex-wrap mt-1 text-[11px] text-slate-500">
+                            {% if branch.account_type %}<span>{{ branch.account_type }}</span>{% endif %}
+                            {% if branch.area %}<span>• {{ branch.area.name }}{% if branch.brick %} / {{ branch.brick.name }}{% endif %}</span>{% endif %}
+                            {% if branch.mobile %}<span dir="ltr" class="font-mono">• {{ branch.mobile }}</span>{% endif %}
+                        </div>
                     </a>
                     {% empty %}
-                    <p class="text-xs text-slate-400 text-center py-2">لا يوجد جهات اتصال مرتبطة</p>
+                    <p class="text-xs text-slate-400 text-center py-2">لا توجد فروع مرتبطة ضمن نطاق صلاحيتك</p>
                     {% endfor %}
                 </div>
             </div>
 
-            <!-- 9. AUDIT TIMESTAMPS (Matching Reference ERP bottom sidebar) -->
+            <!-- 8. AUDIT TIMESTAMPS (Decision 5: accurate created_by + updated_at only) -->
             <div class="bg-white rounded-xl border border-slate-200 p-4 text-xs text-slate-500 space-y-2">
                 <div class="flex items-center gap-2">
                     <span class="material-symbols-outlined text-base text-slate-400">schedule</span>
                     <div>
-                        <span>انشئ بواسطة </span>
-                        <span class="font-bold text-slate-700">{{ contact.created_by.name|default:"SuperAdmin" }}</span>
+                        <span>أنشئ بواسطة </span>
+                        <span class="font-bold text-slate-700">{{ contact.created_by.name|default:"النظام" }}</span>
                         <span class="text-slate-400 block text-[11px]">{{ contact.created_at|date:"d/m/Y h:i A" }}</span>
                     </div>
                 </div>
                 <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
                     <span class="material-symbols-outlined text-base text-slate-400">history</span>
                     <div>
-                        <span>تم التعديل بواسطة </span>
-                        <span class="font-bold text-slate-700">{{ contact.created_by.name|default:"SuperAdmin" }}</span>
+                        <span class="font-semibold text-slate-600">آخر تحديث</span>
                         <span class="text-slate-400 block text-[11px]">{{ contact.updated_at|date:"d/m/Y h:i A" }}</span>
                     </div>
                 </div>
@@ -761,11 +850,12 @@
         <!-- LEFT COLUMN: Comments & Timeline (lg:col-span-7) -->
         <div class="lg:col-span-7 space-y-6">
 
-            <!-- Comments Container (Matching 04_contact_detail_full.png) -->
+            <!-- Comments Container -->
             <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
                 <h3 class="text-base font-bold text-[#27bebe] mb-4">التعليقات</h3>
 
-                <!-- Add Comment Form -->
+                {% if can_edit_contact %}
+                <!-- Add Comment Form (Gated by object-scoped can_edit_contact) -->
                 <form method="POST" action="{% url 'contact_add_comment' contact.id %}" class="mb-6">
                     {% csrf_token %}
                     <div class="relative">
@@ -779,6 +869,7 @@
                         </div>
                     </div>
                 </form>
+                {% endif %}
 
                 <!-- Comments List -->
                 <div class="space-y-4">
@@ -820,38 +911,36 @@
                     {% endif %}
                 </div>
 
-                <!-- Recent 5 Timeline Items -->
+                <!-- Recent 5 Unified Timeline Items -->
                 <div class="relative pr-6 border-r-2 border-slate-100 space-y-5">
                     {% for act in recent_timeline %}
                     <div class="relative">
-                        <!-- Dot on vertical line -->
                         <div class="absolute -right-[31px] top-1.5 w-3.5 h-3.5 rounded-full border-2 border-white shadow-sm
                             {% if act.activity_type == 'visit' %}bg-emerald-500
                             {% elif act.activity_type == 'order' %}bg-cyan-500
-                            {% elif act.activity_type == 'collection' %}bg-amber-500
-                            {% elif act.activity_type == 'todo' %}bg-blue-500
-                            {% elif act.activity_type == 'call' %}bg-purple-500
+                            {% elif act.activity_type == 'collection' or act.activity_type == 'vendor_payment' %}bg-blue-500
+                            {% elif act.activity_type == 'sales_return' or act.activity_type == 'purchase_return' %}bg-amber-500
+                            {% elif act.activity_type == 'agreement' %}bg-indigo-500
+                            {% elif act.activity_type == 'todo' %}bg-sky-500
                             {% else %}bg-slate-400{% endif %}"></div>
                         <div class="flex items-start justify-between gap-2">
-                            <div>
-                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold mb-1
-                                    {% if act.activity_type == 'visit' %}bg-emerald-50 text-emerald-700
-                                    {% elif act.activity_type == 'order' %}bg-cyan-50 text-cyan-700
-                                    {% elif act.activity_type == 'collection' %}bg-amber-50 text-amber-700
-                                    {% elif act.activity_type == 'todo' %}bg-blue-50 text-blue-700
-                                    {% elif act.activity_type == 'call' %}bg-purple-50 text-purple-700
-                                    {% else %}bg-slate-100 text-slate-700{% endif %}">
-                                    {{ act.get_activity_type_display }}
+                            <div class="min-w-0">
+                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold mb-1 bg-slate-100 text-slate-700">
+                                    {{ act.type_label }}
                                 </span>
+                                {% if act.url %}
+                                <a href="{{ act.url }}" class="block text-xs font-bold text-slate-800 hover:text-[#27bebe] hover:underline">{{ act.title }}</a>
+                                {% else %}
                                 <h4 class="text-xs font-bold text-slate-800">{{ act.title }}</h4>
+                                {% endif %}
                                 {% if act.notes %}
                                 <p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">{{ act.notes|truncatechars:120 }}</p>
                                 {% endif %}
                                 <div class="flex items-center gap-2 mt-1 text-[10px] text-slate-400">
-                                    <span>بواسطة: {{ act.performed_by.name|default:"النظام" }}</span>
+                                    <span>بواسطة: {{ act.performed_by|default:"النظام" }}</span>
                                 </div>
                             </div>
-                            <span class="text-[11px] text-slate-400 font-mono whitespace-nowrap">{{ act.created_at|date:"d/m/Y h:i A" }}</span>
+                            <span class="text-[11px] text-slate-400 font-mono whitespace-nowrap">{{ act.created_at }}</span>
                         </div>
                     </div>
                     {% empty %}
@@ -876,173 +965,125 @@
     </div>
     {% endif %}
 
-    <!-- TAB 2: ACTIVITIES (الأنشطة) -->
+    <!-- TAB: VISITS (الزيارات) -->
+    {% if active_tab == 'visits' %}
+        {% include 'contacts/partials/detail_visits_tab.html' %}
+    {% endif %}
+
+    <!-- TAB: ACTIVITIES & AGREEMENTS (الأنشطة والاتفاقيات) -->
     {% if active_tab == 'activities' %}
     <div class="space-y-4">
-        <!-- الزيارات (Visits) -->
+        {% if can_view_visits_list %}
+        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
+            <div class="p-4 bg-slate-50/50 border-b border-slate-200 flex items-center justify-between gap-2 font-bold text-sm text-slate-800">
+                <div class="flex items-center gap-2">
+                    <span class="material-symbols-outlined text-brand-600">location_on</span>
+                    <span>الزيارات</span>
+                </div>
+                <a href="?tab=visits" class="text-xs font-bold text-[#27bebe] hover:underline">عرض سجل الزيارات الكامل</a>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-right text-xs">
+                    <thead class="bg-[#fafbfc] text-slate-500 border-b border-slate-200 whitespace-nowrap">
+                        <tr>
+                            <th class="py-2.5 px-3">التاريخ</th>
+                            <th class="py-2.5 px-3">الوقت</th>
+                            <th class="py-2.5 px-3">المندوب</th>
+                            <th class="py-2.5 px-3">نتيجة الزيارة</th>
+                        </tr>
+                    </thead>
+                    <tbody class="divide-y divide-slate-100 text-slate-700 whitespace-nowrap">
+                        {% for v in visits_page %}
+                        <tr class="hover:bg-slate-50">
+                            <td class="py-2.5 px-3 font-bold font-mono">
+                                {% if v.detail_url %}<a href="{{ v.detail_url }}" class="text-[#27bebe] hover:underline">{{ v.date|date:"d/m/Y" }} (#{{ v.serial_num }})</a>{% else %}{{ v.date|date:"d/m/Y" }} (#{{ v.serial_num }}){% endif %}
+                            </td>
+                            <td class="py-2.5 px-3 font-mono" dir="ltr">{{ v.display_time }}</td>
+                            <td class="py-2.5 px-3">{{ v.owner.name|default:"—" }}</td>
+                            <td class="py-2.5 px-3 font-bold">{{ v.display_outcome }}</td>
+                        </tr>
+                        {% empty %}
+                        <tr><td colspan="4" class="py-8 text-center text-slate-400">لا توجد زيارات مسجلة.</td></tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% endif %}
+
+        <!-- الاتفاقيات (Real Scoped Agreements) -->
+        {% if can_view_agreements_list %}
         <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
             <div class="p-4 bg-slate-50/50 border-b border-slate-200 flex items-center gap-2 font-bold text-sm text-slate-800">
-                <span class="material-symbols-outlined text-brand-600">location_on</span>
-                <span>الزيارات</span>
-            </div>
-            <div class="overflow-x-auto">
-                <table class="w-full text-right text-xs">
-                    <thead class="bg-[#fafbfc] text-slate-500 border-b border-slate-200">
-                        <tr>
-                            <th class="py-3 px-4">زيارة</th>
-                            <th class="py-3 px-4">التاريخ</th>
-                            <th class="py-3 px-4">بدأ في</th>
-                            <th class="py-3 px-4">انتهى في</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-100 text-slate-700">
-                        {% for act in activities %}
-                            {% if act.activity_type == 'visit' %}
-                            <tr>
-                                <td class="py-3 px-4 font-bold">{{ act.title }}</td>
-                                <td class="py-3 px-4">{{ act.created_at|date:"d/m/Y" }}</td>
-                                <td class="py-3 px-4">{{ act.start_time|default:"-" }}</td>
-                                <td class="py-3 px-4">{{ act.end_time|default:"-" }}</td>
-                            </tr>
-                            {% endif %}
-                        {% empty %}
-                        <tr>
-                            <td colspan="4" class="py-8 text-center text-slate-400">لا توجد زيارات مسجلة.</td>
-                        </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-
-
-        <!-- الاتفاقيات (Agreements) -->
-        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
-            <div class="flex items-center gap-2 font-bold text-sm text-slate-800 mb-3">
                 <span class="material-symbols-outlined text-brand-600">handshake</span>
                 <span>الاتفاقيات</span>
-            </div>
-            <p class="text-xs text-slate-400 text-center py-4">لا توجد اتفاقيات مسجلة.</p>
-        </div>
-    </div>
-    {% endif %}
-
-    <!-- TAB 3: SALES (المبيعات) / PURCHASES (المشتريات) -->
-    {% if active_tab == 'sales' %}
-    <div class="space-y-4">
-        <!-- اوامر البيع -->
-        <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-            <div class="p-4 bg-slate-50/50 border-b border-slate-200 flex items-center justify-between">
-                <div class="flex items-center gap-2 font-bold text-sm text-slate-800">
-                    <span class="material-symbols-outlined text-brand-600">shopping_cart</span>
-                    <span>اوامر البيع</span>
-                </div>
+                {% if agreements_page %}
+                <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-700">{{ agreements_page.paginator.count }}</span>
+                {% endif %}
             </div>
             <div class="overflow-x-auto">
                 <table class="w-full text-right text-xs">
-                    <thead class="bg-[#fafbfc] text-slate-500 border-b border-slate-200">
+                    <thead class="bg-[#fafbfc] text-slate-500 border-b border-slate-200 whitespace-nowrap">
                         <tr>
-                            <th class="py-3 px-4">رقم المسلسل</th>
-                            <th class="py-3 px-4">انشئ في</th>
-                            <th class="py-3 px-4">المنشئ</th>
-                            <th class="py-3 px-4">الحالة</th>
-                            <th class="py-3 px-4">اجمالي القيمة</th>
+                            <th class="py-2.5 px-3">رقم الاتفاقية</th>
+                            <th class="py-2.5 px-3">العنوان</th>
+                            <th class="py-2.5 px-3">النوع</th>
+                            <th class="py-2.5 px-3">التاريخ</th>
+                            <th class="py-2.5 px-3">الحالة</th>
+                            <th class="py-2.5 px-3">القيمة</th>
                         </tr>
                     </thead>
-                    <tbody class="divide-y divide-slate-100 text-slate-700">
-                        {% for so in sales_orders %}
-                        <tr>
-                            <td class="py-3 px-4 font-bold text-brand-700">#{{ so.order_number }}</td>
-                            <td class="py-3 px-4 font-mono">{{ so.created_at|date:"d/m/Y h:i A" }}</td>
-                            <td class="py-3 px-4">{{ so.created_by.name }}</td>
-                            <td class="py-3 px-4">
-                                <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-100">{{ so.status }}</span>
+                    <tbody class="divide-y divide-slate-100 whitespace-nowrap">
+                        {% for ag in agreements_page %}
+                        <tr class="hover:bg-slate-50">
+                            <td class="py-2.5 px-3 font-bold font-mono">
+                                {% if can_view_agreement_detail %}
+                                <a href="{% url 'agreement_detail' ag.id %}" class="text-[#27bebe] hover:underline">#{{ ag.serial_num }}</a>
+                                {% else %}#{{ ag.serial_num }}{% endif %}
                             </td>
-                            <td class="py-3 px-4 font-bold">{{ so.total_amount|intcomma }} ج.م</td>
+                            <td class="py-2.5 px-3 font-semibold text-slate-800">{{ ag.title }}</td>
+                            <td class="py-2.5 px-3 text-slate-600">{{ ag.type.display_name_ar|default:"—" }}</td>
+                            <td class="py-2.5 px-3 font-mono text-slate-600">{{ ag.date|date:"d/m/Y" }}</td>
+                            <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">{{ ag.get_status_display }}</span></td>
+                            <td class="py-2.5 px-3 font-bold font-mono text-slate-900">{{ ag.amount|floatformat:2|intcomma }} ج.م</td>
                         </tr>
                         {% empty %}
-                        <tr>
-                            <td colspan="5" class="py-8 text-center text-slate-400">لا توجد أوامر بيع مسجلة لهذا العميل.</td>
-                        </tr>
+                        <tr><td colspan="6" class="py-8 text-center text-slate-400">لا توجد اتفاقيات مسجلة.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
-        </div>
-
-        <!-- التحصيلات -->
-        <div class="bg-white rounded-xl border border-slate-200 shadow-sm p-4">
-            <div class="flex items-center gap-2 font-bold text-sm text-slate-800 mb-3">
-                <span class="material-symbols-outlined text-brand-600">payments</span>
-                <span>التحصيلات</span>
-            </div>
-            {% if collections %}
-            <div class="space-y-2">
-                {% for col in collections %}
-                <div class="flex items-center justify-between p-2.5 rounded-lg {% if col.is_reversed %}bg-rose-50/40 border-rose-200/70{% else %}bg-slate-50 border-slate-100{% endif %} border text-xs">
-                    <div class="flex items-center gap-2 min-w-0">
-                        <span class="font-bold text-slate-800 font-mono">#{{ col.serial_num }}</span>
-                        <span class="text-slate-600">{{ col.get_payment_method_display }}</span>
-                        <span class="text-[10px] text-slate-400 font-mono">{{ col.collection_date|date:"Y-m-d" }}</span>
-                        {% if col.is_reversed %}
-                        <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-700">معكوس</span>
-                        {% endif %}
-                    </div>
-                    <span class="font-mono font-bold {% if col.is_reversed %}text-slate-400 line-through{% else %}text-emerald-600{% endif %}">{{ col.amount|intcomma }} ج.م</span>
+            {% if agreements_page and agreements_page.paginator.num_pages > 1 %}
+            <div class="px-4 py-2.5 border-t border-slate-100 flex items-center justify-between text-xs bg-slate-50/40">
+                <span class="text-slate-500">صفحة {{ agreements_page.number }} من {{ agreements_page.paginator.num_pages }}</span>
+                <div class="flex gap-2">
+                    {% if agreements_page.has_previous %}
+                    <a href="{% url_replace tab='activities' ag_page=agreements_page.previous_page_number %}" class="px-3 py-1 rounded-lg border border-slate-200 bg-white font-bold text-slate-700">السابق</a>
+                    {% endif %}
+                    {% if agreements_page.has_next %}
+                    <a href="{% url_replace tab='activities' ag_page=agreements_page.next_page_number %}" class="px-3 py-1 rounded-lg border border-slate-200 bg-white font-bold text-slate-700">التالي</a>
+                    {% endif %}
                 </div>
-                {% endfor %}
             </div>
-            {% else %}
-            <p class="text-xs text-slate-400 text-center py-4">لا توجد تحصيلات مسجلة.</p>
             {% endif %}
         </div>
+        {% endif %}
     </div>
     {% endif %}
 
+    <!-- TAB: SALES (المبيعات) -->
+    {% if active_tab == 'sales' %}
+        {% include 'contacts/partials/detail_sales_tab.html' %}
+    {% endif %}
+
+    <!-- TAB: PURCHASES (المشتريات) -->
     {% if active_tab == 'purchases' %}
-    <div class="bg-white rounded-xl border border-slate-200 shadow-sm overflow-hidden">
-        <div class="p-4 bg-slate-50/50 border-b border-slate-200 flex items-center justify-between">
-            <div class="flex items-center gap-2 font-bold text-sm text-slate-800">
-                <span class="material-symbols-outlined text-brand-600">storefront</span>
-                <span>اوامر الشراء</span>
-            </div>
-            {% if request.user|has_permission:'treasury:vendors/transactions' %}
-            <a href="{% url 'vendor_transactions_list' %}?vendor_id={{ contact.id }}" class="erp-btn-teal text-xs">كشف حساب المورد</a>
-            {% endif %}
-        </div>
-        <div class="overflow-x-auto">
-            <table class="w-full text-right text-xs">
-                <thead class="bg-[#fafbfc] text-slate-500 border-b border-slate-200">
-                    <tr>
-                        <th class="py-3 px-4">رقم المسلسل</th>
-                        <th class="py-3 px-4">تاريخ الطلب</th>
-                        <th class="py-3 px-4">المنشئ</th>
-                        <th class="py-3 px-4">الحالة</th>
-                        <th class="py-3 px-4">اجمالي القيمة</th>
-                    </tr>
-                </thead>
-                <tbody class="divide-y divide-slate-100 text-slate-700">
-                    {% for po in purchase_orders %}
-                    <tr>
-                        <td class="py-3 px-4 font-bold text-brand-700">
-                            <a href="{% url 'purchase_order_detail' po.id %}">#{{ po.order_number }}</a>
-                        </td>
-                        <td class="py-3 px-4 font-mono">{{ po.created_at|date:"d/m/Y" }}</td>
-                        <td class="py-3 px-4">{{ po.created_by.name }}</td>
-                        <td class="py-3 px-4">
-                            <span class="px-2 py-0.5 rounded text-[11px] font-bold bg-slate-100">{{ po.get_status_display }}</span>
-                        </td>
-                        <td class="py-3 px-4 font-bold">{{ po.total_amount|intcomma }} ج.م</td>
-                    </tr>
-                    {% empty %}
-                    <tr>
-                        <td colspan="5" class="py-8 text-center text-slate-400">لا توجد أوامر شراء مسجلة لهذا المورد.</td>
-                    </tr>
-                    {% endfor %}
-                </tbody>
-            </table>
-        </div>
-    </div>
+        {% include 'contacts/partials/detail_purchases_tab.html' %}
+    {% endif %}
+
+    <!-- TAB: TIMELINE (السجل الزمني الموحد) -->
+    {% if active_tab == 'timeline' %}
+        {% include 'contacts/partials/detail_timeline_tab.html' %}
     {% endif %}
 
     <!-- TAB 4: ATTACHMENTS (المرفقات) -->
@@ -1053,7 +1094,8 @@
             <span class="material-symbols-outlined text-lg text-slate-400">attach_file</span>
         </div>
 
-        <!-- Drag & Drop Upload Zone -->
+        {% if can_edit_contact %}
+        <!-- Drag & Drop Upload Zone (Gated by object-scoped can_edit_contact) -->
         <form method="POST" action="{% url 'contact_upload_attachment' contact.id %}" enctype="multipart/form-data" class="mb-6">
             {% csrf_token %}
             <label class="border-2 border-dashed border-slate-200 hover:border-brand-500 rounded-2xl p-8 flex flex-col items-center justify-center cursor-pointer bg-slate-50/50 hover:bg-slate-50 transition-colors block text-center">
@@ -1063,17 +1105,20 @@
                 <input type="file" name="file" onchange="this.form.submit()" class="hidden">
             </label>
         </form>
+        {% endif %}
 
         <!-- Attachments List -->
         <div class="divide-y divide-slate-100">
             {% for att in attachments %}
-            <div class="py-3 flex items-center justify-between text-xs">
-                <div class="flex items-center gap-2">
-                    <span class="material-symbols-outlined text-brand-600">description</span>
-                    <a href="{% url 'contact_attachment_view' att.id %}" target="_blank" class="font-bold text-slate-800 hover:underline">{{ att.filename }}</a>
-                    <span class="text-[10px] text-slate-400">({{ att.created_at|date:"d/m/Y" }})</span>
+            <div class="py-3 flex items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-2 min-w-0">
+                    <span class="material-symbols-outlined text-brand-600 shrink-0">description</span>
+                    <div class="min-w-0">
+                        <a href="{% url 'contact_attachment_view' att.id %}" target="_blank" class="font-bold text-slate-800 hover:underline block truncate">{{ att.filename }}</a>
+                        <span class="text-[10px] text-slate-400">{{ att.created_at|date:"d/m/Y" }}{% if att.uploaded_by %} • {{ att.uploaded_by.name }}{% endif %}</span>
+                    </div>
                 </div>
-                <a href="{% url 'contact_attachment_download' att.id %}" class="erp-btn-outline text-xs">تحميل</a>
+                <a href="{% url 'contact_attachment_download' att.id %}" class="erp-btn-outline text-xs shrink-0">تحميل</a>
             </div>
             {% empty %}
             <p class="text-xs text-slate-400 text-center py-6">لا توجد مرفقات حالياً.</p>
@@ -1085,7 +1130,7 @@
     <!-- TAB 5: المهام اليومية (tab=todos) -->
     {% if active_tab == 'todos' %}
     <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
-        <div class="flex items-center justify-between mb-6">
+        <div class="flex items-center justify-between mb-6 flex-wrap gap-2">
             <h3 class="text-base font-bold text-[#27bebe]">المهام اليومية</h3>
             <div class="flex items-center gap-4">
                 <!-- Toggle show completed -->
@@ -1093,35 +1138,52 @@
                     <input type="checkbox" id="showCompletedToggle" class="rounded text-brand-500" checked onchange="toggleCompletedTodos(this.checked)">
                     <span>اظهر المنتهي</span>
                 </label>
+                {% if can_edit_contact %}
                 <!-- Add Todo Button -->
                 <button type="button" onclick="document.getElementById('newTodoBox').classList.toggle('hidden'); document.getElementById('newTodoTitle').focus();" class="erp-btn-outline text-xs text-brand-600 border-brand-300">
                     إضافة مهمة جديدة
                 </button>
+                {% endif %}
             </div>
         </div>
 
-        <!-- New Todo Input (Collapsible) -->
+        {% if can_edit_contact %}
+        <!-- New Todo Input (Collapsible, with due_date) -->
         <div id="newTodoBox" class="hidden mb-6 p-4 rounded-xl bg-slate-50 border border-slate-200">
-            <form id="createTodoForm" method="POST" action="{% url 'contact_create_todo' contact.id %}" onsubmit="return handleCreateTodo(event)" class="flex gap-2">
+            <form id="createTodoForm" method="POST" action="{% url 'contact_create_todo' contact.id %}" onsubmit="return handleCreateTodo(event)" class="flex flex-col sm:flex-row gap-2">
                 {% csrf_token %}
-                <input type="text" name="title" id="newTodoTitle" placeholder="عنوان المهمة..." required class="flex-1 px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500">
+                <input type="text" name="title" id="newTodoTitle" placeholder="عنوان المهمة..." required class="flex-1 px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500 bg-white">
+                <input type="date" name="due_date" id="newTodoDueDate" title="تاريخ الاستحقاق (اختياري)" class="px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500 bg-white">
                 <button type="submit" id="saveTodoBtn" class="erp-btn-teal text-xs">إضافة</button>
             </form>
         </div>
+        {% endif %}
 
         <!-- Todos Checklist -->
         <div id="todosListContainer" class="space-y-2">
             {% for todo in todos %}
-            <div id="todo-row-{{ todo.id }}" class="todo-item flex items-center justify-between p-3 rounded-xl border border-slate-100 hover:bg-slate-50 transition-colors {% if todo.is_completed %}is-completed opacity-60 bg-slate-50{% endif %}">
-                <div class="flex items-center gap-3">
-                    <input type="checkbox" onchange="toggleTodoAjax({{ todo.id }}, this)" {% if todo.is_completed %}checked{% endif %} class="rounded text-brand-500 cursor-pointer w-4 h-4">
-                    <span id="todo-text-{{ todo.id }}" class="text-xs font-semibold text-slate-800 {% if todo.is_completed %}line-through text-slate-400{% endif %}">{{ todo.title }}</span>
+            <div id="todo-row-{{ todo.id }}" class="todo-item flex items-center justify-between gap-3 p-3 rounded-xl border border-slate-100 hover:bg-slate-50 transition-colors {% if todo.is_completed %}is-completed opacity-60 bg-slate-50{% endif %}">
+                <div class="flex items-start gap-3 min-w-0">
+                    {% if can_edit_contact %}
+                    <input type="checkbox" onchange="toggleTodoAjax({{ todo.id }}, this)" {% if todo.is_completed %}checked{% endif %} class="rounded text-brand-500 cursor-pointer w-4 h-4 mt-0.5">
+                    {% else %}
+                    <span class="material-symbols-outlined text-base {% if todo.is_completed %}text-emerald-600{% else %}text-slate-300{% endif %}">{% if todo.is_completed %}check_circle{% else %}radio_button_unchecked{% endif %}</span>
+                    {% endif %}
+                    <div class="min-w-0">
+                        <span id="todo-text-{{ todo.id }}" class="text-xs font-semibold text-slate-800 block {% if todo.is_completed %}line-through text-slate-400{% endif %}">{{ todo.title }}</span>
+                        <div class="flex items-center gap-2 flex-wrap mt-0.5 text-[10px] text-slate-400">
+                            {% if todo.due_date %}<span class="text-amber-700 font-bold font-mono">الاستحقاق: {{ todo.due_date|date:"d/m/Y" }}</span>{% endif %}
+                            {% if todo.created_by %}<span>بواسطة: {{ todo.created_by.name }}</span>{% endif %}
+                        </div>
+                    </div>
                 </div>
-                <div class="flex items-center gap-3">
+                <div class="flex items-center gap-2 shrink-0">
                     <span class="text-[11px] text-slate-400 font-mono">{{ todo.created_at|date:"d/m/Y" }}</span>
+                    {% if can_edit_contact %}
                     <button type="button" onclick="deleteTodoAjax({{ todo.id }})" class="text-slate-400 hover:text-red-500 p-1 transition-colors" title="حذف المهمة">
                         <span class="material-symbols-outlined text-sm">delete</span>
                     </button>
+                    {% endif %}
                 </div>
             </div>
             {% empty %}
@@ -1151,6 +1213,7 @@
                     <option value="phone">هاتف أرضي</option>
                     <option value="email">بريد إلكتروني</option>
                     <option value="whatsapp">واتساب</option>
+                    <option value="fax">فاكس</option>
                     <option value="website">موقع إلكتروني</option>
                     <option value="other">أخرى</option>
                 </select>
@@ -1429,14 +1492,23 @@
                 const esc = window.erpEscapeHtml || (s => String(s ?? ''));
                 const div = document.createElement('div');
                 div.className = 'relative';
+                const titleHtml = evt.url
+                    ? `<a href="${esc(evt.url)}" class="text-xs font-bold text-slate-800 hover:text-[#27bebe] hover:underline inline-flex items-center gap-1">${esc(evt.title)}<span class="material-symbols-outlined text-xs text-[#27bebe]">open_in_new</span></a>`
+                    : `<h4 class="text-xs font-bold text-slate-800">${esc(evt.title)}</h4>`;
+                const statusBadge = evt.status_label
+                    ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold mb-1 bg-slate-50 text-slate-600 border border-slate-200">${esc(evt.status_label)}</span>`
+                    : '';
                 div.innerHTML = `
                     <div class="absolute -right-[31px] top-1.5 w-3.5 h-3.5 rounded-full border-2 border-white shadow-sm ${colors.dot}"></div>
                     <div class="flex items-start justify-between gap-2">
                         <div>
-                            <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold mb-1 ${colors.badge}">
-                                ${esc(evt.type_label)}
-                            </span>
-                            <h4 class="text-xs font-bold text-slate-800">${esc(evt.title)}</h4>
+                            <div class="flex items-center gap-1 flex-wrap">
+                                <span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-bold mb-1 ${colors.badge}">
+                                    ${esc(evt.type_label)}
+                                </span>
+                                ${statusBadge}
+                            </div>
+                            ${titleHtml}
                             ${evt.notes ? `<p class="text-[11px] text-slate-500 mt-0.5 leading-relaxed">${esc(evt.notes)}</p>` : ''}
                             <div class="flex items-center gap-2 mt-1 text-[10px] text-slate-400">
                                 <span>بواسطة: ${esc(evt.performed_by)}</span>
@@ -1986,5 +2058,6 @@
     </div>
 </div>
 {% endif %}
+{% include 'components/visit_answers_modal.html' %}
 {% endblock %}
 

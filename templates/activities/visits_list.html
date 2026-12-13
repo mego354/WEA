@@ -528,54 +528,9 @@ function closeVisitListRejectModal() {
     const modal = document.getElementById('visit-list-reject-modal');
     if (modal) modal.classList.add('hidden');
 }
-
-// Interactive Questionnaire Answers Modal (Requirement 6)
-function openVisitAnswersModal(visitId) {
-    const dataContainer = document.getElementById(`visit-answers-data-${visitId}`);
-    if (!dataContainer) return;
-    const modal = document.getElementById('visit-answers-modal');
-    const titleEl = document.getElementById('visit-answers-modal-title');
-    const subEl = document.getElementById('visit-answers-modal-sub');
-    const bodyEl = document.getElementById('visit-answers-modal-body');
-
-    if (titleEl) titleEl.textContent = `إجابات الاستبيان — زيارة ${dataContainer.dataset.serial || ''}`;
-    if (subEl) subEl.textContent = `${dataContainer.dataset.contact || ''} • قالب: ${dataContainer.dataset.template || ''}`;
-    if (bodyEl) bodyEl.innerHTML = dataContainer.innerHTML;
-    if (modal) modal.classList.remove('hidden');
-}
-
-function closeVisitAnswersModal() {
-    const modal = document.getElementById('visit-answers-modal');
-    if (modal) modal.classList.add('hidden');
-}
 </script>
 
-<!-- VISIT QUESTIONNAIRE ANSWERS MODAL (Requirement 6) -->
-<div id="visit-answers-modal" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 hidden">
-    <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-150">
-        <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-teal-50/70">
-            <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">quiz</span>
-                <div>
-                    <h3 class="font-bold text-slate-900 text-sm" id="visit-answers-modal-title">إجابات الاستبيان</h3>
-                    <p class="text-[11px] text-slate-500 font-medium" id="visit-answers-modal-sub"></p>
-                </div>
-            </div>
-            <button type="button" onclick="closeVisitAnswersModal()" class="text-slate-400 hover:text-slate-600">
-                <span class="material-symbols-outlined">close</span>
-            </button>
-        </div>
-
-        <div id="visit-answers-modal-body" class="p-6 space-y-3 max-h-[60vh] overflow-y-auto">
-        </div>
-
-        <div class="px-6 py-3 bg-slate-50 border-t border-slate-100 flex justify-end">
-            <button type="button" onclick="closeVisitAnswersModal()" class="px-4 py-2 bg-white border border-slate-200 rounded-xl text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors">
-                إغلاق
-            </button>
-        </div>
-    </div>
-</div>
+{% include 'components/visit_answers_modal.html' %}
 
 <!-- VISIT LIST REJECT MODAL -->
 <div id="visit-list-reject-modal" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 hidden">

@@ -1,0 +1,74 @@
+<!-- Shared Interactive Visit Questionnaire Answers Modal -->
+<div id="visit-answers-modal" role="dialog" aria-modal="true" aria-labelledby="visit-answers-modal-title"
+     class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 hidden"
+     onclick="if (event.target === this) closeVisitAnswersModal();">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
+        <div class="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-teal-50/70 shrink-0">
+            <div class="flex items-center gap-2 min-w-0">
+                <span class="material-symbols-outlined text-[#27bebe] shrink-0">quiz</span>
+                <div class="min-w-0">
+                    <h3 class="font-bold text-slate-900 text-sm truncate" id="visit-answers-modal-title">إجابات الاستبيان</h3>
+                    <p class="text-[11px] text-slate-500 font-medium truncate" id="visit-answers-modal-sub"></p>
+                </div>
+            </div>
+            <button type="button" onclick="closeVisitAnswersModal()" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg min-w-[36px] min-h-[36px] flex items-center justify-center">
+                <span class="material-symbols-outlined">close</span>
+            </button>
+        </div>
+
+        <div id="visit-answers-modal-body" class="p-5 sm:p-6 space-y-3 overflow-y-auto flex-1">
+        </div>
+
+        <div class="px-5 sm:px-6 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2 shrink-0">
+            <a id="visit-answers-modal-detail-link" href="#"
+               class="hidden inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#27bebe] hover:bg-[#209e9e] text-white rounded-xl text-xs font-bold transition-colors">
+                <span class="material-symbols-outlined text-sm">open_in_new</span>
+                <span>عرض تفاصيل الزيارة</span>
+            </a>
+            <button type="button" onclick="closeVisitAnswersModal()" class="mr-auto px-4 py-2 bg-white border border-slate-200 rounded-xl text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors">
+                إغلاق
+            </button>
+        </div>
+    </div>
+</div>
+
+<script>
+if (typeof window.openVisitAnswersModal !== 'function') {
+    window.openVisitAnswersModal = function(visitId) {
+        const dataContainer = document.getElementById(`visit-answers-data-${visitId}`);
+        if (!dataContainer) return;
+        const modal = document.getElementById('visit-answers-modal');
+        const titleEl = document.getElementById('visit-answers-modal-title');
+        const subEl = document.getElementById('visit-answers-modal-sub');
+        const bodyEl = document.getElementById('visit-answers-modal-body');
+        const linkEl = document.getElementById('visit-answers-modal-detail-link');
+
+        if (titleEl) titleEl.textContent = `إجابات الاستبيان — زيارة ${dataContainer.dataset.serial || ''}`;
+        if (subEl) subEl.textContent = `${dataContainer.dataset.contact || ''} • قالب: ${dataContainer.dataset.template || ''}`;
+        if (bodyEl) bodyEl.innerHTML = dataContainer.innerHTML;
+        if (linkEl) {
+            const detailUrl = dataContainer.dataset.detailUrl || '';
+            if (detailUrl) {
+                linkEl.href = detailUrl;
+                linkEl.classList.remove('hidden');
+            } else {
+                linkEl.href = '#';
+                linkEl.classList.add('hidden');
+            }
+        }
+        if (modal) modal.classList.remove('hidden');
+    };
+}
+if (typeof window.closeVisitAnswersModal !== 'function') {
+    window.closeVisitAnswersModal = function() {
+        const modal = document.getElementById('visit-answers-modal');
+        if (modal) modal.classList.add('hidden');
+    };
+}
+if (!window._visitAnswersModalEscBound) {
+    window._visitAnswersModalEscBound = true;
+    document.addEventListener('keydown', function(e) {
+        if (e.key === 'Escape') window.closeVisitAnswersModal();
+    });
+}
+</script>
