@@ -79,7 +79,11 @@ python manage.py seed_notification_rules
 python manage.py collectstatic --noinput
 ```
 
-> **Production Safety Guards**: When `DEBUG=False`, `setup_permissions` (without `--permissions-only`), `migrate_to_canonical_roles`, and `seed_notification_rules --overwrite` all refuse to run unless explicit destructive confirmation flags (`--force-reset-roles --confirm-reset`, `--confirm-destructive`, or `--confirm-overwrite`) are passed.
+> **Production Safety Guards**: Production detection is strictly based on `DJANGO_ENV == 'production'` (never `DEBUG`, so guards remain active even if `DEBUG=True` temporarily). In production:
+> - `setup_permissions` (without `--permissions-only`), `migrate_to_canonical_roles`, and `seed_notification_rules --overwrite` refuse to run unless explicit destructive confirmation flags (`--force-reset-roles --confirm-reset`, `--confirm-destructive`, or `--confirm-overwrite`) are passed.
+> - Development/seeding/cleanup commands (`seed_activities`, `setup_egypt_areas`, `cleanup_test_activities`) are unconditionally blocked in production with no override flag.
+> - `db_deploy_check` performs read-only host configuration integrity checks (permission catalog sync, active canonical `superadmin` role, and readable core singleton settings `CompanyProfile`, `LocationSettings`, `SalesSettings`, `PurchaseSettings`) without mutating any records.
+> - **Fresh-DB Bootstrap Limitation**: Historical applied migrations `accounts.0005` and `accounts.0011` invoke `setup_permissions`, which is blocked under `DJANGO_ENV=production`. On existing live databases they are already applied and skipped; for a fresh disaster-recovery database, restore from a verified production MySQL backup rather than running `migrate` from scratch under `DJANGO_ENV=production`.
 
 ---
 

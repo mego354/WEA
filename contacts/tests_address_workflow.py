@@ -281,3 +281,331 @@ class ContactDetailAndEditAddressWorkflowTests(TestCase):
         self.assertEqual(saved_ed.area_id, self.cairo.id)
         self.assertEqual(saved_ed.brick_id, self.nasr.id)
         self.assertEqual(saved_ed.sub_area, self.nasr.name)
+
+
+class ContactAddressDeletePermissionTests(TestCase):
+    """Comprehensive tests for contacts:contacts/delete_address permission, main-address protection,
+    contact_edit omission preservation + Arabic warning, DataScope/IDOR, UI SSR/JS, and Django Admin."""
+
+    def setUp(self):
+        from django.contrib.admin.sites import AdminSite
+        from django.contrib.auth.models import Permission
+        from django.core.management import call_command
+        from io import StringIO
+        from accounts.models import Role, RoleModuleScope, User
+
+        call_command('setup_permissions', no_audit=True, stdout=StringIO())
+
+        self.cairo = Area.objects.create(name='القاهرة حذف', code='CAI-DEL', area_type='governorate')
+        self.nasr = Area.objects.create(name='مدينة نصر حذف', code='NSR-DEL', parent=self.cairo, area_type='subarea')
+        self.giza = Area.objects.create(name='الجيزة حذف', code='GIZ-DEL', area_type='governorate')
+        self.dokki = Area.objects.create(name='الدقي حذف', code='DOK-DEL', parent=self.giza, area_type='subarea')
+
+        self.superadmin = User.objects.create_superuser(
+            username='sa_addr_del@wea.com', email='sa_addr_del@wea.com', password='Password123!'
+        )
+
+        # Edit-only role (has contacts:contacts/edit, does NOT have contacts:contacts/delete_address)
+        self.edit_only_role = Role.objects.create(name='addr_edit_only', display_name='تعديل فقط', is_active=True)
+        self.edit_only_role.permissions.set(Permission.objects.filter(codename__in=[
+            'module:contacts', 'contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/edit',
+        ]))
+        RoleModuleScope.objects.create(role=self.edit_only_role, module='contacts', view_scope='area', manage_scope='area')
+
+        self.edit_only_user = User.objects.create_user(
+            username='edit_only_addr@wea.com', email='edit_only_addr@wea.com', password='Password123!',
+            role=self.edit_only_role, is_staff=True,
+        )
+        self.edit_only_user.assigned_areas.add(self.cairo)
+
+        # Delete-enabled role (has contacts:contacts/edit AND contacts:contacts/delete_address, area scope)
+        self.del_role = Role.objects.create(name='addr_del_role', display_name='حذف عناوين', is_active=True)
+        self.del_role.permissions.set(Permission.objects.filter(codename__in=[
+            'module:contacts', 'contacts:contacts/list', 'contacts:contacts/view',
+            'contacts:contacts/edit', 'contacts:contacts/delete_address',
+        ]))
+        RoleModuleScope.objects.create(role=self.del_role, module='contacts', view_scope='area', manage_scope='area')
+
+        self.del_user = User.objects.create_user(
+            username='del_addr@wea.com', email='del_addr@wea.com', password='Password123!',
+            role=self.del_role, is_staff=True,
+        )
+        self.del_user.assigned_areas.add(self.cairo)
+
+        self.contact_cairo = Contact.objects.create(
+            name='صيدلية اختبار الحذف', is_customer=True, status='customer',
+            area=self.cairo, brick=self.nasr, created_by=self.superadmin,
+        )
+        self.addr_main = ContactAddress.objects.create(
+            contact=self.contact_cairo, title='العنوان الرئيسي', area=self.cairo, brick=self.nasr,
+            street_address='شارع النصر', is_main=True,
+        )
+        self.addr_branch = ContactAddress.objects.create(
+            contact=self.contact_cairo, title='فرع فرعي', area=self.cairo, brick=self.nasr,
+            street_address='شارع مكرم عبيد', is_main=False,
+        )
+
+        self.contact_giza = Contact.objects.create(
+            name='صيدلية الجيزة خارج النطاق', is_customer=True, status='customer',
+            area=self.giza, brick=self.dokki, created_by=self.superadmin,
+        )
+        self.addr_giza_branch = ContactAddress.objects.create(
+            contact=self.contact_giza, title='فرع الجيزة', area=self.giza, brick=self.dokki,
+            street_address='شارع الدقي', is_main=False,
+        )
+        self.admin_site = AdminSite()
+
+    def test_authorized_user_deletes_in_scope_non_main_address_with_audit_and_activity(self):
+        from accounts.models import SecurityAuditLog
+        from contacts.models import ContactActivity
+
+        self.client.force_login(self.del_user)
+        resp = self.client.post(reverse('contact_delete_address', args=[self.contact_cairo.id, self.addr_branch.id]))
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(ContactAddress.objects.filter(pk=self.addr_branch.id).exists())
+        self.assertTrue(ContactAddress.objects.filter(pk=self.addr_main.id, is_main=True).exists())
+        self.assertTrue(
+            SecurityAuditLog.objects.filter(
+                action_type='CONTACT_ADDRESS_DELETED', module='contacts', record_id=self.addr_branch.id
+            ).exists()
+        )
+        self.assertTrue(
+            ContactActivity.objects.filter(
+                contact=self.contact_cairo, title__contains='فرع فرعي'
+            ).exists()
+        )
+
+    def test_superadmin_standard_override_deletes_non_main_address(self):
+        self.client.force_login(self.superadmin)
+        resp = self.client.post(reverse('contact_delete_address', args=[self.contact_cairo.id, self.addr_branch.id]))
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(ContactAddress.objects.filter(pk=self.addr_branch.id).exists())
+
+    def test_edit_only_user_blocked_from_delete_endpoint(self):
+        self.client.force_login(self.edit_only_user)
+        resp = self.client.post(reverse('contact_delete_address', args=[self.contact_cairo.id, self.addr_branch.id]))
+        self.assertEqual(resp.status_code, 403)
+        self.assertTrue(ContactAddress.objects.filter(pk=self.addr_branch.id).exists())
+
+    def test_main_address_cannot_be_deleted_via_endpoint_even_by_superadmin(self):
+        self.client.force_login(self.superadmin)
+        resp = self.client.post(
+            reverse('contact_delete_address', args=[self.contact_cairo.id, self.addr_main.id]),
+            follow=True,
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(ContactAddress.objects.filter(pk=self.addr_main.id, is_main=True).exists())
+        self.assertFalse(ContactAddress.objects.get(pk=self.addr_branch.id).is_main)
+        msgs = [str(m) for m in resp.context['messages']]
+        self.assertTrue(any('لا يمكن حذف العنوان الرئيسي' in m for m in msgs))
+
+    def test_edit_only_user_forged_edit_post_preserves_omitted_saved_address_with_warning(self):
+        self.client.force_login(self.edit_only_user)
+        resp = self.client.post(
+            reverse('contact_edit', args=[self.contact_cairo.id]),
+            {
+                'name': 'صيدلية اختبار الحذف المعدلة',
+                'contact_type': 'organization',
+                'relations': ['عميل'],
+                # Intentionally omit self.addr_branch.id
+                'address_id[]': [str(self.addr_main.id)],
+                'address_title[]': ['العنوان الرئيسي المحدث'],
+                'address_area[]': [str(self.cairo.id)],
+                'address_brick[]': [str(self.nasr.id)],
+                'address_sub_area[]': [self.nasr.name],
+                'address_street[]': ['شارع النصر الجديد'],
+                'address_is_main_flag[]': ['1'],
+            },
+            follow=True,
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.contact_cairo.refresh_from_db()
+        self.assertEqual(self.contact_cairo.name, 'صيدلية اختبار الحذف المعدلة')
+        self.addr_main.refresh_from_db()
+        self.assertEqual(self.addr_main.title, 'العنوان الرئيسي المحدث')
+        # Omitted saved address MUST remain preserved!
+        self.assertTrue(ContactAddress.objects.filter(pk=self.addr_branch.id).exists())
+        msgs = [str(m) for m in resp.context['messages']]
+        self.assertTrue(any('لا تملك صلاحية حذف عناوين جهات الاتصال' in m for m in msgs))
+
+    def test_edit_only_user_can_add_new_address_and_keep_existing(self):
+        self.client.force_login(self.edit_only_user)
+        resp = self.client.post(
+            reverse('contact_edit', args=[self.contact_cairo.id]),
+            {
+                'name': self.contact_cairo.name,
+                'contact_type': 'organization',
+                'relations': ['عميل'],
+                'address_id[]': [str(self.addr_main.id), str(self.addr_branch.id), ''],
+                'address_title[]': [self.addr_main.title, self.addr_branch.title, 'فرع جديد'],
+                'address_area[]': [str(self.cairo.id), str(self.cairo.id), str(self.cairo.id)],
+                'address_brick[]': [str(self.nasr.id), str(self.nasr.id), str(self.nasr.id)],
+                'address_sub_area[]': [self.nasr.name, self.nasr.name, self.nasr.name],
+                'address_street[]': ['س1', 'س2', 'س3'],
+                'address_is_main_flag[]': ['1', '0', '0'],
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertEqual(self.contact_cairo.addresses.count(), 3)
+
+    def test_authorized_user_can_delete_non_main_address_via_contact_edit_but_not_main(self):
+        from accounts.models import SecurityAuditLog
+
+        self.client.force_login(self.del_user)
+        # 1. Remove non-main via edit form -> deleted + audited
+        resp = self.client.post(
+            reverse('contact_edit', args=[self.contact_cairo.id]),
+            {
+                'name': self.contact_cairo.name,
+                'contact_type': 'organization',
+                'relations': ['عميل'],
+                'address_id[]': [str(self.addr_main.id)],
+                'address_title[]': [self.addr_main.title],
+                'address_area[]': [str(self.cairo.id)],
+                'address_brick[]': [str(self.nasr.id)],
+                'address_sub_area[]': [self.nasr.name],
+                'address_street[]': ['شارع النصر'],
+                'address_is_main_flag[]': ['1'],
+            },
+        )
+        self.assertEqual(resp.status_code, 302)
+        self.assertFalse(ContactAddress.objects.filter(pk=self.addr_branch.id).exists())
+        self.assertTrue(
+            SecurityAuditLog.objects.filter(
+                action_type='CONTACT_ADDRESS_DELETED', record_id=self.addr_branch.id
+            ).exists()
+        )
+
+        # 2. Attempt to omit main address via edit form -> main preserved + error message
+        extra_branch = ContactAddress.objects.create(
+            contact=self.contact_cairo, title='فرع بديل', area=self.cairo, brick=self.nasr, is_main=False,
+        )
+        resp2 = self.client.post(
+            reverse('contact_edit', args=[self.contact_cairo.id]),
+            {
+                'name': self.contact_cairo.name,
+                'contact_type': 'organization',
+                'relations': ['عميل'],
+                'address_id[]': [str(extra_branch.id)],
+                'address_title[]': ['فرع بديل'],
+                'address_area[]': [str(self.cairo.id)],
+                'address_brick[]': [str(self.nasr.id)],
+                'address_sub_area[]': [self.nasr.name],
+                'address_street[]': ['شارع بديل'],
+                'address_is_main_flag[]': ['1'],
+            },
+            follow=True,
+        )
+        self.assertEqual(resp2.status_code, 200)
+        self.assertTrue(ContactAddress.objects.filter(pk=self.addr_main.id, is_main=True).exists())
+        msgs = [str(m) for m in resp2.context['messages']]
+        self.assertTrue(any('لا يمكن حذف العنوان الرئيسي' in m for m in msgs))
+
+    def test_out_of_scope_and_cross_contact_idor_rejected(self):
+        self.client.force_login(self.del_user)
+        # Out-of-scope Giza contact
+        r_scope = self.client.post(
+            reverse('contact_delete_address', args=[self.contact_giza.id, self.addr_giza_branch.id])
+        )
+        self.assertIn(r_scope.status_code, (403, 404))
+        self.assertTrue(ContactAddress.objects.filter(pk=self.addr_giza_branch.id).exists())
+
+        # Cross-contact address ID mismatch (Cairo contact + Giza address ID)
+        r_cross = self.client.post(
+            reverse('contact_delete_address', args=[self.contact_cairo.id, self.addr_giza_branch.id])
+        )
+        self.assertEqual(r_cross.status_code, 404)
+        self.assertTrue(ContactAddress.objects.filter(pk=self.addr_giza_branch.id).exists())
+
+    def test_contact_detail_ssr_ajax_and_edit_ui_reflect_delete_permission(self):
+        # Edit-only user: SSR hides delete button, JS flag false, AJAX returns can_delete_address=False
+        self.client.force_login(self.edit_only_user)
+        r_det = self.client.get(reverse('contact_detail', args=[self.contact_cairo.id]))
+        self.assertEqual(r_det.status_code, 200)
+        self.assertContains(r_det, 'let CAN_DELETE_ADDRESS = false;')
+        self.assertNotContains(r_det, reverse('contact_delete_address', args=[self.contact_cairo.id, self.addr_branch.id]))
+        self.assertContains(r_det, f'openEditAddressModal({self.addr_branch.id})')
+
+        r_ajax = self.client.post(
+            reverse('contact_add_address', args=[self.contact_cairo.id]),
+            {'title': 'فرع AJAX', 'area_id': str(self.cairo.id), 'brick_id': str(self.nasr.id), 'street_address': 'شارع'},
+            HTTP_X_REQUESTED_WITH='XMLHttpRequest',
+        )
+        self.assertEqual(r_ajax.status_code, 200)
+        payload = r_ajax.json()
+        self.assertFalse(payload['can_delete_address'])
+        self.assertTrue(all(not a['can_delete'] and a['delete_url'] == '' for a in payload['addresses']))
+
+        # Edit page hides remove button for persisted cards when unauthorized
+        r_ed_get = self.client.get(reverse('contact_edit', args=[self.contact_cairo.id]))
+        self.assertEqual(r_ed_get.status_code, 200)
+        self.assertNotContains(r_ed_get, 'title="حذف العنوان"')
+
+        # Delete-enabled user sees delete button on non-main, NOT on main
+        self.client.force_login(self.del_user)
+        r_det_del = self.client.get(reverse('contact_detail', args=[self.contact_cairo.id]))
+        self.assertContains(r_det_del, 'let CAN_DELETE_ADDRESS = true;')
+        self.assertContains(r_det_del, reverse('contact_delete_address', args=[self.contact_cairo.id, self.addr_branch.id]))
+        self.assertNotContains(r_det_del, reverse('contact_delete_address', args=[self.contact_cairo.id, self.addr_main.id]))
+
+    def test_django_admin_inline_and_standalone_delete_permissions_and_main_protection(self):
+        from django.contrib.auth.models import Permission as DjangoPerm
+        from django.contrib.contenttypes.models import ContentType
+        from django.test import RequestFactory
+        from contacts.admin import ContactAddressAdmin, ContactAddressInline, ContactAddressInlineFormSet
+
+        rf = RequestFactory()
+        ct = ContentType.objects.get_for_model(ContactAddress)
+        dj_del_perm = DjangoPerm.objects.get(content_type=ct, codename='delete_contactaddress')
+        self.edit_only_user.user_permissions.add(dj_del_perm)
+        self.del_user.user_permissions.add(dj_del_perm)
+
+        addr_admin = ContactAddressAdmin(ContactAddress, self.admin_site)
+        addr_inline = ContactAddressInline(Contact, self.admin_site)
+
+        # Edit-only staff user cannot delete in Admin or Inline
+        req_edit = rf.get('/admin/')
+        req_edit.user = self.edit_only_user
+        self.assertFalse(addr_admin.has_delete_permission(req_edit, self.addr_branch))
+        self.assertFalse(addr_inline.has_delete_permission(req_edit, self.contact_cairo))
+
+        # Delete-enabled staff user can delete non-main, CANNOT delete main
+        req_del = rf.get('/admin/')
+        req_del.user = self.del_user
+        self.assertTrue(addr_admin.has_delete_permission(req_del, self.addr_branch))
+        self.assertFalse(addr_admin.has_delete_permission(req_del, self.addr_main))
+        self.assertTrue(addr_inline.has_delete_permission(req_del, self.contact_cairo))
+
+        # Superadmin can delete non-main, CANNOT delete main
+        req_sa = rf.get('/admin/')
+        req_sa.user = self.superadmin
+        self.assertTrue(addr_admin.has_delete_permission(req_sa, self.addr_branch))
+        self.assertFalse(addr_admin.has_delete_permission(req_sa, self.addr_main))
+
+        # Inline formset rejects DELETE=True on main address
+        from django.forms import inlineformset_factory
+        FS = inlineformset_factory(
+            Contact, ContactAddress,
+            fields=('title', 'is_main'),
+            formset=ContactAddressInlineFormSet,
+            extra=0, can_delete=True,
+        )
+        formset = FS(
+            data={
+                'addresses-TOTAL_FORMS': '2',
+                'addresses-INITIAL_FORMS': '2',
+                'addresses-MIN_NUM_FORMS': '0',
+                'addresses-MAX_NUM_FORMS': '1000',
+                'addresses-0-id': str(self.addr_main.id),
+                'addresses-0-title': self.addr_main.title,
+                'addresses-0-is_main': 'on',
+                'addresses-0-DELETE': 'on',
+                'addresses-1-id': str(self.addr_branch.id),
+                'addresses-1-title': self.addr_branch.title,
+                'addresses-1-is_main': '',
+            },
+            instance=self.contact_cairo,
+            prefix='addresses',
+        )
+        self.assertFalse(formset.is_valid())
+        self.assertTrue(any('لا يمكن حذف العنوان الرئيسي' in str(e) for e in formset.non_form_errors()))

@@ -7,15 +7,38 @@ from __future__ import annotations
 
 import datetime
 import json
+import os
 from pathlib import Path
 from typing import Any
 
 from django.conf import settings
+from django.core.management.base import CommandError
 from django.db import connection
 from django.db.models import Sum
 
 LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1', ''}
 PROD_HOST_MARKER = 'pythonanywhere-services.com'
+
+
+def is_production_env() -> bool:
+    """Return True when the active environment is production (based on DJANGO_ENV, never DEBUG)."""
+    return (
+        str(getattr(settings, 'DJANGO_ENV', '') or '').strip().lower() == 'production'
+        or os.environ.get('DJANGO_ENV', '').strip().lower() == 'production'
+    )
+
+
+def assert_not_production_command(command_name: str) -> None:
+    """
+    Hard safety guard for development/seeding/test-cleanup management commands.
+    Unconditionally refuses execution when DJANGO_ENV == 'production' (even if DEBUG=True).
+    """
+    if is_production_env():
+        raise CommandError(
+            f"SAFETY BLOCK: `{command_name}` is a development/maintenance command and is strictly "
+            f"forbidden in production (DJANGO_ENV=production) to protect hosted operational data "
+            f"and configuration. No database records were modified."
+        )
 
 
 def is_local_mysql_host(host: str) -> bool:

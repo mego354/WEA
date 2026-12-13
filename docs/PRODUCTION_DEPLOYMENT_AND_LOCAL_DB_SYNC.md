@@ -46,13 +46,13 @@ This single script automatically:
 5. Runs health checks (`db_check` and `db_deploy_check`).
 
 ### Step 4: Verify Safe Permission & Notification Sync (Automated by `pa_safe_deploy.sh`)
-`pa_safe_deploy.sh` already runs the **non-destructive** `sync_permissions` and `seed_notification_rules` commands automatically. If you ever need to run them manually:
+`pa_safe_deploy.sh` already runs the **non-destructive** `sync_permissions --no-audit` and `seed_notification_rules` commands automatically. If you ever need to run them manually:
 ```bash
 cd /home/Projecting/WEA
-/home/Projecting/.virtualenvs/myenv/bin/python manage.py sync_permissions
+/home/Projecting/.virtualenvs/myenv/bin/python manage.py sync_permissions --no-audit
 /home/Projecting/.virtualenvs/myenv/bin/python manage.py seed_notification_rules
 ```
-> **WARNING:** Never run `manage.py setup_permissions`, `manage.py migrate_to_canonical_roles`, or `manage.py seed_notification_rules --overwrite` during routine production deployments — they are guarded in production because they reset customized Role Settings, custom roles, and notification rules.
+> **WARNING:** Never run `manage.py setup_permissions`, `manage.py migrate_to_canonical_roles`, `manage.py seed_notification_rules --overwrite`, `manage.py seed_activities`, `manage.py setup_egypt_areas`, or `manage.py cleanup_test_activities` on production — all are guarded when `DJANGO_ENV == 'production'` (even if `DEBUG=True`) to protect hosted Role Settings, custom roles, notification rules, and operational data.
 
 ### Step 5: Add the Push Retry Task (One-Time Setup in PythonAnywhere Tasks Tab)
 Add a **Scheduled Task** (or Always-On Task with `--loop`) running:

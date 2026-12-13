@@ -72,7 +72,7 @@ This document outlines the user interface specifications, front-end architecture
   - Drawer open/closed state (`wea_planned_drawer_open`), selected contact IDs (`wea_planned_selected_ids`), and scheduled date (`wea_planned_bulk_date`) are persisted in `sessionStorage`.
   - Upon successful plan submission, cached session storage entries are cleanly purged.
 - **Pagination (`smart_page_range`)**: Compact pagination showing current, neighbor, first, last, and `'...'` ellipsis.
-- **List Statistics Cards**: Always computed from the active filtered, scoped queryset on every list page (`contacts`, `visits`, `agreements`, `sales`, `purchases`, `inventory`, `treasury`, `catalog`, `accounts`).
+- **List Statistics Cards**: Always computed from the active filtered, scoped queryset on every list page (`contacts`, `visits`, `agreements`, `sales`, `purchases`, `inventory`, `treasury`, `catalog`, `accounts`). On `/visits/`, the Planned (`plan_type=planned`), Unplanned (`plan_type=unplanned`), Approved (`approval_status=approved`), and Pending (`approval_status=pending`) statistics use `{% url_replace ... page=1 %}` links with active-state highlights, preserving all active filters and DataScope.
 
 ---
 

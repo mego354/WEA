@@ -3,6 +3,7 @@ from django.core.management.base import BaseCommand
 from django.db import transaction
 
 from accounts.services import AuditLogService
+from master_data.db_ops.safety import assert_not_production_command
 from activities.models import (
     Agreement,
     ApprovalAuditLog,
@@ -30,6 +31,7 @@ class Command(BaseCommand):
         parser.add_argument("--execute", action="store_true", help="Actually execute deletions (default is dry-run).")
 
     def handle(self, *args, **options):
+        assert_not_production_command('cleanup_test_activities')
         agr_ids = options["agreement_ids"]
         vis_ids = options["visit_ids"]
         day_ids = options["planned_day_ids"]

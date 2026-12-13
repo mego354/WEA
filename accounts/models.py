@@ -438,6 +438,7 @@ class SecurityAuditLog(models.Model):
         'CONTACT_CREATED': {'ar': 'إنشاء جهة اتصال', 'en': 'Contact Created'},
         'CONTACT_UPDATED': {'ar': 'تعديل بيانات جهة الاتصال', 'en': 'Contact Updated'},
         'CONTACT_DELETED': {'ar': 'حذف جهة اتصال', 'en': 'Contact Deleted'},
+        'CONTACT_ADDRESS_DELETED': {'ar': 'حذف عنوان جهة اتصال', 'en': 'Contact Address Deleted'},
         'CONTACT_UDF_UPDATED': {'ar': 'تعديل الحقول المخصصة', 'en': 'Custom Fields Updated'},
         'CONTACT_GOLD_UPDATED': {'ar': 'تحديث تصنيف الحساب الذهبي (Gold)', 'en': 'Contact Gold Status Updated'},
 

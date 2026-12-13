@@ -2,6 +2,7 @@ import os
 from django.core.management.base import BaseCommand
 from django.utils import timezone
 from django.contrib.auth import get_user_model
+from master_data.db_ops.safety import assert_not_production_command
 from activities.models import (
     AgreementType, Agreement, VisitTemplate,
     PlannedVisitDay, PlannedVisitItem, Visit, VisitSampleItem
@@ -23,6 +24,7 @@ class Command(BaseCommand):
         )
 
     def handle(self, *args, **options):
+        assert_not_production_command('seed_activities')
         templates_only = options.get('templates_only', False)
         self.stdout.write("Seeding Agreement Types...")
         agreement_types = [

@@ -83,10 +83,10 @@ Unauthorized requests return HTTP 401 Unauthorized or HTTP 403 Forbidden with `{
 ### 2.2b Contact Addresses AJAX CRUD (`contact_add_address`, `contact_edit_address`, `contact_delete_address`)
 - **Add**: `POST /contacts/<pk>/addresses/add/` (`contacts:contacts/edit` + object manage scope)
 - **Edit**: `POST /contacts/<pk>/addresses/<address_id>/edit/` (`contacts:contacts/edit` + object manage scope)
-- **Delete**: `POST /contacts/<pk>/addresses/<address_id>/delete/` (`contacts:contacts/edit` + object manage scope)
+- **Delete**: `POST /contacts/<pk>/addresses/<address_id>/delete/` (`contacts:contacts/delete_address` + object `delete` DataScope; main addresses `is_main=True` are strictly protected from deletion; logs `CONTACT_ADDRESS_DELETED` + `ContactActivity` atomically)
 - **Form Body**: `title`, `area_id` (fallback `area`), `brick_id` (fallback `brick`/`sub_area`), `street_address`, `is_main`, `latitude`, `longitude`.
 - **Validation**: Shared `_resolve_and_validate_address_location` enforces scoped Governorate & Brick choices with uniform 400 error responses (zero existence leaks) and strict `brick.parent_id == area.id` consistency.
-- **AJAX Success Response**: `{"success": true, "message": "...", "address_id": 5, "address": {"id": 5, "title": "...", "area_id": 1, "area_name": "القاهرة", "brick_id": 12, "brick_name": "مدينة نصر", "location_display": "القاهرة | مدينة نصر", ...}, "addresses": [...], "addresses_count": 2}`.
+- **AJAX Success Response**: `{"success": true, "message": "...", "address_id": 5, "can_delete_address": true, "address": {"id": 5, "title": "...", "can_delete": true, "delete_url": "...", "area_id": 1, "area_name": "القاهرة", "brick_id": 12, "brick_name": "مدينة نصر", "location_display": "القاهرة | مدينة نصر", ...}, "addresses": [...], "addresses_count": 2}`.
 
 ### 2.3 Contact Communication Methods CRUD
 - **Add**: `POST /contacts/<pk>/communication-methods/add/`

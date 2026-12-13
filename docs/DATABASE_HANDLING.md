@@ -178,23 +178,23 @@ Remove-Item Env:DB_ENGINE, Env:SQLITE_DB_PATH
    # Fresh server only — never overwrite an existing .env
    cp -n .env.production.example .env && chmod 600 .env
    ```
-4. Make helper scripts executable:
+4. Invoke helper scripts via `bash` (avoid `chmod +x` on tracked scripts so Git does not report file-mode changes):
    ```bash
-   chmod +x /home/Projecting/WEA/scripts/pa_safe_deploy.sh /home/Projecting/WEA/scripts/pa_daily_backup.sh
+   bash /home/Projecting/WEA/scripts/pa_safe_deploy.sh
    ```
 5. Configure **Scheduled Tasks** in PythonAnywhere Dashboard (paid account):
    - **Daily Backup + Retention Cleanup** (e.g., `01:00 UTC` / `03:00 Cairo`):
      ```bash
-     /home/Projecting/WEA/scripts/pa_daily_backup.sh
+     bash /home/Projecting/WEA/scripts/pa_daily_backup.sh
      ```
 
 ### Deploying Code Updates Safely
-Always deploy via the safe deploy script (pulls Git code/migrations, previews migrations, creates & verifies a `pre-deploy` backup, runs `migrate`, `collectstatic`, reloads WSGI, and runs `db_check` + `db_deploy_check`):
+Always deploy via the safe deploy script (see [`docs/PRODUCTION_DEPLOYMENT_AND_LOCAL_DB_SYNC.md`](PRODUCTION_DEPLOYMENT_AND_LOCAL_DB_SYNC.md) for the authoritative step-by-step runbook):
 
 ```bash
-/home/Projecting/WEA/scripts/pa_safe_deploy.sh
+bash /home/Projecting/WEA/scripts/pa_safe_deploy.sh
 # If requirements.txt changed:
-INSTALL_DEPS=1 /home/Projecting/WEA/scripts/pa_safe_deploy.sh
+INSTALL_DEPS=1 bash /home/Projecting/WEA/scripts/pa_safe_deploy.sh
 ```
 
 ---

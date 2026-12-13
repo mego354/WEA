@@ -87,15 +87,21 @@
                 <span class="text-[11px] sm:text-xs font-bold text-slate-500 leading-tight">حالة الاعتماد</span>
                 <span class="p-1.5 sm:p-2 bg-emerald-50 text-emerald-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">verified</span>
             </div>
-            <div class="mt-2 sm:mt-3 flex items-center justify-between gap-2 text-xs min-w-0">
-                <div class="min-w-0 flex-1">
-                    <span class="block text-slate-400 text-[10px] sm:text-xs leading-tight">معتمدة</span>
+            <div class="mt-2 sm:mt-3 flex items-stretch justify-between gap-2 text-xs min-w-0">
+                <a href="{% url_replace approval_status='approved' page=1 %}"
+                   class="min-w-0 flex-1 block rounded-lg px-1.5 py-1 -mx-1 transition-colors hover:bg-emerald-50/80 focus:outline-none focus:ring-2 focus:ring-emerald-400 {% if 'approved' in selected_approval_statuses %}bg-emerald-50 ring-1 ring-emerald-300{% endif %}"
+                   title="تصفية الزيارات المعتمدة"
+                   aria-current="{% if 'approved' in selected_approval_statuses %}true{% else %}false{% endif %}">
+                    <span class="block text-slate-500 text-[10px] sm:text-xs leading-tight">معتمدة</span>
                     <strong class="text-emerald-700 font-mono font-bold text-sm sm:text-base break-words leading-snug block mt-0.5" title="{{ approved_count|stat_number }}">{{ approved_count|stat_number }}</strong>
-                </div>
-                <div class="border-r border-slate-200 pr-2 min-w-0 flex-1">
-                    <span class="block text-slate-400 text-[10px] sm:text-xs leading-tight">قيد الاعتماد</span>
+                </a>
+                <a href="{% url_replace approval_status='pending' page=1 %}"
+                   class="border-r border-slate-200 pr-2.5 pl-1.5 py-1 -ml-1 min-w-0 flex-1 block rounded-l-lg transition-colors hover:bg-amber-50/80 focus:outline-none focus:ring-2 focus:ring-amber-400 {% if 'pending' in selected_approval_statuses %}bg-amber-50 ring-1 ring-amber-300{% endif %}"
+                   title="تصفية الزيارات قيد الاعتماد"
+                   aria-current="{% if 'pending' in selected_approval_statuses %}true{% else %}false{% endif %}">
+                    <span class="block text-slate-500 text-[10px] sm:text-xs leading-tight">قيد الاعتماد</span>
                     <strong class="text-amber-700 font-mono font-bold text-sm sm:text-base break-words leading-snug block mt-0.5" title="{{ pending_count|stat_number }}">{{ pending_count|stat_number }}</strong>
-                </div>
+                </a>
             </div>
         </div>
     </div>
@@ -132,7 +138,7 @@
                     <span class="material-symbols-outlined text-base">search</span>
                     <span class="hidden sm:inline">بحث</span>
                 </button>
-                {% if selected_q or selected_status or selected_plan_type %}
+                {% if selected_q or selected_status or selected_plan_type or selected_approval_statuses %}
                 <a href="{% url 'visits_list' %}" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-colors min-h-[40px] flex items-center justify-center shrink-0">
                     إلغاء
                 </a>

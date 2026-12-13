@@ -579,15 +579,21 @@ def contact_detail(request, pk):
         has_perm_or_admin(request.user, 'contacts:contacts/delete')
         and can_user_access_object(request.user, contact, 'delete')
     )
+    can_delete_address = _can_user_delete_contact_address(request.user, contact)
     can_manage_gold = (
         has_perm_or_admin(request.user, 'contacts:contacts/manage_gold')
         and can_user_access_object(request.user, contact, 'edit')
     )
+    addresses_serialized = [
+        _serialize_contact_address(a, contact.id, can_delete_address=can_delete_address)
+        for a in addresses
+    ]
 
     context = {
         'contact': contact,
         'can_edit_contact': can_edit_contact,
         'can_delete_contact': can_delete_contact,
+        'can_delete_address': can_delete_address,
         'can_manage_gold': can_manage_gold,
         'active_tab': active_tab,
         'addresses': addresses,
@@ -1179,6 +1185,11 @@ def contact_edit(request, pk):
                         'is_main': is_main,
                     })
 
+        can_delete_address = _can_user_delete_contact_address(request.user, contact)
+        omitted_saved_without_perm = False
+        omitted_main_protected = False
+        main_addr_created = False
+
         with transaction.atomic():
             contact.save()
 
@@ -1205,109 +1216,158 @@ def contact_edit(request, pk):
                         is_primary=bool(c_prim)
                     )
 
-        main_addr_created = False
-        if address_areas:
-            # 2. Apply diff: update kept addresses in place, create new ones, delete only removed ones
-            kept_ids = set()
-            addr_changes_summary = []
-            for card in validated_cards:
-                existing_addr = card['existing_addr']
-                if existing_addr:
-                    existing_addr.title = card['title']
-                    existing_addr.area = card['area']
-                    existing_addr.brick = card['brick']
-                    existing_addr.sub_area = card['sub_area']
-                    existing_addr.street_address = card['street_address']
-                    existing_addr.latitude = card['latitude']
-                    existing_addr.longitude = card['longitude']
-                    existing_addr.is_main = card['is_main']
-                    existing_addr.save()
-                    kept_ids.add(existing_addr.id)
-                    addr_changes_summary.append({
-                        'action': 'updated', 'id': existing_addr.id,
-                        'lat': str(card['latitude']) if card['latitude'] is not None else None,
-                        'lng': str(card['longitude']) if card['longitude'] is not None else None,
-                    })
-                else:
-                    new_addr = ContactAddress.objects.create(
-                        contact=contact,
-                        title=card['title'],
-                        area=card['area'],
-                        brick=card['brick'],
-                        sub_area=card['sub_area'],
-                        street_address=card['street_address'],
-                        latitude=card['latitude'],
-                        longitude=card['longitude'],
-                        is_main=card['is_main'],
-                    )
-                    kept_ids.add(new_addr.id)
-                    addr_changes_summary.append({
-                        'action': 'created', 'id': new_addr.id,
-                        'lat': str(card['latitude']) if card['latitude'] is not None else None,
-                        'lng': str(card['longitude']) if card['longitude'] is not None else None,
-                    })
+            if address_areas:
+                # 2. Apply diff: update kept addresses in place, create new ones,
+                #    and enforce delete permission + main-address protection on removed ones.
+                kept_ids = set()
+                addr_changes_summary = []
 
-                if card['is_main']:
+                submitted_existing_ids = {
+                    card['existing_addr'].id
+                    for card in validated_cards
+                    if card['existing_addr'] is not None
+                }
+                removed_ids = [aid for aid in existing_addrs_by_id if aid not in submitted_existing_ids]
+                removed_main_ids = [aid for aid in removed_ids if existing_addrs_by_id[aid].is_main]
+                removed_non_main_ids = [aid for aid in removed_ids if not existing_addrs_by_id[aid].is_main]
+
+                # Main address can NEVER be deleted through edit omission.
+                if removed_main_ids:
+                    omitted_main_protected = True
                     main_addr_created = True
-                    update_fields = []
-                    if not explicit_area_id and card['area'] and contact.area_id != card['area'].id:
-                        contact.area = card['area']
-                        update_fields.append('area')
-                    if not explicit_brick_id:
-                        if card['brick'] and contact.brick_id != card['brick'].id:
-                            contact.brick = card['brick']
-                            update_fields.append('brick')
-                        elif card['brick'] is None and card['area'] and contact.area_id == card['area'].id and card['sub_area'] == 'المركز الرئيسي':
-                            contact.brick = None
-                            update_fields.append('brick')
-                    if update_fields:
-                        contact.save(update_fields=update_fields)
+                    for card in validated_cards:
+                        card['is_main'] = False
 
-            removed_ids = [aid for aid in existing_addrs_by_id if aid not in kept_ids]
-            if removed_ids:
-                ContactAddress.objects.filter(contact=contact, id__in=removed_ids).delete()
-                addr_changes_summary.append({'action': 'deleted', 'ids': removed_ids})
+                for card in validated_cards:
+                    existing_addr = card['existing_addr']
+                    if existing_addr:
+                        existing_addr.title = card['title']
+                        existing_addr.area = card['area']
+                        existing_addr.brick = card['brick']
+                        existing_addr.sub_area = card['sub_area']
+                        existing_addr.street_address = card['street_address']
+                        existing_addr.latitude = card['latitude']
+                        existing_addr.longitude = card['longitude']
+                        existing_addr.is_main = card['is_main']
+                        existing_addr.save()
+                        kept_ids.add(existing_addr.id)
+                        addr_changes_summary.append({
+                            'action': 'updated', 'id': existing_addr.id,
+                            'lat': str(card['latitude']) if card['latitude'] is not None else None,
+                            'lng': str(card['longitude']) if card['longitude'] is not None else None,
+                        })
+                    else:
+                        new_addr = ContactAddress.objects.create(
+                            contact=contact,
+                            title=card['title'],
+                            area=card['area'],
+                            brick=card['brick'],
+                            sub_area=card['sub_area'],
+                            street_address=card['street_address'],
+                            latitude=card['latitude'],
+                            longitude=card['longitude'],
+                            is_main=card['is_main'],
+                        )
+                        kept_ids.add(new_addr.id)
+                        addr_changes_summary.append({
+                            'action': 'created', 'id': new_addr.id,
+                            'lat': str(card['latitude']) if card['latitude'] is not None else None,
+                            'lng': str(card['longitude']) if card['longitude'] is not None else None,
+                        })
 
-            if addr_changes_summary:
-                AuditLogService.log(
-                    action='update',
-                    action_type='CONTACT_ADDRESSES_UPDATED',
-                    module='contacts',
-                    user=request.user,
-                    record_id=contact.id,
-                    record_name=contact.name,
-                    new_values={'addresses': addr_changes_summary},
-                    ip_address=AuditLogService.get_client_ip(request),
-                    user_agent=request.META.get('HTTP_USER_AGENT', ''),
-                )
-        elif request.POST.get('street_address') or contact.area or contact.brick or lat_val is not None:
-            sub_name = request.POST.get('sub_area', '')
-            street = request.POST.get('street_address', '')
-            existing_main = contact.addresses.filter(is_main=True).first() or contact.addresses.first()
-            if existing_main:
-                existing_main.title = request.POST.get('address_title', existing_main.title or 'العنوان الرئيسي')
-                existing_main.area = contact.area
-                existing_main.brick = contact.brick
-                existing_main.sub_area = sub_name or (contact.brick.name if contact.brick else existing_main.sub_area)
-                if street:
-                    existing_main.street_address = street
-                existing_main.latitude = lat_val
-                existing_main.longitude = lng_val
-                existing_main.is_main = True
-                existing_main.save()
-            else:
-                ContactAddress.objects.create(
-                    contact=contact,
-                    title=request.POST.get('address_title', 'العنوان الرئيسي'),
-                    area=contact.area,
-                    brick=contact.brick,
-                    sub_area=sub_name or (contact.brick.name if contact.brick else ''),
-                    street_address=street,
-                    latitude=lat_val,
-                    longitude=lng_val,
-                    is_main=True
-                )
-            main_addr_created = True
+                    if card['is_main']:
+                        main_addr_created = True
+                        update_fields = []
+                        if not explicit_area_id and card['area'] and contact.area_id != card['area'].id:
+                            contact.area = card['area']
+                            update_fields.append('area')
+                        if not explicit_brick_id:
+                            if card['brick'] and contact.brick_id != card['brick'].id:
+                                contact.brick = card['brick']
+                                update_fields.append('brick')
+                            elif card['brick'] is None and card['area'] and contact.area_id == card['area'].id and card['sub_area'] == 'المركز الرئيسي':
+                                contact.brick = None
+                                update_fields.append('brick')
+                        if update_fields:
+                            contact.save(update_fields=update_fields)
+
+                if removed_non_main_ids:
+                    if can_delete_address:
+                        deleted_addrs = [existing_addrs_by_id[aid] for aid in removed_non_main_ids]
+                        ContactAddress.objects.filter(contact=contact, id__in=removed_non_main_ids).delete()
+                        addr_changes_summary.append({'action': 'deleted', 'ids': removed_non_main_ids})
+                        for del_addr in deleted_addrs:
+                            AuditLogService.log(
+                                action='delete',
+                                action_type='CONTACT_ADDRESS_DELETED',
+                                module='contacts',
+                                user=request.user,
+                                record_id=del_addr.id,
+                                record_name=f"عنوان: {del_addr.title}",
+                                previous_values={
+                                    'contact_id': contact.id,
+                                    'title': del_addr.title,
+                                    'was_main': False,
+                                    'source': 'contact_edit',
+                                },
+                                ip_address=AuditLogService.get_client_ip(request),
+                                user_agent=request.META.get('HTTP_USER_AGENT', ''),
+                            )
+                            ContactActivity.objects.create(
+                                contact=contact,
+                                activity_type='update',
+                                title=f"حذف عنوان: {del_addr.title}",
+                                notes="تم حذف العنوان من نموذج تعديل جهة الاتصال",
+                                performed_by=request.user,
+                            )
+                    else:
+                        omitted_saved_without_perm = True
+
+                if addr_changes_summary:
+                    AuditLogService.log(
+                        action='update',
+                        action_type='CONTACT_ADDRESSES_UPDATED',
+                        module='contacts',
+                        user=request.user,
+                        record_id=contact.id,
+                        record_name=contact.name,
+                        new_values={'addresses': addr_changes_summary},
+                        ip_address=AuditLogService.get_client_ip(request),
+                        user_agent=request.META.get('HTTP_USER_AGENT', ''),
+                    )
+            elif request.POST.get('street_address') or contact.area or contact.brick or lat_val is not None:
+                sub_name = request.POST.get('sub_area', '')
+                street = request.POST.get('street_address', '')
+                existing_main = contact.addresses.filter(is_main=True).first() or contact.addresses.first()
+                if existing_main:
+                    existing_main.title = request.POST.get('address_title', existing_main.title or 'العنوان الرئيسي')
+                    existing_main.area = contact.area
+                    existing_main.brick = contact.brick
+                    existing_main.sub_area = sub_name or (contact.brick.name if contact.brick else existing_main.sub_area)
+                    if street:
+                        existing_main.street_address = street
+                    existing_main.latitude = lat_val
+                    existing_main.longitude = lng_val
+                    existing_main.is_main = True
+                    existing_main.save()
+                else:
+                    ContactAddress.objects.create(
+                        contact=contact,
+                        title=request.POST.get('address_title', 'العنوان الرئيسي'),
+                        area=contact.area,
+                        brick=contact.brick,
+                        sub_area=sub_name or (contact.brick.name if contact.brick else ''),
+                        street_address=street,
+                        latitude=lat_val,
+                        longitude=lng_val,
+                        is_main=True
+                    )
+                main_addr_created = True
+
+        if omitted_main_protected:
+            messages.error(request, "لا يمكن حذف العنوان الرئيسي لجهة الاتصال؛ تم الاحتفاظ به دون حذف.")
+        if omitted_saved_without_perm:
+            messages.warning(request, "لا تملك صلاحية حذف عناوين جهات الاتصال؛ تم الاحتفاظ بالعناوين المحفوظة دون حذف وحفظ باقي التعديلات.")
 
         if not main_addr_created and (lat_val is not None or lng_val is not None):
             contact.set_location(lat_val, lng_val)
@@ -1510,6 +1570,7 @@ def render_edit_form(request, contact, errors=None):
         'phone_num': phone_num,
         'phone_code_known': phone_code in known_country_codes,
         'can_manage_gold': has_perm_or_admin(request.user, 'contacts:contacts/manage_gold'),
+        'can_delete_address': _can_user_delete_contact_address(request.user, contact),
         'errors': errors or {}
     }
     return render(request, 'contacts/contact_edit.html', context)
@@ -2112,7 +2173,15 @@ def _resolve_and_validate_address_location(
     return area, brick, sub_str, None, 200
 
 
-def _serialize_contact_address(addr, contact_id):
+def _can_user_delete_contact_address(user, contact):
+    """Canonical permission + object-level DataScope check for deleting a ContactAddress."""
+    return (
+        has_perm_or_admin(user, 'contacts:contacts/delete_address')
+        and can_user_access_object(user, contact, 'delete')
+    )
+
+
+def _serialize_contact_address(addr, contact_id, can_delete_address=False):
     """Consistent JSON representation of a ContactAddress for detail-page rendering & APIs."""
     from django.urls import reverse
 
@@ -2131,6 +2200,7 @@ def _serialize_contact_address(addr, contact_id):
     loc_parts = [p for p in (area_name, sub_display) if p]
 
     has_loc = addr.latitude is not None and addr.longitude is not None
+    allow_delete = bool(can_delete_address and not addr.is_main)
     return {
         'id': addr.id,
         'title': addr.title or 'العنوان',
@@ -2143,6 +2213,7 @@ def _serialize_contact_address(addr, contact_id):
         'location_display': ' | '.join(loc_parts),
         'street_address': addr.street_address or '',
         'is_main': bool(addr.is_main),
+        'can_delete': allow_delete,
         'latitude': float(addr.latitude) if has_loc else None,
         'longitude': float(addr.longitude) if has_loc else None,
         'latitude_raw': str(addr.latitude) if has_loc else '',
@@ -2151,7 +2222,7 @@ def _serialize_contact_address(addr, contact_id):
         'longitude_str': f"{addr.longitude:.5f}" if has_loc else '',
         'has_location': has_loc,
         'edit_url': reverse('contact_edit_address', args=[contact_id, addr.id]),
-        'delete_url': reverse('contact_delete_address', args=[contact_id, addr.id]),
+        'delete_url': reverse('contact_delete_address', args=[contact_id, addr.id]) if allow_delete else '',
     }
 
 
@@ -2266,17 +2337,19 @@ def contact_add_address(request, pk):
         )
 
     if is_ajax:
+        can_del_addr = _can_user_delete_contact_address(request.user, contact)
         all_addrs = [
-            _serialize_contact_address(a, contact.id)
+            _serialize_contact_address(a, contact.id, can_delete_address=can_del_addr)
             for a in contact.addresses.select_related('area', 'area__parent', 'brick', 'brick__parent').order_by('-is_main', 'id')
         ]
         return JsonResponse({
             'success': True,
             'message': 'تمت إضافة العنوان بنجاح.',
             'address_id': addr.id,
-            'address': _serialize_contact_address(addr, contact.id),
+            'address': _serialize_contact_address(addr, contact.id, can_delete_address=can_del_addr),
             'addresses': all_addrs,
             'addresses_count': len(all_addrs),
+            'can_delete_address': can_del_addr,
         })
     messages.success(request, "تمت إضافة العنوان بنجاح.")
     return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
@@ -2397,48 +2470,56 @@ def contact_edit_address(request, pk, address_id):
         )
 
     if is_ajax:
+        can_del_addr = _can_user_delete_contact_address(request.user, contact)
         all_addrs = [
-            _serialize_contact_address(a, contact.id)
+            _serialize_contact_address(a, contact.id, can_delete_address=can_del_addr)
             for a in contact.addresses.select_related('area', 'area__parent', 'brick', 'brick__parent').order_by('-is_main', 'id')
         ]
         return JsonResponse({
             'success': True,
             'message': 'تم تحديث العنوان بنجاح.',
             'address_id': addr.id,
-            'address': _serialize_contact_address(addr, contact.id),
+            'address': _serialize_contact_address(addr, contact.id, can_delete_address=can_del_addr),
             'addresses': all_addrs,
             'addresses_count': len(all_addrs),
+            'can_delete_address': can_del_addr,
         })
     messages.success(request, "تم تحديث العنوان بنجاح.")
     return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
 
 
 @require_POST
-@require_permission('contacts:contacts/edit')
+@require_permission('contacts:contacts/delete_address')
 def contact_delete_address(request, pk, address_id):
     scoped_contacts = get_scoped_queryset(Contact.objects.all(), request.user, 'contact')
     contact = get_object_or_404(scoped_contacts, pk=pk)
-    if not can_user_access_object(request.user, contact, 'edit'):
-        return render_forbidden_response(request, "لا يمكنك حذف عنوان لهذه الجهة.", perm_codename='contacts:contacts/edit')
+    if not can_user_access_object(request.user, contact, 'delete'):
+        return render_forbidden_response(
+            request,
+            "لا يمكنك حذف عنوان لهذه الجهة.",
+            perm_codename='contacts:contacts/delete_address',
+        )
 
     address = get_object_or_404(ContactAddress, pk=address_id, contact=contact)
-    if request.method == 'POST':
-        title = address.title
-        addr_id = address.id
-        was_main = address.is_main
+    if address.is_main:
+        messages.error(
+            request,
+            "لا يمكن حذف العنوان الرئيسي لجهة الاتصال. يرجى تعيين عنوان آخر كعنوان رئيسي أولاً.",
+        )
+        return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
+
+    title = address.title
+    addr_id = address.id
+    with transaction.atomic():
         address.delete()
-        if was_main:
-            next_main = contact.addresses.order_by('id').first()
-            if next_main:
-                next_main.is_main = True
-                next_main.save(update_fields=['is_main'])
         AuditLogService.log(
             action='delete',
+            action_type='CONTACT_ADDRESS_DELETED',
             module='contacts',
             user=request.user,
             record_id=addr_id,
             record_name=f"عنوان: {title}",
-            previous_values={'contact_id': contact.id, 'title': title, 'was_main': was_main},
+            previous_values={'contact_id': contact.id, 'title': title, 'was_main': False},
             ip_address=AuditLogService.get_client_ip(request),
             user_agent=request.META.get('HTTP_USER_AGENT', ''),
         )
@@ -2449,7 +2530,7 @@ def contact_delete_address(request, pk, address_id):
             notes="تم حذف العنوان من جهة الاتصال",
             performed_by=request.user
         )
-        messages.success(request, "تم حذف العنوان بنجاح.")
+    messages.success(request, "تم حذف العنوان بنجاح.")
     return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
 
 

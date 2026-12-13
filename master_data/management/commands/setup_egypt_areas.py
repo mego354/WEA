@@ -1,4 +1,5 @@
 from django.core.management.base import BaseCommand
+from master_data.db_ops.safety import assert_not_production_command
 from master_data.models import Area
 from django.db.models import Count
 
@@ -40,6 +41,7 @@ class Command(BaseCommand):
     help = "Populates and standardizes Egyptian governorates hierarchy without modifying company areas."
 
     def handle(self, *args, **options):
+        assert_not_production_command('setup_egypt_areas')
         # 1. Mark and isolate company internal locations safely
         co_areas = Area.objects.filter(code__in=COMPANY_AREA_CODES)
         co_areas.update(is_company_area=True)

@@ -546,14 +546,18 @@
                                 </span>
                                 {% endif %}
                             </div>
-                            {% if can_edit_contact %}
+                            {% if can_edit_contact or can_delete_address and not addr.is_main %}
                             <div class="flex items-center gap-1 shrink-0">
+                                {% if can_edit_contact %}
                                 <button type="button" onclick="openEditAddressModal({{ addr.id }})" class="text-slate-400 hover:text-brand-600 p-1 rounded" title="تعديل العنوان والموقع">
                                     <span class="material-symbols-outlined text-sm">edit_location_alt</span>
                                 </button>
+                                {% endif %}
+                                {% if can_delete_address and not addr.is_main and addr.delete_url %}
                                 <button type="button" onclick="showConfirmDeleteModal({ action: '{{ addr.delete_url|escapejs }}', title: 'حذف العنوان', itemName: '{{ addr.title|escapejs }}', message: 'هل أنت متأكد من حذف هذا العنوان ({{ addr.title|escapejs }})؟' })" class="text-slate-400 hover:text-red-500 p-1 rounded" title="حذف العنوان">
                                     <span class="material-symbols-outlined text-sm">delete</span>
                                 </button>
+                                {% endif %}
                             </div>
                             {% endif %}
                         </div>
@@ -1587,6 +1591,7 @@
     const CONTACT_ADD_ADDRESS_URL = "{% url 'contact_add_address' contact.id %}";
     const CONTACT_SUBAREAS_API_URL = "{% url 'contact_subareas_api' %}";
     const CAN_EDIT_CONTACT = {{ can_edit_contact|yesno:"true,false" }};
+    let CAN_DELETE_ADDRESS = {{ can_delete_address|yesno:"true,false" }};
 
     function _getContactAddressesMap() {
         if (!window._contactAddressesMap) {
@@ -1754,16 +1759,20 @@
                 ? '<span class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-700"><span class="material-symbols-outlined text-[11px]">check_circle</span><span>رئيسي</span></span>'
                 : '';
             const safeTitleJs = esc(addr.title).replace(/'/g, "\\'");
-            const safeDelJs = esc(addr.delete_url).replace(/'/g, "\\'");
-            const actionsHtml = CAN_EDIT_CONTACT
-                ? `<div class="flex items-center gap-1 shrink-0">
-                        <button type="button" onclick="openEditAddressModal(${Number(addr.id)})" class="text-slate-400 hover:text-brand-600 p-1 rounded" title="تعديل العنوان والموقع">
+            const safeDelJs = esc(addr.delete_url || '').replace(/'/g, "\\'");
+            const allowDeleteAddr = (typeof addr.can_delete === 'boolean' ? addr.can_delete : (CAN_DELETE_ADDRESS && !addr.is_main)) && Boolean(addr.delete_url);
+            const editBtnHtml = CAN_EDIT_CONTACT
+                ? `<button type="button" onclick="openEditAddressModal(${Number(addr.id)})" class="text-slate-400 hover:text-brand-600 p-1 rounded" title="تعديل العنوان والموقع">
                             <span class="material-symbols-outlined text-sm">edit_location_alt</span>
-                        </button>
-                        <button type="button" onclick="showConfirmDeleteModal({ action: '${safeDelJs}', title: 'حذف العنوان', itemName: '${safeTitleJs}', message: 'هل أنت متأكد من حذف هذا العنوان (${safeTitleJs})؟' })" class="text-slate-400 hover:text-red-500 p-1 rounded" title="حذف العنوان">
+                        </button>`
+                : '';
+            const deleteBtnHtml = allowDeleteAddr
+                ? `<button type="button" onclick="showConfirmDeleteModal({ action: '${safeDelJs}', title: 'حذف العنوان', itemName: '${safeTitleJs}', message: 'هل أنت متأكد من حذف هذا العنوان (${safeTitleJs})؟' })" class="text-slate-400 hover:text-red-500 p-1 rounded" title="حذف العنوان">
                             <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
-                   </div>`
+                        </button>`
+                : '';
+            const actionsHtml = (editBtnHtml || deleteBtnHtml)
+                ? `<div class="flex items-center gap-1 shrink-0">${editBtnHtml}${deleteBtnHtml}</div>`
                 : '';
             const locHtml = addr.location_display
                 ? `<p class="text-xs text-slate-600 font-medium" data-address-location>${esc(addr.location_display)}</p>`
@@ -1836,6 +1845,9 @@
                 }
                 if (window.ERPToast) window.ERPToast.error(msg);
                 return false;
+            }
+            if (typeof data.can_delete_address === 'boolean') {
+                CAN_DELETE_ADDRESS = data.can_delete_address;
             }
             if (Array.isArray(data.addresses)) {
                 renderContactAddressesList(data.addresses);

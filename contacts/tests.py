@@ -1325,7 +1325,7 @@ class PerAddressGPSTests(TestCase):
         self.assertIn('لا يوجد موقع GPS مسجل', html)
         self.assertIn('رئيسي', html)
 
-    def test_delete_main_address_promotes_remaining_address(self):
+    def test_delete_main_address_is_blocked_and_preserves_main_flag(self):
         c = Contact.objects.create(serial_num=88006, name='عميل حذف رئيسي', is_customer=True, area=self.gov1, brick=self.brick1)
         a1 = ContactAddress.objects.create(contact=c, title='رئيسي قديم', area=self.gov1, brick=self.brick1, is_main=True)
         a2 = ContactAddress.objects.create(contact=c, title='فرع بديل', area=self.gov2, brick=self.brick2, is_main=False)
@@ -1333,9 +1333,10 @@ class PerAddressGPSTests(TestCase):
         self.client.force_login(self.admin)
         resp = self.client.post(reverse('contact_delete_address', args=[c.id, a1.id]))
         self.assertEqual(resp.status_code, 302)
-        self.assertFalse(ContactAddress.objects.filter(id=a1.id).exists())
+        # Main address must NEVER be deleted or silently replaced
+        self.assertTrue(ContactAddress.objects.filter(id=a1.id, is_main=True).exists())
         a2.refresh_from_db()
-        self.assertTrue(a2.is_main)
+        self.assertFalse(a2.is_main)
 
 
 class DuplicateContactAddressMergeTests(TestCase):

@@ -409,8 +409,12 @@
                             <span class="material-symbols-outlined text-brand-600 text-sm">home</span>
                             <span class="font-bold text-xs text-slate-700">عنوان {{ forloop.counter }}</span>
                         </div>
-                        {% if not forloop.first %}
-                        <button type="button" onclick="this.closest('.address-card').remove()" class="text-slate-400 hover:text-red-500">
+                        {% if not addr.id %}
+                        <button type="button" onclick="removeAddressCard(this)" class="text-slate-400 hover:text-red-500" title="إزالة البطاقة">
+                            <span class="material-symbols-outlined text-base">close</span>
+                        </button>
+                        {% elif can_delete_address and not addr.is_main %}
+                        <button type="button" onclick="removeAddressCard(this)" class="text-slate-400 hover:text-red-500" title="حذف العنوان">
                             <span class="material-symbols-outlined text-base">close</span>
                         </button>
                         {% endif %}

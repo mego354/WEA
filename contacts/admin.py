@@ -1,5 +1,5 @@
 from django import forms
-from django.contrib import admin
+from django.contrib import admin, messages
 from django.db import models
 from django.utils.html import format_html
 from .models import (
@@ -95,11 +95,28 @@ class ContactAddressAdminForm(forms.ModelForm):
             self.fields['brick'].queryset = brick_qs
 
 
+class ContactAddressInlineFormSet(forms.BaseInlineFormSet):
+    def clean(self):
+        super().clean()
+        for form in self.forms:
+            if not getattr(form, 'cleaned_data', None):
+                continue
+            if form.cleaned_data.get('DELETE') and form.instance.pk and form.instance.is_main:
+                raise forms.ValidationError("لا يمكن حذف العنوان الرئيسي لجهة الاتصال.")
+
+
 class ContactAddressInline(admin.TabularInline):
     model = ContactAddress
     form = ContactAddressAdminForm
+    formset = ContactAddressInlineFormSet
     extra = 1
     fields = ('title', 'is_main', 'area', 'brick', 'sub_area', 'street_address', 'latitude', 'longitude')
+
+    def has_delete_permission(self, request, obj=None):
+        from accounts.permissions import has_perm_or_admin
+        if not super().has_delete_permission(request, obj):
+            return False
+        return has_perm_or_admin(request.user, 'contacts:contacts/delete_address')
 
 
 class ContactCommentInline(admin.TabularInline):
@@ -324,6 +341,38 @@ class ContactAddressAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
     list_display = ('title', 'contact', 'is_main', 'area', 'brick', 'sub_area', 'latitude', 'longitude', 'map_link')
     list_filter = ('is_main', 'area', 'brick')
     search_fields = ('title', 'contact__name', 'street_address')
+
+    def has_delete_permission(self, request, obj=None):
+        from accounts.permissions import has_perm_or_admin
+        if not super().has_delete_permission(request, obj):
+            return False
+        if not has_perm_or_admin(request.user, 'contacts:contacts/delete_address'):
+            return False
+        if obj is not None and obj.is_main:
+            return False
+        return True
+
+    def delete_model(self, request, obj):
+        if obj.is_main:
+            self.message_user(
+                request,
+                "لا يمكن حذف العنوان الرئيسي لجهة الاتصال.",
+                level=messages.ERROR,
+            )
+            return
+        super().delete_model(request, obj)
+
+    def delete_queryset(self, request, queryset):
+        main_qs = queryset.filter(is_main=True)
+        non_main_qs = queryset.filter(is_main=False)
+        if main_qs.exists():
+            self.message_user(
+                request,
+                "لا يمكن حذف العناوين الرئيسية؛ تم تخطي العناوين الرئيسية وحذف العناوين الفرعية فقط.",
+                level=messages.ERROR,
+            )
+        if non_main_qs.exists():
+            super().delete_queryset(request, non_main_qs)
 
     def map_link(self, obj):
         if obj.latitude is not None and obj.longitude is not None:

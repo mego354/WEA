@@ -112,6 +112,10 @@ class Command(BaseCommand):
         else:
             self.stdout.write(f"  Latest backup : {backups[0].path.name} ({backups[0].timestamp:%Y-%m-%d %H:%M:%S})")
 
+        # 7. Read-Only Host Configuration Integrity Checks (never mutates DB)
+        if status.get('connected'):
+            self._check_host_configuration_integrity(errors, warnings)
+
         for w in warnings:
             self.stdout.write(self.style.WARNING(f"  WARNING: {w}"))
         for e in errors:
@@ -123,3 +127,82 @@ class Command(BaseCommand):
         if errors:
             raise CommandError(f"Deployment check FAILED with {len(errors)} error(s).")
         self.stdout.write(self.style.SUCCESS("Deployment check PASSED."))
+
+    def _check_host_configuration_integrity(self, errors, warnings):
+        """
+        Strictly read-only verification of permission catalog registration, canonical superadmin
+        role availability, and core singleton settings records. Never creates or modifies rows.
+        """
+        from django.contrib.auth.models import Permission
+        from accounts.models import Role
+        from accounts.permission_registry import get_all_registered_permissions
+        from master_data.models import (
+            CompanyProfile,
+            LocationSettings,
+            PurchaseSettings,
+            SalesSettings,
+        )
+
+        # A. Permission catalog integrity
+        try:
+            registered_codenames = sorted({p['codename'] for p in get_all_registered_permissions()})
+            existing_codenames = set(
+                Permission.objects.filter(codename__in=registered_codenames).values_list('codename', flat=True)
+            )
+            missing_codenames = [c for c in registered_codenames if c not in existing_codenames]
+            if missing_codenames:
+                preview = ', '.join(missing_codenames[:10])
+                extra = f" (+{len(missing_codenames) - 10} more)" if len(missing_codenames) > 10 else ""
+                errors.append(
+                    f"Permission catalog out of sync: {len(missing_codenames)} registered permission(s) missing "
+                    f"from auth_permission ({preview}{extra}). Run `python manage.py sync_permissions --no-audit`."
+                )
+            else:
+                self.stdout.write(
+                    f"  Permissions   : OK ({len(registered_codenames)} registered codenames verified)"
+                )
+        except Exception as exc:
+            errors.append(f"Failed to verify permission catalog integrity: {exc}")
+
+        # B. Canonical superadmin role integrity
+        try:
+            superadmin_role = Role.objects.filter(name=Role.ROLE_SUPERADMIN).first()
+            if not superadmin_role:
+                errors.append(
+                    f"Canonical role '{Role.ROLE_SUPERADMIN}' is missing from accounts_role."
+                )
+            elif not superadmin_role.is_active:
+                errors.append(
+                    f"Canonical role '{Role.ROLE_SUPERADMIN}' exists but is INACTIVE (is_active=False)."
+                )
+            else:
+                self.stdout.write(
+                    f"  SuperAdmin    : OK (role={superadmin_role.name}, active=True)"
+                )
+        except Exception as exc:
+            errors.append(f"Failed to verify canonical superadmin role: {exc}")
+
+        # C. Core singleton settings integrity (strictly read-only; never calls get_or_create)
+        singleton_specs = [
+            ('CompanyProfile', CompanyProfile),
+            ('LocationSettings', LocationSettings),
+            ('SalesSettings', SalesSettings),
+            ('PurchaseSettings', PurchaseSettings),
+        ]
+        missing_singletons = []
+        for label, model_cls in singleton_specs:
+            try:
+                obj = model_cls.objects.filter(id=1).first()
+                if obj is None:
+                    missing_singletons.append(label)
+            except Exception as exc:
+                errors.append(f"Core singleton setting '{label}' is unreadable: {exc}")
+
+        if missing_singletons:
+            errors.append(
+                f"Core singleton setting record(s) missing (id=1 not found): {', '.join(missing_singletons)}."
+            )
+        else:
+            self.stdout.write(
+                f"  Core Settings : OK ({', '.join(lbl for lbl, _ in singleton_specs)})"
+            )

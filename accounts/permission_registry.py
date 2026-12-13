@@ -107,6 +107,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('contacts:contacts/edit', 'تعديل بيانات العميل أو المورد والحد الائتماني', 'write'),
                     ('contacts:contacts/manage_gold', 'تعيين أو إلغاء تصنيف الحساب الذهبي (Gold)', 'write'),
                     ('contacts:contacts/delete', 'حذف جهة اتصال', 'delete'),
+                    ('contacts:contacts/delete_address', 'حذف عناوين جهات الاتصال', 'delete'),
                     ('contacts:contacts/export', 'تصدير جهات الاتصال إلى Excel', 'export'),
                     ('contacts:contacts/import', 'استيراد جهات الاتصال من Excel', 'write'),
                 ]
