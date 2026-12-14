@@ -161,3 +161,14 @@ class InvoiceRTLAndFinancialBreakdownTests(TestCase):
             pdf_resp = self.client.get(reverse(pdf_url_name, args=[obj.pk]))
             self.assertEqual(pdf_resp.status_code, 200)
             self.assertEqual(pdf_resp['Content-Type'], 'application/pdf')
+
+        # Verify Sales Order detail action menu matches list view PDF modal trigger and ordering
+        detail_resp = self.client.get(reverse('sales_order_detail', args=[so.pk]))
+        self.assertEqual(detail_resp.status_code, 200)
+        detail_html = detail_resp.content.decode('utf-8')
+        pdf_call = f"openOrderPdfModal('{reverse('sales_order_pdf', args=[so.pk])}'"
+        print_href = f"href=\"{reverse('sales_order_print', args=[so.pk])}\""
+        self.assertIn('toggleDetailActionMenu(this, event)', detail_html)
+        self.assertIn(pdf_call, detail_html)
+        self.assertIn(print_href, detail_html)
+        self.assertLess(detail_html.index(pdf_call), detail_html.index(print_href))

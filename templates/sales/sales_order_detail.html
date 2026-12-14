@@ -65,24 +65,24 @@
             </a>
             {% endif %}
 
-            <!-- Secondary Actions Dropdown -->
+            <!-- Secondary Actions Dropdown (Matches List View PDF Action & Canonical Detail Menu) -->
             <div class="relative inline-block text-right" data-detail-action-menu>
-                <button type="button" onclick="toggleDetailActionMenu(this)" aria-haspopup="true" aria-expanded="false"
-                        class="inline-flex items-center justify-center w-10 h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 shadow-2xs transition-colors" title="إجراءات إضافية">
+                <button type="button" onclick="toggleDetailActionMenu(this, event)" aria-haspopup="true" aria-expanded="false"
+                        class="inline-flex items-center justify-center w-10 h-10 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-600 hover:text-slate-900 shadow-2xs transition-colors" title="إجراءات إضافية" aria-label="إجراءات إضافية">
                     <span class="material-symbols-outlined text-[20px]">more_vert</span>
                 </button>
-                <div class="detail-action-dropdown hidden fixed sm:absolute left-0 mt-1.5 w-52 rounded-xl bg-white border border-slate-200 shadow-xl py-1.5 z-[90] text-xs font-semibold text-slate-700">
-                    <a href="{% url 'sales_order_print' order.pk %}" target="_blank" class="w-full flex items-center gap-2.5 px-3.5 py-2 hover:bg-slate-50 text-slate-700 transition-colors">
-                        <span class="material-symbols-outlined text-[18px] text-teal-600">print</span>
-                        <span>طباعة الفاتورة</span>
-                    </a>
+                <div class="detail-action-dropdown hidden fixed z-[110] min-w-[200px] max-w-[260px] rounded-xl bg-white border border-slate-200 shadow-2xl py-1.5 text-xs font-semibold text-slate-700">
                     {% if request.user|has_permission:'sales:orders/pdf' %}
                     <button type="button" onclick="openOrderPdfModal('{% url 'sales_order_pdf' order.pk %}', '{{ order.order_number|escapejs }}', 'salesorder')"
                             class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#27bebe] flex items-center gap-2">
                         <span class="material-symbols-outlined text-base text-[#27bebe]">picture_as_pdf</span>
-                        <span>تصدير PDF مخصص</span>
+                        <span>تصدير PDF</span>
                     </button>
                     {% endif %}
+                    <a href="{% url 'sales_order_print' order.pk %}" target="_blank" class="w-full flex items-center gap-2 px-3.5 py-2 hover:bg-slate-50 text-slate-700 transition-colors">
+                        <span class="material-symbols-outlined text-base text-slate-500">print</span>
+                        <span>نسخة للطباعة</span>
+                    </a>
                     {% if can_edit %}
                     <a href="{% url 'sales_order_edit' order.pk %}" class="w-full text-right px-3.5 py-2 hover:bg-amber-50 hover:text-amber-700 flex items-center gap-2">
                         <span class="material-symbols-outlined text-base text-amber-500">edit</span>
