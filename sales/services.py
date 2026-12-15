@@ -115,6 +115,202 @@ class CustomerAccountService:
             account.save(update_fields=['current_balance', 'updated_at'])
         return running
 
+    @staticmethod
+    def compute_accounts_due_metrics(accounts, today=None, legacy_credit_deltas=None):
+        """
+        Authoritative bulk calculation of `effective_balance`, `overdue_balance` (المديونية المتأخرة),
+        and `due_this_month_balance` (واجب السداد الشهر الحالي) for one or more CustomerAccounts.
+        Executes at most 4 set-based queries regardless of account count (zero N+1).
+
+        Policy:
+        - Uses `timezone.localdate()` (Africa/Cairo) by default.
+        - Eligible orders: non-cancelled/non-rejected, financially posted (`financial_posted=True`
+          or `status in ('delivered', 'invoiced')`), `due_date IS NOT NULL`, `grand_total > 0`.
+        - Per-order remaining = max(0, grand_total - active_linked_collections - eligible_linked_returns).
+        - Unallocated account credits (free collections, standalone returns, credit settlements) are
+          applied FIFO by oldest `due_date` first.
+        - Legacy unbacked balances (Decision 3, Option C): preserved up to `legacy_unbacked` and
+          adjusted directly when subsequent credits/returns occur.
+        - Overdue and due-this-month are always bounded by `max(0, effective_balance)`.
+        """
+        import calendar
+        from datetime import date as _date
+        from django.db.models import Count, Q, Sum
+
+        acc_list = list(accounts)
+        if not acc_list:
+            return {}
+
+        zero = Decimal('0.00')
+        ref_date = today or timezone.localdate()
+        last_day = calendar.monthrange(ref_date.year, ref_date.month)[1]
+        month_end = _date(ref_date.year, ref_date.month, last_day)
+        legacy_credit_deltas = legacy_credit_deltas or {}
+
+        account_ids = [a.id for a in acc_list]
+        customer_ids = [a.customer_id for a in acc_list]
+
+        # Query 1: Authoritative ledger balance per account
+        tx_rows = (
+            CustomerTransaction.objects.filter(account_id__in=account_ids)
+            .values('account_id')
+            .annotate(
+                tx_cnt=Count('id'),
+                debit_sum=Sum('debit'),
+                credit_sum=Sum('credit'),
+            )
+        )
+        ledger_map = {}
+        for row in tx_rows:
+            if row['tx_cnt']:
+                ledger_map[row['account_id']] = (row['debit_sum'] or zero) - (row['credit_sum'] or zero)
+
+        # Query 2: Eligible posted SalesOrders with due_date
+        dated_orders = list(
+            SalesOrder.objects.filter(
+                Q(financial_posted=True) | Q(status__in=['delivered', 'invoiced']),
+                customer_id__in=customer_ids,
+                due_date__isnull=False,
+                grand_total__gt=zero,
+            )
+            .exclude(status__in=['cancelled', 'rejected'])
+            .values('id', 'customer_id', 'grand_total', 'due_date')
+            .order_by('due_date', 'id')
+        )
+
+        paid_by_order = {}
+        ret_by_order = {}
+        if dated_orders:
+            order_ids = [o['id'] for o in dated_orders]
+            # Query 3: Active linked collections
+            paid_by_order = dict(
+                Collection.objects.filter(sales_order_id__in=order_ids, is_reversed=False)
+                .values('sales_order_id')
+                .annotate(total=Sum('amount'))
+                .values_list('sales_order_id', 'total')
+            )
+            # Query 4: Eligible linked returns (including pending with financial_posted=True)
+            ret_by_order = dict(
+                SalesReturnOrder.objects.filter(
+                    SalesOrder.eligible_return_q(),
+                    sales_order_id__in=order_ids,
+                )
+                .values('sales_order_id')
+                .annotate(total=Sum('grand_total'))
+                .values_list('sales_order_id', 'total')
+            )
+
+        orders_by_customer = {}
+        for o in dated_orders:
+            paid = paid_by_order.get(o['id']) or zero
+            ret = ret_by_order.get(o['id']) or zero
+            rem = max(zero, (o['grand_total'] or zero) - paid - ret)
+            if rem > zero:
+                orders_by_customer.setdefault(o['customer_id'], []).append({
+                    'id': o['id'],
+                    'due_date': o['due_date'],
+                    'remaining': rem,
+                })
+
+        result = {}
+        for acc in acc_list:
+            eff_bal = ledger_map[acc.id] if acc.id in ledger_map else (acc.current_balance or zero)
+            eff_bal = eff_bal.quantize(Decimal('0.01'))
+            if eff_bal <= zero:
+                result[acc.id] = {
+                    'effective_balance': eff_bal,
+                    'overdue_balance': zero,
+                    'due_this_month_balance': zero,
+                }
+                continue
+
+            cust_orders = orders_by_customer.get(acc.customer_id, [])
+            total_dated_rem = sum((o['remaining'] for o in cust_orders), zero)
+
+            if total_dated_rem > zero:
+                unalloc_credit = max(zero, total_dated_rem - eff_bal)
+                order_overdue = zero
+                order_due_month = zero
+                for o in cust_orders:
+                    rem = o['remaining']
+                    if unalloc_credit > zero:
+                        applied = min(rem, unalloc_credit)
+                        rem -= applied
+                        unalloc_credit -= applied
+                    if rem <= zero:
+                        continue
+                    if o['due_date'] < ref_date:
+                        order_overdue += rem
+                    elif ref_date <= o['due_date'] <= month_end:
+                        order_due_month += rem
+                legacy_unbacked = max(zero, eff_bal - total_dated_rem)
+            else:
+                order_overdue = zero
+                order_due_month = zero
+                legacy_unbacked = eff_bal
+
+            stored_overdue = max(zero, acc.overdue_balance or zero)
+            stored_due_month = max(zero, acc.due_this_month_balance or zero)
+            credit_delta = max(zero, Decimal(str(legacy_credit_deltas.get(acc.id, zero) or zero)))
+
+            if legacy_unbacked > zero:
+                if total_dated_rem > zero:
+                    base_legacy_overdue = max(zero, stored_overdue - order_overdue)
+                    base_legacy_due_month = max(zero, stored_due_month - order_due_month)
+                else:
+                    base_legacy_overdue = stored_overdue
+                    base_legacy_due_month = stored_due_month
+
+                if credit_delta > zero:
+                    deduct_overdue = min(base_legacy_overdue, credit_delta)
+                    base_legacy_overdue -= deduct_overdue
+                    rem_delta = credit_delta - deduct_overdue
+                    if rem_delta > zero:
+                        base_legacy_due_month = max(zero, base_legacy_due_month - rem_delta)
+
+                legacy_overdue = min(legacy_unbacked, base_legacy_overdue)
+                legacy_due_month = min(max(zero, legacy_unbacked - legacy_overdue), base_legacy_due_month)
+            else:
+                legacy_overdue = zero
+                legacy_due_month = zero
+
+            final_overdue = min(eff_bal, order_overdue + legacy_overdue).quantize(Decimal('0.01'))
+            final_due_month = min(max(zero, eff_bal - final_overdue), order_due_month + legacy_due_month).quantize(Decimal('0.01'))
+
+            result[acc.id] = {
+                'effective_balance': eff_bal,
+                'overdue_balance': final_overdue,
+                'due_this_month_balance': final_due_month,
+            }
+        return result
+
+    @classmethod
+    def sync_account_due_balances(cls, account: CustomerAccount, today=None, legacy_credit_delta=Decimal('0.00')):
+        """
+        Synchronizes `account.overdue_balance` and `account.due_this_month_balance` in-place
+        using `compute_accounts_due_metrics`.
+        """
+        metrics = cls.compute_accounts_due_metrics(
+            [account],
+            today=today,
+            legacy_credit_deltas={account.id: legacy_credit_delta} if legacy_credit_delta else None,
+        ).get(account.id)
+        if not metrics:
+            return account
+        new_overdue = metrics['overdue_balance']
+        new_due_month = metrics['due_this_month_balance']
+        update_fields = []
+        if account.overdue_balance != new_overdue:
+            account.overdue_balance = new_overdue
+            update_fields.append('overdue_balance')
+        if account.due_this_month_balance != new_due_month:
+            account.due_this_month_balance = new_due_month
+            update_fields.append('due_this_month_balance')
+        if update_fields:
+            update_fields.append('updated_at')
+            account.save(update_fields=update_fields)
+        return account
+
     @classmethod
     @transaction.atomic
     def zero_balance(cls, customer: Contact, user, reason_note: str = '', adjustment_date=None, request=None):
@@ -264,19 +460,12 @@ class CustomerAccountService:
         )
 
         account.current_balance = new_balance
-        if new_balance <= Decimal('0.00'):
-            account.overdue_balance = Decimal('0.00')
-            account.due_this_month_balance = Decimal('0.00')
-        else:
-            if (account.overdue_balance or Decimal('0.00')) > new_balance:
-                account.overdue_balance = new_balance
-            if (account.due_this_month_balance or Decimal('0.00')) > new_balance:
-                account.due_this_month_balance = new_balance
         account.last_transaction_date = tx_date
-        account.save(update_fields=[
-            'current_balance', 'overdue_balance', 'due_this_month_balance',
-            'last_transaction_date', 'updated_at',
-        ])
+        account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+        cls.sync_account_due_balances(
+            account,
+            legacy_credit_delta=amount if direction == 'credit' else Decimal('0.00'),
+        )
 
         from accounts.services import AuditLogService
         AuditLogService.log(
@@ -350,6 +539,10 @@ class CustomerAccountService:
         account.current_balance = new_balance
         account.last_transaction_date = tx_date
         account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+        cls.sync_account_due_balances(
+            account,
+            legacy_credit_delta=amount if opp_type == 'credit' else Decimal('0.00'),
+        )
 
         from accounts.services import AuditLogService
         AuditLogService.log(
@@ -881,18 +1074,10 @@ class SalesOrderService:
                 new_acc = locked_accs[new_acc.pk]
 
                 old_acc.current_balance -= old_grand_total
-                old_max_open = max(Decimal('0.00'), old_acc.current_balance)
-                old_upd = ['current_balance', 'updated_at']
-                if (old_acc.overdue_balance or Decimal('0.00')) > old_max_open:
-                    old_acc.overdue_balance = old_max_open
-                    old_upd.append('overdue_balance')
-                if (old_acc.due_this_month_balance or Decimal('0.00')) > old_max_open:
-                    old_acc.due_this_month_balance = old_max_open
-                    old_upd.append('due_this_month_balance')
-                old_acc.save(update_fields=old_upd)
+                old_acc.save(update_fields=['current_balance', 'updated_at'])
 
                 new_acc.current_balance += order.grand_total
-                new_acc.last_transaction_date = timezone.now().date()
+                new_acc.last_transaction_date = timezone.localdate()
                 new_acc.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
 
                 tx = find_existing_sales_order_transaction(order, account=old_acc)
@@ -905,22 +1090,16 @@ class SalesOrderService:
                     tx.save(update_fields=['account', 'debit', 'due_date', 'running_balance'])
                     CustomerAccountService.recalculate_account_ledger(old_acc)
                     CustomerAccountService.recalculate_account_ledger(new_acc)
+                CustomerAccountService.sync_account_due_balances(old_acc)
+                CustomerAccountService.sync_account_due_balances(new_acc)
             else:
                 account = CustomerAccount.get_or_create_for_customer(customer)
                 account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
                 ledger_delta = order.grand_total - old_grand_total
                 if ledger_delta != Decimal('0.00'):
                     account.current_balance += ledger_delta
-                    account.last_transaction_date = timezone.now().date()
-                    upd_fields = ['current_balance', 'last_transaction_date', 'updated_at']
-                    max_open = max(Decimal('0.00'), account.current_balance)
-                    if (account.overdue_balance or Decimal('0.00')) > max_open:
-                        account.overdue_balance = max_open
-                        upd_fields.append('overdue_balance')
-                    if (account.due_this_month_balance or Decimal('0.00')) > max_open:
-                        account.due_this_month_balance = max_open
-                        upd_fields.append('due_this_month_balance')
-                    account.save(update_fields=upd_fields)
+                    account.last_transaction_date = timezone.localdate()
+                    account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
                 tx = find_existing_sales_order_transaction(order, account=account)
                 if tx:
                     tx.debit = order.grand_total
@@ -929,6 +1108,7 @@ class SalesOrderService:
                     tx.running_balance = account.current_balance
                     tx.save(update_fields=['debit', 'due_date', 'running_balance'])
                     CustomerAccountService.recalculate_account_ledger(account)
+                CustomerAccountService.sync_account_due_balances(account)
 
         # Build detailed change diff for timeline & audit
         changes = []
@@ -1108,6 +1288,7 @@ class SalesOrderService:
         order.financial_posted = True
         order.financial_posted_at = now_dt
         order.save(update_fields=['financial_posted', 'financial_posted_at'])
+        CustomerAccountService.sync_account_due_balances(account)
         return tx
 
     @classmethod
@@ -1188,6 +1369,7 @@ class SalesOrderService:
         order.financial_posted = False
         order.financial_posted_at = None
         order.save(update_fields=['financial_posted', 'financial_posted_at'])
+        CustomerAccountService.sync_account_due_balances(account)
 
     @classmethod
     def _post_order_stock_and_ledger(cls, order: SalesOrder, user, release_reserved: bool = False):
@@ -1571,6 +1753,7 @@ class SalesOrderService:
 
         order.status = 'invoiced'
         order.save(update_fields=['status', 'updated_at'])
+        CustomerAccountService.sync_account_due_balances(account)
 
         from accounts.services import AuditLogService
         AuditLogService.log(
@@ -1656,8 +1839,8 @@ class SalesOrderService:
         if order.return_orders.exclude(status='cancelled').exists():
             raise ValidationError("لا يمكن حذف أمر البيع لوجود مرتجعات مبيعات مسجلة عليه. يرجى حذف أو إلغاء المرتجعات أولاً.")
 
-        was_stocked = bool(order.memo_id) or order.status in ('delivered', 'invoiced')
-        was_invoiced = order.status == 'invoiced'
+        was_stocked = bool(order.memo_id) or order.status in ('delivered', 'invoiced') or order.stock_posted
+        was_invoiced = order.status == 'invoiced' or order.financial_posted
 
         # 1. Restore stock ONLY if stock was actually deducted
         if was_stocked and order.source_warehouse:
@@ -1671,22 +1854,29 @@ class SalesOrderService:
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
 
         # 2. Revert Customer Account balance ONLY if invoiced (exact token match avoids SO-1 vs SO-10 collisions)
+        account_to_sync = None
         if was_invoiced:
             account = CustomerAccount.get_or_create_for_customer(order.customer)
             account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
             account.current_balance -= order.grand_total
             account.save(update_fields=['current_balance', 'updated_at'])
 
-            token_pat = re.compile(r'(^|[^\dA-Za-z])' + re.escape(order.order_number) + r'($|[^\dA-Za-z])')
-            candidate_txs = CustomerTransaction.objects.filter(
-                account=account,
-                reason='sales',
-                description__contains=order.order_number
+            matched_ids = list(
+                CustomerTransaction.objects.filter(account=account, sales_order=order, reason='sales')
+                .values_list('id', flat=True)
             )
-            matched_ids = [t.id for t in candidate_txs if token_pat.search(t.description or '')]
+            if not matched_ids:
+                token_pat = re.compile(r'(^|[^\dA-Za-z])' + re.escape(order.order_number) + r'($|[^\dA-Za-z])')
+                candidate_txs = CustomerTransaction.objects.filter(
+                    account=account,
+                    reason='sales',
+                    description__contains=order.order_number
+                )
+                matched_ids = [t.id for t in candidate_txs if token_pat.search(t.description or '')]
             if matched_ids:
                 CustomerTransaction.objects.filter(id__in=matched_ids).delete()
                 CustomerAccountService.recalculate_account_ledger(account)
+            account_to_sync = account
 
         # 3. Delete outward InventoryMemo if exists
         memo = order.memo
@@ -1716,6 +1906,8 @@ class SalesOrderService:
 
         order.items.all().delete()
         order.delete()
+        if account_to_sync is not None:
+            CustomerAccountService.sync_account_due_balances(account_to_sync)
 
 
 class CollectionService:
@@ -1753,8 +1945,8 @@ class CollectionService:
                 sales_order=sales_order, is_reversed=False
             ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
             returned_so_far = SalesReturnOrder.objects.filter(
+                SalesOrder.eligible_return_q(),
                 sales_order=sales_order,
-                status__in=['settled', 'delivered', 'approved']
             ).aggregate(s=Sum('grand_total'))['s'] or Decimal('0.00')
             order_remaining = max(Decimal('0.00'), (sales_order.grand_total or Decimal('0.00')) - paid_so_far - returned_so_far)
             if amount > order_remaining:
@@ -1819,15 +2011,11 @@ class CollectionService:
 
         account.current_balance = new_balance
         account.last_transaction_date = actual_date
-        max_open = max(Decimal('0.00'), new_balance)
-        update_acc_fields = ['current_balance', 'last_transaction_date']
-        if account.overdue_balance > max_open:
-            account.overdue_balance = max_open
-            update_acc_fields.append('overdue_balance')
-        if account.due_this_month_balance > max_open:
-            account.due_this_month_balance = max_open
-            update_acc_fields.append('due_this_month_balance')
-        account.save(update_fields=update_acc_fields)
+        account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+        CustomerAccountService.sync_account_due_balances(
+            account,
+            legacy_credit_delta=amount if not sales_order else Decimal('0.00'),
+        )
 
         from accounts.services import AuditLogService
         AuditLogService.log(
@@ -1937,8 +2125,8 @@ class CollectionService:
             )
             returned_so_far = (
                 SalesReturnOrder.objects.filter(
+                    SalesOrder.eligible_return_q(),
                     sales_order=sales_order,
-                    status__in=['settled', 'delivered', 'approved'],
                 ).aggregate(s=Sum('grand_total'))['s']
                 or Decimal('0.00')
             )
@@ -2063,15 +2251,7 @@ class CollectionService:
 
             account.current_balance = new_cust_balance
             account.last_transaction_date = max(account.last_transaction_date or new_date, new_date)
-            max_open = max(Decimal('0.00'), new_cust_balance)
-            update_acc_fields = ['current_balance', 'last_transaction_date', 'updated_at']
-            if account.overdue_balance > max_open:
-                account.overdue_balance = max_open
-                update_acc_fields.append('overdue_balance')
-            if account.due_this_month_balance > max_open:
-                account.due_this_month_balance = max_open
-                update_acc_fields.append('due_this_month_balance')
-            account.save(update_fields=update_acc_fields)
+            account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
 
         # 3. Persist updated Collection header
         collection.amount = new_amount
@@ -2085,6 +2265,10 @@ class CollectionService:
             'amount', 'vault', 'collection_date', 'due_date',
             'payment_method', 'notes', 'updated_by', 'updated_at',
         ])
+        CustomerAccountService.sync_account_due_balances(
+            account,
+            legacy_credit_delta=max(Decimal('0.00'), amount_delta) if not collection.sales_order_id else Decimal('0.00'),
+        )
 
         from accounts.services import AuditLogService
         AuditLogService.log(
@@ -2117,17 +2301,11 @@ class CollectionService:
             request=request,
         )
 
-        try:
-            from notifications.hooks import notify_collection_updated
-            notify_collection_updated(collection, user, old_amount=old_amount, new_amount=new_amount)
-        except Exception:
-            pass
-
         return collection
 
     @classmethod
     @transaction.atomic
-    def reverse_collection(cls, collection: Collection, user, reason: str = '', *, action_label: str = 'reverse', request=None):
+    def reverse_collection(cls, collection: Collection, user, reason: str = '', *, action_label: str = 'delete', request=None):
         """
         Safely reverses an immutable Collection without physical deletion:
         - Locks Collection, optional SalesOrder, Vault, and CustomerAccount
@@ -2200,6 +2378,7 @@ class CollectionService:
         collection.reversal_reason = clean_reason
         collection.updated_by = user
         collection.save(update_fields=['is_reversed', 'reversed_at', 'reversed_by', 'reversal_reason', 'updated_by', 'updated_at'])
+        CustomerAccountService.sync_account_due_balances(account)
 
         audit_code = 'COLLECTION_DELETED' if action_label == 'delete' else 'COLLECTION_REVERSED'
         action_verb = 'حذف وعكس' if action_label == 'delete' else 'عكس'
@@ -2224,12 +2403,6 @@ class CollectionService:
             },
             request=request,
         )
-
-        try:
-            from notifications.hooks import notify_collection_reversed
-            notify_collection_reversed(collection, user, reason=clean_reason)
-        except Exception:
-            pass
 
         return collection
 
@@ -2622,6 +2795,10 @@ class SalesReturnOrderService:
                 tx.running_balance = account.current_balance
                 tx.save(update_fields=['credit', 'running_balance'])
                 CustomerAccountService.recalculate_account_ledger(account)
+            CustomerAccountService.sync_account_due_balances(
+                account,
+                legacy_credit_delta=max(Decimal('0.00'), return_order.grand_total - old_grand_total) if not return_order.sales_order_id else Decimal('0.00'),
+            )
 
         changes = []
         if old_wh and old_wh.id != new_wh.id:
@@ -2672,8 +2849,8 @@ class SalesReturnOrderService:
         """
         import re
         return_order = SalesReturnOrder.objects.select_for_update().get(pk=return_order.pk)
-        was_stocked = bool(return_order.memo_id) or return_order.status in ('delivered', 'settled')
-        was_settled = return_order.status == 'settled'
+        was_stocked = return_order.stock_posted or bool(return_order.memo_id) or return_order.status in ('delivered', 'settled')
+        was_settled = return_order.financial_posted or return_order.status == 'settled'
 
         if was_stocked and return_order.target_warehouse:
             resalable_items = [i for i in return_order.items.select_related('product') if i.condition == 'resalable']
@@ -2706,22 +2883,29 @@ class SalesReturnOrderService:
                         lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
                         lot.save(update_fields=['quantity'])
 
+        account_to_sync = None
         if was_settled:
             account = CustomerAccount.get_or_create_for_customer(return_order.customer)
             account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
             account.current_balance += return_order.grand_total
             account.save(update_fields=['current_balance', 'updated_at'])
 
-            token_pat = re.compile(r'(^|[^\dA-Za-z])' + re.escape(return_order.order_number) + r'($|[^\dA-Za-z])')
-            candidate_txs = CustomerTransaction.objects.filter(
-                account=account,
-                reason='sales_return',
-                description__contains=return_order.order_number
+            matched_ids = list(
+                CustomerTransaction.objects.filter(account=account, sales_return_order=return_order, reason='sales_return')
+                .values_list('id', flat=True)
             )
-            matched_ids = [t.id for t in candidate_txs if token_pat.search(t.description or '')]
+            if not matched_ids:
+                token_pat = re.compile(r'(^|[^\dA-Za-z])' + re.escape(return_order.order_number) + r'($|[^\dA-Za-z])')
+                candidate_txs = CustomerTransaction.objects.filter(
+                    account=account,
+                    reason='sales_return',
+                    description__contains=return_order.order_number
+                )
+                matched_ids = [t.id for t in candidate_txs if token_pat.search(t.description or '')]
             if matched_ids:
                 CustomerTransaction.objects.filter(id__in=matched_ids).delete()
                 CustomerAccountService.recalculate_account_ledger(account)
+            account_to_sync = account
 
         memo = return_order.memo
         if memo:
@@ -2748,6 +2932,8 @@ class SalesReturnOrderService:
 
         return_order.items.all().delete()
         return_order.delete()
+        if account_to_sync is not None:
+            CustomerAccountService.sync_account_due_balances(account_to_sync)
 
     @classmethod
     def _post_stock(cls, locked_order: SalesReturnOrder, user):
@@ -2847,6 +3033,10 @@ class SalesReturnOrderService:
         locked_order.financial_posted = True
         locked_order.financial_posted_at = now_dt
         locked_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        CustomerAccountService.sync_account_due_balances(
+            account,
+            legacy_credit_delta=locked_order.grand_total if not locked_order.sales_order_id else Decimal('0.00'),
+        )
         return tx
 
     @classmethod
@@ -2944,6 +3134,7 @@ class SalesReturnOrderService:
         locked_order.financial_posted = False
         locked_order.financial_posted_at = None
         locked_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        CustomerAccountService.sync_account_due_balances(account)
 
     @classmethod
     def _post_return_stock_and_ledger(cls, locked_order: SalesReturnOrder, user):
@@ -3068,53 +3259,10 @@ class SalesReturnOrderService:
         if locked_order.status != 'approved':
             raise ValidationError(f"لا يمكن استلام بضاعة المرتجع بالمخزن إلا بعد الاعتماد الإداري (الحالة الحالية: {locked_order.status_display_ar}).")
 
-        memo_number = f"MEMO-IN-SRET-{locked_order.serial_num}"
-        memo = InventoryMemo.objects.create(
-            memo_number=memo_number,
-            memo_type='inward',
-            warehouse=locked_order.target_warehouse,
-            statement=f"إذن إضافة استلام مرتجع مبيعات {locked_order.order_number} من العميل {locked_order.customer.name}",
-            status='applied',
-            applied_at=timezone.now(),
-            created_by=user
-        )
-
-        for item in locked_order.items.select_related('product'):
-            InventoryMemoItem.objects.create(
-                memo=memo,
-                product=item.product,
-                quantity=item.quantity,
-                unit_cost=item.unit_price,
-                batch_number=item.batch_number,
-                expiry_date=item.expiry_date
-            )
-
-            # Only add to sellable inventory if condition is resalable
-            if item.condition == 'resalable':
-                stock, _ = InventoryStock.objects.select_for_update().get_or_create(
-                    warehouse=locked_order.target_warehouse,
-                    product=item.product,
-                    defaults={'qty_on_hand': Decimal('0.00'), 'qty_reserved': Decimal('0.00')}
-                )
-                stock.qty_on_hand += item.quantity
-                stock.save(update_fields=['qty_on_hand', 'updated_at'])
-
-                if item.batch_number:
-                    lot, _ = InventoryLot.objects.get_or_create(
-                        stock=stock,
-                        batch_number=item.batch_number,
-                        defaults={'quantity': Decimal('0.00'), 'expiry_date': item.expiry_date}
-                    )
-                    lot.quantity += item.quantity
-                    if item.expiry_date and not lot.expiry_date:
-                        lot.expiry_date = item.expiry_date
-                    lot.save()
-
-        locked_order.memo = memo
-        locked_order.stocked_at = timezone.now()
+        memo = cls._post_stock(locked_order, user)
         locked_order.status = 'delivered'
         locked_order.updated_by = user
-        locked_order.save(update_fields=['memo', 'stocked_at', 'status', 'updated_by', 'updated_at'])
+        locked_order.save(update_fields=['status', 'updated_by', 'updated_at'])
 
         ApprovalAuditLog.objects.create(
             record_type='sales_return',
@@ -3158,33 +3306,13 @@ class SalesReturnOrderService:
         if locked_order.status != 'delivered':
             raise ValidationError("يجب استلام بضاعة المرتجع بالمخزن أولاً (Delivered) قبل الترحيل للحسابات.")
 
+        tx = cls._post_financials(locked_order, user)
         account = CustomerAccount.get_or_create_for_customer(locked_order.customer)
-        account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
-        existing_tx = find_existing_sales_return_transaction(locked_order, account=account)
-        if not existing_tx:
-            new_balance = account.current_balance - locked_order.grand_total
-            tx = CustomerTransaction.objects.create(
-                account=account,
-                transaction_type='credit',
-                reason='sales_return',
-                transaction_date=timezone.now().date(),
-                credit=locked_order.grand_total,
-                debit=Decimal('0.00'),
-                running_balance=new_balance,
-                description=f"إشعار دائن مرتجع مبيعات {locked_order.order_number}" + (f" (أمر بيع #{locked_order.sales_order.order_number})" if locked_order.sales_order else ""),
-                created_by=user
-            )
-            account.current_balance = new_balance
-            account.last_transaction_date = tx.transaction_date
-            account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
-        else:
-            tx = existing_tx
-            new_balance = account.current_balance
-
-        locked_order.settled_at = timezone.now()
+        new_balance = account.current_balance
         locked_order.status = 'settled'
         locked_order.updated_by = user
-        locked_order.save(update_fields=['settled_at', 'status', 'updated_by', 'updated_at'])
+        locked_order.save(update_fields=['status', 'updated_by', 'updated_at'])
+        CustomerAccountService.sync_account_due_balances(account)
 
         ApprovalAuditLog.objects.create(
             record_type='sales_return',

@@ -1076,7 +1076,7 @@ class VaultBalanceExceedingPaymentTestCase(TestCase):
             self.perm_map['purchases:orders/list'],
             self.perm_map['module:sales'],
             self.perm_map['sales:collections/create'],
-            self.perm_map['sales:collections/reverse'],
+            self.perm_map['sales:collections/delete'],
             self.exceed_perm,
         ])
         for mod in ('treasury', 'contacts', 'purchases', 'sales'):

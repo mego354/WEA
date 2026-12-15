@@ -206,7 +206,6 @@ ERP_PERMISSIONS_CATALOG = {
                     ('sales:collections/list', 'عرض قائمة تحصيلات العملاء', 'read'),
                     ('sales:collections/create', 'تسجيل تحصيل نقدي جديد من عميل', 'financial'),
                     ('sales:collections/edit', 'تعديل سند تحصيل عميل', 'financial'),
-                    ('sales:collections/reverse', 'عكس وإلغاء سند تحصيل عميل', 'financial'),
                     ('sales:collections/delete', 'حذف سند تحصيل عميل وعكس أثره', 'delete'),
                     ('sales:collections/export', 'تصدير سجل التحصيلات إلى Excel', 'export'),
                     ('sales:collections/import', 'استيراد التحصيلات من Excel', 'financial'),
@@ -320,6 +319,7 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('treasury:payments/list', 'عرض قائمة مدفوعات وسندات صرف الموردين', 'read'),
                     ('treasury:payments/create', 'تسجيل مدفوعة نقدية/بنكية لمورد', 'financial'),
+                    ('treasury:payments/edit', 'تعديل سند صرف مورد', 'financial'),
                     ('treasury:payments/allow_vault_balance_exceeding', 'السماح بتجاوز رصيد الخزنة عند إنشاء دفعة', 'financial'),
                     ('treasury:payments/reverse', 'عكس وإلغاء سند صرف مورد', 'financial'),
                     ('treasury:payments/export', 'تصدير مدفوعات الموردين إلى Excel', 'export'),

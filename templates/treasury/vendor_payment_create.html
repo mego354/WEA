@@ -55,7 +55,8 @@
                 <label class="block text-xs font-bold text-slate-700 mb-1">أمر الشراء المرتبط (اختياري / لسداد فاتورة أو أمر توريد محدد)</label>
                 <select name="purchase_order" id="purchaseOrderSelect" onchange="onOrderSelected()"
                         data-smart-select="true"
-                        data-search-placeholder="ابحث برقم أمر الشراء..."
+                        data-search-url="{% url 'purchases_orders_search_api' %}?unsettled=1{% if selected_supplier_id %}&supplier={{ selected_supplier_id }}{% endif %}"
+                        data-search-placeholder="ابحث برقم أمر الشراء أو المسلسل أو المخزن..."
                         class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-brand-500 text-slate-900">
                     <option value="">-- سداد حر على الحساب العام / بدون ربط بأمر محدد --</option>
                     {% for o in orders %}
@@ -264,12 +265,20 @@ function filterPurchaseOrders() {
 
     if (!suppId) {
         orderSelect.innerHTML = '<option value="">-- سداد حر على الحساب العام / بدون ربط بأمر محدد --</option>';
-        if (window.ERPSmartSelect) window.ERPSmartSelect.refresh(orderSelect);
+        if (window.ERPSmartSelect) {
+            window.ERPSmartSelect.setSearchUrl(orderSelect, `${PO_SEARCH_API}?unsettled=1`);
+            window.ERPSmartSelect.refresh(orderSelect);
+        }
         onOrderSelected();
         return;
     }
 
-    fetch(`${PO_SEARCH_API}?supplier=${encodeURIComponent(suppId)}&unsettled=1`, {
+    const liveUrl = `${PO_SEARCH_API}?supplier=${encodeURIComponent(suppId)}&unsettled=1`;
+    if (window.ERPSmartSelect) {
+        window.ERPSmartSelect.setSearchUrl(orderSelect, liveUrl);
+    }
+
+    fetch(liveUrl, {
         headers: { 'X-Skip-Global-Loader': '1' }
     })
         .then(res => res.json())
@@ -278,11 +287,11 @@ function filterPurchaseOrders() {
             const items = data.results || data.items || [];
             let stillValid = false;
             items.forEach(item => {
-                const out = item.outstanding_balance !== undefined ? Number(item.outstanding_balance).toFixed(2) : '0.00';
+                const out = item.effective_remaining !== undefined ? Number(item.effective_remaining).toFixed(2) : (item.outstanding_balance !== undefined ? Number(item.outstanding_balance).toFixed(2) : '0.00');
                 const isSel = String(item.id) === String(prevSelected);
                 if (isSel) stillValid = true;
                 const label = window.erpEscapeHtml ? window.erpEscapeHtml(item.text || `#${item.id}`) : (item.text || `#${item.id}`);
-                html += `<option value="${item.id}" data-supplier="${suppId}" data-outstanding="${out}" ${isSel ? 'selected' : ''}>${label}</option>`;
+                html += `<option value="${item.id}" data-supplier="${suppId}" data-outstanding="${out}" data-due="${item.due_date || ''}" ${isSel ? 'selected' : ''}>${label}</option>`;
             });
             orderSelect.innerHTML = html;
             if (!stillValid) orderSelect.value = '';

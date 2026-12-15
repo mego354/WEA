@@ -1450,12 +1450,17 @@ def purchase_return_order_detail(request, pk):
     if not can_user_access_object(request.user, return_order, 'view'):
         return render_forbidden_response(request, "لا يمكنك عرض هذا المرتجع خارج نطاق منطقتك الجغرافية أو صلاحيتك.")
 
-    # Linked debit transaction if settled
+    # Linked debit transaction if settled (FK lookup first, legacy amount fallback)
     linked_tx = VendorTransaction.objects.filter(
-        account__supplier=return_order.supplier,
+        purchase_return_order=return_order,
         reason__in=['purchase_return', 'purchase_returns'],
-        debit=return_order.grand_total
-    ).first()
+    ).order_by('id').first()
+    if linked_tx is None:
+        linked_tx = VendorTransaction.objects.filter(
+            account__supplier=return_order.supplier,
+            reason__in=['purchase_return', 'purchase_returns'],
+            debit=return_order.grand_total,
+        ).order_by('-id').first()
 
     from .services import build_purchase_return_timeline
     timeline_events = build_purchase_return_timeline(return_order)
@@ -1858,6 +1863,7 @@ def purchases_warehouses_search_api(request):
 @require_permission([
     'treasury:payments/list',
     'treasury:payments/create',
+    'treasury:payments/edit',
     'treasury:vaults/view',
     'treasury:vaults/transfer',
     'treasury:transactions/list',
@@ -1887,62 +1893,128 @@ def purchases_vaults_search_api(request):
     'purchases:orders/list',
     'purchases:returns/create',
     'treasury:payments/create',
+    'treasury:payments/edit',
 ])
 def purchases_orders_search_api(request):
-    """Scoped supplier-filtered smart-search API for PurchaseOrder dropdowns."""
+    """Scoped supplier-filtered smart-search API for PurchaseOrder dropdowns (create & edit)."""
+    from treasury.models import VendorPayment
+
     q = (request.GET.get('q') or request.GET.get('search') or '').strip()
     limit = parse_search_limit(request)
     supplier_id = request.GET.get('supplier_id') or request.GET.get('supplier')
     for_return = request.GET.get('for_return') == '1'
     unsettled = request.GET.get('unsettled') == '1'
+    include_order_id = request.GET.get('include_order_id')
+    edit_payment_id = request.GET.get('edit_payment_id')
 
-    qs = get_scoped_queryset(
-        PurchaseOrder.objects.select_related('supplier', 'target_warehouse').order_by('-order_date'),
+    # If editing an existing VendorPayment, compute its own amount so the linked PO's effective remaining includes it
+    editing_payment = None
+    if edit_payment_id and str(edit_payment_id).isdigit():
+        cand = VendorPayment.objects.filter(pk=int(edit_payment_id), is_reversed=False).first()
+        if cand and can_user_access_object(request.user, cand, 'manage'):
+            if not supplier_id or str(cand.supplier_id) == str(supplier_id):
+                editing_payment = cand
+
+    base_qs = get_scoped_queryset(
+        PurchaseOrder.objects.select_related('supplier', 'target_warehouse').order_by('-order_date', '-id'),
         request.user,
         'purchaseorder',
     )
     if supplier_id and str(supplier_id).isdigit():
-        qs = qs.filter(supplier_id=int(supplier_id))
+        base_qs = base_qs.filter(supplier_id=int(supplier_id))
 
     if for_return:
-        qs = qs.filter(status__in=['picked', 'settled'])
+        base_qs = base_qs.filter(status__in=['picked', 'settled'])
     elif unsettled:
-        qs = qs.exclude(status__in=['cancelled', 'rejected'])
+        base_qs = base_qs.exclude(status__in=['cancelled', 'rejected'])
 
-    qs = PurchaseOrder.with_payment_totals(qs)
-    if unsettled:
-        qs = qs.filter(_annotated_remaining__gt=Decimal('0.00'))
+    annotated_qs = PurchaseOrder.with_payment_totals(base_qs)
 
     if q:
-        qs = filter_by_arabic_search(
-            qs,
+        annotated_qs = filter_by_arabic_search(
+            annotated_qs,
             ['supplier__name', 'target_warehouse__name'],
             q,
             raw_fields=['order_number', 'serial_num'],
             numeric_id_field='serial_num',
         )
 
-    total_count = qs.count()
-    results = []
-    for o in qs[:limit]:
+    def _effective_metrics(o):
+        paid = o.total_paid
+        returned = o.total_returned
+        eff_paid = paid
+        if editing_payment and editing_payment.purchase_order_id == o.id:
+            eff_paid = max(Decimal('0.00'), paid - editing_payment.amount)
+        eff_rem = (
+            Decimal('0.00')
+            if o.status in ('cancelled', 'rejected')
+            else max(Decimal('0.00'), (o.grand_total or Decimal('0.00')) - eff_paid - returned)
+        )
+        return eff_paid, returned, eff_rem
+
+    def _serialize_po(o):
+        eff_paid, returned, eff_rem = _effective_metrics(o)
         out_bal = getattr(o, 'outstanding_balance', o.grand_total)
-        results.append({
+        order_date_str = o.order_date.isoformat() if o.order_date else ''
+        due_str = o.due_date.isoformat() if o.due_date else ''
+        due_part = f" • استحقاق: {due_str}" if due_str else ''
+        return {
             'id': o.id,
             'order_number': o.order_number,
+            'order_date': order_date_str,
             'supplier_id': o.supplier_id,
-            'grand_total': f"{o.grand_total:.2f}",
-            'total_paid': f"{o.total_paid:.2f}",
-            'total_returned': f"{o.total_returned:.2f}",
-            'outstanding_balance': f"{out_bal:.2f}",
-            'due_date': o.due_date.isoformat() if o.due_date else '',
+            'supplier_name': o.supplier.name if o.supplier_id else '',
+            'status': o.status,
+            'status_display': o.status_label_ar,
+            'grand_total': f"{(o.grand_total or Decimal('0.00')):.2f}",
+            'total_paid': f"{eff_paid:.2f}",
+            'total_returned': f"{returned:.2f}",
+            'outstanding_balance': f"{eff_rem:.2f}",
+            'raw_outstanding_balance': f"{out_bal:.2f}",
+            'effective_remaining': f"{eff_rem:.2f}",
+            'due_date': due_str,
             'warehouse_id': o.target_warehouse_id,
             'text': (
-                f"أمر شراء {o.order_number} — الإجمالي: {o.grand_total:,.2f} ج.م — المتبقي: {out_bal:,.2f} ج.م"
+                f"أمر شراء {o.order_number} — الإجمالي: {o.grand_total:,.2f} ج.م — المتاح للسداد: {eff_rem:,.2f} ج.م{due_part}"
                 if unsettled
-                else f"{o.order_number} — {o.supplier.name} ({o.order_date.strftime('%Y-%m-%d') if o.order_date else ''})"
+                else f"{o.order_number} — {o.supplier.name} ({order_date_str})"
             ),
-            'subtext': f"الإجمالي: {o.grand_total:,.2f} ج.م | المخزن: {o.target_warehouse.name if o.target_warehouse else '—'}" + (f" | متبقي: {out_bal:,.2f} ج.م" if unsettled else ""),
-        })
+            'subtext': (
+                f"{o.status_label_ar} | الإجمالي: {o.grand_total:,.2f} ج.م | المخزن: {o.target_warehouse.name if o.target_warehouse else '—'}"
+                + (f" | متاح: {eff_rem:,.2f} ج.م" if unsettled else "")
+            ),
+        }
+
+    filtered_qs = annotated_qs
+    if unsettled:
+        if editing_payment and editing_payment.purchase_order_id:
+            filtered_qs = filtered_qs.filter(
+                Q(_annotated_remaining__gt=Decimal('0.00')) | Q(pk=editing_payment.purchase_order_id)
+            )
+        else:
+            filtered_qs = filtered_qs.filter(_annotated_remaining__gt=Decimal('0.00'))
+
+    total_count = filtered_qs.count()
+    results = []
+    seen_ids = set()
+    for o in filtered_qs[:limit]:
+        results.append(_serialize_po(o))
+        seen_ids.add(o.id)
+
+    if include_order_id and str(include_order_id).isdigit():
+        inc_id = int(include_order_id)
+        if inc_id not in seen_ids:
+            inc_obj = PurchaseOrder.with_payment_totals(
+                get_scoped_queryset(
+                    PurchaseOrder.objects.filter(pk=inc_id).select_related('supplier', 'target_warehouse'),
+                    request.user,
+                    'purchaseorder',
+                )
+            ).first()
+            if inc_obj and (not supplier_id or str(inc_obj.supplier_id) == str(supplier_id)):
+                if not unsettled or inc_obj.status not in ('cancelled', 'rejected'):
+                    results.insert(0, _serialize_po(inc_obj))
+
     return JsonResponse({'results': results, 'count': len(results), 'total_count': total_count})
 
 

@@ -1,0 +1,563 @@
+from datetime import timedelta
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.core.exceptions import ValidationError
+from django.test import Client, TestCase
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.models import Role, RoleModuleScope, SecurityAuditLog, User
+from catalog.models import ProductCategory, Product
+from contacts.models import Contact
+from inventory.models import InventoryStock, Warehouse
+from master_data.models import Area, PurchaseSettings, SalesSettings
+from purchases.models import PurchaseOrder, PurchaseOrderItem, PurchaseReturnOrder
+from purchases.services import PurchaseOrderService, PurchaseReturnOrderService
+from reports.section_registry import _handle_account_balance
+from sales.models import (
+    Collection,
+    CustomerAccount,
+    CustomerTransaction,
+    SalesOrder,
+    SalesOrderItem,
+    SalesReturnOrder,
+)
+from sales.services import CollectionService, CustomerAccountService, SalesOrderService, SalesReturnOrderService
+from treasury.models import (
+    Settlement,
+    Vault,
+    VaultTransaction,
+    VendorAccount,
+    VendorInstallment,
+    VendorPayment,
+    VendorTransaction,
+)
+from treasury.services import TreasuryService
+
+
+class FinancialIntegrityReturnsAndPaymentsTests(TestCase):
+    """
+    Comprehensive regression & financial integrity tests for:
+    1. Authoritative customer/vendor overdue debt & due-this-month calculations across returns,
+       collections, mixed orders, legacy balances (Decision 3 Option C), and cross-page parity.
+    2. Sales & Purchase Return lifecycles (pending financial_posted, discounted valuation, running_balance).
+    3. Collections: removal of cancellation workflow, retaining حذف (sales:collections/delete) only.
+    4. Vendor Payments: full editing (including linked PO changes & vault transfers), live smart PO
+       search API (`include_order_id`, `edit_payment_id`), atomic rollback, RBAC & DataScope.
+    """
+
+    def setUp(self):
+        self.area = Area.objects.create(name="القاهرة الكبرى", code="FIN_CAI")
+        self.brick = Area.objects.create(name="مدينة نصر", code="FIN_NASR", parent=self.area)
+        self.other_area = Area.objects.create(name="الإسكندرية", code="FIN_ALEX")
+        self.other_brick = Area.objects.create(name="سموحة", code="FIN_SMOUHA", parent=self.other_area)
+
+        self.super_role = Role.objects.get(name='superadmin')
+        self.rep_role = Role.objects.get(name='rep')
+
+        self.admin = User.objects.create_superuser(
+            username='fin_admin',
+            email='fin_admin@example.com',
+            password='Password123!',
+            role=self.super_role,
+        )
+        self.rep = User.objects.create_user(
+            username='fin_rep',
+            email='fin_rep@example.com',
+            password='Password123!',
+            role=self.rep_role,
+        )
+        self.rep.assigned_areas.add(self.other_area, self.other_brick)
+
+        self.warehouse = Warehouse.objects.create(
+            name="المخزن الرئيسي",
+            area=self.area,
+            is_active=True,
+        )
+        self.vault_a = Vault.objects.create(
+            name="الخزنة الرئيسية",
+            vault_type='cash',
+            area=self.area,
+            current_balance=Decimal('10000.00'),
+            is_active=True,
+        )
+        self.vault_b = Vault.objects.create(
+            name="خزنة البنك",
+            vault_type='bank',
+            area=self.area,
+            current_balance=Decimal('5000.00'),
+            is_active=True,
+        )
+        self.cat = ProductCategory.objects.create(name="أدوية", code="MED")
+        self.prod = Product.objects.create(
+            name="باراسيتامول 500",
+            sku_code="PARA-500",
+            category=self.cat,
+            default_purchase_cost=Decimal('50.00'),
+        )
+        InventoryStock.objects.create(
+            warehouse=self.warehouse,
+            product=self.prod,
+            qty_on_hand=Decimal('500.00'),
+            qty_reserved=Decimal('0.00'),
+        )
+        self.customer = Contact.objects.create(
+            name="صيدلية الشفاء",
+            is_customer=True,
+            status='customer',
+            area=self.area,
+            brick=self.brick,
+            created_by=self.admin,
+        )
+        self.supplier = Contact.objects.create(
+            name="شركة الدواء المتحدة",
+            is_supplier=True,
+            is_customer=False,
+            status='customer',
+            area=self.area,
+            brick=self.brick,
+            created_by=self.admin,
+        )
+        self.other_supplier = Contact.objects.create(
+            name="مورد آخر",
+            is_supplier=True,
+            is_customer=False,
+            status='customer',
+            area=self.other_area,
+            brick=self.other_brick,
+            created_by=self.admin,
+        )
+
+        # Ensure auto-post settings for clean baseline
+        s_cfg = SalesSettings.get_settings()
+        s_cfg.require_manager_approval = False
+        s_cfg.save()
+        p_cfg = PurchaseSettings.get_settings()
+        p_cfg.require_manager_approval = False
+        p_cfg.save()
+
+        self.client = Client()
+        self.client.force_login(self.admin)
+
+    def _create_sales_order(self, qty=Decimal('10'), price=Decimal('100.00'), due_date=None, custom_disc_pct=Decimal('0.00')):
+        return SalesOrderService.create_order(
+            customer=self.customer,
+            source_warehouse=self.warehouse,
+            order_date=timezone.localdate() - timedelta(days=10),
+            due_date=due_date,
+            items_data=[{
+                'product': self.prod,
+                'quantity': qty,
+                'unit_price': price,
+                'discount_percentage': Decimal('0.00'),
+                'tax_percentage': Decimal('0.00'),
+            }],
+            user=self.admin,
+            custom_discount_percentage=custom_disc_pct,
+        )
+
+    def _create_purchase_order(self, supplier=None, qty=Decimal('10'), price=Decimal('50.00'), due_date=None,
+                               item_disc_pct=Decimal('0.00'), custom_disc_pct=Decimal('0.00')):
+        return PurchaseOrderService.create_order(
+            supplier=supplier or self.supplier,
+            target_warehouse=self.warehouse,
+            order_date=timezone.localdate() - timedelta(days=10),
+            due_date=due_date,
+            items_data=[{
+                'product': self.prod,
+                'quantity': qty,
+                'unit_price': price,
+                'discount_percentage': item_disc_pct,
+                'tax_percentage': Decimal('0.00'),
+            }],
+            user=self.admin,
+            custom_discount_percentage=custom_disc_pct,
+        )
+
+    # ------------------------------------------------------------------
+    # 1. OVERDUE DEBT & SALES RETURNS + CROSS-PAGE PARITY
+    # ------------------------------------------------------------------
+    def test_overdue_debt_adjusted_after_partial_and_multiple_sales_returns_with_mixed_orders(self):
+        today = timezone.localdate()
+        # Order A: overdue (1,000 EGP), Order B: future due (5,000 EGP)
+        order_a = self._create_sales_order(qty=Decimal('10'), price=Decimal('100.00'), due_date=today - timedelta(days=5))
+        order_b = self._create_sales_order(qty=Decimal('50'), price=Decimal('100.00'), due_date=today + timedelta(days=45))
+
+        acc = CustomerAccount.objects.get(customer=self.customer)
+        self.assertEqual(acc.current_balance, Decimal('6000.00'))
+        self.assertEqual(acc.overdue_balance, Decimal('1000.00'))
+
+        # Partial return #1 on overdue Order A: 4 units = 400 EGP
+        orig_item_a = order_a.items.first()
+        ret1 = SalesReturnOrderService.create_return_order(
+            sales_order=order_a,
+            target_warehouse=self.warehouse,
+            items_data=[{'original_item': orig_item_a, 'quantity': Decimal('4'), 'condition': 'resalable'}],
+            user=self.admin,
+        )
+        acc.refresh_from_db()
+        self.assertEqual(acc.current_balance, Decimal('5600.00'))
+        # Proves naive clamping bug is fixed: 5600 > 1000, yet overdue MUST drop to 600!
+        self.assertEqual(acc.overdue_balance, Decimal('600.00'))
+
+        # Partial return #2 on overdue Order A: 2 units = 200 EGP
+        ret2 = SalesReturnOrderService.create_return_order(
+            sales_order=order_a,
+            target_warehouse=self.warehouse,
+            items_data=[{'original_item': orig_item_a, 'quantity': Decimal('2'), 'condition': 'resalable'}],
+            user=self.admin,
+        )
+        acc.refresh_from_db()
+        self.assertEqual(acc.overdue_balance, Decimal('400.00'))
+
+        # Return on FUTURE Order B: 10 units = 1,000 EGP -> MUST NOT reduce Order A's overdue (still 400!)
+        orig_item_b = order_b.items.first()
+        SalesReturnOrderService.create_return_order(
+            sales_order=order_b,
+            target_warehouse=self.warehouse,
+            items_data=[{'original_item': orig_item_b, 'quantity': Decimal('10'), 'condition': 'resalable'}],
+            user=self.admin,
+        )
+        acc.refresh_from_db()
+        self.assertEqual(acc.current_balance, Decimal('4400.00'))
+        self.assertEqual(acc.overdue_balance, Decimal('400.00'))
+
+        # Cross-page parity: customer accounts list KPI + table + balance API + report section
+        resp = self.client.get(reverse('accounting_customers_list'))
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(resp.context['stats']['total_overdue'], Decimal('400.00'))
+        self.assertEqual(resp.context['accounts'][0].overdue_balance, Decimal('400.00'))
+
+        api_resp = self.client.get(reverse('sales_customer_balance_api', args=[self.customer.id]))
+        self.assertEqual(api_resp.status_code, 200)
+        self.assertEqual(api_resp.json()['overdue_balance'], '400.00')
+
+        rep_section = _handle_account_balance(self.admin, {}, {})
+        self.assertEqual(rep_section['cards'][1]['value'], 400.0)
+
+        # Delete ret2 -> overdue must restore from 400 back to 600
+        SalesReturnOrderService.delete_return_order(ret2, self.admin)
+        acc.refresh_from_db()
+        self.assertEqual(acc.overdue_balance, Decimal('600.00'))
+
+    def test_discounted_sales_order_return_prorates_order_level_discount(self):
+        today = timezone.localdate()
+        # 10 * 100 = 1000, 10% custom discount -> grand_total = 900.00
+        order = self._create_sales_order(
+            qty=Decimal('10'),
+            price=Decimal('100.00'),
+            due_date=today - timedelta(days=2),
+            custom_disc_pct=Decimal('10.00'),
+        )
+        self.assertEqual(order.grand_total, Decimal('900.00'))
+        ret = SalesReturnOrderService.create_return_order(
+            sales_order=order,
+            target_warehouse=self.warehouse,
+            items_data=[{'original_item': order.items.first(), 'quantity': Decimal('10'), 'condition': 'resalable'}],
+            user=self.admin,
+        )
+        self.assertEqual(ret.grand_total, Decimal('900.00'))
+        acc = CustomerAccount.objects.get(customer=self.customer)
+        self.assertEqual(acc.current_balance, Decimal('0.00'))
+        self.assertEqual(acc.overdue_balance, Decimal('0.00'))
+
+    def test_legacy_imported_overdue_balance_preserved_and_adjusted_option_c(self):
+        acc = CustomerAccount.get_or_create_for_customer(self.customer)
+        CustomerTransaction.objects.create(
+            account=acc,
+            transaction_type='debit',
+            reason='opening',
+            transaction_date=timezone.localdate() - timedelta(days=90),
+            debit=Decimal('1500.00'),
+            credit=Decimal('0.00'),
+            running_balance=Decimal('1500.00'),
+            description="رصيد افتتاحي مستورد",
+            created_by=self.admin,
+        )
+        acc.current_balance = Decimal('1500.00')
+        acc.overdue_balance = Decimal('1000.00')
+        acc.due_this_month_balance = Decimal('300.00')
+        acc.save()
+
+        # On read (no dated orders), legacy overdue is preserved
+        metrics = CustomerAccountService.compute_accounts_due_metrics([acc])[acc.id]
+        self.assertEqual(metrics['overdue_balance'], Decimal('1000.00'))
+        self.assertEqual(metrics['due_this_month_balance'], Decimal('300.00'))
+
+        # Free collection of 400 reduces legacy overdue directly from 1000 -> 600
+        CollectionService.record_collection(
+            customer=self.customer,
+            vault=self.vault_a,
+            amount=Decimal('400.00'),
+            user=self.admin,
+        )
+        acc.refresh_from_db()
+        self.assertEqual(acc.overdue_balance, Decimal('600.00'))
+
+    def test_pending_sales_return_with_financial_posted_included_and_reversed_on_delete(self):
+        today = timezone.localdate()
+        order = self._create_sales_order(qty=Decimal('10'), price=Decimal('100.00'), due_date=today - timedelta(days=3))
+
+        # Enable approval + financial on submission
+        s_cfg = SalesSettings.get_settings()
+        s_cfg.require_manager_approval = True
+        s_cfg.apply_financial_on_submission = True
+        s_cfg.apply_stock_on_submission = False
+        s_cfg.save()
+
+        ret = SalesReturnOrderService.create_return_order(
+            sales_order=order,
+            target_warehouse=self.warehouse,
+            items_data=[{'original_item': order.items.first(), 'quantity': Decimal('4'), 'condition': 'resalable'}],
+            user=self.rep,
+        )
+        self.assertEqual(ret.status, 'pending')
+        self.assertTrue(ret.financial_posted)
+
+        # Must count toward order remaining immediately
+        annotated = SalesOrder.with_payment_totals(SalesOrder.objects.filter(pk=order.pk)).first()
+        self.assertEqual(annotated.outstanding_balance, Decimal('600.00'))
+
+        acc = CustomerAccount.objects.get(customer=self.customer)
+        self.assertEqual(acc.overdue_balance, Decimal('600.00'))
+
+        # Deleting the pending financially-posted return must reverse customer balance & overdue
+        SalesReturnOrderService.delete_return_order(ret, self.admin)
+        acc.refresh_from_db()
+        self.assertEqual(acc.current_balance, Decimal('1000.00'))
+        self.assertEqual(acc.overdue_balance, Decimal('1000.00'))
+
+    # ------------------------------------------------------------------
+    # 2. COLLECTIONS: CANCELLATION REMOVED, حذف ONLY
+    # ------------------------------------------------------------------
+    def test_collection_reverse_removed_and_delete_only_reverses_atomically(self):
+        today = timezone.localdate()
+        order = self._create_sales_order(qty=Decimal('10'), price=Decimal('100.00'), due_date=today - timedelta(days=4))
+        col = CollectionService.record_collection(
+            customer=self.customer,
+            vault=self.vault_a,
+            amount=Decimal('400.00'),
+            user=self.admin,
+            sales_order=order,
+        )
+        acc = CustomerAccount.objects.get(customer=self.customer)
+        self.assertEqual(acc.overdue_balance, Decimal('600.00'))
+
+        # Old /reverse/ URL is completely removed (404)
+        rev_resp = self.client.post(f"/sales/collections/{col.id}/reverse/", {'reason': 'test'})
+        self.assertEqual(rev_resp.status_code, 404)
+
+        # Collections list UI shows حذف and does NOT show عكس / إلغاء السند
+        list_resp = self.client.get(reverse('collections_list'))
+        self.assertEqual(list_resp.status_code, 200)
+        html = list_resp.content.decode('utf-8')
+        self.assertNotIn('عكس / إلغاء السند', html)
+        self.assertIn('openDeleteCollectionModal', html)
+
+        # Delete via POST /sales/collections/<pk>/delete/
+        del_resp = self.client.post(reverse('collection_delete', args=[col.id]), {'reason': 'خطأ إدخال'})
+        self.assertEqual(del_resp.status_code, 302)
+
+        col.refresh_from_db()
+        self.vault_a.refresh_from_db()
+        acc.refresh_from_db()
+        self.assertTrue(col.is_reversed)
+        self.assertEqual(self.vault_a.current_balance, Decimal('10000.00'))
+        self.assertEqual(acc.current_balance, Decimal('1000.00'))
+        self.assertEqual(acc.overdue_balance, Decimal('1000.00'))
+        self.assertEqual(order.outstanding_balance, Decimal('1000.00'))
+        self.assertTrue(
+            SecurityAuditLog.objects.filter(action_type='COLLECTION_DELETED', record_id=col.id).exists()
+        )
+
+        # Double delete is rejected
+        with self.assertRaises(ValidationError):
+            CollectionService.reverse_collection(col, self.admin, reason='again', action_label='delete')
+
+    # ------------------------------------------------------------------
+    # 3. PURCHASE RETURNS & VENDOR OVERDUE DEBT
+    # ------------------------------------------------------------------
+    def test_purchase_return_updates_vendor_overdue_discounts_and_running_balance(self):
+        today = timezone.localdate()
+        # 10 * 50 = 500, 10% item disc -> 450, 10% custom disc -> 405.00
+        po = self._create_purchase_order(
+            qty=Decimal('10'),
+            price=Decimal('50.00'),
+            due_date=today - timedelta(days=5),
+            item_disc_pct=Decimal('10.00'),
+            custom_disc_pct=Decimal('10.00'),
+        )
+        self.assertEqual(po.grand_total, Decimal('405.00'))
+        vacc = VendorAccount.objects.get(supplier=self.supplier)
+        self.assertEqual(vacc.current_balance, Decimal('405.00'))
+        self.assertEqual(vacc.overdue_balance, Decimal('405.00'))
+
+        # Return 5 units (half) -> 202.50
+        pret = PurchaseReturnOrderService.create_return_order(
+            supplier=self.supplier,
+            warehouse=self.warehouse,
+            purchase_order=po,
+            items_data=[{'original_item': po.items.first(), 'product': self.prod, 'quantity': Decimal('5'), 'unit_price': Decimal('50.00')}],
+            user=self.admin,
+        )
+        self.assertEqual(pret.grand_total, Decimal('202.50'))
+        vacc.refresh_from_db()
+        self.assertEqual(vacc.current_balance, Decimal('202.50'))
+        self.assertEqual(vacc.overdue_balance, Decimal('202.50'))
+
+        # Cross-page parity on vendor accounts list & API
+        v_resp = self.client.get(reverse('accounting_vendors_list'))
+        self.assertEqual(v_resp.status_code, 200)
+        self.assertEqual(v_resp.context['stats']['total_overdue'], Decimal('202.50'))
+
+        v_api = self.client.get(reverse('treasury_vendor_balance_api', args=[self.supplier.id]))
+        self.assertEqual(v_api.status_code, 200)
+        self.assertEqual(v_api.json()['overdue_balance'], '202.50')
+
+        # Edit return downward to 2 units (81.00) -> balance & overdue update to 324.00 and running_balance stays continuous
+        PurchaseReturnOrderService.update_return_order(
+            pret,
+            items_data=[{'original_item': po.items.first(), 'product': self.prod, 'quantity': Decimal('2'), 'unit_price': Decimal('50.00')}],
+            user=self.admin,
+        )
+        vacc.refresh_from_db()
+        self.assertEqual(vacc.current_balance, Decimal('324.00'))
+        self.assertEqual(vacc.overdue_balance, Decimal('324.00'))
+        last_tx = VendorTransaction.objects.filter(account=vacc).order_by('serial', 'id').last()
+        self.assertEqual(last_tx.running_balance, Decimal('324.00'))
+
+    # ------------------------------------------------------------------
+    # 4. VENDOR PAYMENT FULL EDITING & SMART PO SEARCH API
+    # ------------------------------------------------------------------
+    def test_vendor_payment_full_edit_order_move_vault_swap_and_smart_api(self):
+        today = timezone.localdate()
+        po_a = self._create_purchase_order(qty=Decimal('10'), price=Decimal('50.00'), due_date=today - timedelta(days=5))
+        po_b = self._create_purchase_order(qty=Decimal('20'), price=Decimal('50.00'), due_date=today - timedelta(days=2))
+        other_po = self._create_purchase_order(supplier=self.other_supplier, qty=Decimal('5'), price=Decimal('50.00'))
+
+        # Create payment of 500 on PO A (fully pays PO A)
+        vp = TreasuryService.record_vendor_payment(
+            supplier=self.supplier,
+            vault=self.vault_a,
+            amount=Decimal('500.00'),
+            user=self.admin,
+            purchase_order=po_a,
+            payment_method='cash',
+            reference_number='REF-1',
+            notes='initial',
+        )
+        self.assertEqual(po_a.outstanding_balance, Decimal('0.00'))
+
+        # Smart PO search API with edit_payment_id & include_order_id MUST include fully-paid PO A with effective_remaining=500.00
+        search_resp = self.client.get(
+            reverse('purchases_orders_search_api'),
+            {
+                'supplier': self.supplier.id,
+                'unsettled': '1',
+                'edit_payment_id': vp.id,
+                'include_order_id': po_a.id,
+            },
+        )
+        self.assertEqual(search_resp.status_code, 200)
+        results_by_id = {r['id']: r for r in search_resp.json()['results']}
+        self.assertIn(po_a.id, results_by_id)
+        self.assertEqual(results_by_id[po_a.id]['effective_remaining'], '500.00')
+        self.assertIn(po_b.id, results_by_id)
+        self.assertNotIn(other_po.id, results_by_id)
+
+        # Edit via HTTP POST: move PO A -> PO B, swap vault_a -> vault_b, increase amount 500 -> 700
+        edit_url = reverse('vendor_payment_edit', args=[vp.id])
+        post_resp = self.client.post(edit_url, {
+            'purchase_order': po_b.id,
+            'vault': self.vault_b.id,
+            'amount': '700.00',
+            'payment_date': today.isoformat(),
+            'payment_method': 'bank_transfer',
+            'reference_number': 'REF-2',
+            'notes': 'moved to po_b',
+            'reason': 'تعديل الربط',
+        })
+        self.assertEqual(post_resp.status_code, 302)
+
+        vp.refresh_from_db()
+        self.vault_a.refresh_from_db()
+        self.vault_b.refresh_from_db()
+        vacc = VendorAccount.objects.get(supplier=self.supplier)
+
+        self.assertEqual(vp.purchase_order_id, po_b.id)
+        self.assertEqual(vp.vault_id, self.vault_b.id)
+        self.assertEqual(vp.amount, Decimal('700.00'))
+        self.assertEqual(vp.payment_method, 'bank_transfer')
+        self.assertEqual(vp.reference_number, 'REF-2')
+        self.assertEqual(vp.updated_by_id, self.admin.id)
+
+        # Vault A restored to 10,000; Vault B reduced to 4,300
+        self.assertEqual(self.vault_a.current_balance, Decimal('10000.00'))
+        self.assertEqual(self.vault_b.current_balance, Decimal('4300.00'))
+
+        # PO A fully reopened (500 remaining); PO B reduced to 300 remaining
+        self.assertEqual(po_a.outstanding_balance, Decimal('500.00'))
+        self.assertEqual(po_b.outstanding_balance, Decimal('300.00'))
+        self.assertEqual(vacc.current_balance, Decimal('800.00'))
+        self.assertEqual(vacc.overdue_balance, Decimal('800.00'))
+
+        # Settlements moved cleanly from PO A installment to PO B installment
+        inst_a = VendorInstallment.objects.get(transaction__purchase_order=po_a)
+        inst_b = VendorInstallment.objects.get(transaction__purchase_order=po_b)
+        self.assertEqual(inst_a.closed_amount, Decimal('0.00'))
+        self.assertEqual(inst_b.closed_amount, Decimal('700.00'))
+
+        # Audit log recorded with old/new values
+        audit = SecurityAuditLog.objects.filter(action_type='VENDOR_PAYMENT_UPDATED', record_id=vp.serial_num).last()
+        self.assertIsNotNone(audit)
+        self.assertEqual(audit.previous_values['amount'], '500.00')
+        self.assertEqual(audit.new_values['amount'], '700.00')
+
+        # Edit PO B -> Free payment (purchase_order=None)
+        TreasuryService.update_vendor_payment(vp, self.admin, purchase_order=None, amount=Decimal('300.00'))
+        vp.refresh_from_db()
+        self.assertIsNone(vp.purchase_order_id)
+        self.assertEqual(po_b.outstanding_balance, Decimal('1000.00'))
+
+        # Reject wrong-supplier PO
+        with self.assertRaises(ValidationError):
+            TreasuryService.update_vendor_payment(vp, self.admin, purchase_order=other_po)
+
+        # Reject unauthorized user (rep lacks treasury:payments/edit)
+        self.client.force_login(self.rep)
+        unauth_resp = self.client.get(edit_url)
+        self.assertEqual(unauth_resp.status_code, 403)
+
+    def test_vendor_payment_edit_atomic_rollback_on_failure(self):
+        po = self._create_purchase_order(qty=Decimal('10'), price=Decimal('50.00'))
+        vp = TreasuryService.record_vendor_payment(
+            supplier=self.supplier,
+            vault=self.vault_a,
+            amount=Decimal('200.00'),
+            user=self.admin,
+            purchase_order=po,
+        )
+        self.vault_a.refresh_from_db()
+        self.vault_b.refresh_from_db()
+        orig_vault_a = self.vault_a.current_balance
+        orig_vault_b = self.vault_b.current_balance
+
+        with patch('treasury.services.AuditLogService.log', side_effect=RuntimeError("boom")):
+            with self.assertRaises(RuntimeError):
+                TreasuryService.update_vendor_payment(
+                    vp, self.admin, vault=self.vault_b, amount=Decimal('400.00'), purchase_order=po
+                )
+
+        vp.refresh_from_db()
+        self.vault_a.refresh_from_db()
+        self.vault_b.refresh_from_db()
+        self.assertEqual(vp.amount, Decimal('200.00'))
+        self.assertEqual(vp.vault_id, self.vault_a.id)
+        self.assertEqual(self.vault_a.current_balance, orig_vault_a)
+        self.assertEqual(self.vault_b.current_balance, orig_vault_b)
+
+    def test_vault_admin_protects_current_balance_readonly(self):
+        from django.contrib import admin as dj_admin
+        vault_admin = dj_admin.site._registry[Vault]
+        self.assertIn('current_balance', vault_admin.readonly_fields)

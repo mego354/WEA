@@ -169,8 +169,11 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     'purchases.return_created': 'purchases.return_detail',
     'purchases.return_approved': 'purchases.return_detail',
     'purchases.return_rejected': 'purchases.return_detail',
-    # Treasury (9)
+    'purchases.return_deleted': 'purchases.returns_list',
+    # Treasury
     'treasury.vendor_payment_recorded': 'treasury.vendor_payments',
+    'treasury.vendor_payment_updated': 'treasury.vendor_payments',
+    'treasury.vendor_payment_reversed': 'treasury.vendor_payments',
     'treasury.vault_transfer': 'treasury.vault_detail',
     'treasury.vault_deposit_withdraw': 'treasury.vault_detail',
     'treasury.transaction_reversed': 'treasury.vault_transactions',
@@ -467,6 +470,9 @@ def build_arabic_notification(
             body = f"رفض {actor_name} مرتجع المشتريات" + (f" للمورد {sup_name}" if sup_name else "") + "."
             if reason:
                 body += f" السبب: {reason}."
+        elif event_code == 'purchases.return_deleted':
+            title = f"حذف مرتجع مشتريات #{ret_num}" if ret_num else "حذف مرتجع مشتريات"
+            body = f"حذف {actor_name} مرتجع المشتريات" + (f" للمورد {sup_name}" if sup_name else "") + " وعكس أثره المخزني والمالي."
 
     # --- 3. TREASURY ---
     elif event_code == 'treasury.vendor_payment_recorded':
@@ -479,6 +485,21 @@ def build_arabic_notification(
         vault_bal = getattr(vault_obj, 'current_balance', None)
         if vault_bal is not None and vault_bal < 0:
             body += f" (تنبيه: رصيد الخزنة أصبح سالباً: {format_egp(vault_bal)})"
+
+    elif event_code == 'treasury.vendor_payment_updated':
+        sup_name = getattr(getattr(target_obj, 'supplier', None), 'name', '') or ''
+        amt_str = format_egp(getattr(target_obj, 'amount', None)) if target_obj is not None else ''
+        title = f"تعديل سند صرف مورد ({amt_str})" if amt_str else "تعديل سند صرف مورد"
+        body = f"عدّل {actor_name} سند صرف" + (f" للمورد {sup_name}" if sup_name else "") + (f" إلى {amt_str}" if amt_str else "") + "."
+
+    elif event_code == 'treasury.vendor_payment_reversed':
+        sup_name = getattr(getattr(target_obj, 'supplier', None), 'name', '') or ''
+        amt_str = format_egp(getattr(target_obj, 'amount', None)) if target_obj is not None else ''
+        reason = _clean_reason(extra.get('reason') or getattr(target_obj, 'reversal_reason', ''))
+        title = f"عكس سند صرف مورد ({amt_str})" if amt_str else "عكس سند صرف مورد"
+        body = f"عكس {actor_name} سند صرف" + (f" للمورد {sup_name}" if sup_name else "") + (f" بقيمة {amt_str}" if amt_str else "") + "."
+        if reason:
+            body += f" السبب: {reason}."
 
     elif event_code == 'treasury.vault_transfer':
         vault_name = getattr(target_obj, 'name', '') or record_name or ''

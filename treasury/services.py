@@ -14,6 +14,188 @@ from purchases.models import PurchaseOrder
 class TreasuryService:
 
     @staticmethod
+    def recalculate_vendor_account_ledger(account: VendorAccount):
+        """
+        Recomputes chronological running_balance across all VendorTransactions of `account`
+        (ordered by serial, id) and syncs `account.current_balance` to the exact cumulative
+        Sum(credit) - Sum(debit) whenever transactions exist.
+        """
+        txs = list(
+            VendorTransaction.objects.filter(account=account)
+            .order_by('serial', 'id')
+            .only('id', 'credit', 'debit', 'running_balance')
+        )
+        if not txs:
+            return account.current_balance
+
+        running = Decimal('0.00')
+        to_update = []
+        for tx in txs:
+            running += (tx.credit or Decimal('0.00')) - (tx.debit or Decimal('0.00'))
+            if tx.running_balance != running:
+                tx.running_balance = running
+                to_update.append(tx)
+        if to_update:
+            VendorTransaction.objects.bulk_update(to_update, ['running_balance'])
+        if account.current_balance != running:
+            account.current_balance = running
+            account.save(update_fields=['current_balance', 'updated_at'])
+        return running
+
+    @staticmethod
+    def compute_vendor_due_metrics(accounts, today=None, legacy_debit_deltas=None):
+        """
+        Authoritative bulk calculation of `effective_balance` and `overdue_balance`
+        for one or more VendorAccounts in O(1) set-based queries (zero N+1).
+        Uses Cairo-local date (`timezone.localdate()`), PurchaseOrder due dates, active
+        VendorPayments, eligible PurchaseReturnOrders, FIFO unallocated debits, and
+        Decision 3 Option C legacy preservation.
+        """
+        from django.db.models import Count, Q, Sum
+        from purchases.models import PurchaseReturnOrder
+
+        acc_list = list(accounts)
+        if not acc_list:
+            return {}
+
+        zero = Decimal('0.00')
+        ref_date = today or timezone.localdate()
+        legacy_debit_deltas = legacy_debit_deltas or {}
+
+        account_ids = [a.id for a in acc_list]
+        supplier_ids = [a.supplier_id for a in acc_list]
+
+        # Query 1: Authoritative ledger balance per account (credit-positive)
+        tx_rows = (
+            VendorTransaction.objects.filter(account_id__in=account_ids)
+            .values('account_id')
+            .annotate(
+                tx_cnt=Count('id'),
+                credit_sum=Sum('credit'),
+                debit_sum=Sum('debit'),
+            )
+        )
+        ledger_map = {}
+        for row in tx_rows:
+            if row['tx_cnt']:
+                ledger_map[row['account_id']] = (row['credit_sum'] or zero) - (row['debit_sum'] or zero)
+
+        # Query 2: Eligible posted PurchaseOrders with due_date
+        dated_orders = list(
+            PurchaseOrder.objects.filter(
+                Q(financial_posted=True) | Q(invoiced_at__isnull=False) | Q(status='settled'),
+                supplier_id__in=supplier_ids,
+                due_date__isnull=False,
+                grand_total__gt=zero,
+            )
+            .exclude(status__in=['cancelled', 'rejected'])
+            .values('id', 'supplier_id', 'grand_total', 'due_date')
+            .order_by('due_date', 'id')
+        )
+
+        paid_by_order = {}
+        ret_by_order = {}
+        if dated_orders:
+            order_ids = [o['id'] for o in dated_orders]
+            # Query 3: Active linked vendor payments
+            paid_by_order = dict(
+                VendorPayment.objects.filter(
+                    purchase_order_id__in=order_ids,
+                    status='cleared',
+                    is_reversed=False,
+                )
+                .values('purchase_order_id')
+                .annotate(total=Sum('amount'))
+                .values_list('purchase_order_id', 'total')
+            )
+            # Query 4: Eligible linked purchase returns
+            ret_by_order = dict(
+                PurchaseReturnOrder.objects.filter(
+                    PurchaseOrder.eligible_return_q(),
+                    purchase_order_id__in=order_ids,
+                )
+                .values('purchase_order_id')
+                .annotate(total=Sum('grand_total'))
+                .values_list('purchase_order_id', 'total')
+            )
+
+        orders_by_supplier = {}
+        for o in dated_orders:
+            paid = paid_by_order.get(o['id']) or zero
+            ret = ret_by_order.get(o['id']) or zero
+            rem = max(zero, (o['grand_total'] or zero) - paid - ret)
+            if rem > zero:
+                orders_by_supplier.setdefault(o['supplier_id'], []).append({
+                    'id': o['id'],
+                    'due_date': o['due_date'],
+                    'remaining': rem,
+                })
+
+        result = {}
+        for acc in acc_list:
+            eff_bal = ledger_map[acc.id] if acc.id in ledger_map else (acc.current_balance or zero)
+            eff_bal = eff_bal.quantize(Decimal('0.01'))
+            if eff_bal <= zero:
+                result[acc.id] = {
+                    'effective_balance': eff_bal,
+                    'overdue_balance': zero,
+                }
+                continue
+
+            supp_orders = orders_by_supplier.get(acc.supplier_id, [])
+            total_dated_rem = sum((o['remaining'] for o in supp_orders), zero)
+
+            if total_dated_rem > zero:
+                unalloc_debit = max(zero, total_dated_rem - eff_bal)
+                order_overdue = zero
+                for o in supp_orders:
+                    rem = o['remaining']
+                    if unalloc_debit > zero:
+                        applied = min(rem, unalloc_debit)
+                        rem -= applied
+                        unalloc_debit -= applied
+                    if rem > zero and o['due_date'] < ref_date:
+                        order_overdue += rem
+                legacy_unbacked = max(zero, eff_bal - total_dated_rem)
+            else:
+                order_overdue = zero
+                legacy_unbacked = eff_bal
+
+            stored_overdue = max(zero, acc.overdue_balance or zero)
+            debit_delta = max(zero, Decimal(str(legacy_debit_deltas.get(acc.id, zero) or zero)))
+
+            if legacy_unbacked > zero:
+                base_legacy_overdue = max(zero, stored_overdue - order_overdue) if total_dated_rem > zero else stored_overdue
+                if debit_delta > zero:
+                    base_legacy_overdue = max(zero, base_legacy_overdue - debit_delta)
+                legacy_overdue = min(legacy_unbacked, base_legacy_overdue)
+            else:
+                legacy_overdue = zero
+
+            final_overdue = min(eff_bal, order_overdue + legacy_overdue).quantize(Decimal('0.01'))
+            result[acc.id] = {
+                'effective_balance': eff_bal,
+                'overdue_balance': final_overdue,
+            }
+        return result
+
+    @classmethod
+    def sync_vendor_due_balances(cls, account: VendorAccount, today=None, legacy_debit_delta=Decimal('0.00')):
+        """Synchronizes `account.overdue_balance` in-place using `compute_vendor_due_metrics`."""
+        metrics = cls.compute_vendor_due_metrics(
+            [account],
+            today=today,
+            legacy_debit_deltas={account.id: legacy_debit_delta} if legacy_debit_delta else None,
+        ).get(account.id)
+        if not metrics:
+            return account
+        new_overdue = metrics['overdue_balance']
+        if account.overdue_balance != new_overdue:
+            account.overdue_balance = new_overdue
+            account.save(update_fields=['overdue_balance', 'updated_at'])
+        return account
+
+    @staticmethod
     @transaction.atomic
     def zero_vendor_balance(supplier: Contact, user, reason_note: str, adjustment_date=None, request=None):
         """
@@ -163,12 +345,12 @@ class TreasuryService:
         )
 
         account.current_balance = new_balance
-        if new_balance <= Decimal('0.00'):
-            account.overdue_balance = Decimal('0.00')
-        elif (account.overdue_balance or Decimal('0.00')) > new_balance:
-            account.overdue_balance = new_balance
         account.last_transaction_date = tx_date
-        account.save(update_fields=['current_balance', 'overdue_balance', 'last_transaction_date', 'updated_at'])
+        account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+        TreasuryService.sync_vendor_due_balances(
+            account,
+            legacy_debit_delta=amount if direction == 'debit' else Decimal('0.00'),
+        )
 
         AuditLogService.log(
             action='create',
@@ -243,6 +425,10 @@ class TreasuryService:
         account.current_balance = new_balance
         account.last_transaction_date = tx_date
         account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+        TreasuryService.sync_vendor_due_balances(
+            account,
+            legacy_debit_delta=amount if opp_type == 'debit' else Decimal('0.00'),
+        )
 
         AuditLogService.log(
             action='update',
@@ -411,8 +597,8 @@ class TreasuryService:
                 purchase_order=purchase_order, status='cleared', is_reversed=False
             ).aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
             returned_so_far = PurchaseReturnOrder.objects.filter(
+                PurchaseOrder.eligible_return_q(),
                 purchase_order=purchase_order,
-                status__in=['settled', 'delivered', 'approved']
             ).aggregate(s=Sum('grand_total'))['s'] or Decimal('0.00')
             order_remaining = max(Decimal('0.00'), (purchase_order.grand_total or Decimal('0.00')) - paid_so_far - returned_so_far)
             if amount > order_remaining:
@@ -525,15 +711,14 @@ class TreasuryService:
                 )
                 remaining_to_allocate -= allocated
 
-        # 6. Update Account Balance & clamp overdue_balance against remaining debt
+        # 6. Update Account Balance & sync authoritative overdue_balance
         account.current_balance = new_vendor_balance
         account.last_transaction_date = p_date
-        max_open_vendor = max(Decimal('0.00'), new_vendor_balance)
-        vendor_update_fields = ['current_balance', 'last_transaction_date', 'updated_at']
-        if account.overdue_balance > max_open_vendor:
-            account.overdue_balance = max_open_vendor
-            vendor_update_fields.append('overdue_balance')
-        account.save(update_fields=vendor_update_fields)
+        account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+        TreasuryService.sync_vendor_due_balances(
+            account,
+            legacy_debit_delta=amount if not purchase_order else Decimal('0.00'),
+        )
 
         # 7. Audit Logging
         overdraft_amount = (
@@ -580,6 +765,418 @@ class TreasuryService:
             }
         )
 
+        return payment
+
+    _UNSET = object()
+
+    @staticmethod
+    @transaction.atomic
+    def update_vendor_payment(
+        payment: VendorPayment,
+        user,
+        *,
+        amount=None,
+        payment_date=None,
+        vault=None,
+        payment_method=None,
+        reference_number=None,
+        notes=None,
+        purchase_order=_UNSET,
+        reason: str = '',
+        allow_negative_vault_balance: bool = False,
+        request=None,
+    ):
+        """
+        Atomically updates an active (non-reversed) VendorPayment across all supported fields
+        including changing the linked PurchaseOrder (PO A -> PO B, PO -> free, free -> PO),
+        vault, amount, payment_date, payment_method, reference_number, and notes.
+        Supplier remains strictly locked.
+        """
+        from django.db.models import Sum
+        from purchases.models import PurchaseOrder, PurchaseReturnOrder
+        from accounts.permissions import has_explicit_role_permission
+        from master_data.validation_utils import parse_decimal_input
+
+        payment = VendorPayment.objects.select_for_update().select_related(
+            'supplier', 'vault', 'purchase_order', 'debit_transaction'
+        ).get(pk=payment.pk)
+        if payment.is_reversed or payment.status == 'reversed':
+            raise ValidationError(f"لا يمكن تعديل سند الصرف #{payment.serial_num} لأنه معكوس / ملغى بالفعل.")
+
+        old_amount = payment.amount
+        old_vault_id = payment.vault_id
+        old_vault_name = payment.vault.name if payment.vault_id else ''
+        old_po_id = payment.purchase_order_id
+        old_po_number = payment.purchase_order.order_number if payment.purchase_order_id else None
+        old_date = payment.payment_date
+        old_method = payment.payment_method
+        old_ref = payment.reference_number or ''
+        old_notes = payment.notes or ''
+
+        if amount is not None:
+            new_amount = parse_decimal_input(amount, field_label='مبلغ السداد')
+            if new_amount is None or new_amount <= Decimal('0.00'):
+                raise ValidationError("مبلغ السداد يجب أن يكون أكبر من الصفر.")
+            new_amount = new_amount.quantize(Decimal('0.01'))
+        else:
+            new_amount = old_amount
+
+        new_vault_id = vault.pk if isinstance(vault, Vault) else (int(vault) if vault else old_vault_id)
+        new_method = payment_method if payment_method is not None else old_method
+        valid_methods = {c[0] for c in VendorPayment._meta.get_field('payment_method').choices}
+        if new_method not in valid_methods:
+            raise ValidationError("طريقة الدفع المحددة غير صالحة.")
+
+        if payment_date is not None and payment_date != '':
+            if isinstance(payment_date, str):
+                from datetime import date as _date
+                try:
+                    new_date = _date.fromisoformat(payment_date.strip())
+                except ValueError:
+                    raise ValidationError("تاريخ السداد غير صالح.")
+            else:
+                new_date = payment_date
+        else:
+            new_date = old_date
+
+        new_ref = (reference_number if reference_number is not None else old_ref).strip()
+        new_notes = (notes if notes is not None else old_notes).strip()
+        clean_reason = (reason or '').strip()
+        reason_suffix = f" — {clean_reason}" if clean_reason else ""
+
+        if purchase_order is TreasuryService._UNSET:
+            new_po_id = old_po_id
+        elif purchase_order is None or purchase_order == '':
+            new_po_id = None
+        elif isinstance(purchase_order, PurchaseOrder):
+            new_po_id = purchase_order.pk
+        else:
+            new_po_id = int(purchase_order)
+
+        # Canonical row locking: Vaults (asc pk) -> PurchaseOrders (asc pk) -> VendorAccount
+        lock_vault_ids = sorted({old_vault_id, new_vault_id})
+        locked_vaults = {
+            v.pk: v
+            for v in Vault.objects.select_for_update().filter(pk__in=lock_vault_ids).order_by('pk')
+        }
+        old_vault = locked_vaults.get(old_vault_id)
+        new_vault = locked_vaults.get(new_vault_id)
+        if not new_vault or not new_vault.is_active:
+            raise ValidationError("الخزنة المحددة غير صالحة أو معطلة حالياً.")
+
+        lock_po_ids = sorted({pid for pid in (old_po_id, new_po_id) if pid})
+        locked_pos = {
+            po.pk: po
+            for po in PurchaseOrder.objects.select_for_update().filter(pk__in=lock_po_ids).order_by('pk')
+        } if lock_po_ids else {}
+        new_po = locked_pos.get(new_po_id) if new_po_id else None
+        if new_po_id and new_po is None:
+            raise ValidationError("أمر الشراء المحدد غير موجود.")
+
+        if new_po is not None:
+            if new_po.status in ('cancelled', 'rejected'):
+                raise ValidationError("لا يمكن ربط سند الصرف بأمر شراء ملغى أو مرفوض.")
+            if new_po.supplier_id != payment.supplier_id:
+                raise ValidationError("أمر الشراء المحدد لا يتبع نفس المورد.")
+            other_paid = (
+                VendorPayment.objects.filter(
+                    purchase_order=new_po,
+                    status='cleared',
+                    is_reversed=False,
+                )
+                .exclude(pk=payment.pk)
+                .aggregate(s=Sum('amount'))['s']
+                or Decimal('0.00')
+            )
+            returned_so_far = (
+                PurchaseReturnOrder.objects.filter(
+                    PurchaseOrder.eligible_return_q(),
+                    purchase_order=new_po,
+                ).aggregate(s=Sum('grand_total'))['s']
+                or Decimal('0.00')
+            )
+            max_allowed = max(Decimal('0.00'), (new_po.grand_total or Decimal('0.00')) - other_paid - returned_so_far)
+            if new_amount > max_allowed:
+                raise ValidationError(
+                    f"مبلغ السداد الجديد ({new_amount:,.2f} ج.م) يتجاوز الحد الأقصى المتبقي على أمر الشراء "
+                    f"{new_po.order_number} ({max_allowed:,.2f} ج.م)."
+                )
+
+        account = VendorAccount.get_or_create_for_supplier(payment.supplier)
+        account = VendorAccount.objects.select_for_update().get(pk=account.pk)
+        previous_supplier_balance = account.current_balance or Decimal('0.00')
+
+        can_exceed_vault = bool(
+            allow_negative_vault_balance
+            and has_explicit_role_permission(user, TreasuryService.VAULT_BALANCE_EXCEEDING_PERM)
+        )
+        vault_changed = (old_vault_id != new_vault_id)
+        amount_delta = new_amount - old_amount
+        previous_target_vault_balance = new_vault.current_balance or Decimal('0.00')
+        vault_balance_exceeded = False
+
+        # 1. Vault reconciliation (always paired with immutable VaultTransaction)
+        if not vault_changed:
+            if amount_delta > Decimal('0.00'):
+                if new_vault.current_balance < amount_delta:
+                    if not can_exceed_vault:
+                        raise ValidationError(
+                            f"رصيد الخزنة ({new_vault.name}: {new_vault.current_balance:,.2f} ج.م) غير كافٍ "
+                            f"لزيادة مبلغ السند بمقدار {amount_delta:,.2f} ج.م."
+                        )
+                    vault_balance_exceeded = True
+                new_vault.current_balance -= amount_delta
+                new_vault.save(update_fields=['current_balance'])
+                VaultTransaction.objects.create(
+                    vault=new_vault,
+                    transaction_type='outflow',
+                    amount=amount_delta,
+                    running_balance=new_vault.current_balance,
+                    reference_type='vendor_payment_adjustment',
+                    reference_id=payment.serial_num,
+                    description=(
+                        f"تعديل سند صرف مورد #{payment.serial_num} ({payment.supplier.name}) — "
+                        f"زيادة من {old_amount:,.2f} إلى {new_amount:,.2f} ج.م{reason_suffix}"
+                    )[:255],
+                    created_by=user,
+                )
+            elif amount_delta < Decimal('0.00'):
+                refund_amt = abs(amount_delta)
+                new_vault.current_balance += refund_amt
+                new_vault.save(update_fields=['current_balance'])
+                VaultTransaction.objects.create(
+                    vault=new_vault,
+                    transaction_type='inflow',
+                    amount=refund_amt,
+                    running_balance=new_vault.current_balance,
+                    reference_type='vendor_payment_adjustment',
+                    reference_id=payment.serial_num,
+                    description=(
+                        f"تعديل سند صرف مورد #{payment.serial_num} ({payment.supplier.name}) — "
+                        f"تخفيض من {old_amount:,.2f} إلى {new_amount:,.2f} ج.م{reason_suffix}"
+                    )[:255],
+                    created_by=user,
+                )
+        else:
+            # Restore old vault
+            old_vault.current_balance += old_amount
+            old_vault.save(update_fields=['current_balance'])
+            VaultTransaction.objects.create(
+                vault=old_vault,
+                transaction_type='inflow',
+                amount=old_amount,
+                running_balance=old_vault.current_balance,
+                reference_type='vendor_payment_transfer_out',
+                reference_id=payment.serial_num,
+                description=(
+                    f"تحويل سند صرف مورد #{payment.serial_num} ({payment.supplier.name}) إلى خزنة {new_vault.name}{reason_suffix}"
+                )[:255],
+                created_by=user,
+            )
+            # Deduct from new vault
+            if new_vault.current_balance < new_amount:
+                if not can_exceed_vault:
+                    raise ValidationError(
+                        f"رصيد الخزنة الجديدة ({new_vault.name}: {new_vault.current_balance:,.2f} ج.م) غير كافٍ "
+                        f"لمبلغ السند {new_amount:,.2f} ج.م."
+                    )
+                vault_balance_exceeded = True
+            new_vault.current_balance -= new_amount
+            new_vault.save(update_fields=['current_balance'])
+            VaultTransaction.objects.create(
+                vault=new_vault,
+                transaction_type='outflow',
+                amount=new_amount,
+                running_balance=new_vault.current_balance,
+                reference_type='vendor_payment_transfer_in',
+                reference_id=payment.serial_num,
+                description=(
+                    f"تحويل سند صرف مورد #{payment.serial_num} ({payment.supplier.name}) من خزنة {old_vault_name}{reason_suffix}"
+                )[:255],
+                created_by=user,
+            )
+
+        # 2. Roll back previous Settlement allocations on VendorInstallments
+        debit_tx = payment.debit_transaction
+        if debit_tx is not None:
+            existing_settlements = list(
+                Settlement.objects.filter(payment_transaction_id=debit_tx.id)
+                .order_by('target_installment_id', 'id')
+            )
+            if existing_settlements:
+                inst_ids = sorted({s.target_installment_id for s in existing_settlements})
+                locked_insts = {
+                    inst.pk: inst
+                    for inst in VendorInstallment.objects.select_for_update().filter(pk__in=inst_ids).order_by('pk')
+                }
+                for s in existing_settlements:
+                    inst = locked_insts[s.target_installment_id]
+                    inst.closed_amount = max(Decimal('0.00'), inst.closed_amount - s.amount)
+                    inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
+                    inst.is_settled = (inst.open_amount == Decimal('0.00'))
+                    inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
+                Settlement.objects.filter(id__in=[s.id for s in existing_settlements]).delete()
+
+        # 3. Update (or create) 1:1 VendorTransaction and recalculate continuous ledger running balances
+        tx_desc = (
+            f"سداد مورد ({payment.get_payment_method_display()})"
+            + (f" لأمر شراء {new_po.order_number}" if new_po else "")
+            + (f" - مرجع: {new_ref}" if new_ref else "")
+        )[:255]
+        if debit_tx is not None:
+            debit_tx.purchase_order = new_po
+            debit_tx.transaction_date = new_date
+            debit_tx.debit = new_amount
+            debit_tx.credit = Decimal('0.00')
+            debit_tx.description = tx_desc
+            debit_tx.notes = new_notes
+            debit_tx.save(update_fields=[
+                'purchase_order', 'transaction_date', 'debit', 'credit', 'description', 'notes'
+            ])
+        else:
+            debit_tx = VendorTransaction.objects.create(
+                account=account,
+                purchase_order=new_po,
+                transaction_type='debit',
+                reason='purchase_payments',
+                transaction_date=new_date,
+                credit=Decimal('0.00'),
+                debit=new_amount,
+                running_balance=account.current_balance - new_amount,
+                description=tx_desc,
+                notes=new_notes,
+                created_by=user,
+            )
+            payment.debit_transaction = debit_tx
+
+        new_vendor_balance = TreasuryService.recalculate_vendor_account_ledger(account)
+        if not account.last_transaction_date or new_date > account.last_transaction_date:
+            account.last_transaction_date = new_date
+            account.save(update_fields=['last_transaction_date', 'updated_at'])
+
+        # 4. Re-allocate Settlements: new_po installments first, then FIFO open installments on account
+        remaining_to_allocate = new_amount
+        if new_po is not None:
+            for inst in VendorInstallment.objects.select_for_update().filter(
+                transaction__purchase_order=new_po,
+                is_settled=False,
+            ).order_by('due_date', 'id'):
+                if remaining_to_allocate <= Decimal('0.00'):
+                    break
+                allocated = min(remaining_to_allocate, inst.open_amount)
+                if allocated > Decimal('0.00'):
+                    inst.closed_amount += allocated
+                    inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
+                    inst.is_settled = (inst.open_amount == Decimal('0.00'))
+                    inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
+                    Settlement.objects.create(
+                        payment_transaction=debit_tx,
+                        target_installment=inst,
+                        amount=allocated,
+                        created_by=user,
+                    )
+                    remaining_to_allocate -= allocated
+
+        if remaining_to_allocate > Decimal('0.00'):
+            for inst in VendorInstallment.objects.select_for_update().filter(
+                transaction__account=account,
+                is_settled=False,
+            ).order_by('due_date', 'id'):
+                if remaining_to_allocate <= Decimal('0.00'):
+                    break
+                allocated = min(remaining_to_allocate, inst.open_amount)
+                if allocated > Decimal('0.00'):
+                    inst.closed_amount += allocated
+                    inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
+                    inst.is_settled = (inst.open_amount == Decimal('0.00'))
+                    inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
+                    Settlement.objects.create(
+                        payment_transaction=debit_tx,
+                        target_installment=inst,
+                        amount=allocated,
+                        created_by=user,
+                    )
+                    remaining_to_allocate -= allocated
+
+        # 5. Persist updated VendorPayment header
+        payment.purchase_order = new_po
+        payment.vault = new_vault
+        payment.amount = new_amount
+        payment.payment_date = new_date
+        payment.payment_method = new_method
+        payment.reference_number = new_ref
+        payment.notes = new_notes
+        payment.updated_by = user
+        payment.save(update_fields=[
+            'purchase_order', 'vault', 'amount', 'payment_date',
+            'payment_method', 'reference_number', 'notes',
+            'debit_transaction', 'updated_by', 'updated_at',
+        ])
+
+        # 6. Sync authoritative VendorAccount overdue_balance
+        TreasuryService.sync_vendor_due_balances(
+            account,
+            legacy_debit_delta=max(Decimal('0.00'), amount_delta) if not new_po else Decimal('0.00'),
+        )
+
+        # 7. Audit logging with old/new diff and overdraft metadata
+        overdraft_amount = (
+            abs(new_vault.current_balance)
+            if new_vault.current_balance < Decimal('0.00')
+            else Decimal('0.00')
+        )
+        AuditLogService.log(
+            action='update',
+            action_type='VENDOR_PAYMENT_UPDATED',
+            module='purchases',
+            actor=user,
+            record_id=payment.serial_num,
+            record_name=f"سند صرف #{payment.serial_num} ({payment.supplier.name})",
+            description=(
+                f"تعديل سند صرف مورد #{payment.serial_num} ({payment.supplier.name}) "
+                f"(المبلغ: {old_amount:,.2f} ← {new_amount:,.2f} ج.م | الخزنة: {old_vault_name} ← {new_vault.name}"
+                + (
+                    f" | أمر الشراء: {old_po_number or 'سداد حر'} ← {new_po.order_number if new_po else 'سداد حر'}"
+                    if old_po_id != new_po_id
+                    else ""
+                )
+                + f"){reason_suffix}"
+            ),
+            previous_values={
+                'amount': str(old_amount),
+                'vault': old_vault_name,
+                'vault_id': old_vault_id,
+                'purchase_order': old_po_number,
+                'purchase_order_id': old_po_id,
+                'payment_date': str(old_date),
+                'payment_method': old_method,
+                'reference_number': old_ref,
+                'notes': old_notes,
+                'supplier_balance': str(previous_supplier_balance),
+            },
+            new_values={
+                'serial_num': payment.serial_num,
+                'amount': str(new_amount),
+                'vault': new_vault.name,
+                'vault_id': new_vault.id,
+                'purchase_order': new_po.order_number if new_po else None,
+                'purchase_order_id': new_po.id if new_po else None,
+                'payment_date': str(new_date),
+                'payment_method': new_method,
+                'reference_number': new_ref,
+                'notes': new_notes,
+                'new_supplier_balance': str(new_vendor_balance),
+                'previous_vault_balance': str(previous_target_vault_balance),
+                'new_vault_balance': str(new_vault.current_balance),
+                'vault_balance_exceeded': vault_balance_exceeded,
+                'overdraft_amount': str(overdraft_amount),
+                'override_permission_used': (
+                    TreasuryService.VAULT_BALANCE_EXCEEDING_PERM if vault_balance_exceeded else None
+                ),
+            },
+            reason=clean_reason,
+            request=request,
+        )
         return payment
 
     @staticmethod
@@ -668,6 +1265,7 @@ class TreasuryService:
         payment.reversed_by = user
         payment.reversal_reason = clean_reason
         payment.save(update_fields=['status', 'is_reversed', 'reversed_at', 'reversed_by', 'reversal_reason'])
+        TreasuryService.sync_vendor_due_balances(account)
 
         AuditLogService.log(
             action_type='VENDOR_PAYMENT_REVERSED',

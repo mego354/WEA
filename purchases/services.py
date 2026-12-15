@@ -580,6 +580,12 @@ class PurchaseOrderService:
                     inst.open_amount = max(Decimal('0.00'), order.grand_total - inst.closed_amount)
                     inst.is_settled = (inst.open_amount == Decimal('0.00'))
                     inst.save(update_fields=['total_amount', 'due_date', 'open_amount', 'is_settled'])
+            from treasury.services import TreasuryService
+            if old_supplier.id != order.supplier.id:
+                TreasuryService.recalculate_vendor_account_ledger(old_acc)
+                TreasuryService.sync_vendor_due_balances(old_acc)
+            TreasuryService.recalculate_vendor_account_ledger(account)
+            TreasuryService.sync_vendor_due_balances(account)
 
         # 5. Build structured change diff for timeline & audit
         changes = []
@@ -709,6 +715,7 @@ class PurchaseOrderService:
                         lot.save(update_fields=['quantity'])
 
         # 2. Reverse vendor financial balance ONLY if actively invoiced (unreversed)
+        account_to_sync = None
         if was_invoiced:
             account = VendorAccount.get_or_create_for_supplier(order.supplier)
             account = VendorAccount.objects.select_for_update().get(pk=account.pk)
@@ -722,6 +729,7 @@ class PurchaseOrderService:
             # 3. Delete installments & vendor transactions
             VendorInstallment.objects.filter(transaction__purchase_order=order).delete()
             order.vendor_transactions.all().delete()
+            account_to_sync = account
 
         # 4. Delete inventory memo
         if order.memo:
@@ -743,6 +751,10 @@ class PurchaseOrderService:
         )
 
         order.delete()
+        if account_to_sync is not None:
+            from treasury.services import TreasuryService
+            TreasuryService.recalculate_vendor_account_ledger(account_to_sync)
+            TreasuryService.sync_vendor_due_balances(account_to_sync)
         return True
 
     @classmethod
@@ -907,6 +919,8 @@ class PurchaseOrderService:
         order.financial_posted = True
         order.financial_posted_at = order.financial_posted_at or now_dt
         order.save(update_fields=['invoiced_at', 'financial_posted', 'financial_posted_at'])
+        from treasury.services import TreasuryService
+        TreasuryService.sync_vendor_due_balances(account)
         return tx
 
     @staticmethod
@@ -1026,6 +1040,8 @@ class PurchaseOrderService:
         order.financial_posted = False
         order.financial_posted_at = None
         order.save(update_fields=['invoiced_at', 'financial_posted', 'financial_posted_at'])
+        from treasury.services import TreasuryService
+        TreasuryService.sync_vendor_due_balances(account)
         return True
 
     @staticmethod
@@ -1696,6 +1712,11 @@ class PurchaseReturnOrderService:
         return_order.financial_posted = True
         return_order.financial_posted_at = return_order.financial_posted_at or now_dt
         return_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        from treasury.services import TreasuryService
+        TreasuryService.sync_vendor_due_balances(
+            account,
+            legacy_debit_delta=return_order.grand_total if not return_order.purchase_order_id else Decimal('0.00'),
+        )
         return tx
 
     @staticmethod
@@ -1798,6 +1819,8 @@ class PurchaseReturnOrderService:
         return_order.financial_posted = False
         return_order.financial_posted_at = None
         return_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        from treasury.services import TreasuryService
+        TreasuryService.sync_vendor_due_balances(account)
         return True
 
     @staticmethod
@@ -1898,15 +1921,24 @@ class PurchaseReturnOrderService:
                             f"(الكمية الأصلية: {orig_item.quantity:,.0f}، المرتجع سابقاً: {returned_so_far:,.0f})"
                         )
 
+            disc_pct = Decimal(str(itm.get('discount_percentage', 0)))
+            disc_amt = Decimal('0.00')
+            if orig_item:
+                disc_pct = orig_item.discount_percentage or Decimal('0.00')
+                if disc_pct <= Decimal('0.00') and (orig_item.discount_amount or Decimal('0.00')) > Decimal('0.00') and orig_item.quantity > Decimal('0.00'):
+                    disc_amt = ((orig_item.discount_amount * qty) / orig_item.quantity).quantize(Decimal('0.01'))
+
             PurchaseReturnOrderItem.objects.create(
                 return_order=return_order,
                 original_item=orig_item,
                 item_order=idx,
                 product=itm['product'],
                 quantity=qty,
-                unit_price=Decimal(str(itm['unit_price'])),
+                unit_price=orig_item.unit_price if orig_item else Decimal(str(itm['unit_price'])),
                 product_batch_number=itm.get('batch_number', ''),
                 product_expiry_date=itm.get('expiry_date') or None,
+                discount_percentage=disc_pct,
+                discount_amount=disc_amt,
                 tax_percentage=Decimal(str(itm.get('tax_percentage', 0)))
             )
 
@@ -2042,6 +2074,13 @@ class PurchaseReturnOrderService:
                 lk = (product.id, batch)
                 new_lot_qty[lk] = new_lot_qty.get(lk, Decimal('0.00')) + qty
 
+            disc_pct = Decimal(str(itm.get('discount_percentage', 0)))
+            disc_amt = Decimal('0.00')
+            if orig_item:
+                disc_pct = orig_item.discount_percentage or Decimal('0.00')
+                if disc_pct <= Decimal('0.00') and (orig_item.discount_amount or Decimal('0.00')) > Decimal('0.00') and orig_item.quantity > Decimal('0.00'):
+                    disc_amt = ((orig_item.discount_amount * qty) / orig_item.quantity).quantize(Decimal('0.01'))
+
             normalized_items.append({
                 'original_item': orig_item,
                 'item_order': idx,
@@ -2050,6 +2089,8 @@ class PurchaseReturnOrderService:
                 'unit_price': unit_price,
                 'batch_number': batch,
                 'expiry_date': expiry,
+                'discount_percentage': disc_pct,
+                'discount_amount': disc_amt,
                 'tax_percentage': tax_pct,
             })
 
@@ -2101,6 +2142,8 @@ class PurchaseReturnOrderService:
                 unit_price=itm['unit_price'],
                 product_batch_number=itm['batch_number'],
                 product_expiry_date=itm['expiry_date'],
+                discount_percentage=itm.get('discount_percentage', Decimal('0.00')),
+                discount_amount=itm.get('discount_amount', Decimal('0.00')),
                 tax_percentage=itm['tax_percentage'],
             )
         return_order.recalculate_totals()
@@ -2164,6 +2207,8 @@ class PurchaseReturnOrderService:
                 tx.debit = return_order.grand_total
                 tx.running_balance = account.current_balance
                 tx.save(update_fields=['debit', 'running_balance'])
+                from treasury.services import TreasuryService
+                TreasuryService.recalculate_vendor_account_ledger(account)
 
             if parent_order and balance_delta != Decimal('0.00'):
                 if balance_delta < Decimal('0.00'):
@@ -2192,6 +2237,12 @@ class PurchaseReturnOrderService:
                         inst.is_settled = (inst.open_amount == Decimal('0.00'))
                         inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
                         rem -= reopen
+
+            from treasury.services import TreasuryService
+            TreasuryService.sync_vendor_due_balances(
+                account,
+                legacy_debit_delta=max(Decimal('0.00'), return_order.grand_total - old_grand_total) if not return_order.purchase_order_id else Decimal('0.00'),
+            )
 
         changes = []
         if old_wh and old_wh.id != new_wh.id:
@@ -2388,57 +2439,14 @@ class PurchaseReturnOrderService:
         4. Decrements InventoryLot batch if tracked.
         5. Transitions status to delivered (خرج من المخزن).
         """
+        return_order = PurchaseReturnOrder.objects.select_for_update().get(pk=return_order.pk)
         if return_order.status not in ['approved', 'pending']:
             raise ValidationError(f"لا يمكن صرف بضاعة لمرتجع بحالة: {return_order.get_status_display()}")
 
-        # Verify sufficient stock (accounting for reserved quantities)
-        for item in return_order.items.select_related('product'):
-            stock = InventoryStock.objects.select_for_update().filter(warehouse=return_order.warehouse, product=item.product).first()
-            available = stock.qty_available if stock else Decimal('0.00')
-            if available < item.quantity:
-                raise ValidationError(
-                    f"الرصيد المتاح من الصنف '{item.product.name}' في مخزن '{return_order.warehouse.name}' غير كافٍ للإرجاع ({available:,.2f} متاح / {item.quantity:,.2f} مطلوب). (الكميات المحجوزة مستثناة من الرصيد المتاح)"
-                )
-
-        memo_number = f"MEMO-OUT-RO-{return_order.serial_num}"
-        memo = InventoryMemo.objects.create(
-            memo_number=memo_number,
-            memo_type='outward',
-            warehouse=return_order.warehouse,
-            statement=f"إذن صرف إرجاع مشتريات {return_order.order_number} للمورد {return_order.supplier.name}",
-            status='applied',
-            applied_at=timezone.now(),
-            created_by=user
-        )
-
-        for item in return_order.items.select_related('product'):
-            InventoryMemoItem.objects.create(
-                memo=memo,
-                product=item.product,
-                quantity=item.quantity,
-                unit_cost=item.unit_price,
-                batch_number=item.product_batch_number,
-                expiry_date=item.product_expiry_date
-            )
-
-            stock = InventoryStock.objects.get(warehouse=return_order.warehouse, product=item.product)
-            stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - item.quantity)
-            stock.save(update_fields=['qty_on_hand', 'updated_at'])
-
-            # Decrement batch lot if tracked
-            if item.product_batch_number:
-                lot = InventoryLot.objects.filter(stock=stock, batch_number=item.product_batch_number).first()
-                if lot:
-                    lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
-                    lot.save(update_fields=['quantity'])
-
-        return_order.memo = memo
-        return_order.dispatched_at = timezone.now()
-        return_order.stock_posted = True
-        return_order.stock_posted_at = return_order.dispatched_at
+        memo = PurchaseReturnOrderService._post_stock(return_order, user)
         return_order.status = 'delivered'
         return_order.updated_by = user
-        return_order.save(update_fields=['memo', 'dispatched_at', 'stock_posted', 'stock_posted_at', 'status', 'updated_by', 'updated_at'])
+        return_order.save(update_fields=['status', 'updated_by', 'updated_at'])
 
         from activities.models import ApprovalAuditLog
         ApprovalAuditLog.objects.create(
@@ -2475,59 +2483,20 @@ class PurchaseReturnOrderService:
         4. Reconciles open vendor installments if parent order is linked.
         5. Transitions status to settled.
         """
+        return_order = PurchaseReturnOrder.objects.select_for_update().get(pk=return_order.pk)
         if return_order.status == 'settled':
             return return_order
         if return_order.status != 'delivered':
             raise ValidationError("يجب صرف البضاعة من المخزن أولاً (Delivered) قبل الترحيل للحسابات.")
 
+        tx = PurchaseReturnOrderService._post_financials(return_order, user)
         account = VendorAccount.get_or_create_for_supplier(return_order.supplier)
-        account = VendorAccount.objects.select_for_update().get(pk=account.pk)
-        existing_tx = find_existing_purchase_return_transaction(return_order, account=account)
-        if not existing_tx:
-            new_balance = account.current_balance - return_order.grand_total
-            tx = VendorTransaction.objects.create(
-                account=account,
-                purchase_order=return_order.purchase_order,
-                transaction_type='debit',
-                reason='purchase_returns',
-                transaction_date=timezone.now().date(),
-                credit=Decimal('0.00'),
-                debit=return_order.grand_total,
-                running_balance=new_balance,
-                description=f"إشعار خصم مرتجع مشتريات {return_order.order_number} ({return_order.supplier.name})",
-                created_by=user
-            )
-            account.current_balance = new_balance
-            account.last_transaction_date = tx.transaction_date
-            account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
-        else:
-            tx = existing_tx
-            new_balance = account.current_balance
-
-        # Reconcile unpaid installments FIFO if purchase_order is linked
-        if return_order.purchase_order:
-            remaining_to_deduct = return_order.grand_total
-            for inst in VendorInstallment.objects.filter(transaction__purchase_order=return_order.purchase_order, is_settled=False).order_by('due_date'):
-                if remaining_to_deduct <= Decimal('0.00'):
-                    break
-                inst_rem = inst.open_amount
-                if remaining_to_deduct >= inst_rem:
-                    inst.closed_amount = inst.total_amount
-                    inst.open_amount = Decimal('0.00')
-                    inst.is_settled = True
-                    remaining_to_deduct -= inst_rem
-                else:
-                    inst.closed_amount += remaining_to_deduct
-                    inst.open_amount -= remaining_to_deduct
-                    remaining_to_deduct = Decimal('0.00')
-                inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
-
-        return_order.settled_at = timezone.now()
-        return_order.financial_posted = True
-        return_order.financial_posted_at = return_order.settled_at
+        new_balance = account.current_balance
         return_order.status = 'settled'
         return_order.updated_by = user
-        return_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at', 'status', 'updated_by', 'updated_at'])
+        return_order.save(update_fields=['status', 'updated_by', 'updated_at'])
+        from treasury.services import TreasuryService
+        TreasuryService.sync_vendor_due_balances(account)
 
         from activities.models import ApprovalAuditLog
         ApprovalAuditLog.objects.create(
@@ -2610,8 +2579,8 @@ class PurchaseReturnOrderService:
         """
         import re
         return_order = PurchaseReturnOrder.objects.select_for_update().get(pk=return_order.pk)
-        was_stocked = bool(return_order.memo_id) or return_order.status in ('delivered', 'settled')
-        was_settled = return_order.status == 'settled'
+        was_stocked = return_order.stock_posted or bool(return_order.memo_id) or return_order.status in ('delivered', 'settled')
+        was_settled = return_order.financial_posted or return_order.status == 'settled'
 
         # 1. Restore stock to warehouse ONLY if stock was deducted
         if was_stocked and return_order.warehouse:
@@ -2631,22 +2600,34 @@ class PurchaseReturnOrderService:
                         lot.quantity += item.quantity
                         lot.save(update_fields=['quantity'])
 
-        # 2. Reverse vendor financial balance ONLY if settled (exact order_number token match to avoid prefix collisions)
+        # 2. Reverse vendor financial balance ONLY if settled/financially posted (FK lookup first, token regex fallback)
+        account_to_sync = None
         if was_settled:
             account = VendorAccount.get_or_create_for_supplier(return_order.supplier)
             account = VendorAccount.objects.select_for_update().get(pk=account.pk)
             account.current_balance += return_order.grand_total
             account.save(update_fields=['current_balance', 'updated_at'])
 
-            token_pat = re.compile(r'(^|[^\dA-Za-z])' + re.escape(return_order.order_number) + r'($|[^\dA-Za-z])')
-            candidate_txs = VendorTransaction.objects.filter(
-                account=account,
-                reason__in=['purchase_return', 'purchase_returns'],
-                description__contains=return_order.order_number
+            matched_ids = list(
+                VendorTransaction.objects.filter(
+                    account=account,
+                    purchase_return_order=return_order,
+                    reason__in=['purchase_return', 'purchase_returns'],
+                ).values_list('id', flat=True)
             )
-            matched_ids = [t.id for t in candidate_txs if token_pat.search(t.description or '')]
+            if not matched_ids:
+                token_pat = re.compile(r'(^|[^\dA-Za-z])' + re.escape(return_order.order_number) + r'($|[^\dA-Za-z])')
+                candidate_txs = VendorTransaction.objects.filter(
+                    account=account,
+                    reason__in=['purchase_return', 'purchase_returns'],
+                    description__contains=return_order.order_number
+                )
+                matched_ids = [t.id for t in candidate_txs if token_pat.search(t.description or '')]
             if matched_ids:
                 VendorTransaction.objects.filter(id__in=matched_ids).delete()
+                from treasury.services import TreasuryService
+                TreasuryService.recalculate_vendor_account_ledger(account)
+            account_to_sync = account
 
             # Restore VendorInstallment allocations on parent purchase_order if linked
             if return_order.purchase_order_id:
@@ -2684,6 +2665,9 @@ class PurchaseReturnOrderService:
         )
 
         return_order.delete()
+        if account_to_sync is not None:
+            from treasury.services import TreasuryService
+            TreasuryService.sync_vendor_due_balances(account_to_sync)
         return True
 
 

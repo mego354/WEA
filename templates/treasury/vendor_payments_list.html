@@ -197,6 +197,12 @@
                                     </a>
                                     {% endif %}
                                     {% if not p.is_reversed %}
+                                        {% if request.user|has_permission:'treasury:payments/edit' %}
+                                        <a href="{% url 'vendor_payment_edit' p.id %}" class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#178c8c] flex items-center gap-2">
+                                            <span class="material-symbols-outlined text-base text-[#27bebe]">edit</span>
+                                            <span>تعديل السند</span>
+                                        </a>
+                                        {% endif %}
                                         {% if request.user|has_permission:'treasury:payments/reverse' or request.user|has_permission:'treasury:transactions/reverse' %}
                                         <button type="button" onclick="openReversePaymentModal('{% url 'vendor_payment_reverse' p.id %}', '#{{ p.serial_num }}', '{{ p.amount|floatformat:2 }}')"
                                                 class="w-full text-right px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2">

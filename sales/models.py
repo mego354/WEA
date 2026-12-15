@@ -202,6 +202,12 @@ class SalesOrder(models.Model):
         }
         return mapping.get(self.payment_status, 'bg-slate-100 text-slate-700 border-slate-300')
 
+    @staticmethod
+    def eligible_return_q():
+        """Q filter for SalesReturnOrders that financially reduce a SalesOrder's remaining balance."""
+        from django.db.models import Q
+        return Q(status__in=['settled', 'delivered', 'approved']) | Q(status='pending', financial_posted=True)
+
     @classmethod
     def hydrate_payment_totals(cls, orders):
         """
@@ -222,8 +228,8 @@ class SalesOrder(models.Model):
         )
         ret_map = dict(
             SalesReturnOrder.objects.filter(
+                cls.eligible_return_q(),
                 sales_order_id__in=order_ids,
-                status__in=['settled', 'delivered', 'approved'],
             )
             .values('sales_order_id')
             .annotate(total=Sum('grand_total'))
@@ -284,8 +290,8 @@ class SalesOrder(models.Model):
         )
         ret_by_order = dict(
             SalesReturnOrder.objects.filter(
+                cls.eligible_return_q(),
                 sales_order_id__in=order_ids_subq,
-                status__in=['settled', 'delivered', 'approved'],
             )
             .values('sales_order_id')
             .annotate(total=Sum('grand_total'))
@@ -337,8 +343,8 @@ class SalesOrder(models.Model):
         )
         returned_subq = (
             SalesReturnOrder.objects.filter(
+                cls.eligible_return_q(),
                 sales_order=OuterRef('pk'),
-                status__in=['settled', 'delivered', 'approved'],
             )
             .values('sales_order')
             .annotate(total=Sum('grand_total'))
@@ -383,11 +389,11 @@ class SalesOrder(models.Model):
 
     @property
     def total_returned(self):
-        """Total value of approved/delivered/settled sales returns linked to this order."""
+        """Total value of approved/delivered/settled or financially-posted sales returns linked to this order."""
         annotated = getattr(self, '_annotated_total_returned', None)
         if annotated is not None:
             return annotated
-        res = self.return_orders.filter(status__in=['settled', 'delivered', 'approved']).aggregate(
+        res = self.return_orders.filter(self.eligible_return_q()).aggregate(
             total=models.Sum('grand_total')
         )['total']
         return res or Decimal('0.00')
@@ -426,7 +432,7 @@ class SalesOrder(models.Model):
     def is_overdue(self):
         if not self.due_date:
             return False
-        return self.due_date < timezone.now().date() and self.outstanding_balance > Decimal('0.00')
+        return self.due_date < timezone.localdate() and self.outstanding_balance > Decimal('0.00')
 
     def recalculate_totals(self):
         """Calculates accurate financial breakdown from line items and discounts matching Purchases."""
@@ -610,13 +616,35 @@ class SalesReturnOrder(models.Model):
         super().save(*args, **kwargs)
 
     def recalculate_totals(self):
-        items = self.items.all()
-        self.items_count = items.count()
+        items = list(self.items.all())
+        self.items_count = len(items)
         self.items_quantity = sum((item.quantity for item in items), Decimal('0.00'))
         self.subtotal = sum((item.subtotal for item in items), Decimal('0.00'))
-        self.discount_total = sum((item.discount_amount for item in items), Decimal('0.00'))
-        self.tax_amount = sum((item.tax_amount for item in items), Decimal('0.00'))
-        self.grand_total = sum((item.total for item in items), Decimal('0.00'))
+        items_disc = sum((item.discount_amount for item in items), Decimal('0.00'))
+        items_tax = sum((item.tax_amount for item in items), Decimal('0.00'))
+
+        after_items_disc = max(Decimal('0.00'), self.subtotal - items_disc)
+        prorated_custom_disc = Decimal('0.00')
+        if self.sales_order_id and self.sales_order:
+            so = self.sales_order
+            so_custom_pct = Decimal(str(so.custom_discount_percentage or '0'))
+            so_custom_amt = Decimal(str(so.custom_discount_amount or '0'))
+            so_after_items = max(
+                Decimal('0.00'),
+                (so.subtotal or Decimal('0.00')) - (so.items_discount_total or Decimal('0.00')),
+            )
+            if so_custom_pct > Decimal('0.00'):
+                prorated_custom_disc = (after_items_disc * (so_custom_pct / Decimal('100.0'))).quantize(Decimal('0.01'))
+            elif so_custom_amt > Decimal('0.00') and so_after_items > Decimal('0.00'):
+                prorated_custom_disc = min(
+                    after_items_disc,
+                    (after_items_disc * so_custom_amt / so_after_items).quantize(Decimal('0.01')),
+                )
+
+        self.discount_total = items_disc + prorated_custom_disc
+        after_all_disc = max(Decimal('0.00'), after_items_disc - prorated_custom_disc)
+        self.tax_amount = items_tax
+        self.grand_total = after_all_disc + self.tax_amount
         self.save(update_fields=['items_count', 'items_quantity', 'subtotal', 'discount_total', 'tax_amount', 'grand_total'])
 
     @property

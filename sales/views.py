@@ -22,7 +22,7 @@ from .models import (
     SalesReturnOrder, SalesReturnOrderItem
 )
 from .services import (
-    SalesOrderService, CollectionService,
+    CustomerAccountService, SalesOrderService, CollectionService,
     SalesReturnOrderService, build_sales_return_timeline
 )
 from master_data.search_utils import (
@@ -1183,29 +1183,6 @@ def collections_list(request):
     return render(request, 'sales/collections_list.html', context)
 
 
-@require_permission(['sales:collections/reverse', 'treasury:transactions/reverse'])
-def collection_reverse(request, pk):
-    """POST-only endpoint to reverse an immutable Collection atomically."""
-    if request.method != 'POST':
-        return JsonResponse({'error': 'يجب استخدام POST لتنفيذ عكس السند.'}, status=405)
-    is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
-    collection = Collection.objects.select_related('customer', 'vault', 'sales_order').filter(pk=pk).first()
-    if collection is None:
-        if is_super:
-            from django.http import Http404
-            raise Http404("سند التحصيل غير موجود.")
-        return render_forbidden_response(request, "لا يمكنك عكس هذا السند خارج نطاق منطقتك أو صلاحياتك.")
-    if not can_user_access_object(request.user, collection, 'manage'):
-        return render_forbidden_response(request, "لا يمكنك عكس هذا السند خارج نطاق منطقتك أو صلاحياتك.")
-    reason = request.POST.get('reason', '').strip()
-    try:
-        CollectionService.reverse_collection(collection, request.user, reason=reason, action_label='reverse', request=request)
-        messages.success(request, f"تم عكس سند التحصيل #{collection.serial_num} وإعادة تسوية الخزنة وحساب العميل بنجاح.")
-    except ValidationError as e:
-        messages.error(request, str(e.message if hasattr(e, 'message') else e))
-    return redirect('collections_list')
-
-
 @require_permission('sales:collections/edit')
 def collection_edit(request, pk):
     """
@@ -1708,24 +1685,36 @@ def accounting_customers_list(request):
         .select_related('customer', 'customer__area', 'customer__brick')
     ).order_by('-effective_balance', '-id')
 
+    all_accounts_for_metrics = list(flat_qs.only('id', 'customer_id', 'current_balance', 'overdue_balance', 'due_this_month_balance'))
+    due_metrics_map = CustomerAccountService.compute_accounts_due_metrics(all_accounts_for_metrics)
+
     acc_agg = flat_qs.aggregate(
         total_customers=Count('id'),
         total_receivable=Sum('effective_balance', filter=Q(effective_balance__gt=0)),
         net_balance=Sum('effective_balance'),
-        total_overdue=Sum('overdue_balance', filter=Q(overdue_balance__gt=0)),
         total_credit_limit=Sum('credit_limit'),
+    )
+    total_overdue_calc = sum(
+        (m['overdue_balance'] for m in due_metrics_map.values() if m['overdue_balance'] > Decimal('0.00')),
+        Decimal('0.00'),
     )
     account_stats = {
         'total_customers': acc_agg['total_customers'] or 0,
         'total_receivable': acc_agg['total_receivable'] or Decimal('0.00'),
         'net_balance': acc_agg['net_balance'] or Decimal('0.00'),
-        'total_overdue': acc_agg['total_overdue'] or Decimal('0.00'),
+        'total_overdue': total_overdue_calc,
         'total_credit_limit': acc_agg['total_credit_limit'] or Decimal('0.00'),
     }
 
     paginator, page_obj = paginate_queryset(
         request, flat_qs, default_per_page=25, max_per_page=100, total_count=account_stats['total_customers']
     )
+    page_accounts = list(page_obj.object_list)
+    for acc in page_accounts:
+        m = due_metrics_map.get(acc.id)
+        if m:
+            acc.overdue_balance = m['overdue_balance']
+            acc.due_this_month_balance = m['due_this_month_balance']
     customers = get_bounded_select_options(
         f_state['scoped_customers_qs'],
         selected_id=f_state['customer_id'],
@@ -1733,7 +1722,7 @@ def accounting_customers_list(request):
     )
 
     context = {
-        'accounts': page_obj.object_list,
+        'accounts': page_accounts,
         'page_obj': page_obj,
         'paginator': paginator,
         'customers': customers,
@@ -1765,6 +1754,13 @@ def accounting_customers_export(request):
         CustomerAccount.objects.filter(id__in=qs.values('id'))
         .select_related('customer', 'customer__area', 'customer__brick')
     ).order_by('-effective_balance', '-id')
+    export_accounts = list(flat_qs)
+    due_metrics_map = CustomerAccountService.compute_accounts_due_metrics(export_accounts)
+    for acc in export_accounts:
+        m = due_metrics_map.get(acc.id)
+        if m:
+            acc.overdue_balance = m['overdue_balance']
+            acc.due_this_month_balance = m['due_this_month_balance']
 
     columns = [
         {'header': 'كود العميل', 'key': lambda a: a.customer.code or '', 'width': 16, 'align': 'center'},
@@ -1779,7 +1775,7 @@ def accounting_customers_export(request):
         {'header': 'تاريخ آخر معاملة', 'key': lambda a: a.last_transaction_date.strftime('%Y-%m-%d') if a.last_transaction_date else '', 'width': 18, 'align': 'center'},
     ]
     return export_to_excel_response(
-        flat_qs,
+        export_accounts,
         columns,
         filename="customer_accounts_export",
         sheet_title="حسابات العملاء",
@@ -2665,7 +2661,8 @@ def sales_return_order_detail(request, pk):
         return_order.status == 'delivered'
     )
     can_cancel = (
-        (has_perm_or_admin(request.user, 'sales:returns/delete') or return_order.created_by_id == request.user.id) and
+        has_perm_or_admin(request.user, 'sales:returns/cancel') and
+        can_user_access_object(request.user, return_order, 'manage') and
         return_order.status in ['pending', 'approved']
     )
 
@@ -3058,12 +3055,20 @@ def sales_order_return_details_api(request, order_id):
     if not can_user_access_object(request.user, order, 'view'):
         return JsonResponse({'error': 'غير مصرح لك بعرض تفاصيل هذا الطلب.'}, status=403)
 
-    items_data = []
-    for itm in order.items.select_related('product').all():
-        ret_sum = SalesReturnOrderItem.objects.filter(
+    order_items = list(order.items.select_related('product').all())
+    ret_qty_map = dict(
+        SalesReturnOrderItem.objects.filter(
             order__sales_order=order,
-            original_item=itm
-        ).exclude(order__status__in=['cancelled', 'rejected']).aggregate(s=Sum('quantity'))['s'] or Decimal('0.00')
+            original_item_id__in=[itm.id for itm in order_items],
+        )
+        .exclude(order__status__in=['cancelled', 'rejected'])
+        .values('original_item_id')
+        .annotate(s=Sum('quantity'))
+        .values_list('original_item_id', 's')
+    )
+    items_data = []
+    for itm in order_items:
+        ret_sum = ret_qty_map.get(itm.id) or Decimal('0.00')
         rem_qty = max(Decimal('0.00'), itm.quantity - ret_sum)
         items_data.append({
             'item_id': itm.id,
@@ -3197,11 +3202,13 @@ def sales_orders_search_api(request):
         cust_obj = get_scoped_queryset(Contact.objects.filter(id=int(customer_id), is_customer=True), request.user, 'contact').first()
         if cust_obj:
             acc = CustomerAccount.get_or_create_for_customer(cust_obj)
+            m = CustomerAccountService.compute_accounts_due_metrics([acc]).get(acc.id, {})
             customer_balance_payload = {
                 'customer_id': cust_obj.id,
                 'customer_name': cust_obj.name,
-                'current_balance': f"{(acc.current_balance or Decimal('0.00')):.2f}",
-                'overdue_balance': f"{(acc.overdue_balance or Decimal('0.00')):.2f}",
+                'current_balance': f"{(m.get('effective_balance', acc.current_balance) or Decimal('0.00')):.2f}",
+                'overdue_balance': f"{(m.get('overdue_balance', acc.overdue_balance) or Decimal('0.00')):.2f}",
+                'due_this_month_balance': f"{(m.get('due_this_month_balance', acc.due_this_month_balance) or Decimal('0.00')):.2f}",
                 'credit_limit': f"{(acc.credit_limit or Decimal('0.00')):.2f}",
             }
 
@@ -3274,11 +3281,13 @@ def sales_customer_balance_api(request, pk):
     if not can_user_access_object(request.user, customer, 'view'):
         return JsonResponse({'error': 'غير مصرح لك بعرض رصيد هذا العميل.'}, status=403)
     acc = CustomerAccount.get_or_create_for_customer(customer)
+    m = CustomerAccountService.compute_accounts_due_metrics([acc]).get(acc.id, {})
     return JsonResponse({
         'customer_id': customer.id,
         'customer_name': customer.name,
-        'current_balance': f"{(acc.current_balance or Decimal('0.00')):.2f}",
-        'overdue_balance': f"{(acc.overdue_balance or Decimal('0.00')):.2f}",
+        'current_balance': f"{(m.get('effective_balance', acc.current_balance) or Decimal('0.00')):.2f}",
+        'overdue_balance': f"{(m.get('overdue_balance', acc.overdue_balance) or Decimal('0.00')):.2f}",
+        'due_this_month_balance': f"{(m.get('due_this_month_balance', acc.due_this_month_balance) or Decimal('0.00')):.2f}",
         'credit_limit': f"{(acc.credit_limit or Decimal('0.00')):.2f}",
         'last_transaction_date': acc.last_transaction_date.isoformat() if acc.last_transaction_date else '',
     })

@@ -61,8 +61,11 @@ AUDIT_ACTION_MAP = {
     'PURCHASE_RETURN_CREATED': ('purchases.return_created', 'purchases.PurchaseReturnOrder', 'purchase_return_order_detail', 'purchase_return_orders_list'),
     'PURCHASE_RETURN_APPROVED': ('purchases.return_approved', 'purchases.PurchaseReturnOrder', 'purchase_return_order_detail', 'purchase_return_orders_list'),
     'PURCHASE_RETURN_REJECTED': ('purchases.return_rejected', 'purchases.PurchaseReturnOrder', 'purchase_return_order_detail', 'purchase_return_orders_list'),
+    'PURCHASE_RETURN_DELETED': ('purchases.return_deleted', 'purchases.PurchaseReturnOrder', None, 'purchase_return_orders_list'),
     # Treasury
     'VENDOR_PAYMENT_CREATED': ('treasury.vendor_payment_recorded', 'treasury.VendorPayment', None, 'vendor_payments_list'),
+    'VENDOR_PAYMENT_UPDATED': ('treasury.vendor_payment_updated', 'treasury.VendorPayment', None, 'vendor_payments_list'),
+    'VENDOR_PAYMENT_REVERSED': ('treasury.vendor_payment_reversed', 'treasury.VendorPayment', None, 'vendor_payments_list'),
     'VAULT_TRANSFER': ('treasury.vault_transfer', 'treasury.Vault', 'vault_detail', 'vaults_list'),
     'VAULT_DEPOSIT': ('treasury.vault_deposit_withdraw', 'treasury.Vault', 'vault_detail', 'vaults_list'),
     'VAULT_WITHDRAWAL': ('treasury.vault_deposit_withdraw', 'treasury.Vault', 'vault_detail', 'vaults_list'),

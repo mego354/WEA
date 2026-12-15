@@ -525,6 +525,8 @@ class SecurityAuditLog(models.Model):
         'TREASURY_RECEIPT': {'ar': 'سند قبض / تحصيل نقدية', 'en': 'Treasury Receipt'},
         'TREASURY_PAYMENT': {'ar': 'سند صرف نقدية', 'en': 'Treasury Payment'},
         'VENDOR_PAYMENT_CREATED': {'ar': 'تسجيل سند صرف لمورد', 'en': 'Vendor Payment Created'},
+        'VENDOR_PAYMENT_UPDATED': {'ar': 'تعديل سند صرف لمورد', 'en': 'Vendor Payment Updated'},
+        'VENDOR_PAYMENT_REVERSED': {'ar': 'عكس وإلغاء سند صرف لمورد', 'en': 'Vendor Payment Reversed'},
         'COLLECTION_CREATED': {'ar': 'تسجيل سند تحصيل من عميل', 'en': 'Customer Collection Created'},
         'COLLECTION_UPDATED': {'ar': 'تعديل سند تحصيل عميل', 'en': 'Customer Collection Updated'},
         'COLLECTION_REVERSED': {'ar': 'عكس وإلغاء سند تحصيل عميل', 'en': 'Customer Collection Reversed'},

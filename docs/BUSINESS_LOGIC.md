@@ -514,3 +514,20 @@ All 8 standalone operational/financial reports (`reports/services.py`, `reports/
   - Single-representative reports omit the redundant breakdown table.
   - **Non-additive overall totals**: The `summary_row` displays true deduplicated overall totals (`working_days`, `eligible_accounts`, `visited_accounts`, `coverage_pct`), accompanied by an explicit Arabic footnote explaining why per-rep sums may differ from deduplicated team totals on shared bricks/accounts.
 - **ReportDefinition Defaults**: Editing a `ReportDefinition` in `/settings/reports/<pk>/edit/` preserves existing `default_filters` (`period`, `account_status`) unless explicitly changed, and `ReportDefinition.clean()` validates both keys and values.
+
+---
+
+## Authoritative Overdue Debt, Return Valuation, Collection Delete-Only & Vendor Payment Editing
+
+- **Authoritative Customer & Vendor Overdue Balances**:
+  - `CustomerAccountService.compute_accounts_due_metrics` / `sync_account_due_balances` and `TreasuryService.compute_vendor_due_metrics` / `sync_vendor_due_balances` calculate `overdue_balance` (`المديونية المتأخرة`) and `due_this_month_balance` using `timezone.localdate()` (`Africa/Cairo`), posted dated orders (`due_date < localdate()` for overdue; `localdate() <= due_date <= month_end` for due-this-month), minus active collections/payments and eligible returns (`SalesOrder.eligible_return_q()` / `PurchaseOrder.eligible_return_q()` including `pending` returns with `financial_posted=True`), with FIFO allocation of unallocated account-level credits/debits.
+  - **Legacy Imported Balances (Option C)**: Unbacked opening/imported balances without dated orders preserve their imported `overdue_balance` / `due_this_month_balance` and reduce directly as subsequent returns, collections, payments, or settlements are posted, always bounded by `max(0, effective_balance)`.
+  - Computed live in bulk (zero N+1) across customer/vendor account lists, Excel exports, `/home/` KPI cards & rep sunbursts, Reports Engine, contact detail, and balance APIs, and synchronized on every mutation.
+- **Discounted Return Valuation & Return Deletion Integrity**:
+  - `SalesReturnOrder.recalculate_totals()` and `PurchaseReturnOrder.recalculate_totals()` prorate parent order-level `custom_discount_percentage` / `custom_discount_amount` onto returned items; `PurchaseReturnOrderItem` stores `discount_percentage` and `discount_amount` copied from `PurchaseOrderItem` when linked.
+  - `delete_return_order` checks `financial_posted` / `stock_posted` (not only `status == 'settled'`), looks up ledger transactions by FK first, recalculates `VendorTransaction.running_balance` via `TreasuryService.recalculate_vendor_account_ledger`, and syncs overdue metrics after deletion.
+- **Collections — Delete-Only (`حذف`)**:
+  - `collection_reverse` (`/sales/collections/<pk>/reverse/`) and `sales:collections/reverse` have been removed. Collection removal uses `POST /sales/collections/<pk>/delete/` (`sales:collections/delete`) exclusively, executing an atomic audited financial reversal (`is_reversed=True`, `COLLECTION_DELETED`, reversing vault/customer/order/overdue balances without physical deletion).
+- **Vendor Payments — Full Editing (`TreasuryService.update_vendor_payment`)**:
+  - Active (non-reversed) `VendorPayment`s can be edited via `/treasury/payments/<pk>/edit/` (perm `treasury:payments/edit`, ERP-UI-only; `supplier` remains locked). Supports modifying `purchase_order` (PO A → PO B, PO → free, free → PO), `vault`, `amount`, `payment_date`, `payment_method`, `reference_number`, `notes`, and attachments.
+  - Atomically locks payment, vaults, POs, `VendorAccount`, and `VendorInstallment`s in canonical order, validates PO remaining capacity (excluding current payment), enforces `treasury:payments/allow_vault_balance_exceeding` (`EXPLICIT_ROLE_ONLY_PERMISSIONS`), rolls back & reallocates `Settlement`s, recalculates `VendorTransaction.running_balance`, syncs `VendorAccount.overdue_balance`, and logs `VENDOR_PAYMENT_UPDATED`.

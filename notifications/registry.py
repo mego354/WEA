@@ -265,8 +265,18 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'default_delivery_mode': 'record_owner_only',
         'default_roles': ['superadmin', 'accountant'],
     },
+    {
+        'code': 'purchases.return_deleted',
+        'module': 'purchases',
+        'name_ar': 'حذف مرتجع مشتريات',
+        'target_model': 'purchasereturnorder',
+        'required_permission': 'purchases:returns/list',
+        'default_severity': 'danger',
+        'default_delivery_mode': 'all_in_scope',
+        'default_roles': ['superadmin', 'accountant'],
+    },
 
-    # --- 3. TREASURY (9 events) ---
+    # --- 3. TREASURY ---
     {
         'code': 'treasury.vendor_payment_recorded',
         'module': 'treasury',
@@ -274,6 +284,26 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'target_model': 'vendorpayment',
         'required_permission': 'treasury:payments/list',
         'default_severity': 'info',
+        'default_delivery_mode': 'all_in_scope',
+        'default_roles': ['superadmin', 'accountant'],
+    },
+    {
+        'code': 'treasury.vendor_payment_updated',
+        'module': 'treasury',
+        'name_ar': 'تعديل سند صرف مورد',
+        'target_model': 'vendorpayment',
+        'required_permission': 'treasury:payments/list',
+        'default_severity': 'warning',
+        'default_delivery_mode': 'all_in_scope',
+        'default_roles': ['superadmin', 'accountant'],
+    },
+    {
+        'code': 'treasury.vendor_payment_reversed',
+        'module': 'treasury',
+        'name_ar': 'عكس سند صرف مورد',
+        'target_model': 'vendorpayment',
+        'required_permission': 'treasury:payments/list',
+        'default_severity': 'danger',
         'default_delivery_mode': 'all_in_scope',
         'default_roles': ['superadmin', 'accountant'],
     },

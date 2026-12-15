@@ -168,7 +168,12 @@ class VendorPayment(models.Model):
     reversal_reason = models.TextField(blank=True, default='', verbose_name="سبب العكس")
     debit_transaction = models.OneToOneField(VendorTransaction, on_delete=models.SET_NULL, null=True, blank=True, related_name="vendor_payment", verbose_name="قيد المدين بالحسابات")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="المسئول")
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name="updated_vendor_payments", verbose_name="آخر تعديل بواسطة"
+    )
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإنشاء")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="تاريخ آخر تعديل")
 
     class Meta:
         verbose_name = "سند صرف مورد"

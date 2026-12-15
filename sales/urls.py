@@ -18,7 +18,6 @@ urlpatterns = [
     path('collections/create/', views.collection_create, name='collection_create'),
     path('collections/<int:pk>/edit/', views.collection_edit, name='collection_edit'),
     path('collections/<int:pk>/delete/', views.collection_delete, name='collection_delete'),
-    path('collections/<int:pk>/reverse/', views.collection_reverse, name='collection_reverse'),
     path('customers/', views.sales_customers_list, name='sales_customers_list'),
     path('customers/create/', views.sales_customer_create, name='sales_customer_create'),
     path('customers/<int:pk>/', views.sales_customer_detail, name='sales_customer_detail'),

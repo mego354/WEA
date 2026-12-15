@@ -5,6 +5,7 @@ urlpatterns = [
     path('payments/', views.vendor_payments_list, name='vendor_payments_list'),
     path('payments/export/', views.vendor_payments_export, name='vendor_payments_export'),
     path('payments/create/', views.vendor_payment_create, name='vendor_payment_create'),
+    path('payments/<int:pk>/edit/', views.vendor_payment_edit, name='vendor_payment_edit'),
     path('payments/<int:pk>/reverse/', views.vendor_payment_reverse, name='vendor_payment_reverse'),
     path('vendors/', views.accounting_vendors_list, name='accounting_vendors_list'),
     path('api/vendors/<int:pk>/balance/', views.treasury_vendor_balance_api, name='treasury_vendor_balance_api'),

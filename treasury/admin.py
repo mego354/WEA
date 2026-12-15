@@ -38,6 +38,7 @@ class VaultAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     )
     list_filter = ('vault_type', 'is_active')
     search_fields = ('name', 'serial_num')
+    readonly_fields = ('current_balance', 'created_at')
     inlines = [VaultTransactionInline]
 
     def vault_type_badge(self, obj):

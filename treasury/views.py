@@ -355,8 +355,146 @@ def vendor_payment_create(request):
     return render(request, 'treasury/vendor_payment_create.html', context)
 
 
+@require_permission('treasury:payments/edit')
+def vendor_payment_edit(request, pk):
+    """
+    Edit an active (non-reversed) VendorPayment across all supported fields including
+    changing the linked PurchaseOrder via live smart search, vault, amount, date,
+    payment method, reference number, notes, and attachments. Supplier remains locked.
+    """
+    from purchases.models import PurchaseReturnOrder
+
+    is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
+    payment = (
+        VendorPayment.objects.select_related('supplier', 'vault', 'purchase_order', 'created_by')
+        .filter(pk=pk)
+        .first()
+    )
+    if payment is None:
+        if is_super:
+            from django.http import Http404
+            raise Http404("سند الصرف غير موجود.")
+        return render_forbidden_response(request, "لا يمكنك تعديل هذا السند خارج نطاق اختصاصك أو صلاحياتك.")
+    if not can_user_access_object(request.user, payment, 'manage'):
+        return render_forbidden_response(request, "لا يمكنك تعديل هذا السند خارج نطاق اختصاصك أو صلاحياتك.")
+
+    if payment.is_reversed or payment.status == 'reversed':
+        messages.error(request, f"لا يمكن تعديل سند الصرف #{payment.serial_num} لأنه معكوس / ملغى بالفعل.")
+        return redirect('vendor_payments_list')
+
+    can_exceed_vault_balance = has_explicit_role_permission(
+        request.user, TreasuryService.VAULT_BALANCE_EXCEEDING_PERM
+    )
+    vaults = list(ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury'))
+    if payment.vault and not any(v.id == payment.vault_id for v in vaults):
+        vaults.insert(0, payment.vault)
+
+    current_po_info = None
+    if payment.purchase_order_id:
+        po = payment.purchase_order
+        other_paid = (
+            VendorPayment.objects.filter(purchase_order=po, status='cleared', is_reversed=False)
+            .exclude(pk=payment.pk)
+            .aggregate(s=Sum('amount'))['s']
+            or Decimal('0.00')
+        )
+        returned_so_far = (
+            PurchaseReturnOrder.objects.filter(PurchaseOrder.eligible_return_q(), purchase_order=po)
+            .aggregate(s=Sum('grand_total'))['s']
+            or Decimal('0.00')
+        )
+        eff_rem = max(Decimal('0.00'), (po.grand_total or Decimal('0.00')) - other_paid - returned_so_far)
+        current_po_info = {
+            'id': po.id,
+            'order_number': po.order_number,
+            'grand_total': po.grand_total or Decimal('0.00'),
+            'other_paid': other_paid,
+            'total_returned': returned_so_far,
+            'effective_remaining': eff_rem,
+            'due_date': po.due_date.isoformat() if po.due_date else '',
+        }
+
+    if request.method == 'POST':
+        vault_id = request.POST.get('vault')
+        amount_str = request.POST.get('amount')
+        payment_date_str = request.POST.get('payment_date') or None
+        payment_method = request.POST.get('payment_method', payment.payment_method)
+        reference_number = request.POST.get('reference_number', '')
+        notes = request.POST.get('notes', '')
+        reason = request.POST.get('reason', '').strip()
+        po_id = (request.POST.get('purchase_order') or '').strip()
+
+        if not vault_id or not amount_str:
+            messages.error(request, "يرجى تحديد الخزنة ومبلغ السداد.")
+            return redirect('vendor_payment_edit', pk=payment.pk)
+
+        target_vault = Vault.objects.filter(pk=vault_id, is_active=True).first()
+        if not target_vault:
+            messages.error(request, "الخزنة المحددة غير موجودة أو معطلة.")
+            return redirect('vendor_payment_edit', pk=payment.pk)
+        if target_vault.pk != payment.vault_id and not can_user_access_object(request.user, target_vault, 'withdraw'):
+            return render_forbidden_response(request, "لا يمكنك تحويل الصرف إلى خزنة خارج نطاق صلاحياتك.")
+
+        target_po = None
+        if po_id:
+            if not po_id.isdigit():
+                messages.error(request, "أمر الشراء المحدد غير صالح.")
+                return redirect('vendor_payment_edit', pk=payment.pk)
+            target_po = PurchaseOrder.objects.filter(pk=int(po_id)).first()
+            if not target_po:
+                messages.error(request, "أمر الشراء المحدد غير موجود.")
+                return redirect('vendor_payment_edit', pk=payment.pk)
+            if not can_user_access_object(request.user, target_po, 'manage'):
+                return render_forbidden_response(request, "لا يمكنك ربط سند الصرف بأمر شراء خارج نطاق صلاحياتك.")
+            if target_po.supplier_id != payment.supplier_id:
+                messages.error(request, "أمر الشراء المحدد لا يتبع نفس المورد.")
+                return redirect('vendor_payment_edit', pk=payment.pk)
+
+        try:
+            updated = TreasuryService.update_vendor_payment(
+                payment,
+                request.user,
+                amount=amount_str,
+                payment_date=payment_date_str,
+                vault=target_vault,
+                payment_method=payment_method,
+                reference_number=reference_number,
+                notes=notes,
+                purchase_order=target_po,
+                reason=reason,
+                allow_negative_vault_balance=can_exceed_vault_balance,
+                request=request,
+            )
+            if request.FILES.getlist('attachments'):
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(updated, request)
+            messages.success(
+                request,
+                f"تم تعديل سند الصرف #{updated.serial_num} وإعادة تسوية الخزنة وحساب المورد بنجاح.",
+            )
+            return redirect('vendor_payments_list')
+        except ValidationError as e:
+            err_msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
+            messages.error(request, err_msg)
+            return redirect('vendor_payment_edit', pk=payment.pk)
+
+    account = VendorAccount.get_or_create_for_supplier(payment.supplier)
+    vm = TreasuryService.compute_vendor_due_metrics([account]).get(account.id, {})
+    context = {
+        'payment': payment,
+        'vaults': vaults,
+        'payment_methods': VendorPayment._meta.get_field('payment_method').choices,
+        'vendor_balance': vm.get('effective_balance', account.current_balance) or Decimal('0.00'),
+        'vendor_overdue': vm.get('overdue_balance', account.overdue_balance) or Decimal('0.00'),
+        'current_po_info': current_po_info,
+        'can_exceed_vault_balance': can_exceed_vault_balance,
+    }
+    return render(request, 'treasury/vendor_payment_edit.html', context)
+
+
 @require_permission([
     'treasury:payments/create',
+    'treasury:payments/edit',
     'treasury:payments/list',
     'treasury:vendors/accounting',
     'purchases:orders/list',
@@ -368,7 +506,9 @@ def treasury_vendor_balance_api(request, pk):
     if not ScopeResolutionService.can_user_access_supplier(request.user, supplier):
         return JsonResponse({'error': 'غير مصرح لك بعرض رصيد هذا المورد.'}, status=403)
     acc = VendorAccount.get_or_create_for_supplier(supplier)
-    bal = acc.current_balance or Decimal('0.00')
+    vm = TreasuryService.compute_vendor_due_metrics([acc]).get(acc.id, {})
+    bal = vm.get('effective_balance', acc.current_balance) or Decimal('0.00')
+    ovd = vm.get('overdue_balance', acc.overdue_balance) or Decimal('0.00')
     if bal > Decimal('0.00'):
         direction = 'payable'
         label = 'مستحق للمورد (علينا)'
@@ -382,6 +522,7 @@ def treasury_vendor_balance_api(request, pk):
         'supplier_id': supplier.id,
         'supplier_name': supplier.name,
         'current_balance': f"{bal:.2f}",
+        'overdue_balance': f"{ovd:.2f}",
         'abs_balance': f"{abs(bal):.2f}",
         'balance_direction': direction,
         'balance_label': label,
@@ -403,23 +544,35 @@ def accounting_vendors_list(request):
         qs = filter_by_arabic_search(qs, search, ['supplier__name', 'supplier__code'])
         active_filters.append({'label': f'بحث: {search}', 'param': 'search'})
 
+    all_v_accounts = list(qs.only('id', 'supplier_id', 'current_balance', 'overdue_balance'))
+    vendor_due_map = TreasuryService.compute_vendor_due_metrics(all_v_accounts)
+
     v_agg = qs.aggregate(
         total_suppliers=Count('id'),
-        total_payable=Sum('current_balance'),
-        total_overdue=Sum('overdue_balance'),
         total_credit_limit=Sum('credit_limit'),
+    )
+    total_payable_calc = sum((m['effective_balance'] for m in vendor_due_map.values()), Decimal('0.00'))
+    total_overdue_calc = sum(
+        (m['overdue_balance'] for m in vendor_due_map.values() if m['overdue_balance'] > Decimal('0.00')),
+        Decimal('0.00'),
     )
     stats = {
         'total_suppliers': v_agg['total_suppliers'] or 0,
-        'total_payable': v_agg['total_payable'] or Decimal('0.00'),
-        'total_overdue': v_agg['total_overdue'] or Decimal('0.00'),
+        'total_payable': total_payable_calc,
+        'total_overdue': total_overdue_calc,
         'total_credit_limit': v_agg['total_credit_limit'] or Decimal('0.00'),
     }
 
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
+    page_accounts = list(page_obj.object_list)
+    for acc in page_accounts:
+        m = vendor_due_map.get(acc.id)
+        if m:
+            acc.current_balance = m['effective_balance']
+            acc.overdue_balance = m['overdue_balance']
 
     context = {
-        'accounts': page_obj.object_list,
+        'accounts': page_accounts,
         'page_obj': page_obj,
         'paginator': paginator,
         'search_query': search,
@@ -438,6 +591,13 @@ def accounting_vendors_export(request):
     qs = get_scoped_queryset(qs, request.user, 'vendoraccount')
     if search:
         qs = filter_by_arabic_search(qs, search, ['supplier__name', 'supplier__code'])
+    export_accounts = list(qs)
+    vendor_due_map = TreasuryService.compute_vendor_due_metrics(export_accounts)
+    for acc in export_accounts:
+        m = vendor_due_map.get(acc.id)
+        if m:
+            acc.current_balance = m['effective_balance']
+            acc.overdue_balance = m['overdue_balance']
 
     columns = [
         {'header': 'كود المورد', 'key': lambda a: a.supplier.code or '', 'width': 16, 'align': 'center'},
@@ -448,7 +608,7 @@ def accounting_vendors_export(request):
         {'header': 'الحد الائتماني (ج.م)', 'key': lambda a: float(a.credit_limit or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
     ]
     return export_to_excel_response(
-        qs,
+        export_accounts,
         columns,
         filename="accounting_vendors_export",
         sheet_title="حسابات الموردين",

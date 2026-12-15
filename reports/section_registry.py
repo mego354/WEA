@@ -768,15 +768,13 @@ def _handle_account_balance(user, rf, ctx):
     )
     qs = _scoped_customer_account_filter(qs, rf)
 
-    agg = qs.aggregate(
-        total_balance=Sum('current_balance'),
-        total_overdue=Sum('overdue_balance'),
-        total_due_month=Sum('due_this_month_balance'),
-        cnt=Count('id'),
-    )
-    bal = agg['total_balance'] or Decimal('0.00')
-    ovd = agg['total_overdue'] or Decimal('0.00')
-    due_m = agg['total_due_month'] or Decimal('0.00')
+    from sales.services import CustomerAccountService
+    acc_objs = list(qs.only('id', 'customer_id', 'current_balance', 'overdue_balance', 'due_this_month_balance'))
+    due_map = CustomerAccountService.compute_accounts_due_metrics(acc_objs)
+    bal = sum((m['effective_balance'] for m in due_map.values()), Decimal('0.00'))
+    ovd = sum((m['overdue_balance'] for m in due_map.values() if m['overdue_balance'] > Decimal('0.00')), Decimal('0.00'))
+    due_m = sum((m['due_this_month_balance'] for m in due_map.values() if m['due_this_month_balance'] > Decimal('0.00')), Decimal('0.00'))
+    cnt = len(acc_objs)
     ovd_pct = safe_div(float(ovd) * 100, float(bal), 1) if bal > 0 else 0.0
 
     return {
@@ -786,7 +784,7 @@ def _handle_account_balance(user, rf, ctx):
         'title': 'ملخص الرصيد والمديونية القائمة',
         'cols': 4,
         'cards': [
-            {'label': 'إجمالي الرصيد القائم (ج.م)', 'value': float(bal), 'format': 'money', 'sub': f"{agg['cnt'] or 0} حساب", 'tone': 'teal'},
+            {'label': 'إجمالي الرصيد القائم (ج.م)', 'value': float(bal), 'format': 'money', 'sub': f"{cnt} حساب", 'tone': 'teal'},
             {'label': 'الرصيد المتأخر (ج.م)', 'value': float(ovd), 'format': 'money', 'sub': f"نسبة المتأخرات: {ovd_pct}%", 'tone': 'rose'},
             {'label': 'مستحق خلال الشهر (ج.م)', 'value': float(due_m), 'format': 'money', 'sub': 'استحقاق الشهر الحالي', 'tone': 'amber'},
             {'label': 'الرصيد غير المتأخر (ج.م)', 'value': float(max(Decimal('0.00'), bal - ovd)), 'format': 'money', 'sub': 'ضمن فترة الائتمان', 'tone': 'emerald'},

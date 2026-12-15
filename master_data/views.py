@@ -141,13 +141,14 @@ def _build_visits_sunburst(queryset):
     )
 
 
-def _build_reps_sunburst_pair(base_qs):
+def _build_reps_sunburst_pair(base_qs, due_metrics_map=None):
     """
     Build BOTH 2-ring ECharts Sunbursts (current_balance & overdue_balance) grouped by
     Representative -> Area in a single lightweight .values() pass + 1 M2M lookup.
     """
     rows = list(
-        base_qs.filter(Q(current_balance__gt=0) | Q(overdue_balance__gt=0)).values(
+        base_qs.values(
+            'id',
             'customer_id',
             'current_balance',
             'overdue_balance',
@@ -179,6 +180,12 @@ def _build_reps_sunburst_pair(base_qs):
     ovd_tree = {}
     for r in rows:
         cid = r['customer_id']
+        m = due_metrics_map.get(r['id']) if due_metrics_map else None
+        bal = float((m['effective_balance'] if m else r['current_balance']) or 0)
+        ovd = float((m['overdue_balance'] if m else r['overdue_balance']) or 0)
+        if bal <= 0 and ovd <= 0:
+            continue
+
         rep_name = (
             team_rep_map.get(cid)
             or r['customer__created_by__name']
@@ -187,12 +194,10 @@ def _build_reps_sunburst_pair(base_qs):
         )
         area_name = r['customer__brick__name'] or r['customer__area__name'] or 'منطقة عامة'
 
-        bal = float(r['current_balance'] or 0)
         if bal > 0:
             node = bal_tree.setdefault(rep_name, {'name': rep_name, 'children_map': {}})
             node['children_map'][area_name] = node['children_map'].get(area_name, 0.0) + bal
 
-        ovd = float(r['overdue_balance'] or 0)
         if ovd > 0:
             node = ovd_tree.setdefault(rep_name, {'name': rep_name, 'children_map': {}})
             node['children_map'][area_name] = node['children_map'].get(area_name, 0.0) + ovd
@@ -556,17 +561,25 @@ def home_view(request):
         if can_view_leads_card:
             kpi_cards.append({'id': 'leads_count_stats', 'title': 'العملاء المحتملين (Leads)', 'amount': f"{leads_count}", 'subtitle': 'قيد المتابعة'})
 
+    cust_due_metrics_map = None
     if can_view_customer_acc:
-        cust_acc = cust_acc_qs.aggregate(
-            total_balance=Sum('current_balance'),
-            accounts_count=Count('id', filter=~Q(current_balance=Decimal('0.00'))),
-            total_overdue=Sum('overdue_balance'),
-            total_due_this_month=Sum('due_this_month_balance'),
+        from sales.services import CustomerAccountService
+        cust_acc_objs = list(cust_acc_qs.only('id', 'customer_id', 'current_balance', 'overdue_balance', 'due_this_month_balance'))
+        cust_due_metrics_map = CustomerAccountService.compute_accounts_due_metrics(cust_acc_objs)
+        total_balance = sum((m['effective_balance'] for m in cust_due_metrics_map.values()), Decimal('0.00'))
+        accounts_count = sum(1 for m in cust_due_metrics_map.values() if m['effective_balance'] != Decimal('0.00'))
+        total_overdue = sum(
+            (m['overdue_balance'] for m in cust_due_metrics_map.values() if m['overdue_balance'] > Decimal('0.00')),
+            Decimal('0.00'),
+        )
+        total_due_this_month = sum(
+            (m['due_this_month_balance'] for m in cust_due_metrics_map.values() if m['due_this_month_balance'] > Decimal('0.00')),
+            Decimal('0.00'),
         )
         kpi_cards.extend([
-            {'id': 'acc_stats_balance', 'title': 'إجمالي رصيد العملاء', 'amount': _format_metric_amount(cust_acc['total_balance']), 'subtitle': f"{cust_acc['accounts_count']} حساب"},
-            {'id': 'acc_stats_overdue', 'title': 'المديونية المتأخرة للعملاء', 'amount': _format_metric_amount(cust_acc['total_overdue']), 'subtitle': 'متأخر السداد'},
-            {'id': 'acc_stats_due_this_month', 'title': 'واجب السداد الشهر الحالي', 'amount': _format_metric_amount(cust_acc['total_due_this_month']), 'subtitle': 'مستحق هذا الشهر'},
+            {'id': 'acc_stats_balance', 'title': 'إجمالي رصيد العملاء', 'amount': _format_metric_amount(total_balance), 'subtitle': f"{accounts_count} حساب"},
+            {'id': 'acc_stats_overdue', 'title': 'المديونية المتأخرة للعملاء', 'amount': _format_metric_amount(total_overdue), 'subtitle': 'متأخر السداد'},
+            {'id': 'acc_stats_due_this_month', 'title': 'واجب السداد الشهر الحالي', 'amount': _format_metric_amount(total_due_this_month), 'subtitle': 'مستحق هذا الشهر'},
         ])
 
     if can_view_treasury_vaults:
@@ -652,7 +665,7 @@ def home_view(request):
         available_chart_keys.append('orders_delivered_by_area')
 
     if can_view_customer_acc and can_view_cross_rep_charts:
-        reps_bal, reps_ovd = _build_reps_sunburst_pair(cust_acc_qs)
+        reps_bal, reps_ovd = _build_reps_sunburst_pair(cust_acc_qs, due_metrics_map=cust_due_metrics_map)
         charts_dict['reps_balance'] = reps_bal
         charts_dict['reps_overdue'] = reps_ovd
         available_chart_keys.extend(['reps_balance', 'reps_overdue'])

@@ -663,3 +663,17 @@ Base paths: `/api/v1/notifications/` (versioned mobile/Capacitor API) and `/noti
 - **Canonical Report Payload Contract (`per_rep_statistics` & `financial_per_rep_statistics`)**:
   - Automatically injected into `execute_report()` and `build_performance_overview_export_payload()` when >1 rep qualifies:
     `{ "key": "per_rep_statistics", "kind": "table", "title": "...", "columns": [...], "rows": [...], "summary_row": {...}, "footnote": "...", "rep_count": N }`.
+
+---
+
+## Collections Delete-Only, Vendor Payment Editing & Live Purchase Order Search API
+
+- **Removed**: `POST /sales/collections/<int:pk>/reverse/` (`collection_reverse`). Use `POST /sales/collections/<int:pk>/delete/` (`collection_delete`, perm `sales:collections/delete`) for audited collection removal.
+- **Added**: `GET/POST /treasury/payments/<int:pk>/edit/` (`vendor_payment_edit`, alias `/vendor-payments/<int:pk>/edit/`, perm `treasury:payments/edit`) — edits active `VendorPayment` fields including linked `purchase_order`, `vault`, `amount`, `payment_date`, `payment_method`, `reference_number`, `notes`, and attachments.
+- **Enhanced `GET /purchases/api/search/orders/` (`purchases_orders_search_api`)**:
+  - Permissions: `['purchases:orders/list', 'purchases:returns/create', 'treasury:payments/create', 'treasury:payments/edit']`.
+  - New query params: `include_order_id` (ensures the currently linked PO appears even when remaining is `0.00`), `edit_payment_id` (excludes the payment being edited from `total_paid` to return authoritative `effective_remaining`).
+  - Response fields include `order_date`, `status`, `status_display`, `supplier_name`, `effective_remaining`, `raw_outstanding_balance`.
+- **Enhanced Balance APIs**:
+  - `GET /sales/api/customer-balance/<int:pk>/` (`sales_customer_balance_api`) now returns live authoritative `current_balance`, `overdue_balance`, and `due_this_month_balance`.
+  - `GET /treasury/api/vendors/<int:pk>/balance/` (`treasury_vendor_balance_api`) now returns live authoritative `current_balance` and `overdue_balance` (also permits `treasury:payments/edit`).

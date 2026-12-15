@@ -268,18 +268,11 @@
                                             <span>تعديل السند</span>
                                         </a>
                                         {% endif %}
-                                        {% if request.user|has_permission:'sales:collections/reverse' or request.user|has_permission:'treasury:transactions/reverse' %}
-                                        <button type="button" onclick="openReverseCollectionModal('{% url 'collection_reverse' col.id %}', '#{{ col.serial_num }}', '{{ col.amount|floatformat:2 }}')"
-                                                class="w-full text-right px-3.5 py-2 text-amber-700 hover:bg-amber-50 flex items-center gap-2">
-                                            <span class="material-symbols-outlined text-base">undo</span>
-                                            <span>عكس / إلغاء السند</span>
-                                        </button>
-                                        {% endif %}
                                         {% if request.user|has_permission:'sales:collections/delete' %}
                                         <button type="button" onclick="openDeleteCollectionModal('{% url 'collection_delete' col.id %}', '#{{ col.serial_num }}', '{{ col.amount|floatformat:2 }}')"
                                                 class="w-full text-right px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2">
                                             <span class="material-symbols-outlined text-base">delete</span>
-                                            <span>حذف وعكس السند</span>
+                                            <span>حذف</span>
                                         </button>
                                         {% endif %}
                                     {% endif %}
@@ -305,46 +298,54 @@
 
 </div>
 
-<!-- Reverse / Delete Collection Modal -->
-<div id="reverseCollectionModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-50 flex items-center justify-center p-4 hidden">
+<!-- Delete Collection Modal (Audited Financial Reversal) -->
+<div id="deleteCollectionModal" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-[120] flex items-center justify-center p-4 hidden">
     <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-2xl border border-slate-100 space-y-4">
-        <h3 class="text-base font-bold text-slate-900"><span id="revColHeading">عكس سند التحصيل</span> <span id="revColLabel" class="font-mono text-rose-600"></span></h3>
+        <div class="flex items-center gap-2.5">
+            <span class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-xl">delete</span>
+            </span>
+            <h3 class="text-base font-bold text-slate-900">حذف سند التحصيل <span id="delColLabel" class="font-mono text-rose-600"></span></h3>
+        </div>
         <p class="text-xs text-slate-600 leading-relaxed">
-            سيتم خصم مبلغ <strong id="revColAmount" class="font-mono text-slate-900"></strong> ج.م من الخزنة وإعادة المبلغ لحساب العميل ورصيد أمر البيع المرتبط (إن وجد) مع الاحتفاظ بالسجل الأصلي لأغراض التدقيق المالي.
+            سيتم خصم مبلغ <strong id="delColAmount" class="font-mono text-slate-900"></strong> ج.م من الخزنة وإعادة المبلغ لحساب العميل ورصيد أمر البيع المرتبط (إن وجد) وإعادة احتساب المديونية المتأخرة، مع الاحتفاظ بالسجل لأغراض التدقيق المالي.
         </p>
-        <form id="reverseCollectionForm" method="POST" action="" class="space-y-4">
+        <form id="deleteCollectionForm" method="POST" action="" class="space-y-4" onsubmit="return submitDeleteCollectionForm(this)">
             {% csrf_token %}
             <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">سبب الإجراء <span id="revColReqMark" class="text-rose-500">*</span></label>
-                <textarea id="revColReasonInput" name="reason" required rows="2" placeholder="اذكر سبب عكس / حذف سند التحصيل..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"></textarea>
+                <label class="block text-xs font-bold text-slate-700 mb-1">سبب الحذف <span class="text-rose-500">*</span></label>
+                <textarea id="delColReasonInput" name="reason" required rows="2" placeholder="اذكر سبب حذف سند التحصيل..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"></textarea>
             </div>
             <div class="flex justify-end gap-2 pt-2">
-                <button type="button" onclick="document.getElementById('reverseCollectionModal').classList.add('hidden')" class="px-4 py-2 bg-slate-100 text-slate-700 text-xs font-bold rounded-xl">تراجع</button>
-                <button type="submit" id="revColSubmitBtn" class="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl">تأكيد العكس</button>
+                <button type="button" onclick="closeDeleteCollectionModal()" class="px-4 py-2 min-h-[40px] bg-slate-100 text-slate-700 text-xs font-bold rounded-xl">تراجع</button>
+                <button type="submit" id="delColSubmitBtn" class="px-4 py-2 min-h-[40px] bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl">تأكيد الحذف</button>
             </div>
         </form>
     </div>
 </div>
 <script>
-function openReverseCollectionModal(actionUrl, label, amount) {
-    document.getElementById('reverseCollectionForm').action = actionUrl;
-    document.getElementById('revColHeading').textContent = 'عكس سند التحصيل';
-    document.getElementById('revColSubmitBtn').textContent = 'تأكيد العكس';
-    document.getElementById('revColReasonInput').required = true;
-    document.getElementById('revColReasonInput').value = '';
-    document.getElementById('revColLabel').textContent = label;
-    document.getElementById('revColAmount').textContent = amount;
-    document.getElementById('reverseCollectionModal').classList.remove('hidden');
-}
 function openDeleteCollectionModal(actionUrl, label, amount) {
-    document.getElementById('reverseCollectionForm').action = actionUrl;
-    document.getElementById('revColHeading').textContent = 'حذف وعكس أثر سند التحصيل';
-    document.getElementById('revColSubmitBtn').textContent = 'تأكيد الحذف والعكس';
-    document.getElementById('revColReasonInput').required = true;
-    document.getElementById('revColReasonInput').value = '';
-    document.getElementById('revColLabel').textContent = label;
-    document.getElementById('revColAmount').textContent = amount;
-    document.getElementById('reverseCollectionModal').classList.remove('hidden');
+    const form = document.getElementById('deleteCollectionForm');
+    const btn = document.getElementById('delColSubmitBtn');
+    form.action = actionUrl;
+    form.dataset.submitting = '';
+    btn.disabled = false;
+    btn.textContent = 'تأكيد الحذف';
+    document.getElementById('delColReasonInput').value = '';
+    document.getElementById('delColLabel').textContent = label;
+    document.getElementById('delColAmount').textContent = amount;
+    document.getElementById('deleteCollectionModal').classList.remove('hidden');
+}
+function closeDeleteCollectionModal() {
+    document.getElementById('deleteCollectionModal').classList.add('hidden');
+}
+function submitDeleteCollectionForm(form) {
+    if (form.dataset.submitting === '1') return false;
+    form.dataset.submitting = '1';
+    const btn = document.getElementById('delColSubmitBtn');
+    btn.disabled = true;
+    btn.textContent = 'جاري الحذف...';
+    return true;
 }
 </script>
 {% endblock %}

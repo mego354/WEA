@@ -248,8 +248,11 @@ def get_contact_kpis(user, contact, perms, customer_account=None, vendor_account
         }
 
     if contact.is_customer and customer_account is not None:
-        bal = customer_account.current_balance or Decimal('0.00')
-        due_month = getattr(customer_account, 'due_this_month_balance', Decimal('0.00')) or Decimal('0.00')
+        from sales.services import CustomerAccountService
+        cm = CustomerAccountService.compute_accounts_due_metrics([customer_account]).get(customer_account.id, {})
+        bal = cm.get('effective_balance', customer_account.current_balance) or Decimal('0.00')
+        ovd = cm.get('overdue_balance', getattr(customer_account, 'overdue_balance', Decimal('0.00'))) or Decimal('0.00')
+        due_month = cm.get('due_this_month_balance', getattr(customer_account, 'due_this_month_balance', Decimal('0.00'))) or Decimal('0.00')
         credit_limit = contact.credit_limit or Decimal('0.00')
         is_exceeded = bool(credit_limit > 0 and bal > credit_limit)
         utilization_pct = (
@@ -259,6 +262,7 @@ def get_contact_kpis(user, contact, perms, customer_account=None, vendor_account
         )
         kpis['customer_balance'] = {
             'current_balance': bal,
+            'overdue_balance': ovd,
             'due_this_month_balance': due_month,
             'credit_limit': credit_limit,
             'credit_period_days': contact.credit_period_days,
@@ -267,8 +271,11 @@ def get_contact_kpis(user, contact, perms, customer_account=None, vendor_account
         }
 
     if contact.is_supplier and vendor_account is not None:
+        from treasury.services import TreasuryService
+        vm = TreasuryService.compute_vendor_due_metrics([vendor_account]).get(vendor_account.id, {})
         kpis['vendor_balance'] = {
-            'current_balance': vendor_account.current_balance or Decimal('0.00'),
+            'current_balance': vm.get('effective_balance', vendor_account.current_balance) or Decimal('0.00'),
+            'overdue_balance': vm.get('overdue_balance', vendor_account.overdue_balance) or Decimal('0.00'),
         }
 
     return kpis

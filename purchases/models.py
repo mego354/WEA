@@ -190,6 +190,12 @@ class PurchaseOrder(models.Model):
         }
         return mapping.get(self.payment_status, 'bg-slate-100 text-slate-700 border-slate-300')
 
+    @staticmethod
+    def eligible_return_q():
+        """Q filter for PurchaseReturnOrders that financially reduce a PurchaseOrder's remaining balance."""
+        from django.db.models import Q
+        return Q(status__in=['settled', 'delivered', 'approved']) | Q(status='pending', financial_posted=True)
+
     @classmethod
     def hydrate_payment_totals(cls, orders):
         """Attach payment/return/remaining totals onto a bounded list of PurchaseOrders in 2 grouped queries."""
@@ -207,8 +213,8 @@ class PurchaseOrder(models.Model):
         )
         ret_map = dict(
             PurchaseReturnOrder.objects.filter(
+                cls.eligible_return_q(),
                 purchase_order_id__in=order_ids,
-                status__in=['settled', 'delivered', 'approved'],
             )
             .values('purchase_order_id')
             .annotate(total=Sum('grand_total'))
@@ -263,8 +269,8 @@ class PurchaseOrder(models.Model):
         )
         ret_by_order = dict(
             PurchaseReturnOrder.objects.filter(
+                cls.eligible_return_q(),
                 purchase_order_id__in=order_ids_subq,
-                status__in=['settled', 'delivered', 'approved'],
             )
             .values('purchase_order_id')
             .annotate(total=Sum('grand_total'))
@@ -311,8 +317,8 @@ class PurchaseOrder(models.Model):
         )
         returned_subq = (
             PurchaseReturnOrder.objects.filter(
+                cls.eligible_return_q(),
                 purchase_order=OuterRef('pk'),
-                status__in=['settled', 'delivered', 'approved'],
             )
             .values('purchase_order')
             .annotate(total=Sum('grand_total'))
@@ -355,11 +361,11 @@ class PurchaseOrder(models.Model):
 
     @property
     def total_returned(self):
-        """Total value of approved/delivered/settled purchase returns linked to this order."""
+        """Total value of approved/delivered/settled or financially-posted purchase returns linked to this order."""
         annotated = getattr(self, '_annotated_total_returned', None)
         if annotated is not None:
             return annotated
-        res = self.return_orders.filter(status__in=['settled', 'delivered', 'approved']).aggregate(
+        res = self.return_orders.filter(self.eligible_return_q()).aggregate(
             total=models.Sum('grand_total')
         )['total']
         return res or Decimal('0.00')
@@ -417,7 +423,7 @@ class PurchaseOrder(models.Model):
     def is_overdue(self):
         if not self.due_date:
             return False
-        return self.due_date < timezone.now().date() and self.outstanding_balance > Decimal('0.00')
+        return self.due_date < timezone.localdate() and self.outstanding_balance > Decimal('0.00')
 
 
 class PurchaseOrderItem(models.Model):
@@ -527,7 +533,8 @@ class PurchaseReturnOrder(models.Model):
 
     items_count = models.PositiveIntegerField(default=0, verbose_name="عدد الأصناف")
     items_quantity = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="إجمالي الكميات المرتجعة")
-    subtotal = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'), verbose_name="المجموع قبل الضريبة (ج.م)")
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'), verbose_name="المجموع قبل الخصم والضريبة (ج.م)")
+    discount_total = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'), verbose_name="إجمالي الخصم (ج.م)")
     tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'), verbose_name="قيمة الضريبة (ج.م)")
     grand_total = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'), verbose_name="إجمالي قيمة المرتجع (ج.م)")
 
@@ -544,6 +551,9 @@ class PurchaseReturnOrder(models.Model):
         verbose_name = "أمر إرجاع مشتريات"
         verbose_name_plural = "أوامر إرجاع المشتريات"
         ordering = ['-serial_num']
+        indexes = [
+            models.Index(fields=['purchase_order', 'status'], name='pret_po_status_idx'),
+        ]
 
     def __str__(self):
         return f"{self.order_number} - {self.supplier.name}"
@@ -556,13 +566,36 @@ class PurchaseReturnOrder(models.Model):
         super().save(*args, **kwargs)
 
     def recalculate_totals(self):
-        items = self.items.all()
-        self.items_count = items.count()
+        items = list(self.items.all())
+        self.items_count = len(items)
         self.items_quantity = sum((item.quantity for item in items), Decimal('0.00'))
         self.subtotal = sum((item.subtotal for item in items), Decimal('0.00'))
-        self.tax_amount = sum((item.tax_amount for item in items), Decimal('0.00'))
-        self.grand_total = sum((item.total_price for item in items), Decimal('0.00'))
-        self.save(update_fields=['items_count', 'items_quantity', 'subtotal', 'tax_amount', 'grand_total'])
+        items_disc = sum((item.discount_amount for item in items), Decimal('0.00'))
+        items_tax = sum((item.tax_amount for item in items), Decimal('0.00'))
+
+        after_items_disc = max(Decimal('0.00'), self.subtotal - items_disc)
+        prorated_custom_disc = Decimal('0.00')
+        if self.purchase_order_id and self.purchase_order:
+            po = self.purchase_order
+            po_custom_pct = Decimal(str(po.custom_discount_percentage or '0'))
+            po_custom_amt = Decimal(str(po.custom_discount_amount or '0'))
+            po_after_items = max(
+                Decimal('0.00'),
+                (po.subtotal or Decimal('0.00')) - (po.items_discount_total or Decimal('0.00')),
+            )
+            if po_custom_pct > Decimal('0.00'):
+                prorated_custom_disc = (after_items_disc * (po_custom_pct / Decimal('100.0'))).quantize(Decimal('0.01'))
+            elif po_custom_amt > Decimal('0.00') and po_after_items > Decimal('0.00'):
+                prorated_custom_disc = min(
+                    after_items_disc,
+                    (after_items_disc * po_custom_amt / po_after_items).quantize(Decimal('0.01')),
+                )
+
+        self.discount_total = items_disc + prorated_custom_disc
+        after_all_disc = max(Decimal('0.00'), after_items_disc - prorated_custom_disc)
+        self.tax_amount = items_tax
+        self.grand_total = after_all_disc + self.tax_amount
+        self.save(update_fields=['items_count', 'items_quantity', 'subtotal', 'discount_total', 'tax_amount', 'grand_total'])
 
     @property
     def status_label_en(self):
@@ -621,10 +654,13 @@ class PurchaseReturnOrderItem(models.Model):
     product_batch_number = models.CharField(max_length=100, blank=True, verbose_name="رقم التشغيل (Batch No)")
     product_expiry_date = models.DateField(null=True, blank=True, verbose_name="تاريخ الصلاحية")
 
+    discount_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=Decimal('0.00'), verbose_name="خصم الصنف %")
+    discount_amount = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'), verbose_name="قيمة خصم الصنف")
+
     tax_percentage = models.DecimalField(max_digits=5, decimal_places=2, default=0.00, verbose_name="الضريبة %")
     tax_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0.00, verbose_name="قيمة الضريبة")
 
-    subtotal = models.DecimalField(max_digits=14, decimal_places=2, default=0.00, verbose_name="المجموع قبل الضريبة")
+    subtotal = models.DecimalField(max_digits=14, decimal_places=2, default=0.00, verbose_name="المجموع قبل الخصم")
     total_price = models.DecimalField(max_digits=14, decimal_places=2, default=0.00, verbose_name="الصافي الإجمالي")
 
     class Meta:
@@ -634,11 +670,20 @@ class PurchaseReturnOrderItem(models.Model):
 
     def save(self, *args, **kwargs):
         self.subtotal = (Decimal(str(self.quantity)) * Decimal(str(self.unit_price))).quantize(Decimal('0.01'))
+        disc_pct = Decimal(str(self.discount_percentage or '0'))
+        disc_amt = Decimal(str(self.discount_amount or '0'))
+        if disc_pct > 0:
+            disc_amt = (self.subtotal * (disc_pct / Decimal('100.0'))).quantize(Decimal('0.01'))
+        else:
+            disc_amt = Decimal('0.00') if disc_amt == Decimal('0.00') else disc_amt
+        self.discount_amount = disc_amt
+
+        after_disc = max(Decimal('0.00'), self.subtotal - disc_amt)
         tax_pct = Decimal(str(self.tax_percentage or '0'))
         if tax_pct > 0:
-            self.tax_amount = (self.subtotal * (tax_pct / Decimal('100.0'))).quantize(Decimal('0.01'))
+            self.tax_amount = (after_disc * (tax_pct / Decimal('100.0'))).quantize(Decimal('0.01'))
         else:
             self.tax_amount = Decimal('0.00')
-        self.total_price = self.subtotal + self.tax_amount
+        self.total_price = after_disc + self.tax_amount
         super().save(*args, **kwargs)
 

@@ -252,3 +252,7 @@ if not can_user_access_object(request.user, visit, 'edit'):
   - `_handle_credit_info` requires an explicit scoped `contact_id` (never falls back to an arbitrary first customer).
   - Mixed authorized + unauthorized filter IDs (`area`, `brick`, `export_groups`, `rep`) set `unauthorized_filter=True` and fail closed.
 - **Django Admin Order/Return Protection**: `SalesOrderAdmin`, `PurchaseOrderAdmin`, `SalesReturnOrderAdmin`, and `PurchaseReturnOrderAdmin` enforce read-only financial/stock fields and read-only item inlines (`has_add_permission=False`) so Admin cannot bypass domain services. `PurchaseOrderAdmin.mark_as_hold` writes `SecurityAuditLog`.
+- **Collection Delete-Only & Vendor Payment Editing Permissions (`accounts.0022`)**:
+  - Removed obsolete `sales:collections/reverse` from the active permission registry; collection removal is governed solely by `sales:collections/delete` (`superadmin`-seeded, configurable in Role Settings → Sales).
+  - Added `treasury:payments/edit` (`تعديل سند صرف مورد`, `superadmin`-seeded, configurable in Role Settings → Treasury) enforced on `vendor_payment_edit`, `purchases_orders_search_api`, `purchases_vaults_search_api`, and `treasury_vendor_balance_api`.
+  - `VaultAdmin` locks `current_balance` as `readonly_fields` so Django Admin cannot bypass `VaultTransaction`; `VendorPaymentAdmin` remains `ImmutableAdminMixin`.

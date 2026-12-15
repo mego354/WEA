@@ -393,3 +393,8 @@ Verify across all 3 states on both Android and iOS:
 - **Firebase Validation & Auth (`notifications/fcm_provider.py`, `db_deploy_check`):** Removed broken `PyJWT` fallback; uses `google-auth` exclusively and classifies OAuth errors as `FCMAuthError` (`failed_permanent`). `python manage.py db_deploy_check` fails in production if Firebase credentials, `google-auth`, or project ID matching fail.
 - **Synchronous `POST /logout/` & Device Ownership Audit:** Sidebar/mobile logout forms in `base.html` submit `POST /logout/` with hidden `device_token` and `device_uid` inputs populated by `notifications_client.js`, deactivating the device before session flush. Device token transfers across users are logged as `PUSH_DEVICE_REASSIGNED` in `SecurityAuditLog`.
 - **RBAC & Rate Limits:** `/api/v1/notifications/diagnostics/` requires `notifications:push/diagnostics`, `/api/v1/notifications/test-push/` requires `notifications:push/test` (rate-limited to 5 / 5 min per user), and `/devices/register/` is rate-limited to 30 / 5 min. Tapping `/notifications/<pk>/open/` records `PushDeliveryAttempt.opened_at` to distinguish FCM acceptance from user opens.
+- **Added Financial Events (`AUDIT_ACTION_MAP` + `NOTIFICATION_EVENTS_CATALOG`):**
+  - `treasury.vendor_payment_updated` (`VENDOR_PAYMENT_UPDATED`, route `treasury.vendor_payments`)
+  - `treasury.vendor_payment_reversed` (`VENDOR_PAYMENT_REVERSED`, route `treasury.vendor_payments`)
+  - `purchases.return_deleted` (`PURCHASE_RETURN_DELETED`, route `purchases.returns_list`)
+  - `COLLECTION_DELETED` continues routing to `sales.collection_reversed` (`sales.collections_list`); historical `COLLECTION_REVERSED` mapping is retained for legacy audit records.
