@@ -560,6 +560,38 @@ class ERPReportPDFBuilder:
         return buf.getvalue()
 
 
+def filter_payload_columns(payload, selected_col_keys=None):
+    """
+    Filter table columns inside a structured report payload to the user-selected
+    coded column keys while ALWAYS preserving columns marked `required=True`.
+    Recalculates column count safely without mutating the original payload.
+    """
+    if not selected_col_keys:
+        return payload
+    allowed = {str(k).strip() for k in selected_col_keys if str(k).strip()}
+    if not allowed:
+        return payload
+
+    new_payload = dict(payload)
+    new_sections = []
+    for sec in (payload.get("sections") or []):
+        if sec.get("kind") == "table" and sec.get("columns"):
+            orig_cols = sec["columns"]
+            filtered_cols = [
+                c for c in orig_cols
+                if c.get("required") or str(c.get("key", "")) in allowed or str(c.get("col_code", "")) in allowed
+            ]
+            if not filtered_cols:
+                filtered_cols = orig_cols
+            sec_copy = dict(sec)
+            sec_copy["columns"] = filtered_cols
+            new_sections.append(sec_copy)
+        else:
+            new_sections.append(sec)
+    new_payload["sections"] = new_sections
+    return new_payload
+
+
 def render_report_payload_to_pdf(payload, user=None, orientation="auto"):
     """
     Convert a structured report payload (from `reports.engine` or `performance_overview`)

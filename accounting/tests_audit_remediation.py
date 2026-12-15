@@ -6,10 +6,10 @@ from django.test import Client, TestCase
 from django.urls import reverse
 
 from accounts.models import Role, User
-from accounting.models import Account, ExpenseVoucher, JournalEntry, VaultReconciliation
+from accounting.models import Account, ExpenseVoucher, JournalEntry
 from accounting.posting_service import AccountingPostingService, AccountingSeedService, FiscalPeriodService
 from accounting.reporting_service import FinancialReportingService
-from accounting.services import ExpenseService, VaultReconciliationService
+from accounting.services import ExpenseService
 from catalog.models import Product, ProductCategory
 from contacts.models import Contact
 from inventory.models import InventoryStock, Warehouse
@@ -150,18 +150,16 @@ class AccountingAuditRemediationTests(TestCase):
         CustomerAccountService.reverse_settlement(ctx.pk, self.admin, reason_note='عكس تسوية')
         self.assertFalse(JournalEntry.objects.filter(source_model='customertransaction', source_id=ctx.pk, status='posted').exists())
 
-    def test_aud005_manual_journal_reverse_view_blocks_system_journal(self):
-        """AUD-005: /finance/journals/<pk>/reverse/ must refuse reversing non-manual (ERP-generated) journals."""
-        col = CollectionService.record_collection(
-            customer=self.customer, vault=self.vault, amount=Decimal('300.00'),
-            user=self.admin, collection_date=date(2026, 12, 11),
-        )
-        je = JournalEntry.objects.get(source_model='collection', source_id=col.pk, status='posted')
+    def test_removed_standalone_finance_pages_return_404(self):
+        """Phase 2: /finance/accounts/, /finance/journals/, /finance/periods/ return 404 while /finance/vendor-bills/ redirects."""
         self.client.force_login(self.admin)
-        resp = self.client.post(reverse('accounting_journal_reverse', args=[je.pk]), {'reason': 'محاولة'})
-        self.assertEqual(resp.status_code, 302)
-        je.refresh_from_db()
-        self.assertEqual(je.status, 'posted')
+        for removed_path in ('/finance/accounts/', '/finance/journals/', '/finance/periods/'):
+            resp = self.client.get(removed_path)
+            self.assertEqual(resp.status_code, 404, f"Expected 404 on removed standalone page {removed_path}")
+
+        r_vb = self.client.get('/finance/vendor-bills/')
+        self.assertEqual(r_vb.status_code, 302)
+        self.assertIn('/finance/expenses/?tab=vendor_bills', r_vb['Location'])
 
     def test_aud010_custom_expense_account_reconciles_pnl_and_balance_sheet_and_cashflow_export(self):
         """AUD-010: Custom expense account appears in P&L matching Balance Sheet Net Income; cash_flow export returns xlsx."""
@@ -191,17 +189,14 @@ class AccountingAuditRemediationTests(TestCase):
         self.assertIn('WEA_CashFlow_', resp['Content-Disposition'])
 
     def test_finance_routes_rbac_and_filtered_export(self):
-        """Verify all GET /finance/* routes return 200 for superadmin and 403 for unauthorized rep."""
+        """Verify active GET /finance/* routes return 200 for superadmin and 403 for unauthorized rep."""
         get_urls = [
-            reverse('accounting_accounts_list'),
-            reverse('accounting_journals_list'),
-            reverse('accounting_journal_create'),
+            reverse('accounting_dashboard'),
             reverse('accounting_expenses_list'),
+            reverse('accounting_expenses_list') + '?tab=vendor_bills',
             reverse('accounting_expense_create'),
             reverse('accounting_expenses_export'),
-            reverse('accounting_vendor_bills_list'),
             reverse('accounting_vendor_bill_create'),
-            reverse('accounting_periods_list'),
             reverse('accounting_statements'),
             reverse('accounting_statements_export'),
         ]
@@ -291,11 +286,8 @@ class AccountingAuditRemediationTests(TestCase):
         self.assertEqual(stmt['current_balance'], Decimal('3000.00'))
         self.assertEqual(stmt['closing_balance'], Decimal('3000.00'))
 
-        ap_acc = Account.objects.get(code='2100')
         self.client.force_login(self.admin)
         for url in [
-            reverse('accounting_account_ledger', args=[ap_acc.pk]),
-            reverse('accounting_account_ledger', args=[ap_acc.pk]) + '?export=excel',
             reverse('accounting_supplier_statement', args=[self.supplier.pk]),
             reverse('accounting_supplier_statement', args=[self.supplier.pk]) + '?export=excel',
         ]:
@@ -303,12 +295,8 @@ class AccountingAuditRemediationTests(TestCase):
             self.assertEqual(resp.status_code, 200, f"Admin failed on {url}")
 
         self.client.force_login(self.rep)
-        for url in [
-            reverse('accounting_account_ledger', args=[ap_acc.pk]),
-            reverse('accounting_supplier_statement', args=[self.supplier.pk]),
-        ]:
-            resp = self.client.get(url)
-            self.assertEqual(resp.status_code, 403, f"Rep must be 403 on {url}")
+        resp = self.client.get(reverse('accounting_supplier_statement', args=[self.supplier.pk]))
+        self.assertEqual(resp.status_code, 403, "Rep must be 403 on supplier statement")
 
     def test_expense_edit_and_cancel_draft_only_blocks_posted(self):
         """Pending expenses can be edited and cancelled; posted expenses cannot be edited or cancelled."""

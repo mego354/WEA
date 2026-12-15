@@ -6,16 +6,14 @@
   <div class="erp-page-hero">
     <div>
       <h1 class="text-xl font-extrabold text-slate-900">إدارة الإجازات</h1>
-      <p class="text-xs text-slate-500">يتم استبعاد الجمعة والسبت والعطلات الرسمية تلقائياً من حساب أيام الإجازة، والإجازة العارضة منفصلة عن السنوية</p>
+      <p class="text-xs text-slate-500">يتم استبعاد الجمعة والسبت والعطلات الرسمية تلقائياً، والإجازة العارضة منفصلة (6 أيام سنوياً) مع دعم الاعتماد الجماعي</p>
     </div>
+    {% if can_manage_balances %}
+    <div class="erp-hero-actions">
+      <button type="button" onclick="document.getElementById('leaveAdjBalModal').classList.remove('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">تعديل رصيد موظف</button>
+    </div>
+    {% endif %}
   </div>
-
-  {% if not quotas_confirmed %}
-  <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs flex items-center gap-2">
-    <span class="material-symbols-outlined text-base text-amber-600">info</span>
-    <span><strong>تنبيه سياسة مؤقتة:</strong> أرصدة الإجازات السنوية والعارضة والمرضية قابلة للتعديل ومؤقتة لحين اعتماد إدارة الشركة للسياسة النهائية.</span>
-  </div>
-  {% endif %}
 
   {% if can_create %}
   <form method="post" enctype="multipart/form-data" action="{% url 'hr_leave_create' %}" class="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-7 gap-2 items-end">
@@ -25,27 +23,102 @@
     <div><label class="mat-like-label">من</label><input type="date" name="start_date" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control"></div>
     <div><label class="mat-like-label">إلى</label><input type="date" name="end_date" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control"></div>
     <div><label class="mat-like-label">السبب</label><input type="text" name="reason" placeholder="السبب..." class="mat-like-control"></div>
-    <div><label class="mat-like-label">مرفق طبي / مستند</label><input type="file" name="attachment" class="mat-like-control pt-1.5 text-[11px]"></div>
+    <div><label class="mat-like-label">مرفق</label><input type="file" name="attachment" class="mat-like-control pt-1.5 text-[11px]"></div>
     <button type="submit" class="h-10 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">تقديم الطلب</button>
   </form>
   {% endif %}
 
-  <!-- Filter Bar -->
-  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
-    <div class="flex-1 min-w-[160px]"><label class="mat-like-label">بحث</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم الطلب / اسم الموظف / السبب"></div>
-    <div class="w-44"><label class="mat-like-label">الموظف</label><select name="employee" class="mat-like-control"><option value="">الكل</option>{% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}</select></div>
-    <div class="w-40"><label class="mat-like-label">النوع</label><select name="leave_type" class="mat-like-control"><option value="">الكل</option>{% for lt in leave_types %}<option value="{{ lt.id }}" {% if selected_lt == lt.id|stringformat:'s' %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}</select></div>
-    <div class="w-36"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
-    <a href="{% url 'hr_leaves_list' %}" class="h-10 px-3 rounded-lg border border-slate-200 text-slate-600 text-xs font-bold inline-flex items-center">إعادة تعيين</a>
-  </form>
+  <!-- Compact Search & Filter Drawer Trigger Toolbar -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <form method="GET" action="{% url 'hr_leaves_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
+        {% if selected_emp %}<input type="hidden" name="employee" value="{{ selected_emp }}">{% endif %}
+        {% if selected_lt %}<input type="hidden" name="leave_type" value="{{ selected_lt }}">{% endif %}
+        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        <input type="text" name="search" value="{{ search }}" placeholder="بحث برقم الطلب أو اسم الموظف أو السبب..."
+               class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+        <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
+      </form>
+      <div class="flex items-center gap-1.5 shrink-0">
+        {% if selected_emp or selected_lt or selected_status or search %}
+        <a href="{% url 'hr_leaves_list' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100">مسح الفلاتر</a>
+        {% endif %}
+        {% include 'components/filter_drawer_toggle.html' %}
+      </div>
+    </div>
+  </div>
 
-  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+  <!-- Slide-out Filter Drawer -->
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer">
+    <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
+        <h2 class="text-sm font-bold text-slate-900">تصفية طلبات الإجازات</h2>
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
+        <span class="material-symbols-outlined text-xl">close</span>
+      </button>
+    </div>
+    <form method="GET" action="{% url 'hr_leaves_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+        <div>
+          <label class="mat-like-label">الموظف</label>
+          <select name="employee" data-smart-select="true" class="mat-like-control">
+            <option value="">كل الموظفين</option>
+            {% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">نوع الإجازة</label>
+          <select name="leave_type" class="mat-like-control">
+            <option value="">الكل</option>
+            {% for lt in leave_types %}<option value="{{ lt.id }}" {% if selected_lt == lt.id|stringformat:'s' %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الحالة</label>
+          <select name="status" class="mat-like-control">
+            <option value="">الكل</option>
+            {% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">تطبيق الفلتر</button>
+        <a href="{% url 'hr_leaves_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-colors min-h-[40px] inline-flex items-center">إعادة تعيين</a>
+      </div>
+    </form>
+  </aside>
+
+  <!-- Bulk Approve/Reject Bar -->
+  {% if can_approve %}
+  <form id="leave-bulk-form" method="post" action="{% url 'hr_leaves_bulk_action' %}" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+    {% csrf_token %}
+    <div class="font-bold text-emerald-900">تم تحديد <span id="leave-bulk-count">0</span> طلب معلق</div>
+    <div class="flex items-center gap-2">
+      <button type="submit" name="action" value="approve" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white font-bold">اعتماد المحدد</button>
+      <button type="submit" name="action" value="reject" class="px-3.5 py-1.5 rounded-xl bg-rose-600 text-white font-bold">رفض المحدد</button>
+    </div>
+  </form>
+  {% endif %}
+
+  <!-- Desktop Table -->
+  <div class="hidden md:block bg-white rounded-xl border border-slate-200 overflow-x-auto">
     <table class="w-full text-right text-xs">
-      <thead class="bg-slate-50 border-b"><tr><th class="p-3">رقم الطلب</th><th class="p-3">الموظف</th><th class="p-3">النوع</th><th class="p-3">الفترة</th><th class="p-3">الأيام</th><th class="p-3">الحالة</th><th class="p-3">إجراءات</th></tr></thead>
+      <thead class="bg-slate-50 border-b">
+        <tr>
+          {% if can_approve %}<th class="p-3 w-8"><input type="checkbox" id="leave-select-all" class="rounded border-slate-300"></th>{% endif %}
+          <th class="p-3">رقم الطلب</th><th class="p-3">الموظف</th><th class="p-3">النوع</th><th class="p-3">الفترة</th><th class="p-3">الأيام</th><th class="p-3">الحالة</th><th class="p-3">إجراءات</th>
+        </tr>
+      </thead>
       <tbody class="divide-y divide-slate-100">
         {% for lr in page_obj %}
         <tr class="hover:bg-slate-50">
+          {% if can_approve %}
+          <td class="p-3">{% if lr.status == 'pending' %}<input type="checkbox" form="leave-bulk-form" name="leave_ids" value="{{ lr.pk }}" class="leave-cb rounded border-slate-300">{% endif %}</td>
+          {% endif %}
           <td class="p-3 font-mono font-bold">{{ lr.request_number }}</td>
           <td class="p-3 font-bold"><a href="{% url 'hr_employee_detail' lr.employee_id %}?tab=leaves" class="text-brand-700 hover:underline">{{ lr.employee.full_name }}</a></td>
           <td class="p-3">{{ lr.leave_type.name }}</td>
@@ -62,10 +135,36 @@
             {% endif %}
           </td>
         </tr>
-        {% empty %}<tr><td colspan="7" class="p-6 text-center text-slate-400">لا توجد طلبات إجازات مطابقة</td></tr>{% endfor %}
+        {% empty %}<tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد طلبات إجازات مطابقة</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>
+
+  <!-- Mobile Cards -->
+  <div class="md:hidden space-y-2.5">
+    {% for lr in page_obj %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2 text-xs">
+      <div class="flex items-start justify-between">
+        <div>
+          <a href="{% url 'hr_employee_detail' lr.employee_id %}?tab=leaves" class="font-bold text-slate-900">{{ lr.employee.full_name }}</a>
+          <div class="text-[11px] text-slate-400 font-mono">{{ lr.request_number }} • {{ lr.leave_type.name }}</div>
+        </div>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100">{{ lr.get_status_display }}</span>
+      </div>
+      <div class="flex items-center justify-between text-slate-600">
+        <span class="font-mono">{{ lr.start_date }} — {{ lr.end_date }}</span>
+        <span class="font-bold">{{ lr.days_count }} يوم</span>
+      </div>
+      {% if lr.status == 'pending' and can_approve %}
+      <div class="flex gap-1.5 pt-1 border-t border-slate-100">
+        <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}">{% csrf_token %}<button class="px-2.5 py-1 bg-emerald-600 text-white rounded-lg font-bold">اعتماد</button></form>
+        <form method="post" action="{% url 'hr_leave_action' lr.pk 'reject' %}">{% csrf_token %}<button class="px-2.5 py-1 bg-rose-600 text-white rounded-lg font-bold">رفض</button></form>
+      </div>
+      {% endif %}
+    </div>
+    {% endfor %}
+  </div>
+
   {% include 'components/pagination.html' %}
 
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -75,10 +174,7 @@
       <div class="divide-y divide-slate-100 text-xs">
         {% for c in team_calendar %}
         <div class="p-3 flex items-center justify-between gap-2">
-          <div>
-            <span class="font-bold text-slate-900">{{ c.employee.full_name }}</span>
-            <span class="mr-1 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-bold">{{ c.leave_type.name }}</span>
-          </div>
+          <div><span class="font-bold text-slate-900">{{ c.employee.full_name }}</span> <span class="mr-1 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-bold">{{ c.leave_type.name }}</span></div>
           <span class="font-mono text-[11px] text-slate-600">{{ c.start_date }} — {{ c.end_date }} ({{ c.days_count }} يوم)</span>
         </div>
         {% endfor %}
@@ -89,23 +185,52 @@
     {% if can_manage_balances and carryover_types %}
     <form method="post" action="{% url 'hr_leave_carryover' %}" class="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
       {% csrf_token %}
-      <div>
-        <h2 class="font-bold text-sm text-slate-800">ترحيل رصيد الإجازات السنوية يدوياً (Carry-Over)</h2>
-        <p class="text-[11px] text-slate-500">لا يتم ترحيل الرصيد تلقائياً؛ يتطلب موافقة يدوية من الموارد البشرية.</p>
-      </div>
+      <div><h2 class="font-bold text-sm text-slate-800">ترحيل رصيد الإجازات السنوية يدوياً</h2></div>
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
         <div><label class="mat-like-label">الموظف</label><select name="employee" required class="mat-like-control">{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
-        <div><label class="mat-like-label">نوع الإجازة</label><select name="leave_type" required class="mat-like-control">{% for lt in carryover_types %}<option value="{{ lt.id }}">{{ lt.name }}</option>{% endfor %}</select></div>
-        <div><label class="mat-like-label">عدد الأيام</label><input type="number" step="0.5" min="0.5" name="days" required class="mat-like-control"></div>
+        <div><label class="mat-like-label">النوع</label><select name="leave_type" required class="mat-like-control">{% for lt in carryover_types %}<option value="{{ lt.id }}">{{ lt.name }}</option>{% endfor %}</select></div>
+        <div><label class="mat-like-label">الأيام</label><input type="number" step="0.5" min="0.5" name="days" required class="mat-like-control"></div>
         <div><label class="mat-like-label">من سنة</label><input type="number" name="from_year" value="{{ cur_year|add:'-1' }}" required class="mat-like-control"></div>
         <div><label class="mat-like-label">إلى سنة</label><input type="number" name="to_year" value="{{ cur_year }}" required class="mat-like-control"></div>
-        <div><label class="mat-like-label">ملاحظات</label><input type="text" name="notes" placeholder="سبب الاعتماد..." class="mat-like-control"></div>
+        <div><label class="mat-like-label">ملاحظات</label><input type="text" name="notes" class="mat-like-control"></div>
       </div>
-      <div class="flex justify-end">
-        <button type="submit" class="px-4 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold">اعتماد الترحيل</button>
-      </div>
+      <div class="flex justify-end"><button type="submit" class="px-4 py-2 rounded-lg bg-slate-800 text-white text-xs font-bold">اعتماد الترحيل</button></div>
     </form>
     {% endif %}
   </div>
 </div>
+
+{% if can_manage_balances %}
+<div id="leaveAdjBalModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
+    <div class="flex justify-between items-center border-b pb-2"><h3 class="font-extrabold text-sm">تعديل رصيد إجازة موظف</h3><button type="button" onclick="document.getElementById('leaveAdjBalModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
+    <form method="post" action="{% url 'hr_leave_balance_adjust' %}" class="space-y-3">
+      {% csrf_token %}
+      <div><label class="mat-like-label">الموظف</label><select name="employee" required class="mat-like-control">{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="mat-like-label">نوع الإجازة</label><select name="leave_type" required class="mat-like-control">{% for lt in leave_types %}<option value="{{ lt.id }}">{{ lt.name }}</option>{% endfor %}</select></div>
+        <div><label class="mat-like-label">السنة</label><input type="number" name="year" value="{{ cur_year }}" required class="mat-like-control"></div>
+      </div>
+      <div><label class="mat-like-label">التعديل (+ إضافة / - خصم)</label><input type="number" step="0.5" name="delta_days" required class="mat-like-control" dir="ltr"></div>
+      <div><label class="mat-like-label">السبب *</label><input type="text" name="reason" required class="mat-like-control"></div>
+      <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="document.getElementById('leaveAdjBalModal').classList.add('hidden')" class="px-3 py-1.5 rounded-lg border">إلغاء</button><button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-600 text-white font-bold">اعتماد</button></div>
+    </form>
+  </div>
+</div>
+{% endif %}
+<script>
+(function(){
+  const form = document.getElementById('leave-bulk-form');
+  if (!form) return;
+  const allCb = document.getElementById('leave-select-all');
+  const cnt = document.getElementById('leave-bulk-count');
+  function refresh() {
+    const n = document.querySelectorAll('.leave-cb:checked').length;
+    cnt.textContent = n;
+    form.classList.toggle('hidden', n === 0);
+  }
+  if (allCb) allCb.addEventListener('change', () => { document.querySelectorAll('.leave-cb').forEach(c => c.checked = allCb.checked); refresh(); });
+  document.querySelectorAll('.leave-cb').forEach(c => c.addEventListener('change', refresh));
+})();
+</script>
 {% endblock %}

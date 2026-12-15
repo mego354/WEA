@@ -1,0 +1,70 @@
+{% extends 'layouts/base.html' %}
+{% block title %}الاجتماعات وحضورها{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">الاجتماعات وحضورها</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">إدارة الاجتماعات وحضور الموظفين</h1>
+      <p class="text-xs text-slate-500">جدولة الاجتماعات، التحقق من الحضور، والغياب التلقائي بعد إغلاق النافذة</p>
+    </div>
+    <div class="erp-hero-actions">
+      {% if can_manage %}
+      <a href="{% url 'hr_meeting_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold min-h-[40px]">
+        <span class="material-symbols-outlined text-base">add</span> جدولة اجتماع جديد
+      </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
+    <div class="flex-1 min-w-[160px]"><label class="mat-like-label">بحث</label><input type="text" name="search" value="{{ search }}" placeholder="العنوان أو رقم الاجتماع..." class="mat-like-control"></div>
+    <div class="w-36"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+    <div class="w-36"><label class="mat-like-label">من تاريخ</label><input type="date" name="date_from" value="{{ date_from }}" class="mat-like-control"></div>
+    <div class="w-36"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="date_to" value="{{ date_to }}" class="mat-like-control"></div>
+    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
+    <a href="{% url 'hr_meetings_list' %}" class="h-10 px-3 rounded-lg border border-slate-200 text-slate-600 text-xs font-bold inline-flex items-center">إعادة تعيين</a>
+  </form>
+
+  <!-- Mobile Cards -->
+  <div class="space-y-2 lg:hidden">
+    {% for m in page_obj %}
+    <a href="{% url 'hr_meeting_detail' m.pk %}" class="block bg-white p-3.5 rounded-xl border border-slate-200 space-y-1.5 text-xs">
+      <div class="flex items-center justify-between gap-2">
+        <span class="font-bold text-slate-900">{{ m.title }}</span>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if m.status == 'completed' %}bg-emerald-50 text-emerald-700{% elif m.status == 'cancelled' %}bg-rose-50 text-rose-700{% else %}bg-sky-50 text-sky-700{% endif %}">{{ m.get_status_display }}</span>
+      </div>
+      <div class="text-slate-500 font-mono">{{ m.meeting_date }} ({{ m.start_time|time:'H:i' }} - {{ m.end_time|time:'H:i' }}) &bull; سماح: {{ m.grace_minutes }}د</div>
+      <div class="flex gap-2 text-[11px]">
+        <span class="text-slate-600">المدعوون: <strong>{{ m.total_participants }}</strong></span>
+        <span class="text-emerald-700">حاضر: <strong>{{ m.present_count }}</strong></span>
+        <span class="text-amber-600">متأخر: <strong>{{ m.late_count }}</strong></span>
+        <span class="text-rose-600">غائب: <strong>{{ m.absent_count }}</strong></span>
+      </div>
+    </a>
+    {% empty %}<div class="bg-white p-6 rounded-xl border text-center text-xs text-slate-400">لا توجد اجتماعات</div>{% endfor %}
+  </div>
+
+  <!-- Desktop Table -->
+  <div class="hidden lg:block bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">الرقم</th><th class="p-3">العنوان</th><th class="p-3">التاريخ والوقت</th><th class="p-3">الموقع / GPS</th><th class="p-3">فترة السماح</th><th class="p-3">الحضور</th><th class="p-3">الحالة</th><th class="p-3">عرض</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for m in page_obj %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono font-bold">{{ m.meeting_number }}</td>
+          <td class="p-3 font-bold text-slate-900">{{ m.title }}</td>
+          <td class="p-3 font-mono">{{ m.meeting_date }} ({{ m.start_time|time:'H:i' }} - {{ m.end_time|time:'H:i' }})</td>
+          <td class="p-3">{{ m.branch.name|default:m.location_name|default:m.get_location_mode_display }}</td>
+          <td class="p-3">{{ m.grace_minutes }} دقيقة</td>
+          <td class="p-3 text-[11px]">الكل {{ m.total_participants }} | <span class="text-emerald-700 font-bold">{{ m.present_count }}</span> | <span class="text-amber-600 font-bold">{{ m.late_count }}</span> | <span class="text-rose-600 font-bold">{{ m.absent_count }}</span></td>
+          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if m.status == 'completed' %}bg-emerald-50 text-emerald-700{% elif m.status == 'cancelled' %}bg-rose-50 text-rose-700{% else %}bg-sky-50 text-sky-700{% endif %}">{{ m.get_status_display }}</span></td>
+          <td class="p-3"><a href="{% url 'hr_meeting_detail' m.pk %}" class="text-brand-600 font-bold hover:underline">التفاصيل</a></td>
+        </tr>
+        {% empty %}<tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد اجتماعات مسجلة</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'components/pagination.html' %}
+</div>
+{% endblock %}

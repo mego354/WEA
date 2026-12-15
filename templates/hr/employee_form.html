@@ -1,6 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% block title %}{% if is_edit %}تعديل بيانات {{ emp.full_name }}{% else %}إضافة موظف جديد{% endif %}{% endblock %}
-{% block breadcrumb %}<a href="{% url 'hr_employees_list' %}" class="hover:underline">دليل الموظفين</a> / <span class="font-bold text-slate-800">{% if is_edit %}تعديل {{ emp.employee_code }}{% else %}موظف جديد{% endif %}</span>{% endblock %}
+{% block breadcrumb %}<a href="{% url 'hr_employees_list' %}" class="hover:underline">الموظفون</a> / <span class="font-bold text-slate-800">{% if is_edit %}تعديل {{ emp.employee_code }}{% else %}موظف جديد{% endif %}</span>{% endblock %}
 {% block content %}
 <div class="max-w-4xl mx-auto space-y-4">
   <h1 class="text-xl font-extrabold text-slate-900">{% if is_edit %}تعديل ملف الموظف {{ emp.employee_code }}{% else %}إضافة ملف موظف جديد{% endif %}</h1>
@@ -21,17 +21,34 @@
       <div><label class="mat-like-label">الإدارة</label><select name="administration" class="mat-like-control"><option value="">-- اختر --</option>{% for a in administrations %}<option value="{{ a.id }}" {% if emp and emp.administration_id == a.id %}selected{% endif %}>{{ a.name }}</option>{% endfor %}</select></div>
       <div><label class="mat-like-label">القسم</label><select name="department" class="mat-like-control"><option value="">-- اختر --</option>{% for d in departments %}<option value="{{ d.id }}" {% if emp and emp.department_id == d.id %}selected{% endif %}>{{ d.name }}</option>{% endfor %}</select></div>
       <div><label class="mat-like-label">المسمى الوظيفي</label><select name="job_title" class="mat-like-control"><option value="">-- اختر --</option>{% for j in job_titles %}<option value="{{ j.id }}" {% if emp and emp.job_title_id == j.id %}selected{% endif %}>{{ j.title }}</option>{% endfor %}</select></div>
+      <div>
+        <label class="mat-like-label">الدور الوظيفي (للراتب والأهداف)</label>
+        <select name="role" id="emp-role-select" class="mat-like-control">
+          <option value="">-- اختر الدور --</option>
+          {% for r in roles %}<option value="{{ r.id }}" {% if emp and emp.role_id == r.id %}selected{% endif %}>{{ r.display_name }}</option>{% endfor %}
+        </select>
+      </div>
+      {% if not is_edit %}
+      <div>
+        <label class="mat-like-label">الفرع المعين (للحضور والـ GPS)</label>
+        <select name="assigned_branch" class="mat-like-control">
+          <option value="">-- بدون فرع --</option>
+          {% for br in branches %}<option value="{{ br.id }}">{{ br.name }} ({{ br.code }})</option>{% endfor %}
+        </select>
+      </div>
+      {% endif %}
       <div><label class="mat-like-label">المنطقة</label><select name="region" class="mat-like-control"><option value="">-- اختر --</option>{% for ar in areas %}<option value="{{ ar.id }}" {% if emp and emp.region_id == ar.id %}selected{% endif %}>{{ ar.name }}</option>{% endfor %}</select></div>
       <div><label class="mat-like-label">المدير المباشر</label><select name="direct_manager" class="mat-like-control"><option value="">-- بدون --</option>{% for m in managers %}<option value="{{ m.id }}" {% if emp and emp.direct_manager_id == m.id %}selected{% endif %}>{{ m.full_name }}</option>{% endfor %}</select></div>
       {% if not is_edit %}
       <div><label class="mat-like-label">حساب ERP المرتبط (اختياري)</label><select name="user" class="mat-like-control"><option value="">-- بدون حساب دخول --</option>{% for u in unlinked_users %}<option value="{{ u.id }}">{{ u.name|default:u.username }} ({{ u.username }})</option>{% endfor %}</select></div>
       {% endif %}
       <div><label class="mat-like-label">تاريخ التعيين *</label><input type="date" name="hiring_date" value="{% if emp %}{{ emp.hiring_date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required class="mat-like-control"></div>
+      <div><label class="mat-like-label">سنوات الخبرة السابقة (لشريحة الإجازة)</label><input type="number" step="0.25" min="0" name="prior_experience_years" value="{{ emp.prior_experience_years|default:'0' }}" class="mat-like-control" dir="ltr"></div>
       {% if can_edit_salary %}
-      <div><label class="mat-like-label">الراتب الأساسي (ج.م)</label><input type="number" step="0.01" name="basic_salary" value="{{ emp.basic_salary|default:'0' }}" class="mat-like-control"></div>
-      <div><label class="mat-like-label">البدلات الافتراضية</label><input type="number" step="0.01" name="default_allowances" value="{{ emp.default_allowances|default:'0' }}" class="mat-like-control"></div>
-      <div><label class="mat-like-label">خصم الموبايل الافتراضي</label><input type="number" step="0.01" name="default_mobile_deduction" value="{{ emp.default_mobile_deduction|default:'0' }}" class="mat-like-control"></div>
-      <div><label class="mat-like-label">خصم التأمينات الافتراضي</label><input type="number" step="0.01" name="default_insurance_deduction" value="{{ emp.default_insurance_deduction|default:'0' }}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">الراتب الأساسي (ج.م)</label><input type="number" step="0.01" name="basic_salary" id="emp-basic-salary" value="{{ emp.basic_salary|default:'0' }}" class="mat-like-control" dir="ltr"></div>
+      <div><label class="mat-like-label">البدلات الافتراضية</label><input type="number" step="0.01" name="default_allowances" id="emp-allowances" value="{{ emp.default_allowances|default:'0' }}" class="mat-like-control" dir="ltr"></div>
+      <div><label class="mat-like-label">خصم الموبايل الافتراضي</label><input type="number" step="0.01" name="default_mobile_deduction" id="emp-mobile-ded" value="{{ emp.default_mobile_deduction|default:'0' }}" class="mat-like-control" dir="ltr"></div>
+      <div><label class="mat-like-label">خصم التأمينات الافتراضي</label><input type="number" step="0.01" name="default_insurance_deduction" id="emp-ins-ded" value="{{ emp.default_insurance_deduction|default:'0' }}" class="mat-like-control" dir="ltr"></div>
       {% if is_edit %}
       <div><label class="mat-like-label">سبب تعديل الراتب (اختياري)</label><input type="text" name="salary_reason" class="mat-like-control"></div>
       {% endif %}
@@ -47,4 +64,25 @@
     </div>
   </form>
 </div>
+{% if not is_edit and can_edit_salary and role_defaults_json %}
+<script>
+(function(){
+  const defaultsMap = {{ role_defaults_json|safe }};
+  const sel = document.getElementById('emp-role-select');
+  if (!sel) return;
+  sel.addEventListener('change', function(){
+    const d = defaultsMap[sel.value];
+    if (!d) return;
+    const b = document.getElementById('emp-basic-salary');
+    const a = document.getElementById('emp-allowances');
+    const m = document.getElementById('emp-mobile-ded');
+    const i = document.getElementById('emp-ins-ded');
+    if (b && (!b.value || Number(b.value) === 0)) b.value = d.basic_salary;
+    if (a && (!a.value || Number(a.value) === 0)) a.value = d.allowances;
+    if (m && (!m.value || Number(m.value) === 0)) m.value = d.mobile;
+    if (i && (!i.value || Number(i.value) === 0)) i.value = d.insurance;
+  });
+})();
+</script>
+{% endif %}
 {% endblock %}

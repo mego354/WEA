@@ -1,0 +1,83 @@
+{% extends 'layouts/base.html' %}
+{% block title %}{% if is_edit %}تعديل اجتماع{% else %}جدولة اجتماع جديد{% endif %}{% endblock %}
+{% block breadcrumb %}<a href="{% url 'hr_meetings_list' %}" class="hover:underline">الاجتماعات</a> / <span class="font-bold text-slate-800">{% if is_edit %}تعديل{% else %}جديد{% endif %}</span>{% endblock %}
+{% block content %}
+<div class="max-w-3xl mx-auto bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+  <h1 class="text-lg font-extrabold text-slate-900">{% if is_edit %}تعديل بيانات الاجتماع ({{ meeting.meeting_number }}){% else %}جدولة اجتماع جديد{% endif %}</h1>
+  <form method="post" class="space-y-4 text-xs">
+    {% csrf_token %}
+    <div><label class="mat-like-label">عنوان الاجتماع *</label><input type="text" name="title" required value="{{ meeting.title|default:'' }}" class="mat-like-control" placeholder="مثال: اجتماع المتابعة الأسبوعي"></div>
+    <div><label class="mat-like-label">جدول الأعمال / التفاصيل</label><textarea name="description" rows="2" class="mat-like-control">{{ meeting.description|default:'' }}</textarea></div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div><label class="mat-like-label">التاريخ *</label><input type="date" name="meeting_date" required value="{% if meeting %}{{ meeting.meeting_date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">وقت البداية *</label><input type="time" name="start_time" required value="{% if meeting %}{{ meeting.start_time|time:'H:i' }}{% else %}10:00{% endif %}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">وقت النهاية *</label><input type="time" name="end_time" required value="{% if meeting %}{{ meeting.end_time|time:'H:i' }}{% else %}11:00{% endif %}" class="mat-like-control"></div>
+    </div>
+
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+      <div><label class="mat-like-label">فترة السماح (دقيقة)</label><input type="number" min="0" name="grace_minutes" value="{% if meeting %}{{ meeting.grace_minutes }}{% else %}{{ hr_cfg.default_meeting_grace_minutes }}{% endif %}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">فتح التسجيل قبل البداية (د)</label><input type="number" min="0" name="checkin_open_before_minutes" value="{% if meeting %}{{ meeting.checkin_open_before_minutes }}{% else %}{{ hr_cfg.default_meeting_checkin_open_before_minutes }}{% endif %}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">إغلاق التسجيل بعد البداية (اختياري)</label><input type="number" min="1" name="checkin_close_after_minutes" value="{{ meeting.checkin_close_after_minutes|default:'' }}" placeholder="حتى نهاية الاجتماع" class="mat-like-control"></div>
+    </div>
+
+    <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="mat-like-label">وضع التحقق الجغرافي GPS</label>
+          <select name="location_mode" id="mtgLocMode" onchange="toggleMtgLocFields()" class="mat-like-control">
+            {% for v, l in location_modes %}
+            <option value="{{ v }}" {% if meeting and meeting.location_mode == v %}selected{% elif not meeting and hr_cfg.default_meeting_location_mode == v %}selected{% endif %}>{{ l }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">اسم المكان / رابط الاجتماع</label>
+          <input type="text" name="location_name" value="{{ meeting.location_name|default:'' }}" class="mat-like-control" placeholder="قاعة الاجتماعات أو رابط Zoom">
+        </div>
+      </div>
+
+      <div id="mtgBranchBox">
+        <label class="mat-like-label">فرع الشركة *</label>
+        <select name="branch" class="mat-like-control">
+          <option value="">-- اختر الفرع --</option>
+          {% for br in branches %}
+          <option value="{{ br.id }}" {% if meeting and meeting.branch_id == br.id %}selected{% endif %}>{{ br.name }} ({{ br.code }})</option>
+          {% endfor %}
+        </select>
+      </div>
+
+      <div id="mtgCustomGpsBox" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-2">
+        <div><label class="mat-like-label">خط العرض (Latitude) *</label><input type="text" name="latitude" id="mtgLat" value="{{ meeting.latitude|default:'' }}" class="mat-like-control" dir="ltr"></div>
+        <div><label class="mat-like-label">خط الطول (Longitude) *</label><input type="text" name="longitude" id="mtgLng" value="{{ meeting.longitude|default:'' }}" class="mat-like-control" dir="ltr"></div>
+        <div><label class="mat-like-label">نطاق السماح (متر)</label><input type="number" min="10" name="gps_tolerance_meters" value="{{ meeting.gps_tolerance_meters|default:'' }}" placeholder="{{ hr_cfg.default_attendance_gps_tolerance_m }}" class="mat-like-control"></div>
+      </div>
+    </div>
+
+    <div>
+      <label class="mat-like-label">المشاركون المدعوون * (ضمن نطاق صلاحياتك)</label>
+      <div class="max-h-56 overflow-y-auto p-3 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-2 gap-2">
+        {% for emp in employees %}
+        <label class="flex items-center gap-2 p-1.5 rounded-lg hover:bg-slate-50 cursor-pointer">
+          <input type="checkbox" name="participants" value="{{ emp.id }}" {% if emp.id in selected_participant_ids %}checked{% endif %}>
+          <span><strong>{{ emp.full_name }}</strong> <span class="text-slate-400">({{ emp.employee_code }}{% if emp.department %} - {{ emp.department.name }}{% endif %})</span></span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+
+    <div class="flex justify-end gap-2 pt-2 border-t">
+      <a href="{% url 'hr_meetings_list' %}" class="px-4 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</a>
+      <button type="submit" class="px-5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold">حفظ الاجتماع</button>
+    </div>
+  </form>
+</div>
+<script>
+function toggleMtgLocFields() {
+  const mode = document.getElementById('mtgLocMode').value;
+  document.getElementById('mtgBranchBox').classList.toggle('hidden', mode !== 'branch');
+  document.getElementById('mtgCustomGpsBox').classList.toggle('hidden', mode !== 'custom_gps');
+}
+toggleMtgLocFields();
+</script>
+{% endblock %}

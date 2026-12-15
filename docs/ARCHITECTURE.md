@@ -17,9 +17,9 @@ ERP/
 ├── purchases/              # Purchase orders, stock receiving, supplier invoice settlement, return orders
 ├── sales/                  # Sales orders, collections, customer ledgers, payment terms, returns
 ├── treasury/               # Cash vaults, banks, wallets, rep custody, deposits, withdrawals, transfers, vendor payments
-├── accounting/             # Double-entry GL (/finance/), COA (1000-6800), Fiscal Periods, Journals, Expenses, Vendor Bills, Financial Statements & Subledger Reconciliation
-├── hr/                     # HR (/hr/): Employees (optional User 1:1), Org, Private R2 Documents, Leaves, Full Attendance, Payroll, Advances & EOS Settlements
-├── notifications/          # Centralized Capacitor-ready notifications (79 events across 12 apps, RoleNotificationRule, /api/v1/notifications/, device registry)
+├── accounting/             # Double-entry GL (/finance/), Unified 7-Source Financial Dashboard (/finance/dashboard/) with coded-column PDF/Excel exports, COA (1000-6800), Fiscal Periods, Journals, Expenses (brick + responsible_user), Vendor Bills, Financial Statements & Subledger Reconciliation
+├── hr/                     # HR (/hr/): 5-tab Employees (optional User 1:1), Branches + History, Role Default Salaries, Private R2 Documents, Leaves, Full GPS Attendance, Payroll, Dual-Mode Advances, Penalties/Rewards (/hr/adjustments/), Role Sales Targets (/hr/targets/), Company Lists (/hr/company-lists/), Meetings & EOS Settlements
+├── notifications/          # Centralized Capacitor-ready notifications (87 events across 12 apps including full HR & Accounting formatters & deep links, RoleNotificationRule, /api/v1/notifications/, device registry)
 ├── reports/                # Performance dashboards and DB-driven Reports Engine
 ├── config/                 # Django settings, root URL routing, WSGI/ASGI handlers
 ├── templates/              # Server-rendered HTML templates (Tailwind RTL, components, layouts)

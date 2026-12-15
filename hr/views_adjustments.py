@@ -1,0 +1,182 @@
+"""
+Views for Penalties & Rewards (`/hr/adjustments/*`).
+"""
+
+from datetime import date
+
+from django.contrib import messages
+from django.core.exceptions import ValidationError
+from django.db.models import Q, Sum
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from accounts.permissions import (
+    can_user_access_object,
+    get_scoped_queryset,
+    has_perm_or_admin,
+    require_permission,
+)
+from hr.adjustment_service import AdjustmentService
+from hr.models import Employee, EmployeeAdjustment
+from master_data.pagination_utils import paginate_queryset
+from master_data.validation_utils import parse_decimal_input
+
+
+@require_permission('hr:adjustments/list')
+def adjustments_list(request):
+    qs = get_scoped_queryset(
+        EmployeeAdjustment.objects.select_related('employee', 'created_by', 'approved_by', 'payroll_entry__payroll_run'),
+        request.user, 'employeeadjustment', 'view'
+    )
+    adj_type = request.GET.get('type', '').strip()
+    status = request.GET.get('status', '').strip()
+    emp_id = request.GET.get('employee', '').strip()
+    search = request.GET.get('search', '').strip()
+    month_str = request.GET.get('month', '').strip()  # YYYY-MM
+
+    if adj_type in ('penalty', 'reward'):
+        qs = qs.filter(adjustment_type=adj_type)
+    if status:
+        qs = qs.filter(status=status)
+    if emp_id.isdigit():
+        qs = qs.filter(employee_id=int(emp_id))
+    if month_str and '-' in month_str:
+        try:
+            y, m = month_str.split('-', 1)
+            qs = qs.filter(effective_date__year=int(y), effective_date__month=int(m))
+        except ValueError:
+            pass
+    if search:
+        qs = qs.filter(
+            Q(adjustment_number__icontains=search)
+            | Q(employee__full_name__icontains=search)
+            | Q(employee__employee_code__icontains=search)
+            | Q(reason__icontains=search)
+        )
+
+    totals = qs.aggregate(
+        rewards=Sum('amount', filter=Q(adjustment_type='reward', status__in=('approved', 'applied'))),
+        penalties=Sum('amount', filter=Q(adjustment_type='penalty', status__in=('approved', 'applied'))),
+        pending=Sum('amount', filter=Q(status='pending')),
+    )
+    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
+    employees = get_scoped_queryset(
+        Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'),
+        request.user, 'employee', 'manage'
+    )
+    return render(request, 'hr/adjustments_list.html', {
+        'page_obj': page_obj,
+        'paginator': paginator,
+        'employees': employees,
+        'totals': totals,
+        'selected_type': adj_type,
+        'selected_status': status,
+        'selected_employee': emp_id,
+        'selected_month': month_str,
+        'search': search,
+        'status_choices': EmployeeAdjustment.STATUS_CHOICES,
+        'can_create': has_perm_or_admin(request.user, 'hr:adjustments/create'),
+        'can_approve': has_perm_or_admin(request.user, 'hr:adjustments/approve'),
+        'today': timezone.localdate(),
+    })
+
+
+@require_POST
+@require_permission('hr:adjustments/create')
+def adjustment_create(request):
+    next_url = request.POST.get('next') or reverse('hr_adjustments_list')
+    try:
+        emp_qs = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
+        emp = get_object_or_404(emp_qs, pk=request.POST.get('employee'))
+        adj_type = request.POST.get('adjustment_type', 'reward')
+        amt = parse_decimal_input(request.POST.get('amount'), required=True)
+        eff_date_str = request.POST.get('effective_date')
+        eff_date = date.fromisoformat(eff_date_str) if eff_date_str else timezone.localdate()
+        reason = request.POST.get('reason', '')
+
+        adj = AdjustmentService.create_adjustment(
+            employee=emp,
+            adjustment_type=adj_type,
+            amount=amt,
+            effective_date=eff_date,
+            reason=reason,
+            actor=request.user,
+            request=request,
+        )
+        if adj.status == 'approved':
+            messages.success(request, f"تم تسجيل واعتماد {adj.get_adjustment_type_display()} ({adj.adjustment_number}) بنجاح.")
+        else:
+            messages.success(request, f"تم تسجيل {adj.get_adjustment_type_display()} ({adj.adjustment_number}) وإرساله للاعتماد.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect(next_url)
+
+
+@require_POST
+@require_permission('hr:adjustments/create')
+def adjustment_edit(request, pk):
+    next_url = request.POST.get('next') or reverse('hr_adjustments_list')
+    adj = get_object_or_404(EmployeeAdjustment, pk=pk)
+    try:
+        adj_type = request.POST.get('adjustment_type', adj.adjustment_type)
+        amt = parse_decimal_input(request.POST.get('amount') or str(adj.amount), required=True)
+        eff_date_str = request.POST.get('effective_date')
+        eff_date = date.fromisoformat(eff_date_str) if eff_date_str else adj.effective_date
+        reason = request.POST.get('reason', adj.reason)
+        AdjustmentService.update_adjustment(
+            adj,
+            adjustment_type=adj_type,
+            amount=amt,
+            effective_date=eff_date,
+            reason=reason,
+            actor=request.user,
+            request=request,
+        )
+        messages.success(request, f"تم تعديل الحركة ({adj.adjustment_number}) بنجاح.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect(next_url)
+
+
+@require_POST
+@require_permission('hr:adjustments/approve')
+def adjustment_action(request, pk, action):
+    next_url = request.POST.get('next') or reverse('hr_adjustments_list')
+    adj = get_object_or_404(EmployeeAdjustment, pk=pk)
+    try:
+        notes = request.POST.get('notes', '')
+        if action == 'approve':
+            AdjustmentService.approve_adjustment(adj, actor=request.user, decision_notes=notes, request=request)
+            messages.success(request, f"تم اعتماد الحركة ({adj.adjustment_number}).")
+        elif action == 'reject':
+            AdjustmentService.reject_adjustment(adj, actor=request.user, decision_notes=notes, request=request)
+            messages.success(request, f"تم رفض الحركة ({adj.adjustment_number}).")
+        elif action == 'cancel':
+            AdjustmentService.cancel_adjustment(adj, actor=request.user, reason=notes, request=request)
+            messages.success(request, f"تم إلغاء الحركة ({adj.adjustment_number}).")
+        else:
+            messages.error(request, "إجراء غير معروف.")
+    except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect(next_url)
+
+
+@require_POST
+@require_permission('hr:adjustments/approve')
+def adjustments_bulk_approve(request):
+    raw_ids = request.POST.getlist('adjustment_ids')
+    adj_ids = [int(x) for x in raw_ids if str(x).isdigit()]
+    if not adj_ids:
+        messages.warning(request, "يرجى تحديد حركة واحدة على الأقل.")
+        return redirect('hr_adjustments_list')
+    try:
+        approved, skipped = AdjustmentService.bulk_approve(adj_ids, actor=request.user, request=request)
+        msg = f"تم اعتماد {approved} حركة بنجاح."
+        if skipped:
+            msg += f" (تم تخطي {skipped} حركة غير مؤهلة أو خارج النطاق)."
+        messages.success(request, msg)
+    except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('hr_adjustments_list')

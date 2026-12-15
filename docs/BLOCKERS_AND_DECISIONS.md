@@ -25,13 +25,11 @@
 
 ## 2. Explicit Open Blockers (Must Be Confirmed Before Production Activation)
 
-### Blocker 1 — Leave Entitlement Quantities & Eligibility Policy
-- **Unresolved**: Official annual leave quota (provisional default `21` days), casual leave quota (provisional default `6` days), sick leave paid/unpaid tier rules (provisional default `180` days), and tenure/age-based increments (e.g., 30 days after 10 years or age 50).
-- **Mitigation Implemented**: All quotas and flags are editable via `HRSettings` and `LeaveType` (clearly marked provisional) with per-employee `LeaveBalance` adjustments.
+### Blocker 1 — Leave Entitlement Quantities & Eligibility Policy (Resolved via Configurable Rules)
+- **Implemented:** Effective-dated `LeaveEntitlementRule` (experience/service-year tiers, age ≥ 50, disability flag, prorating, configurable `HRSettings.bracket_change_policy` defaulting to `prorated_mid_year`), dual-mode Casual Leave (`LeaveType.deducts_from_parent_type` supporting both separate pool and deduction from Annual), immutable `LeaveBalanceLedger`, Employee-Detail vacation creation + pending-leave editing, and Egyptian Labor Law No. 14 of 2025 configurable preset in `/settings/hr/`.
 
-### Blocker 2 — Attendance Policy Parameters
-- **Unresolved**: Standard workday start/end times (provisional `09:00`–`17:00`), late grace period (provisional `15` min), early-departure threshold, overtime multiplier/eligibility, GPS capture/geofence requirements for office vs. field staff, who may correct/approve attendance, and whether/how `activities.Visit` interacts with attendance.
-- **Mitigation Implemented**: Configurable `WorkSchedule` and `HRSettings` attendance policies; field visits are **never** silently assumed to equal attendance without explicit configuration.
+### Blocker 2 — Attendance Policy Parameters & GPS Exceptions (Resolved via Configurable Settings)
+- **Implemented:** Multi-branch `CompanyBranch` + `EmployeeBranchAssignment`, per-employee `attendance_gps_mode` (`branch_required`, `gps_capture_only`, `exempt`), shared server-side GPS validation & spoofing detection (`master_data/gps_utils.py`), full `AttendanceExceptionRequest` lifecycle (employee submit/delete/retry + manager DataScope-enforced approve/reject), and Meeting Attendance (`Meeting`, `MeetingAttendance`, `finalize_meeting_attendance` cron command) — all configurable via `/settings/hr/`.
 
 ### Blocker 3 — Supplier Balance Reconciliation (Excel `حسابات موردين` vs. Live ERP `VendorAccount`)
 - **Unresolved Variances (Observed in `wea_local`)**:

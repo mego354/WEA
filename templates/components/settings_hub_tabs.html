@@ -96,6 +96,28 @@
         {% endif %}
     </div>
 </nav>
+{% elif hub == 'hr' %}
+<nav aria-label="تبويبات إعدادات الموارد البشرية" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-1.5 overflow-x-auto no-scrollbar">
+    <div class="flex items-center gap-1 min-w-max">
+        {% if request.user|has_permission:'settings:hr/manage' %}
+        <a href="{% url 'hr_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'hr_settings' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">badge</span>
+            <span>إعدادات الموارد البشرية والفروع والإجازات</span>
+        </a>
+        {% endif %}
+    </div>
+</nav>
+{% elif hub == 'accounting' %}
+<nav aria-label="تبويبات إعدادات المحاسبة" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-1.5 overflow-x-auto no-scrollbar">
+    <div class="flex items-center gap-1 min-w-max">
+        {% if request.user|has_permission:'settings:accounting/manage' %}
+        <a href="{% url 'accounting_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'accounting_settings' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">account_balance</span>
+            <span>إعدادات المحاسبة والمصروفات</span>
+        </a>
+        {% endif %}
+    </div>
+</nav>
 {% elif hub == 'system' %}
 <nav aria-label="تبويبات النظام والتدقيق" class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-1.5 overflow-x-auto no-scrollbar">
     <div class="flex items-center gap-1 min-w-max">

@@ -158,7 +158,9 @@ class HRPhases234ComprehensiveTests(TestCase):
             actor=self.admin_user, reason='إجازة عائلية'
         )
         # Approved Q4.4: Self-approval allowed when actor has hr:leaves/approve + DataScope
-        LeaveService.approve_request(lr, actor=self.admin_user, notes='موافقة')
+        # Auto-approved on submit when actor holds hr:leaves/approve in scope; approve_request if still pending
+        if lr.status == 'pending':
+            LeaveService.approve_request(lr, actor=self.admin_user, notes='موافقة')
         emp.refresh_from_db()
         # Approved Q5: Short leave keeps employment_status='active'
         self.assertEqual(emp.employment_status, 'active')

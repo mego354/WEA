@@ -11,13 +11,27 @@ from accounting.models import (
     Account,
     ExpenseVoucher,
     RevenueVoucher,
-    VaultReconciliation,
     VendorBill,
 )
 from accounting.posting_service import AccountingPostingService, FiscalPeriodService
 from treasury.models import Vault, VaultTransaction, VendorAccount, VendorInstallment, VendorTransaction
 
 TWO_DP = Decimal('0.01')
+
+
+def _emit_accounting_notification(event_code: str, target_obj, actor, title: str, body: str):
+    try:
+        from notifications.services import NotificationService
+        NotificationService.emit(
+            event_code=event_code,
+            target_obj=target_obj,
+            actor=actor,
+            title=title,
+            body=body,
+            dedupe_key=f"{event_code}:{target_obj.__class__.__name__.lower()}:{target_obj.pk}",
+        )
+    except Exception:
+        pass
 
 
 def _q2(val) -> Decimal:
@@ -56,6 +70,8 @@ class ExpenseService:
         gl_account: Account = None,
         supplier=None,
         area=None,
+        brick=None,
+        responsible_user=None,
         employee=None,
         department=None,
         reference_number: str = '',
@@ -88,6 +104,7 @@ class ExpenseService:
         )
 
         voucher_number = _next_doc_number(ExpenseVoucher, 'voucher_number', f"EXP-{expense_date.year}-")
+        resolved_area = area or (brick.parent if brick and getattr(brick, 'parent', None) else None)
         voucher_kwargs = {
             'voucher_number': voucher_number,
             'expense_date': expense_date,
@@ -99,7 +116,9 @@ class ExpenseService:
             'payment_method': payment_method,
             'vault': vault if payment_mode == 'paid_vault' else None,
             'supplier': supplier,
-            'area': area,
+            'area': resolved_area,
+            'brick': brick,
+            'responsible_user': responsible_user or user,
             'reference_number': (reference_number or '')[:100],
             'status': 'pending_approval' if needs_approval else 'draft',
             'created_by': user,
@@ -125,6 +144,13 @@ class ExpenseService:
                 new_values={'amount': str(amount), 'expense_type': expense_type.name, 'status': 'pending_approval'},
                 description=f"تسجيل مصروف {voucher.voucher_number} بانتظار الاعتماد بقيمة {amount:,.2f} ج.م",
                 request=request,
+            )
+            _emit_accounting_notification(
+                'accounting.expense_pending',
+                voucher,
+                user,
+                title=f"سند مصروف بانتظار الاعتماد ({voucher.voucher_number})",
+                body=f"سند مصروف ({expense_type.name}) بقيمة {amount:,.2f} ج.م بانتظار الاعتماد.",
             )
         return voucher
 
@@ -214,6 +240,13 @@ class ExpenseService:
             description=f"ترحيل سند مصروف {voucher.voucher_number} بقيمة {voucher.amount:,.2f} ج.م",
             request=request,
         )
+        _emit_accounting_notification(
+            'accounting.expense_posted',
+            voucher,
+            user,
+            title=f"ترحيل سند مصروف ({voucher.voucher_number})",
+            body=f"تم ترحيل سند مصروف ({voucher.expense_type.name}) بقيمة {voucher.amount:,.2f} ج.م.",
+        )
         return voucher
 
     @classmethod
@@ -232,6 +265,8 @@ class ExpenseService:
         vault: Vault = None,
         supplier=None,
         area=None,
+        brick=None,
+        responsible_user=None,
         reference_number: str = None,
         request=None,
     ) -> ExpenseVoucher:
@@ -271,8 +306,14 @@ class ExpenseService:
             voucher.vault = None
         if supplier is not None or 'supplier' in (request.POST if request else {}):
             voucher.supplier = supplier
+        if brick is not None or 'brick' in (request.POST if request else {}):
+            voucher.brick = brick
+            if brick and getattr(brick, 'parent', None) and not area:
+                voucher.area = brick.parent
         if area is not None or 'area' in (request.POST if request else {}):
-            voucher.area = area
+            voucher.area = area or (voucher.brick.parent if voucher.brick and getattr(voucher.brick, 'parent', None) else None)
+        if responsible_user is not None:
+            voucher.responsible_user = responsible_user
         if reference_number is not None:
             voucher.reference_number = (reference_number or '')[:100]
 
@@ -379,6 +420,13 @@ class ExpenseService:
             new_values={'status': 'reversed', 'amount': str(voucher.amount)},
             description=f"عكس سند مصروف {voucher.voucher_number} بقيمة {voucher.amount:,.2f} ج.م",
             request=request,
+        )
+        _emit_accounting_notification(
+            'accounting.expense_reversed',
+            voucher,
+            user,
+            title=f"عكس سند مصروف ({voucher.voucher_number})",
+            body=f"تم عكس سند مصروف ({voucher.expense_type.name}) بقيمة {voucher.amount:,.2f} ج.م.",
         )
         return voucher
 
@@ -642,6 +690,13 @@ class VendorBillService:
             description=f"ترحيل فاتورة خدمات مورد {bill.bill_number} ({supplier.name}) بقيمة {amount:,.2f} ج.م",
             request=request,
         )
+        _emit_accounting_notification(
+            'accounting.vendor_bill_posted',
+            bill,
+            user,
+            title=f"ترحيل فاتورة خدمات مورد ({bill.bill_number})",
+            body=f"تم ترحيل فاتورة خدمات المورد ({supplier.name}) بقيمة {amount:,.2f} ج.م.",
+        )
         return bill
 
     @classmethod
@@ -698,47 +753,3 @@ class VendorBillService:
             request=request,
         )
         return bill
-
-
-class VaultReconciliationService:
-    @classmethod
-    @transaction.atomic
-    def create_and_reconcile(
-        cls,
-        *,
-        vault: Vault,
-        reconciliation_date: date,
-        statement_balance,
-        user,
-        notes: str = '',
-        finalize: bool = True,
-        request=None,
-    ) -> VaultReconciliation:
-        vault = Vault.objects.select_for_update().get(pk=vault.pk)
-        stmt_bal = _q2(statement_balance)
-        sys_bal = _q2(vault.current_balance)
-        diff = _q2(stmt_bal - sys_bal)
-
-        recon = VaultReconciliation.objects.create(
-            vault=vault,
-            reconciliation_date=reconciliation_date,
-            system_balance=sys_bal,
-            statement_balance=stmt_bal,
-            difference=diff,
-            notes=notes,
-            status='reconciled' if finalize else 'draft',
-            reconciled_by=user if finalize else None,
-            reconciled_at=timezone.now() if finalize else None,
-            created_by=user,
-        )
-        AuditLogService.log(
-            action_type='VAULT_RECONCILED',
-            module='accounting',
-            actor=user,
-            record_id=recon.pk,
-            record_name=str(recon),
-            new_values={'system_balance': str(sys_bal), 'statement_balance': str(stmt_bal), 'difference': str(diff)},
-            description=f"مطابقة خزنة/بنك {vault.name} بتاريخ {reconciliation_date} (الفرق: {diff:,.2f} ج.م)",
-            request=request,
-        )
-        return recon

@@ -30,14 +30,22 @@ User = get_user_model()
 
 
 def _extract_record_owner_ids(target_obj) -> Set[int]:
-    """Extracts canonical creator / owner / assignee user IDs from a target model instance."""
+    """Extracts canonical creator / owner / assignee / employee user IDs from a target model instance."""
     owner_ids: Set[int] = set()
     if target_obj is None:
         return owner_ids
-    for attr in ('owner_id', 'created_by_id', 'assignee_id', 'requesting_user_id', 'assigned_user_id', 'user_id', 'rep_id'):
+    for attr in ('owner_id', 'created_by_id', 'assignee_id', 'requesting_user_id', 'assigned_user_id', 'user_id', 'rep_id', 'organizer_id'):
         val = getattr(target_obj, attr, None)
         if val:
             owner_ids.add(int(val))
+    # HR objects linked via employee -> employee.user_id
+    emp = getattr(target_obj, 'employee', None)
+    if emp is not None and getattr(emp, 'user_id', None):
+        owner_ids.add(int(emp.user_id))
+    # PayrollDisbursement -> payroll_entry.employee.user_id
+    pe = getattr(target_obj, 'payroll_entry', None)
+    if pe is not None and getattr(pe, 'employee', None) and getattr(pe.employee, 'user_id', None):
+        owner_ids.add(int(pe.employee.user_id))
     if target_obj.__class__.__name__.lower() == 'user' and getattr(target_obj, 'pk', None):
         owner_ids.add(int(target_obj.pk))
     return owner_ids
@@ -48,11 +56,27 @@ def _extract_target_main_area_ids(target_obj) -> Set[int]:
     if target_obj is None:
         return set()
     areas = []
-    # Direct area / brick
-    for attr in ('area', 'brick'):
+    # Direct area / brick / region (HR Employee)
+    for attr in ('area', 'brick', 'region'):
         a = getattr(target_obj, attr, None)
         if a is not None:
             areas.append(a)
+    # Related HR employee / branch / meeting
+    emp = getattr(target_obj, 'employee', None)
+    if emp is not None:
+        if getattr(emp, 'region', None):
+            areas.append(emp.region)
+        if getattr(emp, 'brick', None):
+            areas.append(emp.brick)
+    branch = getattr(target_obj, 'branch', None)
+    if branch is not None and getattr(branch, 'area', None):
+        areas.append(branch.area)
+    meeting = getattr(target_obj, 'meeting', None)
+    if meeting is not None:
+        if getattr(meeting, 'area', None):
+            areas.append(meeting.area)
+        if getattr(meeting, 'branch', None) and getattr(meeting.branch, 'area', None):
+            areas.append(meeting.branch.area)
     # Related customer / supplier / contact
     for rel_attr in ('customer', 'supplier', 'contact'):
         rel = getattr(target_obj, rel_attr, None)

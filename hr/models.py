@@ -120,6 +120,78 @@ class HRSettings(models.Model):
         verbose_name="ربط اختياري بين الزيارات الميدانية والحضور (معطّل افتراضياً)"
     )
     document_expiry_alert_days = models.PositiveSmallIntegerField(default=30, verbose_name="التنبيه قبل انتهاء المستندات (أيام)")
+
+    # Configurable Vacation Entitlement & Mid-Year Bracket Policies
+    BRACKET_CHANGE_POLICIES = [
+        ('prorated_mid_year', 'احتساب نسبي عند تاريخ الذكرى السنوية للخدمة (موصى به)'),
+        ('next_year', 'تطبيق الشريحة الجديدة اعتباراً من السنة الميلادية التالية'),
+        ('immediate_full_upgrade', 'إضافة كامل الفرق فور الوصول للذكري السنوية'),
+    ]
+    PRORATION_ROUNDING_CHOICES = [
+        ('0.5', 'أقرب نصف يوم (0.5)'),
+        ('1.0', 'أقرب يوم كامل (1.0)'),
+        ('0.1', 'أقرب عشر يوم (0.1)'),
+    ]
+    MEETING_LOCATION_MODES = [
+        ('branch', 'تحقق GPS حسب فرع الشركة'),
+        ('custom_gps', 'تحقق GPS حسب موقع مخصص'),
+        ('no_gps', 'بدون تحقق GPS (اجتماع عن بُعد / مرن)'),
+    ]
+    bracket_change_policy = models.CharField(
+        max_length=30, choices=BRACKET_CHANGE_POLICIES, default='prorated_mid_year',
+        verbose_name="سياسة تغير شريحة سنوات الخبرة خلال السنة"
+    )
+    proration_rounding = models.CharField(
+        max_length=10, choices=PRORATION_ROUNDING_CHOICES, default='0.5',
+        verbose_name="تقريب الرصيد النسبي للإجازات"
+    )
+
+    # Attendance GPS & Exception Defaults
+    attendance_gps_verification_enabled = models.BooleanField(
+        default=False, verbose_name="تفعيل التحقق الجغرافي GPS للحضور والانصراف"
+    )
+    ATTENDANCE_BRANCH_POLICIES = [
+        ('assigned_branch_only', 'الفرع المخصص للموظف فقط'),
+        ('any_company_branch', 'أي فرع مسجل ونشط للشركة'),
+    ]
+    attendance_branch_validation_policy = models.CharField(
+        max_length=30, choices=ATTENDANCE_BRANCH_POLICIES, default='assigned_branch_only',
+        verbose_name="سياسة مطابقة فرع الحضور والانصراف"
+    )
+    default_attendance_gps_tolerance_m = models.PositiveIntegerField(
+        default=150, verbose_name="نطاق السماح الافتراضي لحضور الفروع (متر)"
+    )
+    attendance_gps_bypass_reason_mandatory = models.BooleanField(
+        default=True, verbose_name="إلزام إدخال سبب عند تجاوز GPS للحضور"
+    )
+
+    # Sick Leave & Borrow / Salary Advance Defaults
+    sick_leave_default_paid_pct = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal('100.00'),
+        verbose_name="نسبة أجر الإجازة المرضية المعتمدة افتراضياً (%)"
+    )
+    max_advance_percentage_of_salary = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal('100.00'),
+        verbose_name="الحد الأقصى للسلفة كنسبة من الراتب الشهري % (0 = بدون حد)"
+    )
+    allow_multiple_active_advances = models.BooleanField(
+        default=True, verbose_name="السماح بتعدد السلف النشطة للموظف"
+    )
+
+    # Meeting Attendance Defaults
+    default_meeting_grace_minutes = models.PositiveSmallIntegerField(
+        default=10, verbose_name="فترة السماح الافتراضية للاجتماعات (دقيقة)"
+    )
+    default_meeting_checkin_open_before_minutes = models.PositiveSmallIntegerField(
+        default=15, verbose_name="فتح تسجيل حضور الاجتماع قبل الموعد بـ (دقيقة)"
+    )
+    default_meeting_location_mode = models.CharField(
+        max_length=20, choices=MEETING_LOCATION_MODES, default='branch',
+        verbose_name="وضع التحقق الجغرافي الافتراضي للاجتماعات"
+    )
+    default_meeting_reminder_minutes = models.PositiveSmallIntegerField(
+        default=15, verbose_name="التذكير قبل موعد الاجتماع بـ (دقيقة)"
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -135,7 +207,51 @@ class HRSettings(models.Model):
         return obj
 
 
+class CompanyBranch(models.Model):
+    """Configurable company offices / branches with GPS geofences for Employee & Meeting Attendance."""
+    code = models.CharField(max_length=30, unique=True, verbose_name="كود الفرع")
+    name = models.CharField(max_length=150, verbose_name="اسم الفرع / المقر")
+    area = models.ForeignKey(
+        'master_data.Area', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='hr_branches', verbose_name="المحافظة / المنطقة"
+    )
+    brick = models.ForeignKey(
+        'master_data.Area', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='hr_brick_branches', verbose_name="الخط الجغرافي / Brick"
+    )
+    address = models.TextField(blank=True, default='', verbose_name="العنوان التفصيلي")
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, verbose_name="خط العرض (Latitude)")
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, verbose_name="خط الطول (Longitude)")
+    gps_tolerance_meters = models.PositiveIntegerField(
+        null=True, blank=True,
+        verbose_name="نطاق السماح GPS للفرع (متر — يترك فارغاً لاستخدام الافتراضي)"
+    )
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name="نشط")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "فرع / مقر شركة"
+        verbose_name_plural = "فروع ومقرات الشركة"
+        ordering = ['name']
+
+    def __str__(self):
+        return f"{self.code} - {self.name}"
+
+    def get_effective_tolerance(self, hr_settings=None) -> int:
+        if self.gps_tolerance_meters is not None:
+            return int(self.gps_tolerance_meters)
+        if hr_settings is None:
+            hr_settings = HRSettings.get_settings()
+        return int(hr_settings.default_attendance_gps_tolerance_m or 150)
+
+
 class Employee(models.Model):
+    ATTENDANCE_GPS_MODES = [
+        ('branch_required', 'إلزامي داخل نطاق الفرع المخصص'),
+        ('gps_capture_only', 'تسجيل إحداثيات GPS فقط (للمناديب الميدانيين)'),
+        ('exempt', 'معفى من تحقق GPS'),
+    ]
     MARITAL_CHOICES = [
         ('single', 'أعزب / عزباء'),
         ('married', 'متزوج / متزوجة'),
@@ -195,6 +311,18 @@ class Employee(models.Model):
         related_name='employees', verbose_name="جدول العمل"
     )
     hiring_date = models.DateField(default=timezone.localdate, verbose_name="تاريخ التعيين")
+    prior_experience_years = models.DecimalField(
+        max_digits=4, decimal_places=2, default=Decimal('0.00'),
+        verbose_name="سنوات الخبرة السابقة المعتمدة (لحساب استحقاق الإجازات)"
+    )
+    role = models.ForeignKey(
+        'accounts.Role', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='hr_employees', verbose_name="الدور الوظيفي"
+    )
+    assigned_branch = models.ForeignKey(
+        CompanyBranch, on_delete=models.PROTECT, null=True, blank=True,
+        related_name='assigned_employees', verbose_name="الفرع المخصص"
+    )
 
     # Compensation & Recurring Payroll Defaults (matching مرتبات 2027)
     basic_salary = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="الراتب الأساسي (ج.م)")
@@ -205,10 +333,21 @@ class Employee(models.Model):
     payout_bank_name = models.CharField(max_length=100, blank=True, default='', verbose_name="اسم البنك")
     payout_account_ref = models.CharField(max_length=120, blank=True, default='', verbose_name="رقم الحساب / المحفظة / إنستاباي")
 
-    # Employment Status
+    # Employment Status & Eligibility
     employment_status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='active', db_index=True, verbose_name="حالة الموظف")
     leaving_date = models.DateField(null=True, blank=True, verbose_name="تاريخ ترك العمل")
     leaving_reason = models.TextField(blank=True, default='', verbose_name="سبب ترك العمل / الفصل")
+    is_person_with_disability = models.BooleanField(
+        default=False, verbose_name="من ذوي الإعاقة (لأغراض استحقاق الإجازات القانونية)"
+    )
+    attendance_gps_mode = models.CharField(
+        max_length=25, choices=ATTENDANCE_GPS_MODES, default='branch_required',
+        verbose_name="وضع تحقق GPS للحضور والانصراف"
+    )
+    branches = models.ManyToManyField(
+        CompanyBranch, through='EmployeeBranchAssignment', related_name='employees', blank=True,
+        verbose_name="الفروع المصرح بالحضور فيها"
+    )
 
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_employees', verbose_name="أنشئ بواسطة")
     created_at = models.DateTimeField(auto_now_add=True)
@@ -277,6 +416,66 @@ class Employee(models.Model):
                     raise ValidationError({'direct_manager': "توجد دورة غير صالحة في التسلسل الإداري للمدير المباشر."})
                 visited.add(curr.pk)
                 curr = curr.direct_manager
+
+
+class EmployeeBranchAssignment(models.Model):
+    employee = models.ForeignKey(Employee, on_delete=models.CASCADE, related_name='branch_assignments', verbose_name="الموظف")
+    branch = models.ForeignKey(CompanyBranch, on_delete=models.PROTECT, related_name='employee_assignments', verbose_name="الفرع")
+    is_primary = models.BooleanField(default=False, verbose_name="فرع رئيسي")
+    assigned_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    assigned_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "تخصيص فرع لموظف"
+        verbose_name_plural = "تخصيصات فروع الموظفين"
+        unique_together = ('employee', 'branch')
+        ordering = ['-is_primary', 'branch__name']
+
+    def __str__(self):
+        return f"{self.employee.employee_code} -> {self.branch.name}"
+
+
+class EmployeeBranchHistory(models.Model):
+    """Immutable audit trail of every employee branch assignment/transfer."""
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='branch_history', verbose_name="الموظف")
+    previous_branch = models.ForeignKey(
+        CompanyBranch, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+', verbose_name="الفرع السابق"
+    )
+    new_branch = models.ForeignKey(
+        CompanyBranch, on_delete=models.PROTECT, related_name='+', verbose_name="الفرع الجديد"
+    )
+    effective_date = models.DateField(default=timezone.localdate, verbose_name="تاريخ السريان")
+    reason = models.CharField(max_length=255, blank=True, default='', verbose_name="السبب / الملاحظات")
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="تم التغيير بواسطة")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "سجل تغيير فرع موظف"
+        verbose_name_plural = "سجلات تغييرات فروع الموظفين"
+        ordering = ['-effective_date', '-created_at']
+
+    def __str__(self):
+        return f"{self.employee.employee_code} -> {self.new_branch.name} ({self.effective_date})"
+
+
+class RoleSalaryDefault(models.Model):
+    """Configurable default salary package per ERP Role (pre-fills new employees without overwriting custom overrides)."""
+    role = models.OneToOneField('accounts.Role', on_delete=models.CASCADE, related_name='salary_default', verbose_name="الدور الوظيفي")
+    default_basic_salary = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="الراتب الأساسي الافتراضي (ج.م)")
+    default_allowances = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="البدلات الثابتة الافتراضية (ج.م)")
+    default_mobile_deduction = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), verbose_name="استقطاع الموبايل الافتراضي")
+    default_insurance_deduction = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), verbose_name="استقطاع التأمين الافتراضي")
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "الراتب الافتراضي للدور"
+        verbose_name_plural = "الرواتب الافتراضية حسب الأدوار"
+        ordering = ['role__display_name']
+
+    def __str__(self):
+        return f"{self.role.display_name}: {self.default_basic_salary:,.2f} ج.م"
 
 
 class EmployeeDocument(models.Model):
@@ -374,13 +573,35 @@ class PublicHoliday(models.Model):
 
 
 class LeaveType(models.Model):
+    ACCRUAL_MODES = [
+        ('annual_grant', 'منح سنوي كامل'),
+        ('monthly_prorated', 'استحقاق شهري نسبي'),
+    ]
     code = models.CharField(max_length=30, unique=True, verbose_name="الكود")
     name = models.CharField(max_length=100, verbose_name="اسم نوع الإجازة")
     is_paid = models.BooleanField(default=True, verbose_name="مدفوعة الأجر")
     default_annual_quota = models.DecimalField(max_digits=5, decimal_places=1, default=Decimal('0.0'), verbose_name="الرصيد السنوي الافتراضي (مبدئي)")
     requires_attachment = models.BooleanField(default=False, verbose_name="يتطلب مرفق طبي/مستند")
     allow_carry_over = models.BooleanField(default=False, verbose_name="يقبل الترحيل اليدوي بموافقة HR")
+    max_carryover_days = models.DecimalField(max_digits=5, decimal_places=1, null=True, blank=True, verbose_name="الحد الأقصى للترحيل (أيام)")
     max_consecutive_days = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="الحد الأقصى للأيام المتصلة")
+    counts_weekends_and_holidays = models.BooleanField(
+        default=False, verbose_name="تحتسب أيام العطلات الأسبوعية والرسمية ضمن المدة"
+    )
+    deducts_from_parent_type = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='child_leave_types',
+        verbose_name="يُخصم من رصيد نوع إجازة آخر (مثل خصم العارضة من الاعتيادية)"
+    )
+    min_service_months_to_use = models.PositiveSmallIntegerField(
+        default=0, verbose_name="الحد الأدنى لأشهر الخدمة قبل الاستحقاق"
+    )
+    max_occurrences_career = models.PositiveSmallIntegerField(
+        null=True, blank=True, verbose_name="الحد الأقصى لمرات الاستخدام طوال الخدمة"
+    )
+    accrual_mode = models.CharField(
+        max_length=25, choices=ACCRUAL_MODES, default='annual_grant', verbose_name="طريقة الاستحقاق"
+    )
     is_active = models.BooleanField(default=True, verbose_name="مفعل")
 
     class Meta:
@@ -392,6 +613,36 @@ class LeaveType(models.Model):
         return self.name
 
 
+class LeaveEntitlementRule(models.Model):
+    """Effective-dated, experience/age/disability-based leave entitlement tier."""
+    leave_type = models.ForeignKey(LeaveType, on_delete=models.CASCADE, related_name='entitlement_rules', verbose_name="نوع الإجازة")
+    name = models.CharField(max_length=150, verbose_name="اسم القاعدة / الشريحة")
+    min_service_years = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal('0.00'), verbose_name="الحد الأدنى لسنوات الخبرة")
+    max_service_years = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True, verbose_name="الحد الأقصى لسنوات الخبرة (حصري — فارغ = مفتوح)")
+    min_age_years = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="الحد الأدنى للعمر (اختياري — مثل 50 سنة)")
+    requires_disability_flag = models.BooleanField(default=False, verbose_name="خاص بذوي الإعاقة")
+    annual_days = models.DecimalField(max_digits=5, decimal_places=1, verbose_name="الرصيد السنوي المستحق (أيام)")
+    prorate_on_join = models.BooleanField(default=True, verbose_name="احتساب نسبي للمعينين خلال السنة")
+    effective_from = models.DateField(default=timezone.localdate, verbose_name="ساري من تاريخ")
+    effective_to = models.DateField(null=True, blank=True, verbose_name="ساري حتى تاريخ (فارغ = مفتوح)")
+    priority = models.PositiveSmallIntegerField(default=10, verbose_name="الأولوية (الأعلى أولاً عند التطابق)")
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name="مفعلة")
+    notes = models.TextField(blank=True, default='', verbose_name="ملاحظات")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "قاعدة استحقاق إجازة"
+        verbose_name_plural = "قواعد استحقاق الإجازات"
+        ordering = ['leave_type_id', '-priority', 'min_service_years']
+        indexes = [
+            models.Index(fields=['leave_type', 'is_active', 'effective_from'], name='lrule_type_act_eff_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.leave_type.name}: {self.name} ({self.annual_days} يوم)"
+
+
 class LeaveBalance(models.Model):
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='leave_balances', verbose_name="الموظف")
     leave_type = models.ForeignKey(LeaveType, on_delete=models.PROTECT, related_name='balances', verbose_name="نوع الإجازة")
@@ -401,6 +652,11 @@ class LeaveBalance(models.Model):
     adjustment_days = models.DecimalField(max_digits=5, decimal_places=1, default=Decimal('0.0'), verbose_name="تسويات يدوية")
     used_days = models.DecimalField(max_digits=5, decimal_places=1, default=Decimal('0.0'), verbose_name="المستهلك")
     pending_days = models.DecimalField(max_digits=5, decimal_places=1, default=Decimal('0.0'), verbose_name="قيد الانتظار")
+    applied_rule = models.ForeignKey(
+        LeaveEntitlementRule, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+', verbose_name="القاعدة المطبقة عند الاحتساب"
+    )
+    last_recalculated_at = models.DateTimeField(null=True, blank=True)
     carryover_approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     carryover_approved_at = models.DateTimeField(null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -466,6 +722,7 @@ class LeaveRequest(models.Model):
 class LeaveApprovalLog(models.Model):
     ACTION_CHOICES = [
         ('submitted', 'تقديم الطلب'),
+        ('edited', 'تعديل الطلب'),
         ('approved', 'اعتماد'),
         ('rejected', 'رفض'),
         ('cancelled', 'إلغاء'),
@@ -486,6 +743,41 @@ class LeaveApprovalLog(models.Model):
         ordering = ['created_at']
 
 
+class LeaveBalanceLedger(models.Model):
+    """Immutable audit ledger for every entitlement grant, bracket upgrade, carryover, adjustment, or usage."""
+    ENTRY_TYPES = [
+        ('opening_snapshot', 'لقطة رصيد افتتاحي'),
+        ('initial_grant', 'استحقاق سنوي أولي'),
+        ('bracket_upgrade', 'ترقية شريحة سنوات خبرة'),
+        ('proration', 'تسوية نسبية'),
+        ('carryover_in', 'ترحيل وارد'),
+        ('carryover_out', 'ترحيل صادر'),
+        ('manual_adjustment', 'تسوية يدوية'),
+        ('leave_approved', 'خصم إجازة معتمدة'),
+        ('leave_cancelled', 'استرداد إجازة ملغاة'),
+    ]
+    balance = models.ForeignKey(LeaveBalance, on_delete=models.CASCADE, related_name='ledger_entries', verbose_name="الرصيد")
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='leave_ledger_entries', verbose_name="الموظف")
+    leave_type = models.ForeignKey(LeaveType, on_delete=models.PROTECT, related_name='+', verbose_name="نوع الإجازة")
+    year = models.PositiveIntegerField(db_index=True, verbose_name="السنة")
+    entry_type = models.CharField(max_length=30, choices=ENTRY_TYPES, verbose_name="نوع الحركة")
+    delta_days = models.DecimalField(max_digits=6, decimal_places=1, verbose_name="التغير (أيام)")
+    balance_after = models.DecimalField(max_digits=6, decimal_places=1, verbose_name="الرصيد المتبقي بعد الحركة")
+    rule_snapshot = models.JSONField(default=dict, blank=True)
+    leave_request = models.ForeignKey(LeaveRequest, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    reason = models.TextField(blank=True, default='', verbose_name="البيان / السبب")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "حركة دفتر أرصدة الإجازات"
+        verbose_name_plural = "دفتر حركات أرصدة الإجازات"
+        ordering = ['-created_at', '-id']
+        indexes = [
+            models.Index(fields=['employee', 'year'], name='lledger_emp_year_idx'),
+        ]
+
+
 class AttendanceRecord(models.Model):
     """Approved Q6: Full daily check-in/check-out attendance for both office and field employees."""
     STATUS_CHOICES = [
@@ -495,6 +787,20 @@ class AttendanceRecord(models.Model):
         ('absent', 'غياب'),
         ('on_leave', 'إجازة معتمدة'),
         ('holiday', 'عطلة أسبوعية / رسمية'),
+    ]
+    GPS_VERIFICATION_CHOICES = [
+        ('verified', 'تم التحقق داخل نطاق الفرع'),
+        ('capture_only', 'تم تسجيل الإحداثيات (ميداني)'),
+        ('bypassed', 'تم التجاوز بصلاحية'),
+        ('exception_approved', 'تم الاعتماد عبر طلب استثناء'),
+        ('exempt', 'معفى من GPS'),
+        ('unverified', 'غير متحقق'),
+    ]
+    GPS_INTEGRITY_CHOICES = [
+        ('normal', 'طبيعي'),
+        ('suspicious', 'مشتبه به'),
+        ('confirmed_manipulation', 'تلاعب مؤكد'),
+        ('undetermined', 'غير محدد'),
     ]
 
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='attendance_records', verbose_name="الموظف")
@@ -506,6 +812,28 @@ class AttendanceRecord(models.Model):
     check_in_lng = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
     check_out_lat = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
     check_out_lng = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
+    check_in_branch = models.ForeignKey(CompanyBranch, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="فرع الحضور")
+    check_out_branch = models.ForeignKey(CompanyBranch, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="فرع الانصراف")
+    assigned_branch_snapshot = models.ForeignKey(
+        CompanyBranch, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='+', verbose_name="الفرع المخصص للموظف وقت التسجيل"
+    )
+    check_in_distance_m = models.FloatField(null=True, blank=True, verbose_name="المسافة عند الحضور (م)")
+    check_out_distance_m = models.FloatField(null=True, blank=True, verbose_name="المسافة عند الانصراف (م)")
+    check_in_accuracy_m = models.FloatField(null=True, blank=True, verbose_name="دقة GPS عند الحضور (م)")
+    check_out_accuracy_m = models.FloatField(null=True, blank=True, verbose_name="دقة GPS عند الانصراف (م)")
+    gps_verification_status = models.CharField(
+        max_length=25, choices=GPS_VERIFICATION_CHOICES, default='unverified', verbose_name="حالة تحقق GPS (الحضور)"
+    )
+    gps_bypass_reason = models.TextField(blank=True, default='', verbose_name="سبب تجاوز GPS (الحضور)")
+    check_out_gps_verification_status = models.CharField(
+        max_length=25, choices=GPS_VERIFICATION_CHOICES, blank=True, default='', verbose_name="حالة تحقق GPS (الانصراف)"
+    )
+    check_out_gps_bypass_reason = models.TextField(blank=True, default='', verbose_name="سبب تجاوز GPS (الانصراف)")
+    gps_integrity_status = models.CharField(
+        max_length=25, choices=GPS_INTEGRITY_CHOICES, default='undetermined', verbose_name="حالة نزاهة GPS"
+    )
+    gps_suspicion_signals = models.JSONField(default=list, blank=True)
 
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='present', db_index=True, verbose_name="الحالة")
     worked_minutes = models.PositiveIntegerField(default=0, verbose_name="دقائق العمل الفعلية")
@@ -546,6 +874,167 @@ class AttendanceCorrectionLog(models.Model):
         ordering = ['-created_at']
 
 
+class AttendanceExceptionRequest(models.Model):
+    """Exception request submitted when GPS attendance validation fails; requires manager approval."""
+    ACTION_TYPES = [
+        ('check_in', 'تسجيل حضور'),
+        ('check_out', 'تسجيل انصراف'),
+    ]
+    FAILURE_CODES = [
+        ('outside_radius', 'خارج النطاق الجغرافي للفرع'),
+        ('poor_accuracy', 'دقة GPS غير كافية'),
+        ('gps_denied', 'رفض أو عدم توفر إذن الموقع GPS'),
+        ('no_branch_assigned', 'لا يوجد فرع مخصص للموظف'),
+        ('gps_error', 'خطأ في قراءة الموقع الجغرافي'),
+        ('other', 'سبب استثنائي آخر'),
+    ]
+    STATUS_CHOICES = [
+        ('pending', 'قيد المراجعة'),
+        ('approved', 'معتمد'),
+        ('rejected', 'مرفوض'),
+        ('deleted', 'محذوف بواسطة الموظف'),
+    ]
+
+    request_number = models.CharField(max_length=40, unique=True, db_index=True, verbose_name="رقم الطلب")
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='attendance_exceptions', verbose_name="الموظف")
+    work_date = models.DateField(db_index=True, verbose_name="تاريخ العمل")
+    action_type = models.CharField(max_length=20, choices=ACTION_TYPES, verbose_name="نوع الحركة")
+    attempted_at = models.DateTimeField(verbose_name="وقت المحاولة الأصلي")
+    latitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
+    accuracy_m = models.FloatField(null=True, blank=True)
+    distance_m = models.FloatField(null=True, blank=True)
+    nearest_branch = models.ForeignKey(CompanyBranch, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    failure_code = models.CharField(max_length=30, choices=FAILURE_CODES, default='other', verbose_name="سبب تعذر التحقق")
+    failure_message = models.TextField(blank=True, default='', verbose_name="تفاصيل الخطأ")
+    gps_integrity_status = models.CharField(max_length=25, default='undetermined')
+    gps_suspicion_signals = models.JSONField(default=list, blank=True)
+    employee_reason = models.TextField(verbose_name="مبرر الموظف")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_index=True, verbose_name="الحالة")
+    reviewed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='reviewed_attendance_exceptions')
+    reviewed_at = models.DateTimeField(null=True, blank=True)
+    manager_reason = models.TextField(blank=True, default='', verbose_name="ملاحظات / سبب قرار المدير")
+    attendance_record = models.ForeignKey(AttendanceRecord, on_delete=models.SET_NULL, null=True, blank=True, related_name='exception_requests')
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "طلب استثناء حضور وانصراف"
+        verbose_name_plural = "طلبات استثناء الحضور والانصراف"
+        ordering = ['-created_at']
+        indexes = [
+            models.Index(fields=['employee', 'work_date', 'action_type', 'status'], name='attex_emp_date_act_st_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.request_number} - {self.employee.full_name} ({self.get_action_type_display()})"
+
+
+class Meeting(models.Model):
+    """Scheduled company/team meeting with independent participant attendance tracking."""
+    LOCATION_MODES = HRSettings.MEETING_LOCATION_MODES
+    STATUS_CHOICES = [
+        ('scheduled', 'مجدول'),
+        ('in_progress', 'جارٍ الآن'),
+        ('completed', 'مكتمل'),
+        ('cancelled', 'ملغى'),
+    ]
+
+    meeting_number = models.CharField(max_length=40, unique=True, db_index=True, verbose_name="رقم الاجتماع")
+    title = models.CharField(max_length=200, verbose_name="عنوان الاجتماع")
+    description = models.TextField(blank=True, default='', verbose_name="جدول الأعمال / التفاصيل")
+    meeting_date = models.DateField(db_index=True, verbose_name="تاريخ الاجتماع")
+    start_time = models.TimeField(verbose_name="وقت البداية")
+    end_time = models.TimeField(verbose_name="وقت النهاية")
+    grace_minutes = models.PositiveSmallIntegerField(default=10, verbose_name="فترة السماح (دقيقة)")
+    checkin_open_before_minutes = models.PositiveSmallIntegerField(default=15, verbose_name="فتح التسجيل قبل البداية بـ (دقيقة)")
+    checkin_close_after_minutes = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="إغلاق التسجيل بعد البداية بـ (دقيقة — فارغ = حتى وقت النهاية)")
+    location_mode = models.CharField(max_length=20, choices=LOCATION_MODES, default='branch', verbose_name="وضع التحقق الجغرافي")
+    branch = models.ForeignKey(CompanyBranch, on_delete=models.SET_NULL, null=True, blank=True, related_name='meetings', verbose_name="الفرع")
+    location_name = models.CharField(max_length=200, blank=True, default='', verbose_name="اسم المكان / رابط الاجتماع")
+    latitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True, verbose_name="خط العرض")
+    longitude = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True, verbose_name="خط الطول")
+    gps_tolerance_meters = models.PositiveIntegerField(null=True, blank=True, verbose_name="نطاق السماح GPS (متر)")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='scheduled', db_index=True, verbose_name="الحالة")
+    organizer = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='organized_meetings', verbose_name="منظم الاجتماع")
+    area = models.ForeignKey('master_data.Area', on_delete=models.SET_NULL, null=True, blank=True, related_name='hr_meetings', verbose_name="المحافظة / المنطقة")
+    cancelled_reason = models.TextField(blank=True, default='', verbose_name="سبب الإلغاء")
+    reminder_sent_at = models.DateTimeField(null=True, blank=True)
+    absences_finalized_at = models.DateTimeField(null=True, blank=True)
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_meetings')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "اجتماع"
+        verbose_name_plural = "الاجتماعات"
+        ordering = ['-meeting_date', '-start_time']
+        constraints = [
+            models.CheckConstraint(check=Q(end_time__gt=models.F('start_time')), name='meeting_end_gt_start'),
+        ]
+        indexes = [
+            models.Index(fields=['meeting_date', 'status'], name='mtg_date_status_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.meeting_number} - {self.title} ({self.meeting_date})"
+
+
+class MeetingAttendance(models.Model):
+    STATUS_CHOICES = [
+        ('invited', 'مدعو'),
+        ('present', 'حاضر'),
+        ('late', 'متأخر'),
+        ('absent', 'غائب'),
+        ('excused', 'غائب بعذر'),
+    ]
+
+    meeting = models.ForeignKey(Meeting, on_delete=models.CASCADE, related_name='attendances', verbose_name="الاجتماع")
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='meeting_attendances', verbose_name="الموظف")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='invited', db_index=True, verbose_name="حالة الحضور")
+    checked_in_at = models.DateTimeField(null=True, blank=True, verbose_name="وقت تسجيل الحضور")
+    late_minutes = models.PositiveIntegerField(default=0, verbose_name="دقائق التأخير")
+    latitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
+    longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
+    accuracy_m = models.FloatField(null=True, blank=True)
+    distance_m = models.FloatField(null=True, blank=True)
+    gps_verification_status = models.CharField(max_length=25, default='unverified')
+    gps_integrity_status = models.CharField(max_length=25, default='undetermined')
+    gps_suspicion_signals = models.JSONField(default=list, blank=True)
+    is_manual_override = models.BooleanField(default=False, verbose_name="تعديل يدوي")
+    override_reason = models.TextField(blank=True, default='', verbose_name="سبب التعديل اليدوي")
+    override_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    notes = models.TextField(blank=True, default='', verbose_name="ملاحظات")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "حضور اجتماع"
+        verbose_name_plural = "سجلات حضور الاجتماعات"
+        unique_together = ('meeting', 'employee')
+        ordering = ['employee__employee_code']
+        indexes = [
+            models.Index(fields=['employee', 'status'], name='mtgatt_emp_status_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.meeting.meeting_number} - {self.employee.full_name} ({self.get_status_display()})"
+
+
+class MeetingAttendanceLog(models.Model):
+    meeting_attendance = models.ForeignKey(MeetingAttendance, on_delete=models.CASCADE, related_name='logs', verbose_name="سجل حضور الاجتماع")
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    previous_status = models.CharField(max_length=20)
+    new_status = models.CharField(max_length=20)
+    reason = models.TextField(verbose_name="السبب")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "سجل تعديل حضور اجتماع"
+        verbose_name_plural = "سجلات تعديل حضور الاجتماعات"
+        ordering = ['-created_at']
+
+
 class EmployeeAdvance(models.Model):
     STATUS_CHOICES = [
         ('pending', 'قيد المراجعة'),
@@ -557,9 +1046,18 @@ class EmployeeAdvance(models.Model):
         ('cancelled', 'ملغاة'),
     ]
 
+    PAYOUT_MODE_CHOICES = [
+        ('vault_disbursement', 'صرف من الخزنة (نقدي / بنكي)'),
+        ('payroll_only', 'سلفة على الراتب القادم (بدون حركة خزنة)'),
+    ]
+
     advance_number = models.CharField(max_length=40, unique=True, db_index=True, verbose_name="رقم السلفة")
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='advances', verbose_name="الموظف")
     advance_date = models.DateField(default=timezone.localdate, verbose_name="تاريخ السلفة")
+    payout_mode = models.CharField(
+        max_length=25, choices=PAYOUT_MODE_CHOICES, default='vault_disbursement',
+        verbose_name="نوع / طريقة صرف السلفة"
+    )
     amount = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="قيمة السلفة (ج.م)")
     installments_count = models.PositiveSmallIntegerField(default=1, verbose_name="عدد الأقساط الشهرية")
     monthly_installment = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="القسط الشهري (ج.م)")
@@ -573,6 +1071,12 @@ class EmployeeAdvance(models.Model):
     vault_transaction = models.OneToOneField('treasury.VaultTransaction', on_delete=models.SET_NULL, null=True, blank=True, related_name='employee_advance')
     journal_entry = models.OneToOneField('accounting.JournalEntry', on_delete=models.SET_NULL, null=True, blank=True, related_name='employee_advance')
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    approved_at = models.DateTimeField(null=True, blank=True)
+    rejected_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    rejected_at = models.DateTimeField(null=True, blank=True)
+    cancelled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    decision_notes = models.TextField(blank=True, default='', verbose_name="ملاحظات الاعتماد / الرفض")
     disbursed_at = models.DateTimeField(null=True, blank=True)
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     created_at = models.DateTimeField(auto_now_add=True)
@@ -669,7 +1173,15 @@ class PayrollEntry(models.Model):
     custody_vault = models.ForeignKey('treasury.Vault', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
     custody_vault_transaction = models.OneToOneField('treasury.VaultTransaction', on_delete=models.SET_NULL, null=True, blank=True, related_name='payroll_custody_entry')
 
-    # Transparent attendance/leave snapshot metadata
+    # Transparent attendance/leave/breakdown snapshot metadata
+    rewards_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="مكافآت معتمدة")
+    target_incentives_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="حوافز تحقيق الأهداف")
+    manual_bonuses_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="حوافز / مكافآت يدوية")
+    penalties_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="جزاءات معتمدة")
+    absence_unpaid_deduction_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="خصم غياب وإجازة بدون أجر")
+    manual_deductions_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="خصومات يدوية")
+    branch_snapshot = models.ForeignKey(CompanyBranch, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="الفرع وقت الكشف")
+    role_snapshot = models.ForeignKey('accounts.Role', on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="الدور الوظيفي وقت الكشف")
     unpaid_leave_days = models.DecimalField(max_digits=5, decimal_places=1, default=Decimal('0.0'))
     absent_days = models.PositiveSmallIntegerField(default=0)
     overtime_minutes = models.PositiveIntegerField(default=0)
@@ -783,3 +1295,220 @@ class EndOfServiceSettlement(models.Model):
             self.prorated_salary + self.leave_encashment + self.other_entitlements
             - self.advance_recovery - self.custody_recovery - self.other_deductions
         )
+
+
+class EmployeeAdjustment(models.Model):
+    """Unified Penalty & Reward ledger integrated with draft/approved PayrollRun."""
+    TYPE_CHOICES = [
+        ('penalty', 'جزاء / خصم'),
+        ('reward', 'مكافأة'),
+    ]
+    STATUS_CHOICES = [
+        ('pending', 'قيد المراجعة'),
+        ('approved', 'معتمد (جاهز للراتب)'),
+        ('applied', 'مدرج في كشف مرتبات معتمد'),
+        ('rejected', 'مرفوض'),
+        ('cancelled', 'ملغى'),
+    ]
+
+    adjustment_number = models.CharField(max_length=40, unique=True, db_index=True, verbose_name="رقم الحركة")
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='adjustments', verbose_name="الموظف")
+    adjustment_type = models.CharField(max_length=15, choices=TYPE_CHOICES, db_index=True, verbose_name="النوع")
+    amount = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="المبلغ (ج.م)")
+    effective_date = models.DateField(default=timezone.localdate, db_index=True, verbose_name="التاريخ الفعلي (يحدد شهر الراتب)")
+    reason = models.TextField(verbose_name="السبب / البيان")
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_index=True, verbose_name="الحالة")
+    payroll_entry = models.ForeignKey(
+        PayrollEntry, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='adjustments', verbose_name="قسيمة الراتب المرتبطة"
+    )
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_hr_adjustments', verbose_name="أنشئ بواسطة")
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_hr_adjustments', verbose_name="اعتمد بواسطة")
+    approved_at = models.DateTimeField(null=True, blank=True)
+    decision_notes = models.TextField(blank=True, default='', verbose_name="ملاحظات الاعتماد / الرفض")
+    cancelled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    cancelled_at = models.DateTimeField(null=True, blank=True)
+    cancellation_reason = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "جزاء / مكافأة موظف"
+        verbose_name_plural = "الجزاءات والمكافآت"
+        ordering = ['-effective_date', '-id']
+        constraints = [
+            models.CheckConstraint(check=Q(amount__gt=Decimal('0.00')), name='hr_adj_amount_gt_zero'),
+        ]
+        indexes = [
+            models.Index(fields=['employee', 'status', 'effective_date'], name='hradj_emp_st_dt_idx'),
+            models.Index(fields=['status', 'effective_date'], name='hradj_st_dt_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.adjustment_number} - {self.get_adjustment_type_display()} ({self.employee.full_name}: {self.amount:,.2f})"
+
+
+class RoleSalesTargetRule(models.Model):
+    """Configurable Role-Based Sales Target & Incentive rule evaluated against live SalesOrder/SalesReturnOrder data."""
+    PERIOD_TYPES = [
+        ('monthly', 'شهري'),
+        ('quarterly', 'ربع سنوي'),
+        ('custom', 'فترة مخصصة'),
+    ]
+    METRIC_MODES = [
+        ('order_count', 'عدد أوامر البيع فقط'),
+        ('order_value', 'إجمالي قيمة المبيعات فقط'),
+        ('both_required', 'تحقيق العدد والقيمة معاً'),
+        ('either', 'تحقيق العدد أو القيمة (أيهما)'),
+    ]
+    INCENTIVE_CALC_TYPES = [
+        ('fixed_amount', 'مبلغ حافز ثابت (ج.م)'),
+        ('percent_of_sales', 'نسبة % من صافي المبيعات المحققة'),
+        ('percent_of_excess', 'نسبة % مما يتجاوز التارجت'),
+    ]
+
+    name = models.CharField(max_length=150, verbose_name="اسم قاعدة الهدف")
+    role = models.ForeignKey('accounts.Role', on_delete=models.PROTECT, related_name='sales_target_rules', verbose_name="الدور الوظيفي")
+    period_type = models.CharField(max_length=20, choices=PERIOD_TYPES, default='monthly', verbose_name="دورة القياس")
+    metric_mode = models.CharField(max_length=20, choices=METRIC_MODES, default='order_value', verbose_name="معيار التحقيق")
+    target_orders_count = models.PositiveIntegerField(default=0, verbose_name="عدد أوامر البيع المستهدف")
+    target_orders_value = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'), verbose_name="قيمة أوامر البيع المستهدفة (ج.م)")
+    deduct_returns = models.BooleanField(default=True, verbose_name="خصم مرتجعات المبيعات المعتمدة من الصافي")
+    incentive_calc_type = models.CharField(max_length=25, choices=INCENTIVE_CALC_TYPES, default='fixed_amount', verbose_name="طريقة حساب الحافز")
+    incentive_value = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="قيمة / نسبة الحافز")
+    max_incentive_cap = models.DecimalField(max_digits=12, decimal_places=2, null=True, blank=True, verbose_name="الحد الأقصى للحافز (ج.م - اختياري)")
+    effective_from = models.DateField(default=timezone.localdate, verbose_name="ساري من تاريخ")
+    effective_to = models.DateField(null=True, blank=True, verbose_name="ساري حتى تاريخ")
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name="مفعل")
+    notes = models.TextField(blank=True, default='', verbose_name="ملاحظات")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "قاعدة هدف مبيعات لدور"
+        verbose_name_plural = "قواعد أهداف المبيعات والحوافز"
+        ordering = ['role__display_name', '-effective_from', '-id']
+
+    def __str__(self):
+        return f"{self.role.display_name} — {self.name}"
+
+
+class EmployeeIncentiveAward(models.Model):
+    """Immutable confirmed target-incentive payout record linked to PayrollEntry with duplicate-period guard."""
+    STATUS_CHOICES = [
+        ('confirmed', 'معتمد للإدراج في المرتبات'),
+        ('applied', 'مدرج في كشف مرتبات معتمد'),
+        ('cancelled', 'ملغى'),
+    ]
+
+    award_number = models.CharField(max_length=40, unique=True, db_index=True, verbose_name="رقم الحافز")
+    employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='incentive_awards', verbose_name="الموظف")
+    target_rule = models.ForeignKey(RoleSalesTargetRule, on_delete=models.PROTECT, related_name='awards', verbose_name="قاعدة الهدف")
+    period_start = models.DateField(verbose_name="بداية فترة القياس")
+    period_end = models.DateField(verbose_name="نهاية فترة القياس")
+    payroll_year = models.PositiveIntegerField(verbose_name="سنة الراتب")
+    payroll_month = models.PositiveSmallIntegerField(verbose_name="شهر الراتب")
+
+    role_snapshot = models.ForeignKey('accounts.Role', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    branch_snapshot = models.ForeignKey(CompanyBranch, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    target_orders_count_snapshot = models.PositiveIntegerField(default=0)
+    actual_orders_count = models.PositiveIntegerField(default=0)
+    target_orders_value_snapshot = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'))
+    actual_gross_sales = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'))
+    actual_returns_value = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'))
+    actual_net_sales = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'))
+    achievement_pct = models.DecimalField(max_digits=6, decimal_places=2, default=Decimal('0.00'))
+    incentive_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="قيمة الحافز (ج.م)")
+    rule_snapshot = models.JSONField(default=dict, blank=True)
+
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='confirmed', db_index=True, verbose_name="الحالة")
+    payroll_entry = models.ForeignKey(
+        PayrollEntry, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='incentive_awards', verbose_name="قسيمة الراتب المرتبطة"
+    )
+    confirmed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    confirmed_at = models.DateTimeField(default=timezone.now)
+    notes = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "حافز تحقيق هدف مبيعات"
+        verbose_name_plural = "حوافز تحقيق أهداف المبيعات"
+        ordering = ['-payroll_year', '-payroll_month', '-id']
+        indexes = [
+            models.Index(fields=['payroll_year', 'payroll_month', 'status'], name='incawd_ym_st_idx'),
+            models.Index(fields=['employee', 'target_rule', 'period_start', 'period_end'], name='incawd_emp_rule_per_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.award_number} - {self.employee.full_name} ({self.incentive_amount:,.2f} ج.م)"
+
+
+class CompanyPolicyCategory(models.Model):
+    """Lightweight category for Company Lists (internal rules & policies)."""
+    title = models.CharField(max_length=150, unique=True, verbose_name="اسم التصنيف")
+    icon = models.CharField(max_length=50, default='policy', verbose_name="الأيقونة")
+    display_order = models.PositiveIntegerField(default=0, verbose_name="الترتيب")
+    is_active = models.BooleanField(default=True, verbose_name="مفعل")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "تصنيف لوائح الشركة"
+        verbose_name_plural = "تصنيفات لوائح الشركة"
+        ordering = ['display_order', 'title']
+
+    def __str__(self):
+        return self.title
+
+
+class CompanyPolicyItem(models.Model):
+    """Editable internal company rule / policy entry with version history."""
+    category = models.ForeignKey(CompanyPolicyCategory, on_delete=models.PROTECT, related_name='items', verbose_name="التصنيف")
+    code = models.CharField(max_length=40, unique=True, db_index=True, verbose_name="كود البند")
+    title = models.CharField(max_length=200, verbose_name="عنوان اللائحة / القاعدة")
+    content = models.TextField(verbose_name="نص اللائحة والتفاصيل")
+    visible_to_roles = models.ManyToManyField(
+        'accounts.Role', blank=True, related_name='visible_company_policies',
+        verbose_name="الأدوار المصرح لها بالعرض (فارغ = جميع الموظفين)"
+    )
+    display_order = models.PositiveIntegerField(default=0, verbose_name="الترتيب")
+    version = models.PositiveIntegerField(default=1, verbose_name="الإصدار")
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name="مفعل")
+    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    updated_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "بند لائحة شركة"
+        verbose_name_plural = "لوائح وسياسات الشركة"
+        ordering = ['category__display_order', 'display_order', 'code']
+
+    def __str__(self):
+        return f"{self.code} - {self.title}"
+
+
+class CompanyPolicyRevision(models.Model):
+    """Immutable edit history for CompanyPolicyItem."""
+    ACTIONS = [
+        ('created', 'إنشاء'),
+        ('updated', 'تحديث'),
+        ('archived', 'أرشفة / تعطيل'),
+        ('restored', 'إعادة تفعيل'),
+    ]
+    policy_item = models.ForeignKey(CompanyPolicyItem, on_delete=models.CASCADE, related_name='revisions', verbose_name="البند")
+    version = models.PositiveIntegerField(verbose_name="الإصدار")
+    action = models.CharField(max_length=20, choices=ACTIONS, verbose_name="الإجراء")
+    previous_title = models.CharField(max_length=200, blank=True, default='')
+    new_title = models.CharField(max_length=200, blank=True, default='')
+    previous_content = models.TextField(blank=True, default='')
+    new_content = models.TextField(blank=True, default='')
+    change_reason = models.CharField(max_length=255, blank=True, default='', verbose_name="سبب التعديل")
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "سجل تعديل لائحة"
+        verbose_name_plural = "سجلات تعديل لوائح الشركة"
+        ordering = ['-created_at', '-id']

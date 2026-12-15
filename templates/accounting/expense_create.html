@@ -32,8 +32,18 @@
         <select name="supplier" class="mat-like-control"><option value="">-- بدون --</option>{% for s in suppliers %}<option value="{{ s.id }}" {% if voucher and voucher.supplier_id == s.id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}</select>
       </div>
       <div>
-        <label class="mat-like-label">المنطقة (اختياري)</label>
-        <select name="area" class="mat-like-control"><option value="">-- عام --</option>{% for a in areas %}<option value="{{ a.id }}" {% if voucher and voucher.area_id == a.id %}selected{% endif %}>{{ a.name }}</option>{% endfor %}</select>
+        <label class="mat-like-label">المنطقة / المحافظة (اختياري)</label>
+        <select name="area" data-smart-select="true" class="mat-like-control"><option value="">-- عام --</option>{% for a in areas %}<option value="{{ a.id }}" {% if voucher and voucher.area_id == a.id %}selected{% endif %}>{{ a.name }}</option>{% endfor %}</select>
+      </div>
+      <div>
+        <label class="mat-like-label">الخط / المنطقة الفرعية (اختياري)</label>
+        <select name="brick" data-smart-select="true" class="mat-like-control"><option value="">-- بدون --</option>{% for b in bricks %}<option value="{{ b.id }}" {% if voucher and voucher.brick_id == b.id %}selected{% endif %}>{{ b.parent.name }} — {{ b.name }}</option>{% endfor %}</select>
+      </div>
+      <div>
+        <label class="mat-like-label">المستخدم المسؤول</label>
+        <select name="responsible_user" data-smart-select="true" class="mat-like-control">
+          {% for u in responsible_users %}<option value="{{ u.id }}" {% if voucher and voucher.responsible_user_id == u.id %}selected{% elif not voucher and u.id == request.user.id %}selected{% endif %}>{{ u.name|default:u.username }}</option>{% endfor %}
+        </select>
       </div>
       <div><label class="mat-like-label">رقم المرجع / الإيصال</label><input type="text" name="reference_number" value="{{ voucher.reference_number|default:'' }}" class="mat-like-control"></div>
       <div><label class="mat-like-label">مرفق / إيصال (صورة أو PDF)</label><input type="file" name="attachments" multiple accept=".jpg,.jpeg,.png,.webp,.pdf" class="mat-like-control pt-1.5 text-[11px]"></div>

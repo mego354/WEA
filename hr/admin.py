@@ -9,12 +9,21 @@ from master_data.admin_mixins import (
 from hr.models import (
     Administration,
     AttendanceCorrectionLog,
+    AttendanceExceptionRequest,
     AttendanceRecord,
+    CompanyBranch,
+    CompanyPolicyCategory,
+    CompanyPolicyItem,
+    CompanyPolicyRevision,
     Department,
     Employee,
+    EmployeeAdjustment,
     EmployeeAdvance,
     EmployeeAdvanceInstallment,
+    EmployeeBranchAssignment,
+    EmployeeBranchHistory,
     EmployeeDocument,
+    EmployeeIncentiveAward,
     EmployeeSalaryHistory,
     EmployeeStatusHistory,
     EndOfServiceSettlement,
@@ -22,12 +31,19 @@ from hr.models import (
     JobTitle,
     LeaveApprovalLog,
     LeaveBalance,
+    LeaveBalanceLedger,
+    LeaveEntitlementRule,
     LeaveRequest,
     LeaveType,
+    Meeting,
+    MeetingAttendance,
+    MeetingAttendanceLog,
     PayrollDisbursement,
     PayrollEntry,
     PayrollRun,
     PublicHoliday,
+    RoleSalaryDefault,
+    RoleSalesTargetRule,
     WorkSchedule,
 )
 
@@ -171,3 +187,111 @@ class PayrollDisbursementAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 @admin.register(EndOfServiceSettlement)
 class EndOfServiceSettlementAdmin(ImmutableAdminMixin, admin.ModelAdmin):
     list_display = ('settlement_number', 'employee', 'settlement_date', 'net_settlement', 'status')
+
+
+@admin.register(CompanyBranch)
+class CompanyBranchAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('code', 'name', 'area', 'latitude', 'longitude', 'gps_tolerance_meters', 'is_active')
+    list_filter = ('area', 'is_active')
+    search_fields = ('code', 'name', 'address')
+
+
+@admin.register(EmployeeBranchAssignment)
+class EmployeeBranchAssignmentAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
+    list_display = ('employee', 'branch', 'is_primary', 'assigned_by', 'assigned_at')
+    list_filter = ('branch', 'is_primary')
+    search_fields = ('employee__employee_code', 'employee__full_name', 'branch__name')
+
+
+@admin.register(LeaveEntitlementRule)
+class LeaveEntitlementRuleAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('leave_type', 'name', 'min_service_years', 'max_service_years', 'annual_days', 'effective_from', 'effective_to', 'priority', 'is_active')
+    list_filter = ('leave_type', 'is_active', 'requires_disability_flag')
+    search_fields = ('name',)
+
+
+@admin.register(LeaveBalanceLedger)
+class LeaveBalanceLedgerAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+    list_display = ('employee', 'leave_type', 'year', 'entry_type', 'delta_days', 'balance_after', 'actor', 'created_at')
+    list_filter = ('year', 'leave_type', 'entry_type')
+    search_fields = ('employee__employee_code', 'employee__full_name', 'reason')
+
+
+@admin.register(AttendanceExceptionRequest)
+class AttendanceExceptionRequestAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+    list_display = ('request_number', 'employee', 'work_date', 'action_type', 'failure_code', 'status', 'reviewed_by', 'created_at')
+    list_filter = ('status', 'action_type', 'failure_code', 'work_date')
+    search_fields = ('request_number', 'employee__employee_code', 'employee__full_name', 'employee_reason')
+
+
+@admin.register(Meeting)
+class MeetingAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('meeting_number', 'title', 'meeting_date', 'start_time', 'end_time', 'location_mode', 'status', 'organizer')
+    list_filter = ('status', 'location_mode', 'meeting_date')
+    search_fields = ('meeting_number', 'title', 'location_name')
+
+
+@admin.register(MeetingAttendance)
+class MeetingAttendanceAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+    list_display = ('meeting', 'employee', 'status', 'checked_in_at', 'late_minutes', 'gps_verification_status', 'is_manual_override')
+    list_filter = ('status', 'gps_verification_status', 'is_manual_override')
+    search_fields = ('meeting__meeting_number', 'meeting__title', 'employee__employee_code', 'employee__full_name')
+
+
+@admin.register(MeetingAttendanceLog)
+class MeetingAttendanceLogAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+    list_display = ('meeting_attendance', 'actor', 'previous_status', 'new_status', 'reason', 'created_at')
+
+
+@admin.register(EmployeeBranchHistory)
+class EmployeeBranchHistoryAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+    list_display = ('employee', 'previous_branch', 'new_branch', 'effective_date', 'changed_by', 'created_at')
+    list_filter = ('new_branch', 'effective_date')
+    search_fields = ('employee__employee_code', 'employee__full_name', 'reason')
+
+
+@admin.register(RoleSalaryDefault)
+class RoleSalaryDefaultAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('role', 'default_basic_salary', 'default_allowances', 'default_mobile_deduction', 'default_insurance_deduction', 'updated_at')
+
+
+@admin.register(EmployeeAdjustment)
+class EmployeeAdjustmentAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
+    list_display = ('adjustment_number', 'employee', 'adjustment_type', 'amount', 'effective_date', 'status', 'payroll_entry')
+    list_filter = ('adjustment_type', 'status', 'effective_date')
+    search_fields = ('adjustment_number', 'employee__employee_code', 'employee__full_name', 'reason')
+
+    def perform_service_delete(self, request, obj):
+        from hr.adjustment_service import AdjustmentService
+        AdjustmentService.cancel_adjustment(obj, actor=request.user, reason='إلغاء من لوحة الإدارة')
+
+
+@admin.register(RoleSalesTargetRule)
+class RoleSalesTargetRuleAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('name', 'role', 'period_type', 'metric_mode', 'target_orders_count', 'target_orders_value', 'incentive_calc_type', 'incentive_value', 'is_active')
+    list_filter = ('role', 'period_type', 'metric_mode', 'is_active')
+
+
+@admin.register(EmployeeIncentiveAward)
+class EmployeeIncentiveAwardAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+    list_display = ('award_number', 'employee', 'target_rule', 'payroll_year', 'payroll_month', 'achievement_pct', 'incentive_amount', 'status')
+    list_filter = ('status', 'payroll_year', 'payroll_month')
+    search_fields = ('award_number', 'employee__employee_code', 'employee__full_name')
+
+
+@admin.register(CompanyPolicyCategory)
+class CompanyPolicyCategoryAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('title', 'icon', 'display_order', 'is_active')
+
+
+@admin.register(CompanyPolicyItem)
+class CompanyPolicyItemAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('code', 'title', 'category', 'version', 'is_active', 'updated_at')
+    list_filter = ('category', 'is_active')
+    search_fields = ('code', 'title', 'content')
+
+
+@admin.register(CompanyPolicyRevision)
+class CompanyPolicyRevisionAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+    list_display = ('policy_item', 'version', 'action', 'changed_by', 'created_at')
+    list_filter = ('action',)

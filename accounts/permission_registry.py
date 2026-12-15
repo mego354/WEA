@@ -554,20 +554,12 @@ ERP_PERMISSIONS_CATALOG = {
         'icon': 'account_balance',
         'root_perm': 'module:accounting',
         'pages': {
-            'coa': {
-                'name_ar': 'شجرة الحسابات',
+            'dashboard': {
+                'name_ar': 'لوحة المعلومات المالية',
                 'actions': [
-                    ('accounting:coa/view', 'عرض شجرة الحسابات المحاسبية', 'read'),
-                    ('accounting:coa/manage', 'إنشاء وتعديل الحسابات المحاسبية', 'admin'),
-                ]
-            },
-            'journals': {
-                'name_ar': 'قيود اليومية ودفتر الأستاذ',
-                'actions': [
-                    ('accounting:journals/list', 'عرض قيود اليومية ودفتر الأستاذ', 'read'),
-                    ('accounting:journals/create', 'إنشاء قيود يومية يدوية', 'financial'),
-                    ('accounting:journals/post', 'ترحيل قيود اليومية', 'financial'),
-                    ('accounting:journals/reverse', 'عكس قيد يومية مرحّل', 'admin'),
+                    ('accounting:dashboard/view', 'عرض لوحة المعلومات المالية الشاملة', 'financial'),
+                    ('accounting:cashflow/view', 'عرض مؤشرات التدفق النقدي والأرصدة القائمة', 'financial'),
+                    ('accounting:dashboard/export', 'تصدير تقارير لوحة المعلومات المالية (PDF / Excel) واختيار الأعمدة', 'export'),
                 ]
             },
             'expenses': {
@@ -588,19 +580,11 @@ ERP_PERMISSIONS_CATALOG = {
                     ('accounting:vendor_bills/reverse', 'عكس فاتورة خدمات مورد', 'financial'),
                 ]
             },
-            'periods_reconciliation': {
-                'name_ar': 'الفترات المحاسبية والمطابقة',
-                'actions': [
-                    ('accounting:reconciliation/manage', 'إجراء مطابقة الخزن والبنوك والأستاذ المساعد', 'financial'),
-                    ('accounting:periods/manage', 'عرض وإدارة السنوات والفترات المحاسبية', 'admin'),
-                    ('accounting:periods/close', 'إغلاق وإعادة فتح الفترات المحاسبية', 'admin'),
-                ]
-            },
             'statements': {
                 'name_ar': 'القوائم المالية والتقارير المحاسبية',
                 'actions': [
                     ('accounting:reports/view', 'عرض القوائم المالية (الأرباح والخسائر، ميزان المراجعة، الميزانية، التدفقات)', 'financial'),
-                    ('accounting:reports/export', 'تصدير القوائم المالية (PDF / Excel)', 'export'),
+                    ('accounting:reports/export', 'تصدير القوائم المالية ولوحة المعلومات (PDF / Excel)', 'export'),
                 ]
             }
         }
@@ -612,6 +596,12 @@ ERP_PERMISSIONS_CATALOG = {
         'icon': 'badge',
         'root_perm': 'module:hr',
         'pages': {
+            'dashboard': {
+                'name_ar': 'لوحة معلومات الموارد البشرية',
+                'actions': [
+                    ('hr:dashboard/view', 'عرض لوحة معلومات الموارد البشرية', 'read'),
+                ]
+            },
             'employees': {
                 'name_ar': 'دليل وملفات الموظفين',
                 'actions': [
@@ -620,6 +610,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('hr:employees/view_sensitive', 'عرض البيانات الحساسة (الرقم القومي وتاريخ الميلاد والعنوان)', 'admin'),
                     ('hr:employees/create', 'إضافة موظف جديد', 'write'),
                     ('hr:employees/edit', 'تعديل بيانات الموظف الأساسية والوظيفية', 'write'),
+                    ('hr:employees/change_branch', 'تغيير الفرع المخصص للموظف (فردي أو جماعي)', 'workflow'),
                     ('hr:employees/change_status', 'تغيير حالة الموظف (إجازة / استقالة / فصل)', 'workflow'),
                     ('hr:employees/view_salary', 'عرض الراتب الأساسي وسجل الرواتب وكشف حساب الموظف', 'financial'),
                     ('hr:employees/edit_salary', 'تعديل الراتب الأساسي والبدلات الثابتة', 'financial'),
@@ -638,6 +629,7 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('hr:leaves/list', 'عرض طلبات وأرصدة الإجازات', 'read'),
                     ('hr:leaves/create', 'تقديم طلب إجازة', 'write'),
+                    ('hr:leaves/edit', 'تعديل طلبات الإجازات المعلقة', 'write'),
                     ('hr:leaves/approve', 'اعتماد ورفض طلبات الإجازات', 'workflow'),
                     ('hr:leaves/manage_balances', 'تعديل وترحيل أرصدة الإجازات السنوية', 'admin'),
                     ('hr:leaves/calendar', 'عرض تقويم إجازات الفريق', 'read'),
@@ -648,9 +640,21 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('hr:attendance/list', 'عرض سجلات وملخصات الحضور والانصراف', 'read'),
                     ('hr:attendance/checkin', 'تسجيل الحضور والانصراف اليومي', 'write'),
+                    ('hr:attendance/bypass_gps', 'تجاوز تحقق الموقع GPS عند تسجيل الحضور والانصراف', 'admin'),
+                    ('hr:attendance/request_exception', 'تقديم طلب استثناء حضور وانصراف عند تعذر تحقق GPS', 'write'),
+                    ('hr:attendance/approve_exception', 'اعتماد ورفض طلبات استثناء الحضور والانصراف', 'workflow'),
                     ('hr:attendance/correct', 'تصحيح وتعديل سجلات الحضور والانصراف', 'workflow'),
                     ('hr:attendance/approve', 'اعتماد تصحيحات وساعات إضافي الحضور', 'workflow'),
                     ('hr:attendance/export', 'تصدير تقارير الحضور والانصراف', 'export'),
+                ]
+            },
+            'meetings': {
+                'name_ar': 'إدارة الاجتماعات وحضورها',
+                'actions': [
+                    ('hr:meetings/list', 'عرض الاجتماعات وسجل حضورها', 'read'),
+                    ('hr:meetings/manage', 'إنشاء وتعديل وإلغاء الاجتماعات وإدارة المشاركين', 'write'),
+                    ('hr:meetings/checkin', 'تسجيل حضور الاجتماعات المدعو إليها', 'write'),
+                    ('hr:meetings/override', 'تصحيح وتعديل حالة حضور المشاركين في الاجتماعات', 'workflow'),
                 ]
             },
             'advances': {
@@ -658,7 +662,31 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('hr:advances/list', 'عرض السلف والقروض', 'read'),
                     ('hr:advances/create', 'تسجيل طلب سلفة موظف', 'write'),
-                    ('hr:advances/approve', 'اعتماد وصرف سلف الموظفين من الخزنة', 'financial'),
+                    ('hr:advances/approve', 'اعتماد ورفض طلبات سلف الموظفين', 'workflow'),
+                    ('hr:advances/disburse', 'صرف وتحصيل سلف الموظفين من الخزنة', 'financial'),
+                ]
+            },
+            'adjustments': {
+                'name_ar': 'الجزاءات والمكافآت',
+                'actions': [
+                    ('hr:adjustments/list', 'عرض الجزاءات والمكافآت', 'read'),
+                    ('hr:adjustments/create', 'إضافة وتعديل الجزاءات والمكافآت المعلقة', 'write'),
+                    ('hr:adjustments/approve', 'اعتماد وإلغاء الجزاءات والمكافآت', 'workflow'),
+                ]
+            },
+            'targets': {
+                'name_ar': 'الأهداف والحوافز',
+                'actions': [
+                    ('hr:targets/view', 'عرض أهداف المبيعات ومعدلات التحقيق', 'read'),
+                    ('hr:targets/manage', 'إعداد وتعديل أهداف الأدوار وقواعد الحوافز', 'admin'),
+                    ('hr:targets/apply_payroll', 'اعتماد وإدراج حوافز الأهداف في كشوف المرتبات', 'financial'),
+                ]
+            },
+            'company_lists': {
+                'name_ar': 'لوائح وسياسات الشركة',
+                'actions': [
+                    ('hr:company_lists/view', 'عرض لوائح وسياسات الشركة الداخلية', 'read'),
+                    ('hr:company_lists/manage', 'إضافة وتعديل وأرشفة لوائح وسياسات الشركة', 'admin'),
                 ]
             },
             'payroll': {

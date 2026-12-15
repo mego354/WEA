@@ -1,0 +1,173 @@
+"""
+Views for Role-Based Sales Targets & Payroll Incentives (`/hr/targets/*`).
+"""
+
+from datetime import date
+from decimal import Decimal
+
+from django.contrib import messages
+from django.core.exceptions import ValidationError
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+from django.views.decorators.http import require_POST
+
+from accounts.models import Role
+from accounts.permissions import get_scoped_queryset, has_perm_or_admin, require_permission
+from accounts.services import AuditLogService
+from hr.models import CompanyBranch, EmployeeIncentiveAward, RoleSalesTargetRule
+from hr.target_service import TargetIncentiveService
+from master_data.date_filter_utils import resolve_date_range
+from master_data.filter_utils import resolve_scoped_area_brick_filters
+from master_data.validation_utils import parse_decimal_input
+
+
+@require_permission('hr:targets/view')
+def targets_list(request):
+    today = timezone.localdate()
+    start_date, end_date, preset, start_str, end_str = resolve_date_range(request, default_preset='this_month')
+    if not start_date:
+        start_date = date(today.year, today.month, 1)
+    if not end_date:
+        end_date = today
+
+    selected_area_ids, selected_brick_ids, _, _ = resolve_scoped_area_brick_filters(request, 'contacts')
+    role_id = int(request.GET['role']) if request.GET.get('role', '').isdigit() else None
+    branch_id = int(request.GET['branch']) if request.GET.get('branch', '').isdigit() else None
+    rule_id = int(request.GET['rule']) if request.GET.get('rule', '').isdigit() else None
+
+    calc = TargetIncentiveService.calculate_achievements(
+        request.user,
+        period_start=start_date,
+        period_end=end_date,
+        role_id=role_id,
+        area_ids=selected_area_ids or None,
+        brick_ids=selected_brick_ids or None,
+        branch_id=branch_id,
+        rule_id=rule_id,
+    )
+    recent_awards = get_scoped_queryset(
+        EmployeeIncentiveAward.objects.select_related('employee', 'target_rule', 'payroll_entry__payroll_run'),
+        request.user, 'employeeincentiveaward', 'view'
+    )[:30]
+
+    return render(request, 'hr/targets_list.html', {
+        'calc': calc,
+        'rows': calc['rows'],
+        'rules': calc['rules'],
+        'all_rules': RoleSalesTargetRule.objects.select_related('role').order_by('role__display_name', '-effective_from'),
+        'recent_awards': recent_awards,
+        'roles': Role.objects.filter(is_active=True).order_by('display_name'),
+        'branches': CompanyBranch.objects.filter(is_active=True).order_by('name'),
+        'start_date': start_date,
+        'end_date': end_date,
+        'preset': preset,
+        'selected_role': role_id,
+        'selected_branch': branch_id,
+        'selected_rule': rule_id,
+        'payroll_year': end_date.year,
+        'payroll_month': end_date.month,
+        'metric_modes': RoleSalesTargetRule.METRIC_MODES,
+        'calc_types': RoleSalesTargetRule.INCENTIVE_CALC_TYPES,
+        'period_types': RoleSalesTargetRule.PERIOD_TYPES,
+        'can_manage_rules': has_perm_or_admin(request.user, 'hr:targets/manage'),
+        'can_apply_payroll': has_perm_or_admin(request.user, 'hr:targets/apply_payroll'),
+        'today': today,
+    })
+
+
+@require_POST
+@require_permission('hr:targets/manage')
+def target_rule_save(request):
+    next_url = request.POST.get('next') or reverse('hr_targets_list')
+    try:
+        rule_id = request.POST.get('rule_id')
+        role = get_object_or_404(Role, pk=request.POST.get('role'))
+        name = (request.POST.get('name') or '').strip()
+        if not name:
+            raise ValidationError("اسم قاعدة الهدف مطلوب.")
+        eff_from = date.fromisoformat(request.POST.get('effective_from') or str(timezone.localdate()))
+        eff_to_raw = (request.POST.get('effective_to') or '').strip()
+        eff_to = date.fromisoformat(eff_to_raw) if eff_to_raw else None
+        if eff_to and eff_to < eff_from:
+            raise ValidationError("تاريخ الانتهاء يجب أن يكون بعد أو يساوي تاريخ البداية.")
+
+        cap_raw = (request.POST.get('max_incentive_cap') or '').strip()
+        data = {
+            'name': name,
+            'role': role,
+            'period_type': request.POST.get('period_type', 'monthly'),
+            'metric_mode': request.POST.get('metric_mode', 'order_value'),
+            'target_orders_count': max(0, int(request.POST.get('target_orders_count') or 0)),
+            'target_orders_value': parse_decimal_input(request.POST.get('target_orders_value') or '0', required=False, default=Decimal('0.00')),
+            'deduct_returns': request.POST.get('deduct_returns') == 'on',
+            'incentive_calc_type': request.POST.get('incentive_calc_type', 'fixed_amount'),
+            'incentive_value': parse_decimal_input(request.POST.get('incentive_value') or '0', required=False, default=Decimal('0.00')),
+            'max_incentive_cap': parse_decimal_input(cap_raw, required=False) if cap_raw else None,
+            'effective_from': eff_from,
+            'effective_to': eff_to,
+            'is_active': request.POST.get('is_active') == 'on',
+            'notes': (request.POST.get('notes') or '').strip(),
+        }
+        if rule_id:
+            rule = get_object_or_404(RoleSalesTargetRule, pk=rule_id)
+            for k, v in data.items():
+                setattr(rule, k, v)
+            rule.save()
+            messages.success(request, f"تم تحديث قاعدة الهدف ({rule.name}).")
+        else:
+            data['created_by'] = request.user
+            rule = RoleSalesTargetRule.objects.create(**data)
+            messages.success(request, f"تم إنشاء قاعدة الهدف ({rule.name}) لدور ({role.display_name}).")
+        AuditLogService.log(
+            action_type='HR_TARGET_RULE_SAVED',
+            module='hr',
+            actor=request.user,
+            record_id=rule.pk,
+            record_name=rule.name,
+            new_values={'role': role.name, 'metric_mode': rule.metric_mode, 'incentive_value': str(rule.incentive_value)},
+            description=f"حفظ قاعدة هدف مبيعات ({rule.name}) لدور {role.display_name}",
+            request=request,
+        )
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect(next_url)
+
+
+@require_POST
+@require_permission('hr:targets/apply_payroll')
+def targets_apply_to_payroll(request):
+    next_url = request.POST.get('next') or reverse('hr_targets_list')
+    try:
+        emp_ids = [int(x) for x in request.POST.getlist('employee_ids') if str(x).isdigit()]
+        period_start = date.fromisoformat(request.POST['period_start'])
+        period_end = date.fromisoformat(request.POST['period_end'])
+        payroll_year = int(request.POST.get('payroll_year') or period_end.year)
+        payroll_month = int(request.POST.get('payroll_month') or period_end.month)
+        rule_id = int(request.POST['rule_id']) if request.POST.get('rule_id', '').isdigit() else None
+        notes = request.POST.get('notes', '')
+
+        created, skipped = TargetIncentiveService.apply_incentives_to_payroll(
+            actor=request.user,
+            employee_ids=emp_ids,
+            period_start=period_start,
+            period_end=period_end,
+            payroll_year=payroll_year,
+            payroll_month=payroll_month,
+            rule_id=rule_id,
+            notes=notes,
+            request=request,
+        )
+        if created:
+            total_inc = sum((a.incentive_amount for a in created), Decimal('0.00'))
+            messages.success(
+                request,
+                f"تم اعتماد وإدراج {len(created)} حافز بإجمالي {total_inc:,.2f} ج.م لراتب {payroll_year}-{payroll_month:02d}."
+            )
+        if skipped:
+            messages.warning(request, " | ".join(skipped[:5]))
+        if not created and not skipped:
+            messages.warning(request, "لم يتم تحديد موظفين مؤهلين لإدراج الحوافز.")
+    except (ValidationError, ValueError, KeyError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect(next_url)

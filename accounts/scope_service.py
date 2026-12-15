@@ -59,19 +59,37 @@ class ScopeResolutionService:
         'expensevoucher': 'accounting',
         'revenuevoucher': 'accounting',
         'vendorbill': 'accounting',
-        'vaultreconciliation': 'accounting',
         # HR
         'administration': 'hr',
         'department': 'hr',
         'jobtitle': 'hr',
+        'companybranch': 'hr',
+        'workschedule': 'hr',
+        'leavetype': 'hr',
+        'leaveentitlementrule': 'hr',
+        'publicholiday': 'hr',
         'employee': 'hr',
+        'employeebranchassignment': 'hr',
+        'employeebranchhistory': 'hr',
+        'rolesalarydefault': 'hr',
         'employeedocument': 'hr',
         'employeestatushistory': 'hr',
         'employeesalaryhistory': 'hr',
         'leavebalance': 'hr',
+        'leavebalanceledger': 'hr',
         'leaverequest': 'hr',
         'attendancerecord': 'hr',
+        'attendanceexceptionrequest': 'hr',
+        'meeting': 'hr',
+        'meetingattendance': 'hr',
+        'meetingattendancelog': 'hr',
         'employeeadvance': 'hr',
+        'employeeadjustment': 'hr',
+        'rolesalestargetrule': 'hr',
+        'employeeincentiveaward': 'hr',
+        'companypolicycategory': 'hr',
+        'companypolicyitem': 'hr',
+        'companypolicyrevision': 'hr',
         'payrollrun': 'hr',
         'payrollentry': 'hr',
         'payrolldisbursement': 'hr',
@@ -873,7 +891,8 @@ class ScopeResolutionService:
                 return queryset.filter(
                     Q(created_by=user) |
                     Q(supplier__brick__in=user_bricks) |
-                    Q(supplier__area__in=user_bricks)
+                    Q(supplier__area__in=user_bricks) |
+                    Q(supplier__area__is_company_area=True)
                 ).distinct()
             elif scope == 'area':
                 if not managed_areas.exists():
@@ -881,7 +900,8 @@ class ScopeResolutionService:
                 return queryset.filter(
                     Q(created_by__in=managed_subordinates) |
                     Q(supplier__brick__in=managed_areas) |
-                    Q(supplier__area__in=managed_areas)
+                    Q(supplier__area__in=managed_areas) |
+                    Q(supplier__area__is_company_area=True)
                 ).distinct()
             return queryset.filter(created_by__in=managed_subordinates).distinct()
 
@@ -1029,7 +1049,7 @@ class ScopeResolutionService:
             return queryset.filter(pk__in=managed.values('pk'))
 
         # 23. Accounting Models
-        elif m_name in ('account', 'fiscalyear', 'fiscalperiod', 'vaultreconciliation'):
+        elif m_name in ('account', 'fiscalyear', 'fiscalperiod'):
             return queryset if scope == 'all' else queryset.none()
 
         elif m_name == 'journalentry':
@@ -1057,16 +1077,31 @@ class ScopeResolutionService:
         elif m_name == 'vendorbill':
             if scope == 'own':
                 return queryset.filter(created_by=user)
+            elif scope == 'brick':
+                return queryset.filter(
+                    Q(created_by=user)
+                    | Q(supplier__brick__in=user_bricks)
+                    | Q(supplier__area__in=user_bricks)
+                    | Q(supplier__area__is_company_area=True)
+                ).distinct()
             elif scope == 'area':
                 if not managed_areas.exists():
                     return queryset.none()
                 return queryset.filter(
-                    Q(created_by__in=managed_subordinates) | Q(supplier__area__in=managed_areas)
+                    Q(created_by__in=managed_subordinates)
+                    | Q(supplier__area__in=managed_areas)
+                    | Q(supplier__brick__in=managed_areas)
+                    | Q(supplier__area__is_company_area=True)
                 ).distinct()
             return queryset.filter(created_by=user)
 
         # 24. HR Models (OWN / BRICK / AREA + direct_manager hierarchy / ALL)
-        elif m_name in ('administration', 'department', 'jobtitle'):
+        elif m_name in (
+            'administration', 'department', 'jobtitle', 'companybranch',
+            'workschedule', 'leavetype', 'leaveentitlementrule', 'publicholiday',
+            'rolesalarydefault', 'rolesalestargetrule',
+            'companypolicycategory', 'companypolicyitem', 'companypolicyrevision',
+        ):
             return queryset
 
         elif m_name == 'employee':
@@ -1097,12 +1132,37 @@ class ScopeResolutionService:
 
         elif m_name in (
             'employeedocument', 'employeestatushistory', 'employeesalaryhistory',
-            'leavebalance', 'leaverequest', 'attendancerecord', 'employeeadvance',
+            'employeebranchassignment', 'employeebranchhistory',
+            'leavebalance', 'leavebalanceledger', 'leaverequest',
+            'attendancerecord', 'attendanceexceptionrequest',
+            'meetingattendance',
+            'employeeadvance', 'employeeadjustment', 'employeeincentiveaward',
             'payrollentry', 'endofservicesettlement',
         ):
             from hr.models import Employee
             scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
             return queryset.filter(employee__in=scoped_emps)
+
+        elif m_name == 'meeting':
+            from hr.models import Employee
+            if scope == 'all':
+                return queryset
+            scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
+            q = Q(organizer=user) | Q(created_by=user) | Q(attendances__employee__in=scoped_emps)
+            if scope == 'area':
+                area_ids = cls.get_user_managed_area_ids(user, 'area')
+                if area_ids:
+                    q |= Q(area_id__in=area_ids) | Q(branch__area_id__in=area_ids)
+            elif scope == 'brick':
+                brick_ids = cls.get_user_brick_ids(user)
+                if brick_ids:
+                    q |= Q(area_id__in=brick_ids) | Q(branch__area_id__in=brick_ids)
+            return queryset.filter(q).distinct()
+
+        elif m_name == 'meetingattendancelog':
+            from hr.models import Employee
+            scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
+            return queryset.filter(meeting_attendance__employee__in=scoped_emps)
 
         elif m_name == 'payrolldisbursement':
             from hr.models import Employee
@@ -1110,7 +1170,13 @@ class ScopeResolutionService:
             return queryset.filter(payroll_entry__employee__in=scoped_emps)
 
         elif m_name == 'payrollrun':
-            return queryset if scope == 'all' else queryset.none()
+            if scope == 'all':
+                return queryset
+            if scope_type == 'view':
+                from hr.models import Employee
+                scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', 'view')
+                return queryset.filter(entries__employee__in=scoped_emps).distinct()
+            return queryset.none()
 
         # Fail closed for any unhandled model
         return queryset.none()
@@ -1148,7 +1214,9 @@ class ScopeResolutionService:
                 'producttransferrequest': 'inventory:transfers/approve',
                 'vaulttransaction': 'treasury:transactions/approve',
                 'leaverequest': 'hr:leaves/approve',
+                'attendanceexceptionrequest': 'hr:attendance/approve_exception',
                 'employeeadvance': 'hr:advances/approve',
+                'employeeadjustment': 'hr:adjustments/approve',
                 'payrollrun': 'hr:payroll/approve',
                 'expensevoucher': 'accounting:expenses/approve',
             }

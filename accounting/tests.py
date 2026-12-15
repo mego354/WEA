@@ -13,7 +13,6 @@ from accounting.models import (
     FiscalPeriod,
     JournalEntry,
     RevenueVoucher,
-    VaultReconciliation,
     VendorBill,
 )
 from accounting.posting_service import (
@@ -24,7 +23,6 @@ from accounting.posting_service import (
 from accounting.services import (
     ExpenseService,
     RevenueService,
-    VaultReconciliationService,
     VendorBillService,
 )
 from contacts.models import Contact
@@ -247,14 +245,3 @@ class AccountingPhase1CoreTests(TestCase):
         VendorBillService.reverse_bill(bill, self.user, reason='إلغاء فاتورة')
         va.refresh_from_db()
         self.assertEqual(va.current_balance, Decimal('0.00'))
-
-    def test_vault_reconciliation(self):
-        recon = VaultReconciliationService.create_and_reconcile(
-            vault=self.vault_cash,
-            reconciliation_date=date(2027, 1, 31),
-            statement_balance=Decimal('49800.00'),
-            user=self.user,
-            notes='جرد نهاية الشهر',
-        )
-        self.assertEqual(recon.difference, Decimal('-200.00'))
-        self.assertEqual(recon.status, 'reconciled')

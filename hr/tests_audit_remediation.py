@@ -99,7 +99,8 @@ class HRAuditRemediationTests(TestCase):
             start_date=date(2026, 1, 28), end_date=date(2026, 2, 2),
             actor=self.admin, reason='ظروف شخصية',
         )
-        LeaveService.approve_request(lr, self.admin)
+        if lr.status == 'pending':
+            LeaveService.approve_request(lr, self.admin)
         run_jan = PayrollService.generate_payroll_run(year=2026, month=1, actor=self.admin)
         entry_jan = run_jan.entries.get(employee=self.emp)
         self.assertEqual(entry_jan.unpaid_leave_days, Decimal('2.0'))

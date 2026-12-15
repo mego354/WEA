@@ -10,9 +10,12 @@ from django.utils import timezone
 from accounts.services import AuditLogService
 from hr.models import (
     Administration,
+    CompanyBranch,
     Department,
     Employee,
     EmployeeAdvance,
+    EmployeeBranchAssignment,
+    EmployeeBranchHistory,
     EmployeeDocument,
     EmployeeSalaryHistory,
     EmployeeStatusHistory,
@@ -20,6 +23,7 @@ from hr.models import (
     JobTitle,
     LeaveType,
     PayrollEntry,
+    RoleSalaryDefault,
     WorkSchedule,
 )
 from inventory.models import InventoryStock, Warehouse
@@ -41,13 +45,15 @@ class HRSeedService:
         hr_settings = HRSettings.get_settings()
 
         default_leave_types = [
-            # (code, name, is_paid, provisional_quota, requires_attachment, allow_carry_over)
-            ('annual', 'إجازة اعتيادي', True, hr_settings.default_annual_days, False, True),
-            ('casual', 'إجازة عارضة', True, hr_settings.default_casual_days, False, False),
-            ('sick', 'إجازة مرضي', True, hr_settings.default_sick_days, True, False),
-            ('unpaid', 'إجازة بدون أجر', False, Decimal('0.0'), False, False),
+            # (code, name, is_paid, quota, req_att, carry, max_consec, min_months, max_occ, count_wknd)
+            ('annual', 'إجازة اعتيادي', True, hr_settings.default_annual_days, False, True, None, 0, None, False),
+            ('casual', 'إجازة عارضة', True, hr_settings.default_casual_days, False, False, 2, 0, None, False),
+            ('sick', 'إجازة مرضي', True, hr_settings.default_sick_days, True, False, None, 0, None, False),
+            ('unpaid', 'إجازة بدون أجر', False, Decimal('0.0'), False, False, None, 0, None, False),
+            ('exam', 'إجازة امتحانات دراسية', True, Decimal('0.0'), True, False, None, 0, None, False),
+            ('paternity', 'إجازة أبوة (مولود جديد)', True, Decimal('1.0'), True, False, 1, 0, 3, False),
         ]
-        for code, name, is_paid, quota, req_att, carry in default_leave_types:
+        for code, name, is_paid, quota, req_att, carry, max_c, min_m, max_occ, cnt_w in default_leave_types:
             LeaveType.objects.get_or_create(
                 code=code,
                 defaults={
@@ -56,6 +62,10 @@ class HRSeedService:
                     'default_annual_quota': quota,
                     'requires_attachment': req_att,
                     'allow_carry_over': carry,
+                    'max_consecutive_days': max_c,
+                    'min_service_months_to_use': min_m,
+                    'max_occurrences_career': max_occ,
+                    'counts_weekends_and_holidays': cnt_w,
                     'is_active': True,
                 },
             )
@@ -103,21 +113,60 @@ class EmployeeService:
                 raise ValidationError({'national_id': "الرقم القومي مسجل بالفعل لموظف آخر."})
 
         employee_code = data.pop('employee_code', None) or cls._generate_next_employee_code()
-        basic_salary = _q2(data.get('basic_salary', 0))
-        allowances = _q2(data.get('default_allowances', 0))
+
+        # Sync role from linked user when not explicitly provided
+        linked_user = data.get('user')
+        if not data.get('role') and not data.get('role_id') and linked_user and getattr(linked_user, 'role_id', None):
+            data['role_id'] = linked_user.role_id
+
+        # Apply RoleSalaryDefault when salary fields are omitted / zero
+        role_id_eff = data.get('role_id') or (data.get('role').pk if data.get('role') else None)
+        role_default = RoleSalaryDefault.objects.filter(role_id=role_id_eff).first() if role_id_eff else None
+
+        raw_basic = data.get('basic_salary')
+        raw_allow = data.get('default_allowances')
+        raw_mob = data.get('default_mobile_deduction')
+        raw_ins = data.get('default_insurance_deduction')
+
+        if role_default and (raw_basic in (None, '', 0, Decimal('0'), Decimal('0.00'))):
+            basic_salary = _q2(role_default.default_basic_salary)
+            allowances = _q2(role_default.default_allowances) if raw_allow in (None, '', 0, Decimal('0'), Decimal('0.00')) else _q2(raw_allow)
+            mob_ded = _q2(role_default.default_mobile_deduction) if raw_mob in (None, '', 0, Decimal('0'), Decimal('0.00')) else _q2(raw_mob)
+            ins_ded = _q2(role_default.default_insurance_deduction) if raw_ins in (None, '', 0, Decimal('0'), Decimal('0.00')) else _q2(raw_ins)
+        else:
+            basic_salary = _q2(raw_basic or 0)
+            allowances = _q2(raw_allow or 0)
+            mob_ded = _q2(raw_mob or 0)
+            ins_ded = _q2(raw_ins or 0)
+
         if basic_salary < 0 or allowances < 0:
             raise ValidationError("لا يمكن أن يكون الراتب أو البدلات قيمة سالبة.")
 
         data['basic_salary'] = basic_salary
         data['default_allowances'] = allowances
-        data['default_mobile_deduction'] = _q2(data.get('default_mobile_deduction', 0))
-        data['default_insurance_deduction'] = _q2(data.get('default_insurance_deduction', 0))
+        data['default_mobile_deduction'] = mob_ded
+        data['default_insurance_deduction'] = ins_ded
         data['employee_code'] = employee_code
         data['created_by'] = actor
 
         emp = Employee(**data)
         emp.full_clean()
         emp.save()
+
+        if emp.assigned_branch_id:
+            EmployeeBranchAssignment.objects.get_or_create(
+                employee=emp,
+                branch_id=emp.assigned_branch_id,
+                defaults={'is_primary': True, 'assigned_by': actor},
+            )
+            EmployeeBranchHistory.objects.create(
+                employee=emp,
+                previous_branch=None,
+                new_branch_id=emp.assigned_branch_id,
+                effective_date=emp.hiring_date or timezone.localdate(),
+                reason='التعيين الأولي',
+                changed_by=actor,
+            )
 
         EmployeeSalaryHistory.objects.create(
             employee=emp,
@@ -140,6 +189,18 @@ class EmployeeService:
             description=f"إنشاء ملف موظف جديد: {emp.employee_code} - {emp.full_name}",
             request=request,
         )
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='hr.employee_created',
+                target_obj=emp,
+                actor=actor,
+                title=f"إضافة ملف موظف جديد ({emp.full_name})",
+                body=f"تم إنشاء ملف الموظف {emp.full_name} ({emp.employee_code}).",
+                dedupe_key=f"hr.employee_created:employee:{emp.pk}",
+            )
+        except Exception:
+            pass
         return emp
 
     @classmethod
@@ -189,6 +250,18 @@ class EmployeeService:
                 description=f"تعديل راتب الموظف {emp.employee_code}",
                 request=request,
             )
+            try:
+                from notifications.services import NotificationService
+                NotificationService.emit(
+                    event_code='hr.salary_changed',
+                    target_obj=emp,
+                    actor=actor,
+                    title=f"تعديل راتب الموظف ({emp.full_name})",
+                    body=f"تم تحديث راتب {emp.full_name} إلى {emp.basic_salary:,.2f} ج.م (بدلات: {emp.default_allowances:,.2f} ج.م).",
+                    dedupe_key=f"hr.salary_changed:employee:{emp.pk}:{timezone.now().strftime('%Y%m%d%H%M')}",
+                )
+            except Exception:
+                pass
 
         AuditLogService.log(
             action_type='EMPLOYEE_UPDATED',
@@ -311,6 +384,84 @@ class EmployeeService:
             description=f"تغيير حالة الموظف {emp.employee_code} من {prev_status} إلى {new_status}",
             request=request,
         )
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='hr.employee_status_changed',
+                target_obj=emp,
+                actor=actor,
+                title=f"تغيير حالة الموظف ({emp.full_name})",
+                body=f"تم تغيير حالة {emp.full_name} إلى ({emp.get_employment_status_display()}).",
+                dedupe_key=f"hr.employee_status_changed:employee:{emp.pk}:{new_status}:{eff_date.isoformat()}",
+            )
+        except Exception:
+            pass
+        return emp
+
+    @classmethod
+    @transaction.atomic
+    def change_branch(
+        cls,
+        emp: Employee,
+        *,
+        new_branch: CompanyBranch,
+        effective_date: date = None,
+        reason: str = '',
+        actor,
+        request=None,
+    ) -> Employee:
+        """Atomically changes an employee's assigned branch while preserving EmployeeBranchHistory & past attendance."""
+        if not new_branch or not new_branch.is_active:
+            raise ValidationError("الفرع المختار غير نشط أو غير صالح.")
+        emp = Employee.objects.select_for_update().select_related('assigned_branch').get(pk=emp.pk)
+        prev_branch = emp.assigned_branch
+        if prev_branch and prev_branch.pk == new_branch.pk:
+            return emp
+
+        eff_date = effective_date or timezone.localdate()
+        emp.assigned_branch = new_branch
+        emp.save(update_fields=['assigned_branch', 'updated_at'])
+
+        # Keep legacy EmployeeBranchAssignment primary flag synced cleanly without destructive loss
+        EmployeeBranchAssignment.objects.filter(employee=emp, is_primary=True).update(is_primary=False)
+        EmployeeBranchAssignment.objects.update_or_create(
+            employee=emp,
+            branch=new_branch,
+            defaults={'is_primary': True, 'assigned_by': actor},
+        )
+
+        hist = EmployeeBranchHistory.objects.create(
+            employee=emp,
+            previous_branch=prev_branch,
+            new_branch=new_branch,
+            effective_date=eff_date,
+            reason=(reason or 'تغيير الفرع المخصص').strip(),
+            changed_by=actor,
+        )
+        AuditLogService.log(
+            action_type='EMPLOYEE_BRANCH_CHANGED',
+            module='hr',
+            actor=actor,
+            record_id=emp.pk,
+            record_name=str(emp),
+            previous_values={'branch': prev_branch.name if prev_branch else None},
+            new_values={'branch': new_branch.name, 'effective_date': eff_date.isoformat()},
+            reason=hist.reason,
+            description=f"تغيير فرع الموظف {emp.full_name} إلى ({new_branch.name})",
+            request=request,
+        )
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='hr.branch_changed',
+                target_obj=emp,
+                actor=actor,
+                title="تحديث الفرع المخصص لك",
+                body=f"تم تغيير الفرع المخصص لك إلى ({new_branch.name}) اعتباراً من {eff_date}.",
+                dedupe_key=f"hr.branch_changed:employee:{emp.pk}:hist:{hist.pk}",
+            )
+        except Exception:
+            pass
         return emp
 
     @classmethod

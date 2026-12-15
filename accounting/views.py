@@ -2,10 +2,10 @@ from datetime import date
 from decimal import Decimal
 
 from django.contrib import messages
-from django.core.exceptions import ValidationError
+from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q, Sum
-from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.utils import timezone
 from django.views.decorators.http import require_POST
 
@@ -17,36 +17,24 @@ from accounts.permissions import (
 )
 from accounts.scope_service import ScopeResolutionService
 from accounting.models import (
-    Account,
-    AccountingSettings,
     ExpenseVoucher,
-    FiscalPeriod,
-    FiscalYear,
     JournalEntry,
-    JournalEntryLine,
-    RevenueVoucher,
-    VaultReconciliation,
     VendorBill,
 )
 from accounting.posting_service import (
-    AccountingPostingService,
     AccountingSeedService,
-    FiscalPeriodService,
 )
 from accounting.services import (
     ExpenseService,
-    RevenueService,
-    VaultReconciliationService,
     VendorBillService,
 )
 from accounting.reporting_service import FinancialReportingService
-from contacts.models import Contact
 from master_data.excel_utils import export_to_excel_response
 from master_data.media_service import store_attachment
-from master_data.models import Area, ERPAttachment, ExpenseType
+from master_data.models import ERPAttachment, ExpenseType
 from master_data.pagination_utils import paginate_queryset
 from master_data.validation_utils import parse_decimal_input
-from treasury.models import Vault, VendorTransaction
+from treasury.models import VendorTransaction
 
 
 def _export_excel_rows(headers, rows, filename, title, user):
@@ -62,275 +50,13 @@ def _export_excel_rows(headers, rows, filename, title, user):
     )
 
 
-@require_permission('accounting:coa/view')
-def accounts_list(request):
-    AccountingSeedService.ensure_chart_of_accounts()
-    qs = Account.objects.select_related('parent').order_by('code')
-    acc_type = request.GET.get('account_type', '').strip()
-    search = request.GET.get('search', '').strip()
-    if acc_type:
-        qs = qs.filter(account_type=acc_type)
-    if search:
-        qs = qs.filter(Q(code__icontains=search) | Q(name__icontains=search) | Q(name_en__icontains=search))
-
-    # Aggregate posted balances in 1 SQL query (zero N+1)
-    bal_rows = (
-        JournalEntryLine.objects.filter(journal_entry__status__in=('posted', 'reversed'))
-        .values('account_id')
-        .annotate(dr=Sum('debit'), cr=Sum('credit'))
-    )
-    bal_map = {r['account_id']: (r['dr'] or Decimal('0.00'), r['cr'] or Decimal('0.00')) for r in bal_rows}
-
-    accounts_data = []
-    for acc in qs:
-        dr, cr = bal_map.get(acc.id, (Decimal('0.00'), Decimal('0.00')))
-        net = (dr - cr) if acc.normal_balance == 'debit' else (cr - dr)
-        accounts_data.append({'account': acc, 'total_debit': dr, 'total_credit': cr, 'balance': net})
-
-    return render(request, 'accounting/accounts_list.html', {
-        'accounts_data': accounts_data,
-        'account_types': Account.ACCOUNT_TYPES,
-        'selected_type': acc_type,
-        'search': search,
-        'can_manage_coa': has_perm_or_admin(request.user, 'accounting:coa/manage'),
-        'parent_accounts': Account.objects.filter(is_active=True).order_by('code'),
-    })
-
-
-@require_POST
-@require_permission('accounting:coa/manage')
-def account_create(request):
-    code = (request.POST.get('code') or '').strip()
-    name = (request.POST.get('name') or '').strip()
-    name_en = (request.POST.get('name_en') or '').strip()
-    account_type = (request.POST.get('account_type') or 'expense').strip()
-    parent_id = request.POST.get('parent') or None
-    description = (request.POST.get('description') or '').strip()
-    allow_manual = request.POST.get('allow_manual_posting') == 'on'
-
-    try:
-        if not code or not name:
-            raise ValidationError("كود الحساب واسمه مطلوبان.")
-        parent = Account.objects.filter(pk=parent_id).first() if parent_id else None
-        acc = Account(
-            code=code,
-            name=name,
-            name_en=name_en,
-            account_type=account_type,
-            normal_balance='debit' if account_type in ('asset', 'expense') else 'credit',
-            parent=parent,
-            allow_manual_posting=allow_manual,
-            description=description,
-        )
-        acc.full_clean()
-        acc.save()
-        messages.success(request, f"تم إضافة الحساب المحاسبي ({acc.code} - {acc.name}) بنجاح.")
-    except ValidationError as exc:
-        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect('accounting_accounts_list')
-
-
-@require_permission('accounting:journals/list')
-def journals_list(request):
-    qs = get_scoped_queryset(
-        JournalEntry.objects.select_related('fiscal_period', 'posted_by', 'created_by'),
-        request.user, 'journalentry', 'view'
-    )
-    status = request.GET.get('status', '').strip()
-    source_type = request.GET.get('source_type', '').strip()
-    search = request.GET.get('search', '').strip()
-    start_date_str = request.GET.get('start_date', '').strip()
-    end_date_str = request.GET.get('end_date', '').strip()
-    if status:
-        qs = qs.filter(status=status)
-    if source_type:
-        qs = qs.filter(source_type=source_type)
-    if start_date_str:
-        try:
-            qs = qs.filter(entry_date__gte=date.fromisoformat(start_date_str))
-        except ValueError:
-            pass
-    if end_date_str:
-        try:
-            qs = qs.filter(entry_date__lte=date.fromisoformat(end_date_str))
-        except ValueError:
-            pass
-    if search:
-        qs = qs.filter(Q(entry_number__icontains=search) | Q(description__icontains=search) | Q(reference__icontains=search))
-
-    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
-    return render(request, 'accounting/journals_list.html', {
-        'page_obj': page_obj,
-        'status_choices': JournalEntry.STATUS_CHOICES,
-        'source_choices': JournalEntry.SOURCE_TYPES,
-        'selected_status': status,
-        'selected_source': source_type,
-        'start_date': start_date_str,
-        'end_date': end_date_str,
-        'search': search,
-        'can_create_journal': has_perm_or_admin(request.user, 'accounting:journals/create'),
-    })
-
-
-@require_permission(['accounting:coa/view', 'accounting:journals/list'])
-def account_ledger(request, pk):
-    AccountingSeedService.ensure_chart_of_accounts()
-    scoped_accs = get_scoped_queryset(Account.objects.all(), request.user, 'account', 'view')
-    account = get_object_or_404(scoped_accs, pk=pk)
-    start_str = request.GET.get('start_date', '').strip()
-    end_str = request.GET.get('end_date', '').strip()
-    search = request.GET.get('search', '').strip()
-    start_dt = end_dt = None
-    if start_str:
-        try:
-            start_dt = date.fromisoformat(start_str)
-        except ValueError:
-            pass
-    if end_str:
-        try:
-            end_dt = date.fromisoformat(end_str)
-        except ValueError:
-            pass
-
-    ledger = FinancialReportingService.get_account_ledger(account, start_date=start_dt, end_date=end_dt, search=search)
-    if request.GET.get('export') == 'excel':
-        if not has_perm_or_admin(request.user, 'accounting:reports/export'):
-            from django.core.exceptions import PermissionDenied
-            raise PermissionDenied("ليس لديك صلاحية التصدير.")
-        headers = ['التاريخ', 'رقم القيد', 'المرجع', 'البيان', 'مدين (ج.م)', 'دائن (ج.م)', 'الرصيد المتحرك (ج.م)']
-        rows = [
-            [
-                str(r['date']), r['entry'].entry_number, r['entry'].reference,
-                r['line'].description or r['entry'].description,
-                float(r['debit']), float(r['credit']), float(r['running_balance']),
-            ]
-            for r in ledger['rows']
-        ]
-        return _export_excel_rows(
-            headers=headers, rows=rows,
-            filename=f"WEA_Ledger_{account.code}_{timezone.localdate()}",
-            title=f"دفتر الأستاذ - {account.code} {account.name}",
-            user=request.user,
-        )
-
-    return render(request, 'accounting/account_ledger.html', {
-        'ledger': ledger,
-        'start_date': start_str,
-        'end_date': end_str,
-        'search': search,
-        'can_export': has_perm_or_admin(request.user, 'accounting:reports/export'),
-    })
-
-
-@require_permission('accounting:journals/list')
-def journal_detail(request, pk):
-    scoped = get_scoped_queryset(JournalEntry.objects.all(), request.user, 'journalentry', 'view')
-    entry = get_object_or_404(
-        scoped.select_related('fiscal_period', 'posted_by', 'reversed_by', 'created_by', 'reversed_entry'),
-        pk=pk,
-    )
-    lines = entry.lines.select_related('account', 'area', 'contact', 'vault').all()
-    return render(request, 'accounting/journal_detail.html', {
-        'entry': entry,
-        'lines': lines,
-        'can_post': entry.status == 'draft' and has_perm_or_admin(request.user, 'accounting:journals/post'),
-        'can_reverse': (
-            entry.status == 'posted'
-            and entry.source_type == 'manual'
-            and has_perm_or_admin(request.user, 'accounting:journals/reverse')
-        ),
-    })
-
-
-@require_permission('accounting:journals/create')
-def journal_create(request):
-    AccountingSeedService.ensure_chart_of_accounts()
-    manual_accounts = Account.objects.filter(is_active=True, allow_manual_posting=True, is_control_account=False).order_by('code')
-    if request.method == 'POST':
-        entry_date_str = request.POST.get('entry_date') or str(timezone.localdate())
-        description = (request.POST.get('description') or '').strip()
-        reference = (request.POST.get('reference') or '').strip()
-        action = request.POST.get('action', 'post')
-        acc_ids = request.POST.getlist('account_id[]')
-        debits = request.POST.getlist('debit[]')
-        credits = request.POST.getlist('credit[]')
-        line_descs = request.POST.getlist('line_description[]')
-
-        try:
-            entry_date = date.fromisoformat(entry_date_str)
-            lines_data = []
-            for idx in range(len(acc_ids)):
-                aid = acc_ids[idx]
-                if not aid:
-                    continue
-                acc = get_object_or_404(Account, pk=aid)
-                dr = parse_decimal_input(debits[idx] if idx < len(debits) else '0', required=False, default=Decimal('0.00'))
-                cr = parse_decimal_input(credits[idx] if idx < len(credits) else '0', required=False, default=Decimal('0.00'))
-                desc = line_descs[idx] if idx < len(line_descs) else ''
-                lines_data.append({'account': acc, 'debit': dr, 'credit': cr, 'description': desc})
-
-            as_draft = (action == 'draft') or not has_perm_or_admin(request.user, 'accounting:journals/post')
-            je = AccountingPostingService.post_journal_entry(
-                entry_date=entry_date,
-                description=description,
-                lines_data=lines_data,
-                user=request.user,
-                source_type='manual',
-                reference=reference,
-                allow_control_account=False,
-                as_draft=as_draft,
-                request=request,
-            )
-            messages.success(request, f"تم {'حفظ مسودة' if as_draft else 'ترحيل'} القيد المحاسبي {je.entry_number} بنجاح.")
-            return redirect('accounting_journal_detail', pk=je.pk)
-        except (ValidationError, ValueError) as exc:
-            msg = ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
-            messages.error(request, msg)
-
-    return render(request, 'accounting/journal_create.html', {
-        'accounts': manual_accounts,
-        'today': timezone.localdate(),
-    })
-
-
-@require_POST
-@require_permission('accounting:journals/post')
-def journal_post(request, pk):
-    scoped = get_scoped_queryset(JournalEntry.objects.all(), request.user, 'journalentry', 'manage')
-    entry = get_object_or_404(scoped, pk=pk)
-    try:
-        AccountingPostingService.post_draft_entry(entry, request.user, request=request)
-        messages.success(request, f"تم ترحيل القيد {entry.entry_number} بنجاح.")
-    except ValidationError as exc:
-        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect('accounting_journal_detail', pk=entry.pk)
-
-
-@require_POST
-@require_permission('accounting:journals/reverse')
-def journal_reverse(request, pk):
-    scoped = get_scoped_queryset(JournalEntry.objects.all(), request.user, 'journalentry', 'manage')
-    entry = get_object_or_404(scoped, pk=pk)
-    if entry.source_type != 'manual':
-        messages.error(
-            request,
-            "لا يمكن عكس قيد آلي مرتبط بعملية تشغيلية من شاشة القيود مباشرة؛ يرجى عكس العملية الأصلية للحفاظ على مطابقة الأستاذ المساعد.",
-        )
-        return redirect('accounting_journal_detail', pk=entry.pk)
-    reason = (request.POST.get('reason') or '').strip()
-    try:
-        rev = AccountingPostingService.reverse_journal_entry(entry, user=request.user, reason=reason, request=request)
-        messages.success(request, f"تم عكس القيد {entry.entry_number} بالقيد العكسي {rev.entry_number}.")
-    except ValidationError as exc:
-        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect('accounting_journal_detail', pk=entry.pk)
-
-
 def _filter_expenses_queryset(request, qs):
     expense_type_id = request.GET.get('expense_type', '').strip()
     status = request.GET.get('status', '').strip()
     payment_mode = request.GET.get('payment_mode', '').strip()
     vault_id = request.GET.get('vault', '').strip()
+    brick_id = request.GET.get('brick', '').strip()
+    resp_id = request.GET.get('responsible_user', '').strip()
     start_str = request.GET.get('start_date', '').strip()
     end_str = request.GET.get('end_date', '').strip()
     search = request.GET.get('search', '').strip()
@@ -342,6 +68,10 @@ def _filter_expenses_queryset(request, qs):
         qs = qs.filter(payment_mode=payment_mode)
     if vault_id:
         qs = qs.filter(vault_id=vault_id)
+    if brick_id.isdigit():
+        qs = qs.filter(brick_id=int(brick_id))
+    if resp_id.isdigit():
+        qs = qs.filter(responsible_user_id=int(resp_id))
     if start_str:
         try:
             qs = qs.filter(expense_date__gte=date.fromisoformat(start_str))
@@ -359,45 +89,154 @@ def _filter_expenses_queryset(request, qs):
         'selected_status': status,
         'selected_payment_mode': payment_mode,
         'selected_vault': vault_id,
+        'selected_brick': brick_id,
+        'selected_responsible_user': resp_id,
         'start_date': start_str,
         'end_date': end_str,
         'search': search,
     }
 
 
-@require_permission('accounting:expenses/list')
+@require_permission(['accounting:expenses/list', 'accounting:vendor_bills/list'])
 def expenses_list(request):
     AccountingSeedService.ensure_chart_of_accounts()
-    qs = get_scoped_queryset(
-        ExpenseVoucher.objects.select_related('expense_type', 'gl_account', 'vault', 'supplier', 'area', 'journal_entry', 'created_by'),
-        request.user, 'expensevoucher', 'view'
-    )
-    qs, filter_ctx = _filter_expenses_queryset(request, qs)
+    can_view_expenses = has_perm_or_admin(request.user, 'accounting:expenses/list')
+    can_view_bills = has_perm_or_admin(request.user, 'accounting:vendor_bills/list')
 
-    total_posted = qs.filter(status='posted').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
-    total_pending = qs.filter(status='pending_approval').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
-    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
-    vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'view')
+    req_tab = request.GET.get('tab', '').strip()
+    if req_tab == 'vendor_bills':
+        if not can_view_bills:
+            raise PermissionDenied("ليس لديك صلاحية عرض فواتير خدمات الموردين.")
+        active_tab = 'vendor_bills'
+    elif req_tab == 'expenses':
+        if not can_view_expenses:
+            raise PermissionDenied("ليس لديك صلاحية عرض المصروفات التشغيلية.")
+        active_tab = 'expenses'
+    else:
+        active_tab = 'expenses' if can_view_expenses else 'vendor_bills'
 
     ctx = {
-        'page_obj': page_obj,
-        'total_posted': total_posted,
-        'total_pending': total_pending,
+        'active_tab': active_tab,
+        'can_view_expenses': can_view_expenses,
+        'can_view_bills': can_view_bills,
         'expense_types': ExpenseType.objects.filter(is_active=True).order_by('display_order', 'id'),
-        'vaults': vaults,
-        'status_choices': ExpenseVoucher.STATUS_CHOICES,
-        'payment_modes': ExpenseVoucher.PAYMENT_MODES,
-        'can_create': has_perm_or_admin(request.user, 'accounting:expenses/create'),
-        'can_approve': has_perm_or_admin(request.user, 'accounting:expenses/approve'),
-        'can_reverse': has_perm_or_admin(request.user, 'accounting:expenses/reverse'),
-        'can_export': has_perm_or_admin(request.user, 'accounting:expenses/export'),
     }
-    ctx.update(filter_ctx)
+
+    if active_tab == 'vendor_bills':
+        vb_qs = get_scoped_queryset(
+            VendorBill.objects.select_related('supplier', 'expense_type', 'gl_account', 'journal_entry', 'created_by'),
+            request.user, 'vendorbill', 'view'
+        )
+        supplier_id = request.GET.get('supplier', '').strip()
+        status = request.GET.get('status', '').strip()
+        et_id = request.GET.get('expense_type', '').strip()
+        start_str = request.GET.get('start_date', '').strip()
+        end_str = request.GET.get('end_date', '').strip()
+        search = request.GET.get('search', '').strip()
+        if supplier_id:
+            vb_qs = vb_qs.filter(supplier_id=supplier_id)
+        if status:
+            vb_qs = vb_qs.filter(status=status)
+        if et_id:
+            vb_qs = vb_qs.filter(expense_type_id=et_id)
+        if start_str:
+            try:
+                vb_qs = vb_qs.filter(bill_date__gte=date.fromisoformat(start_str))
+            except ValueError:
+                pass
+        if end_str:
+            try:
+                vb_qs = vb_qs.filter(bill_date__lte=date.fromisoformat(end_str))
+            except ValueError:
+                pass
+        if search:
+            vb_qs = vb_qs.filter(
+                Q(bill_number__icontains=search)
+                | Q(supplier__name__icontains=search)
+                | Q(supplier_invoice_ref__icontains=search)
+                | Q(description__icontains=search)
+            )
+        paginator, page_obj = paginate_queryset(request, vb_qs, default_per_page=25)
+        total_posted = vb_qs.filter(status='posted').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+        suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
+        ctx.update({
+            'page_obj': page_obj,
+            'total_posted': total_posted,
+            'suppliers': suppliers,
+            'status_choices': VendorBill.STATUS_CHOICES,
+            'selected_supplier': supplier_id,
+            'selected_status': status,
+            'selected_expense_type': et_id,
+            'start_date': start_str,
+            'end_date': end_str,
+            'search': search,
+            'can_create_bill': has_perm_or_admin(request.user, 'accounting:vendor_bills/create'),
+            'can_reverse_bill': has_perm_or_admin(request.user, 'accounting:vendor_bills/reverse'),
+            'can_export': has_perm_or_admin(request.user, 'accounting:expenses/export') or has_perm_or_admin(request.user, 'accounting:reports/export'),
+        })
+    else:
+        qs = get_scoped_queryset(
+            ExpenseVoucher.objects.select_related('expense_type', 'gl_account', 'vault', 'supplier', 'area', 'brick', 'responsible_user', 'journal_entry', 'created_by'),
+            request.user, 'expensevoucher', 'view'
+        )
+        qs, filter_ctx = _filter_expenses_queryset(request, qs)
+        total_posted = qs.filter(status='posted').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+        total_pending = qs.filter(status='pending_approval').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+        paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
+        vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'view')
+        bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts', 'view')
+        responsible_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view')
+        ctx.update({
+            'page_obj': page_obj,
+            'total_posted': total_posted,
+            'total_pending': total_pending,
+            'vaults': vaults,
+            'bricks': bricks,
+            'responsible_users': responsible_users,
+            'status_choices': ExpenseVoucher.STATUS_CHOICES,
+            'payment_modes': ExpenseVoucher.PAYMENT_MODES,
+            'can_create': has_perm_or_admin(request.user, 'accounting:expenses/create'),
+            'can_approve': has_perm_or_admin(request.user, 'accounting:expenses/approve'),
+            'can_reverse': has_perm_or_admin(request.user, 'accounting:expenses/reverse'),
+            'can_export': has_perm_or_admin(request.user, 'accounting:expenses/export'),
+        })
+        ctx.update(filter_ctx)
     return render(request, 'accounting/expenses_list.html', ctx)
 
 
-@require_permission('accounting:expenses/export')
+@require_permission(['accounting:expenses/export', 'accounting:reports/export'])
 def expenses_export(request):
+    tab = request.GET.get('tab', 'expenses').strip()
+    if tab == 'vendor_bills':
+        if not has_perm_or_admin(request.user, 'accounting:vendor_bills/list'):
+            raise PermissionDenied("ليس لديك صلاحية تصدير فواتير خدمات الموردين.")
+        vb_qs = get_scoped_queryset(
+            VendorBill.objects.select_related('supplier', 'expense_type', 'gl_account'),
+            request.user, 'vendorbill', 'view'
+        )
+        if request.GET.get('supplier'):
+            vb_qs = vb_qs.filter(supplier_id=request.GET.get('supplier'))
+        if request.GET.get('status'):
+            vb_qs = vb_qs.filter(status=request.GET.get('status'))
+        if request.GET.get('expense_type'):
+            vb_qs = vb_qs.filter(expense_type_id=request.GET.get('expense_type'))
+        headers = ['رقم الفاتورة', 'تاريخ الفاتورة', 'المورد', 'مرجع فاتورة المورد', 'البند', 'البيان', 'القيمة (ج.م)', 'الحالة']
+        rows = [
+            [
+                b.bill_number, str(b.bill_date), b.supplier.name, b.supplier_invoice_ref or '-',
+                b.expense_type.name, b.description, float(b.amount), b.get_status_display(),
+            ]
+            for b in vb_qs
+        ]
+        return _export_excel_rows(
+            headers=headers, rows=rows,
+            filename=f"WEA_VendorBills_{timezone.localdate()}",
+            title="فواتير خدمات الموردين",
+            user=request.user,
+        )
+
+    if not has_perm_or_admin(request.user, 'accounting:expenses/export'):
+        raise PermissionDenied("ليس لديك صلاحية تصدير المصروفات.")
     qs = get_scoped_queryset(
         ExpenseVoucher.objects.select_related('expense_type', 'gl_account', 'vault', 'supplier', 'area'),
         request.user, 'expensevoucher', 'view'
@@ -432,6 +271,8 @@ def expense_create(request):
     AccountingSeedService.ensure_chart_of_accounts()
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
     areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', 'view')
+    bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts', 'view')
+    responsible_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view')
     suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
     expense_types = ExpenseType.objects.filter(is_active=True).select_related('gl_account').order_by('display_order', 'id')
 
@@ -445,6 +286,8 @@ def expense_create(request):
             vault = get_object_or_404(vaults, pk=request.POST.get('vault')) if payment_mode == 'paid_vault' and request.POST.get('vault') else None
             supplier = suppliers.filter(pk=request.POST.get('supplier')).first() if request.POST.get('supplier') else None
             area = areas.filter(pk=request.POST.get('area')).first() if request.POST.get('area') else None
+            brick = bricks.filter(pk=request.POST.get('brick')).first() if request.POST.get('brick') else None
+            resp_user = responsible_users.filter(pk=request.POST.get('responsible_user')).first() if request.POST.get('responsible_user') else request.user
             voucher = ExpenseService.create_expense(
                 expense_date=exp_date,
                 expense_type=et,
@@ -456,6 +299,8 @@ def expense_create(request):
                 vault=vault,
                 supplier=supplier,
                 area=area,
+                brick=brick,
+                responsible_user=resp_user,
                 reference_number=request.POST.get('reference_number', ''),
                 request=request,
             )
@@ -475,6 +320,8 @@ def expense_create(request):
         'expense_types': expense_types,
         'vaults': vaults,
         'areas': areas,
+        'bricks': bricks,
+        'responsible_users': responsible_users,
         'suppliers': suppliers,
         'payment_modes': ExpenseVoucher.PAYMENT_MODES,
         'payment_methods': ExpenseVoucher.PAYMENT_METHODS,
@@ -492,6 +339,8 @@ def expense_edit(request, pk):
 
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
     areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', 'view')
+    bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts', 'view')
+    responsible_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view')
     suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
     expense_types = ExpenseType.objects.filter(is_active=True).select_related('gl_account').order_by('display_order', 'id')
 
@@ -505,6 +354,8 @@ def expense_edit(request, pk):
             vault = get_object_or_404(vaults, pk=request.POST.get('vault')) if payment_mode == 'paid_vault' and request.POST.get('vault') else None
             supplier = suppliers.filter(pk=request.POST.get('supplier')).first() if request.POST.get('supplier') else None
             area = areas.filter(pk=request.POST.get('area')).first() if request.POST.get('area') else None
+            brick = bricks.filter(pk=request.POST.get('brick')).first() if request.POST.get('brick') else None
+            resp_user = responsible_users.filter(pk=request.POST.get('responsible_user')).first() if request.POST.get('responsible_user') else voucher.responsible_user
             ExpenseService.update_expense(
                 voucher,
                 user=request.user,
@@ -517,6 +368,8 @@ def expense_edit(request, pk):
                 vault=vault,
                 supplier=supplier,
                 area=area,
+                brick=brick,
+                responsible_user=resp_user,
                 reference_number=request.POST.get('reference_number', ''),
                 request=request,
             )
@@ -536,6 +389,8 @@ def expense_edit(request, pk):
         'expense_types': expense_types,
         'vaults': vaults,
         'areas': areas,
+        'bricks': bricks,
+        'responsible_users': responsible_users,
         'suppliers': suppliers,
         'payment_modes': ExpenseVoucher.PAYMENT_MODES,
         'payment_methods': ExpenseVoucher.PAYMENT_METHODS,
@@ -584,40 +439,9 @@ def expense_reverse(request, pk):
 
 
 @require_permission('accounting:vendor_bills/list')
-def vendor_bills_list(request):
-    AccountingSeedService.ensure_chart_of_accounts()
-    qs = get_scoped_queryset(
-        VendorBill.objects.select_related('supplier', 'expense_type', 'gl_account', 'journal_entry', 'created_by'),
-        request.user, 'vendorbill', 'view'
-    )
-    supplier_id = request.GET.get('supplier', '').strip()
-    status = request.GET.get('status', '').strip()
-    search = request.GET.get('search', '').strip()
-    if supplier_id:
-        qs = qs.filter(supplier_id=supplier_id)
-    if status:
-        qs = qs.filter(status=status)
-    if search:
-        qs = qs.filter(
-            Q(bill_number__icontains=search)
-            | Q(supplier__name__icontains=search)
-            | Q(supplier_invoice_ref__icontains=search)
-            | Q(description__icontains=search)
-        )
-    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
-    total_posted = qs.filter(status='posted').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
-    suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
-    return render(request, 'accounting/vendor_bills_list.html', {
-        'page_obj': page_obj,
-        'total_posted': total_posted,
-        'suppliers': suppliers,
-        'status_choices': VendorBill.STATUS_CHOICES,
-        'selected_supplier': supplier_id,
-        'selected_status': status,
-        'search': search,
-        'can_create': has_perm_or_admin(request.user, 'accounting:vendor_bills/create'),
-        'can_reverse': has_perm_or_admin(request.user, 'accounting:vendor_bills/reverse'),
-    })
+def vendor_bills_legacy_redirect(request):
+    """Compatibility redirect from legacy /finance/vendor-bills/ to merged Expenses tab."""
+    return redirect(f"{reverse('accounting_expenses_list')}?tab=vendor_bills")
 
 
 @require_permission(['accounting:vendor_bills/list', 'accounting:reports/view', 'treasury:vendors/view'])
@@ -705,7 +529,7 @@ def vendor_bill_create(request):
                 request=request,
             )
             messages.success(request, f"تم ترحيل فاتورة خدمات المورد {bill.bill_number} بنجاح وإضافتها لحساب المورد.")
-            return redirect('accounting_vendor_bills_list')
+            return redirect(f"{reverse('accounting_expenses_list')}?tab=vendor_bills")
         except (ValidationError, ValueError) as exc:
             messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
 
@@ -727,67 +551,7 @@ def vendor_bill_reverse(request, pk):
         messages.success(request, f"تم عكس فاتورة خدمات المورد {bill.bill_number}.")
     except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect('accounting_vendor_bills_list')
-
-
-@require_permission('accounting:periods/manage')
-def periods_and_reconciliation(request):
-    AccountingSeedService.ensure_chart_of_accounts()
-    years = FiscalYear.objects.prefetch_related('periods').order_by('-start_date')
-    vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'view')
-    reconciliations = (
-        VaultReconciliation.objects.filter(vault__in=vaults)
-        .select_related('vault', 'reconciled_by')
-        .order_by('-reconciliation_date', '-id')[:30]
-    )
-    return render(request, 'accounting/periods_reconciliation.html', {
-        'fiscal_years': years,
-        'vaults': vaults,
-        'reconciliations': reconciliations,
-        'can_close_period': has_perm_or_admin(request.user, 'accounting:periods/close'),
-        'can_reconcile': has_perm_or_admin(request.user, 'accounting:reconciliation/manage'),
-        'today': timezone.localdate(),
-    })
-
-
-@require_POST
-@require_permission('accounting:periods/close')
-def period_toggle_status(request, pk):
-    period = get_object_or_404(FiscalPeriod, pk=pk)
-    action = request.POST.get('action', 'close')
-    reason = (request.POST.get('reason') or '').strip()
-    try:
-        if action == 'reopen':
-            FiscalPeriodService.reopen_period(period, request.user, reason=reason, request=request)
-            messages.success(request, f"تم إعادة فتح الفترة المحاسبية {period.year}-{period.month:02d}.")
-        else:
-            FiscalPeriodService.close_period(period, request.user, request=request)
-            messages.success(request, f"تم إغلاق الفترة المحاسبية {period.year}-{period.month:02d}.")
-    except ValidationError as exc:
-        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect('accounting_periods_list')
-
-
-@require_POST
-@require_permission('accounting:reconciliation/manage')
-def vault_reconciliation_create(request):
-    vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
-    try:
-        vault = get_object_or_404(vaults, pk=request.POST.get('vault'))
-        recon_date = date.fromisoformat(request.POST.get('reconciliation_date') or str(timezone.localdate()))
-        stmt_bal = parse_decimal_input(request.POST.get('statement_balance'), required=True)
-        recon = VaultReconciliationService.create_and_reconcile(
-            vault=vault,
-            reconciliation_date=recon_date,
-            statement_balance=stmt_bal,
-            user=request.user,
-            notes=request.POST.get('notes', ''),
-            request=request,
-        )
-        messages.success(request, f"تم اعتماد مطابقة {vault.name} (الفرق: {recon.difference:,.2f} ج.م).")
-    except (ValidationError, ValueError) as exc:
-        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect('accounting_periods_list')
+    return redirect(f"{reverse('accounting_expenses_list')}?tab=vendor_bills")
 
 
 @require_permission('accounting:reports/view')
@@ -826,22 +590,6 @@ def accounting_statements(request):
         context['balance_sheet'] = FinancialReportingService.get_balance_sheet(end_date)
     elif tab == 'cash_flow':
         context['cash_flow'] = FinancialReportingService.get_cash_flow(start_date, end_date)
-    elif tab == 'cash_flow':
-        cf = FinancialReportingService.get_cash_flow(start_date, end_date)
-        source_labels = dict(JournalEntry.SOURCE_TYPES)
-        headers = ['مصدر التدفق', 'التدفقات الداخلة (ج.م)', 'التدفقات الخارجة (ج.م)', 'صافي التدفق (ج.م)']
-        rows = [
-            ['رصيد النقدية الافتتاحي', float(cf['opening_cash']), 0.0, float(cf['opening_cash'])]
-        ] + [
-            [source_labels.get(b['source_type'], b['source_type']), float(b['inflow']), float(b['outflow']), float(b['net'])]
-            for b in cf['breakdown']
-        ] + [
-            ['رصيد النقدية الختامي', float(cf['total_inflows']), float(cf['total_outflows']), float(cf['closing_cash'])]
-        ]
-        return export_to_excel_response(
-            filename=f"WEA_CashFlow_{start_date}_{end_date}.xlsx",
-            headers=headers, rows=rows, title="قائمة التدفقات النقدية", user=request.user,
-        )
     elif tab == 'reconciliation':
         context['reconciliation'] = FinancialReportingService.get_subledger_reconciliation()
 

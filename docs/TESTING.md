@@ -6,7 +6,7 @@ This document details the test suite structure, execution workflows, standards, 
 
 ## 1. Test Suite Layout
 
-The test suite spans all 11 Django apps (`*/tests.py`, `activities/tests_phase2.py`, `activities/tests_erp_updates.py`, `master_data/tests_excel.py`, and `reports/tests/`):
+The test suite spans all 13 Django apps (`*/tests.py`, `activities/tests_phase2.py`, `activities/tests_erp_updates.py`, `hr/tests_phase2_comprehensive.py`, `accounting/tests_dashboard.py`, `master_data/tests_excel.py`, and `reports/tests/`):
 
 ```text
 ERP/
@@ -22,7 +22,14 @@ ERP/
 ├── master_data/tests.py           # Areas, Dashboard Stats, Settings, Pagination, Filters, PDF/R2
 ├── master_data/tests_phase2_2_settings.py # Phase 2.2: 6 Settings Hubs, Obsolete Role Control Removal, Branding Validation, Unplanned GPS Enforcement, Retired Pages
 ├── master_data/tests_excel.py     # Global Excel Import/Export Engine (10 importers + scoped exports)
-├── notifications/tests.py         # Notification registry (61 events), Role rules, DataScope, FCM & deep links
+├── accounting/tests.py            # Core GL, Expenses, Vendor Bills, Period Lock
+├── accounting/tests_dashboard.py  # Financial Dashboard Reconciliation, Multi-Select Filters, Exports, Settings Hub
+├── accounting/tests_unified_financials.py # Unified 7-Source Financials, Zero Double-Counting, Coded-Column PDF/Excel Exports
+├── accounting/tests_audit_remediation.py # ERP-to-GL Bridge, Removed Finance Pages (404), Vendor Bills Merge
+├── hr/tests.py                    # Employees, Leaves, Attendance, Advances, Payroll, EOS
+├── hr/tests_phase2_comprehensive.py # Entitlement Rules, Prorating, Casual Dual-Mode, GPS Attendance Exceptions, Meetings
+├── hr/tests_restructure_comprehensive.py # Role Salaries, Branches/History, GPS Policies, Dual Advances, Adjustments, Sales Targets, Company Lists
+├── notifications/tests.py         # Notification registry (96 events across 12 apps), Role rules, DataScope, FCM & deep links
 ├── purchases/tests.py             # Purchase Orders, Returns, Receiving, Supplier Payments
 ├── reports/tests/                 # Calculations, Performance Dashboards, Permissions/Scope, 8 Reports, Phase 2 Visit Analytics & Selective Export
 ├── sales/tests.py                 # Sales Orders, Returns, Collections, Rep Scoping

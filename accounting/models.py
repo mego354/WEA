@@ -315,6 +315,8 @@ class ExpenseVoucher(models.Model):
     vault_transaction = models.OneToOneField('treasury.VaultTransaction', on_delete=models.SET_NULL, null=True, blank=True, related_name='expense_voucher', verbose_name="حركة الخزنة")
     supplier = models.ForeignKey('contacts.Contact', on_delete=models.SET_NULL, null=True, blank=True, related_name='expense_vouchers', verbose_name="المورد / الجهة")
     area = models.ForeignKey('master_data.Area', on_delete=models.SET_NULL, null=True, blank=True, related_name='expense_vouchers', verbose_name="المنطقة")
+    brick = models.ForeignKey('master_data.Area', on_delete=models.SET_NULL, null=True, blank=True, related_name='brick_expense_vouchers', verbose_name="الخط الجغرافي / Brick")
+    responsible_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='responsible_expenses', verbose_name="المستخدم المسؤول")
     employee = models.ForeignKey('hr.Employee', on_delete=models.SET_NULL, null=True, blank=True, related_name='expense_vouchers', verbose_name="الموظف")
     department = models.ForeignKey('hr.Department', on_delete=models.SET_NULL, null=True, blank=True, related_name='expense_vouchers', verbose_name="القسم")
     reference_number = models.CharField(max_length=100, blank=True, default='', verbose_name="رقم المرجع / الفاتورة")
@@ -336,6 +338,8 @@ class ExpenseVoucher(models.Model):
         indexes = [
             models.Index(fields=['expense_date', 'status'], name='exp_date_status_idx'),
             models.Index(fields=['expense_type', 'expense_date'], name='exp_type_date_idx'),
+            models.Index(fields=['status', 'payment_mode', 'expense_date'], name='exp_st_pm_dt_idx'),
+            models.Index(fields=['responsible_user', 'expense_date'], name='exp_resp_dt_idx'),
         ]
 
     def __str__(self):
@@ -414,34 +418,3 @@ class VendorBill(models.Model):
 
     def __str__(self):
         return f"{self.bill_number} - {self.supplier.name} ({self.amount:,.2f} ج.م)"
-
-
-class VaultReconciliation(models.Model):
-    STATUS_CHOICES = [
-        ('draft', 'مسودة'),
-        ('reconciled', 'مطابقة معتمدة'),
-    ]
-
-    vault = models.ForeignKey('treasury.Vault', on_delete=models.PROTECT, related_name='reconciliations', verbose_name="الخزنة / الحساب البنكي")
-    reconciliation_date = models.DateField(default=timezone.localdate, db_index=True, verbose_name="تاريخ المطابقة")
-    system_balance = models.DecimalField(max_digits=14, decimal_places=2, verbose_name="رصيد النظام (ج.م)")
-    statement_balance = models.DecimalField(max_digits=14, decimal_places=2, verbose_name="رصيد الكشف / الجرد الفعلي (ج.م)")
-    difference = models.DecimalField(max_digits=14, decimal_places=2, default=Decimal('0.00'), verbose_name="الفرق (ج.م)")
-    notes = models.TextField(blank=True, default='', verbose_name="ملاحظات المطابقة")
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='draft', verbose_name="الحالة")
-    adjustment_journal_entry = models.OneToOneField(JournalEntry, on_delete=models.SET_NULL, null=True, blank=True, related_name='vault_reconciliation', verbose_name="قيد التسوية")
-    reconciled_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="اعتمدت بواسطة")
-    reconciled_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ الاعتماد")
-    created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="أنشئت بواسطة")
-    created_at = models.DateTimeField(auto_now_add=True)
-
-    class Meta:
-        verbose_name = "مطابقة خزنة / بنك"
-        verbose_name_plural = "مطابقات الخزن والبنوك"
-        ordering = ['-reconciliation_date', '-id']
-        indexes = [
-            models.Index(fields=['vault', 'reconciliation_date'], name='vrecon_vault_date_idx'),
-        ]
-
-    def __str__(self):
-        return f"مطابقة {self.vault.name} - {self.reconciliation_date}"

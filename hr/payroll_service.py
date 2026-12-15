@@ -4,17 +4,21 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Max, Sum
+from django.db.models import Max, Q, Sum
 from django.utils import timezone
 
+from accounts.permissions import can_user_access_object, has_perm_or_admin
 from accounts.services import AuditLogService
 from accounting.posting_service import AccountingPostingService, FiscalPeriodService
 from hr.attendance_service import AttendanceService
 from hr.models import (
     Employee,
+    EmployeeAdjustment,
     EmployeeAdvance,
     EmployeeAdvanceInstallment,
+    EmployeeIncentiveAward,
     EndOfServiceSettlement,
+    HRSettings,
     LeaveRequest,
     PayrollDisbursement,
     PayrollEntry,
@@ -46,6 +50,49 @@ def _next_seq_number(model_cls, field_name: str, prefix: str) -> str:
 
 class EmployeeAdvanceService:
     @classmethod
+    def _emit_advance_notification(cls, event_code: str, adv: EmployeeAdvance, actor, title: str, body: str):
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code=event_code,
+                target_obj=adv,
+                actor=actor,
+                title=title,
+                body=body,
+                dedupe_key=f"{event_code}:employeeadvance:{adv.pk}:{adv.status}",
+            )
+        except Exception:
+            pass
+
+    @classmethod
+    def _build_installments(cls, adv: EmployeeAdvance):
+        adv.installments.all().delete()
+        yr, mo = adv.start_year, adv.start_month
+        allocated = Decimal('0.00')
+        inst_objs = []
+        for idx in range(adv.installments_count):
+            if idx == adv.installments_count - 1:
+                inst_amt = _q2(adv.amount - allocated)
+            else:
+                inst_amt = adv.monthly_installment
+                allocated += inst_amt
+            inst_objs.append(
+                EmployeeAdvanceInstallment(
+                    advance=adv,
+                    year=yr,
+                    month=mo,
+                    scheduled_amount=inst_amt,
+                    paid_amount=Decimal('0.00'),
+                    status='pending',
+                )
+            )
+            mo += 1
+            if mo > 12:
+                mo = 1
+                yr += 1
+        EmployeeAdvanceInstallment.objects.bulk_create(inst_objs)
+
+    @classmethod
     @transaction.atomic
     def create_advance(
         cls,
@@ -56,6 +103,8 @@ class EmployeeAdvanceService:
         start_year: int = None,
         start_month: int = None,
         advance_date: date = None,
+        payout_mode: str = 'vault_disbursement',
+        allow_limit_override: bool = False,
         reason: str = '',
         actor,
         request=None,
@@ -65,6 +114,32 @@ class EmployeeAdvanceService:
             raise ValidationError("قيمة السلفة يجب أن تكون أكبر من صفر.")
         if installments_count < 1 or installments_count > 60:
             raise ValidationError("عدد الأقساط يجب أن يكون بين 1 و 60 شهراً.")
+        if payout_mode not in ('vault_disbursement', 'payroll_only'):
+            payout_mode = 'vault_disbursement'
+
+        hr_cfg = HRSettings.get_settings()
+        can_approve_now = bool(
+            actor
+            and has_perm_or_admin(actor, 'hr:advances/approve')
+            and can_user_access_object(actor, employee, 'manage')
+        )
+
+        if not hr_cfg.allow_multiple_active_advances:
+            has_open = EmployeeAdvance.objects.filter(
+                employee=employee,
+                status__in=('pending', 'approved', 'disbursed', 'partially_repaid'),
+            ).exists()
+            if has_open and not (allow_limit_override and can_approve_now):
+                raise ValidationError("يوجد سلفة نشطة حالياً لهذا الموظف؛ تعدد السلف معطّل في إعدادات الموارد البشرية.")
+
+        max_pct = _q2(getattr(hr_cfg, 'max_advance_percentage_of_salary', Decimal('100.00')))
+        monthly_pkg = _q2((employee.basic_salary or Decimal('0.00')) + (employee.default_allowances or Decimal('0.00')))
+        if max_pct > Decimal('0.00') and monthly_pkg > Decimal('0.00'):
+            max_allowed = _q2(monthly_pkg * (max_pct / Decimal('100.00')))
+            if amount > max_allowed and not (allow_limit_override and can_approve_now):
+                raise ValidationError(
+                    f"قيمة السلفة ({amount:,.2f} ج.م) تتجاوز الحد المسموح ({max_pct:.0f}% من الراتب الشهري = {max_allowed:,.2f} ج.م)."
+                )
 
         adv_date = advance_date or timezone.localdate()
         s_year = start_year or adv_date.year
@@ -72,10 +147,12 @@ class EmployeeAdvanceService:
         monthly = _q2(amount / Decimal(installments_count))
 
         adv_num = _next_seq_number(EmployeeAdvance, 'advance_number', f"ADV-{adv_date.year}-")
+        now = timezone.now()
         adv = EmployeeAdvance.objects.create(
             advance_number=adv_num,
             employee=employee,
             advance_date=adv_date,
+            payout_mode=payout_mode,
             amount=amount,
             installments_count=installments_count,
             monthly_installment=monthly,
@@ -84,17 +161,147 @@ class EmployeeAdvanceService:
             repaid_amount=Decimal('0.00'),
             remaining_amount=amount,
             reason=(reason or '').strip(),
-            status='pending',
+            status='approved' if can_approve_now else 'pending',
+            approved_by=actor if can_approve_now else None,
+            approved_at=now if can_approve_now else None,
+            decision_notes='اعتماد تلقائي لصلاحية المنشئ' if can_approve_now else '',
             created_by=actor,
         )
+        if can_approve_now and payout_mode == 'payroll_only':
+            cls._build_installments(adv)
+
         AuditLogService.log(
             action_type='ADVANCE_REQUESTED',
             module='hr',
             actor=actor,
             record_id=adv.pk,
             record_name=adv.advance_number,
-            new_values={'employee': employee.employee_code, 'amount': str(amount), 'installments': installments_count},
+            new_values={
+                'employee': employee.employee_code,
+                'amount': str(amount),
+                'installments': installments_count,
+                'payout_mode': payout_mode,
+                'status': adv.status,
+            },
             description=f"طلب سلفة {adv.advance_number} للموظف {employee.full_name} بقيمة {amount:,.2f} ج.م",
+            request=request,
+        )
+        if can_approve_now:
+            cls._emit_advance_notification(
+                'hr.advance_approved',
+                adv,
+                actor,
+                title=f"تم اعتماد السلفة ({adv.advance_number})",
+                body=f"تم اعتماد سلفة بقيمة {amount:,.2f} ج.م للموظف {employee.full_name} على {installments_count} قسط.",
+            )
+        else:
+            cls._emit_advance_notification(
+                'hr.advance_requested',
+                adv,
+                actor,
+                title=f"طلب سلفة جديد ({adv.advance_number})",
+                body=f"قدم {employee.full_name} طلب سلفة بقيمة {amount:,.2f} ج.م بانتظار الاعتماد.",
+            )
+        return adv
+
+    @classmethod
+    @transaction.atomic
+    def approve_advance(cls, advance: EmployeeAdvance, *, actor, decision_notes: str = '', request=None) -> EmployeeAdvance:
+        if not has_perm_or_admin(actor, 'hr:advances/approve'):
+            raise ValidationError("ليس لديك صلاحية اعتماد طلبات السلف.")
+        if not can_user_access_object(actor, advance, 'approve'):
+            raise ValidationError("طلب السلفة خارج نطاق الصلاحيات الخاص بك.")
+        adv = EmployeeAdvance.objects.select_for_update().select_related('employee').get(pk=advance.pk)
+        if adv.status != 'pending':
+            raise ValidationError("يمكن اعتماد طلبات السلف قيد المراجعة فقط.")
+        adv.status = 'approved'
+        adv.approved_by = actor
+        adv.approved_at = timezone.now()
+        adv.decision_notes = (decision_notes or '').strip()
+        adv.save(update_fields=['status', 'approved_by', 'approved_at', 'decision_notes'])
+        if adv.payout_mode == 'payroll_only':
+            cls._build_installments(adv)
+        AuditLogService.log(
+            action_type='ADVANCE_APPROVED',
+            module='hr',
+            actor=actor,
+            record_id=adv.pk,
+            record_name=adv.advance_number,
+            new_values={'status': 'approved', 'payout_mode': adv.payout_mode},
+            description=f"اعتماد طلب سلفة {adv.advance_number} للموظف {adv.employee.full_name}",
+            request=request,
+        )
+        cls._emit_advance_notification(
+            'hr.advance_approved',
+            adv,
+            actor,
+            title=f"تم اعتماد طلب السلفة ({adv.advance_number})",
+            body=f"تم اعتماد طلب السلفة بقيمة {adv.amount:,.2f} ج.م.",
+        )
+        return adv
+
+    @classmethod
+    @transaction.atomic
+    def reject_advance(cls, advance: EmployeeAdvance, *, actor, decision_notes: str = '', request=None) -> EmployeeAdvance:
+        if not has_perm_or_admin(actor, 'hr:advances/approve'):
+            raise ValidationError("ليس لديك صلاحية رفض طلبات السلف.")
+        if not can_user_access_object(actor, advance, 'approve'):
+            raise ValidationError("طلب السلفة خارج نطاق الصلاحيات الخاص بك.")
+        adv = EmployeeAdvance.objects.select_for_update().select_related('employee').get(pk=advance.pk)
+        if adv.status != 'pending':
+            raise ValidationError("يمكن رفض طلبات السلف قيد المراجعة فقط.")
+        adv.status = 'rejected'
+        adv.rejected_by = actor
+        adv.rejected_at = timezone.now()
+        adv.decision_notes = (decision_notes or '').strip()
+        adv.save(update_fields=['status', 'rejected_by', 'rejected_at', 'decision_notes'])
+        AuditLogService.log(
+            action_type='ADVANCE_REJECTED',
+            module='hr',
+            actor=actor,
+            record_id=adv.pk,
+            record_name=adv.advance_number,
+            reason=adv.decision_notes,
+            new_values={'status': 'rejected'},
+            description=f"رفض طلب سلفة {adv.advance_number} للموظف {adv.employee.full_name}",
+            request=request,
+        )
+        cls._emit_advance_notification(
+            'hr.advance_rejected',
+            adv,
+            actor,
+            title=f"تم رفض طلب السلفة ({adv.advance_number})",
+            body=f"تم رفض طلب السلفة بقيمة {adv.amount:,.2f} ج.م. {adv.decision_notes}".strip(),
+        )
+        return adv
+
+    @classmethod
+    @transaction.atomic
+    def cancel_advance(cls, advance: EmployeeAdvance, *, actor, reason: str = '', request=None) -> EmployeeAdvance:
+        adv = EmployeeAdvance.objects.select_for_update().select_related('employee').get(pk=advance.pk)
+        if adv.status not in ('pending', 'approved'):
+            raise ValidationError("يمكن إلغاء السلف قبل الصرف النقدي أو الاستقطاع فقط.")
+        if adv.repaid_amount > Decimal('0.00'):
+            raise ValidationError("لا يمكن إلغاء سلفة تم سداد أو استقطاع جزء منها.")
+        is_owner = bool(actor and (adv.created_by_id == actor.pk or adv.employee.user_id == actor.pk) and adv.status == 'pending')
+        can_mgr = bool(actor and has_perm_or_admin(actor, 'hr:advances/approve') and can_user_access_object(actor, adv, 'manage'))
+        if not can_mgr and not is_owner:
+            raise ValidationError("غير مصرح لك بإلغاء طلب السلفة هذا.")
+        adv.installments.all().delete()
+        adv.status = 'cancelled'
+        adv.cancelled_by = actor
+        adv.cancelled_at = timezone.now()
+        adv.decision_notes = (reason or 'إلغاء قبل الصرف').strip()
+        adv.save(update_fields=['status', 'cancelled_by', 'cancelled_at', 'decision_notes'])
+        AuditLogService.log(
+            action_type='ADVANCE_CANCELLED',
+            module='hr',
+            actor=actor,
+            record_id=adv.pk,
+            record_name=adv.advance_number,
+            reason=adv.decision_notes,
+            new_values={'status': 'cancelled'},
+            description=f"إلغاء سلفة {adv.advance_number}",
             request=request,
         )
         return adv
@@ -160,39 +367,18 @@ class EmployeeAdvanceService:
         )
 
         # Build exact installment schedule summing precisely to adv.amount
-        adv.installments.all().delete()
-        yr, mo = adv.start_year, adv.start_month
-        allocated = Decimal('0.00')
-        inst_objs = []
-        for idx in range(adv.installments_count):
-            if idx == adv.installments_count - 1:
-                inst_amt = _q2(adv.amount - allocated)
-            else:
-                inst_amt = adv.monthly_installment
-                allocated += inst_amt
-            inst_objs.append(
-                EmployeeAdvanceInstallment(
-                    advance=adv,
-                    year=yr,
-                    month=mo,
-                    scheduled_amount=inst_amt,
-                    paid_amount=Decimal('0.00'),
-                    status='pending',
-                )
-            )
-            mo += 1
-            if mo > 12:
-                mo = 1
-                yr += 1
-        EmployeeAdvanceInstallment.objects.bulk_create(inst_objs)
+        cls._build_installments(adv)
 
+        adv.payout_mode = 'vault_disbursement'
         adv.vault = vault
         adv.vault_transaction = vtx
         adv.journal_entry = je
-        adv.approved_by = actor
+        if not adv.approved_by_id:
+            adv.approved_by = actor
+            adv.approved_at = timezone.now()
         adv.disbursed_at = timezone.now()
         adv.status = 'disbursed'
-        adv.save(update_fields=['vault', 'vault_transaction', 'journal_entry', 'approved_by', 'disbursed_at', 'status'])
+        adv.save(update_fields=['payout_mode', 'vault', 'vault_transaction', 'journal_entry', 'approved_by', 'approved_at', 'disbursed_at', 'status'])
 
         AuditLogService.log(
             action_type='ADVANCE_DISBURSED',
@@ -203,6 +389,13 @@ class EmployeeAdvanceService:
             new_values={'vault': vault.name, 'amount': str(adv.amount), 'journal': je.entry_number},
             description=f"اعتماد وصرف سلفة {adv.advance_number} للموظف {adv.employee.full_name}",
             request=request,
+        )
+        cls._emit_advance_notification(
+            'hr.advance_disbursed',
+            adv,
+            actor,
+            title=f"تم صرف السلفة ({adv.advance_number})",
+            body=f"تم صرف سلفة بقيمة {adv.amount:,.2f} ج.م للموظف {adv.employee.full_name} من ({vault.name}).",
         )
         return adv
 
@@ -351,17 +544,46 @@ class PayrollService:
         ).select_related('user').order_by('employee_code')
 
         for emp in employees:
-            # Due advance installments for this year/month
+            # Due advance installments for this year/month (both vault-disbursed and approved payroll-only advances)
             due_adv = (
                 EmployeeAdvanceInstallment.objects.filter(
                     advance__employee=emp,
-                    advance__status__in=('disbursed', 'partially_repaid'),
                     year=year,
                     month=month,
                     status='pending',
-                ).aggregate(t=Sum('scheduled_amount'))['t']
+                )
+                .filter(
+                    Q(advance__payout_mode='vault_disbursement', advance__status__in=('disbursed', 'partially_repaid'))
+                    | Q(advance__payout_mode='payroll_only', advance__status__in=('approved', 'partially_repaid'))
+                )
+                .aggregate(t=Sum('scheduled_amount'))['t']
                 or Decimal('0.00')
             )
+
+            # Approved Penalties & Rewards for this payroll month (unlinked)
+            period_adjs = list(
+                EmployeeAdjustment.objects.select_for_update().filter(
+                    employee=emp,
+                    status='approved',
+                    payroll_entry__isnull=True,
+                    effective_date__gte=p_start,
+                    effective_date__lte=p_end,
+                )
+            )
+            rewards_amt = sum((a.amount for a in period_adjs if a.adjustment_type == 'reward'), Decimal('0.00'))
+            penalties_amt = sum((a.amount for a in period_adjs if a.adjustment_type == 'penalty'), Decimal('0.00'))
+
+            # Confirmed Sales Target Incentives for this payroll month (unlinked)
+            period_awards = list(
+                EmployeeIncentiveAward.objects.select_for_update().filter(
+                    employee=emp,
+                    status='confirmed',
+                    payroll_entry__isnull=True,
+                    payroll_year=year,
+                    payroll_month=month,
+                )
+            )
+            incentives_amt = sum((aw.incentive_amount for aw in period_awards), Decimal('0.00'))
 
             # Attendance & unpaid leave transparent snapshot (strictly clipped to payroll period)
             att_summary = AttendanceService.get_monthly_summary(emp, year, month)
@@ -391,25 +613,106 @@ class PayrollService:
                     .first()
                 )
 
+            eff_role_id = emp.role_id or (emp.user.role_id if emp.user_id else None)
             entry = PayrollEntry(
                 payroll_run=run,
                 employee=emp,
                 basic_salary=emp.basic_salary,
                 allowances=emp.default_allowances,
                 overtime=Decimal('0.00'),
-                incentives_bonuses=Decimal('0.00'),
+                rewards_amount=_q2(rewards_amt),
+                target_incentives_amount=_q2(incentives_amt),
+                manual_bonuses_amount=Decimal('0.00'),
+                incentives_bonuses=_q2(rewards_amt + incentives_amt),
                 mobile_deduction=emp.default_mobile_deduction,
                 insurance_deduction=emp.default_insurance_deduction,
-                other_deductions=unpaid_ded,
+                penalties_amount=_q2(penalties_amt),
+                absence_unpaid_deduction_amount=unpaid_ded,
+                manual_deductions_amount=Decimal('0.00'),
+                other_deductions=_q2(penalties_amt + unpaid_ded),
                 collection_custody_deduction=Decimal('0.00'),
                 advance_deduction=_q2(due_adv),
                 payout_method=emp.payout_method,
                 payout_reference=f"{emp.payout_bank_name} {emp.payout_account_ref}".strip(),
                 custody_vault=custody_vault,
+                branch_snapshot_id=emp.assigned_branch_id,
+                role_snapshot_id=eff_role_id,
                 unpaid_leave_days=unpaid_days,
                 absent_days=att_summary['absent_days'],
                 overtime_minutes=att_summary['total_overtime_minutes'],
             )
+            entry.recalculate_totals()
+            entry.save()
+
+            if period_adjs:
+                EmployeeAdjustment.objects.filter(pk__in=[a.pk for a in period_adjs]).update(payroll_entry=entry)
+            if period_awards:
+                EmployeeIncentiveAward.objects.filter(pk__in=[aw.pk for aw in period_awards]).update(payroll_entry=entry)
+
+        cls._refresh_run_totals(run)
+        return run
+
+    @classmethod
+    @transaction.atomic
+    def sync_draft_run(cls, run: PayrollRun, *, actor) -> PayrollRun:
+        """Re-syncs newly approved Adjustments, confirmed Target Incentives, and due Advance Installments into a DRAFT run."""
+        run = PayrollRun.objects.select_for_update().get(pk=run.pk)
+        if run.status != 'draft':
+            raise ValidationError("يمكن تحديث المسودة فقط قبل اعتماد كشف المرتبات.")
+
+        for entry in run.entries.select_for_update().select_related('employee'):
+            emp = entry.employee
+            # Attach any newly approved unlinked adjustments for this month
+            new_adjs = list(
+                EmployeeAdjustment.objects.select_for_update().filter(
+                    employee=emp,
+                    status='approved',
+                    payroll_entry__isnull=True,
+                    effective_date__gte=run.period_start,
+                    effective_date__lte=run.period_end,
+                )
+            )
+            if new_adjs:
+                EmployeeAdjustment.objects.filter(pk__in=[a.pk for a in new_adjs]).update(payroll_entry=entry)
+
+            all_adjs = list(entry.adjustments.filter(status='approved'))
+            entry.rewards_amount = _q2(sum((a.amount for a in all_adjs if a.adjustment_type == 'reward'), Decimal('0.00')))
+            entry.penalties_amount = _q2(sum((a.amount for a in all_adjs if a.adjustment_type == 'penalty'), Decimal('0.00')))
+
+            # Attach any newly confirmed unlinked incentive awards for this month
+            new_awards = list(
+                EmployeeIncentiveAward.objects.select_for_update().filter(
+                    employee=emp,
+                    status='confirmed',
+                    payroll_entry__isnull=True,
+                    payroll_year=run.year,
+                    payroll_month=run.month,
+                )
+            )
+            if new_awards:
+                EmployeeIncentiveAward.objects.filter(pk__in=[aw.pk for aw in new_awards]).update(payroll_entry=entry)
+
+            all_awards = list(entry.incentive_awards.filter(status='confirmed'))
+            entry.target_incentives_amount = _q2(sum((aw.incentive_amount for aw in all_awards), Decimal('0.00')))
+
+            # Refresh due advance installments
+            due_adv = (
+                EmployeeAdvanceInstallment.objects.filter(
+                    advance__employee=emp,
+                    year=run.year,
+                    month=run.month,
+                    status='pending',
+                )
+                .filter(
+                    Q(advance__payout_mode='vault_disbursement', advance__status__in=('disbursed', 'partially_repaid'))
+                    | Q(advance__payout_mode='payroll_only', advance__status__in=('approved', 'partially_repaid'))
+                )
+                .aggregate(t=Sum('scheduled_amount'))['t']
+                or Decimal('0.00')
+            )
+            entry.advance_deduction = _q2(due_adv)
+            entry.incentives_bonuses = _q2(entry.rewards_amount + entry.target_incentives_amount + entry.manual_bonuses_amount)
+            entry.other_deductions = _q2(entry.penalties_amount + entry.absence_unpaid_deduction_amount + entry.manual_deductions_amount)
             entry.recalculate_totals()
             entry.save()
 
@@ -514,12 +817,17 @@ class PayrollService:
                 entry.custody_vault_transaction = vtx
                 entry.save(update_fields=['custody_vault', 'custody_vault_transaction'])
 
-            # 2. Employee Advance Deduction (Col M) -> settle open advances FIFO
+            # 2. Employee Advance Deduction (Col M) -> settle open advances FIFO (both vault-disbursed & payroll-only)
+            payroll_only_adv_ded = Decimal('0.00')
             if entry.advance_deduction > Decimal('0.00'):
                 rem_ded = entry.advance_deduction
                 open_advs = list(
                     EmployeeAdvance.objects.select_for_update()
-                    .filter(employee=entry.employee, status__in=('disbursed', 'partially_repaid'))
+                    .filter(employee=entry.employee)
+                    .filter(
+                        Q(payout_mode='vault_disbursement', status__in=('disbursed', 'partially_repaid'))
+                        | Q(payout_mode='payroll_only', status__in=('approved', 'partially_repaid'))
+                    )
                     .order_by('advance_date', 'id')
                 )
                 total_open_adv = sum((a.remaining_amount for a in open_advs), Decimal('0.00'))
@@ -531,6 +839,8 @@ class PayrollService:
                     if rem_ded <= 0:
                         break
                     apply_amt = min(adv.remaining_amount, rem_ded)
+                    if adv.payout_mode == 'payroll_only':
+                        payroll_only_adv_ded += apply_amt
                     # Mark installments FIFO
                     inst_rem = apply_amt
                     for inst in adv.installments.select_for_update().filter(status='pending').order_by('year', 'month', 'id'):
@@ -550,11 +860,16 @@ class PayrollService:
                     adv.save(update_fields=['repaid_amount', 'remaining_amount', 'status'])
                     rem_ded = _q2(rem_ded - apply_amt)
 
-            tot_salary_expense += _q2(entry.gross_earnings - entry.other_deductions)
+            # Lock linked Penalties/Rewards & Sales Target Incentives as 'applied'
+            entry.adjustments.filter(status='approved').update(status='applied')
+            entry.incentive_awards.filter(status='confirmed').update(status='applied')
+
+            vault_adv_ded = _q2(entry.advance_deduction - payroll_only_adv_ded)
+            tot_salary_expense += _q2(entry.gross_earnings - entry.other_deductions - payroll_only_adv_ded)
             tot_mobile += entry.mobile_deduction
             tot_insurance += entry.insurance_deduction
             tot_custody += entry.collection_custody_deduction
-            tot_advances += entry.advance_deduction
+            tot_advances += vault_adv_ded
             tot_net += entry.net_salary
 
         # 3. Post balanced Q3 Gross Accrual Journal Entry
@@ -636,6 +951,18 @@ class PayrollService:
             description=f"اعتماد وترحيل كشف المرتبات {run.run_code} بصافي {run.total_net:,.2f} ج.م",
             request=request,
         )
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='hr.payroll_approved',
+                target_obj=run,
+                actor=actor,
+                title=f"اعتماد كشف المرتبات ({run.run_code})",
+                body=f"تم اعتماد وترحيل كشف المرتبات {run.run_code} بإجمالي صافي {run.total_net:,.2f} ج.م.",
+                dedupe_key=f"hr.payroll_approved:payrollrun:{run.pk}",
+            )
+        except Exception:
+            pass
         return run
 
     @classmethod
@@ -743,6 +1070,18 @@ class PayrollService:
             description=f"صرف راتب {entry.employee.full_name} بمبلغ {amount:,.2f} ج.م من {vault.name}",
             request=request,
         )
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='hr.payroll_paid',
+                target_obj=disb,
+                actor=actor,
+                title=f"تم صرف راتبك ({run.run_code})",
+                body=f"تم صرف مبلغ {amount:,.2f} ج.م من مستحقاتك في كشف المرتبات {run.run_code}.",
+                dedupe_key=f"hr.payroll_paid:payrolldisbursement:{disb.pk}",
+            )
+        except Exception:
+            pass
         return disb
 
     @classmethod
@@ -851,8 +1190,15 @@ class PayrollService:
                 inst.save(update_fields=['paid_amount', 'status', 'payroll_entry'])
                 adv.repaid_amount = max(Decimal('0.00'), _q2(adv.repaid_amount - restored))
                 adv.remaining_amount = _q2(adv.amount - adv.repaid_amount)
-                adv.status = 'disbursed' if adv.repaid_amount <= 0 else 'partially_repaid'
+                if adv.repaid_amount <= 0:
+                    adv.status = 'approved' if adv.payout_mode == 'payroll_only' else 'disbursed'
+                else:
+                    adv.status = 'partially_repaid'
                 adv.save(update_fields=['repaid_amount', 'remaining_amount', 'status'])
+
+            # Release linked adjustments & target incentive awards cleanly
+            entry.adjustments.filter(status='applied').update(status='approved', payroll_entry=None)
+            entry.incentive_awards.filter(status='applied').update(status='confirmed', payroll_entry=None)
 
         if run.accrual_journal_entry_id and run.accrual_journal_entry.status == 'posted':
             AccountingPostingService.reverse_journal_entry(run.accrual_journal_entry, user=actor, reason=reason, request=request)

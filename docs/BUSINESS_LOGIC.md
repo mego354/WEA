@@ -539,3 +539,26 @@ All 8 standalone operational/financial reports (`reports/services.py`, `reports/
    - `python manage.py accounting_init_opening_balances --cutoff-date 2027-01-01` runs in dry-run mode by default and posts the balancing plug strictly to `3300` (Opening Balance Equity). Requires explicit `--apply --confirm` after Blocker 3 supplier reconciliation sign-off.
 6. **DataScope (Q8)**:
    - Uses existing `OWN` / `BRICK` / `AREA` / `ALL` module scopes + `direct_manager` hierarchy in `accounts.ScopeResolutionService`. No `DEPARTMENT` scope added.
+
+---
+
+## HR & Unified Financials Restructure — Confirmed Business Decisions & Rules
+
+1. **Casual Leave**: Separate 6-day annual pool (`max_consecutive_days=2`, `deducts_from_parent_type=None`), independent from Annual Leave. `Employee.prior_experience_years` is included in `LeaveService.get_service_years()` for entitlement bracket resolution. `LeaveService.adjust_balance()` provides audited manual balance adjustments.
+2. **Sick Leave Payroll**: 100% paid by default for approved sick leave (`HRSettings.sick_leave_default_paid_pct=100.00`), configurable in `/settings/hr/`.
+3. **Borrow / Salary Advances (`hr.EmployeeAdvance`)**: Supports BOTH Treasury Vault disbursement (`payout_mode='vault_disbursement'`, separate approval via `hr:advances/approve` and disbursement via `hr:advances/disburse`) AND payroll-only advances (`payout_mode='payroll_only'`, zero vault movement, settled via payroll). Default maximum is 100% of monthly salary (`HRSettings.max_advance_percentage_of_salary=100.00`) with authorized approver override.
+4. **Penalties, Rewards & Role-Based Sales Targets**:
+   - `EmployeeAdjustment` (`/hr/adjustments/`) supports create, pending edit, approve/reject/cancel, and bulk approval; approved adjustments are pulled into draft `PayrollRun` exactly once and locked on approval.
+   - `RoleSalesTargetRule` & `EmployeeIncentiveAward` (`/hr/targets/`) compute live achievement from all non-cancelled/non-rejected `SalesOrder` records (`order_date`), net of qualifying `SalesReturnOrder` attributed to the original representative via `Coalesce('sales_order__created_by_id', 'created_by_id')`, with duplicate-period guards and explicit confirmation before payroll inclusion.
+5. **Attendance GPS & Branch History**:
+   - `HRSettings.attendance_gps_verification_enabled` and `attendance_branch_validation_policy` (`assigned_branch_only` vs. `any_company_branch`) enforce server-side GPS validation with zero silent bypass when enabled, storing immutable `assigned_branch_snapshot` and separate check-in/check-out GPS statuses. `EmployeeService.change_branch()` records `EmployeeBranchHistory`.
+6. **Navigation & Company Lists**:
+   - Standalone HR Dashboard is retired from the HR sidebar; HR Meetings remains in the HR sidebar; Financial Statements (`/finance/statements/`) remains in Accounting for authorized accountants; `/hr/company-lists/` provides categorized role-visible company policies with immutable `CompanyPolicyRevision` history.
+7. **Unified 7-Source Financials Dashboard (`/finance/dashboard/`)**:
+   - Aggregates `collections`, `vendor_payments`, `expenses` (`brick` + `responsible_user`), `agreements`, `payrolls` (disbursements + vault advances + repayments), `customer_accounts`, and `vendor_accounts` with per-source RBAC + DataScope and zero double-counting:
+     - **Actual Cash Inflows** = `Collection` + cash `EmployeeAdvance` repayments.
+     - **Actual Cash Outflows** = `VendorPayment` + paid `ExpenseVoucher` + `PayrollDisbursement` + vault-disbursed `EmployeeAdvance`.
+     - **Non-Cash Accruals** = accrued `ExpenseVoucher` + approved `PayrollRun` accruals (never counted as cash).
+     - **Contractual Indicators** = `Agreement` totals separated by status (never counted as cash).
+     - **Outstanding Balances** = Customer receivables, Vendor payables, unpaid approved payroll liabilities, and open employee advances.
+   - Coded-column PDF & Excel exports (`accounting:dashboard/export`) reuse `ERPReportPDFBuilder` + `filter_payload_columns()` with required-column protection and `REPORT_EXPORTED` audit logging.

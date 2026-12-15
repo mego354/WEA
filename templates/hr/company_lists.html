@@ -1,0 +1,265 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}لوائح الشركة{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">لوائح الشركة</span>{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <!-- Header -->
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">لوائح وقواعد الشركة</h1>
+      <p class="text-xs text-slate-500 mt-0.5">دليل داخلي مصنف لقواعد العمل، الحضور، السلف، والمخالفات مع سجل إصدارات كامل</p>
+    </div>
+    {% if can_manage %}
+    <div class="erp-hero-actions">
+      <button type="button" onclick="document.getElementById('cat-modal').classList.remove('hidden')" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 min-h-[40px]">
+        <span class="material-symbols-outlined text-base">create_new_folder</span>
+        <span>تصنيف جديد</span>
+      </button>
+      <button type="button" onclick="openPolicyItemModal()" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs min-h-[40px]">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>إضافة لائحة / بند</span>
+      </button>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Compact Search & Filter Drawer Trigger Toolbar -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <form method="GET" action="{% url 'hr_company_lists' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
+        {% if selected_cat %}<input type="hidden" name="category" value="{{ selected_cat }}">{% endif %}
+        {% if show_archived %}<input type="hidden" name="show_archived" value="1">{% endif %}
+        <input type="text" name="search" value="{{ search }}" placeholder="بحث في الكود أو العنوان أو نص اللائحة..."
+               class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+        <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
+      </form>
+      <div class="flex items-center gap-1.5 shrink-0">
+        {% if selected_cat or show_archived or search %}
+        <a href="{% url 'hr_company_lists' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100">مسح الفلاتر</a>
+        {% endif %}
+        {% include 'components/filter_drawer_toggle.html' %}
+      </div>
+    </div>
+  </div>
+
+  <!-- Slide-out Filter Drawer -->
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer">
+    <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
+        <h2 class="text-sm font-bold text-slate-900">تصفية اللوائح</h2>
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
+        <span class="material-symbols-outlined text-xl">close</span>
+      </button>
+    </div>
+    <form method="GET" action="{% url 'hr_company_lists' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+        <div>
+          <label class="mat-like-label">التصنيف</label>
+          <select name="category" data-smart-select="true" data-search-placeholder="ابحث عن التصنيف..." class="mat-like-control">
+            <option value="">كل التصنيفات</option>
+            {% for c in categories %}
+            <option value="{{ c.pk }}" {% if selected_cat == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.title }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        {% if can_manage %}
+        <label class="flex items-center gap-2 text-xs font-bold text-slate-700 pt-1">
+          <input type="checkbox" name="show_archived" value="1" {% if show_archived %}checked{% endif %} class="rounded">
+          <span>عرض البنود المؤرشفة</span>
+        </label>
+        {% endif %}
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">تطبيق الفلتر</button>
+        <a href="{% url 'hr_company_lists' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-colors min-h-[40px] inline-flex items-center">إعادة تعيين</a>
+      </div>
+    </form>
+  </aside>
+
+  <!-- Policy Items Grid -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+    {% for item in items %}
+    <div class="bg-white rounded-2xl border {% if not item.is_active %}border-slate-200 opacity-70{% else %}border-slate-200{% endif %} p-4 flex flex-col justify-between gap-3">
+      <div>
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <div class="flex items-center gap-2">
+              <span class="px-2 py-0.5 rounded-lg bg-brand-50 text-brand-700 font-mono text-[11px] font-bold">{{ item.code }}</span>
+              <span class="text-[11px] font-bold text-slate-500">{{ item.category.title }}</span>
+              {% if not item.is_active %}<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 text-[10px]">مؤرشف</span>{% endif %}
+            </div>
+            <h3 class="text-sm font-extrabold text-slate-900 mt-1.5">{{ item.title }}</h3>
+          </div>
+          <span class="text-[10px] font-mono text-slate-400">v{{ item.version }}</span>
+        </div>
+        <div class="text-xs text-slate-600 mt-2 whitespace-pre-line leading-relaxed">{{ item.content }}</div>
+      </div>
+      <div class="pt-2.5 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex flex-wrap items-center gap-1">
+          {% for r in item.visible_to_roles.all %}
+          <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px]">{{ r.display_name }}</span>
+          {% empty %}
+          <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px]">متاح للجميع</span>
+          {% endfor %}
+        </div>
+        <div class="flex items-center gap-1.5">
+          <button type="button" onclick="openRevisionsModal({{ item.pk }})" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-600 hover:bg-slate-200 text-[11px] font-bold">الإصدارات</button>
+          {% if can_manage %}
+          <button type="button" onclick="openPolicyItemModal({{ item.pk }}, {{ item.category_id }}, '{{ item.code|escapejs }}', '{{ item.title|escapejs }}', '{{ item.content|escapejs }}', {{ item.display_order }})" class="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 hover:bg-brand-100 text-[11px] font-bold">تعديل</button>
+          <form method="post" action="{% url 'hr_policy_item_archive' item.pk %}" class="inline">{% csrf_token %}
+            <button type="submit" class="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 text-[11px]">{% if item.is_active %}أرشفة{% else %}تفعيل{% endif %}</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    {% empty %}
+    <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-10 text-center text-xs text-slate-400">
+      لا توجد لوائح مسجلة بعد.{% if can_manage %} يمكنك إضافة أول بند من زر "إضافة لائحة / بند".{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+
+<!-- Add/Edit Policy Item Modal -->
+{% if can_manage %}
+<div id="policy-item-modal" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
+    <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+      <h3 id="pi-modal-title" class="text-sm font-extrabold text-slate-900">إضافة لائحة / بند جديد</h3>
+      <button type="button" onclick="document.getElementById('policy-item-modal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 material-symbols-outlined">close</button>
+    </div>
+    <form method="post" action="{% url 'hr_policy_item_save' %}" class="p-5 space-y-3 text-xs">
+      {% csrf_token %}
+      <input type="hidden" name="item_id" id="pi-id">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="mat-like-label">التصنيف *</label>
+          <select name="category" id="pi-cat" required class="mat-like-control">
+            {% for c in categories %}<option value="{{ c.pk }}">{{ c.title }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">كود البند *</label>
+          <input type="text" name="code" id="pi-code" required placeholder="POL-01" class="mat-like-control font-mono" dir="ltr">
+        </div>
+      </div>
+      <div>
+        <label class="mat-like-label">العنوان *</label>
+        <input type="text" name="title" id="pi-title" required class="mat-like-control">
+      </div>
+      <div>
+        <label class="mat-like-label">نص اللائحة / القاعدة *</label>
+        <textarea name="content" id="pi-content" rows="5" required class="mat-like-control h-auto py-2"></textarea>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="mat-like-label">الأدوار المسموح لها بالاطلاع (فارغ = الجميع)</label>
+          <select name="visible_to_roles" multiple class="mat-like-control h-24">
+            {% for r in roles %}<option value="{{ r.pk }}">{{ r.display_name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div class="space-y-2">
+          <div>
+            <label class="mat-like-label">ترتيب العرض</label>
+            <input type="number" name="display_order" id="pi-order" value="0" class="mat-like-control">
+          </div>
+          <div id="pi-reason-wrap" class="hidden">
+            <label class="mat-like-label">سبب التعديل</label>
+            <input type="text" name="change_reason" id="pi-reason" placeholder="توضيح التعديل..." class="mat-like-control">
+          </div>
+        </div>
+      </div>
+      <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" onclick="document.getElementById('policy-item-modal').classList.add('hidden')" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">حفظ</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Add Category Modal -->
+<div id="cat-modal" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-sm">
+    <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+      <h3 class="text-sm font-extrabold text-slate-900">إضافة تصنيف لوائح</h3>
+      <button type="button" onclick="document.getElementById('cat-modal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 material-symbols-outlined">close</button>
+    </div>
+    <form method="post" action="{% url 'hr_policy_category_save' %}" class="p-5 space-y-3 text-xs">
+      {% csrf_token %}
+      <div>
+        <label class="mat-like-label">اسم التصنيف *</label>
+        <input type="text" name="title" required class="mat-like-control">
+      </div>
+      <div>
+        <label class="mat-like-label">ترتيب العرض</label>
+        <input type="number" name="display_order" value="0" class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" onclick="document.getElementById('cat-modal').classList.add('hidden')" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">حفظ</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<!-- Revisions Modal -->
+<div id="revisions-modal" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] flex flex-col">
+    <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+      <h3 id="rev-modal-title" class="text-sm font-extrabold text-slate-900">سجل الإصدارات</h3>
+      <button type="button" onclick="document.getElementById('revisions-modal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 material-symbols-outlined">close</button>
+    </div>
+    <div id="rev-modal-body" class="p-5 overflow-y-auto space-y-3 text-xs"></div>
+  </div>
+</div>
+
+<script>
+function openPolicyItemModal(id, catId, code, title, content, order) {
+  document.getElementById('pi-id').value = id || '';
+  document.getElementById('pi-modal-title').textContent = id ? 'تعديل لائحة' : 'إضافة لائحة / بند جديد';
+  if (catId) document.getElementById('pi-cat').value = catId;
+  const codeInp = document.getElementById('pi-code');
+  codeInp.value = code || '';
+  codeInp.readOnly = Boolean(id);
+  document.getElementById('pi-title').value = title || '';
+  document.getElementById('pi-content').value = content || '';
+  document.getElementById('pi-order').value = order || 0;
+  document.getElementById('pi-reason-wrap').classList.toggle('hidden', !id);
+  document.getElementById('policy-item-modal').classList.remove('hidden');
+}
+function openRevisionsModal(itemId) {
+  const modal = document.getElementById('revisions-modal');
+  const body = document.getElementById('rev-modal-body');
+  body.innerHTML = '<div class="text-center text-slate-400 py-6">جاري التحميل...</div>';
+  modal.classList.remove('hidden');
+  fetch('/hr/company-lists/items/' + itemId + '/revisions/')
+    .then(r => r.json())
+    .then(data => {
+      document.getElementById('rev-modal-title').textContent = 'سجل الإصدارات: ' + (data.code || '') + ' — ' + (data.title || '');
+      if (!data.revisions || !data.revisions.length) {
+        body.innerHTML = '<div class="text-center text-slate-400 py-6">لا توجد تعديلات سابقة.</div>';
+        return;
+      }
+      body.innerHTML = data.revisions.map(rev => `
+        <div class="border border-slate-200 rounded-xl p-3 space-y-1">
+          <div class="flex items-center justify-between">
+            <span class="font-bold text-slate-800">الإصدار v${rev.version} — ${window.erpEscapeHtml(rev.action)}</span>
+            <span class="text-[10px] text-slate-400">${window.erpEscapeHtml(rev.created_at)} • ${window.erpEscapeHtml(rev.changed_by)}</span>
+          </div>
+          ${rev.change_reason ? `<div class="text-[11px] text-brand-700 font-bold">السبب: ${window.erpEscapeHtml(rev.change_reason)}</div>` : ''}
+          <div class="text-slate-600 whitespace-pre-line">${window.erpEscapeHtml(rev.content)}</div>
+        </div>
+      `).join('');
+    });
+}
+</script>
+{% endblock %}

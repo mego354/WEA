@@ -98,29 +98,24 @@ All 11 `master_data.ExpenseType` records in `wea_local` are mapped to their exac
 
 | Route | Methods | Permission | Status |
 |---|---|---|---|
-| `/finance/accounts/` | GET | `accounting:coa/view` | Verified (200 / 403) |
-| `/finance/accounts/create/` | POST | `accounting:coa/manage` | Verified |
-| `/finance/accounts/<pk>/ledger/` (`?export=excel`) | GET | `accounting:coa/view` | Verified (200 / 403 + Excel) |
-| `/finance/journals/` | GET | `accounting:journals/list` | Verified (filters + reset + pagination) |
-| `/finance/journals/create/` | GET, POST | `accounting:journals/create` | Verified (balanced + control-account lock) |
-| `/finance/journals/<pk>/` | GET | `accounting:journals/view` | Verified |
-| `/finance/journals/<pk>/reverse/` | POST | `accounting:journals/reverse` | Verified (manual-only guard) |
-| `/finance/expenses/` | GET | `accounting:expenses/list` | Verified (filters + reset + pagination) |
+| `/finance/dashboard/` | GET | `accounting:dashboard/view` | Verified (Cash vs Accrual KPIs, ECharts, Multi-Select Filters, DataScope) |
+| `/finance/dashboard/export/` (`?format=excel\|pdf`) | GET | `accounting:reports/export` + `accounting:dashboard/view` | Verified (Excel & PDF parity) |
+| `/finance/expenses/` (`?tab=expenses\|vendor_bills`) | GET | `accounting:expenses/list` / `accounting:vendor_bills/list` | Verified (Unified Expenses & Vendor Bills tabs + per-tab RBAC) |
 | `/finance/expenses/create/` | GET, POST | `accounting:expenses/create` | Verified (attachment upload + approval threshold) |
 | `/finance/expenses/<pk>/edit/` | GET, POST | `accounting:expenses/create` | Verified (pending-only guard; blocks posted) |
 | `/finance/expenses/<pk>/approve/` | POST | `accounting:expenses/approve` | Verified |
 | `/finance/expenses/<pk>/cancel/` | POST | `accounting:expenses/create` | Verified (pending-only guard; blocks posted) |
 | `/finance/expenses/<pk>/reverse/` | POST | `accounting:expenses/reverse` | Verified |
-| `/finance/expenses/export/` | GET | `accounting:expenses/list` | Verified (forwards active filters) |
-| `/finance/vendor-bills/` | GET | `accounting:vendor_bills/list` | Verified (filters + supplier statement link) |
-| `/finance/vendor-bills/create/` | GET, POST | `accounting:vendor_bills/create` | Verified |
-| `/finance/vendor-bills/<pk>/reverse/` | POST | `accounting:vendor_bills/reverse` | Verified |
+| `/finance/expenses/export/` | GET | `accounting:expenses/export` / `accounting:reports/export` | Verified (forwards active tab & filters) |
+| `/finance/vendor-bills/` | GET | `accounting:vendor_bills/list` | Redirects `302` → `/finance/expenses/?tab=vendor_bills` |
+| `/finance/expenses/vendor-bills/create/` | GET, POST | `accounting:vendor_bills/create` | Verified |
+| `/finance/expenses/vendor-bills/<pk>/reverse/` | POST | `accounting:vendor_bills/reverse` | Verified |
 | `/finance/suppliers/<supplier_id>/statement/` (`?export=excel`) | GET | `accounting:reports/view` | Verified (reconciles 100% with `VendorAccount`) |
-| `/finance/periods/` | GET | `accounting:periods/manage` | Verified |
-| `/finance/periods/<pk>/<action>/` | POST | `accounting:periods/manage` | Verified (close/reopen) |
-| `/finance/reconciliations/create/` | POST | `accounting:reconciliation/manage` | Verified |
 | `/finance/statements/` (`trial_balance`, `pnl`, `annual_summary`, `balance_sheet`, `cash_flow`, `reconciliation`) | GET | `accounting:reports/view` | Verified (all 6 tabs + 9 workbook categories + `%`) |
 | `/finance/statements/export/` | GET | `accounting:reports/export` | Verified (all Excel exports) |
+| `/settings/accounting/` | GET, POST | `settings:accounting/manage` | Verified (Accounting settings & Expense categories) |
+
+*Removed standalone user-facing routes (return `404` while internal GL/period models & `ERPAccountingBridge` remain intact): `/finance/accounts/`, `/finance/journals/`, `/finance/periods/`, and `VaultReconciliation`.*
 
 ### HR & Payroll (`/hr/*`)
 

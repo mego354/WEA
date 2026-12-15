@@ -1,0 +1,779 @@
+"""
+Unified 7-Source Financial Dashboard Service for WEA Pharma ERP (`/finance/dashboard/`).
+
+Strict Accounting Classification (Zero Double-Counting):
+1. Actual Cash Inflows:
+   - Customer Collections (`sales.Collection`, `is_reversed=False`)
+   - Cash Repayments of Employee Advances (`treasury.VaultTransaction`, `reference_type='employee_advance_repayment'`)
+2. Actual Cash Outflows:
+   - Vendor Payments (`treasury.VendorPayment`, `is_reversed=False`)
+   - Paid Operating Expenses (`accounting.ExpenseVoucher`, `status='posted'`, `payment_mode='paid_vault'`)
+   - Actual Payroll Disbursements (`hr.PayrollDisbursement`, `is_reversed=False`)
+   - Actual Vault-Disbursed Employee Advances (`hr.EmployeeAdvance`, `payout_mode='vault_disbursement'`, `disbursed_at` in range)
+3. Non-Cash Accounting Movements (never mixed into cash flow):
+   - Accrued Operating Expenses (`ExpenseVoucher`, `payment_mode='accrued'`, `status='posted'`)
+   - Approved Payroll Accruals (`PayrollRun`, `status in ('approved', 'partially_paid', 'paid')`)
+   - Customer Account non-collection movements (`CustomerTransaction` excluding `reason='collection'`)
+   - Vendor Account non-payment movements (`VendorTransaction` excluding `reason='payment'`)
+4. Contractual Indicators (never counted as collected revenue):
+   - Agreements (`activities.Agreement`), separated by status
+5. Outstanding Balances & Liabilities:
+   - Customer Receivables (`CustomerAccount.current_balance`)
+   - Vendor Payables (`VendorAccount.current_balance`)
+   - Unpaid Approved Payroll Liabilities (`sum(net_salary - paid_amount)` on approved/partially_paid runs)
+   - Outstanding Employee Advances (`sum(remaining_amount)` on active advances)
+
+Every source is independently gated by its module RBAC permission + `ScopeResolutionService`.
+"""
+
+from datetime import date, timedelta
+from decimal import Decimal
+
+from django.core.paginator import Paginator
+from django.db.models import DecimalField, ExpressionWrapper, F, Q, Sum, Value
+from django.db.models.functions import Coalesce, TruncDate
+from django.utils import timezone
+
+from accounts.permissions import get_scoped_queryset, has_perm_or_admin
+from accounts.scope_service import ScopeResolutionService
+from accounting.models import ExpenseVoucher, VendorBill
+from activities.models import Agreement
+from hr.models import EmployeeAdvance, PayrollDisbursement, PayrollEntry, PayrollRun
+from master_data.date_filter_utils import resolve_date_range
+from master_data.filter_utils import resolve_scoped_area_brick_filters
+from sales.models import Collection, CustomerAccount, CustomerTransaction
+from treasury.models import Vault, VaultTransaction, VendorAccount, VendorPayment, VendorTransaction
+
+ZERO = Decimal('0.00')
+
+SOURCE_DEFINITIONS = [
+    ('collections', 'التحصيلات النقدية', 'sales:collections/list', 'cash_in'),
+    ('vendor_payments', 'مدفوعات الموردين', 'treasury:payments/list', 'cash_out'),
+    ('expenses', 'المصروفات التشغيلية', 'accounting:expenses/list', 'mixed'),
+    ('agreements', 'الاتفاقيات التعاقدية', 'activities:agreements/list', 'contractual'),
+    ('payrolls', 'المرتبات والسلف', 'hr:payroll/view', 'mixed'),
+    ('customer_accounts', 'حسابات العملاء', 'sales:customers/list', 'non_cash'),
+    ('vendor_accounts', 'حسابات الموردين', 'treasury:vendors/list', 'non_cash'),
+]
+
+EXPORT_TABLE_COLUMNS = [
+    {'header': 'التاريخ', 'key': 'tx_date', 'col_code': 'tx_date', 'width': 13, 'pdf_weight': 1.1, 'required': True, 'align': 'center'},
+    {'header': 'المصدر', 'key': 'source_label', 'col_code': 'source', 'width': 18, 'pdf_weight': 1.4, 'required': True, 'align': 'right'},
+    {'header': 'التصنيف المحاسبي', 'key': 'category_label', 'col_code': 'category', 'width': 16, 'pdf_weight': 1.3, 'required': False, 'align': 'center'},
+    {'header': 'المرجع', 'key': 'reference', 'col_code': 'reference', 'width': 16, 'pdf_weight': 1.2, 'required': False, 'align': 'center'},
+    {'header': 'الطرف / البيان', 'key': 'counterparty', 'col_code': 'counterparty', 'width': 28, 'pdf_weight': 2.2, 'required': False, 'align': 'right'},
+    {'header': 'المنطقة / الخط', 'key': 'location', 'col_code': 'location', 'width': 18, 'pdf_weight': 1.3, 'required': False, 'align': 'right'},
+    {'header': 'المسؤول', 'key': 'responsible', 'col_code': 'responsible', 'width': 16, 'pdf_weight': 1.2, 'required': False, 'align': 'right'},
+    {'header': 'الخزنة / الطريقة', 'key': 'vault_or_method', 'col_code': 'vault', 'width': 16, 'pdf_weight': 1.2, 'required': False, 'align': 'right'},
+    {'header': 'الحالة', 'key': 'status_label', 'col_code': 'status', 'width': 14, 'pdf_weight': 1.0, 'required': False, 'align': 'center'},
+    {'header': 'المبلغ (ج.م)', 'key': 'amount', 'col_code': 'amount', 'width': 15, 'pdf_weight': 1.2, 'required': True, 'align': 'center', 'format': 'money'},
+]
+
+
+def _parse_int_list(raw_list):
+    out = []
+    for item in raw_list:
+        for part in str(item).split(','):
+            part = part.strip()
+            if part.isdigit():
+                out.append(int(part))
+    return out
+
+
+class FinancialDashboardService:
+    @classmethod
+    def get_authorized_sources(cls, user):
+        """Return list of source codes the user is individually permitted to inspect."""
+        authorized = []
+        for code, label, perm, _cat in SOURCE_DEFINITIONS:
+            if code == 'payrolls':
+                if has_perm_or_admin(user, 'hr:payroll/view') or has_perm_or_admin(user, 'hr:advances/list'):
+                    authorized.append(code)
+            elif has_perm_or_admin(user, perm):
+                authorized.append(code)
+        return authorized
+
+    @classmethod
+    def parse_filters(cls, request):
+        user = request.user
+        start_date, end_date, preset, start_str, end_str = resolve_date_range(request, default_preset='this_month')
+        today = timezone.localdate()
+        if not start_date:
+            start_date = date(today.year, today.month, 1)
+        if not end_date:
+            end_date = today
+
+        selected_area_ids, selected_brick_ids, allowed_areas, allowed_bricks = resolve_scoped_area_brick_filters(
+            request, 'contacts'
+        )
+
+        authorized_sources = cls.get_authorized_sources(user)
+        raw_sources = [s.strip() for s in request.GET.getlist('source') if s.strip()]
+        if raw_sources:
+            active_sources = [s for s in raw_sources if s in authorized_sources]
+        else:
+            active_sources = list(authorized_sources)
+
+        resp_user_ids = _parse_int_list(request.GET.getlist('responsible_user'))
+        vault_ids = _parse_int_list(request.GET.getlist('vault'))
+        expense_type_ids = _parse_int_list(request.GET.getlist('expense_type'))
+        search = (request.GET.get('search') or '').strip()
+
+        date_ctx = {
+            'start_date': start_date,
+            'end_date': end_date,
+            'start_str': start_date.isoformat(),
+            'end_str': end_date.isoformat(),
+            'preset': preset or 'this_month',
+        }
+        geo = {
+            'selected_area_ids': selected_area_ids,
+            'selected_brick_ids': selected_brick_ids,
+            'allowed_areas': allowed_areas,
+            'allowed_bricks': allowed_bricks,
+        }
+        return {
+            'start_date': start_date,
+            'end_date': end_date,
+            'date_ctx': date_ctx,
+            'geo': geo,
+            'area_ids': selected_area_ids,
+            'brick_ids': selected_brick_ids,
+            'authorized_sources': authorized_sources,
+            'active_sources': active_sources,
+            'selected_sources': raw_sources,
+            'responsible_user_ids': resp_user_ids,
+            'vault_ids': vault_ids,
+            'expense_type_ids': expense_type_ids,
+            'search': search,
+        }
+
+    @classmethod
+    def get_dashboard_data(cls, request, include_all_rows_for_export=False):
+        user = request.user
+        f = cls.parse_filters(request)
+        sd, ed = f['start_date'], f['end_date']
+        active = set(f['active_sources'])
+        area_ids = f['area_ids']
+        brick_ids = f['brick_ids']
+        resp_ids = f['responsible_user_ids']
+        vault_ids = f['vault_ids']
+        et_ids = f['expense_type_ids']
+        search = f['search']
+
+        # Accumulators
+        cash_in_collections = ZERO
+        cash_in_advance_repayments = ZERO
+        cash_out_vendor_payments = ZERO
+        cash_out_expenses = ZERO
+        cash_out_payroll = ZERO
+        cash_out_advances = ZERO
+
+        non_cash_accrued_expenses = ZERO
+        non_cash_payroll_accruals = ZERO
+        non_cash_customer_movements = ZERO
+        non_cash_vendor_movements = ZERO
+        pending_expenses_total = ZERO
+        total_vendor_bills = ZERO
+
+        agreements_total = ZERO
+        agreements_by_status = {}
+
+        outstanding_receivables = ZERO
+        outstanding_payables = ZERO
+        unpaid_payroll_liabilities = ZERO
+        outstanding_advances = ZERO
+
+        unified_rows = []
+        trend_in = {}
+        trend_out = {}
+        expense_categories_chart = []
+
+        # ── 1. COLLECTIONS (Actual Cash Inflow) ──────────────────────────────────
+        if 'collections' in active:
+            col_qs = get_scoped_queryset(
+                Collection.objects.filter(
+                    is_reversed=False,
+                    collection_date__gte=sd,
+                    collection_date__lte=ed,
+                ).select_related('customer', 'customer__area', 'customer__area__parent', 'vault', 'created_by'),
+                user, 'collection', 'view',
+            )
+            if area_ids:
+                col_qs = col_qs.filter(Q(customer__area_id__in=area_ids) | Q(customer__area__parent_id__in=area_ids))
+            if brick_ids:
+                col_qs = col_qs.filter(customer__area_id__in=brick_ids)
+            if resp_ids:
+                col_qs = col_qs.filter(created_by_id__in=resp_ids)
+            if vault_ids:
+                col_qs = col_qs.filter(vault_id__in=vault_ids)
+            if search:
+                col_qs = col_qs.filter(
+                    Q(customer__name__icontains=search) | Q(serial_num__icontains=search) | Q(notes__icontains=search)
+                )
+            cash_in_collections = col_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+
+            for row in col_qs.values('collection_date').annotate(t=Sum('amount')):
+                d_key = row['collection_date'].isoformat()
+                trend_in[d_key] = trend_in.get(d_key, ZERO) + (row['t'] or ZERO)
+
+            col_slice = col_qs.order_by('-collection_date', '-id')
+            if not include_all_rows_for_export:
+                col_slice = col_slice[:300]
+            for c in col_slice:
+                loc = c.customer.area.name if (c.customer and c.customer.area) else '-'
+                unified_rows.append({
+                    'tx_date': c.collection_date,
+                    'source': 'collections',
+                    'source_label': 'تحصيل عميل',
+                    'category': 'cash_in',
+                    'category_label': 'تدفق نقدي داخل',
+                    'reference': str(getattr(c, 'serial_num', '') or f"COL-{c.pk}"),
+                    'counterparty': c.customer.name if c.customer else '-',
+                    'location': loc,
+                    'responsible': (c.created_by.name or c.created_by.username) if c.created_by else '-',
+                    'vault_or_method': c.vault.name if c.vault else c.get_payment_method_display(),
+                    'status_label': 'محصل',
+                    'amount': c.amount,
+                    'signed_amount': c.amount,
+                })
+
+        # ── 2. VENDOR PAYMENTS (Actual Cash Outflow) ─────────────────────────────
+        if 'vendor_payments' in active:
+            vp_qs = get_scoped_queryset(
+                VendorPayment.objects.filter(
+                    is_reversed=False,
+                    payment_date__gte=sd,
+                    payment_date__lte=ed,
+                ).select_related('supplier', 'supplier__area', 'vault', 'created_by'),
+                user, 'vendorpayment', 'view',
+            )
+            if area_ids:
+                vp_qs = vp_qs.filter(Q(supplier__area_id__in=area_ids) | Q(supplier__area__parent_id__in=area_ids))
+            if brick_ids:
+                vp_qs = vp_qs.filter(supplier__area_id__in=brick_ids)
+            if resp_ids:
+                vp_qs = vp_qs.filter(created_by_id__in=resp_ids)
+            if vault_ids:
+                vp_qs = vp_qs.filter(vault_id__in=vault_ids)
+            if search:
+                vp_qs = vp_qs.filter(
+                    Q(supplier__name__icontains=search) | Q(notes__icontains=search)
+                )
+            cash_out_vendor_payments = vp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+
+            for row in vp_qs.values('payment_date').annotate(t=Sum('amount')):
+                d_key = row['payment_date'].isoformat()
+                trend_out[d_key] = trend_out.get(d_key, ZERO) + (row['t'] or ZERO)
+
+            vp_slice = vp_qs.order_by('-payment_date', '-id')
+            if not include_all_rows_for_export:
+                vp_slice = vp_slice[:300]
+            for vp in vp_slice:
+                unified_rows.append({
+                    'tx_date': vp.payment_date,
+                    'source': 'vendor_payments',
+                    'source_label': 'دفعة مورد',
+                    'category': 'cash_out',
+                    'category_label': 'تدفق نقدي خارج',
+                    'reference': str(getattr(vp, 'serial_num', '') or f"VP-{vp.pk}"),
+                    'counterparty': vp.supplier.name if vp.supplier else '-',
+                    'location': vp.supplier.area.name if (vp.supplier and vp.supplier.area) else '-',
+                    'responsible': (vp.created_by.name or vp.created_by.username) if vp.created_by else '-',
+                    'vault_or_method': vp.vault.name if vp.vault else vp.get_payment_method_display(),
+                    'status_label': 'مدفوع',
+                    'amount': vp.amount,
+                    'signed_amount': -vp.amount,
+                })
+
+        # ── 3. OPERATING EXPENSES (Paid = Cash Outflow | Accrued = Non-Cash) ────
+        if 'expenses' in active:
+            exp_qs = get_scoped_queryset(
+                ExpenseVoucher.objects.filter(
+                    status='posted',
+                    expense_date__gte=sd,
+                    expense_date__lte=ed,
+                ).select_related('expense_type', 'vault', 'area', 'brick', 'responsible_user', 'created_by'),
+                user, 'expensevoucher', 'view',
+            )
+            if area_ids:
+                exp_qs = exp_qs.filter(Q(area_id__in=area_ids) | Q(brick__parent_id__in=area_ids))
+            if brick_ids:
+                exp_qs = exp_qs.filter(brick_id__in=brick_ids)
+            if resp_ids:
+                exp_qs = exp_qs.filter(Q(responsible_user_id__in=resp_ids) | Q(created_by_id__in=resp_ids))
+            if vault_ids:
+                exp_qs = exp_qs.filter(vault_id__in=vault_ids)
+            if et_ids:
+                exp_qs = exp_qs.filter(expense_type_id__in=et_ids)
+            if search:
+                exp_qs = exp_qs.filter(
+                    Q(voucher_number__icontains=search) | Q(description__icontains=search) | Q(expense_type__name__icontains=search)
+                )
+
+            paid_exp_qs = exp_qs.filter(payment_mode='paid_vault')
+            accr_exp_qs = exp_qs.filter(payment_mode='accrued')
+            cash_out_expenses = paid_exp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            non_cash_accrued_expenses = accr_exp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+
+            pend_exp_qs = get_scoped_queryset(
+                ExpenseVoucher.objects.filter(
+                    status='pending_approval',
+                    expense_date__gte=sd,
+                    expense_date__lte=ed,
+                ),
+                user, 'expensevoucher', 'view',
+            )
+            if area_ids:
+                pend_exp_qs = pend_exp_qs.filter(Q(area_id__in=area_ids) | Q(brick__parent_id__in=area_ids))
+            if brick_ids:
+                pend_exp_qs = pend_exp_qs.filter(brick_id__in=brick_ids)
+            pending_expenses_total = pend_exp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+
+            if has_perm_or_admin(user, 'accounting:vendor_bills/list'):
+                vb_qs = get_scoped_queryset(
+                    VendorBill.objects.filter(status='posted', bill_date__gte=sd, bill_date__lte=ed),
+                    user, 'vendorbill', 'view',
+                )
+                total_vendor_bills = vb_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+
+            for row in paid_exp_qs.values('expense_date').annotate(t=Sum('amount')):
+                d_key = row['expense_date'].isoformat()
+                trend_out[d_key] = trend_out.get(d_key, ZERO) + (row['t'] or ZERO)
+
+            expense_categories_chart = [
+                {'name': r['expense_type__name'] or 'أخرى', 'value': float(r['t'] or 0)}
+                for r in exp_qs.values('expense_type__name').annotate(t=Sum('amount')).order_by('-t')[:10]
+            ]
+
+            exp_slice = exp_qs.order_by('-expense_date', '-id')
+            if not include_all_rows_for_export:
+                exp_slice = exp_slice[:300]
+            for ex in exp_slice:
+                is_cash = ex.payment_mode == 'paid_vault'
+                loc_parts = [p for p in [ex.area.name if ex.area else '', ex.brick.name if ex.brick else ''] if p]
+                resp_u = ex.responsible_user or ex.created_by
+                unified_rows.append({
+                    'tx_date': ex.expense_date,
+                    'source': 'expenses',
+                    'source_label': 'مصروف تشغيلي',
+                    'category': 'cash_out' if is_cash else 'non_cash',
+                    'category_label': 'تدفق نقدي خارج' if is_cash else 'استحقاق غير نقدي',
+                    'reference': ex.voucher_number,
+                    'counterparty': f"{ex.expense_type.name}: {ex.description[:60]}",
+                    'location': ' / '.join(loc_parts) or '-',
+                    'responsible': (resp_u.name or resp_u.username) if resp_u else '-',
+                    'vault_or_method': ex.vault.name if ex.vault else 'مستحق الدفع',
+                    'status_label': ex.get_payment_mode_display(),
+                    'amount': ex.amount,
+                    'signed_amount': -ex.amount if is_cash else ZERO,
+                })
+
+        # ── 4. AGREEMENTS (Contractual Indicators — Never Cash!) ────────────────
+        if 'agreements' in active:
+            ag_qs = get_scoped_queryset(
+                Agreement.objects.filter(
+                    date__gte=sd,
+                    date__lte=ed,
+                ).select_related('customer', 'customer__area', 'customer__area__parent', 'type', 'created_by'),
+                user, 'agreement', 'view',
+            )
+            if area_ids:
+                ag_qs = ag_qs.filter(Q(customer__area_id__in=area_ids) | Q(customer__area__parent_id__in=area_ids))
+            if brick_ids:
+                ag_qs = ag_qs.filter(customer__area_id__in=brick_ids)
+            if resp_ids:
+                ag_qs = ag_qs.filter(created_by_id__in=resp_ids)
+            if search:
+                ag_qs = ag_qs.filter(
+                    Q(customer__name__icontains=search) | Q(type__name__icontains=search) | Q(title__icontains=search) | Q(description__icontains=search)
+                )
+            agreements_total = ag_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            for row in ag_qs.values('status').annotate(t=Sum('amount')):
+                agreements_by_status[row['status']] = row['t'] or ZERO
+
+            ag_slice = ag_qs.order_by('-date', '-id')
+            if not include_all_rows_for_export:
+                ag_slice = ag_slice[:200]
+            for ag in ag_slice:
+                unified_rows.append({
+                    'tx_date': ag.date,
+                    'source': 'agreements',
+                    'source_label': 'اتفاقية تعاقدية',
+                    'category': 'contractual',
+                    'category_label': 'مؤشر تعاقدي',
+                    'reference': ag.serial_num or f"AGR-{ag.pk}",
+                    'counterparty': f"{ag.customer.name if ag.customer else '-'} ({ag.type.name if ag.type else ag.title})",
+                    'location': ag.customer.area.name if (ag.customer and ag.customer.area) else '-',
+                    'responsible': (ag.created_by.name or ag.created_by.username) if ag.created_by else '-',
+                    'vault_or_method': 'تعاقدي (غير نقدي)',
+                    'status_label': ag.get_status_display() if hasattr(ag, 'get_status_display') else ag.status,
+                    'amount': ag.amount or ZERO,
+                    'signed_amount': ZERO,
+                })
+
+        # ── 5. PAYROLLS & ADVANCES ──────────────────────────────────────────────
+        if 'payrolls' in active:
+            if has_perm_or_admin(user, 'hr:payroll/view'):
+                disb_qs = get_scoped_queryset(
+                    PayrollDisbursement.objects.filter(
+                        is_reversed=False,
+                        payment_date__gte=sd,
+                        payment_date__lte=ed,
+                    ).select_related('payroll_entry__employee', 'payroll_entry__employee__region', 'payroll_entry__payroll_run', 'vault', 'created_by'),
+                    user, 'payrolldisbursement', 'view',
+                )
+                if area_ids:
+                    disb_qs = disb_qs.filter(payroll_entry__employee__region_id__in=area_ids)
+                if brick_ids:
+                    disb_qs = disb_qs.filter(payroll_entry__employee__brick_id__in=brick_ids)
+                if resp_ids:
+                    disb_qs = disb_qs.filter(Q(created_by_id__in=resp_ids) | Q(payroll_entry__employee__user_id__in=resp_ids))
+                if vault_ids:
+                    disb_qs = disb_qs.filter(vault_id__in=vault_ids)
+                if search:
+                    disb_qs = disb_qs.filter(
+                        Q(payroll_entry__employee__full_name__icontains=search) | Q(payroll_entry__payroll_run__run_code__icontains=search)
+                    )
+                cash_out_payroll = disb_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+
+                for row in disb_qs.values('payment_date').annotate(t=Sum('amount')):
+                    d_key = row['payment_date'].isoformat()
+                    trend_out[d_key] = trend_out.get(d_key, ZERO) + (row['t'] or ZERO)
+
+                for d in disb_qs.order_by('-payment_date', '-id')[:200 if not include_all_rows_for_export else 2500]:
+                    unified_rows.append({
+                        'tx_date': d.payment_date,
+                        'source': 'payrolls',
+                        'source_label': 'صرف راتب',
+                        'category': 'cash_out',
+                        'category_label': 'تدفق نقدي خارج',
+                        'reference': d.payroll_entry.payroll_run.run_code,
+                        'counterparty': d.payroll_entry.employee.full_name,
+                        'location': d.payroll_entry.employee.region.name if d.payroll_entry.employee.region else '-',
+                        'responsible': (d.created_by.name or d.created_by.username) if d.created_by else '-',
+                        'vault_or_method': d.vault.name if d.vault else d.get_payment_method_display(),
+                        'status_label': 'منصرف',
+                        'amount': d.amount,
+                        'signed_amount': -d.amount,
+                    })
+
+                # Non-cash payroll accruals in period (approved_at date in range)
+                scoped_entries = get_scoped_queryset(
+                    PayrollEntry.objects.filter(
+                        payroll_run__status__in=('approved', 'partially_paid', 'paid'),
+                    ),
+                    user, 'payrollentry', 'view',
+                )
+                if area_ids:
+                    scoped_entries = scoped_entries.filter(employee__region_id__in=area_ids)
+                if brick_ids:
+                    scoped_entries = scoped_entries.filter(employee__brick_id__in=brick_ids)
+                non_cash_payroll_accruals = scoped_entries.filter(
+                    payroll_run__approved_at__date__gte=sd,
+                    payroll_run__approved_at__date__lte=ed,
+                ).aggregate(t=Coalesce(Sum('gross_earnings'), ZERO))['t']
+
+                unpaid_payroll_liabilities = scoped_entries.filter(
+                    payroll_run__status__in=('approved', 'partially_paid'),
+                ).aggregate(
+                    t=Coalesce(
+                        Sum(ExpressionWrapper(F('net_salary') - F('paid_amount'), output_field=DecimalField(max_digits=14, decimal_places=2))),
+                        ZERO,
+                    )
+                )['t']
+
+            if has_perm_or_admin(user, 'hr:advances/list'):
+                adv_qs = get_scoped_queryset(
+                    EmployeeAdvance.objects.filter(
+                        payout_mode='vault_disbursement',
+                        disbursed_at__date__gte=sd,
+                        disbursed_at__date__lte=ed,
+                    ).exclude(status__in=('pending', 'rejected', 'cancelled')).select_related('employee', 'employee__region', 'vault', 'created_by'),
+                    user, 'employeeadvance', 'view',
+                )
+                if area_ids:
+                    adv_qs = adv_qs.filter(employee__region_id__in=area_ids)
+                if brick_ids:
+                    adv_qs = adv_qs.filter(employee__brick_id__in=brick_ids)
+                if resp_ids:
+                    adv_qs = adv_qs.filter(Q(created_by_id__in=resp_ids) | Q(employee__user_id__in=resp_ids))
+                if vault_ids:
+                    adv_qs = adv_qs.filter(vault_id__in=vault_ids)
+                if search:
+                    adv_qs = adv_qs.filter(Q(advance_number__icontains=search) | Q(employee__full_name__icontains=search))
+                cash_out_advances = adv_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+
+                for adv in adv_qs.order_by('-disbursed_at')[:150 if not include_all_rows_for_export else 2500]:
+                    adv_dt = timezone.localtime(adv.disbursed_at).date()
+                    d_key = adv_dt.isoformat()
+                    trend_out[d_key] = trend_out.get(d_key, ZERO) + adv.amount
+                    unified_rows.append({
+                        'tx_date': adv_dt,
+                        'source': 'payrolls',
+                        'source_label': 'صرف سلفة موظف',
+                        'category': 'cash_out',
+                        'category_label': 'تدفق نقدي خارج',
+                        'reference': adv.advance_number,
+                        'counterparty': adv.employee.full_name,
+                        'location': adv.employee.region.name if adv.employee.region else '-',
+                        'responsible': (adv.created_by.name or adv.created_by.username) if adv.created_by else '-',
+                        'vault_or_method': adv.vault.name if adv.vault else '-',
+                        'status_label': adv.get_status_display(),
+                        'amount': adv.amount,
+                        'signed_amount': -adv.amount,
+                    })
+
+                # Cash advance repayments (Actual Cash Inflow)
+                rep_tx_qs = get_scoped_queryset(
+                    VaultTransaction.objects.filter(
+                        reference_type='employee_advance_repayment',
+                        transaction_type='inflow',
+                        created_at__date__gte=sd,
+                        created_at__date__lte=ed,
+                    ).select_related('vault', 'created_by'),
+                    user, 'vaulttransaction', 'view',
+                )
+                if vault_ids:
+                    rep_tx_qs = rep_tx_qs.filter(vault_id__in=vault_ids)
+                cash_in_advance_repayments = rep_tx_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+
+                outstanding_advances = get_scoped_queryset(
+                    EmployeeAdvance.objects.filter(status__in=('approved', 'disbursed', 'partially_repaid')),
+                    user, 'employeeadvance', 'view',
+                ).aggregate(t=Coalesce(Sum('remaining_amount'), ZERO))['t']
+
+        # ── 6. CUSTOMER ACCOUNTS (Non-Cash Subledger Movements + Receivables) ────
+        if 'customer_accounts' in active:
+            ca_qs = get_scoped_queryset(CustomerAccount.objects.select_related('customer__area'), user, 'customeraccount', 'view')
+            if area_ids:
+                ca_qs = ca_qs.filter(Q(customer__area_id__in=area_ids) | Q(customer__area__parent_id__in=area_ids))
+            if brick_ids:
+                ca_qs = ca_qs.filter(customer__area_id__in=brick_ids)
+            outstanding_receivables = ca_qs.aggregate(t=Coalesce(Sum('current_balance'), ZERO))['t']
+
+            ct_qs = get_scoped_queryset(
+                CustomerTransaction.objects.filter(
+                    is_reversed=False,
+                    transaction_date__gte=sd,
+                    transaction_date__lte=ed,
+                ).exclude(reason='collection').select_related('account__customer', 'account__customer__area', 'created_by'),
+                user, 'customertransaction', 'view',
+            )
+            if area_ids:
+                ct_qs = ct_qs.filter(Q(account__customer__area_id__in=area_ids) | Q(account__customer__area__parent_id__in=area_ids))
+            if brick_ids:
+                ct_qs = ct_qs.filter(account__customer__area_id__in=brick_ids)
+            if resp_ids:
+                ct_qs = ct_qs.filter(created_by_id__in=resp_ids)
+            if search:
+                ct_qs = ct_qs.filter(Q(account__customer__name__icontains=search) | Q(description__icontains=search))
+            ct_agg = ct_qs.aggregate(d=Coalesce(Sum('debit'), ZERO), c=Coalesce(Sum('credit'), ZERO))
+            non_cash_customer_movements = ct_agg['d'] + ct_agg['c']
+
+            for ct in ct_qs.order_by('-transaction_date', '-id')[:150 if not include_all_rows_for_export else 1500]:
+                cust = ct.account.customer if ct.account else None
+                amt = ct.debit if ct.debit else ct.credit
+                unified_rows.append({
+                    'tx_date': ct.transaction_date,
+                    'source': 'customer_accounts',
+                    'source_label': 'حركة حساب عميل',
+                    'category': 'non_cash',
+                    'category_label': 'حركة حساب غير نقدية',
+                    'reference': f"CT-{ct.serial or ct.pk}",
+                    'counterparty': cust.name if cust else '-',
+                    'location': cust.area.name if (cust and cust.area) else '-',
+                    'responsible': (ct.created_by.name or ct.created_by.username) if ct.created_by else '-',
+                    'vault_or_method': ct.get_reason_display() if hasattr(ct, 'get_reason_display') else ct.reason,
+                    'status_label': ct.get_transaction_type_display() if hasattr(ct, 'get_transaction_type_display') else ct.transaction_type,
+                    'amount': amt,
+                    'signed_amount': ZERO,
+                })
+
+        # ── 7. VENDOR ACCOUNTS (Non-Cash Subledger Movements + Payables) ────────
+        if 'vendor_accounts' in active:
+            va_qs = get_scoped_queryset(VendorAccount.objects.select_related('supplier__area'), user, 'vendoraccount', 'view')
+            if area_ids:
+                va_qs = va_qs.filter(Q(supplier__area_id__in=area_ids) | Q(supplier__area__parent_id__in=area_ids))
+            if brick_ids:
+                va_qs = va_qs.filter(supplier__area_id__in=brick_ids)
+            outstanding_payables = va_qs.aggregate(t=Coalesce(Sum('current_balance'), ZERO))['t']
+
+            vt_qs = get_scoped_queryset(
+                VendorTransaction.objects.filter(
+                    is_reversed=False,
+                    transaction_date__gte=sd,
+                    transaction_date__lte=ed,
+                ).exclude(reason='payment').select_related('account__supplier', 'account__supplier__area', 'created_by'),
+                user, 'vendortransaction', 'view',
+            )
+            if area_ids:
+                vt_qs = vt_qs.filter(Q(account__supplier__area_id__in=area_ids) | Q(account__supplier__area__parent_id__in=area_ids))
+            if brick_ids:
+                vt_qs = vt_qs.filter(account__supplier__area_id__in=brick_ids)
+            if resp_ids:
+                vt_qs = vt_qs.filter(created_by_id__in=resp_ids)
+            if search:
+                vt_qs = vt_qs.filter(Q(account__supplier__name__icontains=search) | Q(description__icontains=search))
+            vt_agg = vt_qs.aggregate(d=Coalesce(Sum('debit'), ZERO), c=Coalesce(Sum('credit'), ZERO))
+            non_cash_vendor_movements = vt_agg['d'] + vt_agg['c']
+
+            for vt in vt_qs.order_by('-transaction_date', '-id')[:150 if not include_all_rows_for_export else 1500]:
+                supp = vt.account.supplier if vt.account else None
+                amt = vt.credit if vt.credit else vt.debit
+                unified_rows.append({
+                    'tx_date': vt.transaction_date,
+                    'source': 'vendor_accounts',
+                    'source_label': 'حركة حساب مورد',
+                    'category': 'non_cash',
+                    'category_label': 'حركة حساب غير نقدية',
+                    'reference': f"VT-{vt.serial or vt.pk}",
+                    'counterparty': supp.name if supp else '-',
+                    'location': supp.area.name if (supp and supp.area) else '-',
+                    'responsible': (vt.created_by.name or vt.created_by.username) if vt.created_by else '-',
+                    'vault_or_method': vt.get_reason_display() if hasattr(vt, 'get_reason_display') else vt.reason,
+                    'status_label': vt.get_transaction_type_display() if hasattr(vt, 'get_transaction_type_display') else vt.transaction_type,
+                    'amount': amt,
+                    'signed_amount': ZERO,
+                })
+
+        # Sort unified stream newest-first
+        unified_rows.sort(key=lambda r: (r['tx_date'] or date.min, str(r['reference'])), reverse=True)
+
+        actual_cash_inflows = cash_in_collections + cash_in_advance_repayments
+        actual_cash_outflows = cash_out_vendor_payments + cash_out_expenses + cash_out_payroll + cash_out_advances
+        net_cash_flow = actual_cash_inflows - actual_cash_outflows
+        total_non_cash_accruals = non_cash_accrued_expenses + non_cash_payroll_accruals
+
+        # Build sorted daily cash-flow trend
+        all_days = sorted(set(trend_in.keys()) | set(trend_out.keys()))
+        trend_series = {
+            'dates': all_days,
+            'inflows': [float(trend_in.get(d, ZERO)) for d in all_days],
+            'outflows': [float(trend_out.get(d, ZERO)) for d in all_days],
+        }
+
+        # Vault summary (scoped)
+        scoped_vaults = ScopeResolutionService.get_scoped_choices(user, 'vaults', 'treasury', 'view')
+        vault_total_liquidity = scoped_vaults.aggregate(t=Coalesce(Sum('current_balance'), ZERO))['t']
+
+        # Pagination for web view
+        page_num = request.GET.get('page') or 1
+        paginator = Paginator(unified_rows, 30)
+        page_obj = paginator.get_page(page_num)
+
+        kpis = {
+            'actual_cash_inflows': actual_cash_inflows,
+            'actual_cash_outflows': actual_cash_outflows,
+            'net_cash_flow': net_cash_flow,
+            'cash_in_collections': cash_in_collections,
+            'cash_in_advance_repayments': cash_in_advance_repayments,
+            'cash_out_vendor_payments': cash_out_vendor_payments,
+            'cash_out_expenses': cash_out_expenses,
+            'cash_out_payroll': cash_out_payroll,
+            'cash_out_advances': cash_out_advances,
+            'non_cash_accrued_expenses': non_cash_accrued_expenses,
+            'non_cash_payroll_accruals': non_cash_payroll_accruals,
+            'total_non_cash_accruals': total_non_cash_accruals,
+            'non_cash_customer_movements': non_cash_customer_movements,
+            'non_cash_vendor_movements': non_cash_vendor_movements,
+            'agreements_total': agreements_total,
+            'agreements_by_status': agreements_by_status,
+            'outstanding_receivables': outstanding_receivables,
+            'outstanding_payables': outstanding_payables,
+            'unpaid_payroll_liabilities': unpaid_payroll_liabilities,
+            'outstanding_advances': outstanding_advances,
+            'vault_total_liquidity': vault_total_liquidity,
+            'transactions_count': len(unified_rows),
+            # Backwards-compatible KPI aliases
+            'total_collections': cash_in_collections,
+            'total_vendor_payments': cash_out_vendor_payments,
+            'total_paid_expenses': cash_out_expenses,
+            'total_accrued_expenses': non_cash_accrued_expenses,
+            'total_operating_expenses': cash_out_expenses + non_cash_accrued_expenses,
+            'total_vendor_bills': total_vendor_bills,
+            'pending_expenses_total': pending_expenses_total,
+            'net_cash_movement': net_cash_flow,
+        }
+
+        return {
+            'filters': f,
+            'kpis': kpis,
+            'source_definitions': [
+                {'code': c, 'label': l, 'authorized': c in f['authorized_sources'], 'active': c in active}
+                for c, l, _p, _k in SOURCE_DEFINITIONS
+            ],
+            'unified_rows': unified_rows,
+            'page_obj': page_obj,
+            'trend_series': trend_series,
+            'expense_categories': expense_categories_chart,
+            'export_columns': EXPORT_TABLE_COLUMNS,
+        }
+
+    @classmethod
+    def build_export_payload(cls, request, selected_col_keys=None):
+        """
+        Build canonical ERPReportPDFBuilder + export_structured_report_excel payload
+        matching the exact filtered Unified Financial Dashboard state.
+        """
+        from master_data.pdf_builder import filter_payload_columns
+
+        data = cls.get_dashboard_data(request, include_all_rows_for_export=True)
+        k = data['kpis']
+        f = data['filters']
+        rows = data['unified_rows']
+
+        active_labels = [
+            s['label'] for s in data['source_definitions'] if s['active']
+        ]
+        filter_summary = f"المصادر النشطة: {', '.join(active_labels) or 'لا يوجد'}"
+        if f['search']:
+            filter_summary += f" | بحث: {f['search']}"
+
+        kpi_items = [
+            {'label': 'إجمالي التدفقات النقدية الداخلة', 'value': k['actual_cash_inflows'], 'format': 'money', 'tone': 'emerald'},
+            {'label': 'إجمالي التدفقات النقدية الخارجة', 'value': k['actual_cash_outflows'], 'format': 'money', 'tone': 'rose'},
+            {'label': 'صافي التدفق النقدي الفعلي', 'value': k['net_cash_flow'], 'format': 'money', 'tone': 'teal' if k['net_cash_flow'] >= ZERO else 'rose'},
+            {'label': 'الاستحقاقات غير النقدية', 'value': k['total_non_cash_accruals'], 'format': 'money', 'tone': 'amber'},
+            {'label': 'مديونيات العملاء (الذمم)', 'value': k['outstanding_receivables'], 'format': 'money', 'tone': 'indigo'},
+            {'label': 'مستحقات الموردين', 'value': k['outstanding_payables'], 'format': 'money', 'tone': 'slate'},
+        ]
+
+        summary_row = {
+            'tx_date': 'الإجمالي',
+            'source_label': f"{len(rows)} حركة",
+            'category_label': '',
+            'reference': '',
+            'counterparty': f"صافي النقدية: {k['net_cash_flow']:,.2f} ج.م",
+            'location': '',
+            'responsible': '',
+            'vault_or_method': '',
+            'status_label': '',
+            'amount': sum((r['amount'] for r in rows), ZERO),
+        }
+
+        payload = {
+            'title': 'تقرير لوحة المعلومات المالية الموحدة',
+            'subtitle': 'الفصل المحاسبي الكامل بين التدفقات النقدية الفعلية والاستحقاقات غير النقدية والمؤشرات التعاقدية',
+            'period_label': f"{f['start_date'].isoformat()} ← {f['end_date'].isoformat()}",
+            'filter_summary': filter_summary,
+            'filename_prefix': 'WEA_Unified_Financials',
+            'sections': [
+                {
+                    'kind': 'kpi_grid',
+                    'title': 'ملخص المؤشرات المالية والنقدية',
+                    'items': kpi_items,
+                },
+                {
+                    'kind': 'table',
+                    'title': 'سجل الحركات المالية الموحد',
+                    'sheet_title': 'الحركات المالية الموحدة',
+                    'columns': EXPORT_TABLE_COLUMNS,
+                    'rows': rows,
+                    'summary_row': summary_row,
+                },
+            ],
+        }
+        if selected_col_keys:
+            payload = filter_payload_columns(payload, selected_col_keys)
+        return payload

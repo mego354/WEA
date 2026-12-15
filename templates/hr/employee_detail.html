@@ -1,8 +1,9 @@
 {% extends 'layouts/base.html' %}
 {% block title %}{{ emp.full_name }} ({{ emp.employee_code }}){% endblock %}
-{% block breadcrumb %}<a href="{% url 'hr_employees_list' %}" class="hover:underline">دليل الموظفين</a> / <span class="font-bold text-slate-800">{{ emp.full_name }}</span>{% endblock %}
+{% block breadcrumb %}<a href="{% url 'hr_employees_list' %}" class="hover:underline">الموظفون</a> / <span class="font-bold text-slate-800">{{ emp.full_name }}</span>{% endblock %}
 {% block content %}
 <div class="space-y-4">
+  <!-- Compact Profile Header + Permission-Controlled Quick Actions -->
   <div class="bg-white p-4 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
     <div class="flex items-center gap-3">
       <div class="w-12 h-12 rounded-2xl bg-brand-100 text-brand-700 flex items-center justify-center font-extrabold text-base">{{ emp.full_name|slice:":2" }}</div>
@@ -12,33 +13,64 @@
           <span class="font-mono text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700">{{ emp.employee_code }}</span>
           <span class="px-2 py-0.5 rounded-full text-[11px] font-bold {% if emp.employment_status == 'active' %}bg-emerald-50 text-emerald-700{% elif emp.employment_status == 'on_leave' %}bg-sky-50 text-sky-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ emp.get_employment_status_display }}</span>
           {% if active_leave_today %}
-          <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">في إجازة حالياً ({{ active_leave_today.start_date }} — {{ active_leave_today.end_date }})</span>
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-100 text-sky-800">في إجازة حالياً</span>
           {% endif %}
         </div>
-        <p class="text-xs text-slate-500">{{ emp.job_title.title|default:'-' }} &bull; {{ emp.department.name|default:'-' }} &bull; {{ emp.region.name|default:'-' }}</p>
+        <p class="text-xs text-slate-500">
+          {{ emp.job_title.title|default:'-' }}{% if emp.role %} ({{ emp.role.display_name }}){% endif %} &bull;
+          الفرع: <strong>{{ emp.assigned_branch.name|default:'غير معين' }}</strong> &bull;
+          {{ emp.region.name|default:'-' }}
+        </p>
       </div>
     </div>
-    {% if can_edit %}
-    <a href="{% url 'hr_employee_edit' emp.pk %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">
-      <span class="material-symbols-outlined text-base">edit</span> تعديل البيانات
-    </a>
-    {% endif %}
+    <div class="flex flex-wrap items-center gap-1.5">
+      {% if can_change_branch %}
+      <button type="button" onclick="document.getElementById('changeBranchModal').classList.remove('hidden')" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold">
+        <span class="material-symbols-outlined text-base">store</span> تغيير الفرع
+      </button>
+      {% endif %}
+      {% if can_edit_salary %}
+      <button type="button" onclick="document.getElementById('editSalaryModal').classList.remove('hidden')" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold">
+        <span class="material-symbols-outlined text-base">payments</span> تعديل الراتب
+      </button>
+      {% endif %}
+      {% if can_create_leave %}
+      <button type="button" onclick="openEmpLeaveModal()" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+        <span class="material-symbols-outlined text-base">event_available</span> إجازة
+      </button>
+      {% endif %}
+      {% if can_create_advance %}
+      <button type="button" onclick="document.getElementById('empAdvanceModal').classList.remove('hidden')" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold">
+        <span class="material-symbols-outlined text-base">account_balance_wallet</span> سلفة
+      </button>
+      {% endif %}
+      {% if can_create_adjustment %}
+      <button type="button" onclick="document.getElementById('empAdjModal').classList.remove('hidden')" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">
+        <span class="material-symbols-outlined text-base">gavel</span> جزاء / مكافأة
+      </button>
+      {% endif %}
+      {% if can_edit %}
+      <a href="{% url 'hr_employee_edit' emp.pk %}" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">
+        <span class="material-symbols-outlined text-base">edit</span> تعديل
+      </a>
+      {% endif %}
+    </div>
   </div>
 
-  <!-- 6 Organized Profile Tabs -->
-  <div class="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2 text-xs font-bold">
-    <a href="?tab=profile" class="px-3 py-2 rounded-lg {% if tab == 'profile' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">1. البيانات الأساسية والوظيفية</a>
-    {% if can_view_docs %}<a href="?tab=documents" class="px-3 py-2 rounded-lg {% if tab == 'documents' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">2. المستندات</a>{% endif %}
-    <a href="?tab=leaves" class="px-3 py-2 rounded-lg {% if tab == 'leaves' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">3. الإجازات والأرصدة</a>
-    <a href="?tab=attendance" class="px-3 py-2 rounded-lg {% if tab == 'attendance' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">4. الحضور والانصراف</a>
-    {% if can_view_salary %}<a href="?tab=finance" class="px-3 py-2 rounded-lg {% if tab == 'finance' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">5. الراتب والسلف وكشف الحساب</a>{% endif %}
-    <a href="?tab=history" class="px-3 py-2 rounded-lg {% if tab == 'history' %}bg-brand-500 text-white{% else %}bg-white border text-slate-600{% endif %}">6. سجل التغييرات</a>
+  <!-- 5 Organized Profile Tabs -->
+  <div class="flex flex-wrap gap-1.5 border-b border-slate-200 pb-2 text-xs font-bold overflow-x-auto">
+    <a href="?tab=profile" class="px-3.5 py-2 rounded-xl whitespace-nowrap {% if tab == 'profile' or tab == 'documents' or tab == 'history' %}bg-slate-900 text-white{% else %}bg-white border text-slate-600 hover:bg-slate-50{% endif %}">1. البيانات والوظيفة</a>
+    <a href="?tab=attendance" class="px-3.5 py-2 rounded-xl whitespace-nowrap {% if tab == 'attendance' or tab == 'meetings' %}bg-slate-900 text-white{% else %}bg-white border text-slate-600 hover:bg-slate-50{% endif %}">2. الحضور والاجتماعات</a>
+    <a href="?tab=leaves" class="px-3.5 py-2 rounded-xl whitespace-nowrap {% if tab == 'leaves' %}bg-slate-900 text-white{% else %}bg-white border text-slate-600 hover:bg-slate-50{% endif %}">3. الإجازات والأرصدة</a>
+    {% if can_view_salary or is_self %}<a href="?tab=financials" class="px-3.5 py-2 rounded-xl whitespace-nowrap {% if tab == 'financials' or tab == 'finance' %}bg-slate-900 text-white{% else %}bg-white border text-slate-600 hover:bg-slate-50{% endif %}">4. المالية والراتب</a>{% endif %}
+    {% if can_view_targets %}<a href="?tab=targets" class="px-3.5 py-2 rounded-xl whitespace-nowrap {% if tab == 'targets' %}bg-slate-900 text-white{% else %}bg-white border text-slate-600 hover:bg-slate-50{% endif %}">5. الأهداف والحوافز</a>{% endif %}
   </div>
 
-  {% if tab == 'profile' %}
+  <!-- TAB 1: Personal, Employment, Branch History & Documents -->
+  {% if tab == 'profile' or tab == 'documents' or tab == 'history' %}
   <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-    <div class="bg-white p-4 rounded-xl border border-slate-200 space-y-2 text-xs">
-      <h2 class="font-bold text-sm text-slate-800 border-b pb-2">البيانات الأساسية والشخصية</h2>
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 space-y-2 text-xs">
+      <h2 class="font-bold text-sm text-slate-800 border-b pb-2">البيانات الشخصية</h2>
       <div class="flex justify-between py-1"><span class="text-slate-500">الرقم القومي</span><span class="font-mono font-bold">{% if can_view_sensitive %}{{ emp.national_id|default:'-' }}{% else %}{{ emp.masked_national_id }}{% endif %}</span></div>
       <div class="flex justify-between py-1"><span class="text-slate-500">الموبايل</span><span class="font-mono">{{ emp.mobile|default:'-' }}</span></div>
       <div class="flex justify-between py-1"><span class="text-slate-500">العنوان</span><span>{{ emp.address|default:'-' }}</span></div>
@@ -47,11 +79,13 @@
       <div class="flex justify-between py-1"><span class="text-slate-500">المؤهل الدراسي</span><span>{{ emp.educational_qualification|default:'-' }}</span></div>
     </div>
 
-    <div class="bg-white p-4 rounded-xl border border-slate-200 space-y-2 text-xs">
-      <h2 class="font-bold text-sm text-slate-800 border-b pb-2">البيانات الوظيفية وتغيير الحالة</h2>
+    <div class="bg-white p-4 rounded-2xl border border-slate-200 space-y-2 text-xs">
+      <h2 class="font-bold text-sm text-slate-800 border-b pb-2">البيانات الوظيفية والفرع</h2>
+      <div class="flex justify-between py-1"><span class="text-slate-500">الدور الوظيفي</span><span class="font-bold">{{ emp.role.display_name|default:'-' }}</span></div>
       <div class="flex justify-between py-1"><span class="text-slate-500">الإدارة / القسم</span><span>{{ emp.administration.name|default:'-' }} / {{ emp.department.name|default:'-' }}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">الفرع المعين</span><span class="font-bold text-brand-700">{{ emp.assigned_branch.name|default:'غير معين' }}</span></div>
       <div class="flex justify-between py-1"><span class="text-slate-500">المدير المباشر</span><span>{{ emp.direct_manager.full_name|default:'-' }}</span></div>
-      <div class="flex justify-between py-1"><span class="text-slate-500">تاريخ التعيين</span><span>{{ emp.hiring_date }}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">تاريخ التعيين والخبرة</span><span>{{ emp.hiring_date }} <span class="text-slate-400">({{ service_years }} سنة شاملة {{ emp.prior_experience_years }} سابقة)</span></span></div>
       <div class="flex justify-between py-1"><span class="text-slate-500">حساب ERP المرتبط</span><span>{{ emp.user.username|default:'بدون حساب دخول' }}</span></div>
       {% if emp.leaving_reason %}<div class="p-2 bg-rose-50 rounded-lg text-rose-800">سبب ترك العمل ({{ emp.leaving_date }}): {{ emp.leaving_reason }}</div>{% endif %}
 
@@ -61,7 +95,7 @@
         <div class="font-bold text-slate-700">تغيير حالة الموظف</div>
         {% if clearance and clearance.has_obligations %}
         <div class="p-2 rounded bg-amber-50 border border-amber-200 text-amber-800 text-[11px]">
-          تنبيه إخلاء الطرف: سلف متبقية ({{ clearance.open_advances|floatformat:2 }} ج.م) &bull; عهدة تحصيل ({{ clearance.rep_vault_balance|floatformat:2 }} ج.م) &bull; مرتبات غير منصرفة ({{ clearance.unpaid_payroll|floatformat:2 }} ج.م){% if clearance.warehouse_stock_qty > 0 %} &bull; عهدة مخزون ({{ clearance.warehouse_stock_qty|floatformat:0 }}){% endif %}
+          تنبيه إخلاء الطرف: سلف ({{ clearance.open_advances|floatformat:2 }}) &bull; عهدة ({{ clearance.rep_vault_balance|floatformat:2 }}) &bull; مرتبات مستحقة ({{ clearance.unpaid_payroll|floatformat:2 }})
         </div>
         {% endif %}
         <div class="grid grid-cols-2 gap-2">
@@ -69,163 +103,427 @@
           <input type="date" name="effective_date" class="mat-like-control">
         </div>
         <input type="text" name="reason" placeholder="السبب (إلزامي للاستقالة والفصل)" class="mat-like-control">
-        <label class="flex items-center gap-2 text-[11px]"><input type="checkbox" name="deactivate_linked_user"> إيقاف حساب ERP المرتبط عند إنهاء الخدمة</label>
+        <label class="flex items-center gap-2 text-[11px]"><input type="checkbox" name="deactivate_linked_user"> إيقاف حساب ERP عند إنهاء الخدمة</label>
         <button type="submit" class="px-4 py-2 rounded-lg bg-slate-800 text-white text-xs font-bold">تحديث الحالة</button>
       </form>
       {% endif %}
     </div>
   </div>
 
-  {% elif tab == 'documents' and can_view_docs %}
-  <div class="bg-white p-4 rounded-xl border border-slate-200 space-y-4">
+  <!-- Branch History + Status History -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل تنقلات الفروع</div>
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">من فرع</th><th class="p-2.5">إلى فرع</th><th class="p-2.5">السبب</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for bh in branch_history %}
+          <tr><td class="p-2.5 font-mono">{{ bh.effective_date }}</td><td class="p-2.5">{{ bh.previous_branch.name|default:'-' }}</td><td class="p-2.5 font-bold text-brand-700">{{ bh.new_branch.name|default:'-' }}</td><td class="p-2.5">{{ bh.reason|default:'-' }}</td></tr>
+          {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تنقلات فروع مسجلة</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل تغييرات الحالة الوظيفية</div>
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">من</th><th class="p-2.5">إلى</th><th class="p-2.5">السبب</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for h in status_history %}
+          <tr><td class="p-2.5 font-mono">{{ h.effective_date }}</td><td class="p-2.5">{{ h.get_previous_status_display }}</td><td class="p-2.5 font-bold">{{ h.get_new_status_display }}</td><td class="p-2.5">{{ h.reason|default:'-' }}</td></tr>
+          {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تغييرات حالة</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+
+  <!-- Documents -->
+  {% if can_view_docs %}
+  <div class="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+    <div class="font-bold text-xs text-slate-800">مستندات الموظف</div>
     {% if can_manage_docs %}
     <form method="post" enctype="multipart/form-data" action="{% url 'hr_employee_document_upload' emp.pk %}" class="grid grid-cols-1 sm:grid-cols-4 gap-2 p-3 bg-slate-50 rounded-xl">
       {% csrf_token %}
       <div><label class="mat-like-label">النوع</label><select name="document_type" class="mat-like-control">{% for v, l in document_types %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
       <div><label class="mat-like-label">العنوان</label><input name="title" required class="mat-like-control"></div>
-      <div><label class="mat-like-label">تاريخ الانتهاء</label><input type="date" name="expiry_date" class="mat-like-control"></div>
+      <div><label class="mat-like-label">الانتهاء</label><input type="date" name="expiry_date" class="mat-like-control"></div>
       <div><label class="mat-like-label">الملف</label><input type="file" name="file" required class="mat-like-control pt-1.5"></div>
-      <div class="sm:col-span-4 flex justify-end"><button type="submit" class="px-4 py-2 rounded-lg bg-brand-500 text-white text-xs font-bold">رفع مستند آمن</button></div>
+      <div class="sm:col-span-4 flex justify-end"><button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-500 text-white text-xs font-bold">رفع مستند</button></div>
     </form>
     {% endif %}
-    <table class="w-full text-right text-xs">
-      <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">النوع</th><th class="p-2.5">العنوان</th><th class="p-2.5">الإصدار</th><th class="p-2.5">الانتهاء</th><th class="p-2.5">تحميل</th></tr></thead>
-      <tbody class="divide-y divide-slate-100">
-        {% for doc in documents %}
-        <tr><td class="p-2.5 font-bold">{{ doc.get_document_type_display }}</td><td class="p-2.5">{{ doc.title }}</td><td class="p-2.5">{% if doc.is_current %}<span class="px-1.5 py-0.5 rounded bg-emerald-50 text-emerald-700 text-[10px] font-bold">الحالي</span>{% else %}<span class="text-slate-400">سابق</span>{% endif %}</td><td class="p-2.5">{{ doc.expiry_date|default:'-' }}</td><td class="p-2.5"><a href="{% url 'hr_employee_document_download' doc.id %}" class="text-brand-600 font-bold hover:underline">تحميل</a></td></tr>
-        {% empty %}
-        <tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد مستندات مرفوعة</td></tr>
-        {% endfor %}
-      </tbody>
-    </table>
+    <div class="overflow-x-auto">
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">النوع</th><th class="p-2.5">العنوان</th><th class="p-2.5">الانتهاء</th><th class="p-2.5">تحميل</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for doc in documents %}
+          <tr><td class="p-2.5 font-bold">{{ doc.get_document_type_display }}</td><td class="p-2.5">{{ doc.title }}</td><td class="p-2.5">{{ doc.expiry_date|default:'-' }}</td><td class="p-2.5"><a href="{% url 'hr_employee_document_download' doc.id %}" class="text-brand-600 font-bold hover:underline">تحميل</a></td></tr>
+          {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد مستندات</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- TAB 2: Attendance & Meetings -->
+  {% elif tab == 'attendance' or tab == 'meetings' %}
+  <div class="space-y-4">
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل الحضور والانصراف (مع لقطة الفرع وحالة GPS)</div>
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">الحضور</th><th class="p-2.5">الانصراف</th><th class="p-2.5">فرع الحضور / GPS</th><th class="p-2.5">GPS الانصراف</th><th class="p-2.5">تأخير</th><th class="p-2.5">الحالة</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for a in attendance_records %}
+          <tr>
+            <td class="p-2.5 font-bold">{{ a.work_date }}</td>
+            <td class="p-2.5 font-mono">{{ a.check_in_at|date:'H:i'|default:'-' }}</td>
+            <td class="p-2.5 font-mono">{{ a.check_out_at|date:'H:i'|default:'-' }}</td>
+            <td class="p-2.5 text-[11px]">{% if a.check_in_branch %}{{ a.check_in_branch.name }}{% elif a.assigned_branch_snapshot %}{{ a.assigned_branch_snapshot.name }}{% else %}-{% endif %} <span class="text-slate-400">({{ a.get_gps_verification_status_display }})</span></td>
+            <td class="p-2.5 text-[11px]">{{ a.get_check_out_gps_verification_status_display|default:'-' }}</td>
+            <td class="p-2.5">{{ a.late_minutes }} د</td>
+            <td class="p-2.5">{{ a.get_status_display }}</td>
+          </tr>
+          {% empty %}<tr><td colspan="7" class="p-4 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if meeting_attendances %}
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل الاجتماعات</div>
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الاجتماع</th><th class="p-2.5">التاريخ</th><th class="p-2.5">الحالة</th><th class="p-2.5">الحضور</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for ma in meeting_attendances %}
+          <tr><td class="p-2.5 font-bold"><a href="{% url 'hr_meeting_detail' ma.meeting_id %}" class="text-brand-700 hover:underline">{{ ma.meeting.title }}</a></td><td class="p-2.5 font-mono">{{ ma.meeting.meeting_date }}</td><td class="p-2.5">{{ ma.get_status_display }}</td><td class="p-2.5 font-mono">{{ ma.checked_in_at|date:'H:i'|default:'-' }}</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
   </div>
 
+  <!-- TAB 3: Vacations & Balances -->
   {% elif tab == 'leaves' %}
-  <div class="space-y-3">
+  <div class="space-y-4">
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="text-xs text-slate-600">سنوات الخبرة: <strong>{{ service_years }} سنة</strong> (تعيين: {{ emp.hiring_date }} + خبرة سابقة: {{ emp.prior_experience_years }})</div>
+      <div class="flex items-center gap-2">
+        {% if can_manage_balances %}
+        <button type="button" onclick="document.getElementById('adjustBalanceModal').classList.remove('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">تعديل رصيد إجازة</button>
+        {% endif %}
+        {% if can_create_leave %}
+        <button type="button" onclick="openEmpLeaveModal()" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">إنشاء طلب إجازة</button>
+        {% endif %}
+      </div>
+    </div>
     <div class="erp-stat-grid">
       {% for b in leave_balances %}
-      <div class="erp-stat-card"><span class="text-xs text-slate-500">{{ b.leave_type.name }} ({{ b.year }})</span><span class="erp-stat-value font-extrabold text-brand-700">{{ b.remaining_days }} يوم</span><span class="text-[10px] text-slate-400">رصيد: {{ b.entitled_days }} | مستخدم: {{ b.used_days }} | معلق: {{ b.pending_days }}</span></div>
+      <div class="erp-stat-card">
+        <span class="text-xs text-slate-500">{{ b.leave_type.name }} ({{ b.year }})</span>
+        <span class="erp-stat-value font-extrabold text-brand-700">{{ b.remaining_days }} يوم</span>
+        <span class="text-[10px] text-slate-400">مستحق: {{ b.entitled_days }} | مرحّل: {{ b.carried_over_days }} | مستخدم: {{ b.used_days }} | معلق: {{ b.pending_days }}</span>
+        {% if b.applied_rule %}<span class="text-[10px] text-emerald-700 font-bold">{{ b.applied_rule.name }}</span>{% endif %}
+      </div>
       {% endfor %}
     </div>
-    <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">رقم الطلب</th><th class="p-2.5">النوع</th><th class="p-2.5">من — إلى</th><th class="p-2.5">الأيام</th><th class="p-2.5">الحالة</th></tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الرقم</th><th class="p-2.5">النوع</th><th class="p-2.5">من — إلى</th><th class="p-2.5">الأيام</th><th class="p-2.5">الحالة</th><th class="p-2.5">إجراءات</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for lr in leave_requests %}
-          <tr><td class="p-2.5 font-mono">{{ lr.request_number }}</td><td class="p-2.5 font-bold">{{ lr.leave_type.name }}</td><td class="p-2.5">{{ lr.start_date }} — {{ lr.end_date }}</td><td class="p-2.5">{{ lr.days_count }}</td><td class="p-2.5">{{ lr.get_status_display }}</td></tr>
-          {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد طلبات إجازات</td></tr>{% endfor %}
+          <tr>
+            <td class="p-2.5 font-mono font-bold">{{ lr.request_number }}</td>
+            <td class="p-2.5 font-bold">{{ lr.leave_type.name }}</td>
+            <td class="p-2.5 font-mono">{{ lr.start_date }} — {{ lr.end_date }}</td>
+            <td class="p-2.5 font-bold">{{ lr.days_count }}</td>
+            <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if lr.status == 'approved' %}bg-emerald-50 text-emerald-700{% elif lr.status == 'pending' %}bg-amber-50 text-amber-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ lr.get_status_display }}</span></td>
+            <td class="p-2.5">
+              <div class="flex flex-wrap gap-1">
+                {% if lr.status == 'pending' and can_approve_leave %}
+                <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}" class="inline">{% csrf_token %}<button class="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button></form>
+                <form method="post" action="{% url 'hr_leave_action' lr.pk 'reject' %}" class="inline">{% csrf_token %}<button class="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-bold">رفض</button></form>
+                {% endif %}
+                {% if lr.status == 'pending' or lr.status == 'approved' and can_approve_leave %}
+                <form method="post" action="{% url 'hr_leave_action' lr.pk 'cancel' %}" class="inline">{% csrf_token %}<button class="px-2 py-1 rounded border border-rose-200 text-rose-700 text-[11px]">إلغاء</button></form>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% empty %}<tr><td colspan="6" class="p-4 text-center text-slate-400">لا توجد طلبات إجازات</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
   </div>
 
-  {% elif tab == 'attendance' %}
-  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-    <table class="w-full text-right text-xs">
-      <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">الحضور</th><th class="p-2.5">الانصراف</th><th class="p-2.5">تأخير (د)</th><th class="p-2.5">إضافي (د)</th><th class="p-2.5">الحالة</th></tr></thead>
-      <tbody class="divide-y divide-slate-100">
-        {% for a in attendance_records %}
-        <tr><td class="p-2.5 font-bold">{{ a.work_date }}</td><td class="p-2.5 font-mono">{{ a.check_in_at|date:'H:i'|default:'-' }}</td><td class="p-2.5 font-mono">{{ a.check_out_at|date:'H:i'|default:'-' }}</td><td class="p-2.5">{{ a.late_minutes }}</td><td class="p-2.5">{{ a.overtime_minutes }}</td><td class="p-2.5">{{ a.get_status_display }}</td></tr>
-        {% empty %}<tr><td colspan="6" class="p-4 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  {% elif tab == 'finance' and can_view_salary %}
+  <!-- TAB 4: Financials, Salary, Advances, Penalties & Rewards -->
+  {% elif tab == 'financials' or tab == 'finance' %}
+  {% if can_view_salary or is_self %}
   <div class="space-y-4">
     <div class="erp-stat-grid">
       <div class="erp-stat-card"><span class="text-xs text-slate-500">الراتب الأساسي</span><span class="erp-stat-value font-extrabold" dir="ltr">{{ emp.basic_salary|floatformat:2 }} ج.م</span></div>
       <div class="erp-stat-card"><span class="text-xs text-slate-500">البدلات الافتراضية</span><span class="erp-stat-value font-bold" dir="ltr">{{ emp.default_allowances|floatformat:2 }} ج.م</span></div>
-      <div class="erp-stat-card"><span class="text-xs text-slate-500">خصم الموبايل / التأمينات</span><span class="erp-stat-value font-bold text-rose-600 text-sm" dir="ltr">{{ emp.default_mobile_deduction|floatformat:2 }} / {{ emp.default_insurance_deduction|floatformat:2 }} ج.م</span></div>
-      <div class="erp-stat-card"><span class="text-xs text-slate-500">طريقة الصرف</span><span class="erp-stat-value font-bold text-sm text-brand-700">{{ emp.get_payout_method_display }}</span><span class="text-[10px] text-slate-400 font-mono">{{ emp.payout_account_ref|default:'-' }}</span></div>
-    </div>
-
-    {% if clearance %}
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-      <div class="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
-        <span class="text-slate-500 font-bold">رصيد السلف المتبقي</span>
-        <span class="font-mono font-extrabold text-rose-600" dir="ltr">{{ clearance.open_advances|floatformat:2 }} ج.م</span>
-      </div>
-      <div class="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
-        <span class="text-slate-500 font-bold">عهدة التحصيلات {% if clearance.rep_vault_name %}({{ clearance.rep_vault_name }}){% endif %}</span>
-        <span class="font-mono font-extrabold {% if clearance.rep_vault_balance < 0 %}text-rose-600{% else %}text-amber-700{% endif %}" dir="ltr">{{ clearance.rep_vault_balance|floatformat:2 }} ج.م{% if clearance.rep_vault_balance < 0 %} (عجز){% endif %}</span>
-      </div>
-      <div class="bg-white p-3.5 rounded-xl border border-slate-200 flex items-center justify-between">
-        <span class="text-slate-500 font-bold">مستحقات مرتبات غير منصرفة</span>
-        <span class="font-mono font-extrabold text-emerald-700" dir="ltr">{{ clearance.unpaid_payroll|floatformat:2 }} ج.م</span>
-      </div>
-    </div>
-    {% endif %}
-
-    <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-      <div class="p-3 font-bold text-xs border-b bg-slate-50/70">كشوف المرتبات والقسائم</div>
-      <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الكشف</th><th class="p-2.5">إجمالي المستحقات</th><th class="p-2.5">إجمالي الخصومات</th><th class="p-2.5">صافي الراتب</th><th class="p-2.5">المنصرف</th><th class="p-2.5">الحالة</th><th class="p-2.5">القسيمة</th></tr></thead>
-        <tbody class="divide-y divide-slate-100">
-          {% for pe in payroll_entries %}
-          <tr class="hover:bg-slate-50">
-            <td class="p-2.5 font-mono font-bold">{{ pe.payroll_run.run_code }}</td>
-            <td class="p-2.5 font-mono" dir="ltr">{{ pe.gross_earnings|floatformat:2 }} ج.م</td>
-            <td class="p-2.5 font-mono text-rose-600" dir="ltr">{{ pe.total_deductions|floatformat:2 }} ج.م</td>
-            <td class="p-2.5 font-mono font-bold text-emerald-700" dir="ltr">{{ pe.net_salary|floatformat:2 }} ج.م</td>
-            <td class="p-2.5 font-mono" dir="ltr">{{ pe.paid_amount|floatformat:2 }} ج.م</td>
-            <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">{{ pe.get_payment_status_display }}</span></td>
-            <td class="p-2.5"><a href="{% url 'hr_payroll_entry_payslip' pe.id %}" class="text-brand-600 font-bold hover:underline">عرض القسيمة</a></td>
-          </tr>
-          {% empty %}<tr><td colspan="7" class="p-4 text-center text-slate-400">لا توجد كشوف مرتبات</td></tr>{% endfor %}
-        </tbody>
-      </table>
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">موبايل / تأمينات</span><span class="erp-stat-value font-bold text-rose-600 text-sm" dir="ltr">{{ emp.default_mobile_deduction|floatformat:2 }} / {{ emp.default_insurance_deduction|floatformat:2 }}</span></div>
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">طريقة الصرف</span><span class="erp-stat-value font-bold text-sm text-brand-700">{{ emp.get_payout_method_display }}</span></div>
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
-      <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-        <div class="p-3 font-bold text-xs border-b bg-slate-50/70">السلف والقروض</div>
+      <!-- Advances -->
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <div class="p-3 font-bold text-xs border-b bg-slate-50/70 flex justify-between items-center">
+          <span>السلف والقروض</span>
+          {% if can_create_advance %}<button type="button" onclick="document.getElementById('empAdvanceModal').classList.remove('hidden')" class="text-brand-600 hover:underline">+ طلب سلفة</button>{% endif %}
+        </div>
         <table class="w-full text-right text-xs">
-          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الرقم</th><th class="p-2.5">المبلغ</th><th class="p-2.5">الأقساط</th><th class="p-2.5">المتبقي</th><th class="p-2.5">الحالة</th></tr></thead>
+          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الرقم</th><th class="p-2.5">المبلغ</th><th class="p-2.5">النوع</th><th class="p-2.5">المتبقي</th><th class="p-2.5">الحالة</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
             {% for adv in advances %}
             <tr>
               <td class="p-2.5 font-mono font-bold">{{ adv.advance_number }}</td>
               <td class="p-2.5 font-mono" dir="ltr">{{ adv.amount|floatformat:2 }}</td>
-              <td class="p-2.5">{{ adv.installments_count }}</td>
+              <td class="p-2.5 text-[10px]">{{ adv.get_payout_mode_display }}</td>
               <td class="p-2.5 font-mono font-bold text-rose-600" dir="ltr">{{ adv.remaining_amount|floatformat:2 }}</td>
               <td class="p-2.5">{{ adv.get_status_display }}</td>
             </tr>
-            {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد سلف مسجلة</td></tr>{% endfor %}
+            {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد سلف</td></tr>{% endfor %}
           </tbody>
         </table>
       </div>
 
-      <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+      <!-- Penalties & Rewards -->
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <div class="p-3 font-bold text-xs border-b bg-slate-50/70 flex justify-between items-center">
+          <span>الجزاءات والمكافآت</span>
+          {% if can_create_adjustment %}<button type="button" onclick="document.getElementById('empAdjModal').classList.remove('hidden')" class="text-brand-600 hover:underline">+ تسجيل حركة</button>{% endif %}
+        </div>
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">النوع</th><th class="p-2.5">المبلغ</th><th class="p-2.5">السبب</th><th class="p-2.5">الحالة</th></tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for adj in adjustments %}
+            <tr>
+              <td class="p-2.5 font-mono">{{ adj.effective_date }}</td>
+              <td class="p-2.5 font-bold {% if adj.adjustment_type == 'reward' %}text-emerald-700{% else %}text-rose-700{% endif %}">{{ adj.get_adjustment_type_display }}</td>
+              <td class="p-2.5 font-mono font-bold" dir="ltr">{{ adj.amount|floatformat:2 }}</td>
+              <td class="p-2.5 truncate max-w-[140px]">{{ adj.reason }}</td>
+              <td class="p-2.5">{{ adj.get_status_display }}</td>
+            </tr>
+            {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد جزاءات أو مكافآت</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Payrolls & Salary History -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <div class="p-3 font-bold text-xs border-b bg-slate-50/70">كشوف المرتبات</div>
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الكشف</th><th class="p-2.5">الإجمالي</th><th class="p-2.5">الصافي</th><th class="p-2.5">القسيمة</th></tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for pe in payroll_entries %}
+            <tr><td class="p-2.5 font-mono font-bold">{{ pe.payroll_run.run_code }}</td><td class="p-2.5 font-mono" dir="ltr">{{ pe.gross_earnings|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold text-emerald-700" dir="ltr">{{ pe.net_salary|floatformat:2 }}</td><td class="p-2.5"><a href="{% url 'hr_payroll_entry_payslip' pe.id %}" class="text-brand-600 font-bold hover:underline">عرض</a></td></tr>
+            {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد كشوف مرتبات</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل تعديلات الراتب</div>
         <table class="w-full text-right text-xs">
           <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">السابق</th><th class="p-2.5">الجديد</th><th class="p-2.5">السبب</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
             {% for sh in salary_history %}
-            <tr>
-              <td class="p-2.5">{{ sh.effective_date }}</td>
-              <td class="p-2.5 font-mono" dir="ltr">{{ sh.previous_basic_salary|floatformat:2 }}</td>
-              <td class="p-2.5 font-mono font-bold text-emerald-700" dir="ltr">{{ sh.new_basic_salary|floatformat:2 }}</td>
-              <td class="p-2.5">{{ sh.reason|default:'-' }}</td>
-            </tr>
-            {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تعديلات سابقة للراتب</td></tr>{% endfor %}
+            <tr><td class="p-2.5 font-mono">{{ sh.effective_date }}</td><td class="p-2.5 font-mono" dir="ltr">{{ sh.previous_basic_salary|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold text-emerald-700" dir="ltr">{{ sh.new_basic_salary|floatformat:2 }}</td><td class="p-2.5">{{ sh.reason|default:'-' }}</td></tr>
+            {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تعديلات سابقة</td></tr>{% endfor %}
           </tbody>
         </table>
       </div>
     </div>
   </div>
+  {% endif %}
 
-  {% elif tab == 'history' %}
-  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-    <table class="w-full text-right text-xs">
-      <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">من</th><th class="p-2.5">إلى</th><th class="p-2.5">السبب</th><th class="p-2.5">بواسطة</th></tr></thead>
-      <tbody class="divide-y divide-slate-100">
-        {% for h in status_history %}
-        <tr><td class="p-2.5">{{ h.effective_date }}</td><td class="p-2.5">{{ h.get_previous_status_display }}</td><td class="p-2.5 font-bold">{{ h.get_new_status_display }}</td><td class="p-2.5">{{ h.reason|default:'-' }}</td><td class="p-2.5">{{ h.changed_by.name|default:'-' }}</td></tr>
-        {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد تغييرات حالة مسجلة</td></tr>{% endfor %}
-      </tbody>
-    </table>
+  <!-- TAB 5: Targets & Incentives -->
+  {% elif tab == 'targets' and can_view_targets %}
+  <div class="space-y-4">
+    {% if target_row %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+      <div><div class="text-slate-500">قاعدة الهدف النشطة</div><div class="font-bold text-slate-900 mt-0.5">{{ target_row.rule.name }}</div></div>
+      <div><div class="text-slate-500">عدد الطلبات (الشهر الحالي)</div><div class="font-extrabold text-slate-900 mt-0.5">{{ target_row.orders_count }} / {{ target_row.rule.target_orders_count }}</div></div>
+      <div><div class="text-slate-500">صافي المبيعات</div><div class="font-extrabold text-brand-700 mt-0.5">{{ target_row.net_orders_value|floatformat:2 }} / {{ target_row.rule.target_orders_value|floatformat:0 }}</div></div>
+      <div><div class="text-slate-500">نسبة الإنجاز / الحافز</div><div class="font-extrabold text-emerald-700 mt-0.5">{{ target_row.achievement_pct|floatformat:1 }}% ({{ target_row.incentive_amount|floatformat:2 }} ج.م)</div></div>
+    </div>
+    {% else %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-400">لا توجد قاعدة هدف مبيعات نشطة مطابقة لدور هذا الموظف حالياً.</div>
+    {% endif %}
+
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل الحوافز المعتمدة</div>
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">القاعدة</th><th class="p-2.5">الفترة</th><th class="p-2.5">شهر الراتب</th><th class="p-2.5">المبلغ</th><th class="p-2.5">الحالة</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for aw in incentive_awards %}
+          <tr><td class="p-2.5 font-bold">{{ aw.target_rule.name }}</td><td class="p-2.5 font-mono">{{ aw.period_start }} ← {{ aw.period_end }}</td><td class="p-2.5 font-mono">{{ aw.payroll_year }}-{{ aw.payroll_month|stringformat:"02d" }}</td><td class="p-2.5 font-mono font-bold text-emerald-700">{{ aw.incentive_amount|floatformat:2 }}</td><td class="p-2.5">{{ aw.get_status_display }}</td></tr>
+          {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد حوافز معتمدة بعد</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
   </div>
   {% endif %}
 </div>
+
+<!-- Modals -->
+{% if can_change_branch %}
+<div id="changeBranchModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
+    <div class="flex justify-between items-center border-b pb-2"><h3 class="font-extrabold text-sm">تغيير الفرع المعين</h3><button type="button" onclick="document.getElementById('changeBranchModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
+    <form method="post" action="{% url 'hr_employee_change_branch' emp.pk %}" class="space-y-3">
+      {% csrf_token %}
+      <div><label class="mat-like-label">الفرع الجديد *</label><select name="assigned_branch" required class="mat-like-control">{% for br in all_branches %}<option value="{{ br.id }}" {% if emp.assigned_branch_id == br.id %}selected{% endif %}>{{ br.name }} ({{ br.code }})</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">تاريخ السريان</label><input type="date" name="effective_date" value="{{ today|date:'Y-m-d' }}" class="mat-like-control"></div>
+      <div><label class="mat-like-label">السبب</label><input type="text" name="reason" placeholder="سبب النقل..." class="mat-like-control"></div>
+      <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="document.getElementById('changeBranchModal').classList.add('hidden')" class="px-3 py-1.5 rounded-lg border">إلغاء</button><button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-600 text-white font-bold">حفظ التغيير</button></div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_edit_salary %}
+<div id="editSalaryModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
+    <div class="flex justify-between items-center border-b pb-2"><h3 class="font-extrabold text-sm">تعديل الراتب (يُحفظ في السجل التاريخي)</h3><button type="button" onclick="document.getElementById('editSalaryModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
+    <form method="post" action="{% url 'hr_employee_edit_salary' emp.pk %}" class="space-y-3">
+      {% csrf_token %}
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="mat-like-label">الراتب الأساسي *</label><input type="number" step="0.01" min="0" name="basic_salary" value="{{ emp.basic_salary }}" required class="mat-like-control" dir="ltr"></div>
+        <div><label class="mat-like-label">البدلات</label><input type="number" step="0.01" min="0" name="default_allowances" value="{{ emp.default_allowances }}" class="mat-like-control" dir="ltr"></div>
+        <div><label class="mat-like-label">خصم الموبايل</label><input type="number" step="0.01" min="0" name="default_mobile_deduction" value="{{ emp.default_mobile_deduction }}" class="mat-like-control" dir="ltr"></div>
+        <div><label class="mat-like-label">خصم التأمينات</label><input type="number" step="0.01" min="0" name="default_insurance_deduction" value="{{ emp.default_insurance_deduction }}" class="mat-like-control" dir="ltr"></div>
+      </div>
+      <div><label class="mat-like-label">سبب تعديل الراتب *</label><input type="text" name="salary_reason" required placeholder="ترقية / تعديل سنوي..." class="mat-like-control"></div>
+      <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="document.getElementById('editSalaryModal').classList.add('hidden')" class="px-3 py-1.5 rounded-lg border">إلغاء</button><button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-600 text-white font-bold">حفظ الراتب</button></div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_manage_balances %}
+<div id="adjustBalanceModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
+    <div class="flex justify-between items-center border-b pb-2"><h3 class="font-extrabold text-sm">تعديل رصيد إجازة يدوياً</h3><button type="button" onclick="document.getElementById('adjustBalanceModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
+    <form method="post" action="{% url 'hr_leave_balance_adjust' %}" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="employee" value="{{ emp.pk }}">
+      <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=leaves">
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="mat-like-label">نوع الإجازة</label><select name="leave_type" required class="mat-like-control">{% for lt in leave_types %}<option value="{{ lt.id }}">{{ lt.name }}</option>{% endfor %}</select></div>
+        <div><label class="mat-like-label">السنة</label><input type="number" name="year" value="{{ cur_year }}" required class="mat-like-control"></div>
+      </div>
+      <div><label class="mat-like-label">قيمة التعديل بالأيام (+ للإضافة، - للخصم)</label><input type="number" step="0.5" name="delta_days" required placeholder="مثال: 2 أو -1.5" class="mat-like-control" dir="ltr"></div>
+      <div><label class="mat-like-label">السبب *</label><input type="text" name="reason" required class="mat-like-control"></div>
+      <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="document.getElementById('adjustBalanceModal').classList.add('hidden')" class="px-3 py-1.5 rounded-lg border">إلغاء</button><button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-600 text-white font-bold">اعتماد التعديل</button></div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_create_advance %}
+<div id="empAdvanceModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
+    <div class="flex justify-between items-center border-b pb-2"><h3 class="font-extrabold text-sm">طلب سلفة — {{ emp.full_name }}</h3><button type="button" onclick="document.getElementById('empAdvanceModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
+    <form method="post" action="{% url 'hr_advance_create' %}" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="employee" value="{{ emp.pk }}">
+      <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=financials">
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="mat-like-label">المبلغ (ج.م) *</label><input type="number" step="0.01" min="1" name="amount" required class="mat-like-control" dir="ltr"></div>
+        <div><label class="mat-like-label">عدد الأقساط</label><input type="number" min="1" max="36" name="installments_count" value="1" required class="mat-like-control"></div>
+      </div>
+      <div><label class="mat-like-label">طريقة الصرف</label><select name="payout_mode" class="mat-like-control">{% for v, l in advance_payout_modes %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">السبب</label><input type="text" name="reason" class="mat-like-control"></div>
+      <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="document.getElementById('empAdvanceModal').classList.add('hidden')" class="px-3 py-1.5 rounded-lg border">إلغاء</button><button type="submit" class="px-4 py-1.5 rounded-lg bg-sky-600 text-white font-bold">تقديم الطلب</button></div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_create_adjustment %}
+<div id="empAdjModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
+    <div class="flex justify-between items-center border-b pb-2"><h3 class="font-extrabold text-sm">تسجيل جزاء / مكافأة — {{ emp.full_name }}</h3><button type="button" onclick="document.getElementById('empAdjModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
+    <form method="post" action="{% url 'hr_adjustment_create' %}" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="employee" value="{{ emp.pk }}">
+      <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=financials">
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="mat-like-label">النوع</label><select name="adjustment_type" class="mat-like-control"><option value="reward">مكافأة (+)</option><option value="penalty">جزاء / خصم (-)</option></select></div>
+        <div><label class="mat-like-label">المبلغ (ج.م) *</label><input type="number" step="0.01" min="0.01" name="amount" required class="mat-like-control" dir="ltr"></div>
+      </div>
+      <div><label class="mat-like-label">تاريخ الاستحقاق</label><input type="date" name="effective_date" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control"></div>
+      <div><label class="mat-like-label">السبب *</label><textarea name="reason" rows="2" required class="mat-like-control"></textarea></div>
+      <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="document.getElementById('empAdjModal').classList.add('hidden')" class="px-3 py-1.5 rounded-lg border">إلغاء</button><button type="submit" class="px-4 py-1.5 rounded-lg bg-amber-600 text-white font-bold">حفظ</button></div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_create_leave or can_edit_leave %}
+<div id="empLeaveModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-lg w-full p-5 space-y-4 shadow-xl max-h-[90vh] overflow-y-auto">
+    <div class="flex items-center justify-between border-b pb-2">
+      <h2 id="empLeaveModalTitle" class="font-extrabold text-sm text-slate-900">إنشاء طلب إجازة — {{ emp.full_name }}</h2>
+      <button type="button" onclick="document.getElementById('empLeaveModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 text-lg">&times;</button>
+    </div>
+    <form id="empLeaveForm" method="post" enctype="multipart/form-data" action="{% url 'hr_leave_create' %}" class="space-y-3 text-xs">
+      {% csrf_token %}
+      <input type="hidden" name="employee" value="{{ emp.pk }}">
+      <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=leaves">
+      <input type="hidden" id="empLeaveExcludeId" value="">
+      <div>
+        <label class="mat-like-label">نوع الإجازة *</label>
+        <select name="leave_type" id="empLeaveType" required onchange="refreshEmpLeavePreview()" class="mat-like-control">
+          {% for lt in leave_types %}
+          <option value="{{ lt.id }}">{{ lt.name }}{% if lt.deducts_from_parent_type %} (يُخصم من {{ lt.deducts_from_parent_type.name }}){% endif %}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="mat-like-label">من تاريخ *</label><input type="date" name="start_date" id="empLeaveStart" required onchange="refreshEmpLeavePreview()" class="mat-like-control"></div>
+        <div><label class="mat-like-label">إلى تاريخ *</label><input type="date" name="end_date" id="empLeaveEnd" required onchange="refreshEmpLeavePreview()" class="mat-like-control"></div>
+      </div>
+      <div id="empLeavePreviewBox" class="hidden p-3 rounded-xl border text-xs space-y-1"></div>
+      <div><label class="mat-like-label">السبب / الملاحظات</label><textarea name="reason" id="empLeaveReason" rows="2" class="mat-like-control"></textarea></div>
+      <div><label class="mat-like-label">مرفق طبي / مستند (إن وجد)</label><input type="file" name="attachment" class="mat-like-control pt-1.5"></div>
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="document.getElementById('empLeaveModal').classList.add('hidden')" class="px-4 py-2 rounded-lg border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold">حفظ وتقديم الطلب</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function openEmpLeaveModal() {
+  document.getElementById('empLeaveForm').action = '{% url "hr_leave_create" %}';
+  document.getElementById('empLeaveExcludeId').value = '';
+  document.getElementById('empLeaveReason').value = '';
+  document.getElementById('empLeavePreviewBox').classList.add('hidden');
+  document.getElementById('empLeaveModal').classList.remove('hidden');
+}
+function refreshEmpLeavePreview() {
+  const lt = document.getElementById('empLeaveType').value;
+  const s = document.getElementById('empLeaveStart').value;
+  const e = document.getElementById('empLeaveEnd').value;
+  const ex = document.getElementById('empLeaveExcludeId').value;
+  const box = document.getElementById('empLeavePreviewBox');
+  if (!lt || !s || !e) return;
+  fetch(`{% url 'hr_leave_preview_api' %}?employee={{ emp.pk }}&leave_type=${lt}&start_date=${s}&end_date=${e}&exclude_id=${ex}`, { headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Skip-Global-Loader': '1' } })
+    .then(r => r.json())
+    .then(d => {
+      box.classList.remove('hidden');
+      if (d.valid) {
+        box.className = 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs space-y-1';
+        box.innerHTML = `<div><strong>أيام العمل المحتسبة:</strong> ${d.days_count} يوم &bull; <strong>الرصيد المتبقي:</strong> ${d.remaining_days} يوم</div>`;
+      } else {
+        box.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-900 text-xs space-y-1';
+        box.innerHTML = `<div class="font-bold">${(d.errors || ['بيانات غير صالحة']).join('<br>')}</div>`;
+      }
+    }).catch(() => {});
+}
+</script>
+{% endif %}
 {% endblock %}

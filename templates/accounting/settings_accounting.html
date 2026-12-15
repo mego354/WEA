@@ -1,0 +1,69 @@
+{% extends 'layouts/base.html' %}
+{% block title %}إعدادات المحاسبة والمصروفات{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">إعدادات المحاسبة والمصروفات</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  {% include 'components/settings_hub_tabs.html' with hub='accounting' active_tab='accounting_settings' %}
+
+  <div class="bg-white rounded-2xl border border-slate-200 p-1.5 flex gap-1 text-xs font-bold">
+    <a href="?tab=general" class="px-3.5 py-2 rounded-xl {% if tab == 'general' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">1. الإعدادات العامة وحدود الاعتماد</a>
+    <a href="?tab=categories" class="px-3.5 py-2 rounded-xl {% if tab == 'categories' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">2. بنود المصروفات التشغيلية</a>
+  </div>
+
+  {% if tab == 'general' %}
+  <form method="post" class="bg-white p-5 rounded-2xl border border-slate-200 space-y-4 text-xs">
+    {% csrf_token %}
+    <input type="hidden" name="section" value="general">
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div>
+        <label class="mat-like-label">حد اعتماد سندات المصروفات (ج.م — فارغ = ترحيل مباشر)</label>
+        <input type="text" name="require_expense_approval_above" value="{{ cfg.require_expense_approval_above|default:'' }}" placeholder="مثال: 5000.00" class="mat-like-control" dir="ltr">
+      </div>
+      <div>
+        <label class="mat-like-label">عرض مصروفات الرواتب في القوائم المالية</label>
+        <select name="payroll_expense_presentation" class="mat-like-control">
+          <option value="gross" {% if cfg.payroll_expense_presentation == 'gross' %}selected{% endif %}>إجمالي الاستحقاق (Gross Accrual)</option>
+          <option value="net_of_recoveries" {% if cfg.payroll_expense_presentation == 'net_of_recoveries' %}selected{% endif %}>صافي بعد الاستردادات</option>
+        </select>
+      </div>
+    </div>
+    <label class="flex items-center gap-2"><input type="checkbox" name="auto_post_operational_entries" {% if cfg.auto_post_operational_entries %}checked{% endif %}> ترحيل قيود العمليات التشغيلية آلياً (المبيعات، المشتريات، الخزينة، المرتبات)</label>
+    <div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold">حفظ إعدادات المحاسبة</button></div>
+  </form>
+
+  {% elif tab == 'categories' %}
+  <div class="space-y-4">
+    <form id="et-form" method="post" class="bg-white p-4 rounded-2xl border border-slate-200 grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
+      {% csrf_token %}<input type="hidden" name="section" value="expense_type_save"><input type="hidden" name="et_id" id="et-id">
+      <div><label class="mat-like-label">اسم بند المصروف *</label><input name="name" id="et-name" required class="mat-like-control"></div>
+      <div><label class="mat-like-label">الحساب المحاسبي (GL)</label><select name="gl_account" id="et-gl" class="mat-like-control"><option value="">-- افتراضي 6200 --</option>{% for a in expense_accounts %}<option value="{{ a.id }}">{{ a.code }} - {{ a.name }}</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">التصنيف</label><select name="category" id="et-cat" class="mat-like-control"><option value="general">مصروفات عامة وتشغيلية</option><option value="visit">مصروفات زيارات</option></select></div>
+      <div><label class="mat-like-label">ترتيب العرض</label><input type="number" name="display_order" id="et-order" value="0" class="mat-like-control"></div>
+      <div class="sm:col-span-4 flex items-center justify-between">
+        <label class="flex items-center gap-1.5"><input type="checkbox" name="is_active" id="et-active" checked> مفعل</label>
+        <div class="flex gap-2">
+          <button type="button" onclick="document.getElementById('et-form').reset();document.getElementById('et-id').value='';document.getElementById('et-btn').textContent='إضافة بند مصروف';" class="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">جديد</button>
+          <button type="submit" id="et-btn" class="px-4 py-2 rounded-xl bg-brand-500 text-white font-bold">إضافة بند مصروف</button>
+        </div>
+      </div>
+    </form>
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-3">البند</th><th class="p-3">الحساب المحاسبي</th><th class="p-3">التصنيف</th><th class="p-3">الحالة</th><th class="p-3">تعديل</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for et in expense_types %}
+          <tr>
+            <td class="p-3 font-bold">{{ et.name }}</td>
+            <td class="p-3 font-mono">{% if et.gl_account %}{{ et.gl_account.code }} - {{ et.gl_account.name }}{% else %}-{% endif %}</td>
+            <td class="p-3">{{ et.get_category_display }}</td>
+            <td class="p-3">{% if et.is_active %}<span class="text-emerald-700 font-bold">مفعل</span>{% else %}<span class="text-rose-600">معطل</span>{% endif %}</td>
+            <td class="p-3"><button type="button" onclick="document.getElementById('et-id').value={{ et.id }};document.getElementById('et-name').value='{{ et.name|escapejs }}';document.getElementById('et-gl').value='{{ et.gl_account_id|default:'' }}';document.getElementById('et-cat').value='{{ et.category }}';document.getElementById('et-order').value={{ et.display_order }};document.getElementById('et-active').checked={{ et.is_active|yesno:'true,false' }};document.getElementById('et-btn').textContent='تحديث البند';window.scrollTo({top:0,behavior:'smooth'});" class="text-brand-600 font-bold hover:underline">تعديل</button></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

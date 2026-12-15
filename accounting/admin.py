@@ -13,7 +13,6 @@ from accounting.models import (
     JournalEntry,
     JournalEntryLine,
     RevenueVoucher,
-    VaultReconciliation,
     VendorBill,
 )
 
@@ -70,8 +69,8 @@ class JournalEntryLineAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 @admin.register(ExpenseVoucher)
 class ExpenseVoucherAdmin(ImmutableAdminMixin, admin.ModelAdmin):
-    list_display = ('voucher_number', 'expense_date', 'expense_type', 'gl_account', 'amount', 'payment_mode', 'status')
-    list_filter = ('status', 'payment_mode', 'expense_type')
+    list_display = ('voucher_number', 'expense_date', 'expense_type', 'gl_account', 'amount', 'payment_mode', 'area', 'brick', 'responsible_user', 'status')
+    list_filter = ('status', 'payment_mode', 'expense_type', 'area')
     search_fields = ('voucher_number', 'description', 'reference_number')
 
 
@@ -87,9 +86,3 @@ class VendorBillAdmin(ImmutableAdminMixin, admin.ModelAdmin):
     list_display = ('bill_number', 'bill_date', 'supplier', 'expense_type', 'amount', 'status')
     list_filter = ('status', 'expense_type')
     search_fields = ('bill_number', 'supplier__name', 'supplier_invoice_ref', 'description')
-
-
-@admin.register(VaultReconciliation)
-class VaultReconciliationAdmin(ImmutableAdminMixin, admin.ModelAdmin):
-    list_display = ('vault', 'reconciliation_date', 'system_balance', 'statement_balance', 'difference', 'status')
-    list_filter = ('status', 'reconciliation_date')

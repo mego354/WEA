@@ -70,6 +70,8 @@ urlpatterns = [
     path('settings/sales/', views.sales_settings_view, name='sales_settings'),
     path('settings/purchase/', views.purchase_settings_view, name='purchase_settings'),
     path('settings/inventory/', views.inventory_settings_view, name='inventory_settings'),
+    path('settings/hr/', __import__('hr.views_settings', fromlist=['hr_settings_view']).hr_settings_view, name='hr_settings'),
+    path('settings/accounting/', __import__('accounting.views_dashboard', fromlist=['accounting_settings_view']).accounting_settings_view, name='accounting_settings'),
 
     # Contact Classifications Settings (Specialties & Account Types — Hub 4)
     path('settings/contact-classifications/', views.contact_classifications_settings_view, name='contact_classifications_settings'),
