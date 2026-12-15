@@ -272,7 +272,7 @@
                                         <button type="button" onclick="openDeleteCollectionModal('{% url 'collection_delete' col.id %}', '#{{ col.serial_num }}', '{{ col.amount|floatformat:2 }}')"
                                                 class="w-full text-right px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2">
                                             <span class="material-symbols-outlined text-base">delete</span>
-                                            <span>حذف</span>
+                                            <span>حذف وعكس السند</span>
                                         </button>
                                         {% endif %}
                                     {% endif %}
@@ -305,7 +305,7 @@
             <span class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
                 <span class="material-symbols-outlined text-xl">delete</span>
             </span>
-            <h3 class="text-base font-bold text-slate-900">حذف سند التحصيل <span id="delColLabel" class="font-mono text-rose-600"></span></h3>
+            <h3 class="text-base font-bold text-slate-900">حذف وعكس سند التحصيل <span id="delColLabel" class="font-mono text-rose-600"></span></h3>
         </div>
         <p class="text-xs text-slate-600 leading-relaxed">
             سيتم خصم مبلغ <strong id="delColAmount" class="font-mono text-slate-900"></strong> ج.م من الخزنة وإعادة المبلغ لحساب العميل ورصيد أمر البيع المرتبط (إن وجد) وإعادة احتساب المديونية المتأخرة، مع الاحتفاظ بالسجل لأغراض التدقيق المالي.
@@ -313,12 +313,12 @@
         <form id="deleteCollectionForm" method="POST" action="" class="space-y-4" onsubmit="return submitDeleteCollectionForm(this)">
             {% csrf_token %}
             <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1">سبب الحذف <span class="text-rose-500">*</span></label>
-                <textarea id="delColReasonInput" name="reason" required rows="2" placeholder="اذكر سبب حذف سند التحصيل..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"></textarea>
+                <label class="block text-xs font-bold text-slate-700 mb-1">سبب الحذف والعكس <span class="text-rose-500">*</span></label>
+                <textarea id="delColReasonInput" name="reason" required rows="2" placeholder="اذكر سبب حذف وعكس سند التحصيل..." class="w-full p-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs"></textarea>
             </div>
             <div class="flex justify-end gap-2 pt-2">
                 <button type="button" onclick="closeDeleteCollectionModal()" class="px-4 py-2 min-h-[40px] bg-slate-100 text-slate-700 text-xs font-bold rounded-xl">تراجع</button>
-                <button type="submit" id="delColSubmitBtn" class="px-4 py-2 min-h-[40px] bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl">تأكيد الحذف</button>
+                <button type="submit" id="delColSubmitBtn" class="px-4 py-2 min-h-[40px] bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl">تأكيد الحذف والعكس</button>
             </div>
         </form>
     </div>
@@ -330,7 +330,7 @@ function openDeleteCollectionModal(actionUrl, label, amount) {
     form.action = actionUrl;
     form.dataset.submitting = '';
     btn.disabled = false;
-    btn.textContent = 'تأكيد الحذف';
+    btn.textContent = 'تأكيد الحذف والعكس';
     document.getElementById('delColReasonInput').value = '';
     document.getElementById('delColLabel').textContent = label;
     document.getElementById('delColAmount').textContent = amount;
@@ -344,7 +344,7 @@ function submitDeleteCollectionForm(form) {
     form.dataset.submitting = '1';
     const btn = document.getElementById('delColSubmitBtn');
     btn.disabled = true;
-    btn.textContent = 'جاري الحذف...';
+    btn.textContent = 'جاري الحذف والعكس...';
     return true;
 }
 </script>

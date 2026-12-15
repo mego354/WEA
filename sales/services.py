@@ -119,19 +119,10 @@ class CustomerAccountService:
     def compute_accounts_due_metrics(accounts, today=None, legacy_credit_deltas=None):
         """
         Authoritative bulk calculation of `effective_balance`, `overdue_balance` (المديونية المتأخرة),
-        and `due_this_month_balance` (واجب السداد الشهر الحالي) for one or more CustomerAccounts.
-        Executes at most 4 set-based queries regardless of account count (zero N+1).
-
-        Policy:
-        - Uses `timezone.localdate()` (Africa/Cairo) by default.
-        - Eligible orders: non-cancelled/non-rejected, financially posted (`financial_posted=True`
-          or `status in ('delivered', 'invoiced')`), `due_date IS NOT NULL`, `grand_total > 0`.
-        - Per-order remaining = max(0, grand_total - active_linked_collections - eligible_linked_returns).
-        - Unallocated account credits (free collections, standalone returns, credit settlements) are
-          applied FIFO by oldest `due_date` first.
-        - Legacy unbacked balances (Decision 3, Option C): preserved up to `legacy_unbacked` and
-          adjusted directly when subsequent credits/returns occur.
-        - Overdue and due-this-month are always bounded by `max(0, effective_balance)`.
+        and `due_this_month_balance` (واجب السداد الشهر الحالي) for one or more CustomerAccounts
+        (accepts either CustomerAccount instances or lightweight dicts with id/customer_id/balances).
+        Executes O(1) indexed set-based queries (chunked for large datasets, zero N+1, and skips
+        order/collection/return queries entirely for zero/credit-balance accounts).
         """
         import calendar
         from datetime import date as _date
@@ -146,59 +137,110 @@ class CustomerAccountService:
         last_day = calendar.monthrange(ref_date.year, ref_date.month)[1]
         month_end = _date(ref_date.year, ref_date.month, last_day)
         legacy_credit_deltas = legacy_credit_deltas or {}
+        CHUNK_SIZE = 500
 
-        account_ids = [a.id for a in acc_list]
-        customer_ids = [a.customer_id for a in acc_list]
+        norm_accs = []
+        for a in acc_list:
+            if isinstance(a, dict):
+                norm_accs.append((
+                    a['id'],
+                    a['customer_id'],
+                    a.get('current_balance') or zero,
+                    a.get('overdue_balance') or zero,
+                    a.get('due_this_month_balance') or zero,
+                ))
+            else:
+                norm_accs.append((
+                    a.id,
+                    a.customer_id,
+                    a.current_balance or zero,
+                    a.overdue_balance or zero,
+                    a.due_this_month_balance or zero,
+                ))
 
-        # Query 1: Authoritative ledger balance per account
-        tx_rows = (
-            CustomerTransaction.objects.filter(account_id__in=account_ids)
-            .values('account_id')
-            .annotate(
-                tx_cnt=Count('id'),
-                debit_sum=Sum('debit'),
-                credit_sum=Sum('credit'),
-            )
-        )
+        account_ids = [row[0] for row in norm_accs]
+
+        # Query 1: Authoritative ledger balance per account (chunked for MySQL IN efficiency)
         ledger_map = {}
-        for row in tx_rows:
-            if row['tx_cnt']:
-                ledger_map[row['account_id']] = (row['debit_sum'] or zero) - (row['credit_sum'] or zero)
+        for i in range(0, len(account_ids), CHUNK_SIZE):
+            chunk = account_ids[i:i + CHUNK_SIZE]
+            for row in (
+                CustomerTransaction.objects.filter(account_id__in=chunk)
+                .values('account_id')
+                .annotate(
+                    tx_cnt=Count('id'),
+                    debit_sum=Sum('debit'),
+                    credit_sum=Sum('credit'),
+                )
+            ):
+                if row['tx_cnt']:
+                    ledger_map[row['account_id']] = (row['debit_sum'] or zero) - (row['credit_sum'] or zero)
 
-        # Query 2: Eligible posted SalesOrders with due_date
-        dated_orders = list(
-            SalesOrder.objects.filter(
-                Q(financial_posted=True) | Q(status__in=['delivered', 'invoiced']),
-                customer_id__in=customer_ids,
-                due_date__isnull=False,
-                grand_total__gt=zero,
-            )
-            .exclude(status__in=['cancelled', 'rejected'])
-            .values('id', 'customer_id', 'grand_total', 'due_date')
-            .order_by('due_date', 'id')
-        )
+        # Short-circuit accounts with effective_balance <= 0 before querying orders/collections/returns
+        result = {}
+        positive_accs = []
+        positive_customer_ids = []
+        for aid, cid, curr_bal, stored_ovd, stored_due_m in norm_accs:
+            eff_bal = (ledger_map[aid] if aid in ledger_map else curr_bal).quantize(Decimal('0.01'))
+            if eff_bal <= zero:
+                result[aid] = {
+                    'effective_balance': eff_bal,
+                    'overdue_balance': zero,
+                    'due_this_month_balance': zero,
+                }
+            else:
+                positive_accs.append((aid, cid, eff_bal, stored_ovd, stored_due_m))
+                positive_customer_ids.append(cid)
 
+        if not positive_accs:
+            return result
+
+        # Query 2, 3, 4 ONLY for customers with positive effective_balance (chunked by customer_id)
+        dated_orders = []
         paid_by_order = {}
         ret_by_order = {}
-        if dated_orders:
-            order_ids = [o['id'] for o in dated_orders]
-            # Query 3: Active linked collections
-            paid_by_order = dict(
-                Collection.objects.filter(sales_order_id__in=order_ids, is_reversed=False)
+        elig_ret_q = SalesOrder.eligible_return_q()
+
+        for i in range(0, len(positive_customer_ids), CHUNK_SIZE):
+            c_chunk = positive_customer_ids[i:i + CHUNK_SIZE]
+            chunk_orders = list(
+                SalesOrder.objects.filter(
+                    Q(financial_posted=True) | Q(status__in=['delivered', 'invoiced']),
+                    customer_id__in=c_chunk,
+                    due_date__isnull=False,
+                    grand_total__gt=zero,
+                )
+                .exclude(status__in=['cancelled', 'rejected'])
+                .values('id', 'customer_id', 'grand_total', 'due_date')
+                .order_by('due_date', 'id')
+            )
+            if not chunk_orders:
+                continue
+            dated_orders.extend(chunk_orders)
+
+            for oid, total in (
+                Collection.objects.filter(
+                    customer_id__in=c_chunk,
+                    sales_order_id__isnull=False,
+                    is_reversed=False,
+                )
                 .values('sales_order_id')
                 .annotate(total=Sum('amount'))
                 .values_list('sales_order_id', 'total')
-            )
-            # Query 4: Eligible linked returns (including pending with financial_posted=True)
-            ret_by_order = dict(
+            ):
+                paid_by_order[oid] = total or zero
+
+            for oid, total in (
                 SalesReturnOrder.objects.filter(
-                    SalesOrder.eligible_return_q(),
-                    sales_order_id__in=order_ids,
+                    elig_ret_q,
+                    customer_id__in=c_chunk,
+                    sales_order_id__isnull=False,
                 )
                 .values('sales_order_id')
                 .annotate(total=Sum('grand_total'))
                 .values_list('sales_order_id', 'total')
-            )
+            ):
+                ret_by_order[oid] = total or zero
 
         orders_by_customer = {}
         for o in dated_orders:
@@ -212,19 +254,8 @@ class CustomerAccountService:
                     'remaining': rem,
                 })
 
-        result = {}
-        for acc in acc_list:
-            eff_bal = ledger_map[acc.id] if acc.id in ledger_map else (acc.current_balance or zero)
-            eff_bal = eff_bal.quantize(Decimal('0.01'))
-            if eff_bal <= zero:
-                result[acc.id] = {
-                    'effective_balance': eff_bal,
-                    'overdue_balance': zero,
-                    'due_this_month_balance': zero,
-                }
-                continue
-
-            cust_orders = orders_by_customer.get(acc.customer_id, [])
+        for aid, cid, eff_bal, stored_ovd_raw, stored_due_m_raw in positive_accs:
+            cust_orders = orders_by_customer.get(cid, [])
             total_dated_rem = sum((o['remaining'] for o in cust_orders), zero)
 
             if total_dated_rem > zero:
@@ -249,9 +280,9 @@ class CustomerAccountService:
                 order_due_month = zero
                 legacy_unbacked = eff_bal
 
-            stored_overdue = max(zero, acc.overdue_balance or zero)
-            stored_due_month = max(zero, acc.due_this_month_balance or zero)
-            credit_delta = max(zero, Decimal(str(legacy_credit_deltas.get(acc.id, zero) or zero)))
+            stored_overdue = max(zero, stored_ovd_raw)
+            stored_due_month = max(zero, stored_due_m_raw)
+            credit_delta = max(zero, Decimal(str(legacy_credit_deltas.get(aid, zero) or zero)))
 
             if legacy_unbacked > zero:
                 if total_dated_rem > zero:
@@ -277,7 +308,7 @@ class CustomerAccountService:
             final_overdue = min(eff_bal, order_overdue + legacy_overdue).quantize(Decimal('0.01'))
             final_due_month = min(max(zero, eff_bal - final_overdue), order_due_month + legacy_due_month).quantize(Decimal('0.01'))
 
-            result[acc.id] = {
+            result[aid] = {
                 'effective_balance': eff_bal,
                 'overdue_balance': final_overdue,
                 'due_this_month_balance': final_due_month,

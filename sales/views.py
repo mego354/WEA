@@ -1674,47 +1674,83 @@ def _hydrate_customer_transaction_running_balances(tx_list):
 def accounting_customers_list(request):
     """
     Customer Statements & Balances (حسابات العملاء).
+    Optimized: avoids O(N^2) correlated subqueries by computing ledger & due metrics once
+    in bulk indexed queries, aggregating KPIs in memory, and fetching full ORM rows only
+    for the active page (25 rows).
     """
-    qs = CustomerAccount.objects.select_related('customer', 'customer__area', 'customer__brick')
+    qs = CustomerAccount.objects.all()
     qs = get_scoped_queryset(qs, request.user, 'customeraccount')
     qs, f_state = _apply_accounting_customers_filters(request, qs)
 
-    # Deduplicate before aggregating & ordering to prevent SQL join multiplication on M2M/reverse-FK scopes
-    flat_qs = _annotate_customer_account_effective_balance(
+    # 1. Deduplicate scoped accounts with a single lightweight .values() query (no joins, no subqueries)
+    acc_rows = list(
         CustomerAccount.objects.filter(id__in=qs.values('id'))
-        .select_related('customer', 'customer__area', 'customer__brick')
-    ).order_by('-effective_balance', '-id')
-
-    all_accounts_for_metrics = list(flat_qs.only('id', 'customer_id', 'current_balance', 'overdue_balance', 'due_this_month_balance'))
-    due_metrics_map = CustomerAccountService.compute_accounts_due_metrics(all_accounts_for_metrics)
-
-    acc_agg = flat_qs.aggregate(
-        total_customers=Count('id'),
-        total_receivable=Sum('effective_balance', filter=Q(effective_balance__gt=0)),
-        net_balance=Sum('effective_balance'),
-        total_credit_limit=Sum('credit_limit'),
+        .values('id', 'customer_id', 'current_balance', 'overdue_balance', 'due_this_month_balance', 'credit_limit')
     )
-    total_overdue_calc = sum(
-        (m['overdue_balance'] for m in due_metrics_map.values() if m['overdue_balance'] > Decimal('0.00')),
-        Decimal('0.00'),
-    )
+
+    # 2. Compute authoritative effective_balance, overdue_balance & due_this_month_balance in bulk
+    due_metrics_map = CustomerAccountService.compute_accounts_due_metrics(acc_rows)
+
+    zero = Decimal('0.00')
+    total_receivable = zero
+    net_balance = zero
+    total_overdue_calc = zero
+    total_credit_limit = zero
+    for r in acc_rows:
+        m = due_metrics_map.get(r['id'])
+        eff = m['effective_balance'] if m else (r['current_balance'] or zero)
+        ovd = m['overdue_balance'] if m else (r['overdue_balance'] or zero)
+        if eff > zero:
+            total_receivable += eff
+        net_balance += eff
+        if ovd > zero:
+            total_overdue_calc += ovd
+        total_credit_limit += (r['credit_limit'] or zero)
+
     account_stats = {
-        'total_customers': acc_agg['total_customers'] or 0,
-        'total_receivable': acc_agg['total_receivable'] or Decimal('0.00'),
-        'net_balance': acc_agg['net_balance'] or Decimal('0.00'),
+        'total_customers': len(acc_rows),
+        'total_receivable': total_receivable,
+        'net_balance': net_balance,
         'total_overdue': total_overdue_calc,
-        'total_credit_limit': acc_agg['total_credit_limit'] or Decimal('0.00'),
+        'total_credit_limit': total_credit_limit,
     }
 
+    # 3. Sort account IDs by (-effective_balance, -id) and paginate IDs BEFORE fetching ORM objects
+    sorted_ids = [
+        r['id']
+        for r in sorted(
+            acc_rows,
+            key=lambda r: (
+                due_metrics_map[r['id']]['effective_balance'] if r['id'] in due_metrics_map else (r['current_balance'] or zero),
+                r['id'],
+            ),
+            reverse=True,
+        )
+    ]
     paginator, page_obj = paginate_queryset(
-        request, flat_qs, default_per_page=25, max_per_page=100, total_count=account_stats['total_customers']
+        request, sorted_ids, default_per_page=25, max_per_page=100, total_count=len(sorted_ids)
     )
-    page_accounts = list(page_obj.object_list)
-    for acc in page_accounts:
-        m = due_metrics_map.get(acc.id)
+    page_ids = list(page_obj.object_list)
+    page_objs_by_id = {
+        a.id: a
+        for a in CustomerAccount.objects.filter(id__in=page_ids)
+        .select_related('customer', 'customer__area', 'customer__brick')
+    } if page_ids else {}
+
+    page_accounts = []
+    for aid in page_ids:
+        acc = page_objs_by_id.get(aid)
+        if acc is None:
+            continue
+        m = due_metrics_map.get(aid)
         if m:
+            acc.effective_balance = m['effective_balance']
             acc.overdue_balance = m['overdue_balance']
             acc.due_this_month_balance = m['due_this_month_balance']
+        else:
+            acc.effective_balance = acc.current_balance or zero
+        page_accounts.append(acc)
+
     customers = get_bounded_select_options(
         f_state['scoped_customers_qs'],
         selected_id=f_state['customer_id'],
@@ -1747,20 +1783,24 @@ def accounting_customers_list(request):
 @require_permission('sales:customers/accounting_export')
 def accounting_customers_export(request):
     """Export Customer Statements & Balances to Excel (respecting all active filters & DataScope)."""
-    qs = CustomerAccount.objects.select_related('customer', 'customer__area', 'customer__brick')
+    qs = CustomerAccount.objects.all()
     qs = get_scoped_queryset(qs, request.user, 'customeraccount')
     qs, _ = _apply_accounting_customers_filters(request, qs)
-    flat_qs = _annotate_customer_account_effective_balance(
+    export_accounts = list(
         CustomerAccount.objects.filter(id__in=qs.values('id'))
         .select_related('customer', 'customer__area', 'customer__brick')
-    ).order_by('-effective_balance', '-id')
-    export_accounts = list(flat_qs)
+    )
     due_metrics_map = CustomerAccountService.compute_accounts_due_metrics(export_accounts)
+    zero = Decimal('0.00')
     for acc in export_accounts:
         m = due_metrics_map.get(acc.id)
         if m:
+            acc.effective_balance = m['effective_balance']
             acc.overdue_balance = m['overdue_balance']
             acc.due_this_month_balance = m['due_this_month_balance']
+        else:
+            acc.effective_balance = acc.current_balance or zero
+    export_accounts.sort(key=lambda a: (a.effective_balance, a.id), reverse=True)
 
     columns = [
         {'header': 'كود العميل', 'key': lambda a: a.customer.code or '', 'width': 16, 'align': 'center'},
