@@ -188,7 +188,7 @@ class TargetIncentiveService:
 
             ret_qs = get_scoped_queryset(
                 SalesReturnOrder.objects.filter(
-                    status__in=['approved', 'delivered', 'settled'],
+                    SalesOrder.eligible_return_q(),
                     order_date__gte=period_start,
                     order_date__lte=period_end,
                 ).annotate(attr_user_id=Coalesce('sales_order__created_by_id', 'created_by_id')).filter(

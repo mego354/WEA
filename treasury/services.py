@@ -277,6 +277,9 @@ class TreasuryService:
         except Exception:
             pass
 
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_vendor_settlement(tx, user)
+
         return tx, previous_balance
 
     @staticmethod
@@ -376,6 +379,9 @@ class TreasuryService:
             request=request,
         )
 
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_vendor_settlement(tx, user)
+
         return tx, previous_balance
 
     @staticmethod
@@ -429,6 +435,9 @@ class TreasuryService:
             account,
             legacy_debit_delta=amount if opp_type == 'debit' else Decimal('0.00'),
         )
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('vendortransaction', tx.pk, user, reason=clean_reason)
 
         AuditLogService.log(
             action='update',
@@ -521,6 +530,9 @@ class TreasuryService:
             reason=clean_reason,
             request=request,
         )
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_vault_zero_settlement(tx, user)
 
         try:
             from notifications.services import NotificationService
@@ -764,6 +776,9 @@ class TreasuryService:
                 ),
             }
         )
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_vendor_payment_created(payment, user)
 
         return payment
 
@@ -1235,6 +1250,9 @@ class TreasuryService:
             reason=clean_reason,
             request=request,
         )
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_vendor_payment_updated(payment, old_amount, old_vault, user)
+
         return payment
 
     @staticmethod
@@ -1337,6 +1355,9 @@ class TreasuryService:
         payment.save(update_fields=['status', 'is_reversed', 'reversed_at', 'reversed_by', 'reversal_reason', 'debit_transaction'])
         TreasuryService.sync_vendor_due_balances(account)
 
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('vendorpayment', payment.pk, user, reason=clean_reason)
+
         AuditLogService.log(
             action_type='VENDOR_PAYMENT_REVERSED',
             module='purchases',
@@ -1426,6 +1447,9 @@ class TreasuryService:
             created_by=user
         )
 
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_vault_transfer(src_locked, dst_locked, amount, user, ref_id=outflow_tx.pk)
+
         # 3. Audit log
         AuditLogService.log(
             action_type='VAULT_TRANSFER',
@@ -1472,6 +1496,10 @@ class TreasuryService:
             'settlement_reversal',
             'collection_reversal',
             'vendor_payment_reversal',
+            'expense_voucher_reversal',
+            'revenue_voucher_reversal',
+            'payroll_payment_reversal',
+            'payroll_custody_offset_reversal',
         ):
             raise ValidationError("لا يمكن عكس حركة تسوية / عكس سابقة.")
 
@@ -1480,9 +1508,17 @@ class TreasuryService:
             'vault_transfer_in',
             'vendor_payment',
             'customer_collection',
+            'expense_voucher',
+            'revenue_voucher',
+            'employee_advance',
+            'employee_advance_repayment',
+            'payroll_payment',
+            'payroll_custody_offset',
+            'eos_settlement',
+            'eos_custody_offset',
         ):
             raise ValidationError(
-                "لا يمكن عكس حركة خزينة مرتبطة بعملية أخرى (تحويل بين خزن / سداد مورد / تحصيل عميل) بشكل منفرد حفاظاً على توازن القيد المزدوج."
+                "لا يمكن عكس حركة خزينة مرتبطة بعملية أخرى (تحويل بين خزن / سداد مورد / تحصيل عميل / مصروفات / مرتبات / سلف) بشكل منفرد حفاظاً على توازن القيد المزدوج."
             )
 
         vault_locked = Vault.objects.select_for_update().get(id=tx.vault_id)
@@ -1518,6 +1554,9 @@ class TreasuryService:
             tx.reversed_by = user
             tx.reversal_transaction = reversal_tx
             tx.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
+
+            from accounting.erp_integration import ERPAccountingBridge
+            ERPAccountingBridge.reverse_source_journals('vaulttransaction', tx.pk, user, reason=reason or 'عكس تسوية خزنة')
 
             AuditLogService.log(
                 action='update',
@@ -1574,6 +1613,9 @@ class TreasuryService:
         tx.reversed_by = user
         tx.reversal_transaction = reversal_tx
         tx.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('vaulttransaction', tx.pk, user, reason=reason or 'عكس حركة خزنة')
 
         AuditLogService.log(
             action_type='VAULT_TRANSACTION_REVERSED',
@@ -1651,6 +1693,9 @@ class TreasuryService:
             }
         )
 
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_vault_manual_tx(tx, user)
+
         return tx
 
     @staticmethod
@@ -1690,6 +1735,9 @@ class TreasuryService:
             description=full_desc,
             created_by=user
         )
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_vault_manual_tx(tx, user)
 
         AuditLogService.log(
             action_type='VAULT_DEPOSIT',
@@ -1753,6 +1801,9 @@ class TreasuryService:
             description=full_desc,
             created_by=user
         )
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_vault_manual_tx(tx, user)
 
         AuditLogService.log(
             action_type='VAULT_WITHDRAWAL',
@@ -1846,6 +1897,8 @@ class VaultService:
                 description=f"رصيد افتتاحي عند إنشاء الخزنة ({vault.name})",
                 created_by=user
             )
+            from accounting.erp_integration import ERPAccountingBridge
+            ERPAccountingBridge.on_vault_manual_tx(opening_tx, user)
             AuditLogService.log(
                 action_type='VAULT_OPENING_BALANCE',
                 module='treasury',

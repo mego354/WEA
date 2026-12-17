@@ -347,24 +347,26 @@ class EmployeeAdvanceService:
         )
 
         settings_obj = AccountingPostingService.get_settings()
-        adv_gl = settings_obj.employee_advances_account or AccountingPostingService.get_account_by_code('1400')
-        vault_gl = AccountingPostingService.get_vault_gl_account(vault)
-        je = AccountingPostingService.post_journal_entry(
-            entry_date=d_date,
-            description=f"صرف سلفة موظف {adv.advance_number} - {adv.employee.full_name}",
-            lines_data=[
-                {'account': adv_gl, 'debit': adv.amount, 'credit': Decimal('0.00'), 'employee': adv.employee},
-                {'account': vault_gl, 'debit': Decimal('0.00'), 'credit': adv.amount, 'vault': vault},
-            ],
-            user=actor,
-            source_type='employee_advance',
-            source_model='employeeadvance',
-            source_id=adv.pk,
-            source_event_key=f"employee_advance:disburse:{adv.pk}",
-            reference=adv.advance_number,
-            allow_control_account=True,
-            request=request,
-        )
+        je = None
+        if settings_obj.auto_post_operational_entries:
+            adv_gl = settings_obj.employee_advances_account or AccountingPostingService.get_account_by_code('1400')
+            vault_gl = AccountingPostingService.get_vault_gl_account(vault)
+            je = AccountingPostingService.post_journal_entry(
+                entry_date=d_date,
+                description=f"صرف سلفة موظف {adv.advance_number} - {adv.employee.full_name}",
+                lines_data=[
+                    {'account': adv_gl, 'debit': adv.amount, 'credit': Decimal('0.00'), 'employee': adv.employee},
+                    {'account': vault_gl, 'debit': Decimal('0.00'), 'credit': adv.amount, 'vault': vault},
+                ],
+                user=actor,
+                source_type='employee_advance',
+                source_model='employeeadvance',
+                source_id=adv.pk,
+                source_event_key=f"employee_advance:disburse:{adv.pk}",
+                reference=adv.advance_number,
+                allow_control_account=True,
+                request=request,
+            )
 
         # Build exact installment schedule summing precisely to adv.amount
         cls._build_installments(adv)
@@ -386,7 +388,7 @@ class EmployeeAdvanceService:
             actor=actor,
             record_id=adv.pk,
             record_name=adv.advance_number,
-            new_values={'vault': vault.name, 'amount': str(adv.amount), 'journal': je.entry_number},
+            new_values={'vault': vault.name, 'amount': str(adv.amount), 'journal': je.entry_number if je else None},
             description=f"اعتماد وصرف سلفة {adv.advance_number} للموظف {adv.employee.full_name}",
             request=request,
         )
@@ -425,7 +427,7 @@ class EmployeeAdvanceService:
         prev_bal = vault.current_balance
         vault.current_balance = _q2(prev_bal + amount)
         vault.save(update_fields=['current_balance'])
-        VaultTransaction.objects.create(
+        repay_vtx = VaultTransaction.objects.create(
             vault=vault,
             transaction_type='inflow',
             previous_balance=prev_bal,
@@ -438,23 +440,25 @@ class EmployeeAdvanceService:
         )
 
         settings_obj = AccountingPostingService.get_settings()
-        adv_gl = settings_obj.employee_advances_account or AccountingPostingService.get_account_by_code('1400')
-        vault_gl = AccountingPostingService.get_vault_gl_account(vault)
-        AccountingPostingService.post_journal_entry(
-            entry_date=p_date,
-            description=f"سداد نقدي سلفة {adv.advance_number} - {adv.employee.full_name}",
-            lines_data=[
-                {'account': vault_gl, 'debit': amount, 'credit': Decimal('0.00'), 'vault': vault},
-                {'account': adv_gl, 'debit': Decimal('0.00'), 'credit': amount, 'employee': adv.employee},
-            ],
-            user=actor,
-            source_type='employee_advance',
-            source_model='employeeadvance',
-            source_id=adv.pk,
-            reference=adv.advance_number,
-            allow_control_account=True,
-            request=request,
-        )
+        if settings_obj.auto_post_operational_entries:
+            adv_gl = settings_obj.employee_advances_account or AccountingPostingService.get_account_by_code('1400')
+            vault_gl = AccountingPostingService.get_vault_gl_account(vault)
+            AccountingPostingService.post_journal_entry(
+                entry_date=p_date,
+                description=f"سداد نقدي سلفة {adv.advance_number} - {adv.employee.full_name}",
+                lines_data=[
+                    {'account': vault_gl, 'debit': amount, 'credit': Decimal('0.00'), 'vault': vault},
+                    {'account': adv_gl, 'debit': Decimal('0.00'), 'credit': amount, 'employee': adv.employee},
+                ],
+                user=actor,
+                source_type='employee_advance',
+                source_model='employeeadvance',
+                source_id=adv.pk,
+                source_event_key=f"employee_advance:repay:{adv.pk}:{repay_vtx.pk}",
+                reference=adv.advance_number,
+                allow_control_account=True,
+                request=request,
+            )
 
         # Apply FIFO to pending installments
         rem_to_apply = amount
@@ -475,7 +479,7 @@ class EmployeeAdvanceService:
         adv.save(update_fields=['repaid_amount', 'remaining_amount', 'status'])
 
         AuditLogService.log(
-            action_type='ADVANCE_DISBURSED',
+            action_type='ADVANCE_REPAID',
             module='hr',
             actor=actor,
             record_id=adv.pk,
@@ -740,6 +744,14 @@ class PayrollService:
             elif k in ('payout_method', 'payout_reference', 'notes'):
                 setattr(entry, k, v)
 
+        # Keep manual breakdown fields in sync so sync_draft_run() never overwrites manual edits
+        if 'incentives_bonuses' in updates:
+            auto_bonuses = _q2((entry.rewards_amount or Decimal('0.00')) + (entry.target_incentives_amount or Decimal('0.00')))
+            entry.manual_bonuses_amount = max(Decimal('0.00'), _q2(entry.incentives_bonuses - auto_bonuses))
+        if 'other_deductions' in updates:
+            auto_ded = _q2((entry.penalties_amount or Decimal('0.00')) + (entry.absence_unpaid_deduction_amount or Decimal('0.00')))
+            entry.manual_deductions_amount = max(Decimal('0.00'), _q2(entry.other_deductions - auto_ded))
+
         entry.recalculate_totals()
         if entry.net_salary < 0:
             raise ValidationError(f"صافي راتب الموظف ({entry.employee.full_name}) لا يمكن أن يكون سالباً.")
@@ -920,19 +932,21 @@ class PayrollService:
                 'description': f"صافي مرتبات مستحقة الصرف {run.run_code}",
             })
 
-        je = AccountingPostingService.post_journal_entry(
-            entry_date=run.period_end,
-            description=f"استحقاق كشف المرتبات الشهري {run.run_code}",
-            lines_data=lines_data,
-            user=actor,
-            source_type='payroll_accrual',
-            source_model='payrollrun',
-            source_id=run.pk,
-            source_event_key=f"payroll_run:approve:{run.pk}",
-            reference=run.run_code,
-            allow_control_account=True,
-            request=request,
-        )
+        je = None
+        if acc_cfg.auto_post_operational_entries:
+            je = AccountingPostingService.post_journal_entry(
+                entry_date=run.period_end,
+                description=f"استحقاق كشف المرتبات الشهري {run.run_code}",
+                lines_data=lines_data,
+                user=actor,
+                source_type='payroll_accrual',
+                source_model='payrollrun',
+                source_id=run.pk,
+                source_event_key=f"payroll_run:approve:{run.pk}",
+                reference=run.run_code,
+                allow_control_account=True,
+                request=request,
+            )
 
         run.accrual_journal_entry = je
         run.status = 'approved'
@@ -947,7 +961,7 @@ class PayrollService:
             actor=actor,
             record_id=run.pk,
             record_name=run.run_code,
-            new_values={'total_gross': str(run.total_gross), 'total_net': str(run.total_net), 'journal': je.entry_number},
+            new_values={'total_gross': str(run.total_gross), 'total_net': str(run.total_net), 'journal': je.entry_number if je else None},
             description=f"اعتماد وترحيل كشف المرتبات {run.run_code} بصافي {run.total_net:,.2f} ج.م",
             request=request,
         )
@@ -1033,24 +1047,26 @@ class PayrollService:
             vault_transaction=vtx,
             created_by=actor,
         )
-        je = AccountingPostingService.post_journal_entry(
-            entry_date=p_date,
-            description=f"صرف راتب {run.run_code} - {entry.employee.full_name}",
-            lines_data=[
-                {'account': sal_pay_gl, 'debit': amount, 'credit': Decimal('0.00'), 'employee': entry.employee},
-                {'account': vault_gl, 'debit': Decimal('0.00'), 'credit': amount, 'vault': vault},
-            ],
-            user=actor,
-            source_type='payroll_payment',
-            source_model='payrolldisbursement',
-            source_id=disb.pk,
-            source_event_key=f"payroll_disbursement:{disb.pk}",
-            reference=run.run_code,
-            allow_control_account=True,
-            request=request,
-        )
-        disb.journal_entry = je
-        disb.save(update_fields=['journal_entry'])
+        je = None
+        if acc_cfg.auto_post_operational_entries:
+            je = AccountingPostingService.post_journal_entry(
+                entry_date=p_date,
+                description=f"صرف راتب {run.run_code} - {entry.employee.full_name}",
+                lines_data=[
+                    {'account': sal_pay_gl, 'debit': amount, 'credit': Decimal('0.00'), 'employee': entry.employee},
+                    {'account': vault_gl, 'debit': Decimal('0.00'), 'credit': amount, 'vault': vault},
+                ],
+                user=actor,
+                source_type='payroll_payment',
+                source_model='payrolldisbursement',
+                source_id=disb.pk,
+                source_event_key=f"payroll_disbursement:{disb.pk}",
+                reference=run.run_code,
+                allow_control_account=True,
+                request=request,
+            )
+            disb.journal_entry = je
+            disb.save(update_fields=['journal_entry'])
 
         entry.paid_amount = _q2(entry.paid_amount + amount)
         entry.payment_status = 'paid' if entry.paid_amount >= entry.net_salary else 'partial'
@@ -1066,7 +1082,7 @@ class PayrollService:
             actor=actor,
             record_id=disb.pk,
             record_name=f"{run.run_code} - {entry.employee.employee_code}",
-            new_values={'amount': str(amount), 'vault': vault.name, 'journal': je.entry_number},
+            new_values={'amount': str(amount), 'vault': vault.name, 'journal': je.entry_number if je else None},
             description=f"صرف راتب {entry.employee.full_name} بمبلغ {amount:,.2f} ج.م من {vault.name}",
             request=request,
         )
@@ -1180,12 +1196,14 @@ class PayrollService:
                 orig.reversal_transaction = rev_vtx
                 orig.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
 
-            # Restore deducted advance installments
-            for inst in entry.advance_installments.select_for_update().select_related('advance'):
+            # Restore deducted advance installments (preserving any prior cash repayment portion)
+            rem_entry_adv = _q2(entry.advance_deduction)
+            for inst in entry.advance_installments.select_for_update().select_related('advance').order_by('-year', '-month', '-id'):
                 adv = EmployeeAdvance.objects.select_for_update().get(pk=inst.advance_id)
-                restored = inst.paid_amount
-                inst.paid_amount = Decimal('0.00')
-                inst.status = 'pending'
+                restored = min(inst.paid_amount, rem_entry_adv) if rem_entry_adv > Decimal('0.00') else inst.paid_amount
+                rem_entry_adv = max(Decimal('0.00'), _q2(rem_entry_adv - restored))
+                inst.paid_amount = max(Decimal('0.00'), _q2(inst.paid_amount - restored))
+                inst.status = 'pending' if inst.paid_amount < inst.scheduled_amount else 'paid_cash'
                 inst.payroll_entry = None
                 inst.save(update_fields=['paid_amount', 'status', 'payroll_entry'])
                 adv.repaid_amount = max(Decimal('0.00'), _q2(adv.repaid_amount - restored))

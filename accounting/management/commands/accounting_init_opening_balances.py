@@ -32,6 +32,11 @@ class Command(BaseCommand):
         parser.add_argument('--apply', action='store_true', help='Actually post the opening balance journal entry.')
         parser.add_argument('--confirm', default='', help='Required exact confirmation string: "POST OPENING YYYY-MM-DD"')
         parser.add_argument('--actor', default='', help='Username of accountant/superadmin authorizing the cutover.')
+        parser.add_argument(
+            '--force-with-existing-journals',
+            action='store_true',
+            help='Explicitly acknowledge if non-opening posted JournalEntry rows already exist.',
+        )
 
     def handle(self, *args, **options):
         cutoff = date.fromisoformat(options['cutoff_date'])
@@ -42,17 +47,36 @@ class Command(BaseCommand):
         AccountingSeedService.ensure_chart_of_accounts()
         event_key = f"opening_balance:{cutoff.isoformat()}"
 
-        existing = JournalEntry.objects.filter(source_event_key=event_key).first()
+        existing = JournalEntry.objects.filter(source_event_key=event_key, status='posted').first()
         if existing:
             self.stdout.write(self.style.WARNING(
                 f"Opening balance journal ALREADY posted for {cutoff}: {existing.entry_number} (ID={existing.pk})."
             ))
             return
 
-        # Compute live subledger totals
-        cash_vaults = _q2(Vault.objects.filter(is_active=True, is_rep_vault=False, vault_type='cash').aggregate(t=Sum('current_balance'))['t'])
-        bank_vaults = _q2(Vault.objects.filter(is_active=True, is_rep_vault=False, vault_type__in=('bank', 'wallet')).aggregate(t=Sum('current_balance'))['t'])
-        rep_custody = _q2(Vault.objects.filter(is_active=True, is_rep_vault=True).aggregate(t=Sum('current_balance'))['t'])
+        prior_operational_count = JournalEntry.objects.filter(status='posted').exclude(source_type='opening_balance').count()
+        if prior_operational_count > 0:
+            msg = (
+                f"SAFETY WARNING: {prior_operational_count} posted operational JournalEntry row(s) already exist. "
+                "Posting live subledger opening balances on top of existing operational JEs will double-count those transactions."
+            )
+            if apply_flag and not options.get('force_with_existing_journals'):
+                raise CommandError(msg + " Reconcile first or pass --force-with-existing-journals if intentionally verified.")
+            self.stdout.write(self.style.WARNING(msg))
+
+        # Compute live subledger totals honoring custom Vault.gl_account overrides & non-zero inactive vaults
+        vault_totals_by_gl = {}
+        for v in Vault.objects.select_related('gl_account').all():
+            bal = _q2(v.current_balance)
+            if bal == Decimal('0.00'):
+                continue
+            gl_acc = AccountingPostingService.get_vault_gl_account(v)
+            gl_code = gl_acc.code if hasattr(gl_acc, 'code') else str(gl_acc)
+            vault_totals_by_gl[gl_code] = _q2(vault_totals_by_gl.get(gl_code, Decimal('0.00')) + bal)
+
+        cash_vaults = vault_totals_by_gl.get('1110', Decimal('0.00'))
+        bank_vaults = vault_totals_by_gl.get('1120', Decimal('0.00'))
+        rep_custody = vault_totals_by_gl.get('1130', Decimal('0.00'))
         ar_total = _q2(CustomerAccount.objects.aggregate(t=Sum('current_balance'))['t'])
         inv_total = _q2(InventoryStock.objects.aggregate(t=Sum(F('qty_on_hand') * F('product_cost')))['t'])
         adv_total = _q2(EmployeeAdvance.objects.filter(status__in=('disbursed', 'partially_repaid')).aggregate(t=Sum('remaining_amount'))['t'])
@@ -73,9 +97,13 @@ class Command(BaseCommand):
                 else:
                     lines_data.append({'account': code, 'debit': abs(val), 'credit': Decimal('0.00'), 'description': desc})
 
-        _add('1110', cash_vaults, True, 'رصيد افتتاحي الخزن النقدية')
-        _add('1120', bank_vaults, True, 'رصيد افتتاحي البنوك والمحافظ')
-        _add('1130', rep_custody, True, 'رصيد افتتاحي عهدة تحصيلات المناديب')
+        for gl_code, val in sorted(vault_totals_by_gl.items()):
+            desc_map = {
+                '1110': 'رصيد افتتاحي الخزن النقدية',
+                '1120': 'رصيد افتتاحي البنوك والمحافظ',
+                '1130': 'رصيد افتتاحي عهدة تحصيلات المناديب',
+            }
+            _add(gl_code, val, True, desc_map.get(gl_code, f'رصيد افتتاحي خزن ({gl_code})'))
         _add('1200', ar_total, True, 'رصيد افتتاحي حسابات العملاء (AR)')
         _add('1300', inv_total, True, 'رصيد افتتاحي تقييم المخزون (WAC)')
         _add('1400', adv_total, True, 'رصيد افتتاحي سلف العاملين')
@@ -128,6 +156,9 @@ class Command(BaseCommand):
             reference=f"OPEN-{cutoff.isoformat()}",
             allow_control_account=True,
         )
+        settings_obj = AccountingPostingService.get_settings()
+        settings_obj.cutover_date = cutoff
+        settings_obj.save(update_fields=['cutover_date'])
         AuditLogService.log(
             action_type='OPENING_BALANCE_POSTED',
             module='accounting',

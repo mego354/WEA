@@ -24,6 +24,10 @@ from treasury.services import TreasuryService
 class Phase5ERPToGLIntegrationAndRegressionTests(TestCase):
     def setUp(self):
         AccountingSeedService.ensure_chart_of_accounts()
+        from accounting.models import AccountingSettings
+        cfg = AccountingSettings.get_settings()
+        cfg.auto_post_operational_entries = True
+        cfg.save(update_fields=['auto_post_operational_entries'])
         self.sa_role, _ = Role.objects.get_or_create(
             name='superadmin',
             defaults={'display_name': 'مدير النظام الأعلى', 'is_super': True, 'is_active': True},

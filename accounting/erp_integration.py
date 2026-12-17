@@ -155,9 +155,15 @@ class ERPAccountingBridge:
 
     @classmethod
     def reverse_source_journals(cls, source_model: str, source_id: int, user, reason: str = ''):
-        if not _auto_post_enabled():
-            return []
         jes = JournalEntry.objects.filter(source_model=source_model, source_id=source_id, status='posted').order_by('id')
+        reversed_list = []
+        for je in jes:
+            reversed_list.append(AccountingPostingService.reverse_journal_entry(je, user=user, reason=reason))
+        return reversed_list
+
+    @classmethod
+    def reverse_journal_by_event_key(cls, source_event_key: str, user, reason: str = ''):
+        jes = JournalEntry.objects.filter(source_event_key=source_event_key, status='posted').order_by('id')
         reversed_list = []
         for je in jes:
             reversed_list.append(AccountingPostingService.reverse_journal_entry(je, user=user, reason=reason))
@@ -290,7 +296,7 @@ class ERPAccountingBridge:
                 lines.append({'account': ar_gl, 'debit': abs(diff), 'credit': Decimal('0.00'), 'contact': collection.customer})
 
         return AccountingPostingService.post_journal_entry(
-            entry_date=timezone.localdate(),
+            entry_date=collection.collection_date or timezone.localdate(),
             description=f"تعديل سند تحصيل #{collection.serial_num} - {collection.customer.name}",
             lines_data=lines,
             user=user,
@@ -463,6 +469,55 @@ class ERPAccountingBridge:
         )
 
     @classmethod
+    def on_vendor_payment_updated(cls, vp, old_amount, old_vault, user):
+        if not _auto_post_enabled():
+            return None
+        old_amt = _q2(old_amount)
+        new_amt = _q2(vp.amount)
+        cfg = AccountingPostingService.get_settings()
+        ap_gl = cfg.ap_account or '2100'
+        old_gl = AccountingPostingService.get_vault_gl_account(old_vault)
+        new_gl = AccountingPostingService.get_vault_gl_account(vp.vault)
+
+        if old_vault.pk == vp.vault_id:
+            delta = _q2(new_amt - old_amt)
+            if delta == 0:
+                return None
+            if delta > 0:
+                lines = [
+                    {'account': ap_gl, 'debit': delta, 'credit': Decimal('0.00'), 'contact': vp.supplier},
+                    {'account': new_gl, 'debit': Decimal('0.00'), 'credit': delta, 'vault': vp.vault, 'contact': vp.supplier},
+                ]
+            else:
+                lines = [
+                    {'account': new_gl, 'debit': abs(delta), 'credit': Decimal('0.00'), 'vault': vp.vault, 'contact': vp.supplier},
+                    {'account': ap_gl, 'debit': Decimal('0.00'), 'credit': abs(delta), 'contact': vp.supplier},
+                ]
+        else:
+            # Vault changed: debit old vault for old_amt, credit new vault for new_amt, diff to AP
+            lines = [
+                {'account': old_gl, 'debit': old_amt, 'credit': Decimal('0.00'), 'vault': old_vault, 'contact': vp.supplier},
+                {'account': new_gl, 'debit': Decimal('0.00'), 'credit': new_amt, 'vault': vp.vault, 'contact': vp.supplier},
+            ]
+            diff = _q2(new_amt - old_amt)
+            if diff > 0:
+                lines.append({'account': ap_gl, 'debit': diff, 'credit': Decimal('0.00'), 'contact': vp.supplier})
+            elif diff < 0:
+                lines.append({'account': ap_gl, 'debit': Decimal('0.00'), 'credit': abs(diff), 'contact': vp.supplier})
+
+        return AccountingPostingService.post_journal_entry(
+            entry_date=vp.payment_date or timezone.localdate(),
+            description=f"تعديل سند صرف مورد #{vp.serial_num} - {vp.supplier.name}",
+            lines_data=lines,
+            user=user,
+            source_type='vendor_payment',
+            source_model='vendorpayment',
+            source_id=vp.pk,
+            reference=f"VP-{vp.serial_num}",
+            allow_control_account=True,
+        )
+
+    @classmethod
     def on_vendor_settlement(cls, tx, user):
         if not _auto_post_enabled():
             return None
@@ -547,7 +602,7 @@ class ERPAccountingBridge:
                 {'account': vault_gl, 'debit': Decimal('0.00'), 'credit': amt, 'vault': vtx.vault},
             ]
         return AccountingPostingService.post_journal_entry(
-            entry_date=timezone.localdate(),
+            entry_date=getattr(vtx, 'transaction_date', None) or timezone.localdate(),
             description=f"حركة خزنة ({vtx.vault.name}): {vtx.description[:120]}",
             lines_data=lines,
             user=user,
@@ -630,3 +685,10 @@ class ERPAccountingBridge:
             reference=memo.memo_number,
             allow_control_account=True,
         )
+
+    @classmethod
+    def on_manual_inventory_memo_updated(cls, memo, new_total_value, user):
+        if memo.is_system_generated:
+            return None
+        cls.reverse_source_journals('inventorymemo', memo.pk, user, reason=f"تعديل إذن مخزني يدوي {memo.memo_number}")
+        return cls.on_manual_inventory_memo(memo, new_total_value, user)

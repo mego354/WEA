@@ -342,6 +342,7 @@ class PurchaseOrderService:
         old_supplier = order.supplier
         old_wh = order.target_warehouse
         old_grand_total = order.grand_total
+        old_tax_amount = order.tax_amount
         old_custom_disc = order.custom_discount_percentage
         old_shipping = order.shipping_fees
         old_notes = order.notes or ''
@@ -643,6 +644,16 @@ class PurchaseOrderService:
             previous_values=prev_values,
             new_values=new_values
         )
+        if (order.financial_posted or was_invoiced) and (
+            old_grand_total != order.grand_total or old_tax_amount != order.tax_amount
+        ):
+            from accounting.erp_integration import ERPAccountingBridge
+            ERPAccountingBridge.on_purchase_order_financial_delta(
+                order,
+                order.grand_total - old_grand_total,
+                order.tax_amount - old_tax_amount,
+                user,
+            )
         return order
 
     @classmethod
@@ -731,7 +742,9 @@ class PurchaseOrderService:
             order.vendor_transactions.all().delete()
             account_to_sync = account
 
-        # 4. Delete inventory memo
+        # 4. Reverse any posted GL journals & delete inventory memo
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('purchaseorder', order.pk, user, reason=f"حذف أمر شراء {order.order_number}")
         if order.memo:
             memo = order.memo
             order.memo = None
@@ -919,6 +932,8 @@ class PurchaseOrderService:
         order.financial_posted = True
         order.financial_posted_at = order.financial_posted_at or now_dt
         order.save(update_fields=['invoiced_at', 'financial_posted', 'financial_posted_at'])
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_purchase_order_financial_posted(order, user)
         from treasury.services import TreasuryService
         TreasuryService.sync_vendor_due_balances(account)
         return tx
@@ -1040,6 +1055,8 @@ class PurchaseOrderService:
         order.financial_posted = False
         order.financial_posted_at = None
         order.save(update_fields=['invoiced_at', 'financial_posted', 'financial_posted_at'])
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('purchaseorder', order.pk, user, reason=reason_text or f"عكس أمر شراء {order.order_number}")
         from treasury.services import TreasuryService
         TreasuryService.sync_vendor_due_balances(account)
         return True
@@ -1355,6 +1372,9 @@ class PurchaseOrderService:
         order.updated_by = user
         order.save(update_fields=['invoiced_at', 'financial_posted', 'financial_posted_at', 'status', 'updated_by', 'updated_at'])
 
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_purchase_order_financial_posted(order, user)
+
         AuditLogService.log(
             action_type='PURCHASE_ORDER_SETTLED',
             module='purchases',
@@ -1438,6 +1458,9 @@ class PurchaseOrderService:
         order.updated_by = user
         order.save(update_fields=['status', 'invoiced_at', 'financial_posted', 'financial_posted_at', 'updated_by', 'updated_at'])
 
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('purchaseorder', order.pk, user, reason=f"إلغاء فوترة أمر مشتريات {order.order_number}")
+
         AuditLogService.log(
             action_type='PURCHASE_ORDER_UPDATED',
             module='purchases',
@@ -1494,7 +1517,7 @@ class PurchaseOrderService:
         split_item_ids_with_qty: dict of {item_id: split_qty}
         """
         order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
-        if order.status in ['picked', 'settled', 'cancelled'] or order.memo_id is not None:
+        if order.status in ['picked', 'settled', 'cancelled'] or order.memo_id is not None or order.financial_posted or order.stock_posted:
             raise ValidationError("لا يمكن فصل طلب تم استلامه بالمخزن أو ترحيله للحسابات أو ملغي.")
 
         if not split_item_ids_with_qty:
@@ -1712,6 +1735,8 @@ class PurchaseReturnOrderService:
         return_order.financial_posted = True
         return_order.financial_posted_at = return_order.financial_posted_at or now_dt
         return_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_purchase_return_financial_posted(return_order, user)
         from treasury.services import TreasuryService
         TreasuryService.sync_vendor_due_balances(
             account,
@@ -1819,6 +1844,8 @@ class PurchaseReturnOrderService:
         return_order.financial_posted = False
         return_order.financial_posted_at = None
         return_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('purchasereturnorder', return_order.pk, user, reason=reason_text or f"عكس مرتجع مشتريات {return_order.order_number}")
         from treasury.services import TreasuryService
         TreasuryService.sync_vendor_due_balances(account)
         return True
@@ -2243,6 +2270,11 @@ class PurchaseReturnOrderService:
                 account,
                 legacy_debit_delta=max(Decimal('0.00'), return_order.grand_total - old_grand_total) if not return_order.purchase_order_id else Decimal('0.00'),
             )
+            from accounting.erp_integration import ERPAccountingBridge
+            ERPAccountingBridge.reverse_source_journals(
+                'purchasereturnorder', return_order.pk, user, reason=f"تعديل مرتجع مشتريات {return_order.order_number}"
+            )
+            ERPAccountingBridge.on_purchase_return_financial_posted(return_order, user)
 
         changes = []
         if old_wh and old_wh.id != new_wh.id:
@@ -2645,7 +2677,9 @@ class PurchaseReturnOrderService:
                     inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
                     rem_restore -= reducible
 
-        # 4. Delete outward inventory memo
+        # 4. Reverse any posted GL journals & delete outward inventory memo
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('purchasereturnorder', return_order.pk, user, reason=f"حذف مرتجع مشتريات {return_order.order_number}")
         if return_order.memo:
             memo = return_order.memo
             return_order.memo = None

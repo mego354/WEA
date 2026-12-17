@@ -252,7 +252,7 @@ class InventoryMemoService:
         if not warehouse.is_active:
             raise ValidationError("المخزن المحدد غير صالح أو معطل حالياً.")
 
-        return cls._apply_memo_core(
+        memo = cls._apply_memo_core(
             warehouse=warehouse,
             memo_type=memo_type,
             statement=statement,
@@ -262,6 +262,10 @@ class InventoryMemoService:
             enforce_profile_batch=True,
             emit_audit=True,
         )
+        total_val = sum((it.quantity * (it.unit_cost or Decimal('0.00')) for it in memo.items.all()), Decimal('0.00'))
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_manual_inventory_memo(memo, total_val, user)
+        return memo
 
     @staticmethod
     def assert_manual_memo(memo: InventoryMemo):
@@ -516,6 +520,10 @@ class InventoryMemoService:
                 expiry_date=it['expiry_date'],
             )
 
+        new_total_val = sum((it.quantity * (it.unit_cost or Decimal('0.00')) for it in memo.items.all()), Decimal('0.00'))
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.on_manual_inventory_memo_updated(memo, new_total_val, user)
+
         clean_reason = (reason or '').strip()
         AuditLogService.log(
             action='update',
@@ -581,6 +589,9 @@ class InventoryMemoService:
         memo.reversal_reason = clean_reason
         memo.updated_by = user
         memo.save(update_fields=['status', 'reversed_at', 'reversed_by', 'reversal_reason', 'updated_by', 'updated_at'])
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('inventorymemo', memo.pk, user, reason=clean_reason)
 
         AuditLogService.log(
             action='update',
@@ -648,6 +659,9 @@ class InventoryMemoService:
         memo_number = memo.memo_number
         wh_name = memo.warehouse.name if memo.warehouse else ''
         clean_reason = (reason or '').strip() or 'حذف إذن مخزني يدوي'
+
+        from accounting.erp_integration import ERPAccountingBridge
+        ERPAccountingBridge.reverse_source_journals('inventorymemo', memo_id, user, reason=clean_reason)
 
         try:
             from notifications.hooks import notify_memo_deleted
