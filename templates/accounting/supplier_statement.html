@@ -1,6 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% block title %}كشف حساب مورد — {{ stmt.supplier.name }}{% endblock %}
-{% block breadcrumb %}<a href="{% url 'accounting_vendor_bills_list' %}" class="hover:underline">فواتير الموردين</a> / <span class="font-bold text-slate-800">كشف حساب {{ stmt.supplier.name }}</span>{% endblock %}
+{% block breadcrumb %}<a href="{% url 'accounting_dashboard' %}" class="hover:underline">المالية</a> / <span class="font-bold text-slate-800">كشف حساب {{ stmt.supplier.name }}</span>{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <div class="erp-page-hero">
@@ -12,7 +12,7 @@
       {% if can_export %}
       <a href="?start_date={{ start_date|urlencode }}&end_date={{ end_date|urlencode }}&reason={{ selected_reason|urlencode }}&search={{ search|urlencode }}&export=excel" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">تصدير Excel</a>
       {% endif %}
-      <a href="{% url 'accounting_vendor_bills_list' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">عودة للفواتير</a>
+      <a href="{% url 'accounting_dashboard' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">عودة للمالية</a>
     </div>
   </div>
 

@@ -1,0 +1,79 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}إدارة تصنيفات لوائح الشركة{% endblock %}
+{% block breadcrumb %}
+<a href="{% url 'hr_company_lists' %}" class="hover:underline">لوائح الشركة</a>
+<span class="mx-1">/</span>
+<span class="font-bold text-slate-800">إدارة التصنيفات</span>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">إدارة تصنيفات لوائح الشركة</h1>
+      <p class="text-xs text-slate-500 mt-0.5">إضافة وتعديل وتفعيل/تعطيل تصنيفات اللوائح الداخلية مع منع حذف التصنيفات المرتبطة ببنود حالية أو تاريخية</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <a href="{% url 'hr_company_lists' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
+        <span class="material-symbols-outlined text-base">arrow_forward</span>
+        <span>عودة للوائح</span>
+      </a>
+      <a href="{% url 'hr_policy_category_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold hover:bg-brand-700 shadow-sm">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>تصنيف جديد</span>
+      </a>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-xs text-right">
+      <thead class="bg-slate-50 text-slate-500 border-b border-slate-200">
+        <tr>
+          <th class="p-3">التصنيف</th>
+          <th class="p-3">الأيقونة</th>
+          <th class="p-3">الترتيب</th>
+          <th class="p-3">عدد البنود</th>
+          <th class="p-3">الحالة</th>
+          <th class="p-3">إجراءات</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for c in categories %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-bold text-slate-900">{{ c.title }}</td>
+          <td class="p-3"><span class="material-symbols-outlined text-base text-brand-600 align-middle">{{ c.icon|default:'policy' }}</span> <span class="font-mono text-[11px] text-slate-400">{{ c.icon }}</span></td>
+          <td class="p-3 font-mono">{{ c.display_order }}</td>
+          <td class="p-3 font-mono font-bold">{{ c.items_count }}</td>
+          <td class="p-3">
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if c.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">
+              {% if c.is_active %}مفعل{% else %}معطل{% endif %}
+            </span>
+          </td>
+          <td class="p-3">
+            <div class="flex items-center gap-2">
+              <a href="{% url 'hr_policy_category_edit' c.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
+              <form method="post" action="{% url 'hr_policy_category_toggle' c.pk %}" class="inline">
+                {% csrf_token %}
+                <button class="text-slate-600 font-bold hover:underline">{% if c.is_active %}تعطيل{% else %}تفعيل{% endif %}</button>
+              </form>
+              {% if c.items_count == 0 %}
+              <form method="post" action="{% url 'hr_policy_category_delete' c.pk %}" class="inline" onsubmit="return confirm('حذف التصنيف {{ c.title|escapejs }} نهائياً؟');">
+                {% csrf_token %}
+                <button class="text-rose-600 font-bold hover:underline">حذف</button>
+              </form>
+              {% else %}
+              <span class="text-slate-300" title="مرتبط ببنود لا يمكن حذفه">مقفل</span>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="6" class="p-8 text-center text-slate-400">لا توجد تصنيفات مسجلة.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+{% endblock %}

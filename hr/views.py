@@ -100,8 +100,18 @@ def employees_list(request):
             end_date__gte=today,
         ).values_list('employee_id', flat=True)
     )
+    from master_data.filter_utils import build_active_filters
+    emp_extra_chips = []
+    if status:
+        emp_extra_chips.append({'label': 'الحالة', 'value': dict(Employee.STATUS_CHOICES).get(status, status), 'param': 'status', 'remove_value': ''})
+    if dept_id and str(dept_id).isdigit():
+        d_obj = Department.objects.filter(pk=int(dept_id)).first()
+        if d_obj:
+            emp_extra_chips.append({'label': 'القسم', 'value': d_obj.name, 'param': 'department', 'remove_value': ''})
+    active_filters = build_active_filters(search=search, extra_chips=emp_extra_chips)
     return render(request, 'hr/employees_list.html', {
         'page_obj': page_obj,
+        'active_filters': active_filters,
         'active_leave_emp_ids': active_leave_emp_ids,
         'departments': Department.objects.filter(is_active=True),
         'all_branches': CompanyBranch.objects.filter(is_active=True).order_by('name'),
@@ -267,6 +277,8 @@ def employee_detail(request, pk):
         'incentive_awards': emp.incentive_awards.select_related('target_rule', 'payroll_entry__payroll_run')[:15] if can_view_targets else [],
         'target_row': target_row,
         'status_history': emp.status_history.select_related('changed_by')[:20],
+        'schedule_history': emp.schedule_history.select_related('schedule', 'assigned_by')[:20],
+        'work_schedules': WorkSchedule.objects.filter(is_active=True).order_by('-is_default', 'name'),
         'clearance': EmployeeService.get_offboarding_clearance_checklist(emp) if (can_change_status or can_view_salary) else None,
         'document_types': EmployeeDocument.DOCUMENT_TYPES,
         'status_choices': Employee.STATUS_CHOICES,
@@ -277,6 +289,119 @@ def employee_detail(request, pk):
         'today': today,
     }
     return render(request, 'hr/employee_detail.html', context)
+
+
+@require_POST
+@require_permission('hr:employees/edit')
+def employee_assign_schedule(request, pk):
+    from hr.schedule_service import WorkScheduleService
+    scoped = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
+    emp = get_object_or_404(scoped, pk=pk)
+    next_url = request.POST.get('next') or f"{reverse('hr_employee_detail', args=[emp.pk])}?tab=profile"
+    try:
+        ws = get_object_or_404(WorkSchedule, pk=request.POST.get('work_schedule'), is_active=True)
+        eff_raw = request.POST.get('effective_from')
+        eff_date = date.fromisoformat(eff_raw) if eff_raw else timezone.localdate()
+        WorkScheduleService.assign_schedule(
+            employee=emp,
+            schedule=ws,
+            effective_from=eff_date,
+            actor=request.user,
+            reason=(request.POST.get('reason') or '').strip(),
+            request=request,
+        )
+        messages.success(request, f"تم تعيين جدول العمل ({ws.name}) للموظف {emp.full_name} اعتباراً من {eff_date}.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect(next_url)
+
+
+@require_permission('hr:employees/edit')
+def employees_bulk_schedule(request):
+    from hr.schedule_service import WorkScheduleService
+    HRSeedService.ensure_defaults()
+    today = timezone.localdate()
+
+    def _filtered_emps(params, prefix=''):
+        qs = get_scoped_queryset(
+            Employee.objects.select_related('department', 'assigned_branch', 'region', 'role', 'work_schedule'),
+            request.user, 'employee', 'manage',
+        ).exclude(employment_status__in=('dismissed', 'resigned'))
+        dept = (params.get(f'{prefix}department') or '').strip()
+        br = (params.get(f'{prefix}branch') or '').strip()
+        reg = (params.get(f'{prefix}region') or '').strip()
+        role_id = (params.get(f'{prefix}role') or '').strip()
+        sched = (params.get(f'{prefix}schedule') or '').strip()
+        if dept.isdigit():
+            qs = qs.filter(department_id=int(dept))
+        if br.isdigit():
+            qs = qs.filter(assigned_branch_id=int(br))
+        if reg.isdigit():
+            qs = qs.filter(region_id=int(reg))
+        if role_id.isdigit():
+            qs = qs.filter(role_id=int(role_id))
+        if sched == 'none':
+            qs = qs.filter(work_schedule__isnull=True)
+        elif sched.isdigit():
+            qs = qs.filter(work_schedule_id=int(sched))
+        return qs.order_by('employee_code')
+
+    bulk_result = None
+    if request.method == 'POST':
+        try:
+            ws = get_object_or_404(WorkSchedule, pk=request.POST.get('target_schedule'), is_active=True)
+            eff_date = date.fromisoformat(request.POST.get('effective_from') or str(today))
+            reason = (request.POST.get('reason') or '').strip()
+            if request.POST.get('select_all_filtered') == '1':
+                target_ids = list(_filtered_emps(request.POST, prefix='filter_').values_list('id', flat=True))
+            else:
+                target_ids = [int(x) for x in request.POST.getlist('employee_ids') if str(x).isdigit()]
+            bulk_result = WorkScheduleService.bulk_assign_schedule(
+                employee_ids=target_ids,
+                schedule=ws,
+                effective_from=eff_date,
+                actor=request.user,
+                reason=reason,
+                request=request,
+            )
+            if bulk_result['assigned_count']:
+                messages.success(
+                    request,
+                    f"تم تعيين جدول العمل ({ws.name}) لعدد {bulk_result['assigned_count']} موظف بنجاح"
+                    + (f" (وتم تخطي {bulk_result['skipped_count']})." if bulk_result['skipped_count'] else "."),
+                )
+            else:
+                messages.warning(request, "لم يتم تعيين أي موظف — راجع أسباب التخطي أدناه.")
+        except (ValidationError, ValueError) as exc:
+            messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+
+    qs = _filtered_emps(request.GET)
+    total_filtered_count = qs.count()
+    missing_schedule_count = get_scoped_queryset(
+        Employee.objects.filter(work_schedule__isnull=True).exclude(employment_status__in=('dismissed', 'resigned')),
+        request.user, 'employee', 'manage',
+    ).count()
+    paginator, page_obj = paginate_queryset(request, qs, default_per_page=30)
+
+    return render(request, 'hr/employees_bulk_schedule.html', {
+        'page_obj': page_obj,
+        'total_filtered_count': total_filtered_count,
+        'missing_schedule_count': missing_schedule_count,
+        'bulk_result': bulk_result,
+        'departments': Department.objects.filter(is_active=True).order_by('name'),
+        'branches': CompanyBranch.objects.filter(is_active=True).order_by('name'),
+        'areas': ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', 'view'),
+        'roles': Role.objects.filter(is_active=True).order_by('display_name'),
+        'all_schedules': WorkSchedule.objects.order_by('-is_default', 'name'),
+        'active_schedules': WorkSchedule.objects.filter(is_active=True).order_by('-is_default', 'name'),
+        'selected_department': request.GET.get('department', '').strip(),
+        'selected_branch': request.GET.get('branch', '').strip(),
+        'selected_region': request.GET.get('region', '').strip(),
+        'selected_role': request.GET.get('role', '').strip(),
+        'selected_schedule': request.GET.get('schedule', '').strip(),
+        'selected_status': request.GET.get('status', '').strip(),
+        'today': today,
+    })
 
 
 @require_POST
@@ -428,6 +553,19 @@ def employee_create(request):
                 payout_bank_name=(request.POST.get('payout_bank_name') or '').strip(),
                 payout_account_ref=(request.POST.get('payout_account_ref') or '').strip(),
             )
+            ws_id = (request.POST.get('work_schedule') or '').strip()
+            if ws_id.isdigit():
+                ws_obj = WorkSchedule.objects.filter(pk=int(ws_id), is_active=True).first()
+                if ws_obj:
+                    from hr.schedule_service import WorkScheduleService
+                    WorkScheduleService.assign_schedule(
+                        employee=emp,
+                        schedule=ws_obj,
+                        effective_from=emp.hiring_date or timezone.localdate(),
+                        actor=request.user,
+                        reason='تعيين جدول العمل عند إنشاء الملف',
+                        request=request,
+                    )
             messages.success(request, f"تم إنشاء ملف الموظف {emp.employee_code} - {emp.full_name} بنجاح.")
             return redirect('hr_employee_detail', pk=emp.pk)
         except (ValidationError, ValueError) as exc:
@@ -455,6 +593,7 @@ def employee_create(request):
         'job_titles': JobTitle.objects.filter(is_active=True),
         'areas': areas,
         'branches': CompanyBranch.objects.filter(is_active=True).order_by('name'),
+        'work_schedules': WorkSchedule.objects.filter(is_active=True).order_by('-is_default', 'name'),
         'roles': Role.objects.filter(is_active=True).order_by('display_name'),
         'role_defaults_json': json.dumps(role_defaults_map),
         'managers': scoped_managers,
@@ -510,6 +649,19 @@ def employee_edit(request, pk):
                 request=request,
                 **updates,
             )
+            ws_id = (request.POST.get('work_schedule') or '').strip()
+            if ws_id.isdigit() and int(ws_id) != emp.work_schedule_id:
+                ws_obj = WorkSchedule.objects.filter(pk=int(ws_id), is_active=True).first()
+                if ws_obj:
+                    from hr.schedule_service import WorkScheduleService
+                    WorkScheduleService.assign_schedule(
+                        employee=emp,
+                        schedule=ws_obj,
+                        effective_from=timezone.localdate(),
+                        actor=request.user,
+                        reason='تحديث جدول العمل من تعديل ملف الموظف',
+                        request=request,
+                    )
             messages.success(request, f"تم تحديث بيانات الموظف {emp.employee_code} بنجاح.")
             return redirect('hr_employee_detail', pk=emp.pk)
         except (ValidationError, ValueError) as exc:
@@ -539,6 +691,7 @@ def employee_edit(request, pk):
         'job_titles': JobTitle.objects.filter(is_active=True),
         'roles': Role.objects.filter(is_active=True).order_by('name'),
         'branches': CompanyBranch.objects.filter(is_active=True).order_by('name'),
+        'work_schedules': WorkSchedule.objects.filter(is_active=True).order_by('-is_default', 'name'),
         'role_defaults_json': json.dumps(role_defaults_map),
         'areas': areas,
         'managers': scoped_managers,
@@ -642,8 +795,22 @@ def leaves_list(request):
         LeaveRequest.objects.filter(status='approved', end_date__gte=today).select_related('employee', 'leave_type').order_by('start_date')[:20],
         request.user, 'leaverequest', 'view'
     ) if has_perm_or_admin(request.user, 'hr:leaves/calendar') else []
+    from master_data.filter_utils import build_active_filters
+    lv_extra_chips = []
+    if status:
+        lv_extra_chips.append({'label': 'الحالة', 'value': dict(LeaveRequest.STATUS_CHOICES).get(status, status), 'param': 'status', 'remove_value': ''})
+    if emp_id and str(emp_id).isdigit():
+        e_obj = scoped_emps.filter(pk=int(emp_id)).first()
+        if e_obj:
+            lv_extra_chips.append({'label': 'الموظف', 'value': e_obj.full_name, 'param': 'employee', 'remove_value': ''})
+    if lt_id and str(lt_id).isdigit():
+        lt_obj = LeaveType.objects.filter(pk=int(lt_id)).first()
+        if lt_obj:
+            lv_extra_chips.append({'label': 'نوع الإجازة', 'value': lt_obj.name, 'param': 'leave_type', 'remove_value': ''})
+    active_filters = build_active_filters(search=search, extra_chips=lv_extra_chips)
     return render(request, 'hr/leaves_list.html', {
         'page_obj': page_obj,
+        'active_filters': active_filters,
         'employees': scoped_emps,
         'leave_types': LeaveType.objects.filter(is_active=True),
         'carryover_types': LeaveType.objects.filter(is_active=True, allow_carry_over=True),
@@ -767,14 +934,81 @@ def leaves_bulk_action(request):
     return redirect('hr_leaves_list')
 
 
-@require_POST
+@require_permission('hr:leaves/manage_balances')
+def leaves_balances_manage(request):
+    from hr.models import LeaveBalance, LeaveBalanceLedger
+    HRSeedService.ensure_defaults()
+    today = timezone.localdate()
+    try:
+        year = int(request.GET.get('year') or today.year)
+    except (TypeError, ValueError):
+        year = today.year
+    emp_id = request.GET.get('employee', '').strip()
+    lt_id = request.GET.get('leave_type', '').strip()
+
+    scoped_emps = get_scoped_queryset(
+        Employee.objects.filter(employment_status__in=('active', 'on_leave')).select_related('department', 'assigned_branch'),
+        request.user, 'employee', 'manage',
+    ).order_by('full_name')
+
+    # Ensure balances exist for scoped employees for the selected year
+    if emp_id.isdigit():
+        target_emps = scoped_emps.filter(pk=int(emp_id))
+    else:
+        target_emps = scoped_emps
+
+    for emp in target_emps[:200]:
+        LeaveService.ensure_employee_balances(emp, year)
+
+    bal_qs = LeaveBalance.objects.filter(
+        employee__in=target_emps, year=year
+    ).select_related('employee', 'leave_type').order_by('employee__full_name', 'leave_type__id')
+    if lt_id.isdigit():
+        bal_qs = bal_qs.filter(leave_type_id=int(lt_id))
+
+    paginator, page_obj = paginate_queryset(request, bal_qs, default_per_page=30)
+
+    ledger_qs = LeaveBalanceLedger.objects.filter(
+        balance__employee__in=target_emps
+    ).select_related('balance__employee', 'balance__leave_type', 'actor').order_by('-created_at')[:30]
+
+    carryover_types = LeaveType.objects.filter(is_active=True, allow_carry_over=True).order_by('id')
+    all_leave_types = LeaveType.objects.filter(is_active=True).order_by('id')
+
+    return render(request, 'hr/leaves_balances.html', {
+        'page_obj': page_obj,
+        'ledger_rows': ledger_qs,
+        'employees': scoped_emps,
+        'leave_types': all_leave_types,
+        'carryover_types': carryover_types,
+        'year': year,
+        'cur_year': today.year,
+        'selected_emp': emp_id,
+        'selected_leave_type': lt_id,
+        'today': today,
+    })
+
+
 @require_permission('hr:leaves/create')
 def leave_request_create(request):
-    scoped_emps = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'view')
+    scoped_emps = get_scoped_queryset(Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'), request.user, 'employee', 'view')
+    if request.method == 'GET':
+        pre_emp = request.GET.get('employee', '').strip()
+        next_url = request.GET.get('next', '').strip()
+        return render(request, 'hr/leave_form.html', {
+            'is_edit': False,
+            'lr': None,
+            'employees': scoped_emps,
+            'leave_types': LeaveType.objects.filter(is_active=True).select_related('deducts_from_parent_type'),
+            'preselected_employee': pre_emp,
+            'next_url': next_url,
+            'today': timezone.localdate(),
+        })
+    scoped_all = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'view')
     emp_id = request.POST.get('employee')
     next_url = (request.POST.get('next') or '').strip()
     if emp_id:
-        emp = get_object_or_404(scoped_emps, pk=emp_id)
+        emp = get_object_or_404(scoped_all, pk=emp_id)
     else:
         emp = getattr(request.user, 'employee_profile', None)
         if not emp:
@@ -802,11 +1036,20 @@ def leave_request_create(request):
     return redirect('hr_leaves_list')
 
 
-@require_POST
 @require_permission('hr:leaves/edit')
 def leave_request_edit(request, pk):
     scoped = get_scoped_queryset(LeaveRequest.objects.select_related('employee', 'leave_type'), request.user, 'leaverequest', 'view')
     lr = get_object_or_404(scoped, pk=pk)
+    if request.method == 'GET':
+        return render(request, 'hr/leave_form.html', {
+            'is_edit': True,
+            'lr': lr,
+            'employees': [lr.employee],
+            'leave_types': LeaveType.objects.filter(is_active=True).select_related('deducts_from_parent_type'),
+            'preselected_employee': str(lr.employee_id),
+            'next_url': request.GET.get('next', '').strip(),
+            'today': timezone.localdate(),
+        })
     next_url = (request.POST.get('next') or '').strip()
     try:
         lt = get_object_or_404(LeaveType, pk=request.POST.get('leave_type'))
@@ -864,28 +1107,54 @@ def leave_request_action(request, pk, action):
 @require_permission(['hr:attendance/list', 'hr:attendance/checkin', 'hr:self_service/view'])
 def attendance_list(request):
     hr_cfg = HRSeedService.ensure_defaults()
+    from master_data.date_filter_utils import resolve_date_range
+    from master_data.filter_utils import build_active_filters
+
     qs = get_scoped_queryset(
-        AttendanceRecord.objects.select_related('employee', 'schedule'),
+        AttendanceRecord.objects.select_related('employee', 'employee__department', 'employee__assigned_branch', 'schedule'),
         request.user, 'attendancerecord', 'view'
     )
+    scoped_emps = get_scoped_queryset(
+        Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'),
+        request.user, 'employee', 'view',
+    )
+    scoped_emp_map = {e.id: e for e in scoped_emps}
+
     emp_id = request.GET.get('employee', '').strip()
     status = request.GET.get('status', '').strip()
-    start_str = request.GET.get('start_date', '').strip()
-    end_str = request.GET.get('end_date', '').strip()
-    if emp_id:
-        qs = qs.filter(employee_id=emp_id)
+    search = request.GET.get('search', '').strip()
+    start_dt, end_dt, preset, start_str, end_str = resolve_date_range(request, default_preset='')
+
+    extra_chips = []
+    if emp_id.isdigit():
+        eid = int(emp_id)
+        if eid in scoped_emp_map:
+            qs = qs.filter(employee_id=eid)
+            extra_chips.append({'label': 'الموظف', 'value': scoped_emp_map[eid].full_name, 'param': 'employee', 'remove_value': ''})
+        else:
+            qs = qs.none()
     if status:
         qs = qs.filter(status=status)
-    if start_str:
-        try:
-            qs = qs.filter(work_date__gte=date.fromisoformat(start_str))
-        except ValueError:
-            pass
-    if end_str:
-        try:
-            qs = qs.filter(work_date__lte=date.fromisoformat(end_str))
-        except ValueError:
-            pass
+        st_lbl = dict(AttendanceRecord.STATUS_CHOICES).get(status, status)
+        extra_chips.append({'label': 'الحالة', 'value': st_lbl, 'param': 'status', 'remove_value': ''})
+    if start_dt:
+        qs = qs.filter(work_date__gte=start_dt)
+    if end_dt:
+        qs = qs.filter(work_date__lte=end_dt)
+    if search:
+        qs = qs.filter(Q(employee__full_name__icontains=search) | Q(employee__employee_code__icontains=search))
+
+    active_filters = build_active_filters(
+        search=search,
+        date_preset=preset or '',
+        default_date_preset='',
+        start_str=start_str or '',
+        end_str=end_str or '',
+        start_param='start_date',
+        end_param='end_date',
+        extra_chips=extra_chips,
+    )
+
     today = timezone.localdate()
     my_emp = getattr(request.user, 'employee_profile', None)
     my_today = AttendanceRecord.objects.filter(employee=my_emp, work_date=today).first() if my_emp else None
@@ -893,24 +1162,42 @@ def attendance_list(request):
         AttendanceExceptionRequest.objects.filter(employee=my_emp, work_date=today, status='pending')
         if my_emp else AttendanceExceptionRequest.objects.none()
     )
-    scoped_exceptions = get_scoped_queryset(
+
+    # GPS Exception Requests: collapsed by default, independent pagination (`exc_page`), no hardcoded [:30] slice
+    exc_base_qs = get_scoped_queryset(
         AttendanceExceptionRequest.objects.select_related('employee', 'nearest_branch', 'reviewed_by').exclude(status='deleted'),
         request.user, 'attendanceexceptionrequest', 'view'
-    ).order_by('-created_at')[:30]
+    ).order_by('-created_at')
+    pending_exceptions_count = exc_base_qs.filter(status='pending').count()
+    exc_status = request.GET.get('exc_status', '').strip()
+    exc_filtered_qs = exc_base_qs.filter(status=exc_status) if exc_status else exc_base_qs
+    show_exceptions = request.GET.get('show_exceptions') == '1' or bool(request.GET.get('exc_page')) or bool(exc_status)
+
+    from django.core.paginator import Paginator
+    exc_paginator = Paginator(exc_filtered_qs, 10)
+    exc_page_obj = exc_paginator.get_page(request.GET.get('exc_page') or 1)
+
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
-    scoped_emps = get_scoped_queryset(Employee.objects.filter(employment_status='active'), request.user, 'employee', 'view')
     return render(request, 'hr/attendance_list.html', {
         'page_obj': page_obj,
         'employees': scoped_emps,
         'status_choices': AttendanceRecord.STATUS_CHOICES,
         'selected_emp': emp_id,
         'selected_status': status,
-        'start_date': start_str,
-        'end_date': end_str,
+        'date_preset': preset or '',
+        'start_date': start_str or '',
+        'end_date': end_str or '',
+        'search': search,
+        'active_filters': active_filters,
         'my_emp': my_emp,
         'my_today': my_today,
         'my_pending_exceptions': my_pending_exceptions,
-        'scoped_exceptions': scoped_exceptions,
+        'scoped_exceptions': exc_page_obj,
+        'exc_page_obj': exc_page_obj,
+        'pending_exceptions_count': pending_exceptions_count,
+        'total_exceptions_count': exc_base_qs.count(),
+        'exc_status': exc_status,
+        'show_exceptions': show_exceptions,
         'today': today,
         'policy_confirmed': hr_cfg.attendance_policy_confirmed,
         'can_checkin': has_perm_or_admin(request.user, 'hr:attendance/checkin'),
@@ -1161,8 +1448,18 @@ def advances_list(request):
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
     employees = get_scoped_queryset(Employee.objects.filter(employment_status='active'), request.user, 'employee', 'view')
+    from master_data.filter_utils import build_active_filters
+    adv_extra_chips = []
+    if status:
+        adv_extra_chips.append({'label': 'الحالة', 'value': dict(EmployeeAdvance.STATUS_CHOICES).get(status, status), 'param': 'status', 'remove_value': ''})
+    if emp_id and str(emp_id).isdigit():
+        e_obj = employees.filter(pk=int(emp_id)).first()
+        if e_obj:
+            adv_extra_chips.append({'label': 'الموظف', 'value': e_obj.full_name, 'param': 'employee', 'remove_value': ''})
+    active_filters = build_active_filters(search=search, extra_chips=adv_extra_chips)
     return render(request, 'hr/advances_list.html', {
         'page_obj': page_obj,
+        'active_filters': active_filters,
         'vaults': vaults,
         'employees': employees,
         'status_choices': EmployeeAdvance.STATUS_CHOICES,
@@ -1177,15 +1474,24 @@ def advances_list(request):
     })
 
 
-@require_POST
 @require_permission('hr:advances/create')
 def advance_create(request):
-    scoped_emps = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'view')
+    scoped_emps = get_scoped_queryset(Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'), request.user, 'employee', 'view')
+    if request.method == 'GET':
+        return render(request, 'hr/advance_form.html', {
+            'employees': scoped_emps,
+            'payout_modes': EmployeeAdvance.PAYOUT_MODE_CHOICES,
+            'preselected_employee': request.GET.get('employee', '').strip(),
+            'next_url': request.GET.get('next', '').strip(),
+            'can_override_limit': has_perm_or_admin(request.user, 'hr:advances/approve'),
+            'today': timezone.localdate(),
+        })
+    scoped_all = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'view')
     next_url = (request.POST.get('next') or '').strip()
     try:
         emp_id = request.POST.get('employee')
         if emp_id:
-            emp = get_object_or_404(scoped_emps, pk=emp_id)
+            emp = get_object_or_404(scoped_all, pk=emp_id)
         else:
             emp = getattr(request.user, 'employee_profile', None)
             if not emp:
@@ -1277,32 +1583,128 @@ def advance_repay(request, pk):
 
 @require_permission('hr:payroll/view')
 def payroll_list(request):
+    from master_data.filter_utils import build_active_filters
+
     qs = get_scoped_queryset(
         PayrollRun.objects.select_related('fiscal_period', 'approved_by', 'accrual_journal_entry'),
         request.user, 'payrollrun', 'view'
     )
-    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
+    year_str = request.GET.get('year', '').strip()
+    month_str = request.GET.get('month', '').strip()
+    status = request.GET.get('status', '').strip()
+    search = request.GET.get('search', '').strip()
+
+    extra_chips = []
+    if year_str.isdigit():
+        qs = qs.filter(year=int(year_str))
+        extra_chips.append({'label': 'السنة', 'value': year_str, 'param': 'year', 'remove_value': ''})
+    if month_str.isdigit():
+        qs = qs.filter(month=int(month_str))
+        extra_chips.append({'label': 'الشهر', 'value': month_str, 'param': 'month', 'remove_value': ''})
+    if status:
+        qs = qs.filter(status=status)
+        st_lbl = dict(PayrollRun.STATUS_CHOICES).get(status, status)
+        extra_chips.append({'label': 'الحالة', 'value': st_lbl, 'param': 'status', 'remove_value': ''})
+    if search:
+        qs = qs.filter(Q(run_code__icontains=search) | Q(notes__icontains=search))
+
+    active_filters = build_active_filters(search=search, extra_chips=extra_chips)
+    paginator, page_obj = paginate_queryset(request, qs, default_per_page=20)
     today = timezone.localdate()
     return render(request, 'hr/payroll_list.html', {
         'page_obj': page_obj,
         'cur_year': today.year,
         'cur_month': today.month,
+        'years_choices': list(range(today.year - 2, today.year + 2)),
+        'months_choices': list(range(1, 13)),
+        'status_choices': PayrollRun.STATUS_CHOICES,
+        'selected_year': year_str,
+        'selected_month': month_str,
+        'selected_status': status,
+        'search': search,
+        'active_filters': active_filters,
         'can_prepare': has_perm_or_admin(request.user, 'hr:payroll/prepare'),
     })
 
 
-@require_POST
 @require_permission('hr:payroll/prepare')
 def payroll_generate(request):
+    """
+    Dedicated Payroll Generation page (GET readiness summary + POST draft generation).
+    Approved Decision 3 (A): Always creates a DRAFT PayrollRun, never auto-approves.
+    """
+    from hr.models import EmployeeAdjustment
+    today = timezone.localdate()
     try:
-        year = int(request.POST.get('year'))
-        month = int(request.POST.get('month'))
-        run = PayrollService.generate_payroll_run(year=year, month=month, actor=request.user, notes=request.POST.get('notes', ''), request=request)
-        messages.success(request, f"تم إنشاء مسودة كشف المرتبات {run.run_code} بنجاح.")
-        return redirect('hr_payroll_detail', pk=run.pk)
-    except (ValidationError, ValueError, TypeError) as exc:
-        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect('hr_payroll_list')
+        year = int(request.POST.get('year') or request.GET.get('year') or today.year)
+    except (TypeError, ValueError):
+        year = today.year
+    try:
+        month = int(request.POST.get('month') or request.GET.get('month') or today.month)
+    except (TypeError, ValueError):
+        month = today.month
+
+    if request.method == 'POST':
+        try:
+            run = PayrollService.generate_payroll_run(
+                year=year,
+                month=month,
+                actor=request.user,
+                notes=request.POST.get('notes', ''),
+                request=request,
+            )
+            messages.success(
+                request,
+                f"تم إنشاء مسودة كشف المرتبات {run.run_code} بنجاح (الحالة: مسودة — يرجى المراجعة ثم الاعتماد اليدوي لترحيل القيد المحاسبي).",
+            )
+            return redirect('hr_payroll_detail', pk=run.pk)
+        except (ValidationError, ValueError, TypeError) as exc:
+            messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+
+    # Pre-generation readiness summary
+    import calendar
+    from django.db.models import Sum
+    last_day = calendar.monthrange(year, month)[1]
+    period_start = date(year, month, 1)
+    period_end = date(year, month, last_day)
+
+    active_emps = get_scoped_queryset(
+        Employee.objects.filter(employment_status__in=('active', 'on_leave')),
+        request.user, 'employee', 'view',
+    )
+    active_emp_count = active_emps.count()
+    est_totals = active_emps.aggregate(
+        basic=Sum('basic_salary'),
+        allowances=Sum('default_allowances'),
+    )
+    existing_run = PayrollRun.objects.filter(year=year, month=month).exclude(status='reversed').first()
+    pending_adjustments_count = get_scoped_queryset(
+        EmployeeAdjustment.objects.filter(status='pending', effective_date__gte=period_start, effective_date__lte=period_end),
+        request.user, 'employeeadjustment', 'view',
+    ).count()
+    pending_leaves_count = get_scoped_queryset(
+        LeaveRequest.objects.filter(status='pending', start_date__lte=period_end, end_date__gte=period_start),
+        request.user, 'leaverequest', 'view',
+    ).count()
+    pending_advances_count = get_scoped_queryset(
+        EmployeeAdvance.objects.filter(status='pending'),
+        request.user, 'employeeadvance', 'view',
+    ).count()
+
+    return render(request, 'hr/payroll_generate.html', {
+        'year': year,
+        'month': month,
+        'period_start': period_start,
+        'period_end': period_end,
+        'years_choices': list(range(today.year - 2, today.year + 2)),
+        'months_choices': list(range(1, 13)),
+        'active_emp_count': active_emp_count,
+        'estimated_gross': (est_totals['basic'] or Decimal('0.00')) + (est_totals['allowances'] or Decimal('0.00')),
+        'existing_run': existing_run,
+        'pending_adjustments_count': pending_adjustments_count,
+        'pending_leaves_count': pending_leaves_count,
+        'pending_advances_count': pending_advances_count,
+    })
 
 
 @require_permission('hr:payroll/view')

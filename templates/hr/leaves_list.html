@@ -8,25 +8,21 @@
       <h1 class="text-xl font-extrabold text-slate-900">إدارة الإجازات</h1>
       <p class="text-xs text-slate-500">يتم استبعاد الجمعة والسبت والعطلات الرسمية تلقائياً، والإجازة العارضة منفصلة (6 أيام سنوياً) مع دعم الاعتماد الجماعي</p>
     </div>
-    {% if can_manage_balances %}
     <div class="erp-hero-actions">
-      <button type="button" onclick="document.getElementById('leaveAdjBalModal').classList.remove('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">تعديل رصيد موظف</button>
+      {% if can_manage_balances %}
+      <a href="{% url 'hr_leaves_balances' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50 min-h-[40px]">
+        <span class="material-symbols-outlined text-base text-brand-600">account_balance</span>
+        <span>أرصدة الإجازات والترحيل</span>
+      </a>
+      {% endif %}
+      {% if can_create %}
+      <a href="{% url 'hr_leave_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs min-h-[40px]">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>طلب إجازة جديد</span>
+      </a>
+      {% endif %}
     </div>
-    {% endif %}
   </div>
-
-  {% if can_create %}
-  <form method="post" enctype="multipart/form-data" action="{% url 'hr_leave_create' %}" class="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-7 gap-2 items-end">
-    {% csrf_token %}
-    <div><label class="mat-like-label">الموظف</label><select name="employee" class="mat-like-control"><option value="">ملفي الشخصي</option>{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
-    <div><label class="mat-like-label">نوع الإجازة</label><select name="leave_type" required class="mat-like-control">{% for lt in leave_types %}<option value="{{ lt.id }}">{{ lt.name }}{% if lt.requires_attachment %} *{% endif %}</option>{% endfor %}</select></div>
-    <div><label class="mat-like-label">من</label><input type="date" name="start_date" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control"></div>
-    <div><label class="mat-like-label">إلى</label><input type="date" name="end_date" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control"></div>
-    <div><label class="mat-like-label">السبب</label><input type="text" name="reason" placeholder="السبب..." class="mat-like-control"></div>
-    <div><label class="mat-like-label">مرفق</label><input type="file" name="attachment" class="mat-like-control pt-1.5 text-[11px]"></div>
-    <button type="submit" class="h-10 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">تقديم الطلب</button>
-  </form>
-  {% endif %}
 
   <!-- Compact Search & Filter Drawer Trigger Toolbar -->
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
@@ -35,7 +31,7 @@
         {% if selected_emp %}<input type="hidden" name="employee" value="{{ selected_emp }}">{% endif %}
         {% if selected_lt %}<input type="hidden" name="leave_type" value="{{ selected_lt }}">{% endif %}
         {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
-        <input type="text" name="search" value="{{ search }}" placeholder="بحث برقم الطلب أو اسم الموظف أو السبب..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_leaves" placeholder="بحث برقم الطلب أو اسم الموظف أو السبب..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>
@@ -43,10 +39,12 @@
         {% if selected_emp or selected_lt or selected_status or search %}
         <a href="{% url 'hr_leaves_list' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100">مسح الفلاتر</a>
         {% endif %}
-        {% include 'components/filter_drawer_toggle.html' %}
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
       </div>
     </div>
   </div>
+
+  {% include 'components/active_filters.html' %}
 
   <!-- Slide-out Filter Drawer -->
   <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
@@ -126,6 +124,9 @@
           <td class="p-3 font-bold">{{ lr.days_count }}</td>
           <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if lr.status == 'approved' %}bg-emerald-50 text-emerald-700{% elif lr.status == 'rejected' %}bg-rose-50 text-rose-700{% elif lr.status == 'cancelled' %}bg-slate-100 text-slate-500{% else %}bg-amber-50 text-amber-700{% endif %}">{{ lr.get_status_display }}</span></td>
           <td class="p-3 flex flex-wrap gap-1">
+            {% if lr.status == 'pending' and can_edit %}
+            <a href="{% url 'hr_leave_edit' lr.pk %}" class="px-2 py-1 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded text-[11px] font-bold">تعديل</a>
+            {% endif %}
             {% if lr.status == 'pending' and can_approve %}
             <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}">{% csrf_token %}<button class="px-2 py-1 bg-emerald-600 text-white rounded text-[11px] font-bold">اعتماد</button></form>
             <form method="post" action="{% url 'hr_leave_action' lr.pk 'reject' %}">{% csrf_token %}<button class="px-2 py-1 bg-rose-600 text-white rounded text-[11px] font-bold">رفض</button></form>
@@ -180,22 +181,6 @@
         {% endfor %}
       </div>
     </div>
-    {% endif %}
-
-    {% if can_manage_balances and carryover_types %}
-    <form method="post" action="{% url 'hr_leave_carryover' %}" class="bg-white p-4 rounded-xl border border-slate-200 space-y-3">
-      {% csrf_token %}
-      <div><h2 class="font-bold text-sm text-slate-800">ترحيل رصيد الإجازات السنوية يدوياً</h2></div>
-      <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        <div><label class="mat-like-label">الموظف</label><select name="employee" required class="mat-like-control">{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
-        <div><label class="mat-like-label">النوع</label><select name="leave_type" required class="mat-like-control">{% for lt in carryover_types %}<option value="{{ lt.id }}">{{ lt.name }}</option>{% endfor %}</select></div>
-        <div><label class="mat-like-label">الأيام</label><input type="number" step="0.5" min="0.5" name="days" required class="mat-like-control"></div>
-        <div><label class="mat-like-label">من سنة</label><input type="number" name="from_year" value="{{ cur_year|add:'-1' }}" required class="mat-like-control"></div>
-        <div><label class="mat-like-label">إلى سنة</label><input type="number" name="to_year" value="{{ cur_year }}" required class="mat-like-control"></div>
-        <div><label class="mat-like-label">ملاحظات</label><input type="text" name="notes" class="mat-like-control"></div>
-      </div>
-      <div class="flex justify-end"><button type="submit" class="px-4 py-2 rounded-lg bg-slate-800 text-white text-xs font-bold">اعتماد الترحيل</button></div>
-    </form>
     {% endif %}
   </div>
 </div>

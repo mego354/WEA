@@ -1,0 +1,270 @@
+{% extends 'layouts/base.html' %}
+
+{% block title %}{% if is_edit %}تعديل {{ entity_label }}{% else %}إضافة {{ entity_label }} جديد{% endif %}{% endblock %}
+
+{% block breadcrumb %}
+<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<a href="{% url 'hr_settings' %}?tab={{ back_tab }}" class="hover:text-brand-600 transition-colors">إعدادات الموارد البشرية</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<span class="font-bold text-slate-900">{% if is_edit %}تعديل {{ entity_label }}{% else %}إضافة {{ entity_label }}{% endif %}</span>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-3xl mx-auto space-y-5">
+  <div class="flex items-center gap-3 pb-4 border-b border-slate-200">
+    <a href="{% url 'hr_settings' %}?tab={{ back_tab }}" class="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 transition-colors">
+      <span class="material-symbols-outlined text-lg">arrow_forward</span>
+    </a>
+    <div>
+      <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">{% if is_edit %}تعديل {{ entity_label }}{% else %}إضافة {{ entity_label }} جديد{% endif %}</h1>
+      <p class="text-xs sm:text-sm text-slate-500 mt-0.5">إعدادات الموارد البشرية — التعديلات تُحفظ بسجل تدقيق ولا تُغيّر السجلات التاريخية المعتمدة</p>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-7 shadow-sm">
+    <form method="POST" class="space-y-5">
+      {% csrf_token %}
+
+      {% if entity == 'leave_types' %}
+      <input type="hidden" name="section" value="leave_type_save">
+      {% if obj %}<input type="hidden" name="lt_id" value="{{ obj.pk }}">{% endif %}
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الكود <span class="text-rose-500">*</span></label>
+          <input type="text" name="code" value="{{ obj.code|default:'' }}" required placeholder="annual / casual" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم نوع الإجازة <span class="text-rose-500">*</span></label>
+          <input type="text" name="name" value="{{ obj.name|default:'' }}" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الرصيد الافتراضي (أيام)</label>
+          <input type="text" name="default_annual_quota" value="{{ obj.default_annual_quota|default:'0.0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">يُخصم من رصيد نوع آخر (اختياري)</label>
+          <select name="deducts_from_parent_type" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            <option value="">رصيد مستقل</option>
+            {% for lt in leave_types %}<option value="{{ lt.id }}" {% if obj and obj.deducts_from_parent_type_id == lt.id %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى المتصل (أيام)</label>
+          <input type="number" name="max_consecutive_days" value="{{ obj.max_consecutive_days|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">أدنى أشهر خدمة</label>
+          <input type="number" name="min_service_months_to_use" value="{{ obj.min_service_months_to_use|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">حد مرات الاستخدام بالخدمة</label>
+          <input type="number" name="max_occurrences_career" value="{{ obj.max_occurrences_career|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">حد الترحيل (أيام)</label>
+          <input type="text" name="max_carryover_days" value="{{ obj.max_carryover_days|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-4 pt-2 border-t border-slate-100 text-xs font-bold text-slate-700">
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_paid" {% if not obj or obj.is_paid %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مدفوعة الأجر</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_carry_over" {% if obj and obj.allow_carry_over %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> تقبل الترحيل</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="requires_attachment" {% if obj and obj.requires_attachment %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> تتطلب مرفق</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="counts_weekends_and_holidays" {% if obj and obj.counts_weekends_and_holidays %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> تحتسب العطلات ضمن المدة</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مفعلة</label>
+      </div>
+
+      {% elif entity == 'rules' %}
+      <input type="hidden" name="section" value="rule_save">
+      {% if obj %}<input type="hidden" name="rule_id" value="{{ obj.pk }}">{% endif %}
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">نوع الإجازة <span class="text-rose-500">*</span></label>
+          <select name="leave_type" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            {% for lt in leave_types %}<option value="{{ lt.id }}" {% if obj and obj.leave_type_id == lt.id %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الشريحة <span class="text-rose-500">*</span></label>
+          <input type="text" name="name" value="{{ obj.name|default:'' }}" required placeholder="مثال: أقل من سنتين" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">أدنى سنوات خبرة</label>
+          <input type="text" name="min_service_years" value="{{ obj.min_service_years|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">أقصى سنوات خبرة (حصري)</label>
+          <input type="text" name="max_service_years" value="{{ obj.max_service_years|default:'' }}" placeholder="فارغ = مفتوح" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الأيام السنوية <span class="text-rose-500">*</span></label>
+          <input type="text" name="annual_days" value="{{ obj.annual_days|default:'21.0' }}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">أدنى عمر (اختياري)</label>
+          <input type="number" name="min_age_years" value="{{ obj.min_age_years|default:'' }}" placeholder="مثال: 50" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">ساري من تاريخ <span class="text-rose-500">*</span></label>
+          <input type="date" name="effective_from" value="{% if obj %}{{ obj.effective_from|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الأولوية</label>
+          <input type="number" name="priority" value="{{ obj.priority|default:'10' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-4 pt-2 border-t border-slate-100 text-xs font-bold text-slate-700">
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="prorate_on_join" {% if not obj or obj.prorate_on_join %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> احتساب نسبي للمعينين خلال السنة</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="requires_disability_flag" {% if obj and obj.requires_disability_flag %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> خاص بذوي الإعاقة</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مفعلة</label>
+      </div>
+
+      {% elif entity == 'holidays' %}
+      <input type="hidden" name="section" value="holiday_save">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم العطلة الرسمية <span class="text-rose-500">*</span></label>
+          <input type="text" name="name" value="{{ obj.name|default:'' }}" required placeholder="مثال: عيد الفطر المبارك" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">التاريخ <span class="text-rose-500">*</span></label>
+          <input type="date" name="date" value="{% if obj %}{{ obj.date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+      </div>
+
+      {% elif entity == 'schedules' %}
+      <input type="hidden" name="section" value="schedule_save">
+      {% if obj %}<input type="hidden" name="ws_id" value="{{ obj.pk }}">{% endif %}
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم جدول العمل <span class="text-rose-500">*</span></label>
+          <input type="text" name="name" value="{{ obj.name|default:'' }}" required placeholder="مثال: الوردية الصباحية - المكتب" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">بداية العمل <span class="text-rose-500">*</span></label>
+          <input type="time" name="start_time" value="{% if obj %}{{ obj.start_time|time:'H:i' }}{% else %}09:00{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">نهاية العمل <span class="text-rose-500">*</span></label>
+          <input type="time" name="end_time" value="{% if obj %}{{ obj.end_time|time:'H:i' }}{% else %}17:00{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">مدة الراحة (دقائق)</label>
+          <input type="number" min="0" max="480" name="break_minutes" value="{{ obj.break_minutes|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">ساعات العمل القياسية</label>
+          <input type="number" step="0.25" min="1" max="24" name="standard_work_hours" value="{{ obj.standard_work_hours|default:'8.00' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">سماح التأخير (دقائق)</label>
+          <input type="number" min="0" name="grace_minutes" value="{{ obj.grace_minutes|default:'15' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">سماح الانصراف المبكر (دقائق)</label>
+          <input type="number" min="0" name="early_departure_grace_minutes" value="{{ obj.early_departure_grace_minutes|default:'15' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">أيام العمل الأسبوعية <span class="text-rose-500">*</span></label>
+        <div class="flex flex-wrap gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs font-bold text-slate-700">
+          {% for wd_val, wd_lbl in weekday_choices %}
+          <label class="inline-flex items-center gap-1.5 cursor-pointer">
+            <input type="checkbox" name="working_days" value="{{ wd_val }}" class="rounded border-slate-300 text-brand-600"
+                   {% if obj %}{% if wd_val in obj.working_days %}checked{% endif %}{% else %}{% if wd_val == 6 or wd_val == 0 or wd_val == 1 or wd_val == 2 or wd_val == 3 %}checked{% endif %}{% endif %}>
+            <span>{{ wd_lbl }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-4 pt-2 border-t border-slate-100 text-xs font-bold text-slate-700">
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_overnight" {% if obj and obj.is_overnight %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> وردية ليلية (تمتد لليوم التالي)</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="require_gps" {% if obj and obj.require_gps %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> إلزام GPS</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_default" {% if obj and obj.is_default %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> جدول افتراضي</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مفعل</label>
+      </div>
+
+      {% elif entity == 'branches' %}
+      <input type="hidden" name="section" value="branch_save">
+      {% if obj %}<input type="hidden" name="branch_id" value="{{ obj.pk }}">{% endif %}
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">كود الفرع <span class="text-rose-500">*</span></label>
+          <input type="text" name="code" value="{{ obj.code|default:'' }}" required placeholder="HQ-CAIRO" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الفرع <span class="text-rose-500">*</span></label>
+          <input type="text" name="name" value="{{ obj.name|default:'' }}" required placeholder="المقر الرئيسي" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">المحافظة</label>
+          <select name="area" data-smart-select="true" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            <option value="">-- بدون --</option>
+            {% for a in governorates %}<option value="{{ a.id }}" {% if obj and obj.area_id == a.id %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الخط / المنطقة الفرعية</label>
+          <select name="brick" data-smart-select="true" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            <option value="">-- بدون --</option>
+            {% for b in bricks %}<option value="{{ b.id }}" {% if obj and obj.brick_id == b.id %}selected{% endif %}>{{ b.parent.name }} — {{ b.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">العنوان</label>
+          <input type="text" name="address" id="br-address" value="{{ obj.address|default:'' }}" placeholder="ابحث على الخريطة أو أدخل العنوان" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">نطاق GPS (متر)</label>
+          <input type="number" min="10" name="gps_tolerance_meters" value="{{ obj.gps_tolerance_meters|default:'' }}" placeholder="افتراضي: {{ hr_cfg.default_attendance_gps_tolerance_m }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+      </div>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">تحديد موقع الفرع على الخريطة <span class="text-rose-500">*</span></label>
+        {% include 'components/location_picker.html' with picker_id='branch_loc' lat_name='latitude' lng_name='longitude' initial_lat=obj.latitude|default:'' initial_lng=obj.longitude|default:'' address_input_id='br-address' map_height='280px' can_edit=True %}
+      </div>
+      <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+        <input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600">
+        <span>فرع نشط</span>
+      </label>
+
+      {% elif entity == 'salaries' %}
+      <input type="hidden" name="section" value="role_salary_save">
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الدور الوظيفي <span class="text-rose-500">*</span></label>
+          <select name="role" required data-smart-select="true" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            {% for r in roles %}<option value="{{ r.id }}" {% if obj and obj.role_id == r.id %}selected{% endif %}>{{ r.display_name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الراتب الأساسي (ج.م) <span class="text-rose-500">*</span></label>
+          <input type="number" step="0.01" min="0" name="default_basic_salary" value="{{ obj.default_basic_salary|default:'' }}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">البدلات الافتراضية (ج.م)</label>
+          <input type="number" step="0.01" min="0" name="default_allowances" value="{{ obj.default_allowances|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">خصم الموبايل الافتراضي (ج.م)</label>
+          <input type="number" step="0.01" min="0" name="default_mobile_deduction" value="{{ obj.default_mobile_deduction|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">خصم التأمينات الافتراضي (ج.م)</label>
+          <input type="number" step="0.01" min="0" name="default_insurance_deduction" value="{{ obj.default_insurance_deduction|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+      </div>
+      <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+        <input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600">
+        <span>نشط</span>
+      </label>
+      {% endif %}
+
+      <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
+        <a href="{% url 'hr_settings' %}?tab={{ back_tab }}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors">إلغاء</a>
+        <button type="submit" class="px-6 py-2.5 bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold rounded-xl shadow-xs transition-colors">حفظ التغييرات</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

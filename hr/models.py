@@ -73,11 +73,22 @@ class JobTitle(models.Model):
         return self.title
 
 
+def default_working_days():
+    """Egyptian default working days: Sun(6), Mon(0), Tue(1), Wed(2), Thu(3)."""
+    return [6, 0, 1, 2, 3]
+
+
 class WorkSchedule(models.Model):
     """Configurable workday schedule for office and field employees (Blocker 2 configurable policy)."""
     name = models.CharField(max_length=120, unique=True, verbose_name="اسم جدول العمل")
     start_time = models.TimeField(default=time(9, 0), verbose_name="وقت بداية العمل")
     end_time = models.TimeField(default=time(17, 0), verbose_name="وقت نهاية العمل")
+    working_days = models.JSONField(
+        default=default_working_days,
+        verbose_name="أيام العمل الأسبوعية (0=الإثنين..6=الأحد)",
+    )
+    break_minutes = models.PositiveSmallIntegerField(default=0, verbose_name="مدة الراحة (دقائق)")
+    is_overnight = models.BooleanField(default=False, verbose_name="وردية ليلية (تمتد لليوم التالي)")
     grace_minutes = models.PositiveSmallIntegerField(default=15, verbose_name="فترة السماح للتأخير (دقائق)")
     early_departure_grace_minutes = models.PositiveSmallIntegerField(default=15, verbose_name="سماح الانصراف المبكر (دقائق)")
     min_half_day_hours = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal('4.00'), verbose_name="الحد الأدنى لنصف يوم (ساعات)")
@@ -91,8 +102,19 @@ class WorkSchedule(models.Model):
         verbose_name_plural = "جداول ومواعيد العمل"
         ordering = ['-is_default', 'name']
 
+    def is_working_day(self, w_date) -> bool:
+        days = self.working_days if isinstance(self.working_days, list) and self.working_days else default_working_days()
+        return w_date.weekday() in days
+
+    def working_days_display_ar(self) -> str:
+        day_names = {6: 'الأحد', 0: 'الإثنين', 1: 'الثلاثاء', 2: 'الأربعاء', 3: 'الخميس', 4: 'الجمعة', 5: 'السبت'}
+        days = self.working_days if isinstance(self.working_days, list) and self.working_days else default_working_days()
+        order = [6, 0, 1, 2, 3, 4, 5]
+        return '، '.join(day_names[d] for d in order if d in days)
+
     def __str__(self):
-        return f"{self.name} ({self.start_time.strftime('%H:%M')} - {self.end_time.strftime('%H:%M')})"
+        overnight_tag = ' (ليلي)' if self.is_overnight else ''
+        return f"{self.name} ({self.start_time.strftime('%H:%M')} - {self.end_time.strftime('%H:%M')}){overnight_tag}"
 
 
 class HRSettings(models.Model):
@@ -478,6 +500,35 @@ class RoleSalaryDefault(models.Model):
         return f"{self.role.display_name}: {self.default_basic_salary:,.2f} ج.م"
 
 
+class EmployeeWorkScheduleHistory(models.Model):
+    """Effective-dated work schedule assignment history per employee (never rewrites historical attendance)."""
+    employee = models.ForeignKey(
+        Employee, on_delete=models.CASCADE, related_name='schedule_history', verbose_name="الموظف"
+    )
+    schedule = models.ForeignKey(
+        WorkSchedule, on_delete=models.PROTECT, related_name='employee_assignments', verbose_name="جدول العمل"
+    )
+    effective_from = models.DateField(db_index=True, verbose_name="تاريخ بدء السريان")
+    effective_to = models.DateField(null=True, blank=True, db_index=True, verbose_name="تاريخ انتهاء السريان")
+    assigned_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="تم التعيين بواسطة"
+    )
+    reason = models.CharField(max_length=255, blank=True, default='', verbose_name="السبب / ملاحظات")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "سجل تعيين جدول عمل"
+        verbose_name_plural = "سجلات تعيين جداول العمل"
+        ordering = ['-effective_from', '-id']
+        indexes = [
+            models.Index(fields=['employee', 'effective_from', 'effective_to'], name='empsched_emp_dates_idx'),
+        ]
+
+    def __str__(self):
+        end_lbl = str(self.effective_to) if self.effective_to else 'مستمر'
+        return f"{self.employee.employee_code} → {self.schedule.name} ({self.effective_from} : {end_lbl})"
+
+
 class EmployeeDocument(models.Model):
     DOCUMENT_TYPES = [
         ('national_id', 'بطاقة الرقم القومي'),
@@ -806,6 +857,16 @@ class AttendanceRecord(models.Model):
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='attendance_records', verbose_name="الموظف")
     work_date = models.DateField(db_index=True, verbose_name="تاريخ العمل")
     schedule = models.ForeignKey(WorkSchedule, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="جدول العمل")
+    schedule_name_snapshot = models.CharField(max_length=120, blank=True, default='', verbose_name="اسم جدول العمل وقت التسجيل")
+    schedule_start_time_snapshot = models.TimeField(null=True, blank=True, verbose_name="وقت بداية الوردية وقت التسجيل")
+    schedule_end_time_snapshot = models.TimeField(null=True, blank=True, verbose_name="وقت نهاية الوردية وقت التسجيل")
+    schedule_break_minutes_snapshot = models.PositiveSmallIntegerField(default=0, verbose_name="دقائق الراحة وقت التسجيل")
+    schedule_standard_hours_snapshot = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True, verbose_name="الساعات القياسية وقت التسجيل")
+    schedule_grace_minutes_snapshot = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="سماح التأخير وقت التسجيل")
+    schedule_early_grace_minutes_snapshot = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="سماح الانصراف المبكر وقت التسجيل")
+    schedule_min_half_day_hours_snapshot = models.DecimalField(max_digits=4, decimal_places=2, null=True, blank=True, verbose_name="حد نصف اليوم وقت التسجيل")
+    schedule_is_overnight_snapshot = models.BooleanField(default=False, verbose_name="وردية ليلية وقت التسجيل")
+    schedule_working_days_snapshot = models.JSONField(default=list, blank=True, verbose_name="أيام العمل وقت التسجيل")
     check_in_at = models.DateTimeField(null=True, blank=True, verbose_name="وقت الحضور الفعلي")
     check_out_at = models.DateTimeField(null=True, blank=True, verbose_name="وقت الانصراف الفعلي")
     check_in_lat = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)

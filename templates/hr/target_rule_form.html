@@ -1,0 +1,103 @@
+{% extends 'layouts/base.html' %}
+
+{% block title %}{% if is_edit %}تعديل قاعدة هدف: {{ rule.name }}{% else %}إضافة قاعدة هدف مبيعات{% endif %}{% endblock %}
+
+{% block breadcrumb %}
+<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<a href="{% url 'hr_targets_list' %}" class="hover:text-brand-600 transition-colors">الأهداف والحوافز</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<span class="font-bold text-slate-900">{% if is_edit %}تعديل القاعدة{% else %}قاعدة هدف جديدة{% endif %}</span>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-2xl mx-auto space-y-5">
+  <div class="flex items-center gap-3 pb-4 border-b border-slate-200">
+    <a href="{% url 'hr_targets_list' %}" class="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 transition-colors">
+      <span class="material-symbols-outlined text-lg">arrow_forward</span>
+    </a>
+    <div>
+      <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">{% if is_edit %}تعديل قاعدة هدف: {{ rule.name }}{% else %}إضافة قاعدة هدف مبيعات لدور{% endif %}</h1>
+      <p class="text-xs sm:text-sm text-slate-500 mt-0.5">تحديد معيار الإنجاز وشروط احتساب الحافز من الطلبات الفعلية</p>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-7 shadow-sm">
+    <form method="POST" action="{% if is_edit %}{% url 'hr_target_rule_edit' rule.pk %}{% else %}{% url 'hr_target_rule_create' %}{% endif %}" class="space-y-5">
+      {% csrf_token %}
+      {% if rule %}<input type="hidden" name="rule_id" value="{{ rule.pk }}">{% endif %}
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم القاعدة <span class="text-rose-500">*</span></label>
+          <input type="text" name="name" value="{{ rule.name|default:'' }}" required placeholder="هدف المندوبين الشهري" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الدور الوظيفي <span class="text-rose-500">*</span></label>
+          <select name="role" required data-smart-select="true" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            {% for r in roles %}
+            <option value="{{ r.pk }}" {% if rule and rule.role_id == r.pk %}selected{% endif %}>{{ r.display_name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">معيار الإنجاز <span class="text-rose-500">*</span></label>
+          <select name="metric_mode" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            {% for val, label in metric_modes %}
+            <option value="{{ val }}" {% if rule and rule.metric_mode == val %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">طريقة حساب الحافز <span class="text-rose-500">*</span></label>
+          <select name="incentive_calc_type" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            {% for val, label in calc_types %}
+            <option value="{{ val }}" {% if rule and rule.incentive_calc_type == val %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الهدف (عدد الطلبات)</label>
+          <input type="number" name="target_orders_count" value="{{ rule.target_orders_count|default:0 }}" min="0" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الهدف (قيمة المبيعات ج.م)</label>
+          <input type="number" step="0.01" name="target_orders_value" value="{{ rule.target_orders_value|default:0 }}" min="0" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">قيمة / نسبة الحافز <span class="text-rose-500">*</span></label>
+          <input type="number" step="0.01" name="incentive_value" value="{{ rule.incentive_value|default:'' }}" required min="0" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى للحافز (اختياري)</label>
+          <input type="number" step="0.01" name="max_incentive_cap" value="{{ rule.max_incentive_cap|default:'' }}" min="0" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">سارية من <span class="text-rose-500">*</span></label>
+          <input type="date" name="effective_from" value="{% if rule %}{{ rule.effective_from|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">سارية حتى (اختياري)</label>
+          <input type="date" name="effective_to" value="{% if rule and rule.effective_to %}{{ rule.effective_to|date:'Y-m-d' }}{% endif %}" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-6 pt-1">
+        <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
+          <input type="checkbox" name="deduct_returns" {% if not rule or rule.deduct_returns %}checked{% endif %} class="w-4 h-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
+          <span>خصم المرتجعات من إجمالي المبيعات</span>
+        </label>
+        <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700">
+          <input type="checkbox" name="is_active" {% if not rule or rule.is_active %}checked{% endif %} class="w-4 h-4 rounded border-slate-300 text-brand-600 focus:ring-brand-500">
+          <span>قاعدة نشطة</span>
+        </label>
+      </div>
+
+      <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
+        <a href="{% url 'hr_targets_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors">إلغاء</a>
+        <button type="submit" class="px-6 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors">{% if is_edit %}حفظ التعديلات{% else %}حفظ القاعدة{% endif %}</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

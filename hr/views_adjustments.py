@@ -66,8 +66,22 @@ def adjustments_list(request):
         Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'),
         request.user, 'employee', 'manage'
     )
+    from master_data.filter_utils import build_active_filters
+    adj_extra_chips = []
+    if adj_type:
+        adj_extra_chips.append({'label': 'النوع', 'value': dict(EmployeeAdjustment.ADJUSTMENT_TYPES).get(adj_type, adj_type), 'param': 'type', 'remove_value': ''})
+    if status:
+        adj_extra_chips.append({'label': 'الحالة', 'value': dict(EmployeeAdjustment.STATUS_CHOICES).get(status, status), 'param': 'status', 'remove_value': ''})
+    if emp_id and str(emp_id).isdigit():
+        e_obj = employees.filter(pk=int(emp_id)).first()
+        if e_obj:
+            adj_extra_chips.append({'label': 'الموظف', 'value': e_obj.full_name, 'param': 'employee', 'remove_value': ''})
+    if month_str:
+        adj_extra_chips.append({'label': 'الشهر', 'value': month_str, 'param': 'month', 'remove_value': ''})
+    active_filters = build_active_filters(search=search, extra_chips=adj_extra_chips)
     return render(request, 'hr/adjustments_list.html', {
         'page_obj': page_obj,
+        'active_filters': active_filters,
         'paginator': paginator,
         'employees': employees,
         'totals': totals,
@@ -83,9 +97,21 @@ def adjustments_list(request):
     })
 
 
-@require_POST
 @require_permission('hr:adjustments/create')
 def adjustment_create(request):
+    employees = get_scoped_queryset(
+        Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'),
+        request.user, 'employee', 'manage'
+    )
+    if request.method == 'GET':
+        return render(request, 'hr/adjustment_form.html', {
+            'is_edit': False,
+            'adj': None,
+            'employees': employees,
+            'preselected_employee': request.GET.get('employee', '').strip(),
+            'next_url': request.GET.get('next', '').strip(),
+            'today': timezone.localdate(),
+        })
     next_url = request.POST.get('next') or reverse('hr_adjustments_list')
     try:
         emp_qs = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
@@ -114,11 +140,22 @@ def adjustment_create(request):
     return redirect(next_url)
 
 
-@require_POST
 @require_permission('hr:adjustments/create')
 def adjustment_edit(request, pk):
+    adj = get_object_or_404(EmployeeAdjustment.objects.select_related('employee'), pk=pk)
+    if request.method == 'GET':
+        if adj.status != 'pending':
+            messages.error(request, "لا يمكن تعديل حركة غير معلقة.")
+            return redirect('hr_adjustments_list')
+        return render(request, 'hr/adjustment_form.html', {
+            'is_edit': True,
+            'adj': adj,
+            'employees': [adj.employee],
+            'preselected_employee': str(adj.employee_id),
+            'next_url': request.GET.get('next', '').strip(),
+            'today': timezone.localdate(),
+        })
     next_url = request.POST.get('next') or reverse('hr_adjustments_list')
-    adj = get_object_or_404(EmployeeAdjustment, pk=pk)
     try:
         adj_type = request.POST.get('adjustment_type', adj.adjustment_type)
         amt = parse_decimal_input(request.POST.get('amount') or str(adj.amount), required=True)

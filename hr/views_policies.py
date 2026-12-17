@@ -31,9 +31,19 @@ def company_lists_view(request):
             Q(code__icontains=search) | Q(title__icontains=search) | Q(content__icontains=search)
         )
 
+    from master_data.filter_utils import build_active_filters
     categories = CompanyPolicyCategory.objects.filter(is_active=True).order_by('display_order', 'title')
+    pol_extra_chips = []
+    if selected_cat.isdigit():
+        c_obj = CompanyPolicyCategory.objects.filter(pk=int(selected_cat)).first()
+        if c_obj:
+            pol_extra_chips.append({'label': 'التصنيف', 'value': c_obj.title, 'param': 'category', 'remove_value': ''})
+    if show_archived:
+        pol_extra_chips.append({'label': 'عرض المؤرشف', 'value': 'نعم', 'param': 'show_archived', 'remove_value': ''})
+    active_filters = build_active_filters(search=search, extra_chips=pol_extra_chips)
     return render(request, 'hr/company_lists.html', {
         'categories': categories,
+        'active_filters': active_filters,
         'items': items_qs.order_by('category__display_order', 'display_order', 'code'),
         'roles': Role.objects.filter(is_active=True).order_by('display_name'),
         'selected_cat': selected_cat,
@@ -41,6 +51,83 @@ def company_lists_view(request):
         'show_archived': show_archived,
         'can_manage': can_manage,
     })
+
+
+@require_permission('hr:company_lists/manage')
+def company_list_item_create(request):
+    if request.method == 'POST':
+        return company_list_item_save(request)
+    CompanyPolicyService.ensure_default_categories()
+    return render(request, 'hr/policy_item_form.html', {
+        'is_edit': False,
+        'item': None,
+        'selected_role_ids': [],
+        'categories': CompanyPolicyCategory.objects.filter(is_active=True).order_by('display_order', 'title'),
+        'roles': Role.objects.filter(is_active=True).order_by('display_name'),
+    })
+
+
+@require_permission('hr:company_lists/manage')
+def company_list_item_edit(request, pk):
+    item = get_object_or_404(CompanyPolicyItem.objects.prefetch_related('visible_to_roles'), pk=pk)
+    if request.method == 'POST':
+        return company_list_item_save(request)
+    return render(request, 'hr/policy_item_form.html', {
+        'is_edit': True,
+        'item': item,
+        'selected_role_ids': list(item.visible_to_roles.values_list('pk', flat=True)),
+        'categories': CompanyPolicyCategory.objects.filter(is_active=True).order_by('display_order', 'title'),
+        'roles': Role.objects.filter(is_active=True).order_by('display_name'),
+    })
+
+
+@require_permission('hr:company_lists/manage')
+def company_list_categories_view(request):
+    from django.db.models import Count
+    CompanyPolicyService.ensure_default_categories()
+    categories = CompanyPolicyCategory.objects.annotate(
+        items_count=Count('items'),
+    ).order_by('display_order', 'title')
+    return render(request, 'hr/policy_categories.html', {
+        'categories': categories,
+    })
+
+
+@require_permission('hr:company_lists/manage')
+def company_list_category_create(request):
+    if request.method == 'POST':
+        return company_list_category_save(request)
+    return render(request, 'hr/policy_category_form.html', {'is_edit': False, 'cat': None})
+
+
+@require_permission('hr:company_lists/manage')
+def company_list_category_edit(request, pk):
+    cat = get_object_or_404(CompanyPolicyCategory, pk=pk)
+    if request.method == 'POST':
+        return company_list_category_save(request)
+    return render(request, 'hr/policy_category_form.html', {'is_edit': True, 'cat': cat})
+
+
+@require_POST
+@require_permission('hr:company_lists/manage')
+def company_list_category_toggle(request, pk):
+    cat = get_object_or_404(CompanyPolicyCategory, pk=pk)
+    CompanyPolicyService.toggle_category(cat, actor=request.user, request=request)
+    messages.success(request, f"تم {'تفعيل' if cat.is_active else 'تعطيل'} التصنيف ({cat.title}).")
+    return redirect('hr_policy_categories')
+
+
+@require_POST
+@require_permission('hr:company_lists/manage')
+def company_list_category_delete(request, pk):
+    cat = get_object_or_404(CompanyPolicyCategory, pk=pk)
+    try:
+        title = cat.title
+        CompanyPolicyService.delete_category(cat, actor=request.user, request=request)
+        messages.success(request, f"تم حذف التصنيف ({title}) بنجاح.")
+    except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('hr_policy_categories')
 
 
 @require_POST
@@ -84,18 +171,28 @@ def company_list_item_save(request):
 @require_POST
 @require_permission('hr:company_lists/manage')
 def company_list_category_save(request):
+    cat_id = (request.POST.get('cat_id') or '').strip()
     title = (request.POST.get('title') or '').strip()
     icon = (request.POST.get('icon') or 'policy').strip()
     order = int(request.POST.get('display_order') or 0)
-    if not title:
-        messages.error(request, "اسم التصنيف مطلوب.")
-    else:
-        CompanyPolicyCategory.objects.update_or_create(
-            title=title,
-            defaults={'icon': icon, 'display_order': order, 'is_active': True},
-        )
-        messages.success(request, f"تم حفظ التصنيف ({title}).")
-    return redirect('hr_company_lists')
+    is_active = request.POST.get('is_active', 'on') == 'on'
+    try:
+        if cat_id.isdigit():
+            cat = get_object_or_404(CompanyPolicyCategory, pk=int(cat_id))
+            CompanyPolicyService.update_category(
+                cat, title=title, icon=icon, display_order=order, is_active=is_active,
+                actor=request.user, request=request,
+            )
+            messages.success(request, f"تم تحديث التصنيف ({cat.title}) بنجاح.")
+        else:
+            cat = CompanyPolicyService.create_category(
+                title=title, icon=icon, display_order=order,
+                actor=request.user, request=request,
+            )
+            messages.success(request, f"تم إضافة التصنيف ({cat.title}) بنجاح.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('hr_policy_categories')
 
 
 @require_POST

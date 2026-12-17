@@ -1,0 +1,196 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}إدارة أرصدة الإجازات والترحيل السنوي{% endblock %}
+{% block breadcrumb %}
+<a href="{% url 'hr_leaves_list' %}" class="hover:underline">الإجازات</a>
+<span class="mx-1">/</span>
+<span class="font-bold text-slate-800">أرصدة الإجازات والترحيل</span>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">إدارة أرصدة الإجازات والترحيل السنوي</h1>
+      <p class="text-xs text-slate-500 mt-0.5">مراجعة أرصدة الموظفين، تنفيذ الترحيل اليدوي السنوي، وتسجيل تسويات الرصيد بسجل تدقيق كامل</p>
+    </div>
+    <a href="{% url 'hr_leaves_list' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
+      <span class="material-symbols-outlined text-base">arrow_forward</span>
+      <span>عودة لطلبات الإجازات</span>
+    </a>
+  </div>
+
+  <!-- Management Operations Cards -->
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 text-xs">
+    {% if carryover_types %}
+    <form method="post" action="{% url 'hr_leave_carryover' %}" class="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'hr_leaves_balances' %}?year={{ year }}">
+      <div class="flex items-center gap-2 border-b border-slate-100 pb-2">
+        <span class="material-symbols-outlined text-brand-600 text-lg">move_down</span>
+        <h2 class="font-extrabold text-sm text-slate-900">ترحيل رصيد الإجازات السنوية يدوياً</h2>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div>
+          <label class="mat-like-label">الموظف *</label>
+          <select name="employee" required data-smart-select="true" class="mat-like-control">
+            <option value="">-- اختر الموظف --</option>
+            {% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }} ({{ e.employee_code }})</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">نوع الإجازة *</label>
+          <select name="leave_type" required class="mat-like-control">
+            {% for lt in carryover_types %}<option value="{{ lt.id }}">{{ lt.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">عدد الأيام المرحلة *</label>
+          <input type="number" step="0.5" min="0.5" name="days" required class="mat-like-control" dir="ltr">
+        </div>
+        <div class="grid grid-cols-2 gap-2">
+          <div>
+            <label class="mat-like-label">من سنة</label>
+            <input type="number" name="from_year" value="{{ year|add:'-1' }}" required class="mat-like-control" dir="ltr">
+          </div>
+          <div>
+            <label class="mat-like-label">إلى سنة</label>
+            <input type="number" name="to_year" value="{{ year }}" required class="mat-like-control" dir="ltr">
+          </div>
+        </div>
+        <div class="sm:col-span-2">
+          <label class="mat-like-label">ملاحظات / سبب الترحيل</label>
+          <input type="text" name="notes" placeholder="موافقة الإدارة على ترحيل الرصيد..." class="mat-like-control">
+        </div>
+      </div>
+      <div class="flex justify-end">
+        <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800">اعتماد الترحيل السنوي</button>
+      </div>
+    </form>
+    {% endif %}
+
+    <form method="post" action="{% url 'hr_leave_balance_adjust' %}" class="bg-white p-4 rounded-2xl border border-slate-200 space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'hr_leaves_balances' %}?year={{ year }}">
+      <div class="flex items-center gap-2 border-b border-slate-100 pb-2">
+        <span class="material-symbols-outlined text-brand-600 text-lg">tune</span>
+        <h2 class="font-extrabold text-sm text-slate-900">تسوية رصيد إجازة (إضافة / خصم)</h2>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div>
+          <label class="mat-like-label">الموظف *</label>
+          <select name="employee" required data-smart-select="true" class="mat-like-control">
+            <option value="">-- اختر الموظف --</option>
+            {% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }} ({{ e.employee_code }})</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">نوع الإجازة *</label>
+          <select name="leave_type" required class="mat-like-control">
+            {% for lt in leave_types %}<option value="{{ lt.id }}">{{ lt.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">السنة *</label>
+          <input type="number" name="year" value="{{ year }}" required class="mat-like-control" dir="ltr">
+        </div>
+        <div>
+          <label class="mat-like-label">قيمة التسوية (+ إضافة / - خصم) *</label>
+          <input type="number" step="0.5" name="delta_days" required placeholder="مثال: 2 أو -1" class="mat-like-control" dir="ltr">
+        </div>
+        <div class="sm:col-span-2">
+          <label class="mat-like-label">سبب التسوية *</label>
+          <input type="text" name="reason" required placeholder="توضيح سبب تعديل الرصيد..." class="mat-like-control">
+        </div>
+      </div>
+      <div class="flex justify-end">
+        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 text-white font-bold hover:bg-brand-700">حفظ التسوية</button>
+      </div>
+    </form>
+  </div>
+
+  <!-- Filter Balances -->
+  <form method="GET" class="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-end gap-2.5 text-xs">
+    <div>
+      <label class="mat-like-label">السنة</label>
+      <input type="number" name="year" value="{{ year }}" class="mat-like-control w-28" dir="ltr">
+    </div>
+    <div class="min-w-[200px]">
+      <label class="mat-like-label">الموظف</label>
+      <select name="employee" data-smart-select="true" class="mat-like-control">
+        <option value="">كل الموظفين</option>
+        {% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}
+      </select>
+    </div>
+    <div class="min-w-[160px]">
+      <label class="mat-like-label">نوع الإجازة</label>
+      <select name="leave_type" class="mat-like-control">
+        <option value="">كل الأنواع</option>
+        {% for lt in leave_types %}<option value="{{ lt.id }}" {% if selected_leave_type == lt.id|stringformat:'s' %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}
+      </select>
+    </div>
+    <button type="submit" class="h-10 px-4 rounded-xl bg-slate-900 text-white font-bold">عرض الأرصدة</button>
+  </form>
+
+  <!-- Balances Table -->
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-xs text-right">
+      <thead class="bg-slate-50 text-slate-500 border-b border-slate-200">
+        <tr>
+          <th class="p-3">الموظف</th>
+          <th class="p-3">نوع الإجازة</th>
+          <th class="p-3">المستحق</th>
+          <th class="p-3">مرحل</th>
+          <th class="p-3">تسويات</th>
+          <th class="p-3">مستخدم</th>
+          <th class="p-3">محجوز (معلق)</th>
+          <th class="p-3">المتاح الفعلي</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for b in page_obj %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-bold text-slate-900">{{ b.employee.full_name }} <span class="text-slate-400 font-mono">({{ b.employee.employee_code }})</span></td>
+          <td class="p-3">{{ b.leave_type.name }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ b.entitled_days }}</td>
+          <td class="p-3 font-mono text-indigo-700" dir="ltr">{{ b.carried_over_days }}</td>
+          <td class="p-3 font-mono" dir="ltr">{{ b.adjustment_days }}</td>
+          <td class="p-3 font-mono text-rose-700" dir="ltr">{{ b.used_days }}</td>
+          <td class="p-3 font-mono text-amber-700" dir="ltr">{{ b.pending_days }}</td>
+          <td class="p-3 font-mono font-extrabold text-emerald-700" dir="ltr">{{ b.available_days }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد أرصدة مطابقة.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% include 'components/pagination.html' with page_obj=page_obj %}
+
+  <!-- Recent Ledger -->
+  {% if ledger_rows %}
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <div class="p-3 font-extrabold text-xs text-slate-800 border-b bg-slate-50/70">آخر حركات سجل الأرصدة (Ledger)</div>
+    <table class="w-full text-xs text-right">
+      <thead class="bg-slate-50 text-slate-500 border-b">
+        <tr><th class="p-2.5">التاريخ</th><th class="p-2.5">الموظف</th><th class="p-2.5">النوع</th><th class="p-2.5">الحركة</th><th class="p-2.5">الأيام</th><th class="p-2.5">السبب / ملاحظات</th></tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for lg in ledger_rows %}
+        <tr>
+          <td class="p-2.5 font-mono text-slate-500" dir="ltr">{{ lg.created_at|date:'Y-m-d H:i' }}</td>
+          <td class="p-2.5 font-bold">{{ lg.balance.employee.full_name }}</td>
+          <td class="p-2.5">{{ lg.balance.leave_type.name }}</td>
+          <td class="p-2.5">{{ lg.get_entry_type_display }}</td>
+          <td class="p-2.5 font-mono font-bold" dir="ltr">{{ lg.days_delta }}</td>
+          <td class="p-2.5 text-slate-600">{{ lg.notes|default:'-' }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

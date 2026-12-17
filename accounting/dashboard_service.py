@@ -36,7 +36,7 @@ from django.utils import timezone
 
 from accounts.permissions import get_scoped_queryset, has_perm_or_admin
 from accounts.scope_service import ScopeResolutionService
-from accounting.models import ExpenseVoucher, VendorBill
+from accounting.models import ExpenseVoucher
 from activities.models import Agreement
 from hr.models import EmployeeAdvance, PayrollDisbursement, PayrollEntry, PayrollRun
 from master_data.date_filter_utils import resolve_date_range
@@ -103,9 +103,14 @@ class FinancialDashboardService:
         if not end_date:
             end_date = today
 
-        selected_area_ids, selected_brick_ids, allowed_areas, allowed_bricks = resolve_scoped_area_brick_filters(
-            request, 'contacts'
+        selected_area_ids, selected_brick_ids, selected_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
+            request,
+            'contacts',
+            area_params=('main_area', 'area_id', 'governorate'),
+            brick_params=('brick', 'brick_id'),
         )
+        allowed_areas = list(ScopeResolutionService.get_scoped_choices(user, 'governorates', 'contacts', 'view'))
+        allowed_bricks = list(ScopeResolutionService.get_scoped_choices(user, 'bricks', 'contacts', 'view'))
 
         authorized_sources = cls.get_authorized_sources(user)
         raw_sources = [s.strip() for s in request.GET.getlist('source') if s.strip()]
@@ -114,10 +119,79 @@ class FinancialDashboardService:
         else:
             active_sources = list(authorized_sources)
 
-        resp_user_ids = _parse_int_list(request.GET.getlist('responsible_user'))
-        vault_ids = _parse_int_list(request.GET.getlist('vault'))
+        # Server-side DataScope validation for responsible_user & vault IDs
+        scoped_users = list(ScopeResolutionService.get_scoped_choices(user, 'users', 'accounting', 'view'))
+        scoped_user_map = {u.id: u for u in scoped_users}
+        raw_resp_ids = _parse_int_list(request.GET.getlist('responsible_user'))
+        if raw_resp_ids:
+            valid_resp_ids = [uid for uid in raw_resp_ids if uid in scoped_user_map]
+            resp_user_ids = valid_resp_ids if valid_resp_ids else [-1]
+        else:
+            resp_user_ids = []
+
+        scoped_vaults = list(ScopeResolutionService.get_scoped_choices(user, 'vaults', 'treasury', 'view'))
+        scoped_vault_map = {v.id: v for v in scoped_vaults}
+        raw_vault_ids = _parse_int_list(request.GET.getlist('vault'))
+        if raw_vault_ids:
+            valid_vault_ids = [vid for vid in raw_vault_ids if vid in scoped_vault_map]
+            vault_ids = valid_vault_ids if valid_vault_ids else [-1]
+        else:
+            vault_ids = []
+
         expense_type_ids = _parse_int_list(request.GET.getlist('expense_type'))
         search = (request.GET.get('search') or '').strip()
+
+        from master_data.filter_utils import build_active_filters
+        from master_data.models import ExpenseType
+
+        extra_chips = []
+        for uid in [x for x in resp_user_ids if x in scoped_user_map]:
+            u_obj = scoped_user_map[uid]
+            extra_chips.append({
+                'label': 'المسؤول',
+                'value': u_obj.name or u_obj.username,
+                'param': 'responsible_user',
+                'remove_value': str(uid),
+            })
+        for vid in [x for x in vault_ids if x in scoped_vault_map]:
+            extra_chips.append({
+                'label': 'الخزنة',
+                'value': scoped_vault_map[vid].name,
+                'param': 'vault',
+                'remove_value': str(vid),
+            })
+        if expense_type_ids:
+            for et in ExpenseType.objects.filter(id__in=expense_type_ids):
+                extra_chips.append({
+                    'label': 'بند المصروف',
+                    'value': et.name,
+                    'param': 'expense_type',
+                    'remove_value': str(et.id),
+                })
+        if raw_sources and set(active_sources) != set(authorized_sources):
+            src_label_map = {c: l for c, l, _p, _k in SOURCE_DEFINITIONS}
+            for sc in active_sources:
+                extra_chips.append({
+                    'label': 'المصدر',
+                    'value': src_label_map.get(sc, sc),
+                    'param': 'source',
+                    'remove_value': sc,
+                })
+
+        active_filters = build_active_filters(
+            search=search,
+            date_preset=preset or '',
+            default_date_preset='this_month',
+            start_str=start_str or '',
+            end_str=end_str or '',
+            start_param='start_date',
+            end_param='end_date',
+            selected_areas_chips=selected_areas_chips,
+            area_param='main_area',
+            selected_bricks_chips=selected_bricks_chips,
+            brick_param='brick',
+            extra_chips=extra_chips,
+        )
 
         date_ctx = {
             'start_date': start_date,
@@ -129,6 +203,8 @@ class FinancialDashboardService:
         geo = {
             'selected_area_ids': selected_area_ids,
             'selected_brick_ids': selected_brick_ids,
+            'selected_areas_chips': selected_areas_chips,
+            'selected_bricks_chips': selected_bricks_chips,
             'allowed_areas': allowed_areas,
             'allowed_bricks': allowed_bricks,
         }
@@ -146,6 +222,7 @@ class FinancialDashboardService:
             'vault_ids': vault_ids,
             'expense_type_ids': expense_type_ids,
             'search': search,
+            'active_filters': active_filters,
         }
 
     @classmethod
@@ -329,13 +406,6 @@ class FinancialDashboardService:
             if brick_ids:
                 pend_exp_qs = pend_exp_qs.filter(brick_id__in=brick_ids)
             pending_expenses_total = pend_exp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
-
-            if has_perm_or_admin(user, 'accounting:vendor_bills/list'):
-                vb_qs = get_scoped_queryset(
-                    VendorBill.objects.filter(status='posted', bill_date__gte=sd, bill_date__lte=ed),
-                    user, 'vendorbill', 'view',
-                )
-                total_vendor_bills = vb_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
             for row in paid_exp_qs.values('expense_date').annotate(t=Sum('amount')):
                 d_key = row['expense_date'].isoformat()
@@ -730,14 +800,73 @@ class FinancialDashboardService:
         if f['search']:
             filter_summary += f" | بحث: {f['search']}"
 
-        kpi_items = [
-            {'label': 'إجمالي التدفقات النقدية الداخلة', 'value': k['actual_cash_inflows'], 'format': 'money', 'tone': 'emerald'},
-            {'label': 'إجمالي التدفقات النقدية الخارجة', 'value': k['actual_cash_outflows'], 'format': 'money', 'tone': 'rose'},
-            {'label': 'صافي التدفق النقدي الفعلي', 'value': k['net_cash_flow'], 'format': 'money', 'tone': 'teal' if k['net_cash_flow'] >= ZERO else 'rose'},
-            {'label': 'الاستحقاقات غير النقدية', 'value': k['total_non_cash_accruals'], 'format': 'money', 'tone': 'amber'},
-            {'label': 'مديونيات العملاء (الذمم)', 'value': k['outstanding_receivables'], 'format': 'money', 'tone': 'indigo'},
-            {'label': 'مستحقات الموردين', 'value': k['outstanding_payables'], 'format': 'money', 'tone': 'slate'},
+        active_set = set(f['active_sources'])
+        kpi_cards = [
+            {
+                'label': 'التدفقات النقدية الداخلة (فعلي)',
+                'value': k['actual_cash_inflows'],
+                'format': 'money',
+                'tone': 'emerald',
+                'sub': f"تحصيلات: {k['cash_in_collections']:,.0f} | سداد سلف: {k['cash_in_advance_repayments']:,.0f}",
+            },
+            {
+                'label': 'التدفقات النقدية الخارجة (فعلي)',
+                'value': k['actual_cash_outflows'],
+                'format': 'money',
+                'tone': 'rose',
+                'sub': f"موردين: {k['cash_out_vendor_payments']:,.0f} | مصروفات: {k['cash_out_expenses']:,.0f} | مرتبات/سلف: {(k['cash_out_payroll'] + k['cash_out_advances']):,.0f}",
+            },
+            {
+                'label': 'صافي التدفق النقدي الفعلي',
+                'value': k['net_cash_flow'],
+                'format': 'money',
+                'tone': 'teal' if k['net_cash_flow'] >= ZERO else 'rose',
+                'sub': f"السيولة الحالية بالخزن: {k['vault_total_liquidity']:,.2f} ج.م",
+            },
+            {
+                'label': 'الاستحقاقات غير النقدية',
+                'value': k['total_non_cash_accruals'],
+                'format': 'money',
+                'tone': 'amber',
+                'sub': f"مصروفات مستحقة: {k['non_cash_accrued_expenses']:,.0f} | رواتب: {k['non_cash_payroll_accruals']:,.0f}",
+            },
         ]
+        if 'agreements' in active_set:
+            kpi_cards.append({
+                'label': 'التعاقدات والاتفاقيات (غير نقدي)',
+                'value': k['agreements_total'],
+                'format': 'money',
+                'tone': 'indigo',
+            })
+
+        balance_cards = []
+        if 'customer_accounts' in active_set:
+            balance_cards.append({
+                'label': 'ذمم العملاء القائمة',
+                'value': k['outstanding_receivables'],
+                'format': 'money',
+                'tone': 'indigo',
+            })
+        if 'vendor_accounts' in active_set:
+            balance_cards.append({
+                'label': 'مستحقات الموردين',
+                'value': k['outstanding_payables'],
+                'format': 'money',
+                'tone': 'rose',
+            })
+        if 'payrolls' in active_set:
+            balance_cards.append({
+                'label': 'مرتبات معتمدة غير منصرفة',
+                'value': k['unpaid_payroll_liabilities'],
+                'format': 'money',
+                'tone': 'amber',
+            })
+            balance_cards.append({
+                'label': 'سلف موظفين قائمة',
+                'value': k['outstanding_advances'],
+                'format': 'money',
+                'tone': 'slate',
+            })
 
         summary_row = {
             'tx_date': 'الإجمالي',
@@ -752,27 +881,37 @@ class FinancialDashboardService:
             'amount': sum((r['amount'] for r in rows), ZERO),
         }
 
+        sections = [
+            {
+                'kind': 'kpi_grid',
+                'title': 'ملخص المؤشرات المالية والنقدية',
+                'cols': 4 if len(kpi_cards) <= 4 else 3,
+                'cards': kpi_cards,
+            },
+        ]
+        if balance_cards:
+            sections.append({
+                'kind': 'kpi_grid',
+                'title': 'الأرصدة والالتزامات القائمة',
+                'cols': min(4, max(2, len(balance_cards))),
+                'cards': balance_cards,
+            })
+        sections.append({
+            'kind': 'table',
+            'title': 'سجل الحركات المالية الموحد',
+            'sheet_title': 'الحركات المالية الموحدة',
+            'columns': EXPORT_TABLE_COLUMNS,
+            'rows': rows,
+            'summary_row': summary_row,
+        })
+
         payload = {
             'title': 'تقرير لوحة المعلومات المالية الموحدة',
             'subtitle': 'الفصل المحاسبي الكامل بين التدفقات النقدية الفعلية والاستحقاقات غير النقدية والمؤشرات التعاقدية',
             'period_label': f"{f['start_date'].isoformat()} ← {f['end_date'].isoformat()}",
             'filter_summary': filter_summary,
             'filename_prefix': 'WEA_Unified_Financials',
-            'sections': [
-                {
-                    'kind': 'kpi_grid',
-                    'title': 'ملخص المؤشرات المالية والنقدية',
-                    'items': kpi_items,
-                },
-                {
-                    'kind': 'table',
-                    'title': 'سجل الحركات المالية الموحد',
-                    'sheet_title': 'الحركات المالية الموحدة',
-                    'columns': EXPORT_TABLE_COLUMNS,
-                    'rows': rows,
-                    'summary_row': summary_row,
-                },
-            ],
+            'sections': sections,
         }
         if selected_col_keys:
             payload = filter_payload_columns(payload, selected_col_keys)

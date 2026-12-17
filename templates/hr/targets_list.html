@@ -14,10 +14,10 @@
     </div>
     <div class="erp-hero-actions">
       {% if can_manage_rules %}
-      <button type="button" onclick="document.getElementById('target-rule-modal').classList.remove('hidden')" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs min-h-[40px]">
+      <a href="{% url 'hr_target_rule_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs min-h-[40px]">
         <span class="material-symbols-outlined text-base">add_task</span>
         <span>إضافة قاعدة هدف لدور</span>
-      </button>
+      </a>
       {% endif %}
     </div>
   </div>
@@ -35,10 +35,12 @@
         {% endif %}
       </div>
       <div class="flex items-center gap-1.5 shrink-0">
-        {% include 'components/filter_drawer_toggle.html' %}
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
       </div>
     </div>
   </div>
+
+  {% include 'components/active_filters.html' %}
 
   <!-- Slide-out Filter Drawer -->
   <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
@@ -254,72 +256,6 @@
   {% endif %}
 </div>
 
-<!-- Role Target Rule Modal -->
-{% if can_manage_rules %}
-<div id="target-rule-modal" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-  <div class="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[90vh] overflow-y-auto">
-    <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
-      <h3 class="text-sm font-extrabold text-slate-900">إضافة قاعدة هدف مبيعات لدور</h3>
-      <button type="button" onclick="document.getElementById('target-rule-modal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 material-symbols-outlined">close</button>
-    </div>
-    <form method="post" action="{% url 'hr_target_rule_save' %}" class="p-5 space-y-3 text-xs">
-      {% csrf_token %}
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
-          <label class="mat-like-label">اسم القاعدة *</label>
-          <input type="text" name="name" required placeholder="هدف المندوبين الشهري" class="mat-like-control">
-        </div>
-        <div>
-          <label class="mat-like-label">الدور الوظيفي *</label>
-          <select name="role" required class="mat-like-control">
-            {% for r in roles %}<option value="{{ r.pk }}">{{ r.display_name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">معيار الإنجاز</label>
-          <select name="metric_mode" class="mat-like-control">
-            {% for val, label in metric_modes %}<option value="{{ val }}">{{ label }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">نوع الحافز</label>
-          <select name="incentive_calc_type" class="mat-like-control">
-            {% for val, label in calc_types %}<option value="{{ val }}">{{ label }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الهدف (عدد الطلبات)</label>
-          <input type="number" name="target_orders_count" value="0" min="0" class="mat-like-control" dir="ltr">
-        </div>
-        <div>
-          <label class="mat-like-label">الهدف (قيمة المبيعات ج.م)</label>
-          <input type="number" step="0.01" name="target_orders_value" value="0" min="0" class="mat-like-control" dir="ltr">
-        </div>
-        <div>
-          <label class="mat-like-label">قيمة / نسبة الحافز *</label>
-          <input type="number" step="0.01" name="incentive_value" required min="0" class="mat-like-control" dir="ltr">
-        </div>
-        <div>
-          <label class="mat-like-label">الحد الأقصى للحافز (اختياري)</label>
-          <input type="number" step="0.01" name="max_incentive_cap" min="0" class="mat-like-control" dir="ltr">
-        </div>
-        <div>
-          <label class="mat-like-label">سارية من *</label>
-          <input type="date" name="effective_from" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control">
-        </div>
-        <div class="flex items-center gap-4 pt-4">
-          <label class="inline-flex items-center gap-1.5 text-xs"><input type="checkbox" name="deduct_returns" checked class="rounded"> خصم المرتجعات</label>
-          <label class="inline-flex items-center gap-1.5 text-xs"><input type="checkbox" name="is_active" checked class="rounded"> نشط</label>
-        </div>
-      </div>
-      <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
-        <button type="button" onclick="document.getElementById('target-rule-modal').classList.add('hidden')" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600">إلغاء</button>
-        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">حفظ القاعدة</button>
-      </div>
-    </form>
-  </div>
-</div>
-{% endif %}
 <script>
 function updateSelectedTargetsCount() {
   const el = document.getElementById('selected-targets-count');

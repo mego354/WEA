@@ -8,19 +8,15 @@
       <h1 class="text-xl font-extrabold text-slate-900">سلف وقروض العاملين</h1>
       <p class="text-xs text-slate-500">دعم السلف المصروفة من الخزينة أو المسواة عبر المرتب، مع فصل الاعتماد عن الصرف النقدي</p>
     </div>
+    {% if can_create %}
+    <div class="erp-hero-actions">
+      <a href="{% url 'hr_advance_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs min-h-[40px]">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>طلب سلفة جديد</span>
+      </a>
+    </div>
+    {% endif %}
   </div>
-
-  {% if can_create %}
-  <form method="post" action="{% url 'hr_advance_create' %}" class="bg-white p-4 rounded-xl border border-slate-200 grid grid-cols-1 sm:grid-cols-6 gap-2 items-end">
-    {% csrf_token %}
-    <div><label class="mat-like-label">الموظف</label><select name="employee" class="mat-like-control"><option value="">ملفي الشخصي</option>{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
-    <div><label class="mat-like-label">المبلغ (ج.م)</label><input type="number" step="0.01" min="1" name="amount" required class="mat-like-control" dir="ltr"></div>
-    <div><label class="mat-like-label">الأقساط</label><input type="number" min="1" max="36" name="installments_count" value="1" required class="mat-like-control"></div>
-    <div><label class="mat-like-label">طريقة الصرف</label><select name="payout_mode" class="mat-like-control">{% for v, l in payout_modes %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
-    <div><label class="mat-like-label">السبب</label><input type="text" name="reason" class="mat-like-control"></div>
-    <button type="submit" class="h-10 px-4 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">تقديم طلب سلفة</button>
-  </form>
-  {% endif %}
 
   <!-- Compact Search & Filter Drawer Trigger Toolbar -->
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
@@ -28,7 +24,7 @@
       <form method="GET" action="{% url 'hr_advances_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
         {% if selected_emp %}<input type="hidden" name="employee" value="{{ selected_emp }}">{% endif %}
         {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
-        <input type="text" name="search" value="{{ search }}" placeholder="بحث برقم السلفة أو اسم الموظف أو السبب..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_advances" placeholder="بحث برقم السلفة أو اسم الموظف أو السبب..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>
@@ -36,10 +32,12 @@
         {% if selected_emp or selected_status or search %}
         <a href="{% url 'hr_advances_list' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100">مسح الفلاتر</a>
         {% endif %}
-        {% include 'components/filter_drawer_toggle.html' %}
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
       </div>
     </div>
   </div>
+
+  {% include 'components/active_filters.html' %}
 
   <!-- Slide-out Filter Drawer -->
   <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>

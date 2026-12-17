@@ -71,6 +71,7 @@ class ScopeResolutionService:
         'employee': 'hr',
         'employeebranchassignment': 'hr',
         'employeebranchhistory': 'hr',
+        'employeeworkschedulehistory': 'hr',
         'rolesalarydefault': 'hr',
         'employeedocument': 'hr',
         'employeestatushistory': 'hr',
@@ -1132,7 +1133,7 @@ class ScopeResolutionService:
 
         elif m_name in (
             'employeedocument', 'employeestatushistory', 'employeesalaryhistory',
-            'employeebranchassignment', 'employeebranchhistory',
+            'employeebranchassignment', 'employeebranchhistory', 'employeeworkschedulehistory',
             'leavebalance', 'leavebalanceledger', 'leaverequest',
             'attendancerecord', 'attendanceexceptionrequest',
             'meetingattendance',
@@ -1424,8 +1425,8 @@ class ScopeResolutionService:
                 scope_type
             ).order_by('name')
 
-        elif target_choice_type == 'subordinates':
-            return cls.get_user_managed_subordinates(user, module, scope_type=scope_type).order_by('name')
+        elif target_choice_type in ('subordinates', 'users'):
+            return cls.get_user_managed_subordinates(user, module, scope_type=scope_type).select_related('role').order_by('name', 'username')
 
         return Area.objects.none()
 

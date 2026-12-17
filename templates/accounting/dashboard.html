@@ -89,28 +89,29 @@
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3 space-y-2.5">
     <div class="flex flex-wrap items-center justify-between gap-2.5">
       <form method="GET" action="{% url 'accounting_dashboard' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
+        <input type="hidden" name="preset" value="{{ date_ctx.preset }}">
         <input type="hidden" name="start_date" value="{{ date_ctx.start_str }}">
         <input type="hidden" name="end_date" value="{{ date_ctx.end_str }}">
         {% for s in selected_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}
-        {% for a in geo.selected_area_ids %}<input type="hidden" name="area" value="{{ a }}">{% endfor %}
+        {% for a in geo.selected_area_ids %}<input type="hidden" name="main_area" value="{{ a }}">{% endfor %}
         {% for b in geo.selected_brick_ids %}<input type="hidden" name="brick" value="{{ b }}">{% endfor %}
         {% for u in selected_responsible_users %}<input type="hidden" name="responsible_user" value="{{ u }}">{% endfor %}
-        <input type="text" name="search" value="{{ search }}" placeholder="بحث بالمرجع أو الطرف أو البيان..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search="finance_dashboard" placeholder="بحث بالمرجع أو الطرف أو البيان..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>
       <div class="flex items-center gap-1.5 shrink-0">
         <span class="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-mono font-bold text-slate-600" dir="ltr">{{ date_ctx.start_str }} → {{ date_ctx.end_str }}</span>
-        <a href="{% url 'accounting_dashboard' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100" title="إعادة تعيين">إعادة</a>
-        {% include 'components/filter_drawer_toggle.html' %}
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
       </div>
     </div>
 
     <!-- 7 Source Toggle Pills -->
     <form method="GET" action="{% url 'accounting_dashboard' %}" class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+      <input type="hidden" name="preset" value="{{ date_ctx.preset }}">
       <input type="hidden" name="start_date" value="{{ date_ctx.start_str }}">
       <input type="hidden" name="end_date" value="{{ date_ctx.end_str }}">
-      {% for a in geo.selected_area_ids %}<input type="hidden" name="area" value="{{ a }}">{% endfor %}
+      {% for a in geo.selected_area_ids %}<input type="hidden" name="main_area" value="{{ a }}">{% endfor %}
       {% for b in geo.selected_brick_ids %}<input type="hidden" name="brick" value="{{ b }}">{% endfor %}
       {% for u in selected_responsible_users %}<input type="hidden" name="responsible_user" value="{{ u }}">{% endfor %}
       {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
@@ -125,6 +126,8 @@
       {% endfor %}
     </form>
   </div>
+
+  {% include 'components/active_filters.html' %}
 
   <!-- Slide-out Filter Drawer -->
   <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
@@ -142,34 +145,12 @@
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
         {% for s in selected_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="mat-like-label">من تاريخ</label>
-            <input type="date" name="start_date" value="{{ date_ctx.start_str }}" class="mat-like-control">
-          </div>
-          <div>
-            <label class="mat-like-label">إلى تاريخ</label>
-            <input type="date" name="end_date" value="{{ date_ctx.end_str }}" class="mat-like-control">
-          </div>
-        </div>
-        <div>
-          <label class="mat-like-label">المحافظة</label>
-          <select name="area" data-smart-select="true" data-search-placeholder="ابحث عن المحافظة..." class="mat-like-control">
-            <option value="">كل المحافظات</option>
-            {% for a in geo.allowed_areas %}
-            <option value="{{ a.id }}" {% if a.id in geo.selected_area_ids %}selected{% endif %}>{{ a.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الخط / المنطقة الفرعية</label>
-          <select name="brick" data-smart-select="true" data-search-placeholder="ابحث عن الخط..." class="mat-like-control">
-            <option value="">كل الخطوط</option>
-            {% for b in geo.allowed_bricks %}
-            <option value="{{ b.id }}" {% if b.id in geo.selected_brick_ids %}selected{% endif %}>{{ b.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
+        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_ctx.preset date_from=date_ctx.start_str date_to=date_ctx.end_str allow_all_time=False include_quarter=True %}
+
+        {% url 'contacts_search_areas_api' as fin_areas_url %}
+        {% url 'contacts_search_bricks_api' as fin_bricks_url %}
+        {% include 'components/area_brick_multiselect.html' with component_id='fin_dashboard' area_field_name='main_area' brick_field_name='brick' areas_api_url=fin_areas_url bricks_api_url=fin_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
+
         <div>
           <label class="mat-like-label">المستخدم المسؤول</label>
           <select name="responsible_user" data-smart-select="true" data-search-placeholder="ابحث عن المستخدم..." class="mat-like-control">

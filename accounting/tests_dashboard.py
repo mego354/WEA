@@ -134,7 +134,7 @@ class FinancialDashboardAndRestructuringTests(TestCase):
         self.assertEqual(k['total_paid_expenses'], Decimal('1500.00'))
         self.assertEqual(k['total_accrued_expenses'], Decimal('1000.00'))
         self.assertEqual(k['total_operating_expenses'], Decimal('2500.00'))
-        self.assertEqual(k['total_vendor_bills'], Decimal('5000.00'))
+        self.assertEqual(k['total_vendor_bills'], Decimal('0.00'))
         self.assertEqual(k['pending_expenses_total'], Decimal('750.00'))
         # Net Cash = 14,000 - (3,000 + 1,500) = 9,500 (VendorBill 5,000 and Accrued 1,000 NOT subtracted!)
         self.assertEqual(k['net_cash_movement'], Decimal('9500.00'))

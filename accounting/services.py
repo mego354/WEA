@@ -96,12 +96,7 @@ class ExpenseService:
             raise ValidationError("يجب اختيار الخزنة أو الحساب البنكي للمصروف المدفوع.")
 
         threshold = settings_obj.require_expense_approval_above or Decimal('0.00')
-        from accounts.permissions import has_perm_or_admin
-        needs_approval = (
-            threshold > Decimal('0.00')
-            and amount > threshold
-            and not has_perm_or_admin(user, 'accounting:expenses/approve')
-        )
+        from accounts.permissions import can_user_access_object, has_perm_or_admin
 
         voucher_number = _next_doc_number(ExpenseVoucher, 'voucher_number', f"EXP-{expense_date.year}-")
         resolved_area = area or (brick.parent if brick and getattr(brick, 'parent', None) else None)
@@ -120,7 +115,7 @@ class ExpenseService:
             'brick': brick,
             'responsible_user': responsible_user or user,
             'reference_number': (reference_number or '')[:100],
-            'status': 'pending_approval' if needs_approval else 'draft',
+            'status': 'draft',
             'created_by': user,
         }
         # Support optional HR links if present on model
@@ -132,9 +127,18 @@ class ExpenseService:
 
         voucher = ExpenseVoucher.objects.create(**voucher_kwargs)
 
+        can_auto_approve = bool(
+            user
+            and has_perm_or_admin(user, 'accounting:expenses/approve')
+            and can_user_access_object(user, voucher, 'approve')
+        )
+        needs_approval = threshold > Decimal('0.00') and amount > threshold and not can_auto_approve
+
         if not needs_approval:
             voucher = cls._post_expense(voucher, user, request=request)
         else:
+            voucher.status = 'pending_approval'
+            voucher.save(update_fields=['status'])
             AuditLogService.log(
                 action_type='EXPENSE_PENDING_APPROVAL',
                 module='accounting',

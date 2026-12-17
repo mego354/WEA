@@ -488,7 +488,8 @@ class ERPReportPDFBuilder:
         if kind == "restricted":
             self.add_callout(sec.get("message") or f"القسم ({title}) مقيد بصلاحيات إضافية.", tone="amber")
         elif kind == "kpi_grid":
-            self.add_kpi_grid(sec.get("cards") or [], title=title, cols=sec.get("cols", 4))
+            cards = sec.get("cards") if sec.get("cards") is not None else sec.get("items")
+            self.add_kpi_grid(cards or [], title=title, cols=sec.get("cols", 4))
         elif kind == "key_value":
             self.add_key_value_grid(sec.get("items") or [], title=title, cols=sec.get("cols", 2))
         elif kind == "table":

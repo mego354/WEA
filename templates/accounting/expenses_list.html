@@ -1,149 +1,249 @@
 {% extends 'layouts/base.html' %}
-{% block title %}المصروفات التشغيلية وفواتير خدمات الموردين{% endblock %}
-{% block breadcrumb %}<span class="font-bold text-slate-800">المصروفات وفواتير الخدمات</span>{% endblock %}
+{% load erp_tags %}
+
+{% block title %}المصروفات التشغيلية{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">المصروفات التشغيلية</span>{% endblock %}
+
 {% block content %}
 <div class="space-y-4">
-  <div class="erp-page-hero">
+  <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h1 class="text-xl font-extrabold text-slate-900">المصروفات التشغيلية وفواتير خدمات الموردين</h1>
-      <p class="text-xs text-slate-500">إدارة موحدة للمصروفات التشغيلية وفواتير خدمات الموردين مع الحفاظ الكامل على الفصل المحاسبي للخزن والذمم الدائنة</p>
+      <h1 class="text-xl font-extrabold text-slate-900">المصروفات التشغيلية</h1>
+      <p class="text-xs text-slate-500 mt-0.5">إدارة كافة مصروفات الشركة التشغيلية وربطها بالخزائن والمحافظات والخطوط والمستخدم المسؤول والأستاذ العام</p>
     </div>
-    <div class="erp-hero-actions flex flex-wrap gap-2">
-      {% if active_tab == 'vendor_bills' %}
-        {% if can_export %}<a href="{% url 'accounting_expenses_export' %}?tab=vendor_bills&supplier={{ selected_supplier|urlencode }}&status={{ selected_status|urlencode }}&expense_type={{ selected_expense_type|urlencode }}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700">تصدير Excel</a>{% endif %}
-        {% if can_create_bill %}<a href="{% url 'accounting_vendor_bill_create' %}" class="px-4 py-2 rounded-xl bg-brand-500 text-white text-xs font-bold">+ فاتورة خدمات مورد</a>{% endif %}
-      {% else %}
-        {% if can_export %}<a href="{% url 'accounting_expenses_export' %}?tab=expenses&search={{ search|urlencode }}&expense_type={{ selected_expense_type|urlencode }}&status={{ selected_status|urlencode }}&payment_mode={{ selected_payment_mode|urlencode }}&vault={{ selected_vault|urlencode }}&start_date={{ start_date|urlencode }}&end_date={{ end_date|urlencode }}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700">تصدير Excel</a>{% endif %}
-        {% if can_create %}<a href="{% url 'accounting_expense_create' %}" class="px-4 py-2 rounded-xl bg-brand-500 text-white text-xs font-bold">+ سند مصروف جديد</a>{% endif %}
+    <div class="flex flex-wrap items-center gap-2">
+      {% if can_export %}
+      <a href="{% url 'accounting_expenses_export' %}?{{ request.GET.urlencode }}" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
+        <span class="material-symbols-outlined text-base text-emerald-600">download</span>
+        <span>تصدير Excel</span>
+      </a>
+      {% endif %}
+      {% if can_create %}
+      <a href="{% url 'accounting_expense_create' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold hover:bg-brand-700 shadow-sm">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>سند مصروف جديد</span>
+      </a>
       {% endif %}
     </div>
   </div>
 
-  <!-- Unified Permission-Gated Tabs -->
-  <div class="bg-white rounded-2xl border border-slate-200 p-1.5 flex gap-1 text-xs font-bold">
-    {% if can_view_expenses %}
-    <a href="{% url 'accounting_expenses_list' %}?tab=expenses" class="px-4 py-2 rounded-xl transition-colors {% if active_tab == 'expenses' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50{% endif %}">المصروفات التشغيلية</a>
-    {% endif %}
-    {% if can_view_bills %}
-    <a href="{% url 'accounting_expenses_list' %}?tab=vendor_bills" class="px-4 py-2 rounded-xl transition-colors {% if active_tab == 'vendor_bills' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50{% endif %}">فواتير خدمات الموردين</a>
-    {% endif %}
-  </div>
-
-  {% if active_tab == 'vendor_bills' %}
-  <div class="erp-stat-grid">
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي فواتير الخدمات المرحلة</span><span class="erp-stat-value font-extrabold text-indigo-700" dir="ltr">{{ total_posted|floatformat:2 }} ج.م</span></div>
-  </div>
-
-  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
-    <input type="hidden" name="tab" value="vendor_bills">
-    <div class="flex-1 min-w-[160px]"><label class="mat-like-label">بحث</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم الفاتورة أو المورد أو المرجع"></div>
-    <div class="w-44"><label class="mat-like-label">المورد</label><select name="supplier" class="mat-like-control"><option value="">الكل</option>{% for s in suppliers %}<option value="{{ s.id }}" {% if selected_supplier == s.id|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>{% endfor %}</select></div>
-    <div class="w-40"><label class="mat-like-label">البند</label><select name="expense_type" class="mat-like-control"><option value="">الكل</option>{% for et in expense_types %}<option value="{{ et.id }}" {% if selected_expense_type == et.id|stringformat:'s' %}selected{% endif %}>{{ et.name }}</option>{% endfor %}</select></div>
-    <div class="w-32"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-    <div class="w-36"><label class="mat-like-label">من</label><input type="date" name="start_date" value="{{ start_date }}" class="mat-like-control"></div>
-    <div class="w-36"><label class="mat-like-label">إلى</label><input type="date" name="end_date" value="{{ end_date }}" class="mat-like-control"></div>
-    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
-    <a href="{% url 'accounting_expenses_list' %}?tab=vendor_bills" class="h-10 px-3 rounded-lg border border-slate-200 inline-flex items-center text-xs font-bold text-slate-600">إعادة ضبط</a>
-  </form>
-
-  <!-- Mobile Cards (Vendor Bills) -->
-  <div class="space-y-2 lg:hidden">
-    {% for b in page_obj %}
-    <div class="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1.5 text-xs">
-      <div class="flex items-center justify-between"><span class="font-mono font-bold">{{ b.bill_number }}</span><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if b.status == 'posted' %}bg-emerald-50 text-emerald-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ b.get_status_display }}</span></div>
-      <div class="font-bold text-slate-900">{{ b.supplier.name }} &bull; {{ b.expense_type.name }}</div>
-      <div class="flex justify-between items-center"><span class="text-slate-500">{{ b.bill_date }}</span><span class="font-mono font-extrabold text-indigo-700" dir="ltr">{{ b.amount|floatformat:2 }} ج.م</span></div>
+  <!-- Summary KPIs -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+    <div class="bg-white rounded-2xl border border-emerald-200/80 p-3.5 flex items-center justify-between">
+      <span class="font-bold text-slate-600">إجمالي المصروفات المرحّلة (ضمن الفلتر)</span>
+      <span class="font-mono text-lg font-extrabold text-emerald-700" dir="ltr">{{ total_posted|floatformat:2 }} ج.م</span>
     </div>
-    {% empty %}<div class="bg-white p-6 rounded-xl border text-center text-xs text-slate-400">لا توجد فواتير خدمات موردين</div>{% endfor %}
+    <div class="bg-white rounded-2xl border border-amber-200/80 p-3.5 flex items-center justify-between">
+      <span class="font-bold text-slate-600">بانتظار الاعتماد</span>
+      <span class="font-mono text-lg font-extrabold text-amber-700" dir="ltr">{{ total_pending|floatformat:2 }} ج.م</span>
+    </div>
   </div>
 
-  <!-- Desktop Table (Vendor Bills) -->
-  <div class="hidden lg:block bg-white rounded-xl border border-slate-200 overflow-x-auto">
-    <table class="w-full text-right text-xs">
-      <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
-        <tr><th class="p-3 font-bold">رقم الفاتورة</th><th class="p-3 font-bold">التاريخ</th><th class="p-3 font-bold">المورد</th><th class="p-3 font-bold">البند</th><th class="p-3 font-bold">البيان</th><th class="p-3 font-bold">القيمة</th><th class="p-3 font-bold">الحالة</th><th class="p-3 font-bold">إجراءات</th></tr>
-      </thead>
-      <tbody class="divide-y divide-slate-100">
-        {% for b in page_obj %}
-        <tr class="hover:bg-slate-50">
-          <td class="p-3 font-mono font-bold">{{ b.bill_number }}</td>
-          <td class="p-3">{{ b.bill_date }}</td>
-          <td class="p-3 font-bold"><a href="{% url 'accounting_supplier_statement' b.supplier_id %}" class="text-brand-700 hover:underline">{{ b.supplier.name }}</a></td>
-          <td class="p-3">{{ b.expense_type.name }}</td>
-          <td class="p-3 text-slate-600">{{ b.description|truncatechars:45 }}</td>
-          <td class="p-3 font-mono font-bold" dir="ltr">{{ b.amount|floatformat:2 }}</td>
-          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if b.status == 'posted' %}bg-emerald-50 text-emerald-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ b.get_status_display }}</span></td>
-          <td class="p-3">
-            {% if b.status == 'posted' and can_reverse_bill %}
-            <form method="post" action="{% url 'accounting_vendor_bill_reverse' b.pk %}" onsubmit="return confirm('تأكيد عكس فاتورة المورد؟');">{% csrf_token %}<input type="hidden" name="reason" value="عكس فاتورة خدمات مورد"><button class="px-2 py-1 bg-rose-600 text-white rounded text-[11px] font-bold">عكس</button></form>
-            {% endif %}
-          </td>
+  <!-- Compact Search & Filter Drawer Toolbar -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <form method="GET" action="{% url 'accounting_expenses_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
+        {% if date_preset %}<input type="hidden" name="preset" value="{{ date_preset }}">{% endif %}
+        {% if start_date %}<input type="hidden" name="start_date" value="{{ start_date }}">{% endif %}
+        {% if end_date %}<input type="hidden" name="end_date" value="{{ end_date }}">{% endif %}
+        {% if selected_expense_type %}<input type="hidden" name="expense_type" value="{{ selected_expense_type }}">{% endif %}
+        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        {% if selected_payment_mode %}<input type="hidden" name="payment_mode" value="{{ selected_payment_mode }}">{% endif %}
+        {% if selected_vault %}<input type="hidden" name="vault" value="{{ selected_vault }}">{% endif %}
+        {% if selected_responsible_user %}<input type="hidden" name="responsible_user" value="{{ selected_responsible_user }}">{% endif %}
+        {% for a in selected_main_areas_chips %}<input type="hidden" name="main_area" value="{{ a.id }}">{% endfor %}
+        {% for b in selected_bricks_chips %}<input type="hidden" name="brick" value="{{ b.id }}">{% endfor %}
+        <input type="text" name="search" value="{{ search }}" data-smart-search="finance_expenses" placeholder="بحث برقم السند أو البند أو البيان أو المسؤول..."
+               class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+        <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
+      </form>
+      <div class="flex items-center gap-1.5 shrink-0">
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
+      </div>
+    </div>
+  </div>
+
+  {% include 'components/active_filters.html' %}
+
+  <!-- Unified Slide-out Filter Drawer -->
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer">
+    <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
+        <h2 class="text-sm font-bold text-slate-900">تصفية المصروفات التشغيلية</h2>
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
+        <span class="material-symbols-outlined text-xl">close</span>
+      </button>
+    </div>
+    <form method="GET" action="{% url 'accounting_expenses_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+
+        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_preset date_from=start_date date_to=end_date allow_all_time=True %}
+
+        <div>
+          <label class="mat-like-label">بند المصروف</label>
+          <select name="expense_type" data-smart-select="true" data-search-placeholder="ابحث عن البند..." class="mat-like-control">
+            <option value="">كل البنود</option>
+            {% for et in expense_types %}
+            <option value="{{ et.id }}" {% if selected_expense_type == et.id|stringformat:'s' %}selected{% endif %}>{{ et.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        {% url 'contacts_search_areas_api' as exp_areas_url %}
+        {% url 'contacts_search_bricks_api' as exp_bricks_url %}
+        {% include 'components/area_brick_multiselect.html' with component_id='fin_expenses' area_field_name='main_area' brick_field_name='brick' areas_api_url=exp_areas_url bricks_api_url=exp_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
+
+        <div>
+          <label class="mat-like-label">المستخدم المسؤول</label>
+          <select name="responsible_user" data-smart-select="true" data-search-placeholder="ابحث عن المستخدم..." class="mat-like-control">
+            <option value="">كل المستخدمين</option>
+            {% for u in responsible_users %}
+            <option value="{{ u.id }}" {% if selected_responsible_user == u.id|stringformat:'s' %}selected{% endif %}>{{ u.name|default:u.username }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label class="mat-like-label">الخزنة / البنك</label>
+          <select name="vault" data-smart-select="true" data-search-placeholder="ابحث عن الخزنة..." class="mat-like-control">
+            <option value="">كل الخزائن</option>
+            {% for v in vaults %}
+            <option value="{{ v.id }}" {% if selected_vault == v.id|stringformat:'s' %}selected{% endif %}>{{ v.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="mat-like-label">الحالة</label>
+            <select name="status" class="mat-like-control">
+              <option value="">الكل</option>
+              {% for k, lbl in status_choices %}
+              <option value="{{ k }}" {% if selected_status == k %}selected{% endif %}>{{ lbl }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label class="mat-like-label">طريقة السداد</label>
+            <select name="payment_mode" class="mat-like-control">
+              <option value="">الكل</option>
+              {% for k, lbl in payment_modes %}
+              <option value="{{ k }}" {% if selected_payment_mode == k %}selected{% endif %}>{{ lbl }}</option>
+              {% endfor %}
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-slate-50 flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 h-10 rounded-xl bg-brand-600 text-white font-bold hover:bg-brand-700 transition-colors">تطبيق الفلاتر</button>
+        <a href="{% url 'accounting_expenses_list' %}" class="px-4 h-10 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold hover:bg-slate-100 flex items-center justify-center">مسح</a>
+      </div>
+    </form>
+  </aside>
+
+  <!-- Desktop Table -->
+  <div class="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-xs text-right">
+      <thead class="bg-slate-50 text-slate-500 border-b border-slate-200">
+        <tr>
+          <th class="px-3 py-2.5">السند</th>
+          <th class="px-3 py-2.5">التاريخ</th>
+          <th class="px-3 py-2.5">البند / الحساب</th>
+          <th class="px-3 py-2.5">البيان</th>
+          <th class="px-3 py-2.5">المحافظة / الخط</th>
+          <th class="px-3 py-2.5">المسؤول</th>
+          <th class="px-3 py-2.5">السداد / الخزنة</th>
+          <th class="px-3 py-2.5">القيمة</th>
+          <th class="px-3 py-2.5">الحالة</th>
+          <th class="px-3 py-2.5">إجراءات</th>
         </tr>
-        {% empty %}<tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد فواتير خدمات موردين</td></tr>{% endfor %}
-      </tbody>
-    </table>
-  </div>
-
-  {% else %}
-  <div class="erp-stat-grid">
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي المصروفات المرحلة</span><span class="erp-stat-value font-extrabold text-slate-900" dir="ltr">{{ total_posted|floatformat:2 }} ج.م</span></div>
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">بانتظار الاعتماد</span><span class="erp-stat-value font-extrabold text-amber-600" dir="ltr">{{ total_pending|floatformat:2 }} ج.م</span></div>
-  </div>
-
-  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
-    <input type="hidden" name="tab" value="expenses">
-    <div class="flex-1 min-w-[160px]"><label class="mat-like-label">بحث</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم السند أو البيان"></div>
-    <div class="w-40"><label class="mat-like-label">البند</label><select name="expense_type" class="mat-like-control"><option value="">الكل</option>{% for et in expense_types %}<option value="{{ et.id }}" {% if selected_expense_type == et.id|stringformat:'s' %}selected{% endif %}>{{ et.name }}</option>{% endfor %}</select></div>
-    <div class="w-36"><label class="mat-like-label">الخزنة</label><select name="vault" class="mat-like-control"><option value="">الكل</option>{% for vl in vaults %}<option value="{{ vl.id }}" {% if selected_vault == vl.id|stringformat:'s' %}selected{% endif %}>{{ vl.name }}</option>{% endfor %}</select></div>
-    <div class="w-36"><label class="mat-like-label">السداد</label><select name="payment_mode" class="mat-like-control"><option value="">الكل</option>{% for v, l in payment_modes %}<option value="{{ v }}" {% if selected_payment_mode == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-    <div class="w-32"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-    <div class="w-36"><label class="mat-like-label">من</label><input type="date" name="start_date" value="{{ start_date }}" class="mat-like-control"></div>
-    <div class="w-36"><label class="mat-like-label">إلى</label><input type="date" name="end_date" value="{{ end_date }}" class="mat-like-control"></div>
-    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
-    <a href="{% url 'accounting_expenses_list' %}?tab=expenses" class="h-10 px-3 rounded-lg border border-slate-200 inline-flex items-center text-xs font-bold text-slate-600">إعادة ضبط</a>
-  </form>
-
-  <!-- Mobile Cards (Expenses) -->
-  <div class="space-y-2 lg:hidden">
-    {% for v in page_obj %}
-    <div class="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1.5 text-xs">
-      <div class="flex items-center justify-between"><span class="font-mono font-bold">{{ v.voucher_number }}</span><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if v.status == 'posted' %}bg-emerald-50 text-emerald-700{% elif v.status == 'reversed' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">{{ v.get_status_display }}</span></div>
-      <div class="font-bold text-slate-900">{{ v.expense_type.name }} — {{ v.vault.name|default:'مستحق' }}</div>
-      <div class="flex justify-between items-center"><span class="text-slate-500">{{ v.expense_date }}</span><span class="font-mono font-extrabold" dir="ltr">{{ v.amount|floatformat:2 }} ج.م</span></div>
-    </div>
-    {% empty %}<div class="bg-white p-6 rounded-xl border text-center text-xs text-slate-400">لا توجد سندات مصروفات</div>{% endfor %}
-  </div>
-
-  <!-- Desktop Table (Expenses) -->
-  <div class="hidden lg:block bg-white rounded-xl border border-slate-200 overflow-x-auto">
-    <table class="w-full text-right text-xs">
-      <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
-        <tr><th class="p-3 font-bold">رقم السند</th><th class="p-3 font-bold">التاريخ</th><th class="p-3 font-bold">البند</th><th class="p-3 font-bold">البيان</th><th class="p-3 font-bold">المبلغ</th><th class="p-3 font-bold">الخزنة</th><th class="p-3 font-bold">الحالة</th><th class="p-3 font-bold">إجراءات</th></tr>
       </thead>
       <tbody class="divide-y divide-slate-100">
         {% for v in page_obj %}
         <tr class="hover:bg-slate-50">
-          <td class="p-3 font-mono font-bold">{{ v.voucher_number }}</td>
-          <td class="p-3">{{ v.expense_date }}</td>
-          <td class="p-3 font-bold">{{ v.expense_type.name }}</td>
-          <td class="p-3 text-slate-600">{{ v.description|truncatechars:50 }}</td>
-          <td class="p-3 font-mono font-bold" dir="ltr">{{ v.amount|floatformat:2 }}</td>
-          <td class="p-3">{{ v.vault.name|default:'مستحق' }}</td>
-          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if v.status == 'posted' %}bg-emerald-50 text-emerald-700{% elif v.status == 'reversed' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">{{ v.get_status_display }}</span></td>
-          <td class="p-3 flex flex-wrap gap-1">
-            {% if v.status == 'pending_approval' or v.status == 'draft' %}
-            {% if can_create %}<a href="{% url 'accounting_expense_edit' v.pk %}" class="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[11px] font-bold">تعديل</a>{% endif %}
-            {% if can_approve %}<form method="post" action="{% url 'accounting_expense_approve' v.pk %}">{% csrf_token %}<button class="px-2 py-1 bg-emerald-600 text-white rounded text-[11px]">اعتماد</button></form>{% endif %}
-            {% if can_create or can_approve %}<form method="post" action="{% url 'accounting_expense_cancel' v.pk %}">{% csrf_token %}<input type="hidden" name="reason" value="إلغاء قبل الاعتماد"><button class="px-2 py-1 bg-amber-600 text-white rounded text-[11px]">إلغاء</button></form>{% endif %}
-            {% endif %}
-            {% if v.status == 'posted' and can_reverse %}<form method="post" action="{% url 'accounting_expense_reverse' v.pk %}">{% csrf_token %}<input type="hidden" name="reason" value="عكس سند مصروف"><button class="px-2 py-1 bg-rose-600 text-white rounded text-[11px]">عكس</button></form>{% endif %}
+          <td class="px-3 py-2.5 font-mono font-bold text-slate-800" dir="ltr">{{ v.voucher_number }}</td>
+          <td class="px-3 py-2.5 font-mono text-slate-600" dir="ltr">{{ v.expense_date|date:'Y-m-d' }}</td>
+          <td class="px-3 py-2.5">
+            <div class="font-bold text-slate-800">{{ v.expense_type.name }}</div>
+            <div class="text-[11px] text-slate-400 font-mono">{{ v.gl_account.code }}</div>
+          </td>
+          <td class="px-3 py-2.5 text-slate-700 max-w-xs truncate" title="{{ v.description }}">{{ v.description }}</td>
+          <td class="px-3 py-2.5 text-slate-600">
+            {% if v.brick %}{{ v.brick.name }}{% if v.area %} <span class="text-[10px] text-slate-400">({{ v.area.name }})</span>{% endif %}
+            {% elif v.area %}{{ v.area.name }}{% else %}-{% endif %}
+          </td>
+          <td class="px-3 py-2.5 text-slate-700">{{ v.responsible_user.name|default:v.responsible_user.username|default:'-' }}</td>
+          <td class="px-3 py-2.5 text-slate-600">{{ v.vault.name|default:v.get_payment_mode_display }}</td>
+          <td class="px-3 py-2.5 font-mono font-bold text-slate-900" dir="ltr">{{ v.amount|floatformat:2 }}</td>
+          <td class="px-3 py-2.5">
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold {% if v.status == 'posted' %}bg-emerald-50 text-emerald-700{% elif v.status == 'pending_approval' %}bg-amber-50 text-amber-700{% elif v.status == 'reversed' %}bg-rose-50 text-rose-700{% else %}bg-slate-100 text-slate-600{% endif %}">
+              {{ v.get_status_display }}
+            </span>
+          </td>
+          <td class="px-3 py-2.5">
+            <div class="flex items-center gap-1.5">
+              {% if v.status == 'pending_approval' and can_approve %}
+              <form method="post" action="{% url 'accounting_expense_approve' v.pk %}">
+                {% csrf_token %}
+                <button class="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700">اعتماد</button>
+              </form>
+              {% endif %}
+              {% if v.status == 'pending_approval' and can_create %}
+              <a href="{% url 'accounting_expense_edit' v.pk %}" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold hover:bg-slate-200">تعديل</a>
+              {% endif %}
+              {% if v.status == 'posted' and can_reverse %}
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_reverse' v.pk %}', title: 'عكس سند مصروف', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من عكس السند ({{ v.voucher_number|escapejs }})؟ سيتم إنشاء قيد عكسي ورد مبلغ الخزنة.', submitText: 'عكس السند'})" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold hover:bg-rose-100">عكس</button>
+              {% endif %}
+            </div>
           </td>
         </tr>
-        {% empty %}<tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد سندات مصروفات</td></tr>{% endfor %}
+        {% empty %}
+        <tr><td colspan="10" class="px-4 py-8 text-center text-slate-400">لا توجد مصروفات مطابقة للفلاتر المحددة.</td></tr>
+        {% endfor %}
       </tbody>
     </table>
   </div>
-  {% endif %}
-  {% include 'components/pagination.html' %}
+
+  <!-- Mobile Cards -->
+  <div class="md:hidden space-y-2.5">
+    {% for v in page_obj %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2 text-xs">
+      <div class="flex items-center justify-between gap-2">
+        <span class="font-mono font-bold text-slate-900" dir="ltr">{{ v.voucher_number }}</span>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if v.status == 'posted' %}bg-emerald-50 text-emerald-700{% elif v.status == 'pending_approval' %}bg-amber-50 text-amber-700{% elif v.status == 'reversed' %}bg-rose-50 text-rose-700{% else %}bg-slate-100 text-slate-600{% endif %}">
+          {{ v.get_status_display }}
+        </span>
+      </div>
+      <div class="flex items-center justify-between">
+        <span class="font-bold text-slate-800">{{ v.expense_type.name }}</span>
+        <span class="font-mono font-extrabold text-slate-900" dir="ltr">{{ v.amount|floatformat:2 }} ج.م</span>
+      </div>
+      <p class="text-slate-600">{{ v.description }}</p>
+      <div class="flex flex-wrap items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100 gap-1">
+        <span>{{ v.expense_date|date:'Y-m-d' }} • {{ v.vault.name|default:v.get_payment_mode_display }}</span>
+        <span>{{ v.responsible_user.name|default:v.responsible_user.username|default:'-' }}</span>
+      </div>
+      <div class="flex items-center gap-2 pt-1">
+        {% if v.status == 'pending_approval' and can_approve %}
+        <form method="post" action="{% url 'accounting_expense_approve' v.pk %}">
+          {% csrf_token %}
+          <button class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button>
+        </form>
+        {% endif %}
+        {% if v.status == 'pending_approval' and can_create %}
+        <a href="{% url 'accounting_expense_edit' v.pk %}" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold">تعديل</a>
+        {% endif %}
+      </div>
+    </div>
+    {% empty %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400 text-xs">لا توجد مصروفات مطابقة للفلاتر المحددة.</div>
+    {% endfor %}
+  </div>
+
+  {% include 'components/pagination.html' with page_obj=page_obj %}
 </div>
 {% endblock %}

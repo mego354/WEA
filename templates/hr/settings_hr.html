@@ -19,85 +19,64 @@
   </div>
 
   {% if tab == 'general' %}
-  <form method="post" class="bg-white p-5 rounded-2xl border border-slate-200 space-y-4 text-xs">
+  <form method="post" class="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-5 text-xs">
     {% csrf_token %}
     <input type="hidden" name="section" value="general">
-    <h2 class="font-extrabold text-sm text-slate-900 border-b pb-2">السياسات العامة للحضور والإجازات والسلف والاجتماعات</h2>
+    <h2 class="font-extrabold text-sm text-slate-900 border-b border-slate-100 pb-3">السياسات العامة للحضور والإجازات والسلف والاجتماعات</h2>
     <div>
-      <label class="mat-like-label">أيام العطلة الأسبوعية</label>
-      <div class="flex flex-wrap gap-3 p-2.5 rounded-xl bg-slate-50 border">
+      <label class="block text-xs font-bold text-slate-700 mb-1.5">أيام العطلة الأسبوعية</label>
+      <div class="flex flex-wrap gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200">
         {% for wd_val, wd_lbl in weekday_choices %}
-        <label class="inline-flex items-center gap-1.5"><input type="checkbox" name="weekend_days" value="{{ wd_val }}" {% if wd_val in hr_cfg.weekend_days %}checked{% endif %}><span>{{ wd_lbl }}</span></label>
+        <label class="inline-flex items-center gap-1.5 cursor-pointer font-bold text-slate-700"><input type="checkbox" name="weekend_days" value="{{ wd_val }}" {% if wd_val in hr_cfg.weekend_days %}checked{% endif %} class="rounded border-slate-300 text-brand-600"><span>{{ wd_lbl }}</span></label>
         {% endfor %}
       </div>
     </div>
-    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-      <div><label class="mat-like-label">سياسة التحقق من فرع الحضور (GPS)</label><select name="attendance_branch_validation_policy" class="mat-like-control">{% for v, l in hr_cfg.ATTENDANCE_BRANCH_POLICIES %}<option value="{{ v }}" {% if hr_cfg.attendance_branch_validation_policy == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-      <div><label class="mat-like-label">نطاق GPS الافتراضي للفروع (متر)</label><input type="number" min="10" name="default_attendance_gps_tolerance_m" value="{{ hr_cfg.default_attendance_gps_tolerance_m }}" class="mat-like-control"></div>
-      <div><label class="mat-like-label">نسبة صرف الإجازة المرضية المعتمدة (%)</label><input type="number" step="0.01" min="0" max="100" name="sick_leave_default_paid_pct" value="{{ hr_cfg.sick_leave_default_paid_pct }}" class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">الحد الأقصى للسلفة (% من الراتب الشهري)</label><input type="number" step="0.01" min="1" max="500" name="max_advance_percentage_of_salary" value="{{ hr_cfg.max_advance_percentage_of_salary }}" class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">سياسة تغير شريحة سنوات الخبرة خلال السنة</label><select name="bracket_change_policy" class="mat-like-control">{% for v, l in hr_cfg.BRACKET_CHANGE_POLICIES %}<option value="{{ v }}" {% if hr_cfg.bracket_change_policy == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-      <div><label class="mat-like-label">تقريب الرصيد النسبي</label><select name="proration_rounding" class="mat-like-control">{% for v, l in hr_cfg.PRORATION_ROUNDING_CHOICES %}<option value="{{ v }}" {% if hr_cfg.proration_rounding == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-      <div><label class="mat-like-label">معامل الإضافي</label><input type="text" name="overtime_hourly_multiplier" value="{{ hr_cfg.overtime_hourly_multiplier }}" class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">فترة سماح الاجتماعات (دقيقة)</label><input type="number" min="0" name="default_meeting_grace_minutes" value="{{ hr_cfg.default_meeting_grace_minutes }}" class="mat-like-control"></div>
-      <div><label class="mat-like-label">فتح تسجيل حضور الاجتماع قبل الموعد (د)</label><input type="number" min="0" name="default_meeting_checkin_open_before_minutes" value="{{ hr_cfg.default_meeting_checkin_open_before_minutes }}" class="mat-like-control"></div>
-      <div><label class="mat-like-label">وضع GPS الافتراضي للاجتماعات</label><select name="default_meeting_location_mode" class="mat-like-control">{% for v, l in hr_cfg.MEETING_LOCATION_MODES %}<option value="{{ v }}" {% if hr_cfg.default_meeting_location_mode == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-      <div><label class="mat-like-label">التذكير قبل الاجتماع (دقيقة)</label><input type="number" min="1" name="default_meeting_reminder_minutes" value="{{ hr_cfg.default_meeting_reminder_minutes }}" class="mat-like-control"></div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">سياسة التحقق من فرع الحضور (GPS)</label><select name="attendance_branch_validation_policy" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">{% for v, l in hr_cfg.ATTENDANCE_BRANCH_POLICIES %}<option value="{{ v }}" {% if hr_cfg.attendance_branch_validation_policy == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">نطاق GPS الافتراضي للفروع (متر)</label><input type="number" min="10" name="default_attendance_gps_tolerance_m" value="{{ hr_cfg.default_attendance_gps_tolerance_m }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono"></div>
+      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى للسلفة (% من الراتب الشهري)</label><input type="number" step="0.01" min="1" max="500" name="max_advance_percentage_of_salary" value="{{ hr_cfg.max_advance_percentage_of_salary }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono"></div>
+      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">سياسة تغير شريحة سنوات الخبرة خلال السنة</label><select name="bracket_change_policy" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">{% for v, l in hr_cfg.BRACKET_CHANGE_POLICIES %}<option value="{{ v }}" {% if hr_cfg.bracket_change_policy == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">تقريب الرصيد النسبي</label><select name="proration_rounding" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">{% for v, l in hr_cfg.PRORATION_ROUNDING_CHOICES %}<option value="{{ v }}" {% if hr_cfg.proration_rounding == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">فترة سماح الاجتماعات (دقيقة)</label><input type="number" min="0" name="default_meeting_grace_minutes" value="{{ hr_cfg.default_meeting_grace_minutes }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono"></div>
+      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">فتح تسجيل حضور الاجتماع قبل الموعد (د)</label><input type="number" min="0" name="default_meeting_checkin_open_before_minutes" value="{{ hr_cfg.default_meeting_checkin_open_before_minutes }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono"></div>
+      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">وضع GPS الافتراضي للاجتماعات</label><select name="default_meeting_location_mode" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">{% for v, l in hr_cfg.MEETING_LOCATION_MODES %}<option value="{{ v }}" {% if hr_cfg.default_meeting_location_mode == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
+      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">التذكير قبل الاجتماع (دقيقة)</label><input type="number" min="1" name="default_meeting_reminder_minutes" value="{{ hr_cfg.default_meeting_reminder_minutes }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono"></div>
     </div>
-    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-2 border-t border-slate-100">
-      <label class="flex items-center gap-2 font-bold text-slate-800"><input type="checkbox" name="attendance_gps_verification_enabled" {% if hr_cfg.attendance_gps_verification_enabled %}checked{% endif %}> تفعيل التحقق الإلزامي من GPS عند الحضور والانصراف</label>
-      <label class="flex items-center gap-2"><input type="checkbox" name="attendance_gps_bypass_reason_mandatory" {% if hr_cfg.attendance_gps_bypass_reason_mandatory %}checked{% endif %}> إلزام سبب عند تجاوز GPS للحضور</label>
-      <label class="flex items-center gap-2"><input type="checkbox" name="allow_multiple_active_advances" {% if hr_cfg.allow_multiple_active_advances %}checked{% endif %}> السماح بأكثر من سلفة نشطة في نفس الوقت</label>
-      <label class="flex items-center gap-2"><input type="checkbox" name="allow_self_leave_approval" {% if hr_cfg.allow_self_leave_approval %}checked{% endif %}> السماح بالاعتماد الذاتي للإجازة لمن يملك الصلاحية</label>
-      <label class="flex items-center gap-2"><input type="checkbox" name="manual_carryover_only" {% if hr_cfg.manual_carryover_only %}checked{% endif %}> الترحيل السنوي بموافقة HR يدوياً فقط</label>
-      <label class="flex items-center gap-2"><input type="checkbox" name="quotas_confirmed" {% if hr_cfg.quotas_confirmed %}checked{% endif %}> تم اعتماد أرصدة الإجازات رسمياً</label>
-      <label class="flex items-center gap-2"><input type="checkbox" name="attendance_policy_confirmed" {% if hr_cfg.attendance_policy_confirmed %}checked{% endif %}> تم اعتماد سياسة الحضور رسمياً</label>
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t border-slate-100 text-slate-700 font-medium">
+      <label class="flex items-center gap-2 font-bold text-slate-900 cursor-pointer"><input type="checkbox" name="attendance_gps_verification_enabled" {% if hr_cfg.attendance_gps_verification_enabled %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> تفعيل التحقق الإلزامي من GPS للحضور</label>
+      <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="attendance_gps_bypass_reason_mandatory" {% if hr_cfg.attendance_gps_bypass_reason_mandatory %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> إلزام سبب عند تجاوز GPS للحضور</label>
+      <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_multiple_active_advances" {% if hr_cfg.allow_multiple_active_advances %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> السماح بأكثر من سلفة نشطة في نفس الوقت</label>
     </div>
-    <div class="flex justify-end"><button type="submit" class="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold">حفظ الإعدادات</button></div>
+    <div class="flex justify-end pt-2 border-t border-slate-100"><button type="submit" class="px-6 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold shadow-xs">حفظ الإعدادات</button></div>
   </form>
 
   {% elif tab == 'leave_types' %}
   <div class="space-y-4">
-    <form id="lt-form" method="post" class="bg-white p-4 rounded-2xl border border-slate-200 grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
-      {% csrf_token %}
-      <input type="hidden" name="section" value="leave_type_save">
-      <input type="hidden" name="lt_id" id="lt-id">
-      <div><label class="mat-like-label">الكود *</label><input name="code" id="lt-code" required placeholder="annual / casual" class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">اسم نوع الإجازة *</label><input name="name" id="lt-name" required class="mat-like-control"></div>
-      <div><label class="mat-like-label">الرصيد الافتراضي (أيام)</label><input type="text" name="default_annual_quota" id="lt-quota" value="0.0" class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">يُخصم من رصيد نوع آخر (اختياري)</label><select name="deducts_from_parent_type" id="lt-parent" class="mat-like-control"><option value="">رصيد مستقل</option>{% for lt in leave_types %}<option value="{{ lt.id }}">{{ lt.name }}</option>{% endfor %}</select></div>
-      <div><label class="mat-like-label">الحد الأقصى المتصل (أيام)</label><input type="number" name="max_consecutive_days" id="lt-maxconsec" class="mat-like-control"></div>
-      <div><label class="mat-like-label">أدنى أشهر خدمة</label><input type="number" name="min_service_months_to_use" id="lt-minsvc" value="0" class="mat-like-control"></div>
-      <div><label class="mat-like-label">حد مرات الاستخدام بالخدمة</label><input type="number" name="max_occurrences_career" id="lt-maxocc" class="mat-like-control"></div>
-      <div><label class="mat-like-label">حد الترحيل (أيام)</label><input type="text" name="max_carryover_days" id="lt-carrymax" class="mat-like-control" dir="ltr"></div>
-      <div class="sm:col-span-4 flex flex-wrap gap-4 pt-1">
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="is_paid" id="lt-paid" checked> مدفوعة الأجر</label>
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="allow_carry_over" id="lt-carry"> تقبل الترحيل</label>
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="requires_attachment" id="lt-att"> تتطلب مرفق</label>
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="counts_weekends_and_holidays" id="lt-wknd"> تحتسب العطلات ضمن المدة</label>
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="is_active" id="lt-active" checked> مفعلة</label>
-      </div>
-      <div class="sm:col-span-4 flex justify-end gap-2">
-        <button type="button" onclick="resetLeaveTypeForm()" class="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">جديد</button>
-        <button type="submit" id="lt-submit-btn" class="px-4 py-2 rounded-xl bg-brand-500 text-white font-bold">حفظ نوع الإجازة</button>
-      </div>
-    </form>
-
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <p class="text-xs text-slate-500">إدارة أنواع الإجازات والأرصدة الافتراضية وقواعد الترحيل والمرفقات.</p>
+      <a href="{% url 'hr_settings_item_create' 'leave_types' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>نوع إجازة جديد</span>
+      </a>
+    </div>
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-3">الكود</th><th class="p-3">الاسم</th><th class="p-3">الرصيد</th><th class="p-3">المتصل</th><th class="p-3">الخصم من</th><th class="p-3">مدفوعة</th><th class="p-3">الحالة</th><th class="p-3">تعديل</th></tr></thead>
+        <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">الكود</th><th class="p-3">الاسم</th><th class="p-3">الرصيد</th><th class="p-3">المتصل</th><th class="p-3">الخصم من</th><th class="p-3">مدفوعة</th><th class="p-3">الحالة</th><th class="p-3">إجراء</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for lt in leave_types %}
-          <tr>
+          <tr class="hover:bg-slate-50">
             <td class="p-3 font-mono font-bold">{{ lt.code }}</td>
-            <td class="p-3 font-bold">{{ lt.name }}</td>
+            <td class="p-3 font-bold text-slate-900">{{ lt.name }}</td>
             <td class="p-3 font-mono">{{ lt.default_annual_quota }}</td>
             <td class="p-3">{{ lt.max_consecutive_days|default:'-' }}</td>
             <td class="p-3">{{ lt.deducts_from_parent_type.name|default:'مستقل' }}</td>
             <td class="p-3">{% if lt.is_paid %}نعم{% else %}لا{% endif %}</td>
-            <td class="p-3">{% if lt.is_active %}<span class="text-emerald-700 font-bold">مفعل</span>{% else %}<span class="text-rose-600">معطل</span>{% endif %}</td>
+            <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if lt.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if lt.is_active %}مفعل{% else %}معطل{% endif %}</span></td>
             <td class="p-3">
-              <button type="button" onclick="editLeaveType({{ lt.id }}, '{{ lt.code|escapejs }}', '{{ lt.name|escapejs }}', '{{ lt.default_annual_quota }}', '{{ lt.deducts_from_parent_type_id|default:'' }}', '{{ lt.max_consecutive_days|default:'' }}', '{{ lt.min_service_months_to_use }}', '{{ lt.max_occurrences_career|default:'' }}', '{{ lt.max_carryover_days|default:'' }}', {{ lt.is_paid|yesno:'true,false' }}, {{ lt.allow_carry_over|yesno:'true,false' }}, {{ lt.requires_attachment|yesno:'true,false' }}, {{ lt.counts_weekends_and_holidays|yesno:'true,false' }}, {{ lt.is_active|yesno:'true,false' }})" class="text-brand-600 font-bold hover:underline">تعديل</button>
+              <div class="flex items-center gap-2.5">
+                <a href="{% url 'hr_settings_item_edit' 'leave_types' lt.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=leave_types', title: 'حذف / تعطيل نوع إجازة', itemName: '{{ lt.name|escapejs }}', message: 'حذف نوع الإجازة ({{ lt.name|escapejs }})؟ سيتم تعطيله تلقائياً إذا كان مرتبطاً بأرصدة أو طلبات تاريخية.', submitText: 'تأكيد الحذف', extraInputs: {section: 'leave_type_delete', lt_id: '{{ lt.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+              </div>
             </td>
           </tr>
           {% endfor %}
@@ -105,113 +84,66 @@
       </table>
     </div>
   </div>
-  <script>
-  function editLeaveType(id, code, name, quota, parentId, maxC, minS, maxO, maxCarry, paid, carry, att, wknd, active) {
-    document.getElementById('lt-id').value = id;
-    document.getElementById('lt-code').value = code;
-    document.getElementById('lt-name').value = name;
-    document.getElementById('lt-quota').value = quota;
-    document.getElementById('lt-parent').value = parentId;
-    document.getElementById('lt-maxconsec').value = maxC;
-    document.getElementById('lt-minsvc').value = minS;
-    document.getElementById('lt-maxocc').value = maxO;
-    document.getElementById('lt-carrymax').value = maxCarry;
-    document.getElementById('lt-paid').checked = paid;
-    document.getElementById('lt-carry').checked = carry;
-    document.getElementById('lt-att').checked = att;
-    document.getElementById('lt-wknd').checked = wknd;
-    document.getElementById('lt-active').checked = active;
-    document.getElementById('lt-submit-btn').textContent = 'تحديث نوع الإجازة';
-    window.scrollTo({top: 0, behavior: 'smooth'});
-  }
-  function resetLeaveTypeForm() {
-    document.getElementById('lt-form').reset();
-    document.getElementById('lt-id').value = '';
-    document.getElementById('lt-submit-btn').textContent = 'حفظ نوع الإجازة';
-  }
-  </script>
 
   {% elif tab == 'rules' %}
   <div class="space-y-4">
     <div class="p-3.5 rounded-2xl bg-sky-50 border border-sky-200 flex flex-wrap items-center justify-between gap-2 text-xs">
-      <div><strong>قالب قانون العمل المصري رقم 14 لسنة 2025:</strong> يمكنك تحميل شرائح الاستحقاق القانونية القابلة للتعديل بالكامل دون التأثير على الأرصدة التاريخية.</div>
-      <form method="post">{% csrf_token %}<input type="hidden" name="section" value="apply_egypt_law_14_2025_preset"><button type="submit" class="px-4 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold">تحميل قالب قانون 14 لسنة 2025</button></form>
+      <div><strong>قالب قانون العمل المصري رقم 14 لسنة 2025:</strong> تحميل شرائح الاستحقاق القانونية القابلة للتعديل دون التأثير على الأرصدة التاريخية.</div>
+      <div class="flex flex-wrap items-center gap-2">
+        <form method="post" class="inline">{% csrf_token %}<input type="hidden" name="section" value="apply_egypt_law_14_2025_preset"><button type="submit" class="px-3.5 py-2 rounded-xl bg-sky-700 hover:bg-sky-800 text-white font-bold">تحميل قالب قانون 14/2025</button></form>
+        <a href="{% url 'hr_settings_item_create' 'rules' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold shadow-xs">
+          <span class="material-symbols-outlined text-base">add</span>
+          <span>قاعدة استحقاق جديدة</span>
+        </a>
+      </div>
     </div>
-
-    <form id="rule-form" method="post" class="bg-white p-4 rounded-2xl border border-slate-200 grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
-      {% csrf_token %}
-      <input type="hidden" name="section" value="rule_save">
-      <input type="hidden" name="rule_id" id="rl-id">
-      <div><label class="mat-like-label">نوع الإجازة *</label><select name="leave_type" id="rl-lt" class="mat-like-control">{% for lt in leave_types %}<option value="{{ lt.id }}">{{ lt.name }}</option>{% endfor %}</select></div>
-      <div><label class="mat-like-label">اسم الشريحة *</label><input name="name" id="rl-name" required placeholder="مثال: أقل من سنتين" class="mat-like-control"></div>
-      <div><label class="mat-like-label">أدنى سنوات خبرة</label><input type="text" name="min_service_years" id="rl-min" value="0" class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">أقصى سنوات خبرة (حصري)</label><input type="text" name="max_service_years" id="rl-max" placeholder="فارغ = مفتوح" class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">الأيام السنوية *</label><input type="text" name="annual_days" id="rl-days" required value="21.0" class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">أدنى عمر (اختياري)</label><input type="number" name="min_age_years" id="rl-age" placeholder="مثال: 50" class="mat-like-control"></div>
-      <div><label class="mat-like-label">ساري من تاريخ *</label><input type="date" name="effective_from" id="rl-eff" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control"></div>
-      <div><label class="mat-like-label">الأولوية</label><input type="number" name="priority" id="rl-prio" value="10" class="mat-like-control"></div>
-      <div class="sm:col-span-4 flex flex-wrap gap-4">
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="prorate_on_join" id="rl-prorate" checked> احتساب نسبي للمعينين خلال السنة</label>
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="requires_disability_flag" id="rl-dis"> خاص بذوي الإعاقة</label>
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="is_active" id="rl-active" checked> مفعلة</label>
-      </div>
-      <div class="sm:col-span-4 flex justify-end gap-2">
-        <button type="button" onclick="document.getElementById('rule-form').reset();document.getElementById('rl-id').value='';" class="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">جديد</button>
-        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-500 text-white font-bold">حفظ قاعدة الاستحقاق</button>
-      </div>
-    </form>
-
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-3">نوع الإجازة</th><th class="p-3">الشريحة</th><th class="p-3">سنوات الخبرة</th><th class="p-3">العمر / الإعاقة</th><th class="p-3">الأيام السنوية</th><th class="p-3">السريان</th><th class="p-3">تعديل</th></tr></thead>
+        <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">نوع الإجازة</th><th class="p-3">الشريحة</th><th class="p-3">سنوات الخبرة</th><th class="p-3">العمر / الإعاقة</th><th class="p-3">الأيام السنوية</th><th class="p-3">السريان</th><th class="p-3">إجراء</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for r in entitlement_rules %}
-          <tr>
-            <td class="p-3 font-bold">{{ r.leave_type.name }}</td>
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 font-bold text-slate-900">{{ r.leave_type.name }}</td>
             <td class="p-3">{{ r.name }}</td>
             <td class="p-3 font-mono">{{ r.min_service_years }} — {{ r.max_service_years|default:'∞' }}</td>
             <td class="p-3">{% if r.requires_disability_flag %}ذوي إعاقة{% elif r.min_age_years %}سن ≥ {{ r.min_age_years }}{% else %}-{% endif %}</td>
             <td class="p-3 font-mono font-bold text-brand-700">{{ r.annual_days }} يوم</td>
             <td class="p-3 font-mono">{{ r.effective_from }} → {{ r.effective_to|default:'مفتوح' }}</td>
-            <td class="p-3"><button type="button" onclick="editRule({{ r.id }}, {{ r.leave_type_id }}, '{{ r.name|escapejs }}', '{{ r.min_service_years }}', '{{ r.max_service_years|default:'' }}', '{{ r.annual_days }}', '{{ r.min_age_years|default:'' }}', '{{ r.effective_from|date:'Y-m-d' }}', {{ r.priority }}, {{ r.prorate_on_join|yesno:'true,false' }}, {{ r.requires_disability_flag|yesno:'true,false' }}, {{ r.is_active|yesno:'true,false' }})" class="text-brand-600 font-bold hover:underline">تعديل</button></td>
+            <td class="p-3">
+              <div class="flex items-center gap-2.5">
+                <a href="{% url 'hr_settings_item_edit' 'rules' r.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=rules', title: 'حذف قاعدة استحقاق', itemName: '{{ r.name|escapejs }}', message: 'هل أنت متأكد من حذف قاعدة الاستحقاق ({{ r.name|escapejs }})؟ لن تتأثر الأرصدة التاريخية.', submitText: 'حذف', extraInputs: {section: 'rule_delete', rule_id: '{{ r.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+              </div>
+            </td>
           </tr>
           {% empty %}<tr><td colspan="7" class="p-5 text-center text-slate-400">لا توجد قواعد مخصصة بعد</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
   </div>
-  <script>
-  function editRule(id, lt, name, mn, mx, days, age, eff, prio, pro, dis, act) {
-    document.getElementById('rl-id').value = id;
-    document.getElementById('rl-lt').value = lt;
-    document.getElementById('rl-name').value = name;
-    document.getElementById('rl-min').value = mn;
-    document.getElementById('rl-max').value = mx;
-    document.getElementById('rl-days').value = days;
-    document.getElementById('rl-age').value = age;
-    document.getElementById('rl-eff').value = eff;
-    document.getElementById('rl-prio').value = prio;
-    document.getElementById('rl-prorate').checked = pro;
-    document.getElementById('rl-dis').checked = dis;
-    document.getElementById('rl-active').checked = act;
-    window.scrollTo({top: 0, behavior: 'smooth'});
-  }
-  </script>
 
   {% elif tab == 'holidays' %}
   <div class="space-y-4">
-    <form method="post" class="bg-white p-4 rounded-2xl border border-slate-200 flex flex-wrap gap-2 items-end text-xs">
-      {% csrf_token %}<input type="hidden" name="section" value="holiday_save">
-      <div class="flex-1 min-w-[180px]"><label class="mat-like-label">اسم العطلة الرسمية *</label><input name="name" required class="mat-like-control"></div>
-      <div class="w-44"><label class="mat-like-label">التاريخ *</label><input type="date" name="date" required class="mat-like-control"></div>
-      <button type="submit" class="h-10 px-4 rounded-xl bg-brand-500 text-white font-bold">إضافة عطلة</button>
-    </form>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <p class="text-xs text-slate-500">العطلات الرسمية المستثناة تلقائياً من احتساب أيام الإجازات.</p>
+      <a href="{% url 'hr_settings_item_create' 'holidays' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>إضافة عطلة رسمية</span>
+      </a>
+    </div>
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-3">العطلة</th><th class="p-3">التاريخ</th><th class="p-3">السنة</th><th class="p-3">حذف</th></tr></thead>
+        <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">العطلة</th><th class="p-3">التاريخ</th><th class="p-3">السنة</th><th class="p-3">إجراء</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for h in holidays %}
-          <tr><td class="p-3 font-bold">{{ h.name }}</td><td class="p-3 font-mono">{{ h.date }}</td><td class="p-3">{{ h.year }}</td><td class="p-3"><form method="post">{% csrf_token %}<input type="hidden" name="section" value="holiday_delete"><input type="hidden" name="holiday_id" value="{{ h.id }}"><button type="submit" class="text-rose-600 font-bold">حذف</button></form></td></tr>
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 font-bold text-slate-900">{{ h.name }}</td>
+            <td class="p-3 font-mono">{{ h.date }}</td>
+            <td class="p-3">{{ h.year }}</td>
+            <td class="p-3">
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=holidays', title: 'حذف عطلة رسمية', itemName: '{{ h.name|escapejs }}', message: 'هل أنت متأكد من حذف العطلة الرسمية ({{ h.name|escapejs }})؟', submitText: 'حذف', extraInputs: {section: 'holiday_delete', holiday_id: '{{ h.id }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+            </td>
+          </tr>
           {% empty %}<tr><td colspan="4" class="p-5 text-center text-slate-400">لا توجد عطلات رسمية مسجلة</td></tr>{% endfor %}
         </tbody>
       </table>
@@ -220,35 +152,49 @@
 
   {% elif tab == 'schedules' %}
   <div class="space-y-4">
-    <form id="ws-form" method="post" class="bg-white p-4 rounded-2xl border border-slate-200 grid grid-cols-1 sm:grid-cols-4 gap-2.5 text-xs">
-      {% csrf_token %}<input type="hidden" name="section" value="schedule_save"><input type="hidden" name="ws_id" id="ws-id">
-      <div><label class="mat-like-label">اسم الجدول *</label><input name="name" id="ws-name" required class="mat-like-control"></div>
-      <div><label class="mat-like-label">بداية العمل *</label><input type="time" name="start_time" id="ws-start" value="09:00" required class="mat-like-control"></div>
-      <div><label class="mat-like-label">نهاية العمل *</label><input type="time" name="end_time" id="ws-end" value="17:00" required class="mat-like-control"></div>
-      <div><label class="mat-like-label">سماح التأخير (د)</label><input type="number" name="grace_minutes" id="ws-grace" value="15" class="mat-like-control"></div>
-      <div class="sm:col-span-4 flex flex-wrap gap-4">
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="require_gps" id="ws-gps"> إلزام GPS</label>
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="is_default" id="ws-def"> جدول افتراضي</label>
-        <label class="flex items-center gap-1.5"><input type="checkbox" name="is_active" id="ws-act" checked> مفعل</label>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <p class="text-xs text-slate-500">جداول ومواعيد العمل (أيام العمل، الراحة، الورديات الليلية) — التعديلات لا تغيّر سجلات الحضور التاريخية.</p>
+      <div class="flex flex-wrap items-center gap-2">
+        <a href="{% url 'hr_employees_bulk_schedule' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-brand-200 bg-brand-50 text-brand-700 text-xs font-bold hover:bg-brand-100">
+          <span class="material-symbols-outlined text-base">groups</span>
+          <span>تعيين جماعي للموظفين</span>
+        </a>
+        <a href="{% url 'hr_settings_item_create' 'schedules' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs">
+          <span class="material-symbols-outlined text-base">add</span>
+          <span>جدول عمل جديد</span>
+        </a>
       </div>
-      <div class="sm:col-span-4 flex justify-end gap-2">
-        <button type="button" onclick="document.getElementById('ws-form').reset();document.getElementById('ws-id').value='';" class="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">جديد</button>
-        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-500 text-white font-bold">حفظ جدول العمل</button>
-      </div>
-    </form>
+    </div>
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-3">الجدول</th><th class="p-3">المواعيد</th><th class="p-3">السماح</th><th class="p-3">إلزام GPS</th><th class="p-3">افتراضي</th><th class="p-3">تعديل</th></tr></thead>
+        <thead class="bg-slate-50 border-b text-slate-500">
+          <tr><th class="p-3">الجدول</th><th class="p-3">المواعيد</th><th class="p-3">أيام العمل</th><th class="p-3">الراحة / القياسي</th><th class="p-3">الحالة</th><th class="p-3">إجراءات</th></tr>
+        </thead>
         <tbody class="divide-y divide-slate-100">
           {% for s in schedules %}
-          <tr>
-            <td class="p-3 font-bold">{{ s.name }}</td>
-            <td class="p-3 font-mono">{{ s.start_time|time:'H:i' }} — {{ s.end_time|time:'H:i' }}</td>
-            <td class="p-3">{{ s.grace_minutes }} د</td>
-            <td class="p-3">{% if s.require_gps %}نعم{% else %}لا{% endif %}</td>
-            <td class="p-3">{% if s.is_default %}نعم{% else %}-{% endif %}</td>
-            <td class="p-3"><button type="button" onclick="document.getElementById('ws-id').value={{ s.id }};document.getElementById('ws-name').value='{{ s.name|escapejs }}';document.getElementById('ws-start').value='{{ s.start_time|time:'H:i' }}';document.getElementById('ws-end').value='{{ s.end_time|time:'H:i' }}';document.getElementById('ws-grace').value={{ s.grace_minutes }};document.getElementById('ws-gps').checked={{ s.require_gps|yesno:'true,false' }};document.getElementById('ws-def').checked={{ s.is_default|yesno:'true,false' }};document.getElementById('ws-act').checked={{ s.is_active|yesno:'true,false' }};" class="text-brand-600 font-bold hover:underline">تعديل</button></td>
+          <tr class="hover:bg-slate-50">
+            <td class="p-3">
+              <div class="font-bold text-slate-900">{{ s.name }}</div>
+              <div class="flex flex-wrap gap-1 mt-0.5">
+                {% if s.is_default %}<span class="px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 text-[10px] font-bold">افتراضي</span>{% endif %}
+                {% if s.is_overnight %}<span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">ليلي</span>{% endif %}
+                {% if s.require_gps %}<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-bold">GPS</span>{% endif %}
+              </div>
+            </td>
+            <td class="p-3 font-mono" dir="ltr">{{ s.start_time|time:'H:i' }} — {{ s.end_time|time:'H:i' }}</td>
+            <td class="p-3 text-slate-600">{{ s.working_days_display_ar }}</td>
+            <td class="p-3 text-slate-600">راحة {{ s.break_minutes }} د • قياسي {{ s.standard_work_hours }} س</td>
+            <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if s.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if s.is_active %}مفعل{% else %}معطل{% endif %}</span></td>
+            <td class="p-3">
+              <div class="flex items-center gap-2.5">
+                <a href="{% url 'hr_settings_item_edit' 'schedules' s.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                <form method="post" class="inline">{% csrf_token %}<input type="hidden" name="section" value="schedule_toggle"><input type="hidden" name="ws_id" value="{{ s.id }}"><button class="text-slate-600 font-bold hover:underline">{% if s.is_active %}تعطيل{% else %}تفعيل{% endif %}</button></form>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=schedules', title: 'حذف جدول عمل', itemName: '{{ s.name|escapejs }}', message: 'حذف جدول العمل ({{ s.name|escapejs }})؟ (مسموح فقط إذا لم يكن مرتبطاً بأي موظف أو سجل حضور)', submitText: 'حذف', extraInputs: {section: 'schedule_delete', ws_id: '{{ s.id }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+              </div>
+            </td>
           </tr>
+          {% empty %}
+          <tr><td colspan="6" class="p-6 text-center text-slate-400">لا توجد جداول عمل مسجلة.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -257,56 +203,29 @@
 
   {% elif tab == 'branches' %}
   <div class="space-y-4">
-    <form id="branch-form" method="post" class="bg-white p-4 rounded-2xl border border-slate-200 space-y-3 text-xs">
-      {% csrf_token %}
-      <input type="hidden" name="section" value="branch_save">
-      <input type="hidden" name="branch_id" id="br-id">
-      <div class="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
-        <div><label class="mat-like-label">كود الفرع *</label><input name="code" id="br-code" required placeholder="HQ-CAIRO" class="mat-like-control" dir="ltr"></div>
-        <div><label class="mat-like-label">اسم الفرع *</label><input name="name" id="br-name" required placeholder="المقر الرئيسي" class="mat-like-control"></div>
-        <div><label class="mat-like-label">المحافظة</label><select name="area" id="br-area" class="mat-like-control"><option value="">-- بدون --</option>{% for a in governorates %}<option value="{{ a.id }}">{{ a.name }}</option>{% endfor %}</select></div>
-        <div><label class="mat-like-label">الخط / المنطقة الفرعية</label><select name="brick" id="br-brick" class="mat-like-control"><option value="">-- بدون --</option>{% for b in bricks %}<option value="{{ b.id }}">{{ b.parent.name }} — {{ b.name }}</option>{% endfor %}</select></div>
-        <div class="sm:col-span-3"><label class="mat-like-label">العنوان</label><input name="address" id="br-address" class="mat-like-control" placeholder="ابحث على الخريطة أو أدخل العنوان"></div>
-        <div><label class="mat-like-label">نطاق GPS (متر)</label><input type="number" min="10" name="gps_tolerance_meters" id="br-tol" placeholder="افتراضي: {{ hr_cfg.default_attendance_gps_tolerance_m }}" class="mat-like-control"></div>
-      </div>
-
-      <!-- Shared Location Picker (Leaflet + Google Maps Geocoding) -->
-      <div class="pt-1">
-        <label class="mat-like-label mb-1">تحديد موقع الفرع على الخريطة *</label>
-        {% include 'components/location_picker.html' with picker_id='branch_loc' lat_name='latitude' lng_name='longitude' address_input_id='br-address' map_height='260px' can_edit=True %}
-      </div>
-
-      <div class="flex items-center justify-between pt-2 border-t border-slate-100">
-        <label class="flex items-center gap-1.5 font-bold"><input type="checkbox" name="is_active" id="br-active" checked> فرع نشط</label>
-        <div class="flex gap-2">
-          <button type="button" onclick="resetBranchForm()" class="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">جديد</button>
-          <button type="submit" id="br-submit-btn" class="px-4 py-2 rounded-xl bg-brand-500 text-white font-bold">حفظ الفرع</button>
-        </div>
-      </div>
-    </form>
-
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <p class="text-xs text-slate-500">فروع الشركة ونطاقات التحقق الجغرافي (GPS) للحضور والانصراف.</p>
+      <a href="{% url 'hr_settings_item_create' 'branches' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>إضافة فرع جديد</span>
+      </a>
+    </div>
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-3">الكود</th><th class="p-3">الفرع</th><th class="p-3">المحافظة / الخط</th><th class="p-3">الإحداثيات</th><th class="p-3">نطاق السماح</th><th class="p-3">الحالة</th><th class="p-3 text-center">إجراءات</th></tr></thead>
+        <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">الكود</th><th class="p-3">الفرع</th><th class="p-3">المحافظة / الخط</th><th class="p-3">الإحداثيات</th><th class="p-3">نطاق السماح</th><th class="p-3">الحالة</th><th class="p-3 text-center">إجراءات</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for br in branches %}
-          <tr>
+          <tr class="hover:bg-slate-50">
             <td class="p-3 font-mono font-bold">{{ br.code }}</td>
-            <td class="p-3 font-bold">{{ br.name }}<div class="text-[10px] text-slate-400 font-normal">{{ br.address }}</div></td>
+            <td class="p-3 font-bold text-slate-900">{{ br.name }}<div class="text-[10px] text-slate-400 font-normal">{{ br.address }}</div></td>
             <td class="p-3">{{ br.area.name|default:'-' }}{% if br.brick %} / {{ br.brick.name }}{% endif %}</td>
-            <td class="p-3 font-mono text-[11px]" dir="ltr">
-              <a href="https://maps.google.com/?q={{ br.latitude }},{{ br.longitude }}" target="_blank" rel="noopener" class="text-brand-600 hover:underline">{{ br.latitude }}, {{ br.longitude }}</a>
-            </td>
+            <td class="p-3 font-mono text-[11px]" dir="ltr"><a href="https://maps.google.com/?q={{ br.latitude }},{{ br.longitude }}" target="_blank" rel="noopener" class="text-brand-600 hover:underline">{{ br.latitude }}, {{ br.longitude }}</a></td>
             <td class="p-3">{{ br.get_effective_tolerance }} متر</td>
-            <td class="p-3">{% if br.is_active %}<span class="text-emerald-700 font-bold">نشط</span>{% else %}<span class="text-rose-600">معطل</span>{% endif %}</td>
+            <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if br.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if br.is_active %}نشط{% else %}معطل{% endif %}</span></td>
             <td class="p-3 text-center">
-              <div class="inline-flex items-center gap-1.5">
-                <button type="button" onclick="editBranch({{ br.id }}, '{{ br.code|escapejs }}', '{{ br.name|escapejs }}', '{{ br.area_id|default:'' }}', '{{ br.brick_id|default:'' }}', '{{ br.address|escapejs }}', '{{ br.gps_tolerance_meters|default:'' }}', '{{ br.latitude }}', '{{ br.longitude }}', {{ br.is_active|yesno:'true,false' }})" class="px-2 py-1 rounded-lg bg-brand-50 text-brand-700 font-bold">تعديل</button>
-                <form method="post" class="inline" onsubmit="return confirm('حذف/تعطيل هذا الفرع؟ (لن تُفقد السجلات التاريخية)');">{% csrf_token %}
-                  <input type="hidden" name="section" value="branch_delete">
-                  <input type="hidden" name="branch_id" value="{{ br.id }}">
-                  <button type="submit" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 font-bold">حذف/تعطيل</button>
-                </form>
+              <div class="inline-flex items-center gap-2">
+                <a href="{% url 'hr_settings_item_edit' 'branches' br.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=branches', title: 'حذف / تعطيل فرع', itemName: '{{ br.name|escapejs }}', message: 'حذف أو تعطيل فرع ({{ br.name|escapejs }})؟ لن تُفقد السجلات التاريخية.', submitText: 'تأكيد', extraInputs: {section: 'branch_delete', branch_id: '{{ br.id }}'}})" class="text-rose-600 font-bold hover:underline">حذف/تعطيل</button>
               </div>
             </td>
           </tr>
@@ -315,65 +234,38 @@
       </table>
     </div>
   </div>
-  <script>
-  function editBranch(id, code, name, areaId, brickId, addr, tol, lat, lng, active) {
-    document.getElementById('br-id').value = id;
-    document.getElementById('br-code').value = code;
-    document.getElementById('br-name').value = name;
-    document.getElementById('br-area').value = areaId;
-    document.getElementById('br-brick').value = brickId;
-    document.getElementById('br-address').value = addr;
-    document.getElementById('br-tol').value = tol;
-    document.getElementById('br-active').checked = active;
-    const latEl = document.querySelector('#branch-form input[name="latitude"]');
-    const lngEl = document.querySelector('#branch-form input[name="longitude"]');
-    if (latEl) latEl.value = lat;
-    if (lngEl) lngEl.value = lng;
-    if (window.erpLocationPickers && window.erpLocationPickers.branch_loc && window.erpLocationPickers.branch_loc.setPoint) {
-      window.erpLocationPickers.branch_loc.setPoint(parseFloat(lat), parseFloat(lng));
-    }
-    document.getElementById('br-submit-btn').textContent = 'تحديث الفرع';
-    window.scrollTo({top: 0, behavior: 'smooth'});
-  }
-  function resetBranchForm() {
-    document.getElementById('branch-form').reset();
-    document.getElementById('br-id').value = '';
-    document.getElementById('br-submit-btn').textContent = 'حفظ الفرع';
-  }
-  </script>
 
   {% elif tab == 'salaries' %}
   <div class="space-y-4">
-    <div class="p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900">
-      <strong>ملاحظة:</strong> يتم تطبيق الرواتب الافتراضية تلقائياً عند إضافة موظف جديد بدور محدد. تعديل هذه القيم لا يُغيّر رواتب الموظفين الحاليين أو كشوف المرتبات التاريخية.
-    </div>
-    <form method="post" class="bg-white p-4 rounded-2xl border border-slate-200 grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 text-xs items-end">
-      {% csrf_token %}
-      <input type="hidden" name="section" value="role_salary_save">
-      <div><label class="mat-like-label">الدور الوظيفي *</label><select name="role" required class="mat-like-control">{% for r in roles %}<option value="{{ r.id }}">{{ r.display_name }}</option>{% endfor %}</select></div>
-      <div><label class="mat-like-label">الراتب الأساسي *</label><input type="number" step="0.01" min="0" name="default_basic_salary" required class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">البدلات الافتراضية</label><input type="number" step="0.01" min="0" name="default_allowances" value="0" class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">خصم الموبايل</label><input type="number" step="0.01" min="0" name="default_mobile_deduction" value="0" class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">خصم التأمينات</label><input type="number" step="0.01" min="0" name="default_insurance_deduction" value="0" class="mat-like-control" dir="ltr"></div>
-      <div class="flex items-center gap-2">
-        <label class="inline-flex items-center gap-1"><input type="checkbox" name="is_active" checked> نشط</label>
-        <button type="submit" class="flex-1 px-4 py-2 rounded-xl bg-brand-500 text-white font-bold">حفظ</button>
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <div class="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+        <strong>ملاحظة:</strong> تُطبق الرواتب الافتراضية تلقائياً عند إضافة موظف جديد بدور محدد دون تغيير رواتب الموظفين الحاليين أو الكشوف التاريخية.
       </div>
-    </form>
+      <a href="{% url 'hr_settings_item_create' 'salaries' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs shrink-0">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>راتب افتراضي لدور</span>
+      </a>
+    </div>
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-3">الدور الوظيفي</th><th class="p-3">الراتب الأساسي</th><th class="p-3">البدلات</th><th class="p-3">الموبايل</th><th class="p-3">التأمينات</th><th class="p-3">آخر تحديث</th></tr></thead>
+        <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">الدور الوظيفي</th><th class="p-3">الراتب الأساسي</th><th class="p-3">البدلات</th><th class="p-3">الموبايل</th><th class="p-3">التأمينات</th><th class="p-3">آخر تحديث</th><th class="p-3">إجراء</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for rs in role_salaries %}
-          <tr>
-            <td class="p-3 font-bold">{{ rs.role.display_name }}</td>
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 font-bold text-slate-900">{{ rs.role.display_name }}</td>
             <td class="p-3 font-mono font-bold text-emerald-700">{{ rs.default_basic_salary|floatformat:2 }}</td>
             <td class="p-3 font-mono">{{ rs.default_allowances|floatformat:2 }}</td>
             <td class="p-3 font-mono">{{ rs.default_mobile_deduction|floatformat:2 }}</td>
             <td class="p-3 font-mono">{{ rs.default_insurance_deduction|floatformat:2 }}</td>
             <td class="p-3 font-mono text-slate-400">{{ rs.updated_at|date:"Y-m-d" }}</td>
+            <td class="p-3">
+              <div class="flex items-center gap-2.5">
+                <a href="{% url 'hr_settings_item_edit' 'salaries' rs.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=salaries', title: 'حذف راتب افتراضي', itemName: '{{ rs.role.display_name|escapejs }}', message: 'حذف الراتب الافتراضي لدور ({{ rs.role.display_name|escapejs }})؟ لن تتأثر رواتب الموظفين الحاليين أو الكشوف السابقة.', submitText: 'حذف', extraInputs: {section: 'role_salary_delete', rsd_id: '{{ rs.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+              </div>
+            </td>
           </tr>
-          {% empty %}<tr><td colspan="6" class="p-5 text-center text-slate-400">لم تُضبط رواتب افتراضية للأدوار بعد</td></tr>{% endfor %}
+          {% empty %}<tr><td colspan="7" class="p-5 text-center text-slate-400">لم تُضبط رواتب افتراضية للأدوار بعد</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
@@ -381,24 +273,36 @@
 
   {% elif tab == 'targets' %}
   <div class="space-y-4">
-    <div class="flex items-center justify-between">
+    <div class="flex flex-wrap items-center justify-between gap-2">
       <p class="text-xs text-slate-500">قواعد أهداف المبيعات حسب الدور الوظيفي (مرتبطة تلقائياً بصفحة الأهداف والحوافز).</p>
-      <a href="{% url 'hr_targets_list' %}" class="px-3.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold">فتح شاشة الأهداف والحوافز</a>
+      <div class="flex items-center gap-2">
+        <a href="{% url 'hr_targets_list' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">شاشة تقييم الأهداف</a>
+        <a href="{% url 'hr_target_rule_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs">
+          <span class="material-symbols-outlined text-base">add</span>
+          <span>قاعدة هدف جديدة</span>
+        </a>
+      </div>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-3">القاعدة</th><th class="p-3">الدور</th><th class="p-3">المعيار</th><th class="p-3">الهدف (عدد / قيمة)</th><th class="p-3">الحافز</th><th class="p-3">الحالة</th></tr></thead>
+        <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">القاعدة</th><th class="p-3">الدور</th><th class="p-3">المعيار</th><th class="p-3">الهدف (عدد / قيمة)</th><th class="p-3">الحافز</th><th class="p-3">الحالة</th><th class="p-3">إجراء</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for tr in target_rules %}
-          <tr>
-            <td class="p-3 font-bold">{{ tr.name }}</td>
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 font-bold text-slate-900">{{ tr.name }}</td>
             <td class="p-3">{{ tr.role.display_name }}</td>
             <td class="p-3">{{ tr.get_metric_mode_display }}</td>
             <td class="p-3 font-mono">{{ tr.target_orders_count }} طلب / {{ tr.target_orders_value|floatformat:0 }} ج.م</td>
             <td class="p-3 font-bold text-indigo-700">{{ tr.get_incentive_calc_type_display }} ({{ tr.incentive_value }})</td>
-            <td class="p-3">{% if tr.is_active %}<span class="text-emerald-700 font-bold">نشط</span>{% else %}<span class="text-slate-400">معطل</span>{% endif %}</td>
+            <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if tr.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if tr.is_active %}نشط{% else %}معطل{% endif %}</span></td>
+            <td class="p-3">
+              <div class="flex items-center gap-2.5">
+                <a href="{% url 'hr_target_rule_edit' tr.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=targets', title: 'حذف / تعطيل قاعدة هدف', itemName: '{{ tr.name|escapejs }}', message: 'حذف قاعدة الهدف ({{ tr.name|escapejs }})؟ سيتم تعطيلها تلقائياً إذا كانت مرتبطة بحوافز مصروفة.', submitText: 'تأكيد', extraInputs: {section: 'target_rule_delete', tr_id: '{{ tr.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+              </div>
+            </td>
           </tr>
-          {% empty %}<tr><td colspan="6" class="p-5 text-center text-slate-400">لا توجد قواعد أهداف مبيعات مسجلة بعد</td></tr>{% endfor %}
+          {% empty %}<tr><td colspan="7" class="p-5 text-center text-slate-400">لا توجد قواعد أهداف مبيعات مسجلة بعد</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>

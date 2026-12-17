@@ -51,8 +51,30 @@ def targets_list(request):
         request.user, 'employeeincentiveaward', 'view'
     )[:30]
 
+    from master_data.filter_utils import build_active_filters
+    tgt_extra_chips = []
+    if role_id and str(role_id).isdigit():
+        r_obj = Role.objects.filter(pk=int(role_id)).first()
+        if r_obj:
+            tgt_extra_chips.append({'label': 'الدور', 'value': r_obj.display_name, 'param': 'role', 'remove_value': ''})
+    if branch_id and str(branch_id).isdigit():
+        b_obj = CompanyBranch.objects.filter(pk=int(branch_id)).first()
+        if b_obj:
+            tgt_extra_chips.append({'label': 'الفرع', 'value': b_obj.name, 'param': 'branch', 'remove_value': ''})
+    if rule_id and str(rule_id).isdigit():
+        rl_obj = RoleSalesTargetRule.objects.filter(pk=int(rule_id)).first()
+        if rl_obj:
+            tgt_extra_chips.append({'label': 'القاعدة', 'value': rl_obj.name, 'param': 'rule', 'remove_value': ''})
+    active_filters = build_active_filters(
+        date_preset=preset or '',
+        default_date_preset='this_month',
+        start_str=start_date.isoformat() if start_date else '',
+        end_str=end_date.isoformat() if end_date else '',
+        extra_chips=tgt_extra_chips,
+    )
     return render(request, 'hr/targets_list.html', {
         'calc': calc,
+        'active_filters': active_filters,
         'rows': calc['rows'],
         'rules': calc['rules'],
         'all_rules': RoleSalesTargetRule.objects.select_related('role').order_by('role__display_name', '-effective_from'),
@@ -73,6 +95,37 @@ def targets_list(request):
         'can_manage_rules': has_perm_or_admin(request.user, 'hr:targets/manage'),
         'can_apply_payroll': has_perm_or_admin(request.user, 'hr:targets/apply_payroll'),
         'today': today,
+    })
+
+
+@require_permission('hr:targets/manage')
+def target_rule_create(request):
+    if request.method == 'POST':
+        return target_rule_save(request)
+    return render(request, 'hr/target_rule_form.html', {
+        'is_edit': False,
+        'rule': None,
+        'roles': Role.objects.filter(is_active=True).order_by('display_name'),
+        'metric_modes': RoleSalesTargetRule.METRIC_MODES,
+        'calc_types': RoleSalesTargetRule.INCENTIVE_CALC_TYPES,
+        'period_types': RoleSalesTargetRule.PERIOD_TYPES,
+        'today': timezone.localdate(),
+    })
+
+
+@require_permission('hr:targets/manage')
+def target_rule_edit(request, pk):
+    rule = get_object_or_404(RoleSalesTargetRule, pk=pk)
+    if request.method == 'POST':
+        return target_rule_save(request)
+    return render(request, 'hr/target_rule_form.html', {
+        'is_edit': True,
+        'rule': rule,
+        'roles': Role.objects.filter(is_active=True).order_by('display_name'),
+        'metric_modes': RoleSalesTargetRule.METRIC_MODES,
+        'calc_types': RoleSalesTargetRule.INCENTIVE_CALC_TYPES,
+        'period_types': RoleSalesTargetRule.PERIOD_TYPES,
+        'today': timezone.localdate(),
     })
 
 

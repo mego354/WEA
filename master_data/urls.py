@@ -71,7 +71,11 @@ urlpatterns = [
     path('settings/purchase/', views.purchase_settings_view, name='purchase_settings'),
     path('settings/inventory/', views.inventory_settings_view, name='inventory_settings'),
     path('settings/hr/', __import__('hr.views_settings', fromlist=['hr_settings_view']).hr_settings_view, name='hr_settings'),
+    path('settings/hr/<str:entity>/create/', __import__('hr.views_settings', fromlist=['hr_settings_item_form']).hr_settings_item_form, name='hr_settings_item_create'),
+    path('settings/hr/<str:entity>/<int:pk>/edit/', __import__('hr.views_settings', fromlist=['hr_settings_item_form']).hr_settings_item_form, name='hr_settings_item_edit'),
     path('settings/accounting/', __import__('accounting.views_dashboard', fromlist=['accounting_settings_view']).accounting_settings_view, name='accounting_settings'),
+    path('settings/accounting/categories/create/', __import__('accounting.views_dashboard', fromlist=['accounting_expense_type_form']).accounting_expense_type_form, name='accounting_expense_type_create'),
+    path('settings/accounting/categories/<int:pk>/edit/', __import__('accounting.views_dashboard', fromlist=['accounting_expense_type_form']).accounting_expense_type_form, name='accounting_expense_type_edit'),
 
     # Contact Classifications Settings (Specialties & Account Types — Hub 4)
     path('settings/contact-classifications/', views.contact_classifications_settings_view, name='contact_classifications_settings'),

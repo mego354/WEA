@@ -54,13 +54,6 @@ def hr_settings_view(request):
                     hr_cfg.weekend_days = weekends
                 hr_cfg.bracket_change_policy = request.POST.get('bracket_change_policy', hr_cfg.bracket_change_policy)
                 hr_cfg.proration_rounding = request.POST.get('proration_rounding', hr_cfg.proration_rounding)
-                hr_cfg.allow_self_leave_approval = request.POST.get('allow_self_leave_approval') == 'on'
-                hr_cfg.manual_carryover_only = request.POST.get('manual_carryover_only') == 'on'
-                hr_cfg.quotas_confirmed = request.POST.get('quotas_confirmed') == 'on'
-                hr_cfg.attendance_policy_confirmed = request.POST.get('attendance_policy_confirmed') == 'on'
-                hr_cfg.overtime_hourly_multiplier = parse_decimal_input(
-                    request.POST.get('overtime_hourly_multiplier') or '1.35', required=False, default=Decimal('1.35')
-                )
                 hr_cfg.attendance_gps_verification_enabled = request.POST.get('attendance_gps_verification_enabled') == 'on'
                 policy_val = request.POST.get('attendance_branch_validation_policy', 'assigned_branch_only')
                 if policy_val in ('assigned_branch_only', 'any_company_branch'):
@@ -69,10 +62,6 @@ def hr_settings_view(request):
                     10, int(request.POST.get('default_attendance_gps_tolerance_m') or 150)
                 )
                 hr_cfg.attendance_gps_bypass_reason_mandatory = request.POST.get('attendance_gps_bypass_reason_mandatory') == 'on'
-                hr_cfg.sick_leave_default_paid_pct = min(
-                    Decimal('100.00'),
-                    max(Decimal('0.00'), parse_decimal_input(request.POST.get('sick_leave_default_paid_pct') or '100.00', required=False, default=Decimal('100.00')))
-                )
                 hr_cfg.max_advance_percentage_of_salary = max(
                     Decimal('0.00'), parse_decimal_input(request.POST.get('max_advance_percentage_of_salary') or '100.00', required=False, default=Decimal('100.00'))
                 )
@@ -83,7 +72,6 @@ def hr_settings_view(request):
                 )
                 hr_cfg.default_meeting_location_mode = request.POST.get('default_meeting_location_mode', 'branch')
                 hr_cfg.default_meeting_reminder_minutes = max(1, int(request.POST.get('default_meeting_reminder_minutes') or 15))
-                hr_cfg.document_expiry_alert_days = max(1, int(request.POST.get('document_expiry_alert_days') or 30))
                 hr_cfg.save()
                 AuditLogService.log(
                     action_type='SETTINGS_UPDATED',
@@ -276,14 +264,29 @@ def hr_settings_view(request):
                 return redirect(f"{reverse('hr_settings')}?tab=holidays")
 
             elif section == 'schedule_save':
+                from hr.schedule_service import WorkScheduleService
                 ws_id = request.POST.get('ws_id')
                 s_name = (request.POST.get('name') or '').strip()
-                if not s_name:
-                    raise ValidationError("اسم جدول العمل مطلوب.")
+                s_start = time.fromisoformat(request.POST['start_time'])
+                s_end = time.fromisoformat(request.POST['end_time'])
+                raw_days = [int(x) for x in request.POST.getlist('working_days') if str(x).isdigit()]
+                break_min = int(request.POST.get('break_minutes') or 0)
+                is_overnight = request.POST.get('is_overnight') == 'on'
+                clean_days = WorkScheduleService.validate_schedule_data(
+                    name=s_name,
+                    start_time=s_start,
+                    end_time=s_end,
+                    working_days=raw_days or [6, 0, 1, 2, 3],
+                    break_minutes=break_min,
+                    is_overnight=is_overnight,
+                )
                 ws_data = {
                     'name': s_name,
-                    'start_time': time.fromisoformat(request.POST['start_time']),
-                    'end_time': time.fromisoformat(request.POST['end_time']),
+                    'start_time': s_start,
+                    'end_time': s_end,
+                    'working_days': clean_days,
+                    'break_minutes': break_min,
+                    'is_overnight': is_overnight,
                     'grace_minutes': int(request.POST.get('grace_minutes') or 15),
                     'early_departure_grace_minutes': int(request.POST.get('early_departure_grace_minutes') or 15),
                     'min_half_day_hours': parse_decimal_input(request.POST.get('min_half_day_hours') or '4.00', required=False, default=Decimal('4.00')),
@@ -301,7 +304,33 @@ def hr_settings_view(request):
                     ws = WorkSchedule.objects.create(**ws_data)
                 if ws.is_default:
                     WorkSchedule.objects.exclude(pk=ws.pk).update(is_default=False)
+                AuditLogService.log(
+                    action_type='SETTINGS_UPDATED',
+                    module='hr',
+                    actor=request.user,
+                    record_id=ws.pk,
+                    record_name=ws.name,
+                    new_values={'working_days': clean_days, 'break_minutes': break_min, 'is_overnight': is_overnight, 'is_active': ws.is_active},
+                    description=f"حفظ جدول العمل ({ws.name})",
+                    request=request,
+                )
                 messages.success(request, f"تم حفظ جدول العمل ({ws.name}).")
+                return redirect(f"{reverse('hr_settings')}?tab=schedules")
+
+            elif section == 'schedule_toggle':
+                ws = get_object_or_404(WorkSchedule, pk=request.POST.get('ws_id'))
+                ws.is_active = not ws.is_active
+                if not ws.is_active and ws.is_default:
+                    ws.is_default = False
+                ws.save(update_fields=['is_active', 'is_default'])
+                messages.success(request, f"تم {'تفعيل' if ws.is_active else 'تعطيل'} جدول العمل ({ws.name}).")
+                return redirect(f"{reverse('hr_settings')}?tab=schedules")
+
+            elif section == 'schedule_delete':
+                from hr.schedule_service import WorkScheduleService
+                ws = get_object_or_404(WorkSchedule, pk=request.POST.get('ws_id'))
+                WorkScheduleService.delete_schedule(ws, actor=request.user, request=request)
+                messages.success(request, f"تم حذف جدول العمل ({ws.name}).")
                 return redirect(f"{reverse('hr_settings')}?tab=schedules")
 
             elif section == 'branch_save':
@@ -401,6 +430,106 @@ def hr_settings_view(request):
                 messages.success(request, f"تم حفظ الراتب الافتراضي لدور ({role.display_name}) دون تعديل رواتب الموظفين الحاليين أو الكشوف السابقة.")
                 return redirect(f"{reverse('hr_settings')}?tab=salaries")
 
+            elif section == 'leave_type_delete':
+                from django.db.models.deletion import ProtectedError
+                from hr.models import LeaveBalance, LeaveRequest
+                lt = get_object_or_404(LeaveType, pk=request.POST.get('lt_id'))
+                has_refs = (
+                    LeaveBalance.objects.filter(leave_type=lt).exists()
+                    or LeaveRequest.objects.filter(leave_type=lt).exists()
+                    or LeaveEntitlementRule.objects.filter(leave_type=lt).exists()
+                    or LeaveType.objects.filter(deducts_from_parent_type=lt).exists()
+                )
+                if has_refs:
+                    lt.is_active = False
+                    lt.save(update_fields=['is_active'])
+                    AuditLogService.log(
+                        action_type='SETTINGS_UPDATED', module='hr', actor=request.user,
+                        record_id=lt.pk, record_name=lt.code,
+                        description=f"تعطيل نوع الإجازة ({lt.name}) بدلاً من حذفه لوجود أرصدة أو طلبات مرتبطة به",
+                        request=request,
+                    )
+                    messages.warning(request, f"تم تعطيل نوع الإجازة ({lt.name}) بدلاً من حذفه حفاظاً على الأرصدة والطلبات التاريخية.")
+                else:
+                    try:
+                        lt_name, lt_code, lt_pk = lt.name, lt.code, lt.pk
+                        lt.delete()
+                        AuditLogService.log(
+                            action_type='SETTINGS_UPDATED', module='hr', actor=request.user,
+                            record_id=lt_pk, record_name=lt_code,
+                            description=f"حذف نوع الإجازة غير المستخدم ({lt_name})",
+                            request=request,
+                        )
+                        messages.success(request, f"تم حذف نوع الإجازة ({lt_name}) بنجاح.")
+                    except ProtectedError:
+                        lt.is_active = False
+                        lt.save(update_fields=['is_active'])
+                        messages.warning(request, f"تم تعطيل نوع الإجازة ({lt.name}) لوجود سجلات مرتبطة به.")
+                return redirect(f"{reverse('hr_settings')}?tab=leave_types")
+
+            elif section == 'rule_delete':
+                from django.db.models.deletion import ProtectedError
+                rl = get_object_or_404(LeaveEntitlementRule, pk=request.POST.get('rule_id'))
+                try:
+                    rl_name, rl_pk = rl.name, rl.pk
+                    rl.delete()
+                    AuditLogService.log(
+                        action_type='SETTINGS_UPDATED', module='hr', actor=request.user,
+                        record_id=rl_pk, record_name=rl_name,
+                        description=f"حذف قاعدة استحقاق الإجازة ({rl_name})",
+                        request=request,
+                    )
+                    messages.success(request, f"تم حذف قاعدة الاستحقاق ({rl_name}) بنجاح.")
+                except ProtectedError:
+                    rl.is_active = False
+                    rl.save(update_fields=['is_active'])
+                    messages.warning(request, f"تم تعطيل قاعدة الاستحقاق ({rl.name}) لارتباطها بسجلات تاريخية.")
+                return redirect(f"{reverse('hr_settings')}?tab=rules")
+
+            elif section == 'role_salary_delete':
+                rsd = get_object_or_404(RoleSalaryDefault, pk=request.POST.get('rsd_id'))
+                role_lbl, rsd_pk = rsd.role.display_name, rsd.pk
+                rsd.delete()
+                AuditLogService.log(
+                    action_type='ROLE_SALARY_DEFAULT_UPDATED', module='hr', actor=request.user,
+                    record_id=rsd_pk, record_name=role_lbl,
+                    description=f"حذف الراتب الافتراضي لدور ({role_lbl}) دون التأثير على الموظفين الحاليين أو الكشوف السابقة",
+                    request=request,
+                )
+                messages.success(request, f"تم حذف الراتب الافتراضي لدور ({role_lbl}) بنجاح.")
+                return redirect(f"{reverse('hr_settings')}?tab=salaries")
+
+            elif section == 'target_rule_delete':
+                from django.db.models.deletion import ProtectedError
+                from hr.models import EmployeeIncentiveAward
+                tr = get_object_or_404(RoleSalesTargetRule, pk=request.POST.get('tr_id'))
+                if EmployeeIncentiveAward.objects.filter(target_rule=tr).exists():
+                    tr.is_active = False
+                    tr.save(update_fields=['is_active'])
+                    AuditLogService.log(
+                        action_type='SETTINGS_UPDATED', module='hr', actor=request.user,
+                        record_id=tr.pk, record_name=tr.name,
+                        description=f"تعطيل قاعدة الهدف ({tr.name}) بدلاً من حذفها لوجود حوافز تاريخية مرتبطة بها",
+                        request=request,
+                    )
+                    messages.warning(request, f"تم تعطيل قاعدة الهدف ({tr.name}) بدلاً من حذفها حفاظاً على سجل الحوافز المصروفة.")
+                else:
+                    try:
+                        tr_name, tr_pk = tr.name, tr.pk
+                        tr.delete()
+                        AuditLogService.log(
+                            action_type='SETTINGS_UPDATED', module='hr', actor=request.user,
+                            record_id=tr_pk, record_name=tr_name,
+                            description=f"حذف قاعدة هدف مبيعات غير مستخدمة ({tr_name})",
+                            request=request,
+                        )
+                        messages.success(request, f"تم حذف قاعدة الهدف ({tr_name}) بنجاح.")
+                    except ProtectedError:
+                        tr.is_active = False
+                        tr.save(update_fields=['is_active'])
+                        messages.warning(request, f"تم تعطيل قاعدة الهدف ({tr.name}) لوجود سجلات مرتبطة بها.")
+                return redirect(f"{reverse('hr_settings')}?tab=targets")
+
         except (ValidationError, ValueError, KeyError) as exc:
             messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
 
@@ -425,5 +554,48 @@ def hr_settings_view(request):
         'metric_modes': RoleSalesTargetRule.METRIC_MODES,
         'calc_types': RoleSalesTargetRule.INCENTIVE_CALC_TYPES,
         'period_types': RoleSalesTargetRule.PERIOD_TYPES,
+        'today': timezone.localdate(),
+    })
+
+
+@require_permission('hr:settings/manage')
+def hr_settings_item_form(request, entity, pk=None):
+    """Dedicated Create/Edit page for HR Settings entities (leave_types, rules, holidays, schedules, branches, salaries)."""
+    HRSeedService.ensure_defaults()
+    hr_cfg = HRSettings.get_settings()
+    valid_entities = {
+        'leave_types': ('نوع إجازة', LeaveType, 'leave_types'),
+        'rules': ('قاعدة استحقاق إجازة', LeaveEntitlementRule, 'rules'),
+        'holidays': ('عطلة رسمية', PublicHoliday, 'holidays'),
+        'schedules': ('جدول عمل', WorkSchedule, 'schedules'),
+        'branches': ('فرع شركة', CompanyBranch, 'branches'),
+        'salaries': ('راتب افتراضي للدور', RoleSalaryDefault, 'salaries'),
+    }
+    if entity not in valid_entities:
+        return redirect('hr_settings')
+
+    entity_label, model_cls, back_tab = valid_entities[entity]
+    obj = get_object_or_404(model_cls, pk=pk) if pk else None
+
+    if request.method == 'POST':
+        # Delegate to existing validated save logic in hr_settings_view by forwarding POST
+        return hr_settings_view(request)
+
+    weekday_choices = [
+        (6, 'الأحد'), (0, 'الإثنين'), (1, 'الثلاثاء'), (2, 'الأربعاء'),
+        (3, 'الخميس'), (4, 'الجمعة'), (5, 'السبت'),
+    ]
+    return render(request, 'hr/settings_item_form.html', {
+        'entity': entity,
+        'entity_label': entity_label,
+        'back_tab': back_tab,
+        'is_edit': obj is not None,
+        'obj': obj,
+        'hr_cfg': hr_cfg,
+        'weekday_choices': weekday_choices,
+        'leave_types': LeaveType.objects.order_by('id'),
+        'governorates': Area.objects.filter(parent__isnull=True).order_by('name'),
+        'bricks': Area.objects.filter(parent__isnull=False).select_related('parent').order_by('parent__name', 'name'),
+        'roles': Role.objects.filter(is_active=True).order_by('display_name'),
         'today': timezone.localdate(),
     })

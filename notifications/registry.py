@@ -1077,16 +1077,6 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'default_delivery_mode': 'all_in_scope',
         'default_roles': ['superadmin', 'accountant'],
     },
-    {
-        'code': 'accounting.vendor_bill_posted',
-        'module': 'accounting',
-        'name_ar': 'ترحيل فاتورة خدمات مورد',
-        'target_model': 'vendorbill',
-        'required_permission': 'accounting:vendor_bills/list',
-        'default_severity': 'info',
-        'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'accountant'],
-    },
 ]
 
 NOTIFICATION_EVENTS_BY_CODE: Dict[str, Dict[str, Any]] = {

@@ -1,5 +1,5 @@
 {% extends 'layouts/base.html' %}
-{% load static %}
+{% load static erp_tags %}
 {% block title %}الحضور والانصراف{% endblock %}
 {% block breadcrumb %}<span class="font-bold text-slate-800">الحضور والانصراف</span>{% endblock %}
 {% block content %}
@@ -10,9 +10,19 @@
       <p class="text-xs text-slate-500">تاريخ اليوم: {{ today }} &bull; التحقق الجغرافي والوقت من الخادم مباشرةً</p>
     </div>
     <div class="erp-hero-actions">
+      {% if total_exceptions_count %}
+      <button type="button" id="toggleGpsExcBtn" onclick="toggleGpsExceptionsPanel()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border {% if pending_exceptions_count %}border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100{% else %}border-slate-200 bg-white text-slate-700 hover:bg-slate-50{% endif %} text-xs font-bold">
+        <span class="material-symbols-outlined text-base">location_off</span>
+        <span>طلبات استثناء GPS</span>
+        {% if pending_exceptions_count %}
+        <span class="px-1.5 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-mono font-bold">{{ pending_exceptions_count }}</span>
+        {% endif %}
+      </button>
+      {% endif %}
       {% if can_export %}
-      <a href="{% url 'hr_attendance_export' %}?employee={{ selected_emp|urlencode }}&status={{ selected_status|urlencode }}&start_date={{ start_date|urlencode }}&end_date={{ end_date|urlencode }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">
-        تصدير Excel
+      <a href="{% url 'hr_attendance_export' %}?{{ request.GET.urlencode }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
+        <span class="material-symbols-outlined text-base text-emerald-600">download</span>
+        <span>تصدير Excel</span>
       </a>
       {% endif %}
     </div>
@@ -67,14 +77,24 @@
   </div>
   {% endif %}
 
-  {% if scoped_exceptions %}
-  <div class="bg-white rounded-xl border border-slate-200 overflow-hidden">
-    <div class="p-3 border-b bg-slate-50 font-bold text-xs text-slate-800 flex items-center justify-between">
-      <span>طلبات استثناء الحضور والانصراف (GPS)</span>
-      <span class="text-[11px] text-slate-500">{{ scoped_exceptions|length }} طلب</span>
+  {% if total_exceptions_count %}
+  <div id="gpsExceptionsPanel" class="{% if not show_exceptions %}hidden {% endif %}bg-white rounded-2xl border border-amber-200/80 overflow-hidden shadow-xs">
+    <div class="p-3 border-b bg-amber-50/60 font-bold text-xs text-slate-800 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-amber-600 text-base">location_off</span>
+        <span>طلبات استثناء الحضور والانصراف (GPS)</span>
+        <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">معلق: {{ pending_exceptions_count }}</span>
+      </div>
+      <div class="flex items-center gap-1.5 text-[11px]">
+        <a href="?{% if request.GET.urlencode %}{{ request.GET.urlencode }}&{% endif %}show_exceptions=1&exc_status=" class="px-2 py-1 rounded-lg {% if not exc_status %}bg-slate-900 text-white{% else %}bg-white text-slate-600 border{% endif %}">الكل ({{ total_exceptions_count }})</a>
+        <a href="?show_exceptions=1&exc_status=pending{% if selected_emp %}&employee={{ selected_emp }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}" class="px-2 py-1 rounded-lg {% if exc_status == 'pending' %}bg-amber-600 text-white{% else %}bg-white text-slate-600 border{% endif %}">قيد المراجعة</a>
+        <button type="button" onclick="toggleGpsExceptionsPanel()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white" title="إخفاء">
+          <span class="material-symbols-outlined text-base">close</span>
+        </button>
+      </div>
     </div>
     <div class="divide-y divide-slate-100">
-      {% for ex in scoped_exceptions %}
+      {% for ex in exc_page_obj %}
       <div class="p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
         <div class="space-y-0.5">
           <div class="flex items-center gap-2 flex-wrap">
@@ -103,20 +123,90 @@
         </div>
         {% endif %}
       </div>
+      {% empty %}
+      <div class="p-6 text-center text-xs text-slate-400">لا توجد طلبات استثناء مطابقة.</div>
       {% endfor %}
     </div>
+    {% if exc_page_obj.has_other_pages %}
+    <div class="p-2.5 border-t bg-slate-50 flex items-center justify-between text-[11px]">
+      <span class="text-slate-500">صفحة {{ exc_page_obj.number }} من {{ exc_page_obj.paginator.num_pages }}</span>
+      <div class="flex items-center gap-1.5">
+        {% if exc_page_obj.has_previous %}
+        <a href="?show_exceptions=1&exc_page={{ exc_page_obj.previous_page_number }}{% if exc_status %}&exc_status={{ exc_status }}{% endif %}{% if selected_emp %}&employee={{ selected_emp }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-bold hover:bg-slate-100">السابق</a>
+        {% endif %}
+        {% if exc_page_obj.has_next %}
+        <a href="?show_exceptions=1&exc_page={{ exc_page_obj.next_page_number }}{% if exc_status %}&exc_status={{ exc_status }}{% endif %}{% if selected_emp %}&employee={{ selected_emp }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-bold hover:bg-slate-100">التالي</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
   </div>
+  <script>
+    function toggleGpsExceptionsPanel() {
+      const el = document.getElementById('gpsExceptionsPanel');
+      if (el) el.classList.toggle('hidden');
+    }
+  </script>
   {% endif %}
 
-  <!-- Filter Bar -->
-  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
-    <div class="w-full sm:w-48"><label class="mat-like-label">الموظف</label><select name="employee" class="mat-like-control"><option value="">الكل</option>{% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}</select></div>
-    <div class="w-full sm:w-36"><label class="mat-like-label">الحالة</label><select name="status" class="mat-like-control"><option value="">الكل</option>{% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-    <div class="w-1/2 sm:w-36"><label class="mat-like-label">من تاريخ</label><input type="date" name="start_date" value="{{ start_date }}" class="mat-like-control"></div>
-    <div class="w-1/2 sm:w-36"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="end_date" value="{{ end_date }}" class="mat-like-control"></div>
-    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
-    <a href="{% url 'hr_attendance_list' %}" class="h-10 px-3 rounded-lg border border-slate-200 text-slate-600 text-xs font-bold inline-flex items-center">إعادة تعيين</a>
-  </form>
+  <!-- Compact Search & Unified Filter Drawer Trigger Toolbar -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <form method="GET" action="{% url 'hr_attendance_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
+        {% if selected_emp %}<input type="hidden" name="employee" value="{{ selected_emp }}">{% endif %}
+        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        {% if date_preset %}<input type="hidden" name="preset" value="{{ date_preset }}">{% endif %}
+        {% if start_date %}<input type="hidden" name="start_date" value="{{ start_date }}">{% endif %}
+        {% if end_date %}<input type="hidden" name="end_date" value="{{ end_date }}">{% endif %}
+        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_attendance" placeholder="بحث باسم أو كود الموظف..."
+               class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+        <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
+      </form>
+      <div class="flex items-center gap-1.5 shrink-0">
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
+      </div>
+    </div>
+  </div>
+
+  {% include 'components/active_filters.html' %}
+
+  <!-- Slide-out Filter Drawer -->
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer">
+    <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
+        <h2 class="text-sm font-bold text-slate-900">تصفية سجلات الحضور</h2>
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">
+        <span class="material-symbols-outlined text-xl">close</span>
+      </button>
+    </div>
+    <form method="GET" action="{% url 'hr_attendance_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_preset date_from=start_date date_to=end_date allow_all_time=True %}
+        <div>
+          <label class="mat-like-label">الموظف</label>
+          <select name="employee" data-smart-select="true" data-search-placeholder="ابحث عن الموظف..." class="mat-like-control">
+            <option value="">كل الموظفين</option>
+            {% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الحالة</label>
+          <select name="status" class="mat-like-control">
+            <option value="">الكل</option>
+            {% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-slate-50 flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 h-10 rounded-xl bg-brand-600 text-white font-bold hover:bg-brand-700">تطبيق الفلاتر</button>
+        <a href="{% url 'hr_attendance_list' %}" class="px-4 h-10 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold flex items-center justify-center hover:bg-slate-100">مسح</a>
+      </div>
+    </form>
+  </aside>
 
   <!-- Mobile Cards -->
   <div class="space-y-2 lg:hidden">

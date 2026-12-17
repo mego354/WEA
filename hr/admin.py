@@ -26,6 +26,7 @@ from hr.models import (
     EmployeeIncentiveAward,
     EmployeeSalaryHistory,
     EmployeeStatusHistory,
+    EmployeeWorkScheduleHistory,
     EndOfServiceSettlement,
     HRSettings,
     JobTitle,
@@ -69,7 +70,16 @@ class JobTitleAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 @admin.register(WorkSchedule)
 class WorkScheduleAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
-    list_display = ('name', 'start_time', 'end_time', 'grace_minutes', 'require_gps', 'is_default', 'is_active')
+    list_display = ('name', 'start_time', 'end_time', 'break_minutes', 'is_overnight', 'grace_minutes', 'require_gps', 'is_default', 'is_active')
+    list_filter = ('is_active', 'is_overnight', 'require_gps', 'is_default')
+    search_fields = ('name',)
+
+
+@admin.register(EmployeeWorkScheduleHistory)
+class EmployeeWorkScheduleHistoryAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+    list_display = ('employee', 'schedule', 'effective_from', 'effective_to', 'assigned_by', 'created_at')
+    list_filter = ('schedule', 'effective_from')
+    search_fields = ('employee__employee_code', 'employee__full_name', 'schedule__name')
 
 
 @admin.register(HRSettings)

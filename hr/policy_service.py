@@ -199,3 +199,114 @@ class CompanyPolicyService:
             request=request,
         )
         return item
+
+    @classmethod
+    @transaction.atomic
+    def create_category(
+        cls,
+        *,
+        title: str,
+        icon: str = 'policy',
+        display_order: int = 0,
+        actor,
+        request=None,
+    ) -> CompanyPolicyCategory:
+        title_clean = (title or '').strip()
+        if not title_clean:
+            raise ValidationError("اسم التصنيف مطلوب.")
+        if CompanyPolicyCategory.objects.filter(title__iexact=title_clean).exists():
+            raise ValidationError(f"التصنيف ({title_clean}) موجود بالفعل. يرجى تعديله من صفحة إدارة التصنيفات بدلاً من تكراره.")
+        cat = CompanyPolicyCategory.objects.create(
+            title=title_clean,
+            icon=(icon or 'policy').strip()[:50],
+            display_order=int(display_order or 0),
+            is_active=True,
+        )
+        AuditLogService.log(
+            action_type='COMPANY_POLICY_CATEGORY_CREATED',
+            module='hr',
+            actor=actor,
+            record_id=cat.pk,
+            record_name=cat.title,
+            new_values={'title': cat.title, 'icon': cat.icon, 'display_order': cat.display_order},
+            description=f"إضافة تصنيف لوائح شركة ({cat.title})",
+            request=request,
+        )
+        return cat
+
+    @classmethod
+    @transaction.atomic
+    def update_category(
+        cls,
+        cat: CompanyPolicyCategory,
+        *,
+        title: str,
+        icon: str = 'policy',
+        display_order: int = 0,
+        is_active: bool = True,
+        actor,
+        request=None,
+    ) -> CompanyPolicyCategory:
+        cat = CompanyPolicyCategory.objects.select_for_update().get(pk=cat.pk)
+        title_clean = (title or '').strip()
+        if not title_clean:
+            raise ValidationError("اسم التصنيف مطلوب.")
+        if CompanyPolicyCategory.objects.filter(title__iexact=title_clean).exclude(pk=cat.pk).exists():
+            raise ValidationError(f"يوجد تصنيف آخر بنفس الاسم ({title_clean}).")
+        prev = {'title': cat.title, 'icon': cat.icon, 'display_order': cat.display_order, 'is_active': cat.is_active}
+        cat.title = title_clean
+        cat.icon = (icon or 'policy').strip()[:50]
+        cat.display_order = int(display_order or 0)
+        cat.is_active = bool(is_active)
+        cat.save()
+        AuditLogService.log(
+            action_type='COMPANY_POLICY_CATEGORY_UPDATED',
+            module='hr',
+            actor=actor,
+            record_id=cat.pk,
+            record_name=cat.title,
+            previous_values=prev,
+            new_values={'title': cat.title, 'icon': cat.icon, 'display_order': cat.display_order, 'is_active': cat.is_active},
+            description=f"تحديث تصنيف لوائح شركة ({cat.title})",
+            request=request,
+        )
+        return cat
+
+    @classmethod
+    @transaction.atomic
+    def toggle_category(cls, cat: CompanyPolicyCategory, *, actor, request=None) -> CompanyPolicyCategory:
+        cat = CompanyPolicyCategory.objects.select_for_update().get(pk=cat.pk)
+        cat.is_active = not cat.is_active
+        cat.save(update_fields=['is_active'])
+        AuditLogService.log(
+            action_type='COMPANY_POLICY_CATEGORY_UPDATED',
+            module='hr',
+            actor=actor,
+            record_id=cat.pk,
+            record_name=cat.title,
+            new_values={'is_active': cat.is_active},
+            description=f"{'تفعيل' if cat.is_active else 'تعطيل'} تصنيف لوائح شركة ({cat.title})",
+            request=request,
+        )
+        return cat
+
+    @classmethod
+    @transaction.atomic
+    def delete_category(cls, cat: CompanyPolicyCategory, *, actor, request=None):
+        cat = CompanyPolicyCategory.objects.select_for_update().get(pk=cat.pk)
+        if cat.items.exists():
+            raise ValidationError(
+                f"لا يمكن حذف التصنيف ({cat.title}) لوجود {cat.items.count()} بند/لائحة مرتبطة به. يمكنك تعطيله بدلاً من الحذف للحفاظ على السجل التاريخي."
+            )
+        title = cat.title
+        pk = cat.pk
+        cat.delete()
+        AuditLogService.log(
+            action_type='COMPANY_POLICY_CATEGORY_DELETED',
+            module='hr',
+            actor=actor,
+            record_id=pk,
+            record_name=title,
+            description=f"حذف تصنيف لوائح شركة غير مستخدم ({title})",
+            request=request,
+        )

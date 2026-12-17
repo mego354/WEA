@@ -14,6 +14,11 @@
         تصدير Excel
       </a>
       {% endif %}
+      {% if can_edit %}
+      <a href="{% url 'hr_employees_bulk_schedule' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs font-bold">
+        <span class="material-symbols-outlined text-base">schedule</span> جداول العمل (جماعي)
+      </a>
+      {% endif %}
       {% if can_create %}
       <a href="{% url 'hr_employee_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">
         <span class="material-symbols-outlined text-base">person_add</span> موظف جديد
@@ -28,7 +33,7 @@
       <form method="GET" action="{% url 'hr_employees_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
         {% if selected_dept %}<input type="hidden" name="department" value="{{ selected_dept }}">{% endif %}
         {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
-        <input type="text" name="search" value="{{ search }}" placeholder="بحث بكود الموظف أو الاسم أو الموبايل..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_employees" placeholder="بحث بكود الموظف أو الاسم أو الموبايل..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>
@@ -36,10 +41,12 @@
         {% if selected_dept or selected_status or search %}
         <a href="{% url 'hr_employees_list' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100">مسح الفلاتر</a>
         {% endif %}
-        {% include 'components/filter_drawer_toggle.html' %}
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
       </div>
     </div>
   </div>
+
+  {% include 'components/active_filters.html' %}
 
   <!-- Slide-out Filter Drawer -->
   <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>

@@ -195,7 +195,9 @@ class HRAuditRemediationTests(TestCase):
         # 4. Leaves list has attachment file input
         r_leaves = self.client.get(reverse('hr_leaves_list'))
         self.assertEqual(r_leaves.status_code, 200)
-        self.assertContains(r_leaves, 'name="attachment"')
+        r_leaves_create = self.client.get(reverse('hr_leave_create'))
+        self.assertEqual(r_leaves_create.status_code, 200)
+        self.assertContains(r_leaves_create, 'name="attachment"')
 
         # 5. Attendance list + manual correction route
         rec = AttendanceService.check_in(employee=self.emp, actor=self.rep_user, work_date=date(2026, 12, 10))

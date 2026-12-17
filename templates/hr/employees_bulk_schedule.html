@@ -1,0 +1,194 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}التعيين الجماعي لجداول العمل{% endblock %}
+{% block breadcrumb %}
+<a href="{% url 'hr_employees_list' %}" class="hover:underline">الموظفين</a>
+<span class="mx-1">/</span>
+<span class="font-bold text-slate-800">التعيين الجماعي لجداول العمل</span>
+{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">التعيين الجماعي لجداول العمل</h1>
+      <p class="text-xs text-slate-500 mt-0.5">تعيين أو تحديث جداول العمل لعشرات أو مئات الموظفين بتاريخ سريان محدد مع حفظ السجل التاريخي بالكامل دون تعديل سجلات الحضور السابقة</p>
+    </div>
+    <div class="flex items-center gap-2">
+      <a href="{% url 'hr_employees_list' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
+        <span class="material-symbols-outlined text-base">arrow_forward</span>
+        <span>عودة لقائمة الموظفين</span>
+      </a>
+    </div>
+  </div>
+
+  {% if missing_schedule_count %}
+  <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <div class="flex items-center gap-2 text-amber-800 font-bold">
+      <span class="material-symbols-outlined text-lg">warning</span>
+      <span>يوجد {{ missing_schedule_count }} موظف نشط بدون جدول عمل مخصص ضمن نطاقك.</span>
+    </div>
+    <a href="?schedule=none" class="px-3 py-1.5 rounded-xl bg-amber-600 text-white font-bold hover:bg-amber-700">عرض الموظفين بدون جدول</a>
+  </div>
+  {% endif %}
+
+  {% if bulk_result %}
+  <div class="bg-white rounded-2xl border border-slate-200 p-4 space-y-2.5 text-xs">
+    <div class="flex flex-wrap items-center gap-3">
+      <span class="px-3 py-1 rounded-full bg-emerald-50 text-emerald-700 font-bold">تم التعيين بنجاح: {{ bulk_result.assigned_count }} موظف</span>
+      {% if bulk_result.skipped_count %}
+      <span class="px-3 py-1 rounded-full bg-amber-50 text-amber-700 font-bold">تم التخطي: {{ bulk_result.skipped_count }} موظف</span>
+      {% endif %}
+    </div>
+    {% if bulk_result.skipped %}
+    <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-3 space-y-1">
+      <div class="font-bold text-rose-800 mb-1">الموظفون الذين تم تخطيهم وسبب التخطي:</div>
+      {% for sk in bulk_result.skipped %}
+      <div class="text-rose-700">• <strong>{{ sk.name }}</strong>: {{ sk.reason }}</div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  <!-- Filter Toolbar -->
+  <div class="bg-white rounded-2xl border border-slate-200 p-3.5">
+    <form method="GET" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs items-end">
+      <div>
+        <label class="mat-like-label">القسم</label>
+        <select name="department" class="mat-like-control">
+          <option value="">كل الأقسام</option>
+          {% for d in departments %}<option value="{{ d.id }}" {% if selected_department == d.id|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">الفرع</label>
+        <select name="branch" class="mat-like-control">
+          <option value="">كل الفروع</option>
+          {% for b in branches %}<option value="{{ b.id }}" {% if selected_branch == b.id|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">المحافظة</label>
+        <select name="region" class="mat-like-control">
+          <option value="">كل المحافظات</option>
+          {% for a in areas %}<option value="{{ a.id }}" {% if selected_region == a.id|stringformat:'s' %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">الدور</label>
+        <select name="role" class="mat-like-control">
+          <option value="">كل الأدوار</option>
+          {% for r in roles %}<option value="{{ r.id }}" {% if selected_role == r.id|stringformat:'s' %}selected{% endif %}>{{ r.display_name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">الجدول الحالي</label>
+        <select name="schedule" class="mat-like-control">
+          <option value="">الكل</option>
+          <option value="none" {% if selected_schedule == 'none' %}selected{% endif %}>بدون جدول عمل</option>
+          {% for ws in all_schedules %}<option value="{{ ws.id }}" {% if selected_schedule == ws.id|stringformat:'s' %}selected{% endif %}>{{ ws.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div class="flex items-center gap-1.5">
+        <button type="submit" class="flex-1 h-10 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800">تصفية</button>
+        <a href="{% url 'hr_employees_bulk_schedule' %}" class="px-3 h-10 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold flex items-center justify-center hover:bg-slate-50">مسح</a>
+      </div>
+    </form>
+  </div>
+
+  <!-- Bulk Assignment Form -->
+  <form method="POST" id="bulkSchedForm" class="space-y-4">
+    {% csrf_token %}
+    <input type="hidden" name="filter_department" value="{{ selected_department }}">
+    <input type="hidden" name="filter_branch" value="{{ selected_branch }}">
+    <input type="hidden" name="filter_region" value="{{ selected_region }}">
+    <input type="hidden" name="filter_role" value="{{ selected_role }}">
+    <input type="hidden" name="filter_schedule" value="{{ selected_schedule }}">
+    <input type="hidden" name="filter_status" value="{{ selected_status }}">
+
+    <div class="bg-white rounded-2xl border border-brand-200 p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs items-end">
+      <div>
+        <label class="mat-like-label">جدول العمل المستهدف <span class="text-rose-500">*</span></label>
+        <select name="target_schedule" required class="mat-like-control">
+          <option value="">-- اختر جدول عمل مفعل --</option>
+          {% for ws in active_schedules %}
+          <option value="{{ ws.id }}">{{ ws }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">تاريخ بدء السريان <span class="text-rose-500">*</span></label>
+        <input type="date" name="effective_from" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control" dir="ltr">
+      </div>
+      <div>
+        <label class="mat-like-label">السبب / ملاحظة</label>
+        <input type="text" name="reason" placeholder="مثال: تحديث ورديات الربع الأول" class="mat-like-control">
+      </div>
+      <div class="flex flex-col gap-1.5">
+        <label class="inline-flex items-center gap-1.5 text-[11px] font-bold text-brand-700 cursor-pointer">
+          <input type="checkbox" name="select_all_filtered" value="1" id="selectAllFilteredCb" onchange="updateSelCount()" class="rounded border-slate-300 text-brand-600">
+          <span>تطبيق على كل المطابقين للفلتر ({{ total_filtered_count }} موظف)</span>
+        </label>
+        <button type="submit" class="h-10 rounded-xl bg-brand-600 text-white font-bold hover:bg-brand-700 shadow-xs">
+          تعيين للمحددين (<span id="selCountBadge">0</span>)
+        </button>
+      </div>
+    </div>
+
+    <!-- Filtered Employees Table -->
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <table class="w-full text-xs text-right">
+        <thead class="bg-slate-50 text-slate-500 border-b border-slate-200">
+          <tr>
+            <th class="p-3 w-10"><input type="checkbox" id="togglePageCbs" onclick="togglePageCheckboxes(this)" class="rounded border-slate-300 text-brand-600"></th>
+            <th class="p-3">الكود</th>
+            <th class="p-3">الموظف</th>
+            <th class="p-3">القسم / الفرع</th>
+            <th class="p-3">الجدول الحالي</th>
+            <th class="p-3">الحالة</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for e in page_obj %}
+          <tr class="hover:bg-slate-50">
+            <td class="p-3"><input type="checkbox" name="employee_ids" value="{{ e.id }}" onchange="updateSelCount()" class="emp-row-cb rounded border-slate-300 text-brand-600"></td>
+            <td class="p-3 font-mono font-bold text-slate-700" dir="ltr">{{ e.employee_code }}</td>
+            <td class="p-3 font-bold text-slate-900">
+              <a href="{% url 'hr_employee_detail' e.pk %}" class="hover:text-brand-600 hover:underline">{{ e.full_name }}</a>
+            </td>
+            <td class="p-3 text-slate-600">{{ e.department.name|default:'-' }} {% if e.assigned_branch %}• {{ e.assigned_branch.name }}{% endif %}</td>
+            <td class="p-3">
+              {% if e.work_schedule %}
+              <span class="px-2 py-0.5 rounded-lg bg-teal-50 text-teal-800 font-bold">{{ e.work_schedule }}</span>
+              {% else %}
+              <span class="px-2 py-0.5 rounded-lg bg-amber-50 text-amber-700 font-bold">بدون جدول عمل</span>
+              {% endif %}
+            </td>
+            <td class="p-3">{{ e.get_employment_status_display }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="6" class="p-8 text-center text-slate-400">لا يوجد موظفون مطابقون للفلاتر المحددة.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </form>
+
+  {% include 'components/pagination.html' with page_obj=page_obj %}
+</div>
+
+<script>
+  const totalFiltered = {{ total_filtered_count|default:0 }};
+  function togglePageCheckboxes(master) {
+    document.querySelectorAll('.emp-row-cb').forEach(cb => { cb.checked = master.checked; });
+    updateSelCount();
+  }
+  function updateSelCount() {
+    const allFiltered = document.getElementById('selectAllFilteredCb').checked;
+    const checked = document.querySelectorAll('.emp-row-cb:checked').length;
+    document.getElementById('selCountBadge').textContent = allFiltered ? totalFiltered : checked;
+  }
+</script>
+{% endblock %}

@@ -19,17 +19,17 @@ from accounts.scope_service import ScopeResolutionService
 from accounting.models import (
     ExpenseVoucher,
     JournalEntry,
-    VendorBill,
 )
 from accounting.posting_service import (
     AccountingSeedService,
 )
 from accounting.services import (
     ExpenseService,
-    VendorBillService,
 )
 from accounting.reporting_service import FinancialReportingService
+from master_data.date_filter_utils import resolve_date_range
 from master_data.excel_utils import export_to_excel_response
+from master_data.filter_utils import build_active_filters, resolve_scoped_area_brick_filters
 from master_data.media_service import store_attachment
 from master_data.models import ERPAttachment, ExpenseType
 from master_data.pagination_utils import paginate_queryset
@@ -55,194 +55,140 @@ def _filter_expenses_queryset(request, qs):
     status = request.GET.get('status', '').strip()
     payment_mode = request.GET.get('payment_mode', '').strip()
     vault_id = request.GET.get('vault', '').strip()
-    brick_id = request.GET.get('brick', '').strip()
     resp_id = request.GET.get('responsible_user', '').strip()
-    start_str = request.GET.get('start_date', '').strip()
-    end_str = request.GET.get('end_date', '').strip()
     search = request.GET.get('search', '').strip()
-    if expense_type_id:
-        qs = qs.filter(expense_type_id=expense_type_id)
+
+    # Date range via shared date_filter_utils
+    start_dt, end_dt, preset, start_str, end_str = resolve_date_range(request, default_preset='')
+    if start_dt:
+        qs = qs.filter(expense_date__gte=start_dt)
+    if end_dt:
+        qs = qs.filter(expense_date__lte=end_dt)
+
+    # Scoped cascading Governorate -> Brick filter
+    selected_area_ids, selected_brick_ids, selected_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
+        request,
+        'contacts',
+        area_params=('main_area', 'area_id', 'governorate'),
+        brick_params=('brick', 'brick_id'),
+    )
+    if selected_area_ids:
+        qs = qs.filter(Q(area_id__in=selected_area_ids) | Q(brick__parent_id__in=selected_area_ids))
+    if selected_brick_ids:
+        qs = qs.filter(brick_id__in=selected_brick_ids)
+
+    # Validate vault & responsible_user against DataScope
+    scoped_vaults = list(ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'view'))
+    scoped_vault_map = {v.id: v for v in scoped_vaults}
+    scoped_users = list(ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view'))
+    scoped_user_map = {u.id: u for u in scoped_users}
+
+    extra_chips = []
+    if expense_type_id.isdigit():
+        et_obj = ExpenseType.objects.filter(pk=int(expense_type_id)).first()
+        qs = qs.filter(expense_type_id=int(expense_type_id))
+        if et_obj:
+            extra_chips.append({'label': 'بند المصروف', 'value': et_obj.name, 'param': 'expense_type', 'remove_value': ''})
     if status:
         qs = qs.filter(status=status)
+        st_lbl = dict(ExpenseVoucher.STATUS_CHOICES).get(status, status)
+        extra_chips.append({'label': 'الحالة', 'value': st_lbl, 'param': 'status', 'remove_value': ''})
     if payment_mode:
         qs = qs.filter(payment_mode=payment_mode)
-    if vault_id:
-        qs = qs.filter(vault_id=vault_id)
-    if brick_id.isdigit():
-        qs = qs.filter(brick_id=int(brick_id))
+        pm_lbl = dict(ExpenseVoucher.PAYMENT_MODES).get(payment_mode, payment_mode)
+        extra_chips.append({'label': 'طريقة السداد', 'value': pm_lbl, 'param': 'payment_mode', 'remove_value': ''})
+    if vault_id.isdigit():
+        vid = int(vault_id)
+        if vid in scoped_vault_map:
+            qs = qs.filter(vault_id=vid)
+            extra_chips.append({'label': 'الخزنة', 'value': scoped_vault_map[vid].name, 'param': 'vault', 'remove_value': ''})
+        else:
+            qs = qs.none()
     if resp_id.isdigit():
-        qs = qs.filter(responsible_user_id=int(resp_id))
-    if start_str:
-        try:
-            qs = qs.filter(expense_date__gte=date.fromisoformat(start_str))
-        except ValueError:
-            pass
-    if end_str:
-        try:
-            qs = qs.filter(expense_date__lte=date.fromisoformat(end_str))
-        except ValueError:
-            pass
+        uid = int(resp_id)
+        if uid in scoped_user_map:
+            qs = qs.filter(responsible_user_id=uid)
+            u_obj = scoped_user_map[uid]
+            extra_chips.append({'label': 'المسؤول', 'value': u_obj.name or u_obj.username, 'param': 'responsible_user', 'remove_value': ''})
+        else:
+            qs = qs.none()
     if search:
-        qs = qs.filter(Q(voucher_number__icontains=search) | Q(description__icontains=search) | Q(reference_number__icontains=search))
+        qs = qs.filter(
+            Q(voucher_number__icontains=search)
+            | Q(description__icontains=search)
+            | Q(reference_number__icontains=search)
+            | Q(expense_type__name__icontains=search)
+            | Q(responsible_user__name__icontains=search)
+        )
+
+    active_filters = build_active_filters(
+        search=search,
+        date_preset=preset or '',
+        default_date_preset='',
+        start_str=start_str or '',
+        end_str=end_str or '',
+        start_param='start_date',
+        end_param='end_date',
+        selected_areas_chips=selected_areas_chips,
+        area_param='main_area',
+        selected_bricks_chips=selected_bricks_chips,
+        brick_param='brick',
+        extra_chips=extra_chips,
+    )
+
     return qs, {
         'selected_expense_type': expense_type_id,
         'selected_status': status,
         'selected_payment_mode': payment_mode,
         'selected_vault': vault_id,
-        'selected_brick': brick_id,
         'selected_responsible_user': resp_id,
-        'start_date': start_str,
-        'end_date': end_str,
+        'date_preset': preset or '',
+        'start_date': start_str or '',
+        'end_date': end_str or '',
         'search': search,
+        'selected_main_areas_chips': selected_areas_chips,
+        'selected_bricks_chips': selected_bricks_chips,
+        'active_filters': active_filters,
+        'vaults': scoped_vaults,
+        'responsible_users': scoped_users,
     }
 
 
-@require_permission(['accounting:expenses/list', 'accounting:vendor_bills/list'])
+@require_permission('accounting:expenses/list')
 def expenses_list(request):
     AccountingSeedService.ensure_chart_of_accounts()
-    can_view_expenses = has_perm_or_admin(request.user, 'accounting:expenses/list')
-    can_view_bills = has_perm_or_admin(request.user, 'accounting:vendor_bills/list')
-
-    req_tab = request.GET.get('tab', '').strip()
-    if req_tab == 'vendor_bills':
-        if not can_view_bills:
-            raise PermissionDenied("ليس لديك صلاحية عرض فواتير خدمات الموردين.")
-        active_tab = 'vendor_bills'
-    elif req_tab == 'expenses':
-        if not can_view_expenses:
-            raise PermissionDenied("ليس لديك صلاحية عرض المصروفات التشغيلية.")
-        active_tab = 'expenses'
-    else:
-        active_tab = 'expenses' if can_view_expenses else 'vendor_bills'
-
+    qs = get_scoped_queryset(
+        ExpenseVoucher.objects.select_related('expense_type', 'gl_account', 'vault', 'area', 'brick', 'responsible_user', 'journal_entry', 'created_by'),
+        request.user, 'expensevoucher', 'view'
+    )
+    qs, filter_ctx = _filter_expenses_queryset(request, qs)
+    total_posted = qs.filter(status='posted').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+    total_pending = qs.filter(status='pending_approval').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
     ctx = {
-        'active_tab': active_tab,
-        'can_view_expenses': can_view_expenses,
-        'can_view_bills': can_view_bills,
         'expense_types': ExpenseType.objects.filter(is_active=True).order_by('display_order', 'id'),
+        'page_obj': page_obj,
+        'total_posted': total_posted,
+        'total_pending': total_pending,
+        'status_choices': ExpenseVoucher.STATUS_CHOICES,
+        'payment_modes': ExpenseVoucher.PAYMENT_MODES,
+        'can_create': has_perm_or_admin(request.user, 'accounting:expenses/create'),
+        'can_approve': has_perm_or_admin(request.user, 'accounting:expenses/approve'),
+        'can_reverse': has_perm_or_admin(request.user, 'accounting:expenses/reverse'),
+        'can_export': has_perm_or_admin(request.user, 'accounting:expenses/export'),
     }
-
-    if active_tab == 'vendor_bills':
-        vb_qs = get_scoped_queryset(
-            VendorBill.objects.select_related('supplier', 'expense_type', 'gl_account', 'journal_entry', 'created_by'),
-            request.user, 'vendorbill', 'view'
-        )
-        supplier_id = request.GET.get('supplier', '').strip()
-        status = request.GET.get('status', '').strip()
-        et_id = request.GET.get('expense_type', '').strip()
-        start_str = request.GET.get('start_date', '').strip()
-        end_str = request.GET.get('end_date', '').strip()
-        search = request.GET.get('search', '').strip()
-        if supplier_id:
-            vb_qs = vb_qs.filter(supplier_id=supplier_id)
-        if status:
-            vb_qs = vb_qs.filter(status=status)
-        if et_id:
-            vb_qs = vb_qs.filter(expense_type_id=et_id)
-        if start_str:
-            try:
-                vb_qs = vb_qs.filter(bill_date__gte=date.fromisoformat(start_str))
-            except ValueError:
-                pass
-        if end_str:
-            try:
-                vb_qs = vb_qs.filter(bill_date__lte=date.fromisoformat(end_str))
-            except ValueError:
-                pass
-        if search:
-            vb_qs = vb_qs.filter(
-                Q(bill_number__icontains=search)
-                | Q(supplier__name__icontains=search)
-                | Q(supplier_invoice_ref__icontains=search)
-                | Q(description__icontains=search)
-            )
-        paginator, page_obj = paginate_queryset(request, vb_qs, default_per_page=25)
-        total_posted = vb_qs.filter(status='posted').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
-        suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
-        ctx.update({
-            'page_obj': page_obj,
-            'total_posted': total_posted,
-            'suppliers': suppliers,
-            'status_choices': VendorBill.STATUS_CHOICES,
-            'selected_supplier': supplier_id,
-            'selected_status': status,
-            'selected_expense_type': et_id,
-            'start_date': start_str,
-            'end_date': end_str,
-            'search': search,
-            'can_create_bill': has_perm_or_admin(request.user, 'accounting:vendor_bills/create'),
-            'can_reverse_bill': has_perm_or_admin(request.user, 'accounting:vendor_bills/reverse'),
-            'can_export': has_perm_or_admin(request.user, 'accounting:expenses/export') or has_perm_or_admin(request.user, 'accounting:reports/export'),
-        })
-    else:
-        qs = get_scoped_queryset(
-            ExpenseVoucher.objects.select_related('expense_type', 'gl_account', 'vault', 'supplier', 'area', 'brick', 'responsible_user', 'journal_entry', 'created_by'),
-            request.user, 'expensevoucher', 'view'
-        )
-        qs, filter_ctx = _filter_expenses_queryset(request, qs)
-        total_posted = qs.filter(status='posted').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
-        total_pending = qs.filter(status='pending_approval').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
-        paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
-        vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'view')
-        bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts', 'view')
-        responsible_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view')
-        ctx.update({
-            'page_obj': page_obj,
-            'total_posted': total_posted,
-            'total_pending': total_pending,
-            'vaults': vaults,
-            'bricks': bricks,
-            'responsible_users': responsible_users,
-            'status_choices': ExpenseVoucher.STATUS_CHOICES,
-            'payment_modes': ExpenseVoucher.PAYMENT_MODES,
-            'can_create': has_perm_or_admin(request.user, 'accounting:expenses/create'),
-            'can_approve': has_perm_or_admin(request.user, 'accounting:expenses/approve'),
-            'can_reverse': has_perm_or_admin(request.user, 'accounting:expenses/reverse'),
-            'can_export': has_perm_or_admin(request.user, 'accounting:expenses/export'),
-        })
-        ctx.update(filter_ctx)
+    ctx.update(filter_ctx)
     return render(request, 'accounting/expenses_list.html', ctx)
 
 
-@require_permission(['accounting:expenses/export', 'accounting:reports/export'])
+@require_permission('accounting:expenses/export')
 def expenses_export(request):
-    tab = request.GET.get('tab', 'expenses').strip()
-    if tab == 'vendor_bills':
-        if not has_perm_or_admin(request.user, 'accounting:vendor_bills/list'):
-            raise PermissionDenied("ليس لديك صلاحية تصدير فواتير خدمات الموردين.")
-        vb_qs = get_scoped_queryset(
-            VendorBill.objects.select_related('supplier', 'expense_type', 'gl_account'),
-            request.user, 'vendorbill', 'view'
-        )
-        if request.GET.get('supplier'):
-            vb_qs = vb_qs.filter(supplier_id=request.GET.get('supplier'))
-        if request.GET.get('status'):
-            vb_qs = vb_qs.filter(status=request.GET.get('status'))
-        if request.GET.get('expense_type'):
-            vb_qs = vb_qs.filter(expense_type_id=request.GET.get('expense_type'))
-        headers = ['رقم الفاتورة', 'تاريخ الفاتورة', 'المورد', 'مرجع فاتورة المورد', 'البند', 'البيان', 'القيمة (ج.م)', 'الحالة']
-        rows = [
-            [
-                b.bill_number, str(b.bill_date), b.supplier.name, b.supplier_invoice_ref or '-',
-                b.expense_type.name, b.description, float(b.amount), b.get_status_display(),
-            ]
-            for b in vb_qs
-        ]
-        return _export_excel_rows(
-            headers=headers, rows=rows,
-            filename=f"WEA_VendorBills_{timezone.localdate()}",
-            title="فواتير خدمات الموردين",
-            user=request.user,
-        )
-
-    if not has_perm_or_admin(request.user, 'accounting:expenses/export'):
-        raise PermissionDenied("ليس لديك صلاحية تصدير المصروفات.")
     qs = get_scoped_queryset(
-        ExpenseVoucher.objects.select_related('expense_type', 'gl_account', 'vault', 'supplier', 'area'),
+        ExpenseVoucher.objects.select_related('expense_type', 'gl_account', 'vault', 'area', 'brick', 'responsible_user'),
         request.user, 'expensevoucher', 'view'
     )
     qs, _ = _filter_expenses_queryset(request, qs)
-    headers = ['رقم السند', 'التاريخ', 'البند', 'الحساب المحاسبي', 'البيان', 'القيمة (ج.م)', 'السداد', 'الخزنة / البنك', 'الحالة']
+    headers = ['رقم السند', 'التاريخ', 'البند', 'الحساب المحاسبي', 'البيان', 'المحافظة / الخط', 'المسؤول', 'القيمة (ج.م)', 'السداد', 'الخزنة / البنك', 'الحالة']
     rows = [
         [
             v.voucher_number,
@@ -250,6 +196,8 @@ def expenses_export(request):
             v.expense_type.name,
             f"{v.gl_account.code} - {v.gl_account.name}",
             v.description,
+            v.brick.name if v.brick else (v.area.name if v.area else '-'),
+            (v.responsible_user.name or v.responsible_user.username) if v.responsible_user else '-',
             float(v.amount),
             v.get_payment_mode_display(),
             v.vault.name if v.vault else 'مستحق',
@@ -438,13 +386,7 @@ def expense_reverse(request, pk):
     return redirect('accounting_expenses_list')
 
 
-@require_permission('accounting:vendor_bills/list')
-def vendor_bills_legacy_redirect(request):
-    """Compatibility redirect from legacy /finance/vendor-bills/ to merged Expenses tab."""
-    return redirect(f"{reverse('accounting_expenses_list')}?tab=vendor_bills")
-
-
-@require_permission(['accounting:vendor_bills/list', 'accounting:reports/view', 'treasury:vendors/view'])
+@require_permission(['accounting:reports/view', 'treasury:vendors/view'])
 def supplier_statement(request, supplier_id):
     suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
     supplier = get_object_or_404(suppliers, pk=supplier_id)
@@ -504,56 +446,6 @@ def supplier_statement(request, supplier_id):
     })
 
 
-@require_permission('accounting:vendor_bills/create')
-def vendor_bill_create(request):
-    AccountingSeedService.ensure_chart_of_accounts()
-    suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
-    expense_types = ExpenseType.objects.filter(is_active=True).select_related('gl_account').order_by('display_order', 'id')
-    if request.method == 'POST':
-        try:
-            supplier = get_object_or_404(suppliers, pk=request.POST.get('supplier'))
-            et = get_object_or_404(ExpenseType, pk=request.POST.get('expense_type'))
-            amount = parse_decimal_input(request.POST.get('amount'), required=True)
-            bill_date = date.fromisoformat(request.POST.get('bill_date') or str(timezone.localdate()))
-            due_str = (request.POST.get('due_date') or '').strip()
-            due_date = date.fromisoformat(due_str) if due_str else bill_date
-            bill = VendorBillService.create_bill(
-                supplier=supplier,
-                expense_type=et,
-                amount=amount,
-                bill_date=bill_date,
-                due_date=due_date,
-                description=request.POST.get('description', ''),
-                supplier_invoice_ref=request.POST.get('supplier_invoice_ref', ''),
-                user=request.user,
-                request=request,
-            )
-            messages.success(request, f"تم ترحيل فاتورة خدمات المورد {bill.bill_number} بنجاح وإضافتها لحساب المورد.")
-            return redirect(f"{reverse('accounting_expenses_list')}?tab=vendor_bills")
-        except (ValidationError, ValueError) as exc:
-            messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-
-    return render(request, 'accounting/vendor_bill_create.html', {
-        'suppliers': suppliers,
-        'expense_types': expense_types,
-        'today': timezone.localdate(),
-    })
-
-
-@require_POST
-@require_permission('accounting:vendor_bills/reverse')
-def vendor_bill_reverse(request, pk):
-    scoped = get_scoped_queryset(VendorBill.objects.all(), request.user, 'vendorbill', 'manage')
-    bill = get_object_or_404(scoped, pk=pk)
-    reason = (request.POST.get('reason') or '').strip()
-    try:
-        VendorBillService.reverse_bill(bill, request.user, reason=reason, request=request)
-        messages.success(request, f"تم عكس فاتورة خدمات المورد {bill.bill_number}.")
-    except ValidationError as exc:
-        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect(f"{reverse('accounting_expenses_list')}?tab=vendor_bills")
-
-
 @require_permission('accounting:reports/view')
 def accounting_statements(request):
     today = timezone.localdate()
@@ -598,8 +490,12 @@ def accounting_statements(request):
 
 @require_permission('accounting:reports/export')
 def accounting_statements_export(request):
+    from accounts.services import AuditLogService
+    from master_data.pdf_builder import pdf_http_response, render_report_payload_to_pdf
+
     today = timezone.localdate()
     tab = request.GET.get('tab', 'pnl').strip()
+    fmt = request.GET.get('format', 'excel').strip().lower()
     try:
         year = int(request.GET.get('year') or today.year)
     except (TypeError, ValueError):
@@ -613,8 +509,56 @@ def accounting_statements_export(request):
     except ValueError:
         end_date = today
 
+    AuditLogService.log(
+        action_type='REPORT_EXPORTED',
+        module='accounting',
+        actor=request.user,
+        record_name=f'statements:{tab}',
+        new_values={'tab': tab, 'format': fmt, 'year': year, 'start_date': str(start_date), 'end_date': str(end_date)},
+        description=f"تصدير القائمة المالية ({tab}) بصيغة {fmt.upper()}",
+        request=request,
+    )
+
     if tab == 'trial_balance':
         tb = FinancialReportingService.get_trial_balance(start_date, end_date)
+        if fmt == 'pdf':
+            cols = [
+                {'header': 'الكود', 'key': 'code', 'pdf_weight': 0.8, 'align': 'center'},
+                {'header': 'الحساب', 'key': 'name', 'pdf_weight': 2.2, 'align': 'right'},
+                {'header': 'افتتاحي مدين', 'key': 'open_dr', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'افتتاحي دائن', 'key': 'open_cr', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'حركة مدين', 'key': 'mov_dr', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'حركة دائن', 'key': 'mov_cr', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'ختامي مدين', 'key': 'close_dr', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'ختامي دائن', 'key': 'close_cr', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+            ]
+            pdf_rows = [
+                {
+                    'code': r['account'].code, 'name': r['account'].name,
+                    'open_dr': r['open_dr'], 'open_cr': r['open_cr'],
+                    'mov_dr': r['mov_dr'], 'mov_cr': r['mov_cr'],
+                    'close_dr': r['close_dr'], 'close_cr': r['close_cr'],
+                }
+                for r in tb['rows']
+            ]
+            totals = tb.get('totals') or {}
+            summary_row = {
+                'code': '', 'name': 'الإجمالي',
+                'open_dr': totals.get('open_dr', sum((r['open_dr'] for r in tb['rows']), Decimal('0.00'))),
+                'open_cr': totals.get('open_cr', sum((r['open_cr'] for r in tb['rows']), Decimal('0.00'))),
+                'mov_dr': totals.get('mov_dr', sum((r['mov_dr'] for r in tb['rows']), Decimal('0.00'))),
+                'mov_cr': totals.get('mov_cr', sum((r['mov_cr'] for r in tb['rows']), Decimal('0.00'))),
+                'close_dr': totals.get('close_dr', sum((r['close_dr'] for r in tb['rows']), Decimal('0.00'))),
+                'close_cr': totals.get('close_cr', sum((r['close_cr'] for r in tb['rows']), Decimal('0.00'))),
+            }
+            payload = {
+                'title': 'ميزان المراجعة (Trial Balance)',
+                'subtitle': 'محسوب مباشرة من قيود الأستاذ العام المرحلة',
+                'period_label': f"{start_date.isoformat()} ← {end_date.isoformat()}",
+                'sections': [{'kind': 'table', 'title': 'تفصيل أرصدة الحسابات', 'columns': cols, 'rows': pdf_rows, 'summary_row': summary_row}],
+            }
+            pdf_bytes, _ = render_report_payload_to_pdf(payload, user=request.user)
+            return pdf_http_response(request, pdf_bytes, filename=f"WEA_TrialBalance_{start_date}_{end_date}.pdf")
         headers = ['كود الحساب', 'اسم الحساب', 'افتتاحي مدين', 'افتتاحي دائن', 'حركة مدين', 'حركة دائن', 'ختامي مدين', 'ختامي دائن']
         rows = [
             [
@@ -631,6 +575,39 @@ def accounting_statements_export(request):
         )
     elif tab == 'balance_sheet':
         bs = FinancialReportingService.get_balance_sheet(end_date)
+        if fmt == 'pdf':
+            cols = [
+                {'header': 'التصنيف', 'key': 'cat', 'pdf_weight': 1.1, 'align': 'right'},
+                {'header': 'كود الحساب', 'key': 'code', 'pdf_weight': 0.9, 'align': 'center'},
+                {'header': 'اسم الحساب', 'key': 'name', 'pdf_weight': 2.5, 'align': 'right'},
+                {'header': 'الرصيد (ج.م)', 'key': 'balance', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
+            ]
+            pdf_rows = (
+                [{'cat': 'أصول', 'code': r['code'], 'name': r['name'], 'balance': r['balance']} for r in bs['assets']]
+                + [{'cat': 'التزامات', 'code': r['code'], 'name': r['name'], 'balance': r['balance']} for r in bs['liabilities']]
+                + [{'cat': 'حقوق ملكية', 'code': r['code'], 'name': r['name'], 'balance': r['balance']} for r in bs['equity']]
+                + [{'cat': 'حقوق ملكية', 'code': '-', 'name': 'صافي ربح/خسارة الفترة', 'balance': bs['current_net_income']}]
+            )
+            payload = {
+                'title': 'الميزانية العمومية (Balance Sheet)',
+                'subtitle': 'المركز المالي كما في تاريخ التقرير',
+                'period_label': f"حتى {end_date.isoformat()}",
+                'sections': [
+                    {
+                        'kind': 'kpi_grid',
+                        'title': 'ملخص المركز المالي',
+                        'cols': 3,
+                        'cards': [
+                            {'label': 'إجمالي الأصول', 'value': bs.get('total_assets', Decimal('0.00')), 'format': 'money', 'tone': 'emerald'},
+                            {'label': 'إجمالي الالتزامات', 'value': bs.get('total_liabilities', Decimal('0.00')), 'format': 'money', 'tone': 'rose'},
+                            {'label': 'إجمالي حقوق الملكية', 'value': bs.get('total_equity_with_income', bs.get('total_equity', Decimal('0.00'))), 'format': 'money', 'tone': 'indigo'},
+                        ],
+                    },
+                    {'kind': 'table', 'title': 'بنود الميزانية العمومية', 'columns': cols, 'rows': pdf_rows},
+                ],
+            }
+            pdf_bytes, _ = render_report_payload_to_pdf(payload, user=request.user)
+            return pdf_http_response(request, pdf_bytes, filename=f"WEA_BalanceSheet_{end_date}.pdf")
         headers = ['التصنيف', 'كود الحساب', 'اسم الحساب', 'الرصيد (ج.م)']
         rows = (
             [['أصول', r['code'], r['name'], float(r['balance'])] for r in bs['assets']]
@@ -645,6 +622,38 @@ def accounting_statements_export(request):
     elif tab == 'cash_flow':
         cf = FinancialReportingService.get_cash_flow(start_date, end_date)
         source_labels = dict(JournalEntry.SOURCE_TYPES)
+        if fmt == 'pdf':
+            cols = [
+                {'header': 'مصدر التدفق', 'key': 'src', 'pdf_weight': 2.2, 'align': 'right'},
+                {'header': 'التدفقات الداخلة (ج.م)', 'key': 'inflow', 'pdf_weight': 1.2, 'align': 'center', 'format': 'money'},
+                {'header': 'التدفقات الخارجة (ج.م)', 'key': 'outflow', 'pdf_weight': 1.2, 'align': 'center', 'format': 'money'},
+                {'header': 'صافي التدفق (ج.م)', 'key': 'net', 'pdf_weight': 1.2, 'align': 'center', 'format': 'money'},
+            ]
+            pdf_rows = [
+                {'src': source_labels.get(b['source_type'], b['source_type']), 'inflow': b['inflow'], 'outflow': b['outflow'], 'net': b['net']}
+                for b in cf['breakdown']
+            ]
+            payload = {
+                'title': 'قائمة التدفقات النقدية (Cash Flow)',
+                'subtitle': 'حركة النقدية والخزائن من الأستاذ العام',
+                'period_label': f"{start_date.isoformat()} ← {end_date.isoformat()}",
+                'sections': [
+                    {
+                        'kind': 'kpi_grid',
+                        'title': 'ملخص النقدية',
+                        'cols': 4,
+                        'cards': [
+                            {'label': 'الرصيد الافتتاحي', 'value': cf['opening_cash'], 'format': 'money', 'tone': 'slate'},
+                            {'label': 'إجمالي الداخل', 'value': cf['total_inflows'], 'format': 'money', 'tone': 'emerald'},
+                            {'label': 'إجمالي الخارج', 'value': cf['total_outflows'], 'format': 'money', 'tone': 'rose'},
+                            {'label': 'الرصيد الختامي', 'value': cf['closing_cash'], 'format': 'money', 'tone': 'teal'},
+                        ],
+                    },
+                    {'kind': 'table', 'title': 'تحليل التدفقات حسب المصدر', 'columns': cols, 'rows': pdf_rows},
+                ],
+            }
+            pdf_bytes, _ = render_report_payload_to_pdf(payload, user=request.user)
+            return pdf_http_response(request, pdf_bytes, filename=f"WEA_CashFlow_{start_date}_{end_date}.pdf")
         headers = ['مصدر التدفق', 'التدفقات الداخلة (ج.م)', 'التدفقات الخارجة (ج.م)', 'صافي التدفق (ج.م)']
         rows = [
             ['رصيد النقدية الافتتاحي', float(cf['opening_cash']), 0.0, float(cf['opening_cash'])]
@@ -660,6 +669,26 @@ def accounting_statements_export(request):
         )
     elif tab == 'reconciliation':
         rec = FinancialReportingService.get_subledger_reconciliation()
+        if fmt == 'pdf':
+            cols = [
+                {'header': 'حساب المراقبة', 'key': 'label', 'pdf_weight': 2.0, 'align': 'right'},
+                {'header': 'رصيد الأستاذ العام', 'key': 'gl', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
+                {'header': 'رصيد الأستاذ المساعد', 'key': 'sub', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
+                {'header': 'الفرق', 'key': 'var', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'الحالة', 'key': 'status', 'pdf_weight': 1.0, 'align': 'center'},
+            ]
+            pdf_rows = [
+                {'label': r['label'], 'gl': r['gl_balance'], 'sub': r['subledger_balance'], 'var': r['variance'], 'status': 'متطابق' if r['is_matched'] else 'يوجد فرق'}
+                for r in rec
+            ]
+            payload = {
+                'title': 'تقرير مطابقة الأستاذ العام بالأستاذ المساعد',
+                'subtitle': 'التحقق من تطابق حسابات المراقبة مع الخزائن والعملاء والموردين والمخزون',
+                'period_label': f"بتاريخ {today.isoformat()}",
+                'sections': [{'kind': 'table', 'title': 'نتائج المطابقة', 'columns': cols, 'rows': pdf_rows}],
+            }
+            pdf_bytes, _ = render_report_payload_to_pdf(payload, user=request.user)
+            return pdf_http_response(request, pdf_bytes, filename=f"WEA_Subledger_Reconciliation_{today}.pdf")
         headers = ['حساب المراقبة', 'رصيد الأستاذ العام', 'رصيد الأستاذ المساعد', 'الفرق', 'الحالة']
         rows = [
             [r['label'], float(r['gl_balance']), float(r['subledger_balance']), float(r['variance']), 'متطابق' if r['is_matched'] else 'يوجد فرق']
@@ -669,25 +698,73 @@ def accounting_statements_export(request):
             filename=f"WEA_Subledger_Reconciliation_{today}",
             headers=headers, rows=rows, title="مطابقة الأستاذ العام بالمساعد", user=request.user,
         )
-    elif tab == 'annual_summary':
+    elif tab in ('annual_summary', 'pnl'):
         pnl = FinancialReportingService.get_monthly_pnl(year)
-        headers = ['الشهر', 'إجمالي المصروفات (ج.م)', 'صافي الإيرادات (ج.م)', 'صافي الربح (ج.م)', 'هامش الربح %']
-        rows = [
-            [m['month_name'], float(m['total_expenses']), float(m['net_revenue']), float(m['net_profit']), float(m['margin_pct'])]
-            for m in pnl['months']
-        ] + [[
-            f"إجمالي {year}",
-            float(pnl['ytd']['total_expenses']),
-            float(pnl['ytd']['net_revenue']),
-            float(pnl['ytd']['net_profit']),
-            float(pnl['ytd']['margin_pct']),
-        ]]
-        return _export_excel_rows(
-            filename=f"WEA_Annual_Summary_{year}",
-            headers=headers, rows=rows, title=f"ملخص الإيرادات والمصروفات السنوي {year}", user=request.user,
-        )
-    else:
-        pnl = FinancialReportingService.get_monthly_pnl(year)
+        if fmt == 'pdf':
+            cols = [
+                {'header': 'الشهر', 'key': 'month', 'pdf_weight': 1.3, 'align': 'right'},
+                {'header': 'صافي الإيرادات (ج.م)', 'key': 'rev', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
+                {'header': 'تكلفة البضاعة (ج.م)', 'key': 'cogs', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
+                {'header': 'إجمالي المصروفات (ج.م)', 'key': 'exp', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
+                {'header': 'صافي الربح (ج.م)', 'key': 'net', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
+                {'header': 'هامش الربح %', 'key': 'margin', 'pdf_weight': 0.9, 'align': 'center'},
+            ]
+            pdf_rows = [
+                {
+                    'month': m['month_name'],
+                    'rev': m['net_revenue'],
+                    'cogs': m['cogs'],
+                    'exp': m['total_expenses'],
+                    'net': m['net_profit'],
+                    'margin': f"{m['margin_pct']}%",
+                }
+                for m in pnl['months']
+            ]
+            summary_row = {
+                'month': f"إجمالي {year}",
+                'rev': pnl['ytd']['net_revenue'],
+                'cogs': pnl['ytd']['cogs'],
+                'exp': pnl['ytd']['total_expenses'],
+                'net': pnl['ytd']['net_profit'],
+                'margin': f"{pnl['ytd']['margin_pct']}%",
+            }
+            payload = {
+                'title': f"قائمة الدخل والأرباح والخسائر ({year})",
+                'subtitle': 'محسوبة من قيود الأستاذ العام المرحلة على أساس الاستحقاق',
+                'period_label': f"السنة المالية {year}",
+                'sections': [
+                    {
+                        'kind': 'kpi_grid',
+                        'title': f"ملخص الأداء المالي لعام {year}",
+                        'cols': 4,
+                        'cards': [
+                            {'label': 'صافي الإيرادات', 'value': pnl['ytd']['net_revenue'], 'format': 'money', 'tone': 'indigo'},
+                            {'label': 'مجمل الربح', 'value': pnl['ytd']['gross_profit'], 'format': 'money', 'tone': 'teal'},
+                            {'label': 'إجمالي المصروفات', 'value': pnl['ytd']['total_expenses'], 'format': 'money', 'tone': 'rose'},
+                            {'label': 'صافي الربح', 'value': pnl['ytd']['net_profit'], 'format': 'money', 'tone': 'emerald' if pnl['ytd']['net_profit'] >= Decimal('0.00') else 'rose'},
+                        ],
+                    },
+                    {'kind': 'table', 'title': 'التفصيل الشهري للإيرادات والمصروفات', 'columns': cols, 'rows': pdf_rows, 'summary_row': summary_row},
+                ],
+            }
+            pdf_bytes, _ = render_report_payload_to_pdf(payload, user=request.user)
+            return pdf_http_response(request, pdf_bytes, filename=f"WEA_IncomeStatement_{year}.pdf")
+        if tab == 'annual_summary':
+            headers = ['الشهر', 'إجمالي المصروفات (ج.م)', 'صافي الإيرادات (ج.م)', 'صافي الربح (ج.م)', 'هامش الربح %']
+            rows = [
+                [m['month_name'], float(m['total_expenses']), float(m['net_revenue']), float(m['net_profit']), float(m['margin_pct'])]
+                for m in pnl['months']
+            ] + [[
+                f"إجمالي {year}",
+                float(pnl['ytd']['total_expenses']),
+                float(pnl['ytd']['net_revenue']),
+                float(pnl['ytd']['net_profit']),
+                float(pnl['ytd']['margin_pct']),
+            ]]
+            return _export_excel_rows(
+                filename=f"WEA_Annual_Summary_{year}",
+                headers=headers, rows=rows, title=f"ملخص الإيرادات والمصروفات السنوي {year}", user=request.user,
+            )
         headers = ['الشهر', 'من', 'إلى']
         for _, ar_lbl, _ in pnl['workbook_categories']:
             headers.extend([ar_lbl, f'% {ar_lbl}'])

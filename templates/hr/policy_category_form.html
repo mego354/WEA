@@ -1,0 +1,58 @@
+{% extends 'layouts/base.html' %}
+
+{% block title %}{% if is_edit %}تعديل تصنيف لوائح{% else %}إضافة تصنيف لوائح{% endif %}{% endblock %}
+
+{% block breadcrumb %}
+<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<a href="{% url 'hr_company_lists' %}" class="hover:text-brand-600 transition-colors">لوائح الشركة</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<a href="{% url 'hr_policy_categories' %}" class="hover:text-brand-600 transition-colors">التصنيفات</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<span class="font-bold text-slate-900">{% if is_edit %}تعديل تصنيف{% else %}تصنيف جديد{% endif %}</span>
+{% endblock %}
+
+{% block content %}
+<div class="max-w-xl mx-auto space-y-5">
+  <div class="flex items-center gap-3 pb-4 border-b border-slate-200">
+    <a href="{% url 'hr_policy_categories' %}" class="p-2 bg-white hover:bg-slate-100 border border-slate-200 rounded-xl text-slate-600 transition-colors">
+      <span class="material-symbols-outlined text-lg">arrow_forward</span>
+    </a>
+    <div>
+      <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">{% if is_edit %}تعديل التصنيف: {{ cat.title }}{% else %}إضافة تصنيف لوائح جديد{% endif %}</h1>
+      <p class="text-xs sm:text-sm text-slate-500 mt-0.5">تنظيم بنود ولوائح الشركة ضمن مجموعات واضحة مع حفظ السجل التاريخي</p>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-7 shadow-sm">
+    <form method="POST" action="{% url 'hr_policy_category_save' %}" class="space-y-5">
+      {% csrf_token %}
+      {% if is_edit and cat %}<input type="hidden" name="cat_id" value="{{ cat.pk }}">{% endif %}
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم التصنيف <span class="text-rose-500">*</span></label>
+        <input type="text" name="title" value="{{ cat.title|default:'' }}" required placeholder="مثال: سياسات الحضور والانصراف" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">أيقونة (Material Symbol)</label>
+          <input type="text" name="icon" value="{{ cat.icon|default:'policy' }}" dir="ltr" placeholder="policy" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">ترتيب العرض</label>
+          <input type="number" name="display_order" value="{{ cat.display_order|default:0 }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+      </div>
+      {% if is_edit %}
+      <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">
+        <input type="checkbox" name="is_active" {% if cat.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600">
+        <span>التصنيف مفعل</span>
+      </label>
+      {% endif %}
+      <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
+        <a href="{% url 'hr_policy_categories' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors">إلغاء</a>
+        <button type="submit" class="px-6 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors">حفظ التصنيف</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endblock %}

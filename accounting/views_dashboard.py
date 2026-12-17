@@ -48,6 +48,9 @@ def accounting_dashboard(request):
         'export_columns': EXPORT_TABLE_COLUMNS,
         'date_ctx': f['date_ctx'],
         'geo': f['geo'],
+        'selected_main_areas_chips': f['geo']['selected_areas_chips'],
+        'selected_bricks_chips': f['geo']['selected_bricks_chips'],
+        'active_filters': f['active_filters'],
         'vaults': vaults,
         'responsible_users': responsible_users,
         'expense_types': expense_types,
@@ -152,6 +155,41 @@ def accounting_settings_view(request):
                     et = ExpenseType.objects.create(**et_data)
                     messages.success(request, f"تم إضافة بند المصروف ({et.name}).")
                 return redirect(f"{reverse('accounting_settings')}?tab=categories")
+
+            elif section == 'expense_type_delete':
+                from django.db.models.deletion import ProtectedError
+                from accounting.models import ExpenseVoucher, VendorBill
+                et = get_object_or_404(ExpenseType, pk=request.POST.get('et_id'))
+                has_refs = (
+                    ExpenseVoucher.objects.filter(expense_type=et).exists()
+                    or VendorBill.objects.filter(expense_type=et).exists()
+                )
+                if has_refs:
+                    et.is_active = False
+                    et.save(update_fields=['is_active'])
+                    AuditLogService.log(
+                        action_type='SETTINGS_UPDATED', module='accounting', actor=request.user,
+                        record_id=et.pk, record_name=et.name,
+                        description=f"تعطيل بند المصروف ({et.name}) بدلاً من حذفه لوجود سندات مصروفات تاريخية مرتبطة به",
+                        request=request,
+                    )
+                    messages.warning(request, f"تم تعطيل بند المصروف ({et.name}) بدلاً من حذفه حفاظاً على السندات والقيود التاريخية.")
+                else:
+                    try:
+                        et_name, et_pk = et.name, et.pk
+                        et.delete()
+                        AuditLogService.log(
+                            action_type='SETTINGS_UPDATED', module='accounting', actor=request.user,
+                            record_id=et_pk, record_name=et_name,
+                            description=f"حذف بند مصروف غير مستخدم ({et_name})",
+                            request=request,
+                        )
+                        messages.success(request, f"تم حذف بند المصروف ({et_name}) بنجاح.")
+                    except ProtectedError:
+                        et.is_active = False
+                        et.save(update_fields=['is_active'])
+                        messages.warning(request, f"تم تعطيل بند المصروف ({et.name}) بدلاً من حذفه لارتباطه بسجلات قائمة.")
+                return redirect(f"{reverse('accounting_settings')}?tab=categories")
         except (ValidationError, ValueError) as exc:
             messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
 
@@ -159,5 +197,19 @@ def accounting_settings_view(request):
         'tab': tab,
         'cfg': cfg,
         'expense_types': ExpenseType.objects.select_related('gl_account').order_by('display_order', 'id'),
+        'expense_accounts': Account.objects.filter(account_type='expense', is_active=True).order_by('code'),
+    })
+
+
+@require_permission('settings:accounting/manage')
+def accounting_expense_type_form(request, pk=None):
+    """Dedicated Create/Edit page for Operating Expense Types (/settings/accounting/categories/create|edit)."""
+    AccountingSeedService.ensure_chart_of_accounts()
+    et = get_object_or_404(ExpenseType, pk=pk) if pk else None
+    if request.method == 'POST':
+        return accounting_settings_view(request)
+    return render(request, 'accounting/expense_type_form.html', {
+        'is_edit': et is not None,
+        'et': et,
         'expense_accounts': Account.objects.filter(account_type='expense', is_active=True).order_by('code'),
     })

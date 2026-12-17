@@ -14,10 +14,10 @@
     </div>
     <div class="erp-hero-actions">
       {% if can_create %}
-      <button type="button" onclick="openAdjustmentModal()" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs min-h-[40px]">
+      <a href="{% url 'hr_adjustment_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs min-h-[40px]">
         <span class="material-symbols-outlined text-base">add</span>
         <span>تسجيل جزاء / مكافأة</span>
-      </button>
+      </a>
       {% endif %}
     </div>
   </div>
@@ -55,7 +55,7 @@
         {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
         {% if selected_employee %}<input type="hidden" name="employee" value="{{ selected_employee }}">{% endif %}
         {% if selected_month %}<input type="hidden" name="month" value="{{ selected_month }}">{% endif %}
-        <input type="text" name="search" value="{{ search }}" placeholder="بحث برقم الحركة، الموظف، السبب..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_adjustments" placeholder="بحث برقم الحركة، الموظف، السبب..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>
@@ -63,10 +63,12 @@
         {% if selected_type or selected_status or selected_employee or selected_month or search %}
         <a href="{% url 'hr_adjustments_list' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100">مسح الفلاتر</a>
         {% endif %}
-        {% include 'components/filter_drawer_toggle.html' %}
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
       </div>
     </div>
   </div>
+
+  {% include 'components/active_filters.html' %}
 
   <!-- Slide-out Filter Drawer -->
   <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
@@ -186,7 +188,7 @@
           <td class="p-3 text-center">
             <div class="inline-flex items-center gap-1">
               {% if adj.status == 'pending' and can_create %}
-              <button type="button" onclick="openAdjustmentModal({{ adj.pk }}, {{ adj.employee_id }}, '{{ adj.adjustment_type }}', '{{ adj.amount }}', '{{ adj.effective_date|date:'Y-m-d' }}', '{{ adj.reason|escapejs }}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold">تعديل</button>
+              <a href="{% url 'hr_adjustment_edit' adj.pk %}" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold">تعديل</a>
               {% endif %}
               {% if adj.status == 'pending' and can_approve %}
               <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'approve' %}" class="inline">{% csrf_token %}
@@ -247,84 +249,8 @@
   {% include 'components/pagination.html' with page_obj=page_obj %}
 </div>
 
-<!-- Create / Edit Adjustment Modal -->
-{% if can_create %}
-<div id="adjustment-modal" class="fixed inset-0 z-50 hidden bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-  <div class="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
-    <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
-      <h3 id="adj-modal-title" class="text-sm font-extrabold text-slate-900">تسجيل جزاء / مكافأة</h3>
-      <button type="button" onclick="closeAdjustmentModal()" class="text-slate-400 hover:text-slate-600 material-symbols-outlined">close</button>
-    </div>
-    <form id="adj-form" method="post" action="{% url 'hr_adjustment_create' %}" class="p-5 space-y-3 text-xs">
-      {% csrf_token %}
-      <div id="adj-emp-wrap">
-        <label class="mat-like-label">الموظف *</label>
-        <select name="employee" id="adj-employee" required class="mat-like-control">
-          <option value="">-- اختر الموظف --</option>
-          {% for emp in employees %}
-          <option value="{{ emp.pk }}">{{ emp.full_name }} ({{ emp.employee_code }})</option>
-          {% endfor %}
-        </select>
-      </div>
-      <div class="grid grid-cols-2 gap-3">
-        <div>
-          <label class="mat-like-label">النوع</label>
-          <select name="adjustment_type" id="adj-type" class="mat-like-control">
-            <option value="reward">مكافأة (+)</option>
-            <option value="penalty">جزاء / خصم (-)</option>
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">المبلغ (ج.م) *</label>
-          <input type="number" step="0.01" min="0.01" name="amount" id="adj-amount" required class="mat-like-control" dir="ltr">
-        </div>
-      </div>
-      <div>
-        <label class="mat-like-label">تاريخ الاستحقاق (شهر الراتب) *</label>
-        <input type="date" name="effective_date" id="adj-date" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control">
-      </div>
-      <div>
-        <label class="mat-like-label">السبب / المبرر *</label>
-        <textarea name="reason" id="adj-reason" rows="3" required class="mat-like-control h-auto py-2" placeholder="اذكر سبب المكافأة أو الجزاء..."></textarea>
-      </div>
-      <div class="flex justify-end gap-2 pt-2 border-t border-slate-100">
-        <button type="button" onclick="closeAdjustmentModal()" class="px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-600">إلغاء</button>
-        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">حفظ</button>
-      </div>
-    </form>
-  </div>
-</div>
+{% if can_approve %}
 <script>
-function openAdjustmentModal(pk, empId, adjType, amount, effDate, reason) {
-  const modal = document.getElementById('adjustment-modal');
-  const form = document.getElementById('adj-form');
-  const empWrap = document.getElementById('adj-emp-wrap');
-  const empSel = document.getElementById('adj-employee');
-  if (pk) {
-    document.getElementById('adj-modal-title').textContent = 'تعديل حركة معلقة';
-    form.action = '/hr/adjustments/' + pk + '/edit/';
-    empWrap.classList.add('hidden');
-    empSel.removeAttribute('required');
-    document.getElementById('adj-type').value = adjType;
-    document.getElementById('adj-amount').value = amount;
-    document.getElementById('adj-date').value = effDate;
-    document.getElementById('adj-reason').value = reason;
-  } else {
-    document.getElementById('adj-modal-title').textContent = 'تسجيل جزاء / مكافأة';
-    form.action = "{% url 'hr_adjustment_create' %}";
-    empWrap.classList.remove('hidden');
-    empSel.setAttribute('required', 'required');
-    empSel.value = '';
-    document.getElementById('adj-type').value = 'reward';
-    document.getElementById('adj-amount').value = '';
-    document.getElementById('adj-date').value = '{{ today|date:"Y-m-d" }}';
-    document.getElementById('adj-reason').value = '';
-  }
-  modal.classList.remove('hidden');
-}
-function closeAdjustmentModal() {
-  document.getElementById('adjustment-modal').classList.add('hidden');
-}
 (function(){
   const allCb = document.getElementById('adj-select-all');
   const bar = document.getElementById('bulk-approve-form');

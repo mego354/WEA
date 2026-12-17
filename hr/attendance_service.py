@@ -1,4 +1,4 @@
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Dict, Optional
 
 from django.core.exceptions import ValidationError
@@ -60,14 +60,29 @@ class AttendanceService:
     """
 
     @classmethod
-    def get_schedule_for_employee(cls, employee: Employee) -> WorkSchedule:
+    def get_schedule_for_employee(cls, employee: Employee, work_date: Optional[date] = None) -> Optional[WorkSchedule]:
         HRSeedService.ensure_defaults()
-        if employee.work_schedule_id and employee.work_schedule.is_active:
-            return employee.work_schedule
-        return (
-            WorkSchedule.objects.filter(is_default=True, is_active=True).first()
-            or WorkSchedule.objects.filter(is_active=True).first()
+        from hr.schedule_service import WorkScheduleService
+        return WorkScheduleService.get_effective_schedule(
+            employee, target_date=work_date, allow_default_fallback=True
         )
+
+    @classmethod
+    def _snapshot_schedule(cls, record: AttendanceRecord, schedule: Optional[WorkSchedule]):
+        """Capture immutable schedule configuration on AttendanceRecord so future edits never rewrite history."""
+        if schedule is None:
+            return
+        record.schedule = schedule
+        record.schedule_name_snapshot = schedule.name
+        record.schedule_start_time_snapshot = schedule.start_time
+        record.schedule_end_time_snapshot = schedule.end_time
+        record.schedule_break_minutes_snapshot = int(schedule.break_minutes or 0)
+        record.schedule_standard_hours_snapshot = schedule.standard_work_hours
+        record.schedule_grace_minutes_snapshot = int(schedule.grace_minutes or 0)
+        record.schedule_early_grace_minutes_snapshot = int(schedule.early_departure_grace_minutes or 0)
+        record.schedule_min_half_day_hours_snapshot = schedule.min_half_day_hours
+        record.schedule_is_overnight_snapshot = bool(schedule.is_overnight)
+        record.schedule_working_days_snapshot = list(schedule.working_days or [])
 
     @classmethod
     def get_authorized_branches(cls, employee: Employee, hr_cfg: Optional[HRSettings] = None):
@@ -174,7 +189,7 @@ class AttendanceService:
         # and the employee is not exempt, omitting coordinates NEVER silently bypasses validation.
         gps_enforced = bool(
             getattr(hr_cfg, 'attendance_gps_verification_enabled', True)
-            or schedule.require_gps
+            or (schedule is not None and schedule.require_gps)
             or (mode == 'branch_required' and len(branches) > 0)
         )
         if not gps_enforced and not has_coords:
@@ -270,7 +285,7 @@ class AttendanceService:
 
         # Mode: branch_required
         if not branches:
-            if schedule.require_gps or getattr(hr_cfg, 'attendance_gps_verification_enabled', True):
+            if (schedule is not None and schedule.require_gps) or getattr(hr_cfg, 'attendance_gps_verification_enabled', True):
                 policy = getattr(hr_cfg, 'attendance_branch_validation_policy', 'assigned_branch_only')
                 msg = (
                     'لا توجد فروع شركة نشطة مسجلة في الإعدادات للتحقق من الموقع الجغرافي.'
@@ -336,34 +351,70 @@ class AttendanceService:
 
     @classmethod
     def _compute_metrics(cls, record: AttendanceRecord):
-        schedule = record.schedule or cls.get_schedule_for_employee(record.employee)
         if not record.check_in_at:
             return
 
+        # Prefer immutable snapshots captured on the record; fall back to linked schedule only for legacy records
+        sched_start_t = record.schedule_start_time_snapshot
+        sched_end_t = record.schedule_end_time_snapshot
+        break_min = int(record.schedule_break_minutes_snapshot or 0)
+        std_hours = record.schedule_standard_hours_snapshot
+        grace_min = record.schedule_grace_minutes_snapshot
+        early_grace_min = record.schedule_early_grace_minutes_snapshot
+        min_half_hours = record.schedule_min_half_day_hours_snapshot
+        is_overnight = bool(record.schedule_is_overnight_snapshot)
+
+        if sched_start_t is None or sched_end_t is None:
+            schedule = record.schedule or cls.get_schedule_for_employee(record.employee, work_date=record.work_date)
+            if schedule is None:
+                # Safe handling when no schedule exists — never crash with AttributeError
+                record.late_minutes = 0
+                record.early_departure_minutes = 0
+                record.overtime_minutes = 0
+                if record.check_out_at:
+                    tz = timezone.get_current_timezone()
+                    ci_local = timezone.localtime(record.check_in_at, tz)
+                    co_local = timezone.localtime(record.check_out_at, tz)
+                    if co_local < ci_local:
+                        raise ValidationError("وقت الانصراف لا يمكن أن يكون قبل وقت الحضور.")
+                    record.worked_minutes = max(0, int((co_local - ci_local).total_seconds() // 60))
+                record.status = 'present'
+                return
+            sched_start_t = schedule.start_time
+            sched_end_t = schedule.end_time
+            break_min = int(schedule.break_minutes or 0)
+            std_hours = schedule.standard_work_hours
+            grace_min = int(schedule.grace_minutes or 0)
+            early_grace_min = int(schedule.early_departure_grace_minutes or 0)
+            min_half_hours = schedule.min_half_day_hours
+            is_overnight = bool(schedule.is_overnight)
+
         tz = timezone.get_current_timezone()
         ci_local = timezone.localtime(record.check_in_at, tz)
-        sched_start = timezone.make_aware(datetime.combine(record.work_date, schedule.start_time), tz)
-        sched_end = timezone.make_aware(datetime.combine(record.work_date, schedule.end_time), tz)
+        sched_start = timezone.make_aware(datetime.combine(record.work_date, sched_start_t), tz)
+        end_date = record.work_date + timedelta(days=1) if (is_overnight or sched_end_t <= sched_start_t) else record.work_date
+        sched_end = timezone.make_aware(datetime.combine(end_date, sched_end_t), tz)
 
         late_sec = (ci_local - sched_start).total_seconds()
         late_min = max(0, int(late_sec // 60))
-        record.late_minutes = late_min if late_min > schedule.grace_minutes else 0
+        record.late_minutes = late_min if late_min > (grace_min or 0) else 0
 
         if record.check_out_at:
             co_local = timezone.localtime(record.check_out_at, tz)
             if co_local < ci_local:
                 raise ValidationError("وقت الانصراف لا يمكن أن يكون قبل وقت الحضور.")
-            worked_min = int((co_local - ci_local).total_seconds() // 60)
-            record.worked_minutes = max(0, worked_min)
+            raw_worked_min = max(0, int((co_local - ci_local).total_seconds() // 60))
+            worked_min = max(0, raw_worked_min - break_min) if raw_worked_min > break_min else raw_worked_min
+            record.worked_minutes = worked_min
 
             early_sec = (sched_end - co_local).total_seconds()
             early_min = max(0, int(early_sec // 60))
-            record.early_departure_minutes = early_min if early_min > schedule.early_departure_grace_minutes else 0
+            record.early_departure_minutes = early_min if early_min > (early_grace_min or 0) else 0
 
-            std_min = int(schedule.standard_work_hours * 60)
+            std_min = int(float(std_hours or 8) * 60)
             record.overtime_minutes = max(0, worked_min - std_min)
 
-            min_half_min = int(schedule.min_half_day_hours * 60)
+            min_half_min = int(float(min_half_hours or 4) * 60)
             if worked_min < min_half_min:
                 record.status = 'partial'
             elif record.late_minutes > 0:
@@ -396,7 +447,7 @@ class AttendanceService:
             raise ValidationError("لا يمكن تسجيل حضور لموظف منتهي خدمته.")
         w_date = work_date or timezone.localdate()
         now_ts = timestamp or timezone.now()
-        schedule = cls.get_schedule_for_employee(employee)
+        schedule = cls.get_schedule_for_employee(employee, work_date=w_date)
 
         existing = AttendanceRecord.objects.select_for_update().filter(employee=employee, work_date=w_date).first()
         if existing and existing.check_in_at is not None:
@@ -442,6 +493,8 @@ class AttendanceService:
                 check_in_at=now_ts,
                 notes=notes,
             )
+
+        cls._snapshot_schedule(rec, schedule)
 
         rec.check_in_lat = gps_info['lat']
         rec.check_in_lng = gps_info['lng']
@@ -616,6 +669,13 @@ class AttendanceService:
         valid_codes = {k for k, _ in AttendanceExceptionRequest.FAILURE_CODES}
         f_code = failure_code if failure_code in valid_codes else 'other'
 
+        can_auto_approve = bool(
+            actor
+            and has_perm_or_admin(actor, 'hr:attendance/approve_exception')
+            and can_user_access_object(actor, employee, 'manage')
+        )
+        now_ts = timezone.now()
+
         exc_req = AttendanceExceptionRequest.objects.create(
             request_number=cls._next_exception_number(w_date.year),
             employee=employee,
@@ -632,9 +692,61 @@ class AttendanceService:
             gps_integrity_status=integrity['status'],
             gps_suspicion_signals=integrity['signals'],
             employee_reason=reason_clean,
-            status='pending',
+            status='approved' if can_auto_approve else 'pending',
+            reviewed_by=actor if can_auto_approve else None,
+            reviewed_at=now_ts if can_auto_approve else None,
+            manager_reason='اعتماد تلقائي لصلاحية مقدم الطلب' if can_auto_approve else '',
             created_by=actor,
         )
+
+        if can_auto_approve:
+            if action_type == 'check_in':
+                att_rec = cls.check_in(
+                    employee=employee,
+                    actor=actor,
+                    work_date=w_date,
+                    timestamp=attempt_ts,
+                    from_exception=exc_req,
+                    notes=f"اعتماد تلقائي لاستثناء {exc_req.request_number}: {reason_clean}",
+                    request=request,
+                )
+            else:
+                att_rec = cls.check_out(
+                    employee=employee,
+                    actor=actor,
+                    work_date=w_date,
+                    timestamp=attempt_ts,
+                    from_exception=exc_req,
+                    notes=f"اعتماد تلقائي لاستثناء {exc_req.request_number}: {reason_clean}",
+                    request=request,
+                )
+            exc_req.attendance_record = att_rec
+            exc_req.save(update_fields=['attendance_record', 'updated_at'])
+            AuditLogService.log(
+                action_type='ATTENDANCE_EXCEPTION_APPROVED',
+                module='hr',
+                actor=actor,
+                record_id=exc_req.pk,
+                record_name=exc_req.request_number,
+                new_values={
+                    'employee': employee.employee_code,
+                    'action_type': action_type,
+                    'failure_code': f_code,
+                    'auto_approved': True,
+                },
+                reason=reason_clean,
+                description=f"اعتماد تلقائي لطلب استثناء {exc_req.get_action_type_display()} للموظف {employee.full_name} بتاريخ {w_date}",
+                request=request,
+            )
+            _emit_attendance_notification(
+                'hr.attendance_exception_approved',
+                exc_req,
+                actor,
+                title=f"اعتماد طلب استثناء حضور ({exc_req.request_number})",
+                body=f"تم اعتماد طلب استثناء ({exc_req.get_action_type_display()}) للموظف {employee.full_name} بتاريخ {w_date} تلقائياً.",
+            )
+            return exc_req
+
         AuditLogService.log(
             action_type='ATTENDANCE_EXCEPTION_SUBMITTED',
             module='hr',

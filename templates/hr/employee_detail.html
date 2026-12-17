@@ -35,19 +35,19 @@
       </button>
       {% endif %}
       {% if can_create_leave %}
-      <button type="button" onclick="openEmpLeaveModal()" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+      <a href="{% url 'hr_leave_create' %}?employee={{ emp.pk }}&next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dleaves" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
         <span class="material-symbols-outlined text-base">event_available</span> إجازة
-      </button>
+      </a>
       {% endif %}
       {% if can_create_advance %}
-      <button type="button" onclick="document.getElementById('empAdvanceModal').classList.remove('hidden')" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold">
+      <a href="{% url 'hr_advance_create' %}?employee={{ emp.pk }}&next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold">
         <span class="material-symbols-outlined text-base">account_balance_wallet</span> سلفة
-      </button>
+      </a>
       {% endif %}
       {% if can_create_adjustment %}
-      <button type="button" onclick="document.getElementById('empAdjModal').classList.remove('hidden')" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">
+      <a href="{% url 'hr_adjustment_create' %}?employee={{ emp.pk }}&next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">
         <span class="material-symbols-outlined text-base">gavel</span> جزاء / مكافأة
-      </button>
+      </a>
       {% endif %}
       {% if can_edit %}
       <a href="{% url 'hr_employee_edit' emp.pk %}" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">
@@ -120,6 +120,36 @@
           {% for bh in branch_history %}
           <tr><td class="p-2.5 font-mono">{{ bh.effective_date }}</td><td class="p-2.5">{{ bh.previous_branch.name|default:'-' }}</td><td class="p-2.5 font-bold text-brand-700">{{ bh.new_branch.name|default:'-' }}</td><td class="p-2.5">{{ bh.reason|default:'-' }}</td></tr>
           {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تنقلات فروع مسجلة</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <div class="p-3 font-bold text-xs border-b bg-slate-50/70 flex items-center justify-between gap-2">
+        <span>جدول العمل الحالي وسجل التعيينات</span>
+        {% if can_edit_emp %}
+        <button type="button" onclick="document.getElementById('assignScheduleModal').classList.remove('hidden')" class="px-2.5 py-1 rounded-lg bg-brand-600 text-white text-[11px] font-bold hover:bg-brand-700">تعيين / تغيير الجدول</button>
+        {% endif %}
+      </div>
+      <div class="p-3 border-b border-slate-100 text-xs flex flex-wrap items-center gap-2">
+        <span class="text-slate-500">الجدول الحالي:</span>
+        {% if emp.work_schedule %}
+        <span class="px-2.5 py-0.5 rounded-lg bg-teal-50 text-teal-800 font-bold">{{ emp.work_schedule }}</span>
+        <span class="text-slate-500">({{ emp.work_schedule.working_days_display_ar }} • راحة {{ emp.work_schedule.break_minutes }} د)</span>
+        {% else %}
+        <span class="px-2.5 py-0.5 rounded-lg bg-amber-50 text-amber-700 font-bold">غير مخصص</span>
+        {% endif %}
+      </div>
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الجدول</th><th class="p-2.5">من تاريخ</th><th class="p-2.5">إلى تاريخ</th><th class="p-2.5">السبب</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for sh in schedule_history %}
+          <tr>
+            <td class="p-2.5 font-bold text-slate-800">{{ sh.schedule.name }}</td>
+            <td class="p-2.5 font-mono" dir="ltr">{{ sh.effective_from|date:'Y-m-d' }}</td>
+            <td class="p-2.5 font-mono" dir="ltr">{% if sh.effective_to %}{{ sh.effective_to|date:'Y-m-d' }}{% else %}<span class="text-emerald-600 font-sans font-bold">مستمر</span>{% endif %}</td>
+            <td class="p-2.5 text-slate-600">{{ sh.reason|default:'-' }}</td>
+          </tr>
+          {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تعيينات جداول عمل مسجلة</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
@@ -210,7 +240,7 @@
         <button type="button" onclick="document.getElementById('adjustBalanceModal').classList.remove('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">تعديل رصيد إجازة</button>
         {% endif %}
         {% if can_create_leave %}
-        <button type="button" onclick="openEmpLeaveModal()" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">إنشاء طلب إجازة</button>
+        <a href="{% url 'hr_leave_create' %}?employee={{ emp.pk }}&next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dleaves" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">إنشاء طلب إجازة</a>
         {% endif %}
       </div>
     </div>
@@ -269,7 +299,7 @@
       <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <div class="p-3 font-bold text-xs border-b bg-slate-50/70 flex justify-between items-center">
           <span>السلف والقروض</span>
-          {% if can_create_advance %}<button type="button" onclick="document.getElementById('empAdvanceModal').classList.remove('hidden')" class="text-brand-600 hover:underline">+ طلب سلفة</button>{% endif %}
+          {% if can_create_advance %}<a href="{% url 'hr_advance_create' %}?employee={{ emp.pk }}&next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="text-brand-600 hover:underline">+ طلب سلفة</a>{% endif %}
         </div>
         <table class="w-full text-right text-xs">
           <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الرقم</th><th class="p-2.5">المبلغ</th><th class="p-2.5">النوع</th><th class="p-2.5">المتبقي</th><th class="p-2.5">الحالة</th></tr></thead>
@@ -291,7 +321,7 @@
       <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <div class="p-3 font-bold text-xs border-b bg-slate-50/70 flex justify-between items-center">
           <span>الجزاءات والمكافآت</span>
-          {% if can_create_adjustment %}<button type="button" onclick="document.getElementById('empAdjModal').classList.remove('hidden')" class="text-brand-600 hover:underline">+ تسجيل حركة</button>{% endif %}
+          {% if can_create_adjustment %}<a href="{% url 'hr_adjustment_create' %}?employee={{ emp.pk }}&next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="text-brand-600 hover:underline">+ تسجيل حركة</a>{% endif %}
         </div>
         <table class="w-full text-right text-xs">
           <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">النوع</th><th class="p-2.5">المبلغ</th><th class="p-2.5">السبب</th><th class="p-2.5">الحالة</th></tr></thead>
@@ -381,6 +411,37 @@
     </form>
   </div>
 </div>
+
+{% if can_edit_emp %}
+<div id="assignScheduleModal" class="fixed inset-0 bg-slate-900/50 z-50 hidden flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
+    <div class="flex justify-between items-center border-b pb-2"><h3 class="font-extrabold text-sm">تعيين / تغيير جدول العمل</h3><button type="button" onclick="document.getElementById('assignScheduleModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
+    <form method="post" action="{% url 'hr_employee_assign_schedule' emp.pk %}" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="mat-like-label">جدول العمل الجديد *</label>
+        <select name="work_schedule" required class="mat-like-control">
+          {% for ws in work_schedules %}
+          <option value="{{ ws.id }}" {% if emp.work_schedule_id == ws.id %}selected{% endif %}>{{ ws }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">تاريخ بدء السريان *</label>
+        <input type="date" name="effective_from" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control" dir="ltr">
+      </div>
+      <div>
+        <label class="mat-like-label">السبب / ملاحظة</label>
+        <input type="text" name="reason" placeholder="سبب تغيير الوردية..." class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('assignScheduleModal').classList.add('hidden')" class="px-3 py-1.5 rounded-lg border">إلغاء</button>
+        <button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-600 text-white font-bold">حفظ التعيين</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
 {% endif %}
 
 {% if can_edit_salary %}

@@ -236,7 +236,6 @@ class Command(BaseCommand):
             'module:accounting', 'accounting:dashboard/view', 'accounting:cashflow/view', 'accounting:dashboard/export',
             'accounting:expenses/list', 'accounting:expenses/create', 'accounting:expenses/approve',
             'accounting:expenses/reverse', 'accounting:expenses/export',
-            'accounting:vendor_bills/list', 'accounting:vendor_bills/create', 'accounting:vendor_bills/reverse',
             'accounting:reports/view', 'accounting:reports/export',
             'module:hr', 'hr:self_service/view',
             'hr:leaves/create', 'hr:leaves/edit',

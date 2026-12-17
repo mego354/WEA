@@ -572,14 +572,6 @@ ERP_PERMISSIONS_CATALOG = {
                     ('accounting:expenses/export', 'تصدير سجل المصروفات إلى Excel', 'export'),
                 ]
             },
-            'vendor_bills': {
-                'name_ar': 'فواتير خدمات ومصروفات الموردين',
-                'actions': [
-                    ('accounting:vendor_bills/list', 'عرض فواتير خدمات الموردين', 'read'),
-                    ('accounting:vendor_bills/create', 'تسجيل وترحيل فاتورة خدمات مورد', 'financial'),
-                    ('accounting:vendor_bills/reverse', 'عكس فاتورة خدمات مورد', 'financial'),
-                ]
-            },
             'statements': {
                 'name_ar': 'القوائم المالية والتقارير المحاسبية',
                 'actions': [

@@ -151,15 +151,11 @@ class AccountingAuditRemediationTests(TestCase):
         self.assertFalse(JournalEntry.objects.filter(source_model='customertransaction', source_id=ctx.pk, status='posted').exists())
 
     def test_removed_standalone_finance_pages_return_404(self):
-        """Phase 2: /finance/accounts/, /finance/journals/, /finance/periods/ return 404 while /finance/vendor-bills/ redirects."""
+        """Removed standalone Finance & Vendor Bills pages return 404."""
         self.client.force_login(self.admin)
-        for removed_path in ('/finance/accounts/', '/finance/journals/', '/finance/periods/'):
+        for removed_path in ('/finance/accounts/', '/finance/journals/', '/finance/periods/', '/finance/vendor-bills/'):
             resp = self.client.get(removed_path)
             self.assertEqual(resp.status_code, 404, f"Expected 404 on removed standalone page {removed_path}")
-
-        r_vb = self.client.get('/finance/vendor-bills/')
-        self.assertEqual(r_vb.status_code, 302)
-        self.assertIn('/finance/expenses/?tab=vendor_bills', r_vb['Location'])
 
     def test_aud010_custom_expense_account_reconciles_pnl_and_balance_sheet_and_cashflow_export(self):
         """AUD-010: Custom expense account appears in P&L matching Balance Sheet Net Income; cash_flow export returns xlsx."""
@@ -193,10 +189,8 @@ class AccountingAuditRemediationTests(TestCase):
         get_urls = [
             reverse('accounting_dashboard'),
             reverse('accounting_expenses_list'),
-            reverse('accounting_expenses_list') + '?tab=vendor_bills',
             reverse('accounting_expense_create'),
             reverse('accounting_expenses_export'),
-            reverse('accounting_vendor_bill_create'),
             reverse('accounting_statements'),
             reverse('accounting_statements_export'),
         ]

@@ -9,7 +9,16 @@
       <p class="text-xs text-slate-500">محسوبة مباشرة من قيود الأستاذ العام المرحلة (أساس الاستحقاق + المخزون المستمر WAC)</p>
     </div>
     {% if can_export %}
-    <a href="{% url 'accounting_statements_export' %}?tab={{ tab }}&year={{ year }}&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">تصدير Excel</a>
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="{% url 'accounting_statements_export' %}?tab={{ tab }}&year={{ year }}&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}&format=pdf" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs">
+        <span class="material-symbols-outlined text-base">picture_as_pdf</span>
+        <span>تصدير PDF</span>
+      </a>
+      <a href="{% url 'accounting_statements_export' %}?tab={{ tab }}&year={{ year }}&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}&format=excel" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs">
+        <span class="material-symbols-outlined text-base">download</span>
+        <span>تصدير Excel</span>
+      </a>
+    </div>
     {% endif %}
   </div>
 

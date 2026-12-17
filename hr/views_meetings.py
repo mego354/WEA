@@ -82,6 +82,9 @@ def hr_dashboard(request):
 
 @require_permission(['hr:meetings/list', 'hr:meetings/manage', 'hr:meetings/checkin'])
 def meetings_list(request):
+    from master_data.date_filter_utils import resolve_date_range
+    from master_data.filter_utils import build_active_filters
+
     HRSeedService.ensure_defaults()
     MeetingService.finalize_elapsed_meetings()
 
@@ -95,33 +98,50 @@ def meetings_list(request):
         request.user, 'meeting', 'view'
     )
     status = request.GET.get('status', '').strip()
-    date_from = request.GET.get('date_from', '').strip()
-    date_to = request.GET.get('date_to', '').strip()
+    branch_id = request.GET.get('branch', '').strip()
     search = request.GET.get('search', '').strip()
+    start_dt, end_dt, preset, start_str, end_str = resolve_date_range(request, default_preset='')
+    extra_chips = []
     if status:
         qs = qs.filter(status=status)
-    if date_from:
-        try:
-            qs = qs.filter(meeting_date__gte=date.fromisoformat(date_from))
-        except ValueError:
-            pass
-    if date_to:
-        try:
-            qs = qs.filter(meeting_date__lte=date.fromisoformat(date_to))
-        except ValueError:
-            pass
+        st_lbl = dict(Meeting.STATUS_CHOICES).get(status, status)
+        extra_chips.append({'label': 'الحالة', 'value': st_lbl, 'param': 'status', 'remove_value': ''})
+    if branch_id.isdigit():
+        br_obj = CompanyBranch.objects.filter(pk=int(branch_id)).first()
+        qs = qs.filter(branch_id=int(branch_id))
+        if br_obj:
+            extra_chips.append({'label': 'الفرع', 'value': br_obj.name, 'param': 'branch', 'remove_value': ''})
+    if start_dt:
+        qs = qs.filter(meeting_date__gte=start_dt)
+    if end_dt:
+        qs = qs.filter(meeting_date__lte=end_dt)
     if search:
         qs = qs.filter(Q(meeting_number__icontains=search) | Q(title__icontains=search) | Q(location_name__icontains=search))
+
+    active_filters = build_active_filters(
+        search=search,
+        date_preset=preset or '',
+        default_date_preset='',
+        start_str=start_str or '',
+        end_str=end_str or '',
+        start_param='date_from',
+        end_param='date_to',
+        extra_chips=extra_chips,
+    )
 
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=20)
     my_emp = getattr(request.user, 'employee_profile', None)
     return render(request, 'hr/meetings_list.html', {
         'page_obj': page_obj,
         'status_choices': Meeting.STATUS_CHOICES,
+        'branches': CompanyBranch.objects.filter(is_active=True).order_by('name'),
         'selected_status': status,
-        'date_from': date_from,
-        'date_to': date_to,
+        'selected_branch': branch_id,
+        'date_preset': preset or '',
+        'date_from': start_str or '',
+        'date_to': end_str or '',
         'search': search,
+        'active_filters': active_filters,
         'my_emp': my_emp,
         'can_manage': has_perm_or_admin(request.user, 'hr:meetings/manage'),
     })
