@@ -855,3 +855,130 @@ class VendorPaymentLinksScopeAndReconciliationTests(TestCase):
         self.vault.refresh_from_db()
         self.assertTrue(col.is_reversed)
         self.assertEqual(self.vault.current_balance, Decimal('50000.00'))
+
+    def test_deduplicate_vendor_payment_debits_dry_run_apply_and_idempotency(self):
+        import io
+        from django.core.management import call_command
+
+        acc = VendorAccount.get_or_create_for_supplier(self.corp_supplier)
+        acc.current_balance = Decimal('-12500.00')
+        acc.save(update_fields=['current_balance'])
+
+        po = PurchaseOrder.objects.create(
+            supplier=self.corp_supplier,
+            target_warehouse=Warehouse.objects.create(name='مخزن ديبلكيت', area=self.area_cai, is_active=True),
+            order_date=timezone.localdate(),
+            subtotal=Decimal('12500.00'),
+            grand_total=Decimal('12500.00'),
+            status='settled',
+            created_by=self.admin,
+        )
+        # Credit invoice +12,500
+        VendorTransaction.objects.create(
+            serial=50068, account=acc, purchase_order=po, transaction_type='credit', reason='purchase',
+            transaction_date=timezone.localdate(), credit=Decimal('12500.00'), debit=Decimal('0.00'),
+            running_balance=Decimal('12500.00'), description='purchase #22', created_by=self.admin,
+        )
+        # Original imported unlinked debit -12,500
+        orig_vt = VendorTransaction.objects.create(
+            serial=50069, account=acc, purchase_order=None, transaction_type='debit', reason='purchase_payments',
+            transaction_date=timezone.localdate(), credit=Decimal('0.00'), debit=Decimal('12500.00'),
+            running_balance=Decimal('0.00'), description='purchase_payments #10037', created_by=self.admin,
+        )
+        # Ensure created_at strictly older than duplicate
+        VendorTransaction.objects.filter(pk=orig_vt.pk).update(created_at=timezone.now() - timedelta(days=10))
+
+        # Erroneous duplicate debit created by pre-fix edit
+        dup_vt = VendorTransaction.objects.create(
+            serial=50087, account=acc, purchase_order=po, transaction_type='debit', reason='purchase_payments',
+            transaction_date=timezone.localdate(), credit=Decimal('0.00'), debit=Decimal('12500.00'),
+            running_balance=Decimal('-12500.00'), description='سداد مورد لأمر شراء', created_by=self.admin,
+        )
+        vp = VendorPayment.objects.create(
+            serial_num=10037, supplier=self.corp_supplier, vault=self.vault, purchase_order=po,
+            amount=Decimal('12500.00'), payment_date=timezone.localdate(),
+            status='pending', debit_transaction=dup_vt, created_by=self.admin,
+        )
+
+        # 1. Dry-run modifies nothing
+        out_dry = io.StringIO()
+        call_command('deduplicate_vendor_payment_debits', stdout=out_dry)
+        self.assertIn('#50087', out_dry.getvalue())
+        self.assertIn('#50069', out_dry.getvalue())
+        vp.refresh_from_db()
+        self.assertEqual(vp.debit_transaction_id, dup_vt.pk)
+        self.assertTrue(VendorTransaction.objects.filter(pk=dup_vt.pk).exists())
+
+        # 2. Apply consolidates onto #50069, preserves PO, deletes #50087, restores balance to 0.00
+        out_apply = io.StringIO()
+        call_command('deduplicate_vendor_payment_debits', '--apply', stdout=out_apply)
+        vp.refresh_from_db()
+        orig_vt.refresh_from_db()
+        acc.refresh_from_db()
+        self.vault.refresh_from_db()
+
+        self.assertEqual(vp.debit_transaction_id, orig_vt.pk)
+        self.assertEqual(orig_vt.purchase_order_id, po.pk)
+        self.assertFalse(VendorTransaction.objects.filter(pk=dup_vt.pk).exists())
+        self.assertEqual(acc.current_balance, Decimal('0.00'))
+        self.assertEqual(self.vault.current_balance, Decimal('50000.00'))
+        self.assertTrue(SecurityAuditLog.objects.filter(action_type='VENDOR_PAYMENT_DUPLICATE_DEBIT_FIXED').exists())
+
+        # 3. Idempotent second run
+        out_again = io.StringIO()
+        call_command('deduplicate_vendor_payment_debits', '--apply', stdout=out_again)
+        self.assertIn('deduplicated 0', out_again.getvalue())
+
+    def test_repair_orphan_vendor_payment_po_pairs_dry_run_apply_and_idempotency(self):
+        import io
+        from django.core.management import call_command
+
+        acc = VendorAccount.get_or_create_for_supplier(self.other_supplier)
+        acc.current_balance = Decimal('0.00')
+        acc.save(update_fields=['current_balance'])
+
+        po = PurchaseOrder.objects.create(
+            supplier=self.other_supplier,
+            target_warehouse=Warehouse.objects.create(name='مخزن البطل', area=self.area_alex, is_active=True),
+            order_date=timezone.localdate(),
+            subtotal=Decimal('6500.00'),
+            grand_total=Decimal('6500.00'),
+            status='settled',
+            financial_posted=False,
+            created_by=self.admin,
+        )
+        vp = VendorPayment.objects.create(
+            serial_num=10000, supplier=self.other_supplier, vault=self.vault, purchase_order=None,
+            amount=Decimal('6500.00'), payment_date=timezone.localdate(),
+            status='pending', debit_transaction=None, created_by=self.admin,
+        )
+
+        # Dry-run writes nothing
+        out_dry = io.StringIO()
+        call_command('repair_orphan_vendor_payment_po_pairs', stdout=out_dry)
+        self.assertIn('#10000', out_dry.getvalue())
+        vp.refresh_from_db()
+        self.assertIsNone(vp.purchase_order_id)
+        self.assertIsNone(vp.debit_transaction_id)
+
+        # Apply creates balanced credit + debit VTs, links VP -> PO & debit_vt, keeps balances 0.00 & vault unchanged
+        out_apply = io.StringIO()
+        call_command('repair_orphan_vendor_payment_po_pairs', '--apply', stdout=out_apply)
+        vp.refresh_from_db()
+        po.refresh_from_db()
+        acc.refresh_from_db()
+        self.vault.refresh_from_db()
+
+        self.assertEqual(vp.purchase_order_id, po.pk)
+        self.assertIsNotNone(vp.debit_transaction_id)
+        self.assertEqual(vp.status, 'pending')
+        self.assertTrue(po.financial_posted)
+        self.assertEqual(VendorTransaction.objects.filter(account=acc).count(), 2)
+        self.assertEqual(acc.current_balance, Decimal('0.00'))
+        self.assertEqual(self.vault.current_balance, Decimal('50000.00'))
+        self.assertTrue(SecurityAuditLog.objects.filter(action_type='VENDOR_ORPHAN_PAYMENT_PO_REPAIRED').exists())
+
+        # Idempotent second run
+        out_again = io.StringIO()
+        call_command('repair_orphan_vendor_payment_po_pairs', '--apply', stdout=out_again)
+        self.assertIn('repaired 0', out_again.getvalue())
