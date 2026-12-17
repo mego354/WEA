@@ -860,7 +860,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'required_permission': 'hr:self_service/view',
         'default_severity': 'info',
         'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
+        'default_roles': ['superadmin', 'manager', 'rep', 'medical_rep'],
     },
     {
         'code': 'hr.attendance_exception_submitted',
@@ -921,7 +921,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'required_permission': 'hr:meetings/list',
         'default_severity': 'info',
         'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
+        'default_roles': ['superadmin', 'manager', 'rep', 'medical_rep'],
     },
     {
         'code': 'hr.meeting_updated',
@@ -931,7 +931,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'required_permission': 'hr:meetings/list',
         'default_severity': 'warning',
         'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
+        'default_roles': ['superadmin', 'manager', 'rep', 'medical_rep'],
     },
     {
         'code': 'hr.meeting_cancelled',
@@ -941,7 +941,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'required_permission': 'hr:meetings/list',
         'default_severity': 'danger',
         'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
+        'default_roles': ['superadmin', 'manager', 'rep', 'medical_rep'],
     },
     {
         'code': 'hr.meeting_reminder',
@@ -951,7 +951,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'required_permission': 'hr:meetings/list',
         'default_severity': 'warning',
         'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
+        'default_roles': ['superadmin', 'manager', 'rep', 'medical_rep'],
     },
     {
         'code': 'hr.meeting_absent',
@@ -961,7 +961,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'required_permission': 'hr:meetings/list',
         'default_severity': 'danger',
         'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
+        'default_roles': ['superadmin', 'manager', 'rep', 'medical_rep'],
     },
     {
         'code': 'hr.branch_changed',
@@ -1104,6 +1104,16 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'target_model': 'expensevoucher',
         'required_permission': 'accounting:expenses/list',
         'default_severity': 'warning',
+        'default_delivery_mode': 'all_in_scope',
+        'default_roles': ['superadmin', 'accountant'],
+    },
+    {
+        'code': 'accounting.vendor_bill_posted',
+        'module': 'accounting',
+        'name_ar': 'ترحيل فاتورة خدمات مورد',
+        'target_model': 'vendorbill',
+        'required_permission': 'accounting:expenses/list',
+        'default_severity': 'info',
         'default_delivery_mode': 'all_in_scope',
         'default_roles': ['superadmin', 'accountant'],
     },

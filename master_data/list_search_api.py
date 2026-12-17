@@ -408,7 +408,7 @@ def list_suggestions_api(request):
     elif module in ('hr_employees', 'hr_attendance', 'hr_targets'):
         perm_needed = {
             'hr_employees': 'hr:employees/list',
-            'hr_attendance': ['hr:attendance/view', 'hr:attendance/checkin'],
+            'hr_attendance': ['hr:attendance/list', 'hr:attendance/checkin'],
             'hr_targets': 'hr:targets/view',
         }[module]
         if not has_perm_or_admin(request.user, perm_needed):
@@ -490,13 +490,13 @@ def list_suggestions_api(request):
             request.user, 'employeeadjustment', 'view',
         )
         qs = filter_by_arabic_search(
-            qs, ['reference_number', 'employee__full_name', 'reason'],
-            q, raw_fields=['reference_number'],
+            qs, ['adjustment_number', 'employee__full_name', 'reason'],
+            q, raw_fields=['adjustment_number'],
         )
         for obj in qs[:limit]:
             results.append({
                 'value': obj.employee.full_name,
-                'label': f"{obj.reference_number} — {obj.employee.full_name}",
+                'label': f"{obj.adjustment_number} — {obj.employee.full_name}",
                 'subtext': f"{obj.get_adjustment_type_display()} | {obj.amount:,.2f} ج.م",
             })
 

@@ -82,7 +82,7 @@ class NotificationsSystemTests(TestCase):
         self.assertEqual(len(codes), len(set(codes)))
         modules_present = {e['module'] for e in NOTIFICATION_EVENTS_CATALOG}
         self.assertEqual(modules_present, set(NOTIFICATION_MODULES_META.keys()))
-        self.assertEqual(len(modules_present), 10)
+        self.assertEqual(len(modules_present), 12)
 
     def test_four_layer_datascope_isolation_and_actor_exclusion(self):
         """Cairo manager gets Cairo order notification; Giza manager is strictly isolated; actor is excluded."""

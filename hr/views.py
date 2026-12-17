@@ -4,12 +4,25 @@ from decimal import Decimal
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.db import transaction
 from django.db.models import Q
 from django.http import FileResponse, Http404, HttpResponseRedirect, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
+
+
+def _safe_redirect(request, raw_next: str, fallback_name: str, **fallback_kwargs):
+    target = (raw_next or '').strip()
+    if target and url_has_allowed_host_and_scheme(
+        target,
+        allowed_hosts={request.get_host()},
+        require_https=request.is_secure(),
+    ):
+        return redirect(target)
+    return redirect(fallback_name, **fallback_kwargs)
 
 from accounts.models import Role, User
 from accounts.permissions import (
@@ -1004,16 +1017,20 @@ def leave_request_create(request):
             'next_url': next_url,
             'today': timezone.localdate(),
         })
-    scoped_all = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'view')
+    scoped_manage = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
     emp_id = request.POST.get('employee')
     next_url = (request.POST.get('next') or '').strip()
+    self_emp = getattr(request.user, 'employee_profile', None)
     if emp_id:
-        emp = get_object_or_404(scoped_all, pk=emp_id)
+        if self_emp and str(self_emp.pk) == str(emp_id):
+            emp = self_emp
+        else:
+            emp = get_object_or_404(scoped_manage, pk=emp_id)
     else:
-        emp = getattr(request.user, 'employee_profile', None)
+        emp = self_emp
         if not emp:
             messages.error(request, "يرجى اختيار الموظف.")
-            return redirect(next_url or 'hr_leaves_list')
+            return _safe_redirect(request, next_url, 'hr_leaves_list')
     try:
         lt = get_object_or_404(LeaveType, pk=request.POST.get('leave_type'))
         s_date = date.fromisoformat(request.POST['start_date'])
@@ -1031,16 +1048,20 @@ def leave_request_create(request):
         messages.success(request, f"تم تقديم طلب الإجازة {lr.request_number} ({lr.days_count} يوم عمل).")
     except (ValidationError, ValueError, KeyError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    if next_url and next_url.startswith('/'):
-        return redirect(next_url)
-    return redirect('hr_leaves_list')
+    return _safe_redirect(request, next_url, 'hr_leaves_list')
 
 
 @require_permission('hr:leaves/edit')
 def leave_request_edit(request, pk):
     scoped = get_scoped_queryset(LeaveRequest.objects.select_related('employee', 'leave_type'), request.user, 'leaverequest', 'view')
     lr = get_object_or_404(scoped, pk=pk)
+    is_owner = bool((lr.employee.user_id and lr.employee.user_id == request.user.pk) or lr.created_by_id == request.user.pk)
+    if not is_owner and not can_user_access_object(request.user, lr, 'manage'):
+        raise PermissionDenied("غير مصرح لك بتعديل طلب الإجازة هذا.")
     if request.method == 'GET':
+        if lr.status != 'pending':
+            messages.error(request, "يمكن تعديل طلبات الإجازات قيد المراجعة فقط.")
+            return redirect('hr_leaves_list')
         return render(request, 'hr/leave_form.html', {
             'is_edit': True,
             'lr': lr,
@@ -1486,14 +1507,18 @@ def advance_create(request):
             'can_override_limit': has_perm_or_admin(request.user, 'hr:advances/approve'),
             'today': timezone.localdate(),
         })
-    scoped_all = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'view')
+    scoped_manage = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
     next_url = (request.POST.get('next') or '').strip()
+    self_emp = getattr(request.user, 'employee_profile', None)
     try:
         emp_id = request.POST.get('employee')
         if emp_id:
-            emp = get_object_or_404(scoped_all, pk=emp_id)
+            if self_emp and str(self_emp.pk) == str(emp_id):
+                emp = self_emp
+            else:
+                emp = get_object_or_404(scoped_manage, pk=emp_id)
         else:
-            emp = getattr(request.user, 'employee_profile', None)
+            emp = self_emp
             if not emp:
                 raise ValidationError("يرجى اختيار الموظف.")
         amount = parse_decimal_input(request.POST.get('amount'), required=True)
@@ -1542,13 +1567,11 @@ def advance_action(request, pk, action):
             messages.error(request, "إجراء غير معروف.")
     except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    if next_url and next_url.startswith('/'):
-        return redirect(next_url)
-    return redirect('hr_advances_list')
+    return _safe_redirect(request, next_url, 'hr_advances_list')
 
 
 @require_POST
-@require_permission(['hr:advances/disburse', 'hr:advances/approve'])
+@require_permission('hr:advances/disburse')
 def advance_disburse(request, pk):
     scoped = get_scoped_queryset(EmployeeAdvance.objects.all(), request.user, 'employeeadvance', 'manage')
     adv = get_object_or_404(scoped, pk=pk)
@@ -1563,7 +1586,7 @@ def advance_disburse(request, pk):
 
 
 @require_POST
-@require_permission(['hr:advances/disburse', 'hr:advances/approve'])
+@require_permission('hr:advances/disburse')
 def advance_repay(request, pk):
     scoped = get_scoped_queryset(EmployeeAdvance.objects.all(), request.user, 'employeeadvance', 'manage')
     adv = get_object_or_404(scoped, pk=pk)
@@ -1754,15 +1777,22 @@ def payroll_bulk_disburse(request, pk):
         return redirect('hr_payroll_detail', pk=run.pk)
     try:
         vault = get_object_or_404(vaults, pk=request.POST.get('vault'))
+        scoped_entries = get_scoped_queryset(
+            run.entries.filter(pk__in=entry_ids).exclude(payment_status='paid'),
+            request.user,
+            'payrollentry',
+            'manage',
+        )
         paid_count = 0
-        for entry in run.entries.filter(pk__in=entry_ids).exclude(payment_status='paid'):
-            if entry.remaining_to_pay > Decimal('0.00'):
-                PayrollService.disburse_entry(
-                    entry, vault=vault, amount=entry.remaining_to_pay,
-                    actor=request.user, reference_number=request.POST.get('reference_number', ''),
-                    request=request,
-                )
-                paid_count += 1
+        with transaction.atomic():
+            for entry in scoped_entries:
+                if entry.remaining_to_pay > Decimal('0.00'):
+                    PayrollService.disburse_entry(
+                        entry, vault=vault, amount=entry.remaining_to_pay,
+                        actor=request.user, reference_number=request.POST.get('reference_number', ''),
+                        request=request,
+                    )
+                    paid_count += 1
         messages.success(request, f"تم صرف رواتب {paid_count} موظف من ({vault.name}) بنجاح.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
@@ -1845,16 +1875,20 @@ def payroll_entry_payslip(request, entry_id):
         pk=entry_id,
     )
     is_self = bool(entry.employee.user_id and entry.employee.user_id == request.user.pk)
-    if not is_self:
+    if is_self:
+        if entry.payroll_run.status not in ('approved', 'partially_paid', 'paid'):
+            if not (has_perm_or_admin(request.user, 'hr:payroll/view') and can_user_access_object(request.user, entry, 'view')):
+                raise PermissionDenied("قسيمة الراتب غير متاحة للعرض قبل الاعتماد.")
+    else:
         if not has_perm_or_admin(request.user, 'hr:payroll/view'):
             raise PermissionDenied("غير مصرح لك بعرض قسيمة راتب هذا الموظف.")
-        if not can_user_access_object(request.user, entry.payroll_run, 'view'):
+        if not can_user_access_object(request.user, entry, 'view'):
             raise PermissionDenied("قسيمة الراتب خارج نطاق صلاحياتك.")
     return render(request, 'hr/payroll_payslip.html', {
         'entry': entry,
         'run': entry.payroll_run,
         'disbursements': entry.disbursements.select_related('vault', 'created_by').all(),
-        'can_reverse_disb': has_perm_or_admin(request.user, 'hr:payroll/reverse') and can_user_access_object(request.user, entry.payroll_run, 'manage'),
+        'can_reverse_disb': has_perm_or_admin(request.user, 'hr:payroll/reverse') and can_user_access_object(request.user, entry, 'manage'),
     })
 
 

@@ -705,13 +705,11 @@ class LeaveService:
         )
 
         req_num = cls._next_request_number(start_date.year)
-        hr_cfg = HRSettings.get_settings()
         is_self = bool(employee.user_id and actor and actor.pk == employee.user_id)
         can_auto_approve = bool(
             actor
             and has_perm_or_admin(actor, 'hr:leaves/approve')
             and can_user_access_object(actor, employee, 'manage')
-            and (not is_self or hr_cfg.allow_self_leave_approval or getattr(actor, 'is_super_admin', False))
         )
 
         now = timezone.now()
@@ -882,7 +880,7 @@ class LeaveService:
             actor=actor,
             record_id=lr.pk,
             record_name=lr.request_number,
-            old_values=old_values,
+            previous_values=old_values,
             new_values={
                 'leave_type': leave_type.code,
                 'start_date': start_date.isoformat(),
@@ -910,10 +908,7 @@ class LeaveService:
         if lr.status != 'pending':
             raise ValidationError("يمكن اعتماد الطلبات قيد المراجعة فقط.")
 
-        hr_cfg = HRSettings.get_settings()
         is_self = bool(lr.employee.user_id and actor and actor.pk == lr.employee.user_id)
-        if is_self and not hr_cfg.allow_self_leave_approval and not getattr(actor, 'is_super_admin', False):
-            raise ValidationError("الاعتماد الذاتي للإجازات معطّل حالياً في الإعدادات.")
 
         pool_lt = cls._get_balance_leave_type(lr.leave_type)
         cls.ensure_employee_balances(lr.employee, lr.start_date.year, actor=actor)

@@ -73,8 +73,8 @@
       <h2 class="font-bold text-sm text-slate-800 border-b pb-2">البيانات الشخصية</h2>
       <div class="flex justify-between py-1"><span class="text-slate-500">الرقم القومي</span><span class="font-mono font-bold">{% if can_view_sensitive %}{{ emp.national_id|default:'-' }}{% else %}{{ emp.masked_national_id }}{% endif %}</span></div>
       <div class="flex justify-between py-1"><span class="text-slate-500">الموبايل</span><span class="font-mono">{{ emp.mobile|default:'-' }}</span></div>
-      <div class="flex justify-between py-1"><span class="text-slate-500">العنوان</span><span>{{ emp.address|default:'-' }}</span></div>
-      <div class="flex justify-between py-1"><span class="text-slate-500">تاريخ الميلاد</span><span>{{ emp.date_of_birth|default:'-' }}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">العنوان</span><span>{% if can_view_sensitive %}{{ emp.address|default:'-' }}{% else %}••••••{% endif %}</span></div>
+      <div class="flex justify-between py-1"><span class="text-slate-500">تاريخ الميلاد</span><span>{% if can_view_sensitive %}{{ emp.date_of_birth|default:'-' }}{% else %}••••-••-••{% endif %}</span></div>
       <div class="flex justify-between py-1"><span class="text-slate-500">الحالة الاجتماعية</span><span>{{ emp.get_marital_status_display }}</span></div>
       <div class="flex justify-between py-1"><span class="text-slate-500">المؤهل الدراسي</span><span>{{ emp.educational_qualification|default:'-' }}</span></div>
     </div>

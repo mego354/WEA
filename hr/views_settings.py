@@ -558,7 +558,7 @@ def hr_settings_view(request):
     })
 
 
-@require_permission('hr:settings/manage')
+@require_permission('settings:hr/manage')
 def hr_settings_item_form(request, entity, pk=None):
     """Dedicated Create/Edit page for HR Settings entities (leave_types, rules, holidays, schedules, branches, salaries)."""
     HRSeedService.ensure_defaults()

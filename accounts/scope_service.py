@@ -1063,7 +1063,26 @@ class ScopeResolutionService:
             scoped_jes = cls.get_scoped_queryset(JournalEntry.objects.all(), user, 'journalentry', scope_type)
             return queryset.filter(journal_entry__in=scoped_jes)
 
-        elif m_name in ('expensevoucher', 'revenuevoucher'):
+        elif m_name == 'expensevoucher':
+            if scope == 'own':
+                return queryset.filter(Q(created_by=user) | Q(responsible_user=user)).distinct()
+            elif scope == 'brick':
+                return queryset.filter(
+                    Q(created_by=user)
+                    | Q(responsible_user=user)
+                    | Q(brick__in=user_bricks)
+                ).distinct()
+            elif scope == 'area':
+                if not managed_areas.exists():
+                    return queryset.none()
+                return queryset.filter(
+                    Q(created_by__in=managed_subordinates)
+                    | Q(responsible_user__in=managed_subordinates)
+                    | Q(area__in=managed_areas)
+                    | Q(brick__in=managed_areas)
+                ).distinct()
+
+        elif m_name == 'revenuevoucher':
             if scope == 'own':
                 return queryset.filter(created_by=user)
             elif scope == 'brick':
@@ -1103,14 +1122,27 @@ class ScopeResolutionService:
             'rolesalarydefault', 'rolesalestargetrule',
             'companypolicycategory', 'companypolicyitem', 'companypolicyrevision',
         ):
-            return queryset
+            if scope_type == 'view':
+                if m_name == 'rolesalarydefault':
+                    if not (
+                        user.has_permission('settings:hr/manage')
+                        or user.has_permission('hr:employees/view_salary')
+                        or user.has_permission('hr:employees/edit_salary')
+                    ):
+                        return queryset.none()
+                return queryset
+            # Manage scope on HR config models requires explicit admin/manage permission
+            if m_name == 'rolesalestargetrule':
+                return queryset if user.has_permission('hr:targets/manage') else queryset.none()
+            if m_name in ('companypolicycategory', 'companypolicyitem', 'companypolicyrevision'):
+                return queryset if user.has_permission('hr:company_lists/manage') else queryset.none()
+            return queryset if user.has_permission('settings:hr/manage') else queryset.none()
 
         elif m_name == 'employee':
             non_global_user_q = (
                 Q(region__isnull=True, brick__isnull=True, user__is_superuser=False)
                 & ~Q(user__role__is_super=True)
                 & ~Q(user__role__module_scopes__module='hr', user__role__module_scopes__view_scope='all')
-                & ~Q(user__role__name__in=['superadmin', 'accountant', 'Accountant'])
             )
             if scope == 'own':
                 return queryset.filter(user=user)
@@ -1137,9 +1169,28 @@ class ScopeResolutionService:
             'leavebalance', 'leavebalanceledger', 'leaverequest',
             'attendancerecord', 'attendanceexceptionrequest',
             'meetingattendance',
-            'employeeadvance', 'employeeadjustment', 'employeeincentiveaward',
-            'payrollentry', 'endofservicesettlement',
+            'employeeadjustment', 'employeeincentiveaward',
         ):
+            from hr.models import Employee
+            scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
+            return queryset.filter(employee__in=scoped_emps)
+
+        elif m_name in ('employeeadvance', 'payrollentry', 'endofservicesettlement'):
+            # Decision 2.3: Financial HR operations may be managed company-wide by roles holding
+            # accounting manage_scope='all' + the corresponding HR financial permission, without
+            # granting broad hr manage_scope='all' over employee profiles/leaves/attendance/meetings.
+            if scope_type == 'manage' and cls.get_user_scope(user, 'accounting', 'manage') == 'all':
+                if m_name == 'employeeadvance' and (
+                    user.has_permission('hr:advances/approve') or user.has_permission('hr:advances/disburse')
+                ):
+                    return queryset
+                if m_name in ('payrollentry', 'endofservicesettlement') and (
+                    user.has_permission('hr:payroll/prepare')
+                    or user.has_permission('hr:payroll/approve')
+                    or user.has_permission('hr:payroll/pay')
+                    or user.has_permission('hr:payroll/reverse')
+                ):
+                    return queryset
             from hr.models import Employee
             scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
             return queryset.filter(employee__in=scoped_emps)
@@ -1148,7 +1199,21 @@ class ScopeResolutionService:
             from hr.models import Employee
             if scope == 'all':
                 return queryset
-            scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
+            if scope_type == 'manage':
+                # Never grant meeting manage/override access merely by being an invited attendee
+                if scope == 'own':
+                    return queryset.filter(Q(organizer=user) | Q(created_by=user)).distinct()
+                q = Q(organizer=user) | Q(created_by=user)
+                if scope == 'area':
+                    area_ids = cls.get_user_managed_area_ids(user, 'area')
+                    if area_ids:
+                        q |= Q(organizer__in=managed_subordinates) | Q(created_by__in=managed_subordinates) | Q(area_id__in=area_ids) | Q(branch__area_id__in=area_ids)
+                elif scope == 'brick':
+                    brick_ids = cls.get_user_brick_ids(user)
+                    if brick_ids:
+                        q |= Q(area_id__in=brick_ids) | Q(branch__area_id__in=brick_ids)
+                return queryset.filter(q).distinct()
+            scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', 'view')
             q = Q(organizer=user) | Q(created_by=user) | Q(attendances__employee__in=scoped_emps)
             if scope == 'area':
                 area_ids = cls.get_user_managed_area_ids(user, 'area')
@@ -1166,6 +1231,9 @@ class ScopeResolutionService:
             return queryset.filter(meeting_attendance__employee__in=scoped_emps)
 
         elif m_name == 'payrolldisbursement':
+            if scope_type == 'manage' and cls.get_user_scope(user, 'accounting', 'manage') == 'all':
+                if user.has_permission('hr:payroll/pay') or user.has_permission('hr:payroll/reverse'):
+                    return queryset
             from hr.models import Employee
             scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
             return queryset.filter(payroll_entry__employee__in=scoped_emps)
@@ -1173,6 +1241,14 @@ class ScopeResolutionService:
         elif m_name == 'payrollrun':
             if scope == 'all':
                 return queryset
+            if scope_type == 'manage' and cls.get_user_scope(user, 'accounting', 'manage') == 'all':
+                if (
+                    user.has_permission('hr:payroll/prepare')
+                    or user.has_permission('hr:payroll/approve')
+                    or user.has_permission('hr:payroll/pay')
+                    or user.has_permission('hr:payroll/reverse')
+                ):
+                    return queryset
             if scope_type == 'view':
                 from hr.models import Employee
                 scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', 'view')
@@ -1353,6 +1429,7 @@ class ScopeResolutionService:
             'warehouses': Warehouse.objects.none,
             'vaults': Vault.objects.none,
             'subordinates': UserModel.objects.none,
+            'users': UserModel.objects.none,
         }
         empty_fn = empty_by_type.get(target_choice_type, Area.objects.none)
 

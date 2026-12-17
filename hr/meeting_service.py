@@ -499,7 +499,7 @@ class MeetingService:
             actor=actor,
             record_id=att.pk,
             record_name=f"{att.meeting.meeting_number}:{att.employee.employee_code}",
-            old_values={'status': prev_status},
+            previous_values={'status': prev_status},
             new_values={'status': new_status},
             reason=reason_clean,
             description=f"تعديل حالة حضور {att.employee.full_name} في اجتماع {att.meeting.meeting_number} من {prev_status} إلى {new_status}",

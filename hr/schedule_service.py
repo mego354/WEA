@@ -319,7 +319,7 @@ class WorkScheduleService:
     @classmethod
     @transaction.atomic
     def delete_schedule(cls, schedule: WorkSchedule, actor, request=None):
-        if not has_perm_or_admin(actor, 'hr:settings/manage'):
+        if not has_perm_or_admin(actor, 'settings:hr/manage'):
             raise ValidationError("ليس لديك صلاحية حذف جداول العمل.")
         if Employee.objects.filter(work_schedule=schedule).exists():
             raise ValidationError("لا يمكن حذف جدول العمل لارتباطه بموظفين حاليين. يمكنك تعطيله بدلاً من الحذف.")

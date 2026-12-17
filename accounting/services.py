@@ -92,6 +92,10 @@ class ExpenseService:
         if not target_gl:
             target_gl = AccountingPostingService.get_account_by_code('6200')
 
+        if payment_mode == 'accrued':
+            raise ValidationError(
+                "المصروفات المستحقة (غير المسددة من خزنة) معطلة مؤقتاً في هذا الإصدار لحين تفعيل دورة سدادها. يرجى اختيار مصروف مدفوع من خزنة."
+            )
         if payment_mode == 'paid_vault' and not vault:
             raise ValidationError("يجب اختيار الخزنة أو الحساب البنكي للمصروف المدفوع.")
 
@@ -298,6 +302,10 @@ class ExpenseService:
                 raise ValidationError("بيان المصروف مطلوب.")
             voucher.description = description.strip()
         if payment_mode is not None:
+            if payment_mode == 'accrued':
+                raise ValidationError(
+                    "المصروفات المستحقة (غير المسددة من خزنة) معطلة مؤقتاً في هذا الإصدار لحين تفعيل دورة سدادها. يرجى اختيار مصروف مدفوع من خزنة."
+                )
             voucher.payment_mode = payment_mode
         if payment_method is not None:
             voucher.payment_method = payment_method

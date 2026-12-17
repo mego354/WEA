@@ -142,7 +142,9 @@ def adjustment_create(request):
 
 @require_permission('hr:adjustments/create')
 def adjustment_edit(request, pk):
-    adj = get_object_or_404(EmployeeAdjustment.objects.select_related('employee'), pk=pk)
+    from django.utils.http import url_has_allowed_host_and_scheme
+    scoped = get_scoped_queryset(EmployeeAdjustment.objects.select_related('employee'), request.user, 'employeeadjustment', 'manage')
+    adj = get_object_or_404(scoped, pk=pk)
     if request.method == 'GET':
         if adj.status != 'pending':
             messages.error(request, "لا يمكن تعديل حركة غير معلقة.")
@@ -155,7 +157,12 @@ def adjustment_edit(request, pk):
             'next_url': request.GET.get('next', '').strip(),
             'today': timezone.localdate(),
         })
-    next_url = request.POST.get('next') or reverse('hr_adjustments_list')
+    raw_next = (request.POST.get('next') or '').strip()
+    next_url = (
+        raw_next
+        if raw_next and url_has_allowed_host_and_scheme(raw_next, allowed_hosts={request.get_host()}, require_https=request.is_secure())
+        else reverse('hr_adjustments_list')
+    )
     try:
         adj_type = request.POST.get('adjustment_type', adj.adjustment_type)
         amt = parse_decimal_input(request.POST.get('amount') or str(adj.amount), required=True)
@@ -178,12 +185,21 @@ def adjustment_edit(request, pk):
 
 
 @require_POST
-@require_permission('hr:adjustments/approve')
+@require_permission(['hr:adjustments/approve', 'hr:adjustments/create'])
 def adjustment_action(request, pk, action):
-    next_url = request.POST.get('next') or reverse('hr_adjustments_list')
-    adj = get_object_or_404(EmployeeAdjustment, pk=pk)
+    from django.utils.http import url_has_allowed_host_and_scheme
+    raw_next = (request.POST.get('next') or '').strip()
+    next_url = (
+        raw_next
+        if raw_next and url_has_allowed_host_and_scheme(raw_next, allowed_hosts={request.get_host()}, require_https=request.is_secure())
+        else reverse('hr_adjustments_list')
+    )
+    scoped = get_scoped_queryset(EmployeeAdjustment.objects.all(), request.user, 'employeeadjustment', 'view')
+    adj = get_object_or_404(scoped, pk=pk)
     try:
         notes = request.POST.get('notes', '')
+        if action in ('approve', 'reject') and not has_perm_or_admin(request.user, 'hr:adjustments/approve'):
+            raise ValidationError("ليس لديك صلاحية اعتماد أو رفض حركات الجزاءات والمكافآت.")
         if action == 'approve':
             AdjustmentService.approve_adjustment(adj, actor=request.user, decision_notes=notes, request=request)
             messages.success(request, f"تم اعتماد الحركة ({adj.adjustment_number}).")

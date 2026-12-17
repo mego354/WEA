@@ -52,8 +52,8 @@ SOURCE_DEFINITIONS = [
     ('expenses', 'المصروفات التشغيلية', 'accounting:expenses/list', 'mixed'),
     ('agreements', 'الاتفاقيات التعاقدية', 'activities:agreements/list', 'contractual'),
     ('payrolls', 'المرتبات والسلف', 'hr:payroll/view', 'mixed'),
-    ('customer_accounts', 'حسابات العملاء', 'sales:customers/list', 'non_cash'),
-    ('vendor_accounts', 'حسابات الموردين', 'treasury:vendors/list', 'non_cash'),
+    ('customer_accounts', 'حسابات العملاء', 'sales:customers/accounting', 'non_cash'),
+    ('vendor_accounts', 'حسابات الموردين', 'treasury:vendors/accounting', 'non_cash'),
 ]
 
 EXPORT_TABLE_COLUMNS = [

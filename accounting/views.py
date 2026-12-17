@@ -271,7 +271,7 @@ def expense_create(request):
         'bricks': bricks,
         'responsible_users': responsible_users,
         'suppliers': suppliers,
-        'payment_modes': ExpenseVoucher.PAYMENT_MODES,
+        'payment_modes': [m for m in ExpenseVoucher.PAYMENT_MODES if m[0] != 'accrued'],
         'payment_methods': ExpenseVoucher.PAYMENT_METHODS,
         'today': timezone.localdate(),
     })
@@ -340,7 +340,7 @@ def expense_edit(request, pk):
         'bricks': bricks,
         'responsible_users': responsible_users,
         'suppliers': suppliers,
-        'payment_modes': ExpenseVoucher.PAYMENT_MODES,
+        'payment_modes': [m for m in ExpenseVoucher.PAYMENT_MODES if m[0] != 'accrued'],
         'payment_methods': ExpenseVoucher.PAYMENT_METHODS,
         'today': timezone.localdate(),
     })
@@ -386,7 +386,7 @@ def expense_reverse(request, pk):
     return redirect('accounting_expenses_list')
 
 
-@require_permission(['accounting:reports/view', 'treasury:vendors/view'])
+@require_permission(['accounting:reports/view', 'treasury:vendors/accounting'])
 def supplier_statement(request, supplier_id):
     suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
     supplier = get_object_or_404(suppliers, pk=supplier_id)
@@ -412,10 +412,21 @@ def supplier_statement(request, supplier_id):
     if request.GET.get('export') == 'excel':
         if not (
             has_perm_or_admin(request.user, 'accounting:reports/export')
-            or has_perm_or_admin(request.user, 'treasury:vendors/export')
+            or has_perm_or_admin(request.user, 'treasury:vendors/accounting_export')
         ):
             from django.core.exceptions import PermissionDenied
             raise PermissionDenied("ليس لديك صلاحية التصدير.")
+        from accounts.services import AuditLogService
+        AuditLogService.log(
+            action_type='REPORT_EXPORTED',
+            module='accounting',
+            actor=request.user,
+            record_id=supplier.pk,
+            record_name=f'supplier_statement:{supplier.name}',
+            new_values={'supplier_id': supplier.pk, 'format': 'excel', 'start_date': start_str, 'end_date': end_str},
+            description=f"تصدير كشف حساب المورد {supplier.name}",
+            request=request,
+        )
         headers = ['التاريخ', 'نوع المستند', 'البيان', 'مدين (سداد / مرتجع)', 'دائن (فواتير)', 'الرصيد (ج.م)']
         rows = [
             [
@@ -441,13 +452,16 @@ def supplier_statement(request, supplier_id):
         'search': search,
         'can_export': (
             has_perm_or_admin(request.user, 'accounting:reports/export')
-            or has_perm_or_admin(request.user, 'treasury:vendors/export')
+            or has_perm_or_admin(request.user, 'treasury:vendors/accounting_export')
         ),
     })
 
 
 @require_permission('accounting:reports/view')
 def accounting_statements(request):
+    from django.core.exceptions import PermissionDenied
+    if ScopeResolutionService.get_user_scope(request.user, 'accounting', 'view') != 'all':
+        raise PermissionDenied("عرض القوائم المالية يتطلب نطاق عرض شامل (ALL) لموديول الحسابات.")
     today = timezone.localdate()
     tab = request.GET.get('tab', 'pnl').strip()
     if tab not in ('pnl', 'annual_summary', 'trial_balance', 'balance_sheet', 'cash_flow', 'reconciliation'):
@@ -490,6 +504,9 @@ def accounting_statements(request):
 
 @require_permission('accounting:reports/export')
 def accounting_statements_export(request):
+    from django.core.exceptions import PermissionDenied
+    if ScopeResolutionService.get_user_scope(request.user, 'accounting', 'view') != 'all':
+        raise PermissionDenied("تصدير القوائم المالية يتطلب نطاق عرض شامل (ALL) لموديول الحسابات.")
     from accounts.services import AuditLogService
     from master_data.pdf_builder import pdf_http_response, render_report_payload_to_pdf
 

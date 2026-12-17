@@ -61,13 +61,19 @@ def _extract_target_main_area_ids(target_obj) -> Set[int]:
         a = getattr(target_obj, attr, None)
         if a is not None:
             areas.append(a)
-    # Related HR employee / branch / meeting
+    # Related HR employee / payroll_entry / branch / meeting
     emp = getattr(target_obj, 'employee', None)
+    if emp is None:
+        pe = getattr(target_obj, 'payroll_entry', None)
+        if pe is not None:
+            emp = getattr(pe, 'employee', None)
     if emp is not None:
         if getattr(emp, 'region', None):
             areas.append(emp.region)
         if getattr(emp, 'brick', None):
             areas.append(emp.brick)
+        if getattr(emp, 'assigned_branch', None) and getattr(emp.assigned_branch, 'area', None):
+            areas.append(emp.assigned_branch.area)
     branch = getattr(target_obj, 'branch', None)
     if branch is not None and getattr(branch, 'area', None):
         areas.append(branch.area)
