@@ -79,6 +79,23 @@ python manage.py seed_notification_rules
 python manage.py collectstatic --noinput
 ```
 
+### HR & Accounting Post-Deploy Notes & Cutover Sequence
+
+1. **Scheduled Meeting Attendance Finalization**: Configure a periodic task (e.g., every 15 minutes on PythonAnywhere Scheduled Tasks) running:
+   ```bash
+   python manage.py finalize_meeting_attendance
+   ```
+   (Meeting finalization is intentionally decoupled from HTTP GET views to avoid row locking on page loads.)
+2. **Accounting GL Cutover (`auto_post_operational_entries`)**: By default after deployment, `AccountingSettings.auto_post_operational_entries` is `False` so existing Sales, Purchases, Treasury, and Inventory operations continue normally without emitting unaligned GL entries. When ready for the separately approved opening-balance cutover:
+   ```bash
+   # Step A: Dry-run reconciliation report (zero writes)
+   python manage.py accounting_init_opening_balances --cutover-date YYYY-MM-DD
+
+   # Step B: After reconciling all 6 control accounts and verifying backup
+   python manage.py accounting_init_opening_balances --cutover-date YYYY-MM-DD --apply --confirm "INIT OPENING BALANCES"
+   ```
+   Only after the opening-balance entry is verified balanced should a SuperAdmin enable `auto_post_operational_entries = True` in `/settings/accounting/`.
+
 > **Production Safety Guards**: Production detection is strictly based on `DJANGO_ENV == 'production'` (never `DEBUG`, so guards remain active even if `DEBUG=True` temporarily). In production:
 > - `setup_permissions` (without `--permissions-only`), `migrate_to_canonical_roles`, and `seed_notification_rules --overwrite` refuse to run unless explicit destructive confirmation flags (`--force-reset-roles --confirm-reset`, `--confirm-destructive`, or `--confirm-overwrite`) are passed.
 > - Development/seeding/cleanup commands (`seed_activities`, `setup_egypt_areas`, `cleanup_test_activities`) are unconditionally blocked in production with no override flag.

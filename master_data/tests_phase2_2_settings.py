@@ -104,6 +104,8 @@ class Phase22SettingsCleanupAndHubsTests(TestCase):
                 'areas_settings',
                 'settings_company_hub',
                 'report_groups_settings',
+                'settings_hr_hub',
+                'settings_accounting_hub',
                 'settings_system_hub',
             ],
         )
