@@ -367,15 +367,51 @@ async function performGpsPunch(action) {
     setTimeout(() => window.location.reload(), 600);
   } else {
     fb.className = 'p-3 rounded-xl text-xs border border-rose-200 bg-rose-50 text-rose-900 space-y-2';
-    let html = `<div class="font-bold">${data.message}</div>`;
+    fb.replaceChildren();
+    const msgDiv = document.createElement('div');
+    msgDiv.className = 'font-bold';
+    msgDiv.textContent = data.message || 'تعذر تسجيل البصمة.';
+    fb.appendChild(msgDiv);
+    const btnWrap = document.createElement('div');
+    btnWrap.className = 'flex flex-wrap items-center gap-2';
+    if (data.gps_failed && data.can_bypass_gps) {
+      const bypassBtn = document.createElement('button');
+      bypassBtn.type = 'button';
+      bypassBtn.className = 'px-4 py-2 rounded-lg bg-brand-600 text-white font-bold text-xs';
+      bypassBtn.textContent = 'تسجيل بتجاوز GPS (مصرح)';
+      bypassBtn.onclick = () => {
+        const bfd = new FormData();
+        bfd.append('csrfmiddlewaretoken', CSRF_TOKEN);
+        bfd.append('bypass_gps', '1');
+        if (coords) {
+          bfd.append('lat', coords.latitude);
+          bfd.append('lng', coords.longitude);
+          if (coords.accuracy != null) bfd.append('accuracy', coords.accuracy);
+          bfd.append('coords_timestamp_ms', coords.timestamp_ms);
+        }
+        fetch(url, { method: 'POST', body: bfd, headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' } })
+          .then(r => r.json())
+          .then(res => {
+            if (res.ok) {
+              fb.className = 'p-3 rounded-xl text-xs border border-emerald-200 bg-emerald-50 text-emerald-900 font-bold';
+              fb.textContent = res.message;
+              setTimeout(() => window.location.reload(), 600);
+            } else {
+              msgDiv.textContent = res.message || 'تعذر التسجيل.';
+            }
+          });
+      };
+      btnWrap.appendChild(bypassBtn);
+    }
     if (data.gps_failed && data.can_request_exception) {
-      html += `<button type="button" id="openExcBtn" class="px-4 py-2 rounded-lg bg-amber-600 text-white font-bold text-xs">تقديم طلب استثناء للمدير</button>`;
+      const excBtn = document.createElement('button');
+      excBtn.type = 'button';
+      excBtn.className = 'px-4 py-2 rounded-lg bg-amber-600 text-white font-bold text-xs';
+      excBtn.textContent = 'تقديم طلب استثناء للمدير';
+      excBtn.onclick = () => openAttExceptionModal(action, data.failure_code, data.message, coords);
+      btnWrap.appendChild(excBtn);
     }
-    fb.innerHTML = html;
-    const btn = document.getElementById('openExcBtn');
-    if (btn) {
-      btn.onclick = () => openAttExceptionModal(action, data.failure_code, data.message, coords);
-    }
+    if (btnWrap.childNodes.length) fb.appendChild(btnWrap);
   }
 }
 </script>

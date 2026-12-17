@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n %}
 {% block title %}كشف مرتبات {{ run.run_code }}{% endblock %}
 {% block breadcrumb %}<a href="{% url 'hr_payroll_list' %}" class="hover:underline">كشوف المرتبات</a> / <span class="font-bold text-slate-800">{{ run.run_code }}</span>{% endblock %}
 {% block content %}
@@ -100,7 +101,7 @@
               <form method="post" action="{% url 'hr_payroll_disburse_entry' e.id %}" class="flex items-center gap-1">
                 {% csrf_token %}
                 <select name="vault" required class="h-7 border rounded px-1 text-[10px]">{% for v in vaults %}<option value="{{ v.id }}">{{ v.name }}</option>{% endfor %}</select>
-                <input type="number" step="0.01" name="amount" value="{{ e.remaining_to_pay }}" class="w-20 h-7 border rounded px-1 text-[10px]">
+                <input type="number" step="0.01" name="amount" value="{{ e.remaining_to_pay|unlocalize }}" class="w-20 h-7 border rounded px-1 text-[10px]">
                 <button class="px-2 py-1 bg-brand-500 text-white rounded text-[10px] font-bold">صرف</button>
               </form>
               {% endif %}

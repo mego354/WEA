@@ -84,7 +84,7 @@ def _export_excel_rows(headers, rows, filename, title, user):
 def employees_list(request):
     HRSeedService.ensure_defaults()
     qs = get_scoped_queryset(
-        Employee.objects.select_related('administration', 'department', 'job_title', 'region', 'brick', 'direct_manager', 'user'),
+        Employee.objects.select_related('administration', 'department', 'job_title', 'region', 'brick', 'direct_manager', 'user', 'assigned_branch', 'role'),
         request.user, 'employee', 'view'
     )
     status = request.GET.get('status', '').strip()
@@ -231,8 +231,6 @@ def employee_detail(request, pk):
 
     today = timezone.localdate()
     cur_year = today.year
-    LeaveService.ensure_employee_balances(emp, cur_year)
-    MeetingService.finalize_elapsed_meetings()
     tab = request.GET.get('tab', 'profile')
 
     can_edit_emp = has_perm_or_admin(request.user, 'hr:employees/edit') and can_user_access_object(request.user, emp, 'edit')
@@ -269,6 +267,7 @@ def employee_detail(request, pk):
         'can_approve_adjustment': can_approve_adjustment,
         'can_view_targets': can_view_targets,
         'can_edit': can_edit_emp,
+        'can_edit_emp': can_edit_emp,
         'can_create_leave': can_create_leave,
         'can_edit_leave': can_edit_leave,
         'can_approve_leave': can_approve_leave,
@@ -591,6 +590,7 @@ def employee_create(request):
     role_defaults_map = {
         str(rsd.role_id): {
             'basic': str(rsd.default_basic_salary),
+            'basic_salary': str(rsd.default_basic_salary),
             'allowances': str(rsd.default_allowances),
             'mobile': str(rsd.default_mobile_deduction),
             'insurance': str(rsd.default_insurance_deduction),
@@ -600,7 +600,7 @@ def employee_create(request):
     return render(request, 'hr/employee_form.html', {
         'emp': None,
         'is_edit': False,
-        'can_edit_salary': True,
+        'can_edit_salary': has_perm_or_admin(request.user, 'hr:employees/edit_salary'),
         'administrations': Administration.objects.filter(is_active=True),
         'departments': Department.objects.filter(is_active=True),
         'job_titles': JobTitle.objects.filter(is_active=True),
@@ -1004,13 +1004,16 @@ def leaves_balances_manage(request):
         request.user, 'employee', 'manage',
     ).order_by('full_name')
 
-    # Ensure balances exist for scoped employees for the selected year
+    # Ensure balances exist only for scoped employees missing rows for the selected year
     if emp_id.isdigit():
         target_emps = scoped_emps.filter(pk=int(emp_id))
     else:
         target_emps = scoped_emps
 
-    for emp in target_emps[:200]:
+    existing_emp_ids = set(
+        LeaveBalance.objects.filter(employee__in=target_emps, year=year).values_list('employee_id', flat=True)
+    )
+    for emp in target_emps.exclude(pk__in=existing_emp_ids)[:50]:
         LeaveService.ensure_employee_balances(emp, year)
 
     bal_qs = LeaveBalance.objects.filter(
@@ -1129,9 +1132,7 @@ def leave_request_edit(request, pk):
         messages.success(request, f"تم تحديث طلب الإجازة {lr.request_number} بنجاح.")
     except (ValidationError, ValueError, KeyError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    if next_url and next_url.startswith('/'):
-        return redirect(next_url)
-    return redirect('hr_leaves_list')
+    return _safe_redirect(request, next_url, 'hr_leaves_list')
 
 
 @require_POST
@@ -1172,7 +1173,7 @@ def attendance_list(request):
     from master_data.filter_utils import build_active_filters
 
     qs = get_scoped_queryset(
-        AttendanceRecord.objects.select_related('employee', 'employee__department', 'employee__assigned_branch', 'schedule'),
+        AttendanceRecord.objects.select_related('employee', 'employee__department', 'employee__assigned_branch', 'check_in_branch', 'schedule'),
         request.user, 'attendancerecord', 'view'
     )
     scoped_emps = get_scoped_queryset(

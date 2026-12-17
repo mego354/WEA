@@ -91,17 +91,17 @@
     {% csrf_token %}
     <div class="font-bold text-brand-900">تم تحديد <span id="emp-bulk-count">0</span> موظف</div>
     <div class="flex flex-wrap items-center gap-2">
-      <select name="action" id="emp-bulk-action" class="rounded-xl border-slate-200 text-xs py-1.5">
+      <select name="bulk_action" id="emp-bulk-action" class="rounded-xl border-slate-200 text-xs py-1.5">
         {% if can_change_branch %}<option value="change_branch">تغيير الفرع المعين</option>{% endif %}
         {% if can_edit %}<option value="change_schedule">تغيير جدول العمل</option>{% endif %}
       </select>
       {% if can_change_branch %}
-      <select name="assigned_branch" id="emp-bulk-branch" class="rounded-xl border-slate-200 text-xs py-1.5">
+      <select name="bulk_branch_id" id="emp-bulk-branch" class="rounded-xl border-slate-200 text-xs py-1.5">
         {% for br in all_branches %}<option value="{{ br.id }}">{{ br.name }}</option>{% endfor %}
       </select>
       {% endif %}
       {% if can_edit %}
-      <select name="work_schedule" id="emp-bulk-sched" class="hidden rounded-xl border-slate-200 text-xs py-1.5">
+      <select name="bulk_schedule_id" id="emp-bulk-sched" class="hidden rounded-xl border-slate-200 text-xs py-1.5">
         {% for ws in all_schedules %}<option value="{{ ws.id }}">{{ ws.name }}</option>{% endfor %}
       </select>
       {% endif %}

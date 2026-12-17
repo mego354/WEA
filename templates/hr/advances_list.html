@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n %}
 {% block title %}سلف وقروض الموظفين{% endblock %}
 {% block breadcrumb %}<span class="font-bold text-slate-800">السلف والقروض</span>{% endblock %}
 {% block content %}
@@ -91,7 +92,7 @@
             <div class="text-[10px] text-slate-400">{{ adv.installments_count }} قسط ({{ adv.monthly_installment|floatformat:2 }})</div>
           </td>
           <td class="p-3 font-mono font-bold text-rose-600" dir="ltr">{{ adv.remaining_amount|floatformat:2 }} ج.م</td>
-          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if adv.status == 'settled' %}bg-emerald-50 text-emerald-700{% elif adv.status == 'pending' %}bg-amber-50 text-amber-700{% elif adv.status == 'approved' %}bg-indigo-50 text-indigo-700{% elif adv.status in 'rejected,cancelled' %}bg-rose-50 text-rose-700{% else %}bg-sky-50 text-sky-700{% endif %}">{{ adv.get_status_display }}</span></td>
+          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if adv.status == 'repaid' %}bg-emerald-50 text-emerald-700{% elif adv.status == 'pending' %}bg-amber-50 text-amber-700{% elif adv.status == 'approved' %}bg-indigo-50 text-indigo-700{% elif adv.status in 'rejected,cancelled' %}bg-rose-50 text-rose-700{% else %}bg-sky-50 text-sky-700{% endif %}">{{ adv.get_status_display }}</span></td>
           <td class="p-3">
             <div class="flex flex-wrap items-center gap-1">
               {% if adv.status == 'pending' and can_approve %}
@@ -108,12 +109,12 @@
               <form method="post" action="{% url 'hr_advance_repay' adv.pk %}" class="flex flex-wrap items-center gap-1">
                 {% csrf_token %}
                 <select name="vault" required class="h-8 border rounded px-1.5 text-[11px]">{% for v in vaults %}<option value="{{ v.id }}">{{ v.name }}</option>{% endfor %}</select>
-                <input type="number" step="0.01" min="0.01" max="{{ adv.remaining_amount }}" name="amount" value="{{ adv.remaining_amount }}" required class="h-8 w-24 border rounded px-1.5 text-[11px] font-mono" dir="ltr">
+                <input type="number" step="0.01" min="0.01" max="{{ adv.remaining_amount|unlocalize }}" name="amount" value="{{ adv.remaining_amount|unlocalize }}" required class="h-8 w-24 border rounded px-1.5 text-[11px] font-mono" dir="ltr">
                 <button class="px-2.5 py-1 bg-sky-600 text-white rounded text-[11px] font-bold">سداد نقدي</button>
               </form>
               {% endif %}
               {% if adv.status in 'pending,approved' and can_approve %}
-              <form method="post" action="{% url 'hr_advance_action' adv.pk 'cancel' %}" class="inline" onsubmit="return confirm('تأكيد إلغاء السلفة؟');">{% csrf_token %}<button class="px-2 py-1 border border-slate-200 text-slate-500 rounded text-[11px]">إلغاء</button></form>
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 border border-slate-200 text-slate-500 rounded text-[11px] hover:text-rose-600">إلغاء</button>
               {% endif %}
             </div>
           </td>

@@ -16,7 +16,7 @@ from django.db.models import F, Q, Sum
 from django.db.models.functions import ExtractMonth
 from django.utils import timezone
 
-from accounting.models import Account, JournalEntryLine
+from accounting.models import Account, JournalEntry, JournalEntryLine
 from accounting.posting_service import AccountingSeedService
 from hr.models import EmployeeAdvance, PayrollEntry
 from inventory.models import InventoryStock
@@ -150,7 +150,7 @@ class FinancialReportingService:
             dr, cr = data.get((m, code), (Decimal('0.00'), Decimal('0.00')))
             return _q2(dr - cr)
 
-        # Exact 9 workbook categories (Cols E, G, I, K, M, O, Q, S, U) + inventory adjustments & settlements
+        # Exact 9 workbook categories (Cols E, G, I, K, M, O, Q, S, U) + inventory adjustments, settlements & other
         workbook_categories = [
             ('6100', 'مرتبات وحوافز', 'Salaries & Incentives'),
             ('6200', 'مصروفات إدارية', 'Administrative Expenses'),
@@ -161,6 +161,9 @@ class FinancialReportingService:
             ('6700', 'رسوم تسجيل وترخيص', 'Regulatory Fees'),
             ('6500', 'مصروفات الدعاية', 'Promotional Expenses'),
             ('6600', 'مصروفات التسويق', 'Marketing Expenses'),
+            ('5300', 'تسويات مخزنية', 'Inventory Adjustments'),
+            ('6800', 'تسويات حسابات', 'Account Settlements'),
+            ('OTHER', 'مصروفات أخرى', 'Other Expenses'),
         ]
         expense_codes = ['6100', '6200', '6250', '6300', '5200', '6400', '6700', '6500', '6600', '5300', '6800']
         months_rows = []
@@ -218,7 +221,15 @@ class FinancialReportingService:
                 'net_profit': net_profit,
                 'margin_pct': margin_pct,
                 'category_cells': [
-                    {'code': c, 'amount': exp_map[c], 'pct': exp_pcts[c]}
+                    {
+                        'code': c,
+                        'amount': other_exp if c == 'OTHER' else exp_map[c],
+                        'pct': (
+                            _q2((other_exp / total_exp) * Decimal('100'))
+                            if (c == 'OTHER' and total_exp > 0)
+                            else (Decimal('0.00') if c == 'OTHER' else exp_pcts[c])
+                        ),
+                    }
                     for c, _, _ in workbook_categories
                 ],
             })
@@ -246,7 +257,15 @@ class FinancialReportingService:
         )
         ytd['margin_pct'] = _q2((ytd['net_profit'] / ytd['net_revenue']) * Decimal('100')) if ytd['net_revenue'] > 0 else Decimal('0.00')
         ytd['category_cells'] = [
-            {'code': c, 'amount': ytd['expenses_by_code'][c], 'pct': ytd['expense_pcts'][c]}
+            {
+                'code': c,
+                'amount': ytd['other_expenses'] if c == 'OTHER' else ytd['expenses_by_code'][c],
+                'pct': (
+                    _q2((ytd['other_expenses'] / ytd['total_expenses']) * Decimal('100'))
+                    if (c == 'OTHER' and ytd['total_expenses'] > 0)
+                    else (Decimal('0.00') if c == 'OTHER' else ytd['expense_pcts'][c])
+                ),
+            }
             for c, _, _ in workbook_categories
         ]
         return {
@@ -347,6 +366,7 @@ class FinancialReportingService:
             .values('journal_entry__source_type')
             .annotate(inflow=Sum('debit'), outflow=Sum('credit'))
         )
+        source_label_map = dict(JournalEntry.SOURCE_TYPES)
         inflows = Decimal('0.00')
         outflows = Decimal('0.00')
         breakdown = []
@@ -355,7 +375,14 @@ class FinancialReportingService:
             out = _q2(r['outflow'])
             inflows += inf
             outflows += out
-            breakdown.append({'source_type': r['journal_entry__source_type'], 'inflow': inf, 'outflow': out, 'net': _q2(inf - out)})
+            st = r['journal_entry__source_type']
+            breakdown.append({
+                'source_type': st,
+                'source_label': source_label_map.get(st, st),
+                'inflow': inf,
+                'outflow': out,
+                'net': _q2(inf - out),
+            })
 
         net_change = _q2(inflows - outflows)
         closing_cash = _q2(opening_cash + net_change)

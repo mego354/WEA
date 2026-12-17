@@ -23,6 +23,10 @@ from treasury.services import TreasuryService
 class AccountingAuditRemediationTests(TestCase):
     def setUp(self):
         AccountingSeedService.ensure_chart_of_accounts()
+        from accounting.models import AccountingSettings
+        cfg = AccountingSettings.get_settings()
+        cfg.auto_post_operational_entries = True
+        cfg.save(update_fields=['auto_post_operational_entries'])
         self.super_role = Role.objects.get(name='superadmin')
         self.rep_role = Role.objects.get(name='rep')
         self.admin = User.objects.create_user(
@@ -230,7 +234,7 @@ class AccountingAuditRemediationTests(TestCase):
             source_type='manual',
         )
         pnl = FinancialReportingService.get_monthly_pnl(2027)
-        self.assertEqual(len(pnl['workbook_categories']), 9)
+        self.assertEqual(len(pnl['workbook_categories']), 12)
         jan = pnl['months'][0]
         feb = pnl['months'][1]
         self.assertEqual(jan['net_revenue'], Decimal('100000.00'))

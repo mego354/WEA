@@ -237,6 +237,9 @@
         {% if v.status == 'pending_approval' and can_create %}
         <a href="{% url 'accounting_expense_edit' v.pk %}" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold">تعديل</a>
         {% endif %}
+        {% if v.status == 'posted' and can_reverse %}
+        <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_reverse' v.pk %}', title: 'عكس سند مصروف', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من عكس السند ({{ v.voucher_number|escapejs }})؟ سيتم إنشاء قيد عكسي ورد مبلغ الخزنة.', submitText: 'عكس السند'})" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">عكس</button>
+        {% endif %}
       </div>
     </div>
     {% empty %}

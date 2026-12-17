@@ -59,10 +59,7 @@
                 <button class="text-slate-600 font-bold hover:underline">{% if c.is_active %}تعطيل{% else %}تفعيل{% endif %}</button>
               </form>
               {% if c.items_count == 0 %}
-              <form method="post" action="{% url 'hr_policy_category_delete' c.pk %}" class="inline" onsubmit="return confirm('حذف التصنيف {{ c.title|escapejs }} نهائياً؟');">
-                {% csrf_token %}
-                <button class="text-rose-600 font-bold hover:underline">حذف</button>
-              </form>
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_policy_category_delete' c.pk %}', title: 'حذف تصنيف', itemName: '{{ c.title|escapejs }}', message: 'حذف التصنيف ({{ c.title|escapejs }}) نهائياً؟', submitText: 'حذف'})" class="text-rose-600 font-bold hover:underline">حذف</button>
               {% else %}
               <span class="text-slate-300" title="مرتبط ببنود لا يمكن حذفه">مقفل</span>
               {% endif %}

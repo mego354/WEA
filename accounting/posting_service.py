@@ -96,9 +96,24 @@ EXPENSE_TYPE_SEED_MAP = [
 
 class AccountingSeedService:
     @classmethod
-    @transaction.atomic
-    def ensure_chart_of_accounts(cls):
-        """Idempotently seeds WEA Chart of Accounts, AccountingSettings, ExpenseType mappings, and FiscalYear."""
+    def ensure_chart_of_accounts(cls, force: bool = False):
+        """Idempotently seeds WEA Chart of Accounts, AccountingSettings, ExpenseType mappings, and FiscalYear.
+        Uses a fast read-only short-circuit when already seeded so HTTP GET requests never open write transactions.
+        """
+        cur_year = timezone.localdate().year
+        if not force:
+            if (
+                Account.objects.count() >= len(DEFAULT_WEA_COA)
+                and AccountingSettings.objects.filter(pk=1, ar_account__isnull=False).exists()
+                and FiscalYear.objects.filter(name=str(cur_year)).exists()
+            ):
+                return {a.code: a for a in Account.objects.all()}
+
+        with transaction.atomic():
+            return cls._seed_chart_of_accounts_atomic()
+
+    @classmethod
+    def _seed_chart_of_accounts_atomic(cls):
         acc_by_code = {}
         for code, name_ar, name_en, acc_type, normal_bal, parent_code, is_ctrl, is_sys, allow_manual in DEFAULT_WEA_COA:
             parent_obj = acc_by_code.get(parent_code) if parent_code else None

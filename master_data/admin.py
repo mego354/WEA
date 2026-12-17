@@ -102,7 +102,7 @@ class PurchaseSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
 
 @admin.register(ExpenseType)
 class ExpenseTypeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
-    list_display = ('name', 'name_en', 'category_badge', 'unit', 'is_active_badge')
+    list_display = ('name', 'name_en', 'category_badge', 'gl_account', 'display_order', 'unit', 'is_active_badge')
     list_filter = ('category', 'is_active')
     search_fields = ('name', 'name_en')
 

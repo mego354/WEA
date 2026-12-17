@@ -330,38 +330,54 @@ class HRAuditRemediationTests(TestCase):
         self.assertEqual(adv.remaining_amount, Decimal('0.00'))
 
     def test_hr_bootstrap_employees_dry_run_apply_and_idempotency(self):
-        """Verify hr_bootstrap_employees reads real 2027 workbook, creates 16 employees idempotently, excludes IT/test."""
+        """Verify PII-free hr_bootstrap_employees reads an external workbook, runs dry-run/apply idempotently."""
         import os
+        import tempfile
         from io import StringIO
+        import openpyxl
         from django.core.management import call_command
         from django.db.models import Sum
 
-        if not os.path.exists('__حسابات WEA 2027_.xlsx'):
-            self.skipTest('Workbook file not present in workspace')
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.title = 'مرتبات 2027'
+        ws.cell(6, 2, 'موظف تجريبي ١')
+        ws.cell(6, 3, 'مندوب')
+        ws.cell(6, 4, 10000)
+        ws.cell(6, 5, 0)
+        ws.cell(6, 9, 100)
+        ws.cell(6, 10, 250)
+        ws.cell(7, 2, 'موظف تجريبي ٢')
+        ws.cell(7, 3, 'محاسب')
+        ws.cell(7, 4, 15000)
+        ws.cell(7, 5, 0)
+        ws.cell(7, 9, 150)
+        ws.cell(7, 10, 350)
 
-        # Create excluded accounts to prove they are NEVER onboarded
-        User.objects.create_user(username='mahmoudmegahd010000@gmail.com', password='Password123!', name='Technical Support', role=self.super_role)
-        User.objects.create_user(username='test@bricks-rep.com', password='Password123!', name='test', role=self.rep_role)
+        with tempfile.NamedTemporaryFile(suffix='.xlsx', delete=False) as tf:
+            wb_path = tf.name
+        wb.save(wb_path)
+        try:
+            before_count = Employee.objects.count()
+            out = StringIO()
+            call_command('hr_bootstrap_employees', workbook=wb_path, stdout=out)
+            self.assertEqual(Employee.objects.count(), before_count)
+            self.assertIn('DRY-RUN COMPLETE', out.getvalue())
 
-        before_count = Employee.objects.count()
-        out = StringIO()
-        call_command('hr_bootstrap_employees', stdout=out)
-        self.assertEqual(Employee.objects.count(), before_count)
-        self.assertIn('DRY-RUN COMPLETE', out.getvalue())
+            out_apply = StringIO()
+            call_command('hr_bootstrap_employees', workbook=wb_path, apply=True, confirm='IMPORT EMPLOYEES', stdout=out_apply)
+            self.assertEqual(Employee.objects.count(), before_count + 2)
+            self.assertTrue(Employee.objects.filter(full_name='موظف تجريبي ١', user__isnull=True).exists())
 
-        out_apply = StringIO()
-        call_command('hr_bootstrap_employees', apply=True, confirm='IMPORT EMPLOYEES', stdout=out_apply)
-        self.assertEqual(Employee.objects.count(), before_count + 16)
-        self.assertFalse(Employee.objects.filter(user__username='mahmoudmegahd010000@gmail.com').exists())
-        self.assertFalse(Employee.objects.filter(user__username='test@bricks-rep.com').exists())
-        self.assertTrue(Employee.objects.filter(full_name='Sara Faisal', user__isnull=True).exists())
+            # Re-run must be 100% idempotent
+            call_command('hr_bootstrap_employees', workbook=wb_path, apply=True, confirm='IMPORT EMPLOYEES', stdout=StringIO())
+            self.assertEqual(Employee.objects.count(), before_count + 2)
 
-        # Re-run must be 100% idempotent
-        call_command('hr_bootstrap_employees', apply=True, confirm='IMPORT EMPLOYEES', stdout=StringIO())
-        self.assertEqual(Employee.objects.count(), before_count + 16)
-
-        wb_emps = Employee.objects.exclude(pk=self.emp.pk)
-        agg = wb_emps.aggregate(b=Sum('basic_salary'), m=Sum('default_mobile_deduction'), i=Sum('default_insurance_deduction'))
-        self.assertEqual(agg['b'], Decimal('235000.00'))
-        self.assertEqual(agg['m'], Decimal('2100.00'))
-        self.assertEqual(agg['i'], Decimal('4700.00'))
+            wb_emps = Employee.objects.exclude(pk=self.emp.pk)
+            agg = wb_emps.aggregate(b=Sum('basic_salary'), m=Sum('default_mobile_deduction'), i=Sum('default_insurance_deduction'))
+            self.assertEqual(agg['b'], Decimal('25000.00'))
+            self.assertEqual(agg['m'], Decimal('250.00'))
+            self.assertEqual(agg['i'], Decimal('600.00'))
+        finally:
+            if os.path.exists(wb_path):
+                os.unlink(wb_path)

@@ -97,12 +97,26 @@ function refreshLeavePreview() {
     .then(r => r.json())
     .then(d => {
       box.classList.remove('hidden');
+      box.replaceChildren();
       if (d.valid) {
         box.className = 'p-3.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs space-y-1';
-        box.innerHTML = `<div><strong>أيام العمل المحتسبة:</strong> ${d.days_count} يوم &bull; <strong>الرصيد المتبقي:</strong> ${d.remaining_days} يوم</div>`;
+        const row = document.createElement('div');
+        const l1 = document.createElement('strong');
+        l1.textContent = 'أيام العمل المحتسبة: ';
+        const l2 = document.createElement('strong');
+        l2.textContent = 'الرصيد المتبقي: ';
+        row.append(l1, document.createTextNode(`${d.days_count} يوم • `), l2, document.createTextNode(`${d.remaining_days} يوم`));
+        box.appendChild(row);
       } else {
         box.className = 'p-3.5 rounded-xl border border-rose-200 bg-rose-50 text-rose-900 text-xs space-y-1';
-        box.innerHTML = `<div class="font-bold">${(d.errors || ['بيانات غير صالحة']).join('<br>')}</div>`;
+        const errWrap = document.createElement('div');
+        errWrap.className = 'font-bold space-y-0.5';
+        (d.errors || ['بيانات غير صالحة']).forEach(msg => {
+          const line = document.createElement('div');
+          line.textContent = msg;
+          errWrap.appendChild(line);
+        });
+        box.appendChild(errWrap);
       }
     }).catch(() => {});
 }

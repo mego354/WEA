@@ -199,9 +199,7 @@
               </form>
               {% endif %}
               {% if adj.status in 'pending,approved' and not adj.payroll_entry_id and can_approve %}
-              <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'cancel' %}" class="inline" onsubmit="return confirm('تأكيد إلغاء الحركة؟');">{% csrf_token %}
-                <button type="submit" class="px-2 py-1 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 text-[11px]">إلغاء</button>
-              </form>
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 text-[11px]">إلغاء</button>
               {% endif %}
             </div>
           </td>

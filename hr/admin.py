@@ -92,6 +92,10 @@ class EmployeeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     list_display = ('employee_code', 'full_name', 'department', 'job_title', 'region', 'employment_status', 'user')
     list_filter = ('employment_status', 'administration', 'department', 'region')
     search_fields = ('employee_code', 'full_name', 'full_name_en', 'mobile')
+    readonly_fields = (
+        'basic_salary', 'default_allowances', 'default_mobile_deduction',
+        'default_insurance_deduction', 'employment_status', 'created_at', 'updated_at',
+    )
 
 
 @admin.register(EmployeeDocument)
@@ -131,12 +135,14 @@ class LeaveTypeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 class LeaveBalanceAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     list_display = ('employee', 'leave_type', 'year', 'entitled_days', 'carried_over_days', 'used_days', 'pending_days')
     list_filter = ('year', 'leave_type')
+    readonly_fields = ('entitled_days', 'carried_over_days', 'adjustment_days', 'used_days', 'pending_days')
 
 
 @admin.register(LeaveRequest)
 class LeaveRequestAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
     list_display = ('request_number', 'employee', 'leave_type', 'start_date', 'end_date', 'days_count', 'status')
     list_filter = ('status', 'leave_type')
+    readonly_fields = ('request_number', 'status', 'days_count', 'approved_by', 'approved_at', 'created_at')
 
     def perform_service_delete(self, request, obj):
         from hr.leave_service import LeaveService
@@ -152,6 +158,10 @@ class LeaveApprovalLogAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 class AttendanceRecordAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     list_display = ('employee', 'work_date', 'check_in_at', 'check_out_at', 'status', 'late_minutes', 'overtime_minutes', 'is_manual_correction')
     list_filter = ('status', 'work_date', 'is_manual_correction')
+    readonly_fields = (
+        'check_in_at', 'check_out_at', 'check_in_lat', 'check_in_lng',
+        'check_out_lat', 'check_out_lng', 'status', 'late_minutes', 'overtime_minutes',
+    )
 
 
 @admin.register(AttendanceCorrectionLog)
@@ -175,6 +185,10 @@ class EmployeeAdvanceInstallmentAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 class PayrollRunAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
     list_display = ('run_code', 'year', 'month', 'total_gross', 'total_deductions', 'total_net', 'total_paid', 'status')
     list_filter = ('status', 'year')
+    readonly_fields = (
+        'run_code', 'status', 'total_gross', 'total_deductions', 'total_net',
+        'total_paid', 'accrual_journal_entry', 'approved_by', 'approved_at',
+    )
 
     def perform_service_delete(self, request, obj):
         if obj.status != 'draft':
@@ -270,6 +284,7 @@ class EmployeeAdjustmentAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmi
     list_display = ('adjustment_number', 'employee', 'adjustment_type', 'amount', 'effective_date', 'status', 'payroll_entry')
     list_filter = ('adjustment_type', 'status', 'effective_date')
     search_fields = ('adjustment_number', 'employee__employee_code', 'employee__full_name', 'reason')
+    readonly_fields = ('adjustment_number', 'status', 'payroll_entry', 'approved_by', 'approved_at')
 
     def perform_service_delete(self, request, obj):
         from hr.adjustment_service import AdjustmentService

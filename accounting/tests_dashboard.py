@@ -92,16 +92,25 @@ class FinancialDashboardAndRestructuringTests(TestCase):
             payment_date=tx_date, user=self.admin,
         )
 
-        # 4. Operating Expenses: 1,500 paid_vault (Cairo) + 1,000 accrued (Cairo) + 800 reversed
+        # 4. Operating Expenses: 1,500 paid_vault (Cairo) + 1,000 historical accrued (Cairo) + 800 reversed
+        from django.core.exceptions import ValidationError
+        from accounting.models import ExpenseVoucher
         ExpenseService.create_expense(
             expense_date=tx_date, expense_type=self.et_admin, amount=Decimal('1500.00'),
             description='مصروف نقدي', user=self.admin, payment_mode='paid_vault',
             vault=self.vault_cairo, area=self.cairo,
         )
-        ExpenseService.create_expense(
-            expense_date=tx_date, expense_type=self.et_admin, amount=Decimal('1000.00'),
-            description='مصروف مستحق', user=self.admin, payment_mode='accrued',
-            area=self.cairo,
+        with self.assertRaises(ValidationError):
+            ExpenseService.create_expense(
+                expense_date=tx_date, expense_type=self.et_admin, amount=Decimal('1000.00'),
+                description='مصروف مستحق', user=self.admin, payment_mode='accrued',
+                area=self.cairo,
+            )
+        ExpenseVoucher.objects.create(
+            voucher_number='EXP-HIST-001',
+            expense_date=tx_date, expense_type=self.et_admin, gl_account=self.et_admin.gl_account,
+            amount=Decimal('1000.00'), description='مصروف مستحق تاريخي',
+            payment_mode='accrued', area=self.cairo, status='posted', created_by=self.admin,
         )
         exp_rev = ExpenseService.create_expense(
             expense_date=tx_date, expense_type=self.et_admin, amount=Decimal('800.00'),

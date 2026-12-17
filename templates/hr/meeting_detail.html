@@ -22,11 +22,7 @@
     {% if can_manage and meeting.status != 'cancelled' %}
     <div class="flex flex-wrap gap-2">
       <a href="{% url 'hr_meeting_edit' meeting.pk %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">تعديل</a>
-      <form method="post" action="{% url 'hr_meeting_cancel' meeting.pk %}" onsubmit="return confirm('هل أنت متأكد من إلغاء هذا الاجتماع؟');" class="inline">
-        {% csrf_token %}
-        <input type="hidden" name="reason" value="إلغاء من صفحة تفاصيل الاجتماع">
-        <button type="submit" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">إلغاء الاجتماع</button>
-      </form>
+      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_meeting_cancel' meeting.pk %}', title: 'إلغاء الاجتماع', itemName: '{{ meeting.title|escapejs }}', message: 'هل أنت متأكد من إلغاء الاجتماع ({{ meeting.title|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">إلغاء الاجتماع</button>
     </div>
     {% endif %}
   </div>
@@ -66,7 +62,7 @@
           <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if att.status == 'present' %}bg-emerald-50 text-emerald-700{% elif att.status == 'late' %}bg-amber-50 text-amber-700{% elif att.status == 'absent' %}bg-rose-50 text-rose-700{% elif att.status == 'excused' %}bg-sky-50 text-sky-700{% else %}bg-slate-100 text-slate-600{% endif %}">{{ att.get_status_display }}</span></td>
           <td class="p-3 font-mono">{{ att.checked_in_at|date:'H:i:s'|default:'-' }}</td>
           <td class="p-3">{{ att.late_minutes }}</td>
-          <td class="p-3 text-[11px]">{{ att.gps_verification_status }}{% if att.distance_m != None %} ({{ att.distance_m|floatformat:0 }}م){% endif %}</td>
+          <td class="p-3 text-[11px]">{{ att.get_gps_verification_status_display|default:att.gps_verification_status }}{% if att.distance_m != None %} ({{ att.distance_m|floatformat:0 }}م){% endif %}</td>
           {% if can_override %}
           <td class="p-3">
             <form method="post" action="{% url 'hr_meeting_attendance_override' att.pk %}" class="flex flex-wrap items-center gap-1">

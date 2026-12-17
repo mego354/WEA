@@ -5,6 +5,7 @@ and Accounting Settings Hub (`/settings/accounting/`).
 """
 
 import json
+from decimal import Decimal
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -39,8 +40,14 @@ def accounting_dashboard(request):
         or has_perm_or_admin(request.user, 'accounting:reports/export')
     )
 
+    kpis = dict(data['kpis'])
+    kpis['cash_out_payroll_and_advances'] = (
+        Decimal(str(kpis.get('cash_out_payroll') or 0))
+        + Decimal(str(kpis.get('cash_out_advances') or 0))
+    )
+
     return render(request, 'accounting/dashboard.html', {
-        'kpis': data['kpis'],
+        'kpis': kpis,
         'source_definitions': data['source_definitions'],
         'page_obj': data['page_obj'],
         'trend_json': json.dumps(data['trend_series'], ensure_ascii=False),
@@ -116,9 +123,10 @@ def accounting_settings_view(request):
                 cfg.auto_post_operational_entries = request.POST.get('auto_post_operational_entries') == 'on'
                 cfg.payroll_expense_presentation = request.POST.get('payroll_expense_presentation', 'gross')
                 thresh_raw = (request.POST.get('require_expense_approval_above') or '').strip()
-                cfg.require_expense_approval_above = (
-                    parse_decimal_input(thresh_raw, required=False) if thresh_raw else None
-                )
+                parsed_thresh = parse_decimal_input(thresh_raw, required=False) if thresh_raw else Decimal('0.00')
+                cfg.require_expense_approval_above = parsed_thresh if parsed_thresh is not None else Decimal('0.00')
+                if cfg.require_expense_approval_above < Decimal('0.00'):
+                    raise ValidationError("حد اعتماد المصروفات لا يمكن أن يكون سالباً.")
                 cfg.save()
                 AuditLogService.log(
                     action_type='SETTINGS_UPDATED',
@@ -137,11 +145,18 @@ def accounting_settings_view(request):
                 name = (request.POST.get('name') or '').strip()
                 if not name:
                     raise ValidationError("اسم بند المصروف مطلوب.")
-                gl_id = request.POST.get('gl_account') or None
+                gl_id = (request.POST.get('gl_account') or '').strip()
+                gl_obj = None
+                if gl_id:
+                    if not gl_id.isdigit():
+                        raise ValidationError("الحساب المحاسبي المحدد غير صالح.")
+                    gl_obj = Account.objects.filter(pk=int(gl_id), is_active=True).first()
+                    if not gl_obj:
+                        raise ValidationError("الحساب المحاسبي المحدد غير موجود أو معطل.")
                 et_data = {
                     'name': name,
                     'category': request.POST.get('category', 'general'),
-                    'gl_account_id': int(gl_id) if gl_id else None,
+                    'gl_account': gl_obj,
                     'display_order': int(request.POST.get('display_order') or 0),
                     'is_active': request.POST.get('is_active') == 'on',
                 }
@@ -154,6 +169,16 @@ def accounting_settings_view(request):
                 else:
                     et = ExpenseType.objects.create(**et_data)
                     messages.success(request, f"تم إضافة بند المصروف ({et.name}).")
+                AuditLogService.log(
+                    action_type='SETTINGS_UPDATED',
+                    module='accounting',
+                    actor=request.user,
+                    record_id=et.pk,
+                    record_name=et.name,
+                    new_values={'gl_account': gl_obj.code if gl_obj else None, 'is_active': et.is_active},
+                    description=f"حفظ بند المصروف ({et.name})",
+                    request=request,
+                )
                 return redirect(f"{reverse('accounting_settings')}?tab=categories")
 
             elif section == 'expense_type_delete':

@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n %}
 {% block title %}القوائم المالية والمطابقة{% endblock %}
 {% block breadcrumb %}<span class="font-bold text-slate-800">القوائم المالية</span>{% endblock %}
 {% block content %}
@@ -35,7 +36,7 @@
   <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
     <input type="hidden" name="tab" value="{{ tab }}">
     {% if tab == 'pnl' or tab == 'annual_summary' %}
-    <div class="w-32"><label class="mat-like-label">السنة المالية</label><input type="number" name="year" value="{{ year }}" class="mat-like-control"></div>
+    <div class="w-32"><label class="mat-like-label">السنة المالية</label><input type="number" name="year" value="{{ year|unlocalize }}" class="mat-like-control"></div>
     {% elif tab == 'balance_sheet' %}
     <div class="w-44"><label class="mat-like-label">حتى تاريخ</label><input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" class="mat-like-control"></div>
     {% else %}
@@ -166,7 +167,7 @@
       <thead class="bg-slate-50 border-b"><tr><th class="p-3">المصدر</th><th class="p-3">التدفقات الداخلة (ج.م)</th><th class="p-3">التدفقات الخارجة (ج.م)</th><th class="p-3">الصافي (ج.م)</th></tr></thead>
       <tbody class="divide-y divide-slate-100">
         {% for b in cash_flow.breakdown %}
-        <tr><td class="p-3 font-bold">{{ b.source_type }}</td><td class="p-3 font-mono text-emerald-700" dir="ltr">{{ b.inflow|floatformat:2 }}</td><td class="p-3 font-mono text-rose-600" dir="ltr">{{ b.outflow|floatformat:2 }}</td><td class="p-3 font-mono font-bold" dir="ltr">{{ b.net|floatformat:2 }}</td></tr>
+        <tr><td class="p-3 font-bold">{{ b.source_label|default:b.source_type }}</td><td class="p-3 font-mono text-emerald-700" dir="ltr">{{ b.inflow|floatformat:2 }}</td><td class="p-3 font-mono text-rose-600" dir="ltr">{{ b.outflow|floatformat:2 }}</td><td class="p-3 font-mono font-bold" dir="ltr">{{ b.net|floatformat:2 }}</td></tr>
         {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد حركات نقدية خلال الفترة</td></tr>{% endfor %}
       </tbody>
     </table>

@@ -1,5 +1,5 @@
 {% extends 'layouts/base.html' %}
-{% load erp_tags %}
+{% load erp_tags l10n %}
 
 {% block title %}الأهداف والحوافز{% endblock %}
 {% block breadcrumb %}<span class="font-bold text-slate-800">الأهداف والحوافز</span>{% endblock %}
@@ -133,8 +133,8 @@
       <div class="flex flex-wrap items-center gap-2.5 text-xs">
         <button type="button" onclick="selectAllEligibleTargets()" class="px-3 py-1.5 rounded-xl bg-white border border-brand-300 text-brand-700 font-bold hover:bg-brand-50">تحديد كل المؤهلين</button>
         <span class="text-slate-600 font-bold">شهر الراتب:</span>
-        <input type="number" name="payroll_year" value="{{ payroll_year }}" min="2024" max="2035" class="mat-like-control w-20 text-center" dir="ltr">
-        <input type="number" name="payroll_month" value="{{ payroll_month }}" min="1" max="12" class="mat-like-control w-16 text-center" dir="ltr">
+        <input type="number" name="payroll_year" value="{{ payroll_year|unlocalize }}" min="2024" max="2035" class="mat-like-control w-20 text-center" dir="ltr">
+        <input type="number" name="payroll_month" value="{{ payroll_month|unlocalize }}" min="1" max="12" class="mat-like-control w-16 text-center" dir="ltr">
       </div>
       <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 shadow-sm">
         <span class="material-symbols-outlined text-base">payments</span>
@@ -164,7 +164,7 @@
             {% if can_apply_payroll %}
             <td class="p-3">
               {% if r.achieved and not r.already_awarded and r.incentive_amount > 0 %}
-              <input type="checkbox" name="employee_ids" value="{{ r.employee.pk }}" class="target-elig-cb rounded border-slate-300">
+              <input type="checkbox" name="employee_ids" value="{{ r.employee.pk }}" data-target-emp="{{ r.employee.pk }}" class="target-elig-cb target-elig-desktop rounded border-slate-300">
               {% endif %}
             </td>
             {% endif %}
@@ -205,7 +205,7 @@
         <div class="flex items-center justify-between gap-2">
           <div class="flex items-center gap-2">
             {% if can_apply_payroll and r.achieved and not r.already_awarded and r.incentive_amount > 0 %}
-            <input type="checkbox" name="employee_ids" value="{{ r.employee.pk }}" class="target-elig-cb rounded border-slate-300">
+            <input type="checkbox" value="{{ r.employee.pk }}" data-target-emp="{{ r.employee.pk }}" class="target-elig-mobile rounded border-slate-300">
             {% endif %}
             <div>
               <a href="{% url 'hr_employee_detail' r.employee.pk %}?tab=targets" class="font-bold text-sm text-slate-900">{{ r.employee.full_name }}</a>
@@ -259,21 +259,27 @@
 <script>
 function updateSelectedTargetsCount() {
   const el = document.getElementById('selected-targets-count');
-  if (el) el.textContent = document.querySelectorAll('.target-elig-cb:checked').length;
+  if (el) el.textContent = document.querySelectorAll('.target-elig-desktop:checked').length;
+}
+function syncTargetEmp(empId, checked) {
+  document.querySelectorAll(`[data-target-emp="${empId}"]`).forEach(cb => cb.checked = checked);
+  updateSelectedTargetsCount();
 }
 function selectAllEligibleTargets() {
-  document.querySelectorAll('.target-elig-cb').forEach(cb => cb.checked = true);
+  document.querySelectorAll('.target-elig-desktop, .target-elig-mobile').forEach(cb => cb.checked = true);
   updateSelectedTargetsCount();
 }
 (function(){
   const allCb = document.getElementById('target-check-all');
   if (allCb) {
     allCb.addEventListener('change', function(){
-      document.querySelectorAll('.target-elig-cb').forEach(cb => cb.checked = allCb.checked);
+      document.querySelectorAll('.target-elig-desktop, .target-elig-mobile').forEach(cb => cb.checked = allCb.checked);
       updateSelectedTargetsCount();
     });
   }
-  document.querySelectorAll('.target-elig-cb').forEach(cb => cb.addEventListener('change', updateSelectedTargetsCount));
+  document.querySelectorAll('.target-elig-desktop, .target-elig-mobile').forEach(cb => {
+    cb.addEventListener('change', function(){ syncTargetEmp(this.dataset.targetEmp, this.checked); });
+  });
 })();
 </script>
 {% endblock %}

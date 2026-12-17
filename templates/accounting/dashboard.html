@@ -1,5 +1,5 @@
 {% extends 'layouts/base.html' %}
-{% load erp_tags %}
+{% load erp_tags static %}
 
 {% block title %}لوحة المعلومات المالية الموحدة{% endblock %}
 {% block breadcrumb %}<span class="font-bold text-slate-800">لوحة المعلومات المالية الموحدة</span>{% endblock %}
@@ -43,7 +43,7 @@
         <span class="material-symbols-outlined text-base">arrow_upward</span>
       </div>
       <div class="text-xl font-extrabold text-rose-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_outflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
-      <div class="text-[10px] text-slate-500 mt-1">موردين: {{ kpis.cash_out_vendor_payments|floatformat:0 }} | مصروفات: {{ kpis.cash_out_expenses|floatformat:0 }} | مرتبات/سلف: {{ kpis.cash_out_payroll|add:kpis.cash_out_advances|floatformat:0 }}</div>
+      <div class="text-[10px] text-slate-500 mt-1">موردين: {{ kpis.cash_out_vendor_payments|floatformat:0 }} | مصروفات: {{ kpis.cash_out_expenses|floatformat:0 }} | مرتبات/سلف: {{ kpis.cash_out_payroll_and_advances|floatformat:0 }}</div>
     </div>
 
     <div class="bg-white rounded-2xl border border-brand-200/80 p-3.5">
@@ -96,6 +96,8 @@
         {% for a in geo.selected_area_ids %}<input type="hidden" name="main_area" value="{{ a }}">{% endfor %}
         {% for b in geo.selected_brick_ids %}<input type="hidden" name="brick" value="{{ b }}">{% endfor %}
         {% for u in selected_responsible_users %}<input type="hidden" name="responsible_user" value="{{ u }}">{% endfor %}
+        {% for v in selected_vaults %}<input type="hidden" name="vault" value="{{ v }}">{% endfor %}
+        {% for et in selected_expense_types %}<input type="hidden" name="expense_type" value="{{ et }}">{% endfor %}
         <input type="text" name="search" value="{{ search }}" data-smart-search="finance_dashboard" placeholder="بحث بالمرجع أو الطرف أو البيان..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
@@ -166,6 +168,15 @@
             <option value="">كل الخزن</option>
             {% for v in vaults %}
             <option value="{{ v.id }}" {% if v.id|stringformat:'s' in selected_vaults %}selected{% endif %}>{{ v.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">بند المصروف</label>
+          <select name="expense_type" data-smart-select="true" data-search-placeholder="ابحث عن بند المصروف..." class="mat-like-control">
+            <option value="">كل بنود المصروفات</option>
+            {% for et in expense_types %}
+            <option value="{{ et.id }}" {% if et.id|stringformat:'s' in selected_expense_types %}selected{% endif %}>{{ et.name }}</option>
             {% endfor %}
           </select>
         </div>
@@ -300,7 +311,7 @@
 </div>
 {% endif %}
 
-<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script src="{% static 'libs/echarts.min.js' %}"></script>
 <script>
 let finChartsInited = false;
 function toggleFinCharts() {

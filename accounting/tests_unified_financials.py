@@ -104,10 +104,13 @@ class UnifiedFinancialsDashboardTests(TestCase):
             payment_mode='paid_vault', vault=cls.vault,
             area=cls.cairo, brick=cls.maadi, responsible_user=cls.admin,
         )
-        cls.accrued_exp = ExpenseService.create_expense(
-            expense_date=today, expense_type=cls.exp_type, amount=Decimal('2000.00'),
-            description='فاتورة كهرباء مستحقة', user=cls.admin,
-            payment_mode='accrued', area=cls.cairo, brick=cls.maadi, responsible_user=cls.admin,
+        from accounting.models import ExpenseVoucher
+        cls.accrued_exp = ExpenseVoucher.objects.create(
+            voucher_number='EXP-HIST-UF-001',
+            expense_date=today, expense_type=cls.exp_type, gl_account=cls.paid_exp.gl_account,
+            amount=Decimal('2000.00'), description='فاتورة كهرباء مستحقة',
+            payment_mode='accrued', area=cls.cairo, brick=cls.maadi,
+            responsible_user=cls.admin, status='posted', created_by=cls.admin,
         )
 
         # 4. Agreement (Contractual Indicator = 25,000 — NEVER Cash!)

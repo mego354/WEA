@@ -34,7 +34,6 @@ from master_data.pagination_utils import paginate_queryset
 @require_permission('hr:dashboard/view')
 def hr_dashboard(request):
     HRSeedService.ensure_defaults()
-    MeetingService.finalize_elapsed_meetings()
     today = timezone.localdate()
 
     scoped_emps = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'view')
@@ -86,7 +85,6 @@ def meetings_list(request):
     from master_data.filter_utils import build_active_filters
 
     HRSeedService.ensure_defaults()
-    MeetingService.finalize_elapsed_meetings()
 
     qs = get_scoped_queryset(
         Meeting.objects.select_related('branch', 'organizer', 'area').annotate(
@@ -96,7 +94,7 @@ def meetings_list(request):
             absent_count=Count('attendances', filter=Q(attendances__status='absent'), distinct=True),
         ),
         request.user, 'meeting', 'view'
-    )
+    ).order_by('-meeting_date', '-start_time', '-id')
     status = request.GET.get('status', '').strip()
     branch_id = request.GET.get('branch', '').strip()
     search = request.GET.get('search', '').strip()
@@ -209,7 +207,6 @@ def meeting_create(request):
 
 @require_permission(['hr:meetings/list', 'hr:meetings/manage', 'hr:meetings/checkin'])
 def meeting_detail(request, pk):
-    MeetingService.finalize_elapsed_meetings()
     scoped = get_scoped_queryset(Meeting.objects.select_related('branch', 'organizer', 'area'), request.user, 'meeting', 'view')
     mtg = get_object_or_404(scoped, pk=pk)
 

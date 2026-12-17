@@ -33,11 +33,11 @@ class VaultAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
             return f"لا يمكن حذف الخزنة '{obj.name}' لوجود حركات مالية مسجلة عليها."
         return ''
     list_display = (
-        'serial_num', 'name', 'vault_type_badge', 'assigned_user',
-        'current_balance_display', 'is_active_badge', 'created_at'
+        'serial_num', 'name', 'vault_type_badge', 'gl_account', 'bank_name',
+        'assigned_user', 'current_balance_display', 'is_active_badge', 'created_at'
     )
     list_filter = ('vault_type', 'is_active')
-    search_fields = ('name', 'serial_num')
+    search_fields = ('name', 'serial_num', 'bank_name', 'account_number')
     readonly_fields = ('current_balance', 'created_at')
     inlines = [VaultTransactionInline]
 

@@ -69,7 +69,7 @@ def adjustments_list(request):
     from master_data.filter_utils import build_active_filters
     adj_extra_chips = []
     if adj_type:
-        adj_extra_chips.append({'label': 'النوع', 'value': dict(EmployeeAdjustment.ADJUSTMENT_TYPES).get(adj_type, adj_type), 'param': 'type', 'remove_value': ''})
+        adj_extra_chips.append({'label': 'النوع', 'value': dict(EmployeeAdjustment.TYPE_CHOICES).get(adj_type, adj_type), 'param': 'type', 'remove_value': ''})
     if status:
         adj_extra_chips.append({'label': 'الحالة', 'value': dict(EmployeeAdjustment.STATUS_CHOICES).get(status, status), 'param': 'status', 'remove_value': ''})
     if emp_id and str(emp_id).isdigit():

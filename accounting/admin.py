@@ -23,6 +23,13 @@ class AccountAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     list_filter = ('account_type', 'is_control_account', 'is_system', 'is_active')
     search_fields = ('code', 'name', 'name_en')
     ordering = ('code',)
+    readonly_fields = ('is_system', 'is_control_account')
+
+    def get_readonly_fields(self, request, obj=None):
+        ro = list(super().get_readonly_fields(request, obj))
+        if obj and obj.is_system:
+            ro.extend(['code', 'account_type', 'normal_balance'])
+        return tuple(ro)
 
 
 @admin.register(AccountingSettings)
@@ -40,13 +47,14 @@ class FiscalYearAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 class FiscalPeriodAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     list_display = ('fiscal_year', 'year', 'month', 'start_date', 'end_date', 'status', 'closed_by')
     list_filter = ('status', 'year')
+    readonly_fields = ('status', 'closed_by', 'closed_at')
 
 
 class JournalEntryLineInline(admin.TabularInline):
     model = JournalEntryLine
     extra = 0
     can_delete = False
-    readonly_fields = ('line_order', 'account', 'debit', 'credit', 'description', 'area', 'contact', 'vault')
+    readonly_fields = ('line_order', 'account', 'debit', 'credit', 'description', 'area', 'contact', 'vault', 'employee', 'department')
 
     def has_add_permission(self, request, obj=None):
         return False

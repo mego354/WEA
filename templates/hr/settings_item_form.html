@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n %}
 
 {% block title %}{% if is_edit %}تعديل {{ entity_label }}{% else %}إضافة {{ entity_label }} جديد{% endif %}{% endblock %}
 
@@ -51,15 +52,15 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى المتصل (أيام)</label>
-          <input type="number" name="max_consecutive_days" value="{{ obj.max_consecutive_days|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" name="max_consecutive_days" value="{{ obj.max_consecutive_days|unlocalize|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">أدنى أشهر خدمة</label>
-          <input type="number" name="min_service_months_to_use" value="{{ obj.min_service_months_to_use|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" name="min_service_months_to_use" value="{{ obj.min_service_months_to_use|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">حد مرات الاستخدام بالخدمة</label>
-          <input type="number" name="max_occurrences_career" value="{{ obj.max_occurrences_career|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" name="max_occurrences_career" value="{{ obj.max_occurrences_career|unlocalize|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">حد الترحيل (أيام)</label>
@@ -102,7 +103,7 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">أدنى عمر (اختياري)</label>
-          <input type="number" name="min_age_years" value="{{ obj.min_age_years|default:'' }}" placeholder="مثال: 50" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" name="min_age_years" value="{{ obj.min_age_years|unlocalize|default:'' }}" placeholder="مثال: 50" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">ساري من تاريخ <span class="text-rose-500">*</span></label>
@@ -110,7 +111,7 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">الأولوية</label>
-          <input type="number" name="priority" value="{{ obj.priority|default:'10' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" name="priority" value="{{ obj.priority|unlocalize|default:'10' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
       </div>
       <div class="flex flex-wrap gap-4 pt-2 border-t border-slate-100 text-xs font-bold text-slate-700">
@@ -150,19 +151,19 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">مدة الراحة (دقائق)</label>
-          <input type="number" min="0" max="480" name="break_minutes" value="{{ obj.break_minutes|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" min="0" max="480" name="break_minutes" value="{{ obj.break_minutes|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">ساعات العمل القياسية</label>
-          <input type="number" step="0.25" min="1" max="24" name="standard_work_hours" value="{{ obj.standard_work_hours|default:'8.00' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" step="0.25" min="1" max="24" name="standard_work_hours" value="{{ obj.standard_work_hours|unlocalize|default:'8.00' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">سماح التأخير (دقائق)</label>
-          <input type="number" min="0" name="grace_minutes" value="{{ obj.grace_minutes|default:'15' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" min="0" name="grace_minutes" value="{{ obj.grace_minutes|unlocalize|default:'15' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">سماح الانصراف المبكر (دقائق)</label>
-          <input type="number" min="0" name="early_departure_grace_minutes" value="{{ obj.early_departure_grace_minutes|default:'15' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" min="0" name="early_departure_grace_minutes" value="{{ obj.early_departure_grace_minutes|unlocalize|default:'15' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
       </div>
       <div>
@@ -216,7 +217,7 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">نطاق GPS (متر)</label>
-          <input type="number" min="10" name="gps_tolerance_meters" value="{{ obj.gps_tolerance_meters|default:'' }}" placeholder="افتراضي: {{ hr_cfg.default_attendance_gps_tolerance_m }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" min="10" name="gps_tolerance_meters" value="{{ obj.gps_tolerance_meters|unlocalize|default:'' }}" placeholder="افتراضي: {{ hr_cfg.default_attendance_gps_tolerance_m }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
       </div>
       <div>
@@ -239,19 +240,19 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">الراتب الأساسي (ج.م) <span class="text-rose-500">*</span></label>
-          <input type="number" step="0.01" min="0" name="default_basic_salary" value="{{ obj.default_basic_salary|default:'' }}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
+          <input type="number" step="0.01" min="0" name="default_basic_salary" value="{{ obj.default_basic_salary|unlocalize|default:'' }}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">البدلات الافتراضية (ج.م)</label>
-          <input type="number" step="0.01" min="0" name="default_allowances" value="{{ obj.default_allowances|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" step="0.01" min="0" name="default_allowances" value="{{ obj.default_allowances|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">خصم الموبايل الافتراضي (ج.م)</label>
-          <input type="number" step="0.01" min="0" name="default_mobile_deduction" value="{{ obj.default_mobile_deduction|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" step="0.01" min="0" name="default_mobile_deduction" value="{{ obj.default_mobile_deduction|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">خصم التأمينات الافتراضي (ج.م)</label>
-          <input type="number" step="0.01" min="0" name="default_insurance_deduction" value="{{ obj.default_insurance_deduction|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" step="0.01" min="0" name="default_insurance_deduction" value="{{ obj.default_insurance_deduction|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
       </div>
       <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer">

@@ -196,7 +196,8 @@ class Phase2FinanceAndHRAuditTests(TestCase):
             amount=Decimal('900.00'),
             description='بانتظار الاعتماد',
             user=self.cairo_rep,
-            payment_mode='accrued',
+            payment_mode='paid_vault',
+            vault=self.vault,
             area=self.cairo,
         )
         self.assertEqual(v_pend.status, 'pending_approval')
@@ -369,7 +370,8 @@ class Phase2FinanceAndHRAuditTests(TestCase):
             amount=Decimal('200.00'),
             description='مصروف لحماية البند',
             user=self.superadmin,
-            payment_mode='accrued',
+            payment_mode='paid_vault',
+            vault=self.vault,
             area=self.cairo,
         )
         c.post(reverse('accounting_settings'), {'section': 'expense_type_delete', 'et_id': self.exp_type.pk})

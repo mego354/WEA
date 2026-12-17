@@ -56,6 +56,10 @@ class HRPhases234ComprehensiveTests(TestCase):
             username='hr_rep1', password='Password123!', name='Dina Ali',
             role=self.rep_role,
         )
+        from accounting.models import AccountingSettings
+        cfg = AccountingSettings.get_settings()
+        cfg.auto_post_operational_entries = True
+        cfg.save(update_fields=['auto_post_operational_entries'])
         self.area = Area.objects.create(name='بني سويف HR', code='HR-BSF', area_type='governorate')
         self.admin_org = Administration.objects.create(name='الإدارة التجارية', code='COMM')
         self.dept = Department.objects.create(name='الدعاية الطبية', code='MED', administration=self.admin_org)
