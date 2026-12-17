@@ -147,6 +147,11 @@
                                 {% if tx.purchase_order %}
                                 <a href="{% url 'purchase_order_detail' tx.purchase_order.pk %}" class="text-brand-600 hover:underline mr-1 font-bold">({{ tx.purchase_order.order_number }})</a>
                                 {% endif %}
+                                {% if tx.vendor_payment %}
+                                <a href="{% url 'vendor_payments_list' %}?search={{ tx.vendor_payment.serial_num }}"
+                                   class="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-brand-700 border border-teal-200 text-[10px] font-mono font-bold"
+                                   title="عرض سند الصرف المرتبط في مدفوعات الموردين">سند #{{ tx.vendor_payment.serial_num }}</a>
+                                {% endif %}
                                 {% if tx.reason == 'settlement' or tx.reason == 'adjustment' %}
                                 <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">تسوية</span>
                                 {% endif %}

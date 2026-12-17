@@ -337,8 +337,8 @@ class FullImplementationStage1To6Tests(TestCase):
         self.assertIn('سجل الزيارات', wb.sheetnames)
         self.assertIn('الزيارات غير الناجحة', wb.sheetnames)
         ws_cov = wb['قائمة التغطية']
-        # Detailed data starts immediately below compact KPI ribbon + header (freeze_panes <= A8)
-        self.assertEqual(ws_cov.freeze_panes, 'A7')
+        # No frozen panes for cross-version Excel compatibility
+        self.assertIsNone(ws_cov.freeze_panes)
         self.assertTrue(ws_cov.sheet_view.rightToLeft)
         self.assertEqual(ws_cov.page_setup.orientation, ws_cov.ORIENTATION_LANDSCAPE)
         cov_text = ' '.join(str(cell.value or '') for row in ws_cov.iter_rows() for cell in row)

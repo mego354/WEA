@@ -78,6 +78,10 @@ def _apply_sales_orders_list_filters(request, qs):
     total_max = request.GET.get('total_max', '').strip()
     remaining_min = request.GET.get('remaining_min', '').strip()
     remaining_max = request.GET.get('remaining_max', '').strip()
+    raw_discount_pct_min = request.GET.get('discount_pct_min', '').strip()
+    raw_discount_pct_max = request.GET.get('discount_pct_max', '').strip()
+    discount_pct_min = ''
+    discount_pct_max = ''
     financial_status = request.GET.get('financial_status', '').strip()
     has_returns = request.GET.get('has_returns', '').strip()
 
@@ -176,6 +180,83 @@ def _apply_sales_orders_list_filters(request, qs):
         except Exception:
             total_max = ''
 
+    # Total combined discount percentage filter:
+    # ((items_discount_total + custom_discount_amount) / subtotal) * 100, or 0.00% when subtotal <= 0
+    disc_min_val = None
+    disc_max_val = None
+    if raw_discount_pct_min:
+        try:
+            disc_min_val = parse_decimal_input(
+                raw_discount_pct_min,
+                field_label='الحد الأدنى لنسبة الخصم',
+                required=False,
+                default=None,
+                allow_negative=False,
+                allow_zero=True,
+                min_value=Decimal('0'),
+                max_value=Decimal('100'),
+            )
+            if disc_min_val is not None:
+                discount_pct_min = format(disc_min_val, 'f')
+        except ValidationError:
+            disc_min_val = None
+            discount_pct_min = ''
+
+    if raw_discount_pct_max:
+        try:
+            disc_max_val = parse_decimal_input(
+                raw_discount_pct_max,
+                field_label='الحد الأقصى لنسبة الخصم',
+                required=False,
+                default=None,
+                allow_negative=False,
+                allow_zero=True,
+                min_value=Decimal('0'),
+                max_value=Decimal('100'),
+            )
+            if disc_max_val is not None:
+                discount_pct_max = format(disc_max_val, 'f')
+        except ValidationError:
+            disc_max_val = None
+            discount_pct_max = ''
+
+    if disc_min_val is not None or disc_max_val is not None:
+        from django.db.models import Case, DecimalField, ExpressionWrapper, F, FloatField, Value, When
+        from django.db.models.functions import Cast, Coalesce
+
+        zero_flt = Value(0.0, output_field=FloatField())
+        total_disc_expr = (
+            Coalesce(F('items_discount_total'), Value(Decimal('0.00'), output_field=DecimalField(max_digits=14, decimal_places=2)))
+            + Coalesce(F('custom_discount_amount'), Value(Decimal('0.00'), output_field=DecimalField(max_digits=14, decimal_places=2)))
+        )
+        qs = qs.annotate(
+            _annotated_discount_pct=Case(
+                When(
+                    subtotal__gt=Decimal('0.00'),
+                    then=ExpressionWrapper(
+                        (Cast(total_disc_expr, output_field=FloatField()) * Value(100.0, output_field=FloatField()))
+                        / Cast(F('subtotal'), output_field=FloatField()),
+                        output_field=FloatField(),
+                    ),
+                ),
+                default=zero_flt,
+                output_field=FloatField(),
+            )
+        )
+        if disc_min_val is not None and disc_max_val is not None and disc_min_val > disc_max_val:
+            qs = qs.none()
+        else:
+            # Tiny epsilon (1e-9) avoids IEEE-754 boundary drift on exact decimal matches like 10.5%
+            if disc_min_val is not None:
+                qs = qs.filter(_annotated_discount_pct__gte=float(disc_min_val) - 1e-9)
+            if disc_max_val is not None:
+                qs = qs.filter(_annotated_discount_pct__lte=float(disc_max_val) + 1e-9)
+
+        if disc_min_val is not None:
+            active_filters.append({'label': 'الحد الأدنى لنسبة الخصم', 'value': f'{disc_min_val:g}%', 'param': 'discount_pct_min'})
+        if disc_max_val is not None:
+            active_filters.append({'label': 'الحد الأقصى لنسبة الخصم', 'value': f'{disc_max_val:g}%', 'param': 'discount_pct_max'})
+
     needs_payment_annotations = bool(
         remaining_min
         or remaining_max
@@ -244,6 +325,8 @@ def _apply_sales_orders_list_filters(request, qs):
         'total_max': total_max,
         'remaining_min': remaining_min,
         'remaining_max': remaining_max,
+        'discount_pct_min': discount_pct_min,
+        'discount_pct_max': discount_pct_max,
         'financial_status': financial_status,
         'has_returns': has_returns,
         'needs_payment_annotations': needs_payment_annotations,
@@ -279,6 +362,8 @@ def sales_orders_list(request):
     total_max = f_state['total_max']
     remaining_min = f_state['remaining_min']
     remaining_max = f_state['remaining_max']
+    discount_pct_min = f_state['discount_pct_min']
+    discount_pct_max = f_state['discount_pct_max']
     financial_status = f_state['financial_status']
     has_returns = f_state['has_returns']
     needs_payment_annotations = f_state['needs_payment_annotations']
@@ -366,6 +451,8 @@ def sales_orders_list(request):
         'selected_total_max': total_max,
         'selected_remaining_min': remaining_min,
         'selected_remaining_max': remaining_max,
+        'selected_discount_pct_min': discount_pct_min,
+        'selected_discount_pct_max': discount_pct_max,
         'selected_financial_status': financial_status,
         'selected_has_returns': has_returns,
         'search_query': search,

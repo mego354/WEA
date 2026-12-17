@@ -107,7 +107,7 @@
                 {% if date_from %}<input type="hidden" name="date_from" value="{{ date_from }}">{% endif %}
                 {% if date_to %}<input type="hidden" name="date_to" value="{{ date_to }}">{% endif %}
                 <span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg">search</span>
-                <input type="text" name="search" value="{{ search_query }}" placeholder="البحث برقم السند، المورد، الشيك أو الملاحظات..."
+                <input type="text" name="search" value="{{ search_query }}" placeholder="البحث برقم السند، رقم القيد، المورد، الشيك أو الملاحظات..."
                        data-smart-search-module="vendor_payments"
                        class="w-full pl-4 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all">
             </form>
@@ -153,7 +153,14 @@
                 <tbody class="divide-y divide-slate-100 text-slate-700">
                     {% for p in payments %}
                     <tr class="hover:bg-slate-50/70">
-                        <td data-col="serial_num" class="py-3.5 px-4 font-mono font-bold text-slate-900">#{{ p.serial_num }}</td>
+                        <td data-col="serial_num" class="py-3.5 px-4 font-mono font-bold text-slate-900">
+                            <span>#{{ p.serial_num }}</span>
+                            {% if p.debit_transaction_id %}
+                            <a href="{% url 'vendor_transactions_list' %}?search={{ p.debit_transaction.serial }}"
+                               class="block text-[10px] font-mono text-brand-700 hover:underline font-semibold mt-0.5"
+                               title="عرض القيد في كشف حركات الموردين">قيد #{{ p.debit_transaction.serial }}</a>
+                            {% endif %}
+                        </td>
                         <td data-col="supplier" class="py-3.5 px-4 font-bold text-slate-900">{{ p.supplier.name }}</td>
                         <td data-col="purchase_order" class="py-3.5 px-4">
                             {% if p.purchase_order %}

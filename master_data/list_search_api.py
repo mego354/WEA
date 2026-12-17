@@ -268,12 +268,31 @@ def list_suggestions_api(request):
         from treasury.models import VendorPayment
         model_cls = VendorPayment
         m_key = 'vendorpayment'
-        qs = get_scoped_queryset(model_cls.objects.select_related('supplier').order_by('-id'), request.user, m_key)
-        qs = filter_by_arabic_search(qs, ['supplier__name'], q, numeric_id_field='serial_num')
+        qs = get_scoped_queryset(
+            model_cls.objects.select_related('supplier', 'debit_transaction').order_by('-id'),
+            request.user,
+            m_key,
+        )
+        q_clean = q.lstrip('#').strip() if q.startswith('#') and q.lstrip('#').strip().isdigit() else q
+        qs = filter_by_arabic_search(
+            qs,
+            ['supplier__name', 'debit_transaction__serial', 'reference_number', 'notes'],
+            q_clean,
+            numeric_id_field='serial_num',
+        )
+        is_numeric_q = q_clean.isdigit()
         for obj in qs[:limit]:
+            tx_serial = obj.debit_transaction.serial if obj.debit_transaction_id else None
+            tx_tag = f" (قيد #{tx_serial})" if tx_serial else ""
+            if is_numeric_q and tx_serial and q_clean in str(tx_serial):
+                val = str(tx_serial)
+            elif is_numeric_q:
+                val = str(obj.serial_num)
+            else:
+                val = obj.supplier.name
             results.append({
-                'value': obj.supplier.name,
-                'label': f"#{obj.serial_num} — {obj.supplier.name}",
+                'value': val,
+                'label': f"#{obj.serial_num}{tx_tag} — {obj.supplier.name}",
                 'subtext': f"{obj.amount:,.2f} ج.م",
             })
 

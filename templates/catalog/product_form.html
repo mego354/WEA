@@ -288,11 +288,12 @@
                     <span class="material-symbols-outlined text-[#27bebe]">image</span>
                     <span>صورة المنتج</span>
                 </h2>
-                <span class="text-[11px] text-slate-400">JPG, PNG, WEBP حتى 5 ميجابايت</span>
+                <span class="text-[11px] text-slate-400">JPG, PNG, WEBP حتى 10 ميجابايت</span>
             </div>
 
             <!-- Hidden inputs -->
-            <input type="file" id="thumbnail_input" name="thumbnail" accept="image/png,image/jpeg,image/webp,image/gif" class="hidden">
+            <input type="file" id="thumbnail_input" name="thumbnail" accept="image/png,image/jpeg,image/webp" class="hidden">
+            <input type="file" id="thumbnail_camera_input" accept="image/jpeg,image/png,image/webp" capture="environment" class="hidden">
             <input type="hidden" id="clear_thumbnail_input" name="clear_thumbnail" value="0">
 
             <!-- Current Image (if exists) -->
@@ -308,10 +309,14 @@
                         <p class="text-[11px] text-slate-400 mt-0.5 font-mono truncate max-w-xs">{{ product.thumbnail.name }}</p>
                     </div>
                 </div>
-                <div class="flex items-center gap-2">
+                <div class="flex flex-wrap items-center gap-2">
                     <button type="button" onclick="document.getElementById('thumbnail_input').click()" class="px-3 py-1.5 border border-slate-200 hover:bg-white text-slate-700 text-xs font-bold rounded-lg transition-colors flex items-center gap-1 shadow-sm">
                         <span class="material-symbols-outlined text-sm">cached</span>
-                        <span>استبدال</span>
+                        <span>اختيار ملف / معرض</span>
+                    </button>
+                    <button type="button" onclick="window.ERPAttachmentUploader ? window.ERPAttachmentUploader.openSingleImageCamera('thumbnail_camera_input', 'thumbnail_input', { maxMb: 10 }) : document.getElementById('thumbnail_camera_input').click()" class="px-3 py-1.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-lg transition-colors flex items-center gap-1 shadow-sm">
+                        <span class="material-symbols-outlined text-sm">photo_camera</span>
+                        <span>التقاط بالكاميرا</span>
                     </button>
                     <button type="button" onclick="markDeleteCurrentImage()" class="px-3 py-1.5 border border-red-200 text-red-600 hover:bg-red-50 text-xs font-bold rounded-lg transition-colors flex items-center gap-1">
                         <span class="material-symbols-outlined text-sm">delete</span>
@@ -357,15 +362,26 @@
 
             <!-- Upload Drop Zone (clickable & draggable) -->
             <div id="drop_zone"
-                 class="border-2 border-dashed border-slate-200 rounded-xl p-8 text-center bg-slate-50/40 hover:bg-slate-50 hover:border-[#27bebe] transition-all cursor-pointer group"
-                 onclick="document.getElementById('thumbnail_input').click()">
-                <div class="w-12 h-12 mx-auto rounded-full bg-teal-50 border border-teal-100 flex items-center justify-center text-[#27bebe] mb-3 group-hover:scale-110 transition-transform">
+                 class="border-2 border-dashed border-slate-200 rounded-xl p-6 text-center bg-slate-50/40 hover:bg-slate-50 hover:border-[#27bebe] transition-all group space-y-3">
+                <div class="w-12 h-12 mx-auto rounded-full bg-teal-50 border border-teal-100 flex items-center justify-center text-[#27bebe]">
                     <span class="material-symbols-outlined text-2xl">cloud_upload</span>
                 </div>
                 <p class="text-xs font-bold text-slate-800">
-                    اسحب الصورة وأفلتها هنا، أو <span class="text-[#27bebe] underline">تصفح من جهازك</span>
+                    اسحب الصورة وأفلتها هنا أو اختر صورة من جهازك أو التقطها بالكاميرا
                 </p>
-                <p class="text-[11px] text-slate-400 mt-1">الحد الأقصى لحجم الملف 5 ميجابايت (PNG, JPG, WEBP)</p>
+                <div class="flex flex-wrap items-center justify-center gap-2">
+                    <button type="button" onclick="document.getElementById('thumbnail_input').click()"
+                            class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-[#27bebe] text-slate-700 text-xs font-bold rounded-xl transition-colors shadow-2xs min-h-[38px]">
+                        <span class="material-symbols-outlined text-base text-[#27bebe]">upload_file</span>
+                        <span>اختيار ملف / معرض</span>
+                    </button>
+                    <button type="button" onclick="window.ERPAttachmentUploader ? window.ERPAttachmentUploader.openSingleImageCamera('thumbnail_camera_input', 'thumbnail_input', { maxMb: 10 }) : document.getElementById('thumbnail_camera_input').click()"
+                            class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl transition-colors shadow-2xs min-h-[38px]">
+                        <span class="material-symbols-outlined text-base">photo_camera</span>
+                        <span>التقاط بالكاميرا</span>
+                    </button>
+                </div>
+                <p class="text-[11px] text-slate-400">الحد الأقصى لحجم الملف 10 ميجابايت (PNG, JPG, WEBP)</p>
             </div>
             
             <p id="upload_error_msg" class="hidden text-xs text-red-600 font-bold bg-red-50 p-2.5 rounded-lg border border-red-200"></p>
@@ -471,13 +487,14 @@ function handleSelectedFile(file) {
     clearError();
     if (!file) return;
 
-    if (!file.type.startsWith('image/')) {
+    const allowedMimes = ['image/jpeg', 'image/png', 'image/webp'];
+    if (file.type && allowedMimes.indexOf(file.type.toLowerCase()) === -1) {
         showError('يرجى اختيار ملف صورة صالح (JPG, PNG, WEBP).');
         return;
     }
 
-    if (file.size > 5 * 1024 * 1024) {
-        showError('حجم الصورة كبير جداً، الحد الأقصى 5 ميجابايت.');
+    if (file.size > 10 * 1024 * 1024) {
+        showError('حجم الصورة كبير جداً، الحد الأقصى 10 ميجابايت.');
         return;
     }
 
@@ -504,6 +521,11 @@ if (fileInput) {
         }
     });
 }
+document.addEventListener('DOMContentLoaded', function() {
+    if (window.ERPAttachmentUploader) {
+        window.ERPAttachmentUploader.bindSingleImageCamera('thumbnail_camera_input', 'thumbnail_input', { maxMb: 10 });
+    }
+});
 
 // Drag & Drop
 if (dropZone) {

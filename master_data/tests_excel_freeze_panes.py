@@ -8,6 +8,7 @@ from django.test import TestCase
 from master_data.excel_import_engine import BaseExcelImporter, ColumnSpec
 from master_data.excel_utils import (
     export_multisheet_excel_response,
+    export_structured_report_excel,
     export_to_excel_response,
 )
 
@@ -34,37 +35,35 @@ class _DummyImporter(BaseExcelImporter):
 
 
 class ExcelFreezePanesOpenXMLTests(TestCase):
-    def test_single_sheet_export_to_excel_response_has_valid_frozen_openxml(self):
+    def test_single_sheet_export_to_excel_response_has_no_freeze_panes(self):
         resp = export_to_excel_response(
-            data=[{'name': 'عميل 1', 'total': 150.5}],
+            data=[{'name': 'عميل 1', 'total': 150.5, 'note': '=CMD()'}],
             columns=[
                 {'header': 'الاسم', 'key': 'name'},
                 {'header': 'الإجمالي', 'key': 'total'},
+                {'header': 'ملاحظة', 'key': 'note'},
             ],
             filename='test_single',
             sheet_title='المبيعات',
-            report_title='تقرير المبيعات التفصيلي بعناوين طويلة للتأكد من التجميد السليم',
+            report_title='تقرير المبيعات التفصيلي للتأكد من عدم وجود تجميد صفوف',
         )
         self.assertEqual(resp.status_code, 200)
-        sv, pane, sel = _parse_sheet_view_xml(resp.content, 1)
+        sv, pane, _sel = _parse_sheet_view_xml(resp.content, 1)
 
         self.assertEqual(sv.attrib.get('rightToLeft'), '1')
-        self.assertEqual(sv.attrib.get('topLeftCell'), 'A1')
         self.assertEqual(sv.attrib.get('tabSelected'), '1')
-        self.assertIsNotNone(pane)
-        self.assertEqual(pane.attrib.get('state'), 'frozen')
-        self.assertEqual(pane.attrib.get('topLeftCell'), 'A6')
-        self.assertEqual(pane.attrib.get('ySplit'), '5')
-        self.assertEqual(pane.attrib.get('activePane'), 'bottomLeft')
-        self.assertIsNotNone(sel)
-        self.assertEqual(sel.attrib.get('pane'), 'bottomLeft')
-        self.assertEqual(sel.attrib.get('activeCell'), 'A6')
-        self.assertEqual(sel.attrib.get('sqref'), 'A6')
+        self.assertIsNone(pane)
 
         wb = openpyxl.load_workbook(io.BytesIO(resp.content))
-        self.assertEqual(wb.active.freeze_panes, 'A6')
+        ws = wb.active
+        self.assertIsNone(ws.freeze_panes)
+        self.assertTrue(ws.sheet_view.rightToLeft)
+        # Verify formula sanitization & data preserved
+        self.assertEqual(ws['A6'].value, 'عميل 1')
+        self.assertEqual(ws['B6'].value, 150.5)
+        self.assertEqual(ws['C6'].value, "'=CMD()")
 
-    def test_multisheet_export_kpi_ribbon_standard_and_stacked_sections_openxml(self):
+    def test_multisheet_export_kpi_ribbon_standard_and_stacked_sections_no_freeze_panes(self):
         sheets_spec = [
             {
                 'sheet_title': 'قائمة التغطية',
@@ -103,47 +102,84 @@ class ExcelFreezePanesOpenXMLTests(TestCase):
         )
         self.assertEqual(resp.status_code, 200)
 
-        # Sheet 1: kpi_ribbon -> A7, tabSelected=1
-        sv1, pane1, sel1 = _parse_sheet_view_xml(resp.content, 1)
+        # Sheet 1: tabSelected=1, RTL=1, no <pane>
+        sv1, pane1, _ = _parse_sheet_view_xml(resp.content, 1)
         self.assertEqual(sv1.attrib.get('rightToLeft'), '1')
-        self.assertEqual(sv1.attrib.get('topLeftCell'), 'A1')
         self.assertEqual(sv1.attrib.get('tabSelected'), '1')
-        self.assertEqual(pane1.attrib.get('topLeftCell'), 'A7')
-        self.assertEqual(sel1.attrib.get('activeCell'), 'A7')
-        self.assertEqual(sel1.attrib.get('sqref'), 'A7')
+        self.assertIsNone(pane1)
 
-        # Sheet 2: stacked_sections -> A4, tabSelected NOT set
-        sv2, pane2, sel2 = _parse_sheet_view_xml(resp.content, 2)
-        self.assertIsNone(sv2.attrib.get('tabSelected'))
-        self.assertEqual(sv2.attrib.get('topLeftCell'), 'A1')
-        self.assertEqual(pane2.attrib.get('topLeftCell'), 'A4')
-        self.assertEqual(sel2.attrib.get('activeCell'), 'A4')
-        self.assertEqual(sel2.attrib.get('sqref'), 'A4')
-
-        # Sheet 3: standard -> A6, tabSelected NOT set
-        sv3, pane3, sel3 = _parse_sheet_view_xml(resp.content, 3)
-        self.assertIsNone(sv3.attrib.get('tabSelected'))
-        self.assertEqual(sv3.attrib.get('topLeftCell'), 'A1')
-        self.assertEqual(pane3.attrib.get('topLeftCell'), 'A6')
-        self.assertEqual(sel3.attrib.get('activeCell'), 'A6')
-        self.assertEqual(sel3.attrib.get('sqref'), 'A6')
-
-        wb = openpyxl.load_workbook(io.BytesIO(resp.content))
-        self.assertEqual(wb.worksheets[0].freeze_panes, 'A7')
-        self.assertEqual(wb.worksheets[1].freeze_panes, 'A4')
-        self.assertEqual(wb.worksheets[2].freeze_panes, 'A6')
-
-    def test_import_template_has_valid_frozen_openxml(self):
-        resp = _DummyImporter(user=None).generate_template_response()
-        self.assertEqual(resp.status_code, 200)
-        sv1, pane1, sel1 = _parse_sheet_view_xml(resp.content, 1)
-        self.assertEqual(sv1.attrib.get('rightToLeft'), '1')
-        self.assertEqual(sv1.attrib.get('topLeftCell'), 'A1')
-        self.assertEqual(sv1.attrib.get('tabSelected'), '1')
-        self.assertEqual(pane1.attrib.get('topLeftCell'), 'A2')
-        self.assertEqual(sel1.attrib.get('activeCell'), 'A2')
-        self.assertEqual(sel1.attrib.get('sqref'), 'A2')
-
+        # Sheet 2: stacked_sections -> tabSelected NOT set, no <pane>
         sv2, pane2, _ = _parse_sheet_view_xml(resp.content, 2)
+        self.assertEqual(sv2.attrib.get('rightToLeft'), '1')
         self.assertIsNone(sv2.attrib.get('tabSelected'))
         self.assertIsNone(pane2)
+
+        # Sheet 3: standard -> tabSelected NOT set, no <pane>
+        sv3, pane3, _ = _parse_sheet_view_xml(resp.content, 3)
+        self.assertEqual(sv3.attrib.get('rightToLeft'), '1')
+        self.assertIsNone(sv3.attrib.get('tabSelected'))
+        self.assertIsNone(pane3)
+
+        wb = openpyxl.load_workbook(io.BytesIO(resp.content))
+        for ws in wb.worksheets:
+            self.assertIsNone(ws.freeze_panes)
+            self.assertTrue(ws.sheet_view.rightToLeft)
+        # Print title rows & auto_filter preserved
+        self.assertTrue(wb.worksheets[0].print_title_rows)
+        self.assertEqual(wb.worksheets[1].print_title_rows, '$1:$3')
+        self.assertTrue(wb.worksheets[0].auto_filter.ref)
+
+    def test_structured_report_export_has_no_freeze_panes(self):
+        payload = {
+            'report_title': 'تقرير هيكلي اختباري',
+            'period_label': 'ديسمبر 2026',
+            'filter_summary': 'الكل',
+            'filename_prefix': 'structured_test',
+            'sections': [
+                {
+                    'key': 'summary_kpis',
+                    'title': 'الملخص',
+                    'kind': 'kpis',
+                    'items': [{'label': 'الزيارات', 'value': 15}],
+                },
+                {
+                    'key': 'details',
+                    'title': 'التفاصيل',
+                    'kind': 'table',
+                    'columns': [
+                        {'key': 'name', 'label': 'العميل'},
+                        {'key': 'count', 'label': 'العدد'},
+                    ],
+                    'rows': [{'name': 'صيدلية الأمل', 'count': 3}],
+                },
+            ],
+        }
+        resp = export_structured_report_excel(payload, filename='structured_test')
+        self.assertEqual(resp.status_code, 200)
+        wb = openpyxl.load_workbook(io.BytesIO(resp.content))
+        for idx, ws in enumerate(wb.worksheets, start=1):
+            self.assertIsNone(ws.freeze_panes)
+            self.assertTrue(ws.sheet_view.rightToLeft)
+            sv, pane, _ = _parse_sheet_view_xml(resp.content, idx)
+            self.assertIsNone(pane)
+            if idx == 1:
+                self.assertEqual(sv.attrib.get('tabSelected'), '1')
+            else:
+                self.assertIsNone(sv.attrib.get('tabSelected'))
+
+    def test_import_template_has_no_freeze_panes(self):
+        resp = _DummyImporter(user=None).generate_template_response()
+        self.assertEqual(resp.status_code, 200)
+        sv1, pane1, _ = _parse_sheet_view_xml(resp.content, 1)
+        self.assertEqual(sv1.attrib.get('rightToLeft'), '1')
+        self.assertEqual(sv1.attrib.get('tabSelected'), '1')
+        self.assertIsNone(pane1)
+
+        sv2, pane2, _ = _parse_sheet_view_xml(resp.content, 2)
+        self.assertEqual(sv2.attrib.get('rightToLeft'), '1')
+        self.assertIsNone(sv2.attrib.get('tabSelected'))
+        self.assertIsNone(pane2)
+
+        wb = openpyxl.load_workbook(io.BytesIO(resp.content))
+        for ws in wb.worksheets:
+            self.assertIsNone(ws.freeze_panes)

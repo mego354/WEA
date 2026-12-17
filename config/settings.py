@@ -254,7 +254,14 @@ MEDIA_STORAGE_MODE = os.getenv(
     'r2_strict' if (IS_PRODUCTION or R2_ENABLED) else ('local_dev' if (ALLOW_LOCAL_MEDIA_DEV or _IS_TEST_RUN) else 'r2_strict'),
 ).strip().lower()
 if _IS_TEST_RUN:
+    import atexit as _atexit
+    import shutil as _shutil
+    import tempfile as _tempfile
+
     MEDIA_STORAGE_MODE = 'local_dev'
+    _TEST_MEDIA_ROOT = Path(_tempfile.mkdtemp(prefix='wea_test_media_'))
+    MEDIA_ROOT = _TEST_MEDIA_ROOT
+    _atexit.register(_shutil.rmtree, str(_TEST_MEDIA_ROOT), True)
 
 if IS_PRODUCTION:
     if MEDIA_STORAGE_MODE != 'r2_strict':

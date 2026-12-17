@@ -44,7 +44,9 @@ def vendor_payments_list(request):
     payment_method = request.GET.get('payment_method')
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
 
-    qs = VendorPayment.objects.select_related('supplier', 'vault', 'created_by', 'purchase_order').order_by('-serial_num')
+    qs = VendorPayment.objects.select_related(
+        'supplier', 'vault', 'created_by', 'purchase_order', 'debit_transaction'
+    ).order_by('-serial_num')
     qs = get_scoped_queryset(qs, request.user, 'vendorpayment')
 
     active_filters = []
@@ -73,7 +75,12 @@ def vendor_payments_list(request):
         active_filters.append({'label': 'إلى تاريخ', 'value': date_to, 'param': 'date_to'})
 
     if search:
-        qs = filter_by_arabic_search(qs, search, ['serial_num', 'supplier__name', 'reference_number', 'notes'])
+        search_clean = search.lstrip('#').strip() if search.startswith('#') and search.lstrip('#').strip().isdigit() else search
+        qs = filter_by_arabic_search(
+            qs,
+            search_clean,
+            ['serial_num', 'debit_transaction__serial', 'supplier__name', 'reference_number', 'notes'],
+        )
         active_filters.append({'label': 'بحث', 'value': search, 'param': 'search'})
 
     now = timezone.now()
@@ -139,7 +146,9 @@ def vendor_payments_export(request):
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
 
-    qs = VendorPayment.objects.select_related('supplier', 'vault', 'created_by', 'purchase_order').order_by('-serial_num')
+    qs = VendorPayment.objects.select_related(
+        'supplier', 'vault', 'created_by', 'purchase_order', 'debit_transaction'
+    ).order_by('-serial_num')
     qs = get_scoped_queryset(qs, request.user, 'vendorpayment')
     if supplier_id:
         qs = qs.filter(supplier_id=supplier_id)
@@ -152,10 +161,16 @@ def vendor_payments_export(request):
     if parsed_to:
         qs = qs.filter(payment_date__lte=parsed_to)
     if search:
-        qs = filter_by_arabic_search(qs, search, ['serial_num', 'supplier__name', 'reference_number', 'notes'])
+        search_clean = search.lstrip('#').strip() if search.startswith('#') and search.lstrip('#').strip().isdigit() else search
+        qs = filter_by_arabic_search(
+            qs,
+            search_clean,
+            ['serial_num', 'debit_transaction__serial', 'supplier__name', 'reference_number', 'notes'],
+        )
 
     columns = [
         {'header': 'رقم سند الصرف', 'key': lambda p: f"#{p.serial_num}", 'width': 16, 'align': 'center'},
+        {'header': 'رقم قيد الحساب', 'key': lambda p: f"#{p.debit_transaction.serial}" if p.debit_transaction_id else '—', 'width': 16, 'align': 'center'},
         {'header': 'أمر الشراء المرتبط', 'key': lambda p: p.purchase_order.order_number if p.purchase_order else '—', 'width': 18, 'align': 'center'},
         {'header': 'المورد', 'key': lambda p: p.supplier.name, 'width': 35, 'align': 'right'},
         {'header': 'الخزنة / الحساب', 'key': lambda p: p.vault.name, 'width': 25, 'align': 'right'},
@@ -746,7 +761,9 @@ def vendor_transactions_list(request):
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
 
-    qs = VendorTransaction.objects.select_related('account', 'account__supplier', 'created_by', 'purchase_order').order_by('-serial')
+    qs = VendorTransaction.objects.select_related(
+        'account', 'account__supplier', 'created_by', 'purchase_order', 'vendor_payment'
+    ).order_by('-serial')
     qs = get_scoped_queryset(qs, request.user, 'vendortransaction')
     scoped_suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'treasury')
 
@@ -826,7 +843,9 @@ def vendor_transactions_export(request):
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
 
-    qs = VendorTransaction.objects.select_related('account', 'account__supplier', 'created_by', 'purchase_order').order_by('-serial')
+    qs = VendorTransaction.objects.select_related(
+        'account', 'account__supplier', 'created_by', 'purchase_order', 'vendor_payment'
+    ).order_by('-serial')
     qs = get_scoped_queryset(qs, request.user, 'vendortransaction')
     scoped_suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'treasury')
     if vendor_id:

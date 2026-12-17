@@ -561,3 +561,297 @@ class FinancialIntegrityReturnsAndPaymentsTests(TestCase):
         from django.contrib import admin as dj_admin
         vault_admin = dj_admin.site._registry[Vault]
         self.assertIn('current_balance', vault_admin.readonly_fields)
+
+
+class VendorPaymentLinksScopeAndReconciliationTests(TestCase):
+    """
+    Phase 2 Regression Suite:
+    - Corporate-supplier DataScope parity on vendorpayment vs vendortransaction (BRICK/AREA; OWN unchanged)
+    - Searching, displaying, suggesting, and exporting linked VendorTransaction.serial (e.g. 50069 -> 10037)
+    - Double-debit prevention when editing/reversing unlinked historical VendorPayments
+    - Safe dry-run & apply reconciliation command (`reconcile_vendor_payment_links`)
+    - Collections regression protection (create / edit / delete)
+    """
+
+    def setUp(self):
+        self.area_cai = Area.objects.create(name='القاهرة_VP', code='VP_CAI', area_type='governorate')
+        self.brick_nasr = Area.objects.create(name='مدينة نصر_VP', code='VP_NASR', parent=self.area_cai, area_type='subarea')
+        self.area_alex = Area.objects.create(name='الإسكندرية_VP', code='VP_ALEX', area_type='governorate')
+        self.company_area = Area.objects.create(name='موردين مركزي_VP', code='VP_CORP', area_type='governorate', is_company_area=True)
+
+        self.super_role = Role.objects.get(name='superadmin')
+        self.manager_role = Role.objects.get(name='manager')
+        self.rep_role = Role.objects.get(name='rep')
+
+        self.admin = User.objects.create_superuser(
+            username='vp_admin', email='vp_admin@example.com', password='Password123!', role=self.super_role
+        )
+        self.manager = User.objects.create_user(
+            username='vp_manager', email='vp_manager@example.com', password='Password123!', role=self.manager_role
+        )
+        self.manager.assigned_areas.add(self.area_cai)
+
+        self.rep = User.objects.create_user(
+            username='vp_rep', email='vp_rep@example.com', password='Password123!', role=self.rep_role
+        )
+        self.rep.assigned_areas.add(self.area_cai, self.brick_nasr)
+
+        self.vault = Vault.objects.create(
+            name='خزنة اختبار المدفوعات', vault_type='cash', area=self.area_cai,
+            current_balance=Decimal('50000.00'), is_active=True
+        )
+        self.corp_supplier = Contact.objects.create(
+            name='مصنع ايفاكو المركزي', is_supplier=True, is_customer=False,
+            status='customer', area=self.company_area, created_by=self.admin
+        )
+        self.other_supplier = Contact.objects.create(
+            name='مورد الإسكندرية', is_supplier=True, is_customer=False,
+            status='customer', area=self.area_alex, created_by=self.admin
+        )
+        self.customer = Contact.objects.create(
+            name='صيدلية اختبار التحصيلات', is_customer=True, is_supplier=False,
+            status='customer', area=self.area_cai, brick=self.brick_nasr, created_by=self.admin
+        )
+
+    def test_vendorpayment_corporate_supplier_datascope_parity(self):
+        from accounts.scope_service import ScopeResolutionService
+
+        vp_corp = VendorPayment.objects.create(
+            serial_num=10037, supplier=self.corp_supplier, vault=self.vault,
+            amount=Decimal('12500.00'), payment_date=timezone.localdate(),
+            status='pending', created_by=None,
+        )
+        vp_alex = VendorPayment.objects.create(
+            serial_num=10099, supplier=self.other_supplier, vault=self.vault,
+            amount=Decimal('3000.00'), payment_date=timezone.localdate(),
+            status='pending', created_by=None,
+        )
+
+        # AREA-scoped manager sees corporate-supplier payment, NOT Alex supplier payment
+        mgr_qs = ScopeResolutionService.get_scoped_queryset(VendorPayment.objects.all(), self.manager, 'vendorpayment')
+        self.assertIn(vp_corp, mgr_qs)
+        self.assertNotIn(vp_alex, mgr_qs)
+
+        # OWN-scoped rep still sees ONLY own created_by records (unchanged)
+        rep_qs = ScopeResolutionService.get_scoped_queryset(VendorPayment.objects.all(), self.rep, 'vendorpayment')
+        self.assertNotIn(vp_corp, rep_qs)
+        self.assertNotIn(vp_alex, rep_qs)
+
+    def test_search_display_api_and_export_by_linked_transaction_serial(self):
+        import io
+        import openpyxl
+
+        acc = VendorAccount.get_or_create_for_supplier(self.corp_supplier)
+        acc.current_balance = Decimal('0.00')
+        acc.save(update_fields=['current_balance'])
+        vt = VendorTransaction.objects.create(
+            serial=50069, account=acc, transaction_type='debit', reason='purchase_payments',
+            transaction_date=timezone.localdate(), debit=Decimal('12500.00'), credit=Decimal('0.00'),
+            running_balance=Decimal('0.00'), description='purchase_payments #10037', created_by=self.admin,
+        )
+        vp = VendorPayment.objects.create(
+            serial_num=10037, supplier=self.corp_supplier, vault=self.vault,
+            amount=Decimal('12500.00'), payment_date=timezone.localdate(),
+            status='pending', debit_transaction=vt, created_by=self.admin,
+        )
+
+        c = Client()
+        c.force_login(self.admin)
+
+        # 1. Search by linked ledger serial '50069' and '#50069'
+        for q in ('50069', '#50069'):
+            resp = c.get(reverse('vendor_payments_list'), {'search': q})
+            self.assertEqual(resp.status_code, 200)
+            self.assertEqual([p.id for p in resp.context['payments']], [vp.id])
+            self.assertContains(resp, 'قيد #50069')
+
+        # 2. Smart search API finds payment by '50069'
+        api_resp = c.get(reverse('list_suggestions_api'), {'module': 'vendor_payments', 'q': '50069'})
+        self.assertEqual(api_resp.status_code, 200)
+        items = api_resp.json().get('results', [])
+        self.assertTrue(any('50069' in it['label'] and '10037' in it['label'] for it in items))
+
+        # 3. Vendor transactions list shows cross-link to payment #10037
+        vt_resp = c.get(reverse('vendor_transactions_list'), {'search': '50069'})
+        self.assertEqual(vt_resp.status_code, 200)
+        self.assertContains(vt_resp, 'سند #10037')
+
+        # 4. Vendor payments Excel export includes linked transaction serial and respects search
+        xl_resp = c.get(reverse('vendor_payments_export'), {'search': '50069'})
+        self.assertEqual(xl_resp.status_code, 200)
+        wb = openpyxl.load_workbook(io.BytesIO(xl_resp.content))
+        ws = wb.active
+        self.assertIsNone(ws.freeze_panes)
+        all_vals = [str(cell.value or '') for row in ws.iter_rows() for cell in row]
+        self.assertIn('#10037', all_vals)
+        self.assertIn('#50069', all_vals)
+
+    def test_edit_unlinked_imported_payment_prevents_double_debit(self):
+        acc = VendorAccount.get_or_create_for_supplier(self.corp_supplier)
+        acc.current_balance = Decimal('17500.00')
+        acc.save(update_fields=['current_balance'])
+        # Credit invoice of 30,000 + unlinked imported payment debit of 12,500 => net balance 17,500
+        VendorTransaction.objects.create(
+            serial=50001, account=acc, transaction_type='credit', reason='purchase',
+            transaction_date=timezone.localdate() - timedelta(days=5),
+            credit=Decimal('30000.00'), debit=Decimal('0.00'), running_balance=Decimal('30000.00'),
+            description='purchase #1', created_by=self.admin,
+        )
+        vt = VendorTransaction.objects.create(
+            serial=50069, account=acc, transaction_type='debit', reason='purchase_payments',
+            transaction_date=timezone.localdate(), debit=Decimal('12500.00'), credit=Decimal('0.00'),
+            running_balance=Decimal('17500.00'), description='purchase_payments #10037', created_by=self.admin,
+        )
+        vp = VendorPayment.objects.create(
+            serial_num=10037, supplier=self.corp_supplier, vault=self.vault,
+            amount=Decimal('12500.00'), payment_date=timezone.localdate(),
+            status='pending', debit_transaction=None, created_by=self.admin,
+        )
+
+        # Edit notes/date without changing amount -> must link existing VT 50069, NOT create a second VT!
+        TreasuryService.update_vendor_payment(
+            vp, self.admin, notes='مراجعة تاريخية', payment_date=timezone.localdate()
+        )
+        vp.refresh_from_db()
+        acc.refresh_from_db()
+        self.assertEqual(vp.debit_transaction_id, vt.id)
+        self.assertEqual(VendorTransaction.objects.filter(account=acc, reason='purchase_payments').count(), 1)
+        self.assertEqual(acc.current_balance, Decimal('17500.00'))
+        self.assertEqual(vp.status, 'pending')
+        self.assertEqual(VaultTransaction.objects.count(), 0)
+
+    def test_edit_unlinked_payment_rejects_ambiguous_candidates(self):
+        acc = VendorAccount.get_or_create_for_supplier(self.corp_supplier)
+        acc.current_balance = Decimal('0.00')
+        acc.save(update_fields=['current_balance'])
+        for ser in (50101, 50102):
+            VendorTransaction.objects.create(
+                serial=ser, account=acc, transaction_type='debit', reason='purchase_payments',
+                transaction_date=timezone.localdate(), debit=Decimal('5000.00'), credit=Decimal('0.00'),
+                running_balance=Decimal('0.00'), description='purchase_payments #10055', created_by=self.admin,
+            )
+        vp = VendorPayment.objects.create(
+            serial_num=10055, supplier=self.corp_supplier, vault=self.vault,
+            amount=Decimal('5000.00'), payment_date=timezone.localdate(),
+            status='pending', debit_transaction=None, created_by=self.admin,
+        )
+        with self.assertRaises(ValidationError):
+            TreasuryService.update_vendor_payment(vp, self.admin, notes='محاولة تعديل غامض')
+        vp.refresh_from_db()
+        self.assertIsNone(vp.debit_transaction_id)
+
+    def test_reconcile_vendor_payment_links_dry_run_apply_idempotency_and_invariants(self):
+        import io
+        from django.core.management import call_command
+
+        acc_corp = VendorAccount.get_or_create_for_supplier(self.corp_supplier)
+        acc_corp.current_balance = Decimal('20000.00')
+        acc_corp.save(update_fields=['current_balance'])
+        acc_other = VendorAccount.get_or_create_for_supplier(self.other_supplier)
+        acc_other.current_balance = Decimal('9000.00')
+        acc_other.save(update_fields=['current_balance'])
+
+        # 1. Valid deterministic pair (#10037 <-> #50069)
+        vt_match = VendorTransaction.objects.create(
+            serial=50069, account=acc_corp, transaction_type='debit', reason='purchase_payments',
+            transaction_date=timezone.localdate(), debit=Decimal('12500.00'), credit=Decimal('0.00'),
+            running_balance=Decimal('20000.00'), description='purchase_payments #10037', created_by=self.admin,
+        )
+        vp_match = VendorPayment.objects.create(
+            serial_num=10037, supplier=self.corp_supplier, vault=self.vault,
+            amount=Decimal('12500.00'), payment_date=timezone.localdate(),
+            status='pending', debit_transaction=None, created_by=self.admin,
+        )
+
+        # 2. Orphan #10000 (no VT at all)
+        vp_orphan = VendorPayment.objects.create(
+            serial_num=10000, supplier=self.other_supplier, vault=self.vault,
+            amount=Decimal('6500.00'), payment_date=timezone.localdate(),
+            status='pending', debit_transaction=None, created_by=self.admin,
+        )
+
+        # 3. Wrong amount candidate (should be rejected)
+        VendorTransaction.objects.create(
+            serial=50070, account=acc_corp, transaction_type='debit', reason='purchase_payments',
+            transaction_date=timezone.localdate(), debit=Decimal('999.00'), credit=Decimal('0.00'),
+            running_balance=Decimal('20000.00'), description='purchase_payments #10088', created_by=self.admin,
+        )
+        vp_wrong_amt = VendorPayment.objects.create(
+            serial_num=10088, supplier=self.corp_supplier, vault=self.vault,
+            amount=Decimal('1000.00'), payment_date=timezone.localdate(),
+            status='pending', debit_transaction=None, created_by=self.admin,
+        )
+
+        # 4. Wrong supplier candidate (should be rejected)
+        VendorTransaction.objects.create(
+            serial=50071, account=acc_other, transaction_type='debit', reason='purchase_payments',
+            transaction_date=timezone.localdate(), debit=Decimal('4000.00'), credit=Decimal('0.00'),
+            running_balance=Decimal('9000.00'), description='purchase_payments #10089', created_by=self.admin,
+        )
+        vp_wrong_sup = VendorPayment.objects.create(
+            serial_num=10089, supplier=self.corp_supplier, vault=self.vault,
+            amount=Decimal('4000.00'), payment_date=timezone.localdate(),
+            status='pending', debit_transaction=None, created_by=self.admin,
+        )
+
+        # DRY-RUN: zero DB modifications, zero audit logs
+        out_dry = io.StringIO()
+        call_command('reconcile_vendor_payment_links', stdout=out_dry)
+        dry_text = out_dry.getvalue()
+        self.assertIn('DRY-RUN', dry_text)
+        self.assertIn('#10037', dry_text)
+        self.assertIn('#50069', dry_text)
+        self.assertIn('#10000', dry_text)
+        self.assertIn('amount mismatch', dry_text)
+        self.assertIn('supplier mismatch', dry_text)
+        vp_match.refresh_from_db()
+        self.assertIsNone(vp_match.debit_transaction_id)
+        self.assertFalse(SecurityAuditLog.objects.filter(action_type='VENDOR_PAYMENT_LINKS_RECONCILED').exists())
+
+        # APPLY: links ONLY vp_match -> vt_match; balances, statuses, vault txs, orphan untouched
+        out_apply = io.StringIO()
+        call_command('reconcile_vendor_payment_links', '--apply', stdout=out_apply)
+        vp_match.refresh_from_db()
+        vp_orphan.refresh_from_db()
+        vp_wrong_amt.refresh_from_db()
+        vp_wrong_sup.refresh_from_db()
+        acc_corp.refresh_from_db()
+        acc_other.refresh_from_db()
+        self.vault.refresh_from_db()
+
+        self.assertEqual(vp_match.debit_transaction_id, vt_match.id)
+        self.assertEqual(vp_match.status, 'pending')
+        self.assertIsNone(vp_orphan.debit_transaction_id)
+        self.assertEqual(vp_orphan.status, 'pending')
+        self.assertIsNone(vp_wrong_amt.debit_transaction_id)
+        self.assertIsNone(vp_wrong_sup.debit_transaction_id)
+        self.assertEqual(acc_corp.current_balance, Decimal('20000.00'))
+        self.assertEqual(acc_other.current_balance, Decimal('9000.00'))
+        self.assertEqual(self.vault.current_balance, Decimal('50000.00'))
+        self.assertEqual(VaultTransaction.objects.count(), 0)
+        self.assertTrue(SecurityAuditLog.objects.filter(action_type='VENDOR_PAYMENT_LINKS_RECONCILED').exists())
+
+        # IDEMPOTENCY: second --apply links 0 records
+        out_second = io.StringIO()
+        call_command('reconcile_vendor_payment_links', '--apply', stdout=out_second)
+        self.assertIn('linked 0 VendorPayment', out_second.getvalue())
+
+    def test_collections_lifecycle_regression_unaffected(self):
+        # Create -> Edit -> Delete (reversal)
+        col = CollectionService.record_collection(
+            customer=self.customer, vault=self.vault, amount=Decimal('500.00'),
+            user=self.admin, payment_method='cash', notes='اختبار تحصيل'
+        )
+        self.vault.refresh_from_db()
+        self.assertEqual(self.vault.current_balance, Decimal('50500.00'))
+        self.assertTrue(VaultTransaction.objects.filter(reference_type='customer_collection', reference_id=col.serial_num).exists())
+
+        CollectionService.update_collection(col, self.admin, amount=Decimal('650.00'), reason='تصحيح مبلغ')
+        self.vault.refresh_from_db()
+        self.assertEqual(self.vault.current_balance, Decimal('50650.00'))
+
+        CollectionService.reverse_collection(col, self.admin, reason='حذف اختباري', action_label='delete')
+        col.refresh_from_db()
+        self.vault.refresh_from_db()
+        self.assertTrue(col.is_reversed)
+        self.assertEqual(self.vault.current_balance, Decimal('50000.00'))

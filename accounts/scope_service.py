@@ -847,7 +847,8 @@ class ScopeResolutionService:
                 return queryset.filter(
                     Q(created_by=user) |
                     Q(supplier__brick__in=user_bricks) |
-                    Q(supplier__area__in=user_bricks)
+                    Q(supplier__area__in=user_bricks) |
+                    Q(supplier__area__is_company_area=True)
                 ).distinct()
             elif scope == 'area':
                 if not managed_areas.exists():
@@ -855,7 +856,8 @@ class ScopeResolutionService:
                 return queryset.filter(
                     Q(created_by__in=managed_subordinates) |
                     Q(supplier__brick__in=managed_areas) |
-                    Q(supplier__area__in=managed_areas)
+                    Q(supplier__area__in=managed_areas) |
+                    Q(supplier__area__is_company_area=True)
                 ).distinct()
             return queryset.filter(created_by__in=managed_subordinates).distinct()
 

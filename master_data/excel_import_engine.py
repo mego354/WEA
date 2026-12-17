@@ -30,7 +30,7 @@ from django.http import HttpResponse
 from django.utils import timezone
 
 from accounts.services import AuditLogService
-from master_data.excel_utils import apply_safe_freeze_panes, sanitize_excel_cell
+from master_data.excel_utils import configure_excel_sheet_view, sanitize_excel_cell
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_IMPORT_ROWS = 5000
@@ -255,7 +255,7 @@ class BaseExcelImporter:
 
         ws.row_dimensions[1].height = 28
         ws.row_dimensions[2].height = 22
-        apply_safe_freeze_panes(ws, 'A2', is_first_sheet=True)
+        configure_excel_sheet_view(ws, is_first_sheet=True)
 
         # --- Sheet 2: Instructions ---
         ws2 = wb.create_sheet(title='التعليمات')

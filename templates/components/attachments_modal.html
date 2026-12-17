@@ -32,10 +32,26 @@
         </div>
         <div class="p-4 space-y-4 max-h-[75vh] overflow-y-auto">
             <div id="erp-att-modal-upload-wrap" class="hidden">
-                <form id="erp-att-modal-upload-form" method="POST" enctype="multipart/form-data" class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300">
+                <form id="erp-att-modal-upload-form" method="POST" enctype="multipart/form-data" data-erp-uploader="1" data-max-mb="10" class="p-3 rounded-xl bg-slate-50 border border-dashed border-slate-300 space-y-2.5">
                     {% csrf_token %}
-                    <input type="file" name="attachments" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf" class="text-xs text-slate-700 flex-1" required>
-                    <button type="submit" class="px-3.5 py-1.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-lg transition-colors">رفع</button>
+                    <div class="flex flex-wrap items-center justify-between gap-2">
+                        <div class="flex flex-wrap items-center gap-2">
+                            <label class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-[#27bebe] text-slate-700 text-xs font-bold rounded-lg cursor-pointer transition-colors">
+                                <span class="material-symbols-outlined text-sm text-[#27bebe]">upload_file</span>
+                                <span>اختيار ملف / معرض</span>
+                                <input type="file" name="attachments" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf" data-erp-file-input="1" class="hidden">
+                            </label>
+                            <button type="button"
+                                    data-erp-camera-trigger="1"
+                                    class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold rounded-lg cursor-pointer transition-colors">
+                                <span class="material-symbols-outlined text-sm">photo_camera</span>
+                                <span>التقاط بالكاميرا</span>
+                            </button>
+                            <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" data-erp-camera-input="1" class="hidden">
+                        </div>
+                        <button type="submit" class="px-3.5 py-1.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-lg transition-colors">رفع</button>
+                    </div>
+                    <div class="attachment-preview-list flex flex-wrap gap-1.5"></div>
                 </form>
             </div>
             <div id="erp-att-modal-list" class="space-y-2 text-xs text-slate-500">جاري التحميل...</div>
@@ -93,8 +109,20 @@ async function openAttachmentsModal(modelKey, objectId, titleText) {
             if (data.can_upload) {
                 uploadWrap.classList.remove('hidden');
                 uploadForm.action = data.upload_url;
+                if (window.ERPAttachmentUploader) {
+                    window.ERPAttachmentUploader.bindUploaderWidget(uploadForm);
+                    window.ERPAttachmentUploader.clearUploader(uploadForm);
+                }
                 uploadForm.onsubmit = async function(ev) {
                     ev.preventDefault();
+                    const primaryInput = uploadForm.querySelector('[data-erp-file-input]');
+                    const camInput = uploadForm.querySelector('[data-erp-camera-input]');
+                    const hasFiles = (primaryInput && primaryInput.files && primaryInput.files.length > 0) ||
+                                     (camInput && camInput.getAttribute('name') && camInput.files && camInput.files.length > 0);
+                    if (!hasFiles) {
+                        if (window.ERPToast) window.ERPToast.error('يرجى اختيار ملف أو التقاط صورة قبل الرفع.');
+                        return;
+                    }
                     const submitBtn = uploadForm.querySelector('button[type="submit"]');
                     if (submitBtn) submitBtn.disabled = true;
                     try {
@@ -104,6 +132,7 @@ async function openAttachmentsModal(modelKey, objectId, titleText) {
                         try { upJson = await upRes.json(); } catch (_) {}
                         if (upRes.ok && upJson.success) {
                             uploadForm.reset();
+                            if (window.ERPAttachmentUploader) window.ERPAttachmentUploader.clearUploader(uploadForm);
                             openAttachmentsModal(modelKey, objectId, titleText);
                         } else {
                             if (window.ERPToast) window.ERPToast.error(upJson.error || 'فشل رفع المرفق');

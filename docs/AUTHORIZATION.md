@@ -154,14 +154,14 @@ if not can_user_access_object(request.user, visit, 'edit'):
 | Contact Directory | All Areas | Assigned Main Area | All Areas | Assigned Brick(s) |
 | Visit Creation (Unplanned) | Yes | Yes (Auto-approved, Atomic start) | If granted (Auto-approved, Atomic start) | Own (Assigned Brick, Auto-approved, Atomic start) |
 | Visit Planning & Bulk Plans | Yes | Subordinates (Auto-approved) | If granted | Own (Assigned Brick, Pending manager approval) |
-| Visit & Plan Approval | Yes | Subordinates in Main Area (Not Self) | No | No |
+| Visit & Plan Approval | Yes | Subordinates & Own in Main Area (`activities:visits/approve`) | No | No |
 | Visit Deletion (Any Stage) | Yes | If granted (`activities:visits/delete`) | If granted (`activities:visits/delete`) | Own Scoped (If granted `activities:visits/delete`) |
 | Visit Questionnaire Answers Edit | Yes | Own Created Only (`activities:visits/edit_answers`) | Own Created Only (`activities:visits/edit_answers`) | Own Created Only (`activities:visits/edit_answers`) |
 | GPS Distance Bypass (3 Independent Gates) | Yes (`bypass_gps_start_unplanned`, `bypass_gps_start_planned`, `bypass_gps_end`) | Yes (All 3 seeded; configurable in Role Settings) | No | No (`rep_bypass_gps` custom role has `is_super=False` + medical-rep scope + all 3 GPS bypass permissions) |
 | GPS Suspicious / Fake Location Visibility & Filter | Yes (`activities:visits/view_gps_suspicion`) | If granted (`activities:visits/view_gps_suspicion`) | If granted (`activities:visits/view_gps_suspicion`) | No (never exposed to rep without permission) |
 | Agreement Creation & Edit | Yes | Subordinates (`activities:agreements/create`, `_edit`) | If granted | Own (Assigned Brick) |
 | Agreement Deletion | Yes (`activities:agreements/delete`) | Subordinates | If granted | Own |
-| Agreement Completion (`done`) | Yes (`activities:agreements/approve`) | Subordinates (Not Self) | No | No |
+| Agreement Completion (`done`) | Yes (`activities:agreements/approve`) | Subordinates & Own in Main Area | No | No |
 | Sales Order Creation | Yes | Yes (Immediate stock deduction + customer debit) | If granted | Own Warehouse |
 | Sales Order Edit | Yes (`sales:orders/edit`) | Subordinates (Blocked if collections exist) | No | Own (Blocked if collections exist) |
 | Sales Order Deletion | Yes (`sales:orders/delete`) | If granted (Blocked if collections exist) | If granted | No |
@@ -237,7 +237,7 @@ if not can_user_access_object(request.user, visit, 'edit'):
   - `inventory:memos/edit` — تعديل إذن مخزني يدوي (`workflow`, manual standalone memos only)
   - `inventory:memos/reverse` — عكس وإلغاء إذن مخزني يدوي (`workflow`, manual standalone memos only)
   - `inventory:memos/delete` — حذف إذن مخزني يدوي وعكس أثره (`delete`, manual standalone memos only)
-- **Additional Scope Models**: `ScopeResolutionService` explicitly handles `contactaddress`, `contactactivity`, `stocklot`, `productlot`, `vendoraccount`, and `vendortransaction` (preserving corporate supplier visibility where `area.is_company_area=True`). Legacy `RoleTag` `customers:customers/bypassLocation` bypass has been removed in favor of the 3 stage-specific GPS bypass permissions.
+- **Additional Scope Models**: `ScopeResolutionService` explicitly handles `contactaddress`, `contactactivity`, `stocklot`, `productlot`, `vendoraccount`, `vendorpayment`, and `vendortransaction` (preserving corporate supplier visibility where `area.is_company_area=True` across `BRICK` and `AREA` scopes while keeping `OWN` scope strictly `created_by=user`). Legacy `RoleTag` `customers:customers/bypassLocation` bypass has been removed in favor of the 3 stage-specific GPS bypass permissions.
 
 
 ## Authorization & Data-Scope Updates (Manage Scope, Contact Links, Financial Split & Admin Protection)

@@ -107,6 +107,8 @@
                 {% if selected_total_max %}<input type="hidden" name="total_max" value="{{ selected_total_max }}">{% endif %}
                 {% if selected_remaining_min %}<input type="hidden" name="remaining_min" value="{{ selected_remaining_min }}">{% endif %}
                 {% if selected_remaining_max %}<input type="hidden" name="remaining_max" value="{{ selected_remaining_max }}">{% endif %}
+                {% if selected_discount_pct_min %}<input type="hidden" name="discount_pct_min" value="{{ selected_discount_pct_min }}">{% endif %}
+                {% if selected_discount_pct_max %}<input type="hidden" name="discount_pct_max" value="{{ selected_discount_pct_max }}">{% endif %}
                 {% if selected_financial_status %}<input type="hidden" name="financial_status" value="{{ selected_financial_status }}">{% endif %}
                 {% if selected_has_returns %}<input type="hidden" name="has_returns" value="{{ selected_has_returns }}">{% endif %}
                 <input type="text" name="search" value="{{ search_query }}" data-smart-search-module="sales_orders" placeholder="البحث برقم الطلب، المسلسل، أو اسم العميل..."
@@ -346,6 +348,21 @@
                     </div>
                     <div>
                         <input type="number" step="0.01" name="remaining_max" value="{{ selected_remaining_max|default:'' }}" placeholder="إلى متبقي..."
+                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-brand-500">
+                    </div>
+                </div>
+            </div>
+
+            <!-- Total Discount Percentage Range -->
+            <div>
+                <label class="block font-bold text-slate-700 mb-2">نطاق نسبة الخصم الإجمالي (%)</label>
+                <div class="grid grid-cols-2 gap-2">
+                    <div>
+                        <input type="number" min="0" max="100" step="0.01" name="discount_pct_min" value="{{ selected_discount_pct_min|default:'' }}" placeholder="من (%)"
+                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-brand-500">
+                    </div>
+                    <div>
+                        <input type="number" min="0" max="100" step="0.01" name="discount_pct_max" value="{{ selected_discount_pct_max|default:'' }}" placeholder="إلى (%)"
                                class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-brand-500">
                     </div>
                 </div>

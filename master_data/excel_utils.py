@@ -13,30 +13,24 @@ from django.db import transaction
 import openpyxl
 from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 from openpyxl.utils import get_column_letter
-from openpyxl.worksheet.views import Selection
+
 
 # Security: Characters that can trigger formula execution in spreadsheet software
 FORMULA_PREFIXES = ('=', '+', '-', '@', '\t', '\r')
 
 
-def apply_safe_freeze_panes(ws, cell_coord, is_first_sheet=False):
+def configure_excel_sheet_view(ws, is_first_sheet=False):
     """
-    Apply freeze_panes with valid, cross-version Excel OpenXML metadata.
+    Configure cross-version Excel sheetView metadata without freeze panes.
 
-    openpyxl 3.1.x sets `<pane ySplit=... topLeftCell=cell_coord activePane="bottomLeft" state="frozen"/>`
-    while leaving `<selection pane="bottomLeft" activeCell="A1" sqref="A1"/>` (inside the frozen top pane)
-    and omitting `sheetView.topLeftCell="A1"`. Under RTL (`rightToLeft="1"`) and merged banner rows,
-    different Excel builds misinterpret that invalid selection and freeze/scroll inconsistently.
+    - Marks only the first worksheet tab as selected (`tabSelected=True`) so Excel
+      never opens multi-sheet workbooks with all tabs grouped.
+    - Never sets `freeze_panes`, `<pane>`, or split selections so generated `.xlsx`
+      files open reliably across older and newer Excel versions.
     """
     sv = ws.views.sheetView[0]
     sv.tabSelected = True if is_first_sheet else None
-    if not cell_coord:
-        return
-
-    ws.freeze_panes = cell_coord
-    sv.topLeftCell = "A1"
-    active_pane = sv.pane.activePane if getattr(sv, 'pane', None) and sv.pane.activePane else "bottomLeft"
-    sv.selection = [Selection(pane=active_pane, activeCell=cell_coord, sqref=cell_coord)]
+    ws.freeze_panes = None
 
 
 def sanitize_excel_cell(val):
@@ -155,7 +149,7 @@ def export_to_excel_response(
         cell.alignment = header_alignment
         cell.border = cell_border
     ws.row_dimensions[header_row_idx].height = 28
-    apply_safe_freeze_panes(ws, f"A{header_row_idx + 1}", is_first_sheet=True)
+    configure_excel_sheet_view(ws, is_first_sheet=True)
 
     # Write Data Rows
     row_idx = header_row_idx + 1
@@ -636,7 +630,7 @@ def export_multisheet_excel_response(
 
             for col_idx, width_val in enumerate(col_widths, start=1):
                 ws.column_dimensions[get_column_letter(col_idx)].width = max(12, min(width_val, 50))
-            apply_safe_freeze_panes(ws, "A4", is_first_sheet=(idx == 1))
+            configure_excel_sheet_view(ws, is_first_sheet=(idx == 1))
             ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
             ws.page_setup.paperSize = ws.PAPERSIZE_A4
             ws.sheet_properties.pageSetUpPr.fitToPage = True
@@ -656,6 +650,7 @@ def export_multisheet_excel_response(
             c5.alignment = Alignment(horizontal="right", vertical="center", wrap_text=True)
             ws.row_dimensions[5].height = 32
             ws.column_dimensions['A'].width = 72
+            configure_excel_sheet_view(ws, is_first_sheet=(idx == 1))
             ws.page_setup.orientation = ws.ORIENTATION_LANDSCAPE
             ws.page_setup.paperSize = ws.PAPERSIZE_A4
             continue
@@ -677,7 +672,7 @@ def export_multisheet_excel_response(
             ws.row_dimensions[4].height = 8
             header_row_idx = 5
 
-        # Optional top summary table (legacy external callers only; never breaks freeze_panes)
+        # Optional top summary table (legacy external callers only)
         top_summary = spec.get('top_summary_table')
         if top_summary and top_summary.get('columns'):
             ts_cols = top_summary['columns']
@@ -714,9 +709,7 @@ def export_multisheet_excel_response(
             cell.border = header_border
         ws.row_dimensions[header_row_idx].height = 28
 
-        # Freeze ONLY when header sits near top of sheet so detailed data is never hidden
-        if header_row_idx <= 8:
-            apply_safe_freeze_panes(ws, f"A{header_row_idx + 1}", is_first_sheet=(idx == 1))
+        configure_excel_sheet_view(ws, is_first_sheet=(idx == 1))
 
         _ms_align_cache = {}
 

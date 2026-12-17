@@ -87,13 +87,22 @@
                     <label for="logo_input" class="absolute inset-0 bg-slate-900/35 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">
                         <span class="material-symbols-outlined text-white text-3xl">photo_camera</span>
                     </label>
-                    <input type="file" id="logo_input" name="logo" accept="image/*" class="hidden" onchange="previewCompanyLogo(this)">
+                    <input type="file" id="logo_input" name="logo" accept="image/jpeg,image/png,image/webp" class="hidden" onchange="previewCompanyLogo(this)">
+                    <input type="file" id="logo_camera_input" accept="image/jpeg,image/png,image/webp" capture="environment" class="hidden">
                 </div>
-                <label for="logo_input" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg cursor-pointer transition-colors">
-                    <span class="material-symbols-outlined text-sm text-brand-600">photo_camera</span>
-                    <span>اختيار شعار جديد</span>
-                </label>
-                <span id="logoSelectedName" class="text-[11px] text-slate-400">اضغط حفظ لتطبيق الشعار الجديد</span>
+                <div class="flex flex-wrap items-center justify-center gap-2">
+                    <label for="logo_input" class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-lg cursor-pointer transition-colors">
+                        <span class="material-symbols-outlined text-sm text-brand-600">upload_file</span>
+                        <span>اختيار ملف / معرض</span>
+                    </label>
+                    <button type="button"
+                            onclick="window.ERPAttachmentUploader ? window.ERPAttachmentUploader.openSingleImageCamera('logo_camera_input', 'logo_input', { maxMb: 10 }) : document.getElementById('logo_camera_input').click()"
+                            class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-lg cursor-pointer transition-colors">
+                        <span class="material-symbols-outlined text-sm">photo_camera</span>
+                        <span>التقاط بالكاميرا</span>
+                    </button>
+                </div>
+                <span id="logoSelectedName" class="text-[11px] text-slate-400">JPG, PNG, WEBP • بحد أقصى 10 MB — اضغط حفظ لتطبيق الشعار الجديد</span>
             </div>
 
             <!-- Save Button -->
@@ -130,5 +139,10 @@ function previewCompanyLogo(input) {
         reader.readAsDataURL(file);
     }
 }
+document.addEventListener('DOMContentLoaded', function() {
+    if (window.ERPAttachmentUploader) {
+        window.ERPAttachmentUploader.bindSingleImageCamera('logo_camera_input', 'logo_input', { maxMb: 10 });
+    }
+});
 </script>
 {% endblock %}

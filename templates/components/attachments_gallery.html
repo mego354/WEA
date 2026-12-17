@@ -7,15 +7,29 @@
             <span>المرفقات والمستندات ({{ erp_attachments|length }})</span>
         </h3>
         {% if can_upload|default:True %}
-        <form method="POST" action="{% url 'erp_attachment_upload' model_key target_obj.pk %}" enctype="multipart/form-data" class="inline-flex items-center gap-2">
-            {% csrf_token %}
-            <input type="hidden" name="next" value="{{ request.get_full_path }}">
-            <label class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs">
-                <span class="material-symbols-outlined text-sm">upload_file</span>
-                <span>إضافة مرفق</span>
-                <input type="file" name="attachments" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf" class="hidden" onchange="this.form.submit()">
-            </label>
-        </form>
+        <div class="inline-flex flex-wrap items-center gap-2">
+            <form method="POST" action="{% url 'erp_attachment_upload' model_key target_obj.pk %}" enctype="multipart/form-data" class="inline-flex items-center">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <label class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-[#27bebe] text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs">
+                    <span class="material-symbols-outlined text-sm text-[#27bebe]">upload_file</span>
+                    <span>اختيار ملف / معرض</span>
+                    <input type="file" name="attachments" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf" class="hidden" onchange="if(this.files && this.files.length){this.form.submit();}">
+                </label>
+            </form>
+            <form method="POST" action="{% url 'erp_attachment_upload' model_key target_obj.pk %}" enctype="multipart/form-data" class="inline-flex items-center">
+                {% csrf_token %}
+                <input type="hidden" name="next" value="{{ request.get_full_path }}">
+                <button type="button"
+                        data-erp-camera-autosubmit="1"
+                        data-max-mb="10"
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs">
+                    <span class="material-symbols-outlined text-sm">photo_camera</span>
+                    <span>التقاط بالكاميرا</span>
+                </button>
+                <input type="file" name="attachments" accept="image/jpeg,image/png,image/webp" capture="environment" class="hidden" onchange="if(this.files && this.files.length){this.form.submit();}">
+            </form>
+        </div>
         {% endif %}
     </div>
 

@@ -102,19 +102,30 @@ def validate_uploaded_file(uploaded_file, *, allowed_extensions=None):
 
 def optimize_image_bytes(raw_bytes, mime_type):
     """
-    Optimizes oversized images (> 1.5 MB or > 2400px) without degrading readability.
-    Leaves small images and PDFs untouched.
+    Applies EXIF orientation transpose (so mobile camera photos never save rotated)
+    and optimizes oversized images (> 1.5 MB or > 2400px) without degrading readability.
+    Leaves unrotated small images and PDFs untouched.
     """
     if mime_type not in ALLOWED_IMAGE_MIMES:
         return raw_bytes
-    if len(raw_bytes) <= 1_500_000:
-        return raw_bytes
     try:
-        from PIL import Image
+        from PIL import Image, ImageOps
         img = Image.open(io.BytesIO(raw_bytes))
+        exif = img.getexif() if hasattr(img, 'getexif') else None
+        orientation = exif.get(274, 1) if exif else 1
+        needs_transpose = orientation != 1
+        is_oversized = len(raw_bytes) > 1_500_000 or max(img.size) > 2400
+
+        if not needs_transpose and not is_oversized:
+            return raw_bytes
+
+        if needs_transpose:
+            img = ImageOps.exif_transpose(img)
+
         max_dim = 2400
         if max(img.size) > max_dim:
             img.thumbnail((max_dim, max_dim), Image.Resampling.LANCZOS)
+
         out = io.BytesIO()
         if mime_type == 'image/png':
             img.save(out, format='PNG', optimize=True)
@@ -125,6 +136,8 @@ def optimize_image_bytes(raw_bytes, mime_type):
                 img = img.convert('RGB')
             img.save(out, format='JPEG', quality=85, optimize=True)
         optimized = out.getvalue()
+        if needs_transpose:
+            return optimized
         return optimized if len(optimized) < len(raw_bytes) else raw_bytes
     except Exception:
         return raw_bytes

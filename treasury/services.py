@@ -770,6 +770,50 @@ class TreasuryService:
     _UNSET = object()
 
     @staticmethod
+    def find_matching_unlinked_debit_transaction(payment: VendorPayment, account: VendorAccount = None, *, lock: bool = True):
+        """
+        Deterministically locate an existing unlinked VendorTransaction(reason='purchase_payments')
+        matching an unlinked VendorPayment by:
+          - Same supplier VendorAccount
+          - reason='purchase_payments', transaction_type='debit', is_reversed=False
+          - vendor_payment__isnull=True (not already linked to another payment)
+          - Exact '#<serial_num>' token in description (not a substring of a longer number)
+          - debit == payment.amount
+        Returns:
+          ('matched', VendorTransaction)   when exactly 1 unambiguous candidate matches
+          ('ambiguous', [VendorTransaction, ...]) when >1 candidates match
+          ('none', None)                   when 0 candidates match
+        """
+        import re
+
+        if not payment or not payment.serial_num:
+            return ('none', None)
+
+        if account is None:
+            account = VendorAccount.objects.filter(supplier_id=payment.supplier_id).first()
+            if account is None:
+                return ('none', None)
+
+        qs = VendorTransaction.objects.filter(
+            account=account,
+            reason='purchase_payments',
+            transaction_type='debit',
+            is_reversed=False,
+            vendor_payment__isnull=True,
+            debit=payment.amount,
+        ).order_by('id')
+        if lock:
+            qs = qs.select_for_update()
+
+        token_re = re.compile(rf'(?<!\d)#{int(payment.serial_num)}(?!\d)')
+        candidates = [tx for tx in qs if token_re.search(tx.description or '')]
+        if len(candidates) == 1:
+            return ('matched', candidates[0])
+        if len(candidates) > 1:
+            return ('ambiguous', candidates)
+        return ('none', None)
+
+    @staticmethod
     @transaction.atomic
     def update_vendor_payment(
         payment: VendorPayment,
@@ -998,6 +1042,20 @@ class TreasuryService:
 
         # 2. Roll back previous Settlement allocations on VendorInstallments
         debit_tx = payment.debit_transaction
+        if debit_tx is None:
+            match_status, matched = TreasuryService.find_matching_unlinked_debit_transaction(
+                payment, account=account, lock=True
+            )
+            if match_status == 'ambiguous':
+                cand_serials = ', '.join(f"#{tx.serial}" for tx in matched)
+                raise ValidationError(
+                    f"تعذر ربط سند الصرف #{payment.serial_num} تلقائياً لوجود أكثر من قيد مرشح غير مرتبط ({cand_serials}). "
+                    "يرجى مراجعة قيود المورد أو تشغيل أمر المطابقة قبل التعديل."
+                )
+            if match_status == 'matched':
+                debit_tx = matched
+                payment.debit_transaction = debit_tx
+
         if debit_tx is not None:
             existing_settlements = list(
                 Settlement.objects.filter(payment_transaction_id=debit_tx.id)
@@ -1242,6 +1300,18 @@ class TreasuryService:
         account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
 
         # 3. Restore exact VendorInstallment settlements linked to this payment's debit_transaction
+        if not payment.debit_transaction_id:
+            match_status, matched = TreasuryService.find_matching_unlinked_debit_transaction(
+                payment, account=account, lock=True
+            )
+            if match_status == 'ambiguous':
+                cand_serials = ', '.join(f"#{tx.serial}" for tx in matched)
+                raise ValidationError(
+                    f"تعذر عكس سند الصرف #{payment.serial_num} لوجود أكثر من قيد مرشح غير مرتبط ({cand_serials})."
+                )
+            if match_status == 'matched':
+                payment.debit_transaction = matched
+
         restored_installments = 0
         if payment.debit_transaction_id:
             settlements = list(
@@ -1264,7 +1334,7 @@ class TreasuryService:
         payment.reversed_at = now_dt
         payment.reversed_by = user
         payment.reversal_reason = clean_reason
-        payment.save(update_fields=['status', 'is_reversed', 'reversed_at', 'reversed_by', 'reversal_reason'])
+        payment.save(update_fields=['status', 'is_reversed', 'reversed_at', 'reversed_by', 'reversal_reason', 'debit_transaction'])
         TreasuryService.sync_vendor_due_balances(account)
 
         AuditLogService.log(

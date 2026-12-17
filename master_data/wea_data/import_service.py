@@ -1431,21 +1431,44 @@ class WeaImportService:
                 if tx['supplier'].id in va_by_sup
             ], batch_size=self.batch_size)
 
-            VendorPayment.objects.bulk_create([
-                VendorPayment(
-                    serial_num=vp['serial_num'],
-                    supplier=vp['supplier'],
-                    vault=vp['vault'],
-                    payment_date=vp['payment_date'],
-                    amount=vp['amount'],
-                    payment_method=vp['payment_method'],
-                    reference_number=vp['reference_number'],
-                    status=vp['status'],
-                    notes=vp['notes'],
-                    created_by=vp['created_by'],
+            # Deterministically map imported VendorTransactions (reason='purchase_payments')
+            # to their corresponding VendorPayment by (supplier_id, exact '#<serial>' token, debit amount).
+            # Ambiguous keys (multiple VTs for the same tuple) are marked None and never guessed.
+            vt_candidates_by_key = defaultdict(list)
+            for vt_obj in VendorTransaction.objects.filter(
+                reason='purchase_payments',
+                transaction_type='debit',
+                is_reversed=False,
+                vendor_payment__isnull=True,
+            ).select_related('account').only('id', 'account__supplier_id', 'debit', 'description'):
+                for tok in re.findall(r'(?<!\d)#(\d+)(?!\d)', vt_obj.description or ''):
+                    vt_candidates_by_key[(vt_obj.account.supplier_id, int(tok), vt_obj.debit)].append(vt_obj)
+
+            used_vt_ids = set()
+            vp_objs_to_create = []
+            for vp in vp_records:
+                match_key = (vp['supplier'].id, int(vp['serial_num']), vp['amount'])
+                cands = [t for t in vt_candidates_by_key.get(match_key, []) if t.id not in used_vt_ids]
+                matched_vt = cands[0] if len(cands) == 1 else None
+                if matched_vt is not None:
+                    used_vt_ids.add(matched_vt.id)
+                vp_objs_to_create.append(
+                    VendorPayment(
+                        serial_num=vp['serial_num'],
+                        supplier=vp['supplier'],
+                        vault=vp['vault'],
+                        payment_date=vp['payment_date'],
+                        amount=vp['amount'],
+                        payment_method=vp['payment_method'],
+                        reference_number=vp['reference_number'],
+                        status=vp['status'],
+                        notes=vp['notes'],
+                        debit_transaction=matched_vt,
+                        created_by=vp['created_by'],
+                    )
                 )
-                for vp in vp_records
-            ], batch_size=self.batch_size)
+
+            VendorPayment.objects.bulk_create(vp_objs_to_create, batch_size=self.batch_size)
 
         return {
             'source_files': [os.path.basename(f) for f in (va_path, vt_path, vp_path) if f],

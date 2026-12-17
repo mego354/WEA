@@ -941,6 +941,7 @@
     <!-- UNIFIED GLOBAL DELETE CONFIRMATION MODAL -->
     {% include 'components/confirm_delete_modal.html' %}
     {% include 'components/attachments_modal.html' %}
+    {% include 'components/camera_capture_modal.html' %}
     {% include 'components/pdf_export_modal.html' %}
     {% include 'components/row_action_menu.html' %}
     {% include 'components/toast_container.html' %}
@@ -1541,6 +1542,7 @@
         })();
     </script>
     {% endif %}
+    <script src="{% static 'js/attachment_uploader.js' %}"></script>
     {% block extra_js %}{% endblock %}
 </body>
 </html>

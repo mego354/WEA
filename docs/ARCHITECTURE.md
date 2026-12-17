@@ -122,7 +122,7 @@ erDiagram
    - Planned visits created via bulk planning (`is_planned=True`) require manager approval (`pending`) if creator lacks `activities:visits/approve`.
    - Date validation: Visits can only be started when `visit.date == timezone.localdate()`. Time fields and time setting have been completely removed.
    - Outcome and comments: `visit_outcome` and `feedback` removed from direct model fields; outcome is collected via Question #1 (`نتيجة الزيارة`) in every `VisitTemplate` and accessed via `visit.outcome_display`.
-   - GPS verification & forced bypass: Enforces `activities:visits/bypass_gps` for starting and ending visits outside tolerance (shown only when out of range or GPS unavailable); records separate forced GPS tracking (`gps_forced_start`, `gps_forced_end`) with audit logs.
+   - GPS verification & forced bypass: Enforces 3 independent stage-specific GPS bypass permissions (`activities:visits/bypass_gps_start_unplanned`, `activities:visits/bypass_gps_start_planned`, `activities:visits/bypass_gps_end`) via `LocationSettings.can_user_bypass_gps` and `verify_visit_location`; records separate forced GPS tracking (`gps_forced_start`, `gps_forced_end`) with audit logs.
    - Any-stage deletion: Authorized users holding `activities:visits/delete` within DataScope can delete visits at any lifecycle stage (`planned`, `started`, `finished`, `cancelled`), decoupled from `LocationSettings`, cleaning up linked `PlannedVisitItem`s, empty `VisitPlan`s, and unshared attachments while preserving snapshot + `ApprovalAuditLog` history in `SecurityAuditLog`.
    - Evidence photo capture completely removed: `location_photo`, `photo_captured_at`, and `activities:visits/evidence` removed across the application.
 
@@ -138,7 +138,7 @@ erDiagram
    - `SalesReturnOrder`: Strictly references eligible delivered/invoiced original sales order. Enforces `Returnable Quantity = Original Quantity - Previously Returned Quantity`.
    - Inward warehouse receipt differentiates between resalable stock (re-added to `InventoryStock` and `InventoryLot`) and damaged goods (documented in memo without sellable inventory inflation).
    - Financial settlement posts credit transaction decreasing customer outstanding balance in `CustomerAccount`.
-   - Anti-self-approval and POST-only action endpoints enforced.
+   - Permission-driven approval (with auto-approval for authorized approvers) and POST-only action endpoints enforced.
 
 7. **PurchaseOrder (`purchases.PurchaseOrder`) & PurchaseReturnOrder (`purchases.PurchaseReturnOrder`)**:
    - Pipeline: `pending` → `approved` → `picked` → `settled`.

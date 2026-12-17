@@ -388,3 +388,117 @@ class CloudflareR2StorageAndMediaHardeningTests(TestCase):
                 resp_dl = self.client.get(reverse('erp_attachment_download', args=[att_good.pk]))
                 self.assertEqual(resp_dl.status_code, 302)
                 self.assertIn('disp=True', resp_dl['Location'])
+
+
+class CameraUploadAndR2MediaHygieneTests(TestCase):
+    """
+    Phase 3 Regression Suite:
+    - Dual file/gallery + camera (`capture="environment"`) inputs across all 6 existing uploaders
+    - Excel import page remains untouched (no camera controls)
+    - EXIF orientation correction in `optimize_image_bytes`
+    - R2 uploads produce zero local files under `MEDIA_ROOT`
+    - Test runner isolates `MEDIA_ROOT` outside the repository `media/` directory
+    """
+
+    def setUp(self):
+        call_command('setup_permissions')
+        self.super_role = Role.objects.get(name='superadmin')
+        self.admin = User.objects.create_superuser(
+            username='cam_admin@wea.com', email='cam_admin@wea.com', password='Password123!', role=self.super_role
+        )
+        self.area = Area.objects.create(name='القاهرة كاميرا', code='CAI_CAM', area_type='governorate')
+        self.contact = Contact.objects.create(
+            name='عميل كاميرا', is_customer=True, is_supplier=True, status='customer',
+            area=self.area, created_by=self.admin,
+        )
+
+    def test_test_runner_isolates_media_root_outside_repo_media_dir(self):
+        from pathlib import Path
+        from django.conf import settings as django_settings
+
+        repo_media = (Path(django_settings.BASE_DIR) / 'media').resolve()
+        active_media = Path(django_settings.MEDIA_ROOT).resolve()
+        self.assertNotEqual(active_media, repo_media)
+
+    def test_exif_orientation_transposed_for_mobile_camera_jpeg(self):
+        from master_data.media_service import optimize_image_bytes
+
+        # Create a 20x10 landscape JPEG tagged with EXIF Orientation=6 (90° CW rotation -> 10x20 portrait)
+        img = Image.new('RGB', (20, 10), color=(255, 0, 0))
+        exif = img.getexif()
+        exif[274] = 6  # Orientation = Rotate 90 CW
+        buf = io.BytesIO()
+        img.save(buf, format='JPEG', exif=exif.tobytes())
+        raw_bytes = buf.getvalue()
+
+        out_bytes = optimize_image_bytes(raw_bytes, 'image/jpeg')
+        out_img = Image.open(io.BytesIO(out_bytes))
+        self.assertEqual(out_img.size, (10, 20))
+        out_exif = out_img.getexif()
+        self.assertEqual(out_exif.get(274, 1), 1)
+
+    def test_r2_backed_upload_creates_zero_local_media_files(self):
+        import os
+
+        storage = CloudflareR2Storage()
+        storage.bucket_name = 'wea-test-bucket'
+        fake = FakeS3Client()
+        storage._client = fake
+
+        with tempfile.TemporaryDirectory() as tmp_media:
+            with override_settings(MEDIA_ROOT=tmp_media), patch('master_data.media_service.default_storage', storage):
+                png = _make_valid_png_bytes()
+                uploaded = SimpleUploadedFile('camera_shot.png', png, content_type='image/png')
+                att, created = store_attachment(self.contact, uploaded, self.admin)
+                self.assertTrue(created)
+                self.assertIn(att.storage_key, fake.objects)
+                # Verify zero files created on local disk
+                local_files = []
+                for _root, _dirs, files in os.walk(tmp_media):
+                    local_files.extend(files)
+                self.assertEqual(local_files, [])
+
+    def test_upload_templates_expose_dual_file_and_camera_inputs_and_exclude_excel_import(self):
+        self.client.force_login(self.admin)
+
+        # 1. Shared transaction uploader (collection_create uses attachments_uploader.html + global camera modal)
+        resp_col = self.client.get(reverse('collection_create'))
+        self.assertEqual(resp_col.status_code, 200)
+        self.assertContains(resp_col, 'id="erp-camera-modal"')
+        self.assertContains(resp_col, 'id="erp-cam-video"')
+        self.assertContains(resp_col, 'data-erp-file-input="1"')
+        self.assertContains(resp_col, 'data-erp-camera-trigger="1"')
+        self.assertContains(resp_col, 'data-erp-camera-input="1"')
+        self.assertContains(resp_col, 'capture="environment"')
+        self.assertContains(resp_col, 'static/js/attachment_uploader.js')
+
+        # 2. Contact attachments tab (live camera modal auto-submit + fallback input)
+        resp_contact = self.client.get(reverse('contact_detail', args=[self.contact.pk]), {'tab': 'attachments'})
+        self.assertEqual(resp_contact.status_code, 200)
+        self.assertContains(resp_contact, 'accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf"')
+        self.assertContains(resp_contact, 'data-erp-camera-autosubmit="1"')
+        self.assertContains(resp_contact, 'capture="environment"')
+
+        # 3. Product form (no image/gif, 10 MB limit, live camera trigger + fallback input)
+        resp_prod = self.client.get(reverse('product_create'))
+        self.assertEqual(resp_prod.status_code, 200)
+        self.assertNotContains(resp_prod, 'image/gif')
+        self.assertContains(resp_prod, '10 ميجابايت')
+        self.assertContains(resp_prod, "openSingleImageCamera('thumbnail_camera_input', 'thumbnail_input'")
+        self.assertContains(resp_prod, 'id="thumbnail_camera_input"')
+        self.assertContains(resp_prod, 'capture="environment"')
+
+        # 4. Branding settings (strict image formats + live camera trigger + fallback input)
+        resp_brand = self.client.get(reverse('branding_settings'))
+        self.assertEqual(resp_brand.status_code, 200)
+        self.assertNotContains(resp_brand, 'accept="image/*"')
+        self.assertContains(resp_brand, "openSingleImageCamera('logo_camera_input', 'logo_input'")
+        self.assertContains(resp_brand, 'id="logo_camera_input"')
+        self.assertContains(resp_brand, 'capture="environment"')
+
+        # 5. Excel import page MUST NOT have camera capture on its .xlsx input
+        resp_xl = self.client.get(reverse('excel_import', args=['contacts']))
+        self.assertEqual(resp_xl.status_code, 200)
+        self.assertContains(resp_xl, 'accept=".xlsx"')
+        # Ensure the excel_file input does not use capture
+        self.assertNotRegex(resp_xl.content.decode('utf-8'), r'name="excel_file"[^>]*capture=')
