@@ -10,11 +10,19 @@ class Vault(models.Model):
     VAULT_TYPES = [
         ('cash', 'خزينة نقدية (Cash Safe)'),
         ('bank', 'حساب بنكي (Bank Account)'),
+        ('wallet', 'محفظة إلكترونية / إنستاباي (Wallet / InstaPay)'),
     ]
 
     serial_num = models.PositiveIntegerField(unique=True, verbose_name="رقم الخزنة")
     name = models.CharField(max_length=150, unique=True, verbose_name="اسم الخزنة / الحساب")
     vault_type = models.CharField(max_length=20, choices=VAULT_TYPES, default='cash', verbose_name="نوع الخزنة")
+    bank_name = models.CharField(max_length=100, blank=True, default='', verbose_name="اسم البنك / المزود")
+    account_number = models.CharField(max_length=80, blank=True, default='', verbose_name="رقم الحساب / المحفظة")
+    iban = models.CharField(max_length=50, blank=True, default='', verbose_name="رقم الآيبان (IBAN)")
+    gl_account = models.ForeignKey(
+        'accounting.Account', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='vaults', verbose_name="الحساب المحاسبي المرتبط"
+    )
     assigned_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="assigned_vaults", verbose_name="المسئول / المندوب الحائز للعهدة")
     is_rep_vault = models.BooleanField(default=False, verbose_name="خزنة عهدة مندوب")
     area = models.ForeignKey('master_data.Area', on_delete=models.SET_NULL, null=True, blank=True, related_name="vaults", verbose_name="المنطقة الجغرافية / الفرع")
@@ -73,6 +81,7 @@ class VendorTransaction(models.Model):
 
     REASONS = [
         ('purchase', 'فاتورة مشتريات'),
+        ('expense_bill', 'فاتورة مصروفات/خدمات مورد'),
         ('purchase_payments', 'سداد نقدي للمورد'),
         ('purchase_returns', 'مردودات مشتريات'),
         ('settlement', 'تسوية حساب'),

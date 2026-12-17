@@ -48,6 +48,23 @@ TARGET_MODEL_APP_MAP = {
     'role': ('accounts', 'Role'),
     'salestarget': ('reports', 'SalesTarget'),
     'coachingevaluation': ('reports', 'CoachingEvaluation'),
+    # HR
+    'employee': ('hr', 'Employee'),
+    'leavebalance': ('hr', 'LeaveBalance'),
+    'leaverequest': ('hr', 'LeaveRequest'),
+    'attendancerecord': ('hr', 'AttendanceRecord'),
+    'attendanceexceptionrequest': ('hr', 'AttendanceExceptionRequest'),
+    'meeting': ('hr', 'Meeting'),
+    'meetingattendance': ('hr', 'MeetingAttendance'),
+    'employeeadvance': ('hr', 'EmployeeAdvance'),
+    'employeeadjustment': ('hr', 'EmployeeAdjustment'),
+    'employeeincentiveaward': ('hr', 'EmployeeIncentiveAward'),
+    'payrollrun': ('hr', 'PayrollRun'),
+    'payrollentry': ('hr', 'PayrollEntry'),
+    'payrolldisbursement': ('hr', 'PayrollDisbursement'),
+    # Accounting
+    'expensevoucher': ('accounting', 'ExpenseVoucher'),
+    'vendorbill': ('accounting', 'VendorBill'),
 }
 
 

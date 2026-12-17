@@ -1,0 +1,202 @@
+{% extends 'layouts/base.html' %}
+{% block title %}الموظفون{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">الموظفون</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">دليل الموظفين</h1>
+      <p class="text-xs text-slate-500">إدارة ملفات العاملين، الفروع، الجداول، والعمليات الجماعية</p>
+    </div>
+    <div class="erp-hero-actions">
+      {% if can_export %}
+      <a href="{% url 'hr_employees_export' %}?search={{ search|urlencode }}&department={{ selected_dept|urlencode }}&status={{ selected_status|urlencode }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">
+        تصدير Excel
+      </a>
+      {% endif %}
+      {% if can_edit %}
+      <a href="{% url 'hr_employees_bulk_schedule' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-brand-200 bg-brand-50 hover:bg-brand-100 text-brand-700 text-xs font-bold">
+        <span class="material-symbols-outlined text-base">schedule</span> جداول العمل (جماعي)
+      </a>
+      {% endif %}
+      {% if can_create %}
+      <a href="{% url 'hr_employee_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">
+        <span class="material-symbols-outlined text-base">person_add</span> موظف جديد
+      </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Compact Search & Filter Drawer Trigger Toolbar -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <form method="GET" action="{% url 'hr_employees_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
+        {% if selected_dept %}<input type="hidden" name="department" value="{{ selected_dept }}">{% endif %}
+        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_employees" placeholder="بحث بكود الموظف أو الاسم أو الموبايل..."
+               class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+        <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
+      </form>
+      <div class="flex items-center gap-1.5 shrink-0">
+        {% if selected_dept or selected_status or search %}
+        <a href="{% url 'hr_employees_list' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100">مسح الفلاتر</a>
+        {% endif %}
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
+      </div>
+    </div>
+  </div>
+
+  {% include 'components/active_filters.html' %}
+
+  <!-- Slide-out Filter Drawer -->
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer">
+    <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
+        <h2 class="text-sm font-bold text-slate-900">تصفية دليل الموظفين</h2>
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
+        <span class="material-symbols-outlined text-xl">close</span>
+      </button>
+    </div>
+    <form method="GET" action="{% url 'hr_employees_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+        <div>
+          <label class="mat-like-label">القسم</label>
+          <select name="department" data-smart-select="true" class="mat-like-control">
+            <option value="">كل الأقسام</option>
+            {% for d in departments %}<option value="{{ d.id }}" {% if selected_dept == d.id|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الحالة الوظيفية</label>
+          <select name="status" class="mat-like-control">
+            <option value="">الكل</option>
+            {% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">تطبيق الفلتر</button>
+        <a href="{% url 'hr_employees_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-colors min-h-[40px] inline-flex items-center">إعادة تعيين</a>
+      </div>
+    </form>
+  </aside>
+
+  <!-- Bulk Action Bar -->
+  {% if can_change_branch or can_edit %}
+  <form id="emp-bulk-form" method="post" action="{% url 'hr_employees_bulk_action' %}" class="hidden bg-brand-50 border border-brand-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+    {% csrf_token %}
+    <div class="font-bold text-brand-900">تم تحديد <span id="emp-bulk-count">0</span> موظف</div>
+    <div class="flex flex-wrap items-center gap-2">
+      <select name="action" id="emp-bulk-action" class="rounded-xl border-slate-200 text-xs py-1.5">
+        {% if can_change_branch %}<option value="change_branch">تغيير الفرع المعين</option>{% endif %}
+        {% if can_edit %}<option value="change_schedule">تغيير جدول العمل</option>{% endif %}
+      </select>
+      {% if can_change_branch %}
+      <select name="assigned_branch" id="emp-bulk-branch" class="rounded-xl border-slate-200 text-xs py-1.5">
+        {% for br in all_branches %}<option value="{{ br.id }}">{{ br.name }}</option>{% endfor %}
+      </select>
+      {% endif %}
+      {% if can_edit %}
+      <select name="work_schedule" id="emp-bulk-sched" class="hidden rounded-xl border-slate-200 text-xs py-1.5">
+        {% for ws in all_schedules %}<option value="{{ ws.id }}">{{ ws.name }}</option>{% endfor %}
+      </select>
+      {% endif %}
+      <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-brand-600 text-white font-bold hover:bg-brand-700">تطبيق على المحدد</button>
+    </div>
+  </form>
+  {% endif %}
+
+  <!-- Desktop Table -->
+  <div class="hidden md:block bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+        <tr>
+          {% if can_change_branch or can_edit %}<th class="p-3 w-8"><input type="checkbox" id="emp-select-all" class="rounded border-slate-300"></th>{% endif %}
+          <th class="p-3 font-bold">الكود</th>
+          <th class="p-3 font-bold">الاسم</th>
+          <th class="p-3 font-bold">الفرع / المنطقة</th>
+          <th class="p-3 font-bold">الدور / المسمى</th>
+          <th class="p-3 font-bold">حساب ERP</th>
+          <th class="p-3 font-bold">الحالة</th>
+          {% if can_view_salary %}<th class="p-3 font-bold">الأساسي</th>{% endif %}
+          <th class="p-3 font-bold">ملف</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for emp in page_obj %}
+        <tr class="hover:bg-slate-50">
+          {% if can_change_branch or can_edit %}
+          <td class="p-3"><input type="checkbox" form="emp-bulk-form" name="employee_ids" value="{{ emp.pk }}" class="emp-cb rounded border-slate-300"></td>
+          {% endif %}
+          <td class="p-3 font-mono font-bold text-brand-700"><a href="{% url 'hr_employee_detail' emp.pk %}">{{ emp.employee_code }}</a></td>
+          <td class="p-3 font-bold text-slate-900">
+            <a href="{% url 'hr_employee_detail' emp.pk %}" class="hover:text-brand-600">{{ emp.full_name }}</a>
+            {% if emp.pk in active_leave_emp_ids %}<span class="mr-1 px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 border border-sky-200 text-[10px]">في إجازة</span>{% endif %}
+          </td>
+          <td class="p-3">{{ emp.assigned_branch.name|default:'-' }} <span class="text-slate-400">({{ emp.region.name|default:'-' }})</span></td>
+          <td class="p-3">
+            <div>{{ emp.job_title.title|default:'-' }}</div>
+            {% if emp.role %}<div class="text-[10px] text-slate-400">{{ emp.role.display_name }}</div>{% endif %}
+          </td>
+          <td class="p-3">{% if emp.user %}<span class="text-emerald-700 font-bold">{{ emp.user.username }}</span>{% else %}<span class="text-slate-400">بدون حساب</span>{% endif %}</td>
+          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if emp.employment_status == 'active' %}bg-emerald-50 text-emerald-700{% elif emp.employment_status == 'on_leave' %}bg-sky-50 text-sky-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ emp.get_employment_status_display }}</span></td>
+          {% if can_view_salary %}<td class="p-3 font-mono font-bold" dir="ltr">{{ emp.basic_salary|floatformat:2 }}</td>{% endif %}
+          <td class="p-3"><a href="{% url 'hr_employee_detail' emp.pk %}" class="text-brand-600 font-bold hover:underline">عرض</a></td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="p-6 text-center text-slate-400">لا يوجد موظفون مطابقون</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Mobile Cards -->
+  <div class="md:hidden space-y-2.5">
+    {% for emp in page_obj %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2">
+      <div class="flex items-start justify-between gap-2">
+        <div>
+          <a href="{% url 'hr_employee_detail' emp.pk %}" class="font-bold text-sm text-slate-900">{{ emp.full_name }}</a>
+          <div class="text-[11px] text-slate-400 font-mono">{{ emp.employee_code }} • {% if emp.job_title %}{{ emp.job_title.title }}{% elif emp.role %}{{ emp.role.display_name }}{% else %}-{% endif %}</div>
+        </div>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if emp.employment_status == 'active' %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-600{% endif %}">{{ emp.get_employment_status_display }}</span>
+      </div>
+      <div class="flex items-center justify-between text-xs text-slate-600 pt-1 border-t border-slate-100">
+        <span>الفرع: {{ emp.assigned_branch.name|default:'-' }}</span>
+        <a href="{% url 'hr_employee_detail' emp.pk %}" class="text-brand-600 font-bold">فتح الملف ←</a>
+      </div>
+    </div>
+    {% empty %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-400">لا يوجد موظفون مطابقون</div>
+    {% endfor %}
+  </div>
+
+  {% include 'components/pagination.html' %}
+</div>
+<script>
+(function(){
+  const form = document.getElementById('emp-bulk-form');
+  if (!form) return;
+  const allCb = document.getElementById('emp-select-all');
+  const cnt = document.getElementById('emp-bulk-count');
+  const act = document.getElementById('emp-bulk-action');
+  const brSel = document.getElementById('emp-bulk-branch');
+  const scSel = document.getElementById('emp-bulk-sched');
+  function refresh() {
+    const n = document.querySelectorAll('.emp-cb:checked').length;
+    cnt.textContent = n;
+    form.classList.toggle('hidden', n === 0);
+  }
+  if (allCb) allCb.addEventListener('change', () => { document.querySelectorAll('.emp-cb').forEach(c => c.checked = allCb.checked); refresh(); });
+  document.querySelectorAll('.emp-cb').forEach(c => c.addEventListener('change', refresh));
+  if (act) act.addEventListener('change', () => {
+    if (brSel) brSel.classList.toggle('hidden', act.value !== 'change_branch');
+    if (scSel) scSel.classList.toggle('hidden', act.value !== 'change_schedule');
+  });
+})();
+</script>
+{% endblock %}

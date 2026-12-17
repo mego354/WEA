@@ -24,6 +24,8 @@ MODULE_INFO = [
     {'key': 'treasury', 'name': 'الخزينة والمالية والمدفوعات', 'icon': 'payments'},
     {'key': 'catalog', 'name': 'دليل المنتجات والكتالوج', 'icon': 'category'},
     {'key': 'accounts', 'name': 'المستخدمين وإدارة الأدوار', 'icon': 'manage_accounts'},
+    {'key': 'accounting', 'name': 'الحسابات العامة والمصروفات', 'icon': 'account_balance'},
+    {'key': 'hr', 'name': 'الموارد البشرية والرواتب', 'icon': 'badge'},
 ]
 
 SCOPE_OPTIONS = [
@@ -1451,6 +1453,7 @@ def role_delete(request, pk):
 # ==========================================
 
 @login_required
+@require_super_admin()
 @require_permission('settings:auditLogs/view')
 def audit_logs_list(request):
     """
@@ -1563,6 +1566,7 @@ def audit_logs_list(request):
 
 
 @login_required
+@require_super_admin()
 @require_permission('settings:auditLogs/export')
 def audit_logs_export(request):
     """Export filtered SecurityAuditLog records to Excel."""
@@ -1621,6 +1625,7 @@ def audit_logs_export(request):
 
 
 @login_required
+@require_super_admin()
 @require_permission('settings:auditLogs/view')
 def audit_log_detail(request, pk):
     """JSON API endpoint returning comprehensive details and diffs for an audit entry."""

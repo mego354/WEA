@@ -98,6 +98,21 @@ def contact_relation_label(contact) -> str:
 # route_key -> (url_name, needs_pk, query_param_for_pk_or_none, extra_query_dict)
 DESTINATION_ROUTES: Dict[str, Tuple[str, bool, Optional[str], Optional[Dict[str, str]]]] = {
     'sales.order_detail': ('sales_order_detail', True, None, None),
+    'hr.employee_detail': ('hr_employee_detail', True, None, None),
+    'hr.my_profile': ('hr_my_profile', False, None, None),
+    'hr.leaves_list': ('hr_leaves_list', False, None, None),
+    'hr.attendance_list': ('hr_attendance_list', False, None, None),
+    'hr.meetings_list': ('hr_meetings_list', False, None, None),
+    'hr.meeting_detail': ('hr_meeting_detail', True, None, None),
+    'hr.advances_list': ('hr_advances_list', False, None, None),
+    'hr.adjustments_list': ('hr_adjustments_list', False, None, None),
+    'hr.targets_list': ('hr_targets_list', False, None, None),
+    'hr.company_lists': ('hr_company_lists', False, None, None),
+    'hr.payroll_detail': ('hr_payroll_detail', True, None, None),
+    'hr.payroll_list': ('hr_payroll_list', False, None, None),
+    'accounting.expenses_list': ('accounting_expenses_list', False, None, None),
+    'accounting.vendor_bills_list': ('accounting_expenses_list', False, None, {'tab': 'vendor_bills'}),
+    'accounting.dashboard': ('accounting_dashboard', False, None, None),
     'sales.orders_list': ('sales_orders_list', False, None, None),
     'sales.return_detail': ('sales_return_order_detail', True, None, None),
     'sales.returns_list': ('sales_return_orders_list', False, None, None),
@@ -226,6 +241,41 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     # Reports (2)
     'reports.target_assigned': 'performance.overview',
     'reports.coaching_evaluated': 'performance.detailed',
+    # HR
+    'hr.employee_created': 'hr.employee_detail',
+    'hr.employee_status_changed': 'hr.employee_detail',
+    'hr.salary_changed': 'hr.employee_detail',
+    'hr.branch_changed': 'hr.my_profile',
+    'hr.document_expiring': 'hr.employee_detail',
+    'hr.leave_requested': 'hr.leaves_list',
+    'hr.leave_approved': 'hr.leaves_list',
+    'hr.leave_rejected': 'hr.leaves_list',
+    'hr.leave_cancelled': 'hr.leaves_list',
+    'hr.leave_balance_adjusted': 'hr.my_profile',
+    'hr.attendance_exception_submitted': 'hr.attendance_list',
+    'hr.attendance_exception_approved': 'hr.attendance_list',
+    'hr.attendance_exception_rejected': 'hr.attendance_list',
+    'hr.attendance_corrected': 'hr.attendance_list',
+    'hr.attendance_late': 'hr.attendance_list',
+    'hr.meeting_scheduled': 'hr.meeting_detail',
+    'hr.meeting_updated': 'hr.meeting_detail',
+    'hr.meeting_cancelled': 'hr.meeting_detail',
+    'hr.meeting_reminder': 'hr.meeting_detail',
+    'hr.meeting_absent': 'hr.meetings_list',
+    'hr.advance_requested': 'hr.advances_list',
+    'hr.advance_approved': 'hr.advances_list',
+    'hr.advance_rejected': 'hr.advances_list',
+    'hr.advance_disbursed': 'hr.advances_list',
+    'hr.adjustment_created': 'hr.adjustments_list',
+    'hr.adjustment_approved': 'hr.adjustments_list',
+    'hr.incentive_applied_to_payroll': 'hr.targets_list',
+    'hr.payroll_approved': 'hr.payroll_detail',
+    'hr.payroll_paid': 'hr.my_profile',
+    # Accounting (4)
+    'accounting.expense_pending': 'accounting.expenses_list',
+    'accounting.expense_posted': 'accounting.expenses_list',
+    'accounting.expense_reversed': 'accounting.expenses_list',
+    'accounting.vendor_bill_posted': 'accounting.vendor_bills_list',
     # System
     'system.test_push': 'notifications.inbox',
 }
@@ -743,6 +793,94 @@ def build_arabic_notification(
         eval_date = getattr(target_obj, 'date', '')
         title = "تسجيل تقييم توجيه ميداني جديد"
         body = f"سجّل {actor_name} تقييم زيارة مشتركة بدرجة إجمالية {score}/10 بتاريخ {eval_date}. يرجى مراجعة التوصيات."
+
+    # --- 11. HR & PAYROLL ---
+    elif event_code.startswith('hr.'):
+        emp_obj = getattr(target_obj, 'employee', None) or (
+            getattr(getattr(target_obj, 'payroll_entry', None), 'employee', None)
+        )
+        if emp_obj is None and target_obj is not None and target_obj.__class__.__name__.lower() == 'employee':
+            emp_obj = target_obj
+        emp_name = getattr(emp_obj, 'full_name', '') or 'الموظف'
+
+        if event_code == 'hr.employee_created':
+            title = fallback_title or f"إضافة موظف جديد: {emp_name}"
+            body = fallback_body or f"أضاف {actor_name} ملف الموظف {emp_name}."
+        elif event_code == 'hr.employee_status_changed':
+            title = fallback_title or f"تغيير حالة الموظف: {emp_name}"
+            body = fallback_body or f"قام {actor_name} بتحديث الحالة الوظيفية للموظف {emp_name}."
+        elif event_code == 'hr.salary_changed':
+            title = fallback_title or f"تعديل راتب الموظف: {emp_name}"
+            body = fallback_body or f"قام {actor_name} بتعديل بيانات الراتب للموظف {emp_name}."
+        elif event_code == 'hr.branch_changed':
+            br_name = getattr(getattr(emp_obj, 'assigned_branch', None), 'name', '') or 'الفرع المحدد'
+            title = fallback_title or "تحديث الفرع المخصص لك"
+            body = fallback_body or f"قام {actor_name} بتحديث الفرع المخصص للموظف {emp_name} إلى ({br_name})."
+        elif event_code == 'hr.leave_balance_adjusted':
+            lt_name = getattr(getattr(target_obj, 'leave_type', None), 'name', '') or 'الإجازات'
+            title = fallback_title or f"تعديل رصيد إجازات ({lt_name})"
+            body = fallback_body or f"قام {actor_name} بتعديل رصيد ({lt_name}) للموظف {emp_name}."
+        elif event_code == 'hr.advance_requested':
+            amt = format_egp(getattr(target_obj, 'amount', 0))
+            title = fallback_title or f"طلب سلفة جديد ({emp_name})"
+            body = fallback_body or f"قدّم {emp_name} طلب سلفة بقيمة {amt} بانتظار الاعتماد."
+        elif event_code == 'hr.advance_approved':
+            amt = format_egp(getattr(target_obj, 'amount', 0))
+            title = fallback_title or "تم اعتماد طلب السلفة"
+            body = fallback_body or f"اعتمد {actor_name} طلب السلفة بقيمة {amt} للموظف {emp_name}."
+        elif event_code == 'hr.advance_rejected':
+            title = fallback_title or "تم رفض طلب السلفة"
+            body = fallback_body or f"رفض {actor_name} طلب السلفة الخاص بالموظف {emp_name}."
+        elif event_code == 'hr.advance_disbursed':
+            amt = format_egp(getattr(target_obj, 'amount', 0))
+            title = fallback_title or f"صرف سلفة موظف ({emp_name})"
+            body = fallback_body or f"قام {actor_name} بصرف سلفة بقيمة {amt} للموظف {emp_name}."
+        elif event_code == 'hr.adjustment_created':
+            adj_lbl = target_obj.get_adjustment_type_display() if hasattr(target_obj, 'get_adjustment_type_display') else 'جزاء/مكافأة'
+            amt = format_egp(getattr(target_obj, 'amount', 0))
+            title = fallback_title or f"تسجيل {adj_lbl} بانتظار الاعتماد"
+            body = fallback_body or f"سجّل {actor_name} {adj_lbl} بقيمة {amt} للموظف {emp_name}."
+        elif event_code == 'hr.adjustment_approved':
+            adj_lbl = target_obj.get_adjustment_type_display() if hasattr(target_obj, 'get_adjustment_type_display') else 'جزاء/مكافأة'
+            amt = format_egp(getattr(target_obj, 'amount', 0))
+            title = fallback_title or f"تم اعتماد {adj_lbl}"
+            body = fallback_body or f"تم اعتماد {adj_lbl} بقيمة {amt} للموظف {emp_name} لإدراجه في كشف المرتبات."
+        elif event_code == 'hr.incentive_applied_to_payroll':
+            amt = format_egp(getattr(target_obj, 'incentive_amount', 0))
+            title = fallback_title or "إدراج حافز تحقيق الأهداف في راتبك"
+            body = fallback_body or f"تم اعتماد وإدراج حافز أهداف المبيعات بقيمة {amt} للموظف {emp_name}."
+        elif event_code == 'hr.payroll_approved':
+            rc = getattr(target_obj, 'run_code', '')
+            net_v = format_egp(getattr(target_obj, 'total_net', 0))
+            title = fallback_title or f"اعتماد كشف المرتبات ({rc})"
+            body = fallback_body or f"اعتمد {actor_name} كشف المرتبات {rc} بإجمالي صافي {net_v}."
+        elif event_code == 'hr.payroll_paid':
+            amt = format_egp(getattr(target_obj, 'amount', 0))
+            title = fallback_title or "تم صرف راتبك"
+            body = fallback_body or f"تم صرف مبلغ {amt} من مستحقات الراتب للموظف {emp_name}."
+        else:
+            title = fallback_title or ev_def.get('name_ar') or 'إشعار موارد بشرية'
+            body = fallback_body or f"تحديث في الموارد البشرية بواسطة {actor_name}."
+
+    # --- 12. ACCOUNTING & FINANCE ---
+    elif event_code.startswith('accounting.'):
+        v_num = getattr(target_obj, 'voucher_number', '') or getattr(target_obj, 'bill_number', '')
+        amt = format_egp(getattr(target_obj, 'amount', 0))
+        if event_code == 'accounting.expense_pending':
+            title = fallback_title or f"سند مصروف بانتظار الاعتماد ({v_num})"
+            body = fallback_body or f"سند مصروف بقيمة {amt} مسجل بواسطة {actor_name} بانتظار الاعتماد."
+        elif event_code == 'accounting.expense_posted':
+            title = fallback_title or f"ترحيل سند مصروف ({v_num})"
+            body = fallback_body or f"تم ترحيل سند المصروف {v_num} بقيمة {amt} بواسطة {actor_name}."
+        elif event_code == 'accounting.expense_reversed':
+            title = fallback_title or f"عكس سند مصروف ({v_num})"
+            body = fallback_body or f"تم عكس سند المصروف {v_num} بقيمة {amt} بواسطة {actor_name}."
+        elif event_code == 'accounting.vendor_bill_posted':
+            title = fallback_title or f"ترحيل فاتورة خدمات مورد ({v_num})"
+            body = fallback_body or f"تم ترحيل فاتورة خدمات المورد {v_num} بقيمة {amt} بواسطة {actor_name}."
+        else:
+            title = fallback_title or ev_def.get('name_ar') or 'إشعار مالي'
+            body = fallback_body or f"تحديث مالي بواسطة {actor_name}."
 
     # Safe fallbacks (never raw JSON, never empty title)
     if not title:

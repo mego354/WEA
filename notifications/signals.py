@@ -67,7 +67,7 @@ def on_visit_saved(sender, instance, created, raw=False, **kwargs):
                 metadata=fmt['metadata'],
                 dedupe_key=f"visit_pending:{instance.pk}",
             )
-        if getattr(instance, 'gps_integrity_status', '') in ('suspicious', 'flagged') or getattr(instance, 'location_status', '') in ('suspicious', 'outside_range'):
+        if getattr(instance, 'gps_integrity_status', '') in ('suspicious', 'confirmed_manipulation', 'flagged') or getattr(instance, 'location_status', '') in ('suspicious', 'outside_range'):
             fmt = build_arabic_notification(
                 event_code='activities.visit_gps_suspicious',
                 target_obj=instance,
@@ -123,7 +123,7 @@ def on_agreement_post_save(sender, instance, created, raw=False, **kwargs):
         return
     try:
         prev = getattr(instance, '_prev_status', None)
-        if prev != instance.status and instance.status == 'rejected':
+        if prev != instance.status and instance.status in ('rejected', 'disapproved'):
             actor = instance.approved_by or instance.updated_by
             fmt = build_arabic_notification(
                 event_code='activities.agreement_rejected',

@@ -1,0 +1,274 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}الجزاءات والمكافآت{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">الجزاءات والمكافآت</span>{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <!-- Header -->
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">الجزاءات والمكافآت</h1>
+      <p class="text-xs text-slate-500 mt-0.5">تسجيل واعتماد المكافآت والخصومات وربطها تلقائياً بكشوف المرتبات</p>
+    </div>
+    <div class="erp-hero-actions">
+      {% if can_create %}
+      <a href="{% url 'hr_adjustment_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs min-h-[40px]">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>تسجيل جزاء / مكافأة</span>
+      </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Compact KPIs -->
+  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
+      <div>
+        <div class="text-xs text-slate-500">المكافآت المعتمدة</div>
+        <div class="text-lg font-extrabold text-emerald-700 mt-0.5 font-mono" dir="ltr">{{ totals.rewards|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+      </div>
+      <span class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center material-symbols-outlined">emoji_events</span>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
+      <div>
+        <div class="text-xs text-slate-500">الجزاءات المعتمدة</div>
+        <div class="text-lg font-extrabold text-rose-700 mt-0.5 font-mono" dir="ltr">{{ totals.penalties|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+      </div>
+      <span class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center material-symbols-outlined">gavel</span>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
+      <div>
+        <div class="text-xs text-slate-500">بانتظار الاعتماد</div>
+        <div class="text-lg font-extrabold text-amber-700 mt-0.5 font-mono" dir="ltr">{{ totals.pending|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+      </div>
+      <span class="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center material-symbols-outlined">pending_actions</span>
+    </div>
+  </div>
+
+  <!-- Compact Search & Filter Drawer Trigger Toolbar -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <form method="GET" action="{% url 'hr_adjustments_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
+        {% if selected_type %}<input type="hidden" name="type" value="{{ selected_type }}">{% endif %}
+        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        {% if selected_employee %}<input type="hidden" name="employee" value="{{ selected_employee }}">{% endif %}
+        {% if selected_month %}<input type="hidden" name="month" value="{{ selected_month }}">{% endif %}
+        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_adjustments" placeholder="بحث برقم الحركة، الموظف، السبب..."
+               class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+        <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
+      </form>
+      <div class="flex items-center gap-1.5 shrink-0">
+        {% if selected_type or selected_status or selected_employee or selected_month or search %}
+        <a href="{% url 'hr_adjustments_list' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100">مسح الفلاتر</a>
+        {% endif %}
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
+      </div>
+    </div>
+  </div>
+
+  {% include 'components/active_filters.html' %}
+
+  <!-- Slide-out Filter Drawer -->
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer">
+    <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
+        <h2 class="text-sm font-bold text-slate-900">تصفية الجزاءات والمكافآت</h2>
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
+        <span class="material-symbols-outlined text-xl">close</span>
+      </button>
+    </div>
+    <form method="GET" action="{% url 'hr_adjustments_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+        <div>
+          <label class="mat-like-label">النوع</label>
+          <select name="type" class="mat-like-control">
+            <option value="">الكل</option>
+            <option value="reward" {% if selected_type == 'reward' %}selected{% endif %}>مكافأة</option>
+            <option value="penalty" {% if selected_type == 'penalty' %}selected{% endif %}>جزاء / خصم</option>
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الحالة</label>
+          <select name="status" class="mat-like-control">
+            <option value="">الكل</option>
+            {% for val, label in status_choices %}
+            <option value="{{ val }}" {% if selected_status == val %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الموظف</label>
+          <select name="employee" data-smart-select="true" data-search-placeholder="ابحث عن الموظف..." class="mat-like-control">
+            <option value="">كل الموظفين</option>
+            {% for emp in employees %}
+            <option value="{{ emp.pk }}" {% if selected_employee == emp.pk|stringformat:"s" %}selected{% endif %}>{{ emp.full_name }} ({{ emp.employee_code }})</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الشهر</label>
+          <input type="month" name="month" value="{{ selected_month }}" class="mat-like-control">
+        </div>
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">تطبيق الفلتر</button>
+        <a href="{% url 'hr_adjustments_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-colors min-h-[40px] inline-flex items-center">إعادة تعيين</a>
+      </div>
+    </form>
+  </aside>
+
+  <!-- Bulk Approve Form -->
+  {% if can_approve %}
+  <form id="bulk-approve-form" method="post" action="{% url 'hr_adjustments_bulk_approve' %}" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl px-4 py-2.5 flex items-center justify-between gap-3">
+    {% csrf_token %}
+    <div class="text-xs font-bold text-emerald-800">تم تحديد <span id="bulk-adj-count">0</span> حركة معلقة</div>
+    <button type="submit" class="px-3.5 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700">اعتماد المحدد دفعة واحدة</button>
+  </form>
+  {% endif %}
+
+  <!-- Desktop Table -->
+  <div class="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+        <tr>
+          {% if can_approve %}<th class="p-3 w-8"><input type="checkbox" id="adj-select-all" class="rounded border-slate-300"></th>{% endif %}
+          <th class="p-3 font-bold">الرقم</th>
+          <th class="p-3 font-bold">الموظف</th>
+          <th class="p-3 font-bold">النوع</th>
+          <th class="p-3 font-bold">المبلغ</th>
+          <th class="p-3 font-bold">تاريخ الاستحقاق</th>
+          <th class="p-3 font-bold">السبب</th>
+          <th class="p-3 font-bold">الحالة / الراتب</th>
+          <th class="p-3 font-bold text-center">إجراءات</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for adj in page_obj %}
+        <tr class="hover:bg-slate-50/70">
+          {% if can_approve %}
+          <td class="p-3">
+            {% if adj.status == 'pending' %}
+            <input type="checkbox" form="bulk-approve-form" name="adjustment_ids" value="{{ adj.pk }}" class="adj-cb rounded border-slate-300">
+            {% endif %}
+          </td>
+          {% endif %}
+          <td class="p-3 font-mono font-bold text-slate-700">{{ adj.adjustment_number }}</td>
+          <td class="p-3">
+            <a href="{% url 'hr_employee_detail' adj.employee_id %}?tab=financials" class="font-bold text-slate-900 hover:text-brand-600">{{ adj.employee.full_name }}</a>
+            <div class="text-[10px] text-slate-400">{{ adj.employee.employee_code }}</div>
+          </td>
+          <td class="p-3">
+            {% if adj.adjustment_type == 'reward' %}
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700">مكافأة</span>
+            {% else %}
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700">جزاء / خصم</span>
+            {% endif %}
+          </td>
+          <td class="p-3 font-mono font-extrabold {% if adj.adjustment_type == 'reward' %}text-emerald-700{% else %}text-rose-700{% endif %}" dir="ltr">
+            {{ adj.amount|floatformat:2 }} ج.م
+          </td>
+          <td class="p-3 font-mono text-slate-600">{{ adj.effective_date|date:"Y-m-d" }}</td>
+          <td class="p-3 text-slate-600 max-w-xs truncate" title="{{ adj.reason }}">{{ adj.reason }}</td>
+          <td class="p-3">
+            {% if adj.status == 'approved' %}<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-100 text-emerald-800">معتمد</span>
+            {% elif adj.status == 'applied' %}<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800">مدرج بالراتب</span>
+            {% elif adj.status == 'pending' %}<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800">بانتظار الاعتماد</span>
+            {% elif adj.status == 'rejected' %}<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-100 text-rose-800">مرفوض</span>
+            {% else %}<span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">ملغى</span>{% endif %}
+            {% if adj.payroll_entry %}
+            <div class="text-[10px] text-blue-600 mt-0.5">{{ adj.payroll_entry.payroll_run.year }}-{{ adj.payroll_entry.payroll_run.month|stringformat:"02d" }}</div>
+            {% endif %}
+          </td>
+          <td class="p-3 text-center">
+            <div class="inline-flex items-center gap-1">
+              {% if adj.status == 'pending' and can_create %}
+              <a href="{% url 'hr_adjustment_edit' adj.pk %}" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold">تعديل</a>
+              {% endif %}
+              {% if adj.status == 'pending' and can_approve %}
+              <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'approve' %}" class="inline">{% csrf_token %}
+                <button type="submit" class="px-2 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-[11px] font-bold">اعتماد</button>
+              </form>
+              <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'reject' %}" class="inline">{% csrf_token %}
+                <button type="submit" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-[11px] font-bold">رفض</button>
+              </form>
+              {% endif %}
+              {% if adj.status in 'pending,approved' and not adj.payroll_entry_id and can_approve %}
+              <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'cancel' %}" class="inline" onsubmit="return confirm('تأكيد إلغاء الحركة؟');">{% csrf_token %}
+                <button type="submit" class="px-2 py-1 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 text-[11px]">إلغاء</button>
+              </form>
+              {% endif %}
+            </div>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="p-8 text-center text-slate-400">لا توجد جزاءات أو مكافآت مطابقة للبحث.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Mobile Cards -->
+  <div class="md:hidden space-y-2.5">
+    {% for adj in page_obj %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <a href="{% url 'hr_employee_detail' adj.employee_id %}?tab=financials" class="font-bold text-sm text-slate-900">{{ adj.employee.full_name }}</a>
+          <div class="text-[11px] text-slate-400 font-mono">{{ adj.adjustment_number }} • {{ adj.effective_date|date:"Y-m-d" }}</div>
+        </div>
+        <span class="font-mono font-extrabold text-sm {% if adj.adjustment_type == 'reward' %}text-emerald-700{% else %}text-rose-700{% endif %}" dir="ltr">
+          {% if adj.adjustment_type == 'reward' %}+{% else %}-{% endif %}{{ adj.amount|floatformat:2 }} ج.م
+        </span>
+      </div>
+      <p class="text-xs text-slate-600">{{ adj.reason }}</p>
+      <div class="flex items-center justify-between pt-1 border-t border-slate-100">
+        <span class="text-[11px] font-bold text-slate-500">{{ adj.get_status_display }}</span>
+        <div class="flex items-center gap-1.5">
+          {% if adj.status == 'pending' and can_approve %}
+          <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'approve' %}" class="inline">{% csrf_token %}
+            <button type="submit" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button>
+          </form>
+          <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'reject' %}" class="inline">{% csrf_token %}
+            <button type="submit" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">رفض</button>
+          </form>
+          {% endif %}
+        </div>
+      </div>
+    </div>
+    {% empty %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-400">لا توجد سجلات.</div>
+    {% endfor %}
+  </div>
+
+  {% include 'components/pagination.html' with page_obj=page_obj %}
+</div>
+
+{% if can_approve %}
+<script>
+(function(){
+  const allCb = document.getElementById('adj-select-all');
+  const bar = document.getElementById('bulk-approve-form');
+  const cnt = document.getElementById('bulk-adj-count');
+  if (!bar) return;
+  function refreshBulk() {
+    const checked = document.querySelectorAll('.adj-cb:checked').length;
+    cnt.textContent = checked;
+    bar.classList.toggle('hidden', checked === 0);
+  }
+  if (allCb) {
+    allCb.addEventListener('change', function(){
+      document.querySelectorAll('.adj-cb').forEach(cb => cb.checked = allCb.checked);
+      refreshBulk();
+    });
+  }
+  document.querySelectorAll('.adj-cb').forEach(cb => cb.addEventListener('change', refreshBulk));
+})();
+</script>
+{% endif %}
+{% endblock %}

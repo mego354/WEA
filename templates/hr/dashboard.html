@@ -1,0 +1,70 @@
+{% extends 'layouts/base.html' %}
+{% block title %}لوحة معلومات الموارد البشرية{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">لوحة معلومات الموارد البشرية</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">لوحة معلومات الموارد البشرية</h1>
+      <p class="text-xs text-slate-500">ملخص يومي حسب نطاق الصلاحيات — {{ today }}</p>
+    </div>
+    <div class="erp-hero-actions flex flex-wrap gap-2">
+      <a href="{% url 'hr_employees_list' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">دليل الموظفين</a>
+      <a href="{% url 'hr_leaves_list' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">الإجازات</a>
+      <a href="{% url 'hr_attendance_list' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">الحضور</a>
+      {% if can_manage_meetings %}
+      <a href="{% url 'hr_meeting_create' %}" class="px-3.5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">جدولة اجتماع</a>
+      {% endif %}
+    </div>
+  </div>
+
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+    <div class="bg-white p-3.5 rounded-2xl border border-slate-200"><div class="text-[11px] text-slate-500">الموظفون النشطون</div><div class="text-2xl font-extrabold text-slate-900 mt-1">{{ active_emps_count }}</div></div>
+    <div class="bg-white p-3.5 rounded-2xl border border-slate-200"><div class="text-[11px] text-slate-500">في إجازة اليوم</div><div class="text-2xl font-extrabold text-sky-700 mt-1">{{ on_leave_today_count }}</div></div>
+    <div class="bg-white p-3.5 rounded-2xl border border-slate-200"><div class="text-[11px] text-slate-500">إجازات بانتظار الاعتماد</div><div class="text-2xl font-extrabold text-amber-600 mt-1">{{ pending_leaves_count }}</div></div>
+    <div class="bg-white p-3.5 rounded-2xl border border-slate-200"><div class="text-[11px] text-slate-500">حضور اليوم / تأخير</div><div class="text-2xl font-extrabold text-emerald-700 mt-1">{{ att_stats.present|default:0 }} <span class="text-sm text-amber-600">/ {{ att_stats.late|default:0 }}</span></div></div>
+    <div class="bg-white p-3.5 rounded-2xl border border-slate-200"><div class="text-[11px] text-slate-500">استثناءات حضور معلقة</div><div class="text-2xl font-extrabold text-rose-600 mt-1">{{ pending_exceptions_count }}</div></div>
+    <div class="bg-white p-3.5 rounded-2xl border border-slate-200"><div class="text-[11px] text-slate-500">اجتماعات قادمة</div><div class="text-2xl font-extrabold text-brand-700 mt-1">{{ upcoming_meetings_count }}</div></div>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      <div class="p-3 border-b bg-slate-50 flex items-center justify-between text-xs font-bold">
+        <span>طلبات الإجازات المعلقة</span>
+        <a href="{% url 'hr_leaves_list' %}?status=pending" class="text-brand-600 hover:underline">عرض الكل</a>
+      </div>
+      <div class="divide-y divide-slate-100 text-xs">
+        {% for lr in pending_leaves %}
+        <div class="p-3 flex items-center justify-between gap-2">
+          <div>
+            <a href="{% url 'hr_employee_detail' lr.employee_id %}?tab=leaves" class="font-bold text-slate-900 hover:underline">{{ lr.employee.full_name }}</a>
+            <div class="text-[11px] text-slate-500">{{ lr.leave_type.name }} &bull; {{ lr.start_date }} — {{ lr.end_date }} ({{ lr.days_count }} يوم)</div>
+          </div>
+          {% if can_approve_leaves %}
+          <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}">{% csrf_token %}<button type="submit" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button></form>
+          {% endif %}
+        </div>
+        {% empty %}<div class="p-5 text-center text-slate-400">لا توجد طلبات إجازة معلقة</div>{% endfor %}
+      </div>
+    </div>
+
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      <div class="p-3 border-b bg-slate-50 flex items-center justify-between text-xs font-bold">
+        <span>الاجتماعات القادمة</span>
+        <a href="{% url 'hr_meetings_list' %}" class="text-brand-600 hover:underline">عرض الكل</a>
+      </div>
+      <div class="divide-y divide-slate-100 text-xs">
+        {% for m in upcoming_meetings %}
+        <div class="p-3 flex items-center justify-between gap-2">
+          <div>
+            <a href="{% url 'hr_meeting_detail' m.pk %}" class="font-bold text-brand-700 hover:underline">{{ m.title }}</a>
+            <div class="text-[11px] text-slate-500 font-mono">{{ m.meeting_date }} ({{ m.start_time|time:'H:i' }} - {{ m.end_time|time:'H:i' }}) &bull; {{ m.branch.name|default:m.location_name|default:m.get_location_mode_display }}</div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold">{{ m.get_status_display }}</span>
+        </div>
+        {% empty %}<div class="p-5 text-center text-slate-400">لا توجد اجتماعات قادمة</div>{% endfor %}
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}

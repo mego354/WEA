@@ -1,0 +1,279 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}الأهداف والحوافز{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">الأهداف والحوافز</span>{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <!-- Header -->
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">الأهداف والحوافز حسب الدور الوظيفي</h1>
+      <p class="text-xs text-slate-500 mt-0.5">حساب تلقائي من طلبات المبيعات الفعلية صافيةً من المرتجعات — وإدراج الحوافز للمرتبات بتأكيد صريح</p>
+    </div>
+    <div class="erp-hero-actions">
+      {% if can_manage_rules %}
+      <a href="{% url 'hr_target_rule_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs min-h-[40px]">
+        <span class="material-symbols-outlined text-base">add_task</span>
+        <span>إضافة قاعدة هدف لدور</span>
+      </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Compact Period & Filter Drawer Trigger Toolbar -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-bold text-slate-700">
+          <span class="material-symbols-outlined text-base text-brand-600">date_range</span>
+          <span class="font-mono" dir="ltr">{{ start_date|date:'Y-m-d' }} → {{ end_date|date:'Y-m-d' }}</span>
+        </span>
+        {% if selected_role or selected_branch or selected_rule %}
+        <a href="{% url 'hr_targets_list' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100">مسح الفلاتر</a>
+        {% endif %}
+      </div>
+      <div class="flex items-center gap-1.5 shrink-0">
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
+      </div>
+    </div>
+  </div>
+
+  {% include 'components/active_filters.html' %}
+
+  <!-- Slide-out Filter Drawer -->
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer">
+    <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
+        <h2 class="text-sm font-bold text-slate-900">تصفية الأهداف والحوافز</h2>
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
+        <span class="material-symbols-outlined text-xl">close</span>
+      </button>
+    </div>
+    <form method="GET" action="{% url 'hr_targets_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="mat-like-label">من تاريخ</label>
+            <input type="date" name="start_date" value="{{ start_date|date:'Y-m-d' }}" class="mat-like-control">
+          </div>
+          <div>
+            <label class="mat-like-label">إلى تاريخ</label>
+            <input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" class="mat-like-control">
+          </div>
+        </div>
+        <div>
+          <label class="mat-like-label">الدور الوظيفي</label>
+          <select name="role" data-smart-select="true" data-search-placeholder="ابحث عن الدور..." class="mat-like-control">
+            <option value="">كل الأدوار</option>
+            {% for r in roles %}
+            <option value="{{ r.pk }}" {% if selected_role == r.pk %}selected{% endif %}>{{ r.display_name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الفرع</label>
+          <select name="branch" data-smart-select="true" data-search-placeholder="ابحث عن الفرع..." class="mat-like-control">
+            <option value="">كل الفروع</option>
+            {% for b in branches %}
+            <option value="{{ b.pk }}" {% if selected_branch == b.pk %}selected{% endif %}>{{ b.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">قاعدة الهدف</label>
+          <select name="rule" data-smart-select="true" data-search-placeholder="ابحث عن القاعدة..." class="mat-like-control">
+            <option value="">التلقائي حسب الدور</option>
+            {% for rl in all_rules %}
+            <option value="{{ rl.pk }}" {% if selected_rule == rl.pk %}selected{% endif %}>{{ rl.name }} ({{ rl.role.display_name }})</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">حساب الإنجاز</button>
+        <a href="{% url 'hr_targets_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-colors min-h-[40px] inline-flex items-center">إعادة تعيين</a>
+      </div>
+    </form>
+  </aside>
+
+  <!-- Summary KPIs -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5">
+      <div class="text-[11px] text-slate-500">الموظفون الخاضعون للأهداف</div>
+      <div class="text-lg font-extrabold text-slate-900 mt-0.5">{{ rows|length }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5">
+      <div class="text-[11px] text-slate-500">المحققون للهدف</div>
+      <div class="text-lg font-extrabold text-emerald-700 mt-0.5">{{ calc.achieved_count }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5">
+      <div class="text-[11px] text-slate-500">المؤهلون لصرف الحافز</div>
+      <div class="text-lg font-extrabold text-brand-700 mt-0.5">{{ calc.eligible_count }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5">
+      <div class="text-[11px] text-slate-500">إجمالي الحوافز المستحقة</div>
+      <div class="text-lg font-extrabold text-indigo-700 mt-0.5 font-mono" dir="ltr">{{ calc.total_eligible_incentive|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+    </div>
+  </div>
+
+  <!-- Apply Incentives to Payroll Form -->
+  <form id="apply-targets-form" method="post" action="{% url 'hr_targets_apply_payroll' %}" onsubmit="return confirm('تأكيد إدراج حوافز الموظفين المحددين في كشف المرتبات؟');">
+    {% csrf_token %}
+    <input type="hidden" name="period_start" value="{{ start_date|date:'Y-m-d' }}">
+    <input type="hidden" name="period_end" value="{{ end_date|date:'Y-m-d' }}">
+    {% if selected_rule %}<input type="hidden" name="rule_id" value="{{ selected_rule }}">{% endif %}
+
+    {% if can_apply_payroll and rows %}
+    <div class="bg-brand-50/70 border border-brand-200 rounded-2xl p-3 mb-3 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex flex-wrap items-center gap-2.5 text-xs">
+        <button type="button" onclick="selectAllEligibleTargets()" class="px-3 py-1.5 rounded-xl bg-white border border-brand-300 text-brand-700 font-bold hover:bg-brand-50">تحديد كل المؤهلين</button>
+        <span class="text-slate-600 font-bold">شهر الراتب:</span>
+        <input type="number" name="payroll_year" value="{{ payroll_year }}" min="2024" max="2035" class="mat-like-control w-20 text-center" dir="ltr">
+        <input type="number" name="payroll_month" value="{{ payroll_month }}" min="1" max="12" class="mat-like-control w-16 text-center" dir="ltr">
+      </div>
+      <button type="submit" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-700 shadow-sm">
+        <span class="material-symbols-outlined text-base">payments</span>
+        <span>إضافة الحوافز للمرتبات (<span id="selected-targets-count">0</span>)</span>
+      </button>
+    </div>
+    {% endif %}
+
+    <!-- Desktop Table -->
+    <div class="hidden md:block bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+          <tr>
+            {% if can_apply_payroll %}<th class="p-3 w-8"><input type="checkbox" id="target-check-all" class="rounded border-slate-300"></th>{% endif %}
+            <th class="p-3 font-bold">الموظف / الدور</th>
+            <th class="p-3 font-bold">القاعدة</th>
+            <th class="p-3 font-bold">عدد الطلبات</th>
+            <th class="p-3 font-bold">صافي المبيعات</th>
+            <th class="p-3 font-bold">نسبة الإنجاز</th>
+            <th class="p-3 font-bold">الحافز المقترح</th>
+            <th class="p-3 font-bold">حالة الإدراج</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for r in rows %}
+          <tr class="hover:bg-slate-50/70">
+            {% if can_apply_payroll %}
+            <td class="p-3">
+              {% if r.achieved and not r.already_awarded and r.incentive_amount > 0 %}
+              <input type="checkbox" name="employee_ids" value="{{ r.employee.pk }}" class="target-elig-cb rounded border-slate-300">
+              {% endif %}
+            </td>
+            {% endif %}
+            <td class="p-3">
+              <a href="{% url 'hr_employee_detail' r.employee.pk %}?tab=targets" class="font-bold text-slate-900 hover:text-brand-600">{{ r.employee.full_name }}</a>
+              <div class="text-[10px] text-slate-400">{{ r.rule.role.display_name }} • {{ r.employee.employee_code }}</div>
+            </td>
+            <td class="p-3 text-slate-600">{{ r.rule.name }}</td>
+            <td class="p-3 font-mono font-bold">{{ r.orders_count }} <span class="text-[10px] text-slate-400">/ {{ r.rule.target_orders_count }}</span></td>
+            <td class="p-3 font-mono font-bold" dir="ltr">{{ r.net_orders_value|floatformat:2 }} <span class="text-[10px] text-slate-400">/ {{ r.rule.target_orders_value|floatformat:0 }}</span></td>
+            <td class="p-3">
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold {% if r.achieved %}bg-emerald-100 text-emerald-800{% else %}bg-slate-100 text-slate-600{% endif %}">
+                {{ r.achievement_pct|floatformat:1 }}%
+              </span>
+            </td>
+            <td class="p-3 font-mono font-extrabold text-indigo-700" dir="ltr">{{ r.incentive_amount|floatformat:2 }} ج.م</td>
+            <td class="p-3">
+              {% if r.already_awarded %}
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800">تم الإدراج سابقاً</span>
+              {% elif r.achieved %}
+              <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700">مؤهل للإدراج</span>
+              {% else %}
+              <span class="text-slate-400">لم يتحقق بعد</span>
+              {% endif %}
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="8" class="p-8 text-center text-slate-400">لا توجد قواعد أهداف نشطة للأدوار في نطاقك، أو لا يوجد موظفون مطابقون.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Mobile Cards -->
+    <div class="md:hidden space-y-2.5">
+      {% for r in rows %}
+      <div class="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            {% if can_apply_payroll and r.achieved and not r.already_awarded and r.incentive_amount > 0 %}
+            <input type="checkbox" name="employee_ids" value="{{ r.employee.pk }}" class="target-elig-cb rounded border-slate-300">
+            {% endif %}
+            <div>
+              <a href="{% url 'hr_employee_detail' r.employee.pk %}?tab=targets" class="font-bold text-sm text-slate-900">{{ r.employee.full_name }}</a>
+              <div class="text-[10px] text-slate-400">{{ r.rule.name }}</div>
+            </div>
+          </div>
+          <span class="px-2 py-0.5 rounded-full text-[11px] font-bold {% if r.achieved %}bg-emerald-100 text-emerald-800{% else %}bg-slate-100 text-slate-600{% endif %}">{{ r.achievement_pct|floatformat:1 }}%</span>
+        </div>
+        <div class="grid grid-cols-3 gap-2 text-[11px] bg-slate-50 rounded-xl p-2">
+          <div><div class="text-slate-400">الطلبات</div><div class="font-bold">{{ r.orders_count }}</div></div>
+          <div><div class="text-slate-400">الصافي</div><div class="font-bold">{{ r.net_orders_value|floatformat:0 }}</div></div>
+          <div><div class="text-slate-400">الحافز</div><div class="font-extrabold text-indigo-700">{{ r.incentive_amount|floatformat:2 }}</div></div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </form>
+
+  <!-- Recent Awards -->
+  {% if recent_awards %}
+  <div class="bg-white rounded-2xl border border-slate-200 p-4">
+    <h2 class="text-sm font-extrabold text-slate-900 mb-3">أحدث الحوافز المعتمدة والمدرجة</h2>
+    <div class="overflow-x-auto">
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 text-slate-600">
+          <tr>
+            <th class="p-2.5 font-bold">الموظف</th>
+            <th class="p-2.5 font-bold">الفترة</th>
+            <th class="p-2.5 font-bold">شهر الراتب</th>
+            <th class="p-2.5 font-bold">المبلغ</th>
+            <th class="p-2.5 font-bold">الحالة</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for aw in recent_awards %}
+          <tr>
+            <td class="p-2.5 font-bold text-slate-800">{{ aw.employee.full_name }}</td>
+            <td class="p-2.5 font-mono text-slate-500">{{ aw.period_start|date:"Y-m-d" }} ← {{ aw.period_end|date:"Y-m-d" }}</td>
+            <td class="p-2.5 font-mono">{{ aw.payroll_year }}-{{ aw.payroll_month|stringformat:"02d" }}</td>
+            <td class="p-2.5 font-mono font-extrabold text-emerald-700" dir="ltr">{{ aw.incentive_amount|floatformat:2 }} ج.م</td>
+            <td class="p-2.5">{{ aw.get_status_display }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+</div>
+
+<script>
+function updateSelectedTargetsCount() {
+  const el = document.getElementById('selected-targets-count');
+  if (el) el.textContent = document.querySelectorAll('.target-elig-cb:checked').length;
+}
+function selectAllEligibleTargets() {
+  document.querySelectorAll('.target-elig-cb').forEach(cb => cb.checked = true);
+  updateSelectedTargetsCount();
+}
+(function(){
+  const allCb = document.getElementById('target-check-all');
+  if (allCb) {
+    allCb.addEventListener('change', function(){
+      document.querySelectorAll('.target-elig-cb').forEach(cb => cb.checked = allCb.checked);
+      updateSelectedTargetsCount();
+    });
+  }
+  document.querySelectorAll('.target-elig-cb').forEach(cb => cb.addEventListener('change', updateSelectedTargetsCount));
+})();
+</script>
+{% endblock %}

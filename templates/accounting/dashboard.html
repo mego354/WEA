@@ -1,0 +1,343 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}لوحة المعلومات المالية الموحدة{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">لوحة المعلومات المالية الموحدة</span>{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <!-- Header -->
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">لوحة المعلومات المالية الموحدة</h1>
+      <p class="text-xs text-slate-500 mt-0.5">فصل محاسبي دقيق بين التدفقات النقدية الفعلية، الاستحقاقات غير النقدية، المؤشرات التعاقدية، والأرصدة القائمة</p>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <button type="button" onclick="toggleFinCharts()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
+        <span class="material-symbols-outlined text-base">insights</span>
+        <span>الرسوم البيانية</span>
+      </button>
+      {% if can_export %}
+      <button type="button" onclick="document.getElementById('finExportModal').classList.remove('hidden')" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-600 text-white text-xs font-bold hover:bg-brand-700 shadow-sm">
+        <span class="material-symbols-outlined text-base">download</span>
+        <span>تصدير PDF / Excel</span>
+      </button>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Row 1: Actual Cash-Flow KPIs -->
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="bg-white rounded-2xl border border-emerald-200/80 p-3.5">
+      <div class="flex items-center justify-between text-[11px] font-bold text-emerald-700">
+        <span>التدفقات النقدية الداخلة (فعلي)</span>
+        <span class="material-symbols-outlined text-base">arrow_downward</span>
+      </div>
+      <div class="text-xl font-extrabold text-emerald-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_inflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+      <div class="text-[10px] text-slate-500 mt-1">تحصيلات: {{ kpis.cash_in_collections|floatformat:0 }} | سداد سلف: {{ kpis.cash_in_advance_repayments|floatformat:0 }}</div>
+    </div>
+
+    <div class="bg-white rounded-2xl border border-rose-200/80 p-3.5">
+      <div class="flex items-center justify-between text-[11px] font-bold text-rose-700">
+        <span>التدفقات النقدية الخارجة (فعلي)</span>
+        <span class="material-symbols-outlined text-base">arrow_upward</span>
+      </div>
+      <div class="text-xl font-extrabold text-rose-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_outflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+      <div class="text-[10px] text-slate-500 mt-1">موردين: {{ kpis.cash_out_vendor_payments|floatformat:0 }} | مصروفات: {{ kpis.cash_out_expenses|floatformat:0 }} | مرتبات/سلف: {{ kpis.cash_out_payroll|add:kpis.cash_out_advances|floatformat:0 }}</div>
+    </div>
+
+    <div class="bg-white rounded-2xl border border-brand-200/80 p-3.5">
+      <div class="flex items-center justify-between text-[11px] font-bold text-brand-700">
+        <span>صافي التدفق النقدي الفعلي</span>
+        <span class="material-symbols-outlined text-base">account_balance_wallet</span>
+      </div>
+      <div class="text-xl font-extrabold mt-1 font-mono {% if kpis.net_cash_flow < 0 %}text-rose-700{% else %}text-brand-700{% endif %}" dir="ltr">{{ kpis.net_cash_flow|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+      <div class="text-[10px] text-slate-500 mt-1">السيولة الحالية بالخزن: <strong dir="ltr">{{ kpis.vault_total_liquidity|floatformat:2 }}</strong></div>
+    </div>
+
+    <div class="bg-white rounded-2xl border border-amber-200/80 p-3.5">
+      <div class="flex items-center justify-between text-[11px] font-bold text-amber-700">
+        <span>استحقاقات غير نقدية &amp; تعاقدات</span>
+        <span class="material-symbols-outlined text-base">receipt_long</span>
+      </div>
+      <div class="text-xl font-extrabold text-amber-700 mt-1 font-mono" dir="ltr">{{ kpis.total_non_cash_accruals|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+      <div class="text-[10px] text-slate-500 mt-1">مصروفات مستحقة: {{ kpis.non_cash_accrued_expenses|floatformat:0 }} | اتفاقيات (غير نقدي): {{ kpis.agreements_total|floatformat:0 }}</div>
+    </div>
+  </div>
+
+  <!-- Row 2: Outstanding Balances & Liabilities -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+    <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
+      <span class="text-slate-500 font-bold">ذمم العملاء القائمة</span>
+      <span class="font-mono font-extrabold text-indigo-700" dir="ltr">{{ kpis.outstanding_receivables|floatformat:2 }}</span>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
+      <span class="text-slate-500 font-bold">مستحقات الموردين</span>
+      <span class="font-mono font-extrabold text-rose-700" dir="ltr">{{ kpis.outstanding_payables|floatformat:2 }}</span>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
+      <span class="text-slate-500 font-bold">مرتبات معتمدة غير منصرفة</span>
+      <span class="font-mono font-extrabold text-amber-700" dir="ltr">{{ kpis.unpaid_payroll_liabilities|floatformat:2 }}</span>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
+      <span class="text-slate-500 font-bold">سلف موظفين قائمة</span>
+      <span class="font-mono font-extrabold text-slate-800" dir="ltr">{{ kpis.outstanding_advances|floatformat:2 }}</span>
+    </div>
+  </div>
+
+  <!-- Compact Search, 7 Source Toggles & Filter Drawer Trigger Toolbar -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3 space-y-2.5">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <form method="GET" action="{% url 'accounting_dashboard' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
+        <input type="hidden" name="preset" value="{{ date_ctx.preset }}">
+        <input type="hidden" name="start_date" value="{{ date_ctx.start_str }}">
+        <input type="hidden" name="end_date" value="{{ date_ctx.end_str }}">
+        {% for s in selected_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}
+        {% for a in geo.selected_area_ids %}<input type="hidden" name="main_area" value="{{ a }}">{% endfor %}
+        {% for b in geo.selected_brick_ids %}<input type="hidden" name="brick" value="{{ b }}">{% endfor %}
+        {% for u in selected_responsible_users %}<input type="hidden" name="responsible_user" value="{{ u }}">{% endfor %}
+        <input type="text" name="search" value="{{ search }}" data-smart-search="finance_dashboard" placeholder="بحث بالمرجع أو الطرف أو البيان..."
+               class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+        <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
+      </form>
+      <div class="flex items-center gap-1.5 shrink-0">
+        <span class="hidden sm:inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-mono font-bold text-slate-600" dir="ltr">{{ date_ctx.start_str }} → {{ date_ctx.end_str }}</span>
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
+      </div>
+    </div>
+
+    <!-- 7 Source Toggle Pills -->
+    <form method="GET" action="{% url 'accounting_dashboard' %}" class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+      <input type="hidden" name="preset" value="{{ date_ctx.preset }}">
+      <input type="hidden" name="start_date" value="{{ date_ctx.start_str }}">
+      <input type="hidden" name="end_date" value="{{ date_ctx.end_str }}">
+      {% for a in geo.selected_area_ids %}<input type="hidden" name="main_area" value="{{ a }}">{% endfor %}
+      {% for b in geo.selected_brick_ids %}<input type="hidden" name="brick" value="{{ b }}">{% endfor %}
+      {% for u in selected_responsible_users %}<input type="hidden" name="responsible_user" value="{{ u }}">{% endfor %}
+      {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+      <span class="text-[11px] font-bold text-slate-500 ml-1">المصادر المالية:</span>
+      {% for src in source_definitions %}
+        {% if src.authorized %}
+        <label class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border cursor-pointer transition-colors {% if src.active %}bg-slate-900 text-white border-slate-900{% else %}bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100{% endif %}">
+          <input type="checkbox" name="source" value="{{ src.code }}" {% if src.active %}checked{% endif %} class="hidden" onchange="this.form.submit()">
+          <span class="font-bold text-[11px]">{{ src.label }}</span>
+        </label>
+        {% endif %}
+      {% endfor %}
+    </form>
+  </div>
+
+  {% include 'components/active_filters.html' %}
+
+  <!-- Slide-out Filter Drawer -->
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer">
+    <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
+        <h2 class="text-sm font-bold text-slate-900">تصفية لوحة المعلومات المالية</h2>
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
+        <span class="material-symbols-outlined text-xl">close</span>
+      </button>
+    </div>
+    <form method="GET" action="{% url 'accounting_dashboard' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+        {% for s in selected_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}
+        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_ctx.preset date_from=date_ctx.start_str date_to=date_ctx.end_str allow_all_time=False include_quarter=True %}
+
+        {% url 'contacts_search_areas_api' as fin_areas_url %}
+        {% url 'contacts_search_bricks_api' as fin_bricks_url %}
+        {% include 'components/area_brick_multiselect.html' with component_id='fin_dashboard' area_field_name='main_area' brick_field_name='brick' areas_api_url=fin_areas_url bricks_api_url=fin_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
+
+        <div>
+          <label class="mat-like-label">المستخدم المسؤول</label>
+          <select name="responsible_user" data-smart-select="true" data-search-placeholder="ابحث عن المستخدم..." class="mat-like-control">
+            <option value="">الكل</option>
+            {% for u in responsible_users %}
+            <option value="{{ u.id }}" {% if u.id|stringformat:'s' in selected_responsible_users %}selected{% endif %}>{{ u.name|default:u.username }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الخزنة</label>
+          <select name="vault" data-smart-select="true" data-search-placeholder="ابحث عن الخزنة..." class="mat-like-control">
+            <option value="">كل الخزن</option>
+            {% for v in vaults %}
+            <option value="{{ v.id }}" {% if v.id|stringformat:'s' in selected_vaults %}selected{% endif %}>{{ v.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">تطبيق الفلتر</button>
+        <a href="{% url 'accounting_dashboard' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-colors min-h-[40px] inline-flex items-center">إعادة تعيين</a>
+      </div>
+    </form>
+  </aside>
+
+  <!-- Collapsible Charts Section -->
+  <div id="fin-charts-panel" class="hidden grid grid-cols-1 lg:grid-cols-3 gap-4">
+    <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-4">
+      <h3 class="text-xs font-extrabold text-slate-800 mb-2">حركة التدفقات النقدية اليومية (داخل مقابل خارج)</h3>
+      <div id="finCashflowChart" class="w-full h-64"></div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <h3 class="text-xs font-extrabold text-slate-800 mb-2">توزيع المصروفات التشغيلية</h3>
+      <div id="finExpenseCatChart" class="w-full h-64"></div>
+    </div>
+  </div>
+
+  <!-- Unified Transactions Stream -->
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+    <div class="px-4 py-3 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2">
+      <div class="text-xs font-extrabold text-slate-900">سجل الحركات المالية الموحد ({{ kpis.transactions_count }} حركة)</div>
+      <div class="flex items-center gap-2">
+        {% include 'components/table_column_picker.html' with table_id='unified-fin-table' storage_key='wea_unified_fin_cols_v1' %}
+      </div>
+    </div>
+
+    <!-- Desktop Table -->
+    <div class="hidden md:block overflow-x-auto">
+      <table id="unified-fin-table" class="w-full text-right text-xs">
+        <thead class="bg-slate-50 text-slate-600 border-b border-slate-200">
+          <tr>
+            <th class="p-3 font-bold" data-col="tx_date" data-col-required="true">التاريخ</th>
+            <th class="p-3 font-bold" data-col="source" data-col-required="true">المصدر</th>
+            <th class="p-3 font-bold" data-col="category">التصنيف المحاسبي</th>
+            <th class="p-3 font-bold" data-col="reference">المرجع</th>
+            <th class="p-3 font-bold" data-col="counterparty">الطرف / البيان</th>
+            <th class="p-3 font-bold" data-col="location">المنطقة / الخط</th>
+            <th class="p-3 font-bold" data-col="responsible">المسؤول</th>
+            <th class="p-3 font-bold" data-col="vault">الخزنة / الطريقة</th>
+            <th class="p-3 font-bold" data-col="status">الحالة</th>
+            <th class="p-3 font-bold" data-col="amount" data-col-required="true">المبلغ</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for row in page_obj %}
+          <tr class="hover:bg-slate-50/70">
+            <td class="p-3 font-mono text-slate-600" data-col="tx_date">{{ row.tx_date|date:"Y-m-d" }}</td>
+            <td class="p-3 font-bold text-slate-800" data-col="source">{{ row.source_label }}</td>
+            <td class="p-3" data-col="category">
+              {% if row.category == 'cash_in' %}<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700">{{ row.category_label }}</span>
+              {% elif row.category == 'cash_out' %}<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700">{{ row.category_label }}</span>
+              {% elif row.category == 'contractual' %}<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700">{{ row.category_label }}</span>
+              {% else %}<span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700">{{ row.category_label }}</span>{% endif %}
+            </td>
+            <td class="p-3 font-mono font-bold text-slate-700" data-col="reference">{{ row.reference }}</td>
+            <td class="p-3 text-slate-700 max-w-xs truncate" data-col="counterparty" title="{{ row.counterparty }}">{{ row.counterparty }}</td>
+            <td class="p-3 text-slate-500" data-col="location">{{ row.location }}</td>
+            <td class="p-3 text-slate-600" data-col="responsible">{{ row.responsible }}</td>
+            <td class="p-3 text-slate-600" data-col="vault">{{ row.vault_or_method }}</td>
+            <td class="p-3 text-slate-500" data-col="status">{{ row.status_label }}</td>
+            <td class="p-3 font-mono font-extrabold {% if row.category == 'cash_in' %}text-emerald-700{% elif row.category == 'cash_out' %}text-rose-700{% else %}text-slate-800{% endif %}" dir="ltr" data-col="amount">{{ row.amount|floatformat:2 }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="10" class="p-8 text-center text-slate-400">لا توجد حركات مالية مطابقة للفلاتر المختارة.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Mobile Cards -->
+    <div class="md:hidden divide-y divide-slate-100">
+      {% for row in page_obj %}
+      <div class="p-3.5 space-y-1.5 text-xs">
+        <div class="flex items-start justify-between gap-2">
+          <div>
+            <span class="font-bold text-slate-900">{{ row.source_label }}</span>
+            <span class="text-[10px] font-mono text-slate-400 mr-1">{{ row.reference }}</span>
+          </div>
+          <span class="font-mono font-extrabold {% if row.category == 'cash_in' %}text-emerald-700{% elif row.category == 'cash_out' %}text-rose-700{% else %}text-slate-800{% endif %}" dir="ltr">{{ row.amount|floatformat:2 }}</span>
+        </div>
+        <div class="text-slate-600 truncate">{{ row.counterparty }}</div>
+        <div class="flex items-center justify-between text-[11px] text-slate-400">
+          <span>{{ row.tx_date|date:"Y-m-d" }} • {{ row.vault_or_method }}</span>
+          <span>{{ row.category_label }}</span>
+        </div>
+      </div>
+      {% empty %}
+      <div class="p-6 text-center text-xs text-slate-400">لا توجد حركات مالية مطابقة.</div>
+      {% endfor %}
+    </div>
+  </div>
+
+  {% include 'components/pagination.html' with page_obj=page_obj %}
+</div>
+
+<!-- Coded-Column PDF / Excel Export Modal -->
+{% if can_export %}
+<div id="finExportModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl shadow-xl w-full max-w-md overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+      <h3 class="text-sm font-extrabold text-slate-900">تصدير التقرير المالي الموحد</h3>
+      <button type="button" onclick="document.getElementById('finExportModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 material-symbols-outlined">close</button>
+    </div>
+    <div class="p-5 space-y-4 text-xs">
+      <div>
+        <div class="font-bold text-slate-700 mb-2">اختر الأعمدة المطلوبة في التقرير (الأعمدة الأساسية محمية):</div>
+        <div class="grid grid-cols-2 gap-2">
+          {% for col in export_columns %}
+          <label class="flex items-center gap-2 p-2 rounded-xl border border-slate-200 {% if col.required %}bg-slate-50 opacity-80{% else %}hover:bg-slate-50 cursor-pointer{% endif %}">
+            <input type="checkbox" class="fin-export-col rounded" value="{{ col.col_code }}" checked {% if col.required %}disabled{% endif %}>
+            <span class="font-bold text-slate-700">{{ col.header }}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" onclick="triggerFinExport('excel')" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 text-white font-bold hover:bg-emerald-700">
+          <span class="material-symbols-outlined text-base">table_view</span> Excel
+        </button>
+        <button type="button" onclick="triggerFinExport('pdf')" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-rose-600 text-white font-bold hover:bg-rose-700">
+          <span class="material-symbols-outlined text-base">picture_as_pdf</span> PDF
+        </button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endif %}
+
+<script src="https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js"></script>
+<script>
+let finChartsInited = false;
+function toggleFinCharts() {
+  const panel = document.getElementById('fin-charts-panel');
+  panel.classList.toggle('hidden');
+  if (!panel.classList.contains('hidden') && !finChartsInited && window.echarts) {
+    finChartsInited = true;
+    const trend = {{ trend_json|safe }};
+    const cats = {{ categories_json|safe }};
+    const c1 = echarts.init(document.getElementById('finCashflowChart'));
+    c1.setOption({
+      tooltip: { trigger: 'axis' },
+      legend: { data: ['تدفق داخل', 'تدفق خارج'], bottom: 0 },
+      xAxis: { type: 'category', data: trend.dates || [] },
+      yAxis: { type: 'value' },
+      series: [
+        { name: 'تدفق داخل', type: 'bar', data: trend.inflows || [], itemStyle: { color: '#10b981' } },
+        { name: 'تدفق خارج', type: 'bar', data: trend.outflows || [], itemStyle: { color: '#f43f5e' } },
+      ]
+    });
+    const c2 = echarts.init(document.getElementById('finExpenseCatChart'));
+    c2.setOption({
+      tooltip: { trigger: 'item' },
+      series: [{ type: 'pie', radius: ['40%', '70%'], data: cats || [] }]
+    });
+  }
+}
+function triggerFinExport(fmt) {
+  const params = new URLSearchParams(window.location.search);
+  params.set('format', fmt);
+  const cols = [];
+  document.querySelectorAll('.fin-export-col').forEach(cb => {
+    if (cb.checked) cols.push(cb.value);
+  });
+  params.delete('cols');
+  if (cols.length) params.set('cols', cols.join(','));
+  window.location.href = "{% url 'accounting_dashboard_export' %}?" + params.toString();
+}
+</script>
+{% endblock %}

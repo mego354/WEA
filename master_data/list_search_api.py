@@ -355,4 +355,181 @@ def list_suggestions_api(request):
                 'subtext': (obj.description or '')[:60],
             })
 
+    elif module == 'finance_expenses':
+        if not has_perm_or_admin(request.user, 'accounting:expenses/list'):
+            return JsonResponse({'error': 'غير مصرح'}, status=403)
+        from accounting.models import ExpenseVoucher
+        qs = get_scoped_queryset(
+            ExpenseVoucher.objects.select_related('expense_type', 'responsible_user').order_by('-expense_date', '-id'),
+            request.user, 'expensevoucher', 'view',
+        )
+        qs = filter_by_arabic_search(
+            qs,
+            ['voucher_number', 'description', 'reference_number', 'expense_type__name', 'responsible_user__name'],
+            q, raw_fields=['voucher_number', 'reference_number'],
+        )
+        for obj in qs[:limit]:
+            results.append({
+                'value': obj.voucher_number,
+                'label': f"{obj.voucher_number} — {obj.expense_type.name}",
+                'subtext': f"{obj.amount:,.2f} ج.م | {(obj.description or '')[:45]}",
+            })
+
+    elif module == 'finance_dashboard':
+        if not has_perm_or_admin(request.user, 'accounting:dashboard/view'):
+            return JsonResponse({'error': 'غير مصرح'}, status=403)
+        if has_perm_or_admin(request.user, 'accounting:expenses/list'):
+            from accounting.models import ExpenseVoucher
+            exp_qs = get_scoped_queryset(
+                ExpenseVoucher.objects.select_related('expense_type').order_by('-expense_date', '-id'),
+                request.user, 'expensevoucher', 'view',
+            )
+            exp_qs = filter_by_arabic_search(exp_qs, ['voucher_number', 'description', 'expense_type__name'], q, raw_fields=['voucher_number'])
+            for obj in exp_qs[:5]:
+                results.append({
+                    'value': obj.voucher_number,
+                    'label': f"مصروف {obj.voucher_number} — {obj.expense_type.name}",
+                    'subtext': f"{obj.amount:,.2f} ج.م",
+                })
+        if has_perm_or_admin(request.user, 'sales:collections/list') and len(results) < limit:
+            from sales.models import Collection
+            col_qs = get_scoped_queryset(
+                Collection.objects.select_related('customer').order_by('-collection_date', '-id'),
+                request.user, 'collection', 'view',
+            )
+            col_qs = filter_by_arabic_search(col_qs, ['customer__name', 'notes'], q, numeric_id_field='serial_num')
+            for obj in col_qs[:limit - len(results)]:
+                results.append({
+                    'value': obj.customer.name,
+                    'label': f"تحصيل #{obj.serial_num} — {obj.customer.name}",
+                    'subtext': f"{obj.amount:,.2f} ج.م",
+                })
+
+    elif module in ('hr_employees', 'hr_attendance', 'hr_targets'):
+        perm_needed = {
+            'hr_employees': 'hr:employees/list',
+            'hr_attendance': ['hr:attendance/view', 'hr:attendance/checkin'],
+            'hr_targets': 'hr:targets/view',
+        }[module]
+        if not has_perm_or_admin(request.user, perm_needed):
+            return JsonResponse({'error': 'غير مصرح'}, status=403)
+        from hr.models import Employee
+        qs = get_scoped_queryset(
+            Employee.objects.select_related('department', 'assigned_branch').order_by('full_name'),
+            request.user, 'employee', 'view',
+        )
+        qs = filter_by_arabic_search(
+            qs,
+            ['full_name', 'full_name_en', 'employee_code', 'mobile', 'department__name'],
+            q, raw_fields=['employee_code', 'mobile'],
+        )
+        for obj in qs[:limit]:
+            results.append({
+                'value': obj.full_name,
+                'label': f"{obj.full_name} ({obj.employee_code})",
+                'subtext': f"{obj.department.name if obj.department else ''} | {obj.assigned_branch.name if obj.assigned_branch else ''}",
+            })
+
+    elif module == 'hr_leaves':
+        if not has_perm_or_admin(request.user, ['hr:leaves/list', 'hr:self_service/view']):
+            return JsonResponse({'error': 'غير مصرح'}, status=403)
+        from hr.models import LeaveRequest
+        qs = get_scoped_queryset(
+            LeaveRequest.objects.select_related('employee', 'leave_type').order_by('-created_at'),
+            request.user, 'leaverequest', 'view',
+        )
+        qs = filter_by_arabic_search(
+            qs, ['request_number', 'employee__full_name', 'leave_type__name', 'reason'],
+            q, raw_fields=['request_number'],
+        )
+        for obj in qs[:limit]:
+            results.append({
+                'value': obj.employee.full_name,
+                'label': f"{obj.request_number} — {obj.employee.full_name}",
+                'subtext': f"{obj.leave_type.name} | {obj.start_date} ← {obj.end_date}",
+            })
+
+    elif module == 'hr_payroll':
+        if not has_perm_or_admin(request.user, 'hr:payroll/view'):
+            return JsonResponse({'error': 'غير مصرح'}, status=403)
+        from hr.models import PayrollRun
+        qs = get_scoped_queryset(PayrollRun.objects.order_by('-year', '-month'), request.user, 'payrollrun', 'view')
+        qs = filter_by_arabic_search(qs, ['run_code', 'notes'], q, raw_fields=['run_code'])
+        for obj in qs[:limit]:
+            results.append({
+                'value': obj.run_code,
+                'label': f"{obj.run_code} ({obj.year}/{obj.month:02d})",
+                'subtext': f"{obj.get_status_display()} | صافي: {obj.total_net:,.2f} ج.م",
+            })
+
+    elif module == 'hr_advances':
+        if not has_perm_or_admin(request.user, ['hr:advances/list', 'hr:self_service/view']):
+            return JsonResponse({'error': 'غير مصرح'}, status=403)
+        from hr.models import EmployeeAdvance
+        qs = get_scoped_queryset(
+            EmployeeAdvance.objects.select_related('employee').order_by('-created_at'),
+            request.user, 'employeeadvance', 'view',
+        )
+        qs = filter_by_arabic_search(
+            qs, ['advance_number', 'employee__full_name', 'reason'],
+            q, raw_fields=['advance_number'],
+        )
+        for obj in qs[:limit]:
+            results.append({
+                'value': obj.employee.full_name,
+                'label': f"{obj.advance_number} — {obj.employee.full_name}",
+                'subtext': f"{obj.amount:,.2f} ج.م | {obj.get_status_display()}",
+            })
+
+    elif module == 'hr_adjustments':
+        if not has_perm_or_admin(request.user, ['hr:adjustments/list', 'hr:self_service/view']):
+            return JsonResponse({'error': 'غير مصرح'}, status=403)
+        from hr.models import EmployeeAdjustment
+        qs = get_scoped_queryset(
+            EmployeeAdjustment.objects.select_related('employee').order_by('-effective_date', '-id'),
+            request.user, 'employeeadjustment', 'view',
+        )
+        qs = filter_by_arabic_search(
+            qs, ['reference_number', 'employee__full_name', 'reason'],
+            q, raw_fields=['reference_number'],
+        )
+        for obj in qs[:limit]:
+            results.append({
+                'value': obj.employee.full_name,
+                'label': f"{obj.reference_number} — {obj.employee.full_name}",
+                'subtext': f"{obj.get_adjustment_type_display()} | {obj.amount:,.2f} ج.م",
+            })
+
+    elif module == 'hr_company_lists':
+        if not has_perm_or_admin(request.user, 'hr:company_lists/view'):
+            return JsonResponse({'error': 'غير مصرح'}, status=403)
+        from hr.policy_service import CompanyPolicyService
+        qs = CompanyPolicyService.get_visible_items_queryset(request.user, include_archived=False)
+        qs = filter_by_arabic_search(qs, ['code', 'title', 'category__title'], q, raw_fields=['code'])
+        for obj in qs[:limit]:
+            results.append({
+                'value': obj.title,
+                'label': f"{obj.code} — {obj.title}",
+                'subtext': obj.category.title if obj.category else '',
+            })
+
+    elif module == 'hr_meetings':
+        if not has_perm_or_admin(request.user, ['hr:meetings/list', 'hr:meetings/manage', 'hr:meetings/checkin']):
+            return JsonResponse({'error': 'غير مصرح'}, status=403)
+        from hr.models import Meeting
+        qs = get_scoped_queryset(
+            Meeting.objects.select_related('branch').order_by('-meeting_date', '-start_time'),
+            request.user, 'meeting', 'view',
+        )
+        qs = filter_by_arabic_search(
+            qs, ['meeting_number', 'title', 'location_name', 'branch__name'],
+            q, raw_fields=['meeting_number'],
+        )
+        for obj in qs[:limit]:
+            results.append({
+                'value': obj.title,
+                'label': f"{obj.meeting_number} — {obj.title}",
+                'subtext': f"{obj.meeting_date} | {obj.branch.name if obj.branch else (obj.location_name or '-')}",
+            })
+
     return JsonResponse({'results': results, 'count': len(results)})

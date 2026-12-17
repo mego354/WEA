@@ -484,6 +484,18 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('settings:reports/manage', 'إنشاء وتعديل وتعطيل تعريفات التقارير وتخصيص أقسامها وفلاترها', 'admin'),
                 ]
+            },
+            'hr_config': {
+                'name_ar': 'إعدادات الموارد البشرية والهيكل التنظيمي',
+                'actions': [
+                    ('settings:hr/manage', 'إدارة الهيكل التنظيمي (الإدارات، الأقسام، الوظائف) وإعدادات الموارد البشرية والإجازات والحضور', 'admin'),
+                ]
+            },
+            'accounting_config': {
+                'name_ar': 'إعدادات الحسابات العامة وبنود المصروفات',
+                'actions': [
+                    ('settings:accounting/manage', 'إدارة إعدادات الحسابات العامة وربط شجرة الحسابات وبنود المصروفات', 'admin'),
+                ]
             }
         }
     },
@@ -532,6 +544,159 @@ ERP_PERMISSIONS_CATALOG = {
                     ('notifications:notifications/view', 'عرض وقراءة الإشعارات الواردة', 'read'),
                     ('notifications:push/test', 'إرسال إشعار Push تجريبي لأجهزتي المسجلة', 'write'),
                     ('notifications:push/diagnostics', 'عرض تشخيصات وحالة مزود Push وسجلات الإرسال', 'admin'),
+                ]
+            }
+        }
+    },
+    'accounting': {
+        'code': 'accounting',
+        'name_ar': 'الحسابات العامة والمصروفات',
+        'name_en': 'General Ledger & Accounting',
+        'icon': 'account_balance',
+        'root_perm': 'module:accounting',
+        'pages': {
+            'dashboard': {
+                'name_ar': 'لوحة المعلومات المالية',
+                'actions': [
+                    ('accounting:dashboard/view', 'عرض لوحة المعلومات المالية الشاملة', 'financial'),
+                    ('accounting:cashflow/view', 'عرض مؤشرات التدفق النقدي والأرصدة القائمة', 'financial'),
+                    ('accounting:dashboard/export', 'تصدير تقارير لوحة المعلومات المالية (PDF / Excel) واختيار الأعمدة', 'export'),
+                ]
+            },
+            'expenses': {
+                'name_ar': 'المصروفات التشغيلية والإيرادات الأخرى',
+                'actions': [
+                    ('accounting:expenses/list', 'عرض سندات المصروفات والإيرادات الأخرى', 'read'),
+                    ('accounting:expenses/create', 'تسجيل سند مصروف أو إيراد آخر', 'financial'),
+                    ('accounting:expenses/approve', 'اعتماد سندات المصروفات فوق الحد', 'workflow'),
+                    ('accounting:expenses/reverse', 'عكس سند مصروف أو إيراد', 'financial'),
+                    ('accounting:expenses/export', 'تصدير سجل المصروفات إلى Excel', 'export'),
+                ]
+            },
+            'statements': {
+                'name_ar': 'القوائم المالية والتقارير المحاسبية',
+                'actions': [
+                    ('accounting:reports/view', 'عرض القوائم المالية (الأرباح والخسائر، ميزان المراجعة، الميزانية، التدفقات)', 'financial'),
+                    ('accounting:reports/export', 'تصدير القوائم المالية ولوحة المعلومات (PDF / Excel)', 'export'),
+                ]
+            }
+        }
+    },
+    'hr': {
+        'code': 'hr',
+        'name_ar': 'الموارد البشرية والرواتب',
+        'name_en': 'Human Resources & Payroll',
+        'icon': 'badge',
+        'root_perm': 'module:hr',
+        'pages': {
+            'dashboard': {
+                'name_ar': 'لوحة معلومات الموارد البشرية',
+                'actions': [
+                    ('hr:dashboard/view', 'عرض لوحة معلومات الموارد البشرية', 'read'),
+                ]
+            },
+            'employees': {
+                'name_ar': 'دليل وملفات الموظفين',
+                'actions': [
+                    ('hr:employees/list', 'عرض دليل الموظفين', 'read'),
+                    ('hr:employees/view', 'عرض ملف الموظف (البيانات الأساسية والوظيفية)', 'read'),
+                    ('hr:employees/view_sensitive', 'عرض البيانات الحساسة (الرقم القومي وتاريخ الميلاد والعنوان)', 'admin'),
+                    ('hr:employees/create', 'إضافة موظف جديد', 'write'),
+                    ('hr:employees/edit', 'تعديل بيانات الموظف الأساسية والوظيفية', 'write'),
+                    ('hr:employees/change_branch', 'تغيير الفرع المخصص للموظف (فردي أو جماعي)', 'workflow'),
+                    ('hr:employees/change_status', 'تغيير حالة الموظف (إجازة / استقالة / فصل)', 'workflow'),
+                    ('hr:employees/view_salary', 'عرض الراتب الأساسي وسجل الرواتب وكشف حساب الموظف', 'financial'),
+                    ('hr:employees/edit_salary', 'تعديل الراتب الأساسي والبدلات الثابتة', 'financial'),
+                    ('hr:employees/export', 'تصدير دليل الموظفين إلى Excel', 'export'),
+                ]
+            },
+            'documents': {
+                'name_ar': 'مستندات الموظفين الخاصة',
+                'actions': [
+                    ('hr:documents/view', 'عرض وتحميل مستندات الموظفين', 'read'),
+                    ('hr:documents/manage', 'رفع واستبدال وأرشفة مستندات الموظفين', 'write'),
+                ]
+            },
+            'leaves': {
+                'name_ar': 'إدارة الإجازات والأرصدة',
+                'actions': [
+                    ('hr:leaves/list', 'عرض طلبات وأرصدة الإجازات', 'read'),
+                    ('hr:leaves/create', 'تقديم طلب إجازة', 'write'),
+                    ('hr:leaves/edit', 'تعديل طلبات الإجازات المعلقة', 'write'),
+                    ('hr:leaves/approve', 'اعتماد ورفض طلبات الإجازات', 'workflow'),
+                    ('hr:leaves/manage_balances', 'تعديل وترحيل أرصدة الإجازات السنوية', 'admin'),
+                    ('hr:leaves/calendar', 'عرض تقويم إجازات الفريق', 'read'),
+                ]
+            },
+            'attendance': {
+                'name_ar': 'الحضور والانصراف اليومي',
+                'actions': [
+                    ('hr:attendance/list', 'عرض سجلات وملخصات الحضور والانصراف', 'read'),
+                    ('hr:attendance/checkin', 'تسجيل الحضور والانصراف اليومي', 'write'),
+                    ('hr:attendance/bypass_gps', 'تجاوز تحقق الموقع GPS عند تسجيل الحضور والانصراف', 'admin'),
+                    ('hr:attendance/request_exception', 'تقديم طلب استثناء حضور وانصراف عند تعذر تحقق GPS', 'write'),
+                    ('hr:attendance/approve_exception', 'اعتماد ورفض طلبات استثناء الحضور والانصراف', 'workflow'),
+                    ('hr:attendance/correct', 'تصحيح وتعديل سجلات الحضور والانصراف', 'workflow'),
+                    ('hr:attendance/approve', 'اعتماد تصحيحات وساعات إضافي الحضور', 'workflow'),
+                    ('hr:attendance/export', 'تصدير تقارير الحضور والانصراف', 'export'),
+                ]
+            },
+            'meetings': {
+                'name_ar': 'إدارة الاجتماعات وحضورها',
+                'actions': [
+                    ('hr:meetings/list', 'عرض الاجتماعات وسجل حضورها', 'read'),
+                    ('hr:meetings/manage', 'إنشاء وتعديل وإلغاء الاجتماعات وإدارة المشاركين', 'write'),
+                    ('hr:meetings/checkin', 'تسجيل حضور الاجتماعات المدعو إليها', 'write'),
+                    ('hr:meetings/override', 'تصحيح وتعديل حالة حضور المشاركين في الاجتماعات', 'workflow'),
+                ]
+            },
+            'advances': {
+                'name_ar': 'السلف والقروض',
+                'actions': [
+                    ('hr:advances/list', 'عرض السلف والقروض', 'read'),
+                    ('hr:advances/create', 'تسجيل طلب سلفة موظف', 'write'),
+                    ('hr:advances/approve', 'اعتماد ورفض طلبات سلف الموظفين', 'workflow'),
+                    ('hr:advances/disburse', 'صرف وتحصيل سلف الموظفين من الخزنة', 'financial'),
+                ]
+            },
+            'adjustments': {
+                'name_ar': 'الجزاءات والمكافآت',
+                'actions': [
+                    ('hr:adjustments/list', 'عرض الجزاءات والمكافآت', 'read'),
+                    ('hr:adjustments/create', 'إضافة وتعديل الجزاءات والمكافآت المعلقة', 'write'),
+                    ('hr:adjustments/approve', 'اعتماد وإلغاء الجزاءات والمكافآت', 'workflow'),
+                ]
+            },
+            'targets': {
+                'name_ar': 'الأهداف والحوافز',
+                'actions': [
+                    ('hr:targets/view', 'عرض أهداف المبيعات ومعدلات التحقيق', 'read'),
+                    ('hr:targets/manage', 'إعداد وتعديل أهداف الأدوار وقواعد الحوافز', 'admin'),
+                    ('hr:targets/apply_payroll', 'اعتماد وإدراج حوافز الأهداف في كشوف المرتبات', 'financial'),
+                ]
+            },
+            'company_lists': {
+                'name_ar': 'لوائح وسياسات الشركة',
+                'actions': [
+                    ('hr:company_lists/view', 'عرض لوائح وسياسات الشركة الداخلية', 'read'),
+                    ('hr:company_lists/manage', 'إضافة وتعديل وأرشفة لوائح وسياسات الشركة', 'admin'),
+                ]
+            },
+            'payroll': {
+                'name_ar': 'المرتبات وتسوية نهاية الخدمة',
+                'actions': [
+                    ('hr:payroll/view', 'عرض كشوف المرتبات وقسائم الراتب', 'financial'),
+                    ('hr:payroll/prepare', 'إنشاء وتعديل مسودة كشف المرتبات الشهري', 'financial'),
+                    ('hr:payroll/approve', 'اعتماد وترحيل كشف المرتبات للحسابات', 'admin'),
+                    ('hr:payroll/pay', 'صرف المرتبات من الخزن والحسابات البنكية', 'financial'),
+                    ('hr:payroll/reverse', 'عكس كشف مرتبات أو سند صرف راتب', 'admin'),
+                    ('hr:payroll/export', 'تصدير كشف المرتبات وملف التحويلات', 'export'),
+                ]
+            },
+            'self_service': {
+                'name_ar': 'الخدمة الذاتية للموظف',
+                'actions': [
+                    ('hr:self_service/view', 'عرض ملفي الشخصي وإجازاتي وحضوري وقسيمة راتبي', 'read'),
                 ]
             }
         }

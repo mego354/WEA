@@ -6,6 +6,7 @@ from django.core.exceptions import ValidationError
 from django.db.models import F
 from django.utils import timezone
 from PIL import Image
+from master_data.gps_utils import calculate_haversine_distance
 from master_data.models import LocationSettings
 
 
@@ -26,34 +27,6 @@ def apply_visits_ordering(qs):
         F('started_at').desc(nulls_last=True),
         '-id',
     )
-
-
-def calculate_haversine_distance(lat1, lon1, lat2, lon2):
-    """
-    Calculate Haversine distance in meters between two GPS coordinates (lat1, lon1) and (lat2, lon2).
-    Returns float distance in meters.
-    """
-    if lat1 is None or lon1 is None or lat2 is None or lon2 is None:
-        return None
-
-    try:
-        lat1 = float(str(lat1).replace(',', '.'))
-        lon1 = float(str(lon1).replace(',', '.'))
-        lat2 = float(str(lat2).replace(',', '.'))
-        lon2 = float(str(lon2).replace(',', '.'))
-    except (ValueError, TypeError):
-        return None
-
-    R = 6371000.0  # Earth radius in meters
-    phi1 = math.radians(lat1)
-    phi2 = math.radians(lat2)
-    delta_phi = math.radians(lat2 - lat1)
-    delta_lambda = math.radians(lon2 - lon1)
-
-    a = (math.sin(delta_phi / 2.0) ** 2 +
-         math.cos(phi1) * math.cos(phi2) * math.sin(delta_lambda / 2.0) ** 2)
-    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
-    return R * c
 
 
 def format_contact_address_text(addr):

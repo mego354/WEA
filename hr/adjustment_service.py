@@ -1,0 +1,325 @@
+"""
+Unified Penalties & Rewards Service (`hr.EmployeeAdjustment`).
+Supports atomic creation (with auto-approval when actor holds `hr:adjustments/approve`),
+pending edits, approve/reject/cancel workflows, bulk approval, and payroll locking.
+"""
+
+from datetime import date
+from decimal import Decimal, ROUND_HALF_UP
+from typing import List, Tuple
+
+from django.core.exceptions import ValidationError
+from django.db import transaction
+from django.db.models import Max
+from django.utils import timezone
+
+from accounts.permissions import can_user_access_object, has_perm_or_admin
+from accounts.services import AuditLogService
+from hr.models import Employee, EmployeeAdjustment
+
+TWO_DP = Decimal('0.01')
+
+
+def _q2(val) -> Decimal:
+    return Decimal(str(val or '0')).quantize(TWO_DP, rounding=ROUND_HALF_UP)
+
+
+def _emit_adj_notification(event_code: str, adj: EmployeeAdjustment, actor, title: str, body: str):
+    try:
+        from notifications.services import NotificationService
+        NotificationService.emit(
+            event_code=event_code,
+            target_obj=adj,
+            actor=actor,
+            title=title,
+            body=body,
+            dedupe_key=f"{event_code}:employeeadjustment:{adj.pk}:{adj.status}",
+        )
+    except Exception:
+        pass
+
+
+class AdjustmentService:
+    @classmethod
+    def _next_number(cls, year: int) -> str:
+        prefix = f"ADJ-{year}-"
+        last_val = (
+            EmployeeAdjustment.objects.select_for_update()
+            .filter(adjustment_number__startswith=prefix)
+            .aggregate(m=Max('adjustment_number'))['m']
+        )
+        seq = 1
+        if last_val:
+            try:
+                seq = int(last_val.split('-')[-1]) + 1
+            except (ValueError, IndexError):
+                seq = EmployeeAdjustment.objects.filter(adjustment_number__startswith=prefix).count() + 1
+        return f"{prefix}{seq:04d}"
+
+    @classmethod
+    @transaction.atomic
+    def create_adjustment(
+        cls,
+        *,
+        employee: Employee,
+        adjustment_type: str,
+        amount,
+        effective_date: date,
+        reason: str,
+        actor,
+        request=None,
+    ) -> EmployeeAdjustment:
+        if adjustment_type not in ('penalty', 'reward'):
+            raise ValidationError("نوع الحركة يجب أن يكون جزاء أو مكافأة.")
+        amt = _q2(amount)
+        if amt <= Decimal('0.00'):
+            raise ValidationError("المبلغ يجب أن يكون أكبر من صفر.")
+        reason_clean = (reason or '').strip()
+        if not reason_clean:
+            raise ValidationError("يجب كتابة السبب أو البيان.")
+        if not can_user_access_object(actor, employee, 'manage'):
+            raise ValidationError("الموظف خارج نطاق الصلاحيات الخاص بك.")
+
+        eff_date = effective_date or timezone.localdate()
+        auto_approve = bool(
+            actor
+            and has_perm_or_admin(actor, 'hr:adjustments/approve')
+            and can_user_access_object(actor, employee, 'manage')
+        )
+        now = timezone.now()
+        adj = EmployeeAdjustment.objects.create(
+            adjustment_number=cls._next_number(eff_date.year),
+            employee=employee,
+            adjustment_type=adjustment_type,
+            amount=amt,
+            effective_date=eff_date,
+            reason=reason_clean,
+            status='approved' if auto_approve else 'pending',
+            created_by=actor,
+            approved_by=actor if auto_approve else None,
+            approved_at=now if auto_approve else None,
+            decision_notes='اعتماد تلقائي لصلاحية المنشئ' if auto_approve else '',
+        )
+
+        AuditLogService.log(
+            action_type='HR_ADJUSTMENT_CREATED',
+            module='hr',
+            actor=actor,
+            record_id=adj.pk,
+            record_name=adj.adjustment_number,
+            new_values={
+                'employee': employee.employee_code,
+                'type': adjustment_type,
+                'amount': str(amt),
+                'effective_date': eff_date.isoformat(),
+                'status': adj.status,
+            },
+            description=f"تسجيل {adj.get_adjustment_type_display()} ({adj.adjustment_number}) للموظف {employee.full_name} بقيمة {amt:,.2f} ج.م",
+            request=request,
+        )
+
+        if auto_approve:
+            _emit_adj_notification(
+                'hr.adjustment_approved',
+                adj,
+                actor,
+                title=f"تم اعتماد {adj.get_adjustment_type_display()} ({adj.adjustment_number})",
+                body=f"تم تسجيل واعتماد {adj.get_adjustment_type_display()} بقيمة {amt:,.2f} ج.م بتاريخ {eff_date}. السبب: {reason_clean}",
+            )
+        else:
+            _emit_adj_notification(
+                'hr.adjustment_created',
+                adj,
+                actor,
+                title=f"{adj.get_adjustment_type_display()} بانتظار الاعتماد ({adj.adjustment_number})",
+                body=f"تم تسجيل {adj.get_adjustment_type_display()} للموظف {employee.full_name} بقيمة {amt:,.2f} ج.م بانتظار الاعتماد.",
+            )
+        return adj
+
+    @classmethod
+    @transaction.atomic
+    def update_adjustment(
+        cls,
+        adj: EmployeeAdjustment,
+        *,
+        adjustment_type: str = None,
+        amount=None,
+        effective_date: date = None,
+        reason: str = None,
+        actor,
+        request=None,
+    ) -> EmployeeAdjustment:
+        adj = EmployeeAdjustment.objects.select_for_update().select_related('employee').get(pk=adj.pk)
+        if adj.status != 'pending':
+            raise ValidationError("يمكن تعديل الجزاءات والمكافآت قيد المراجعة فقط.")
+        if not can_user_access_object(actor, adj, 'manage'):
+            raise ValidationError("غير مصرح لك بتعديل هذه الحركة.")
+
+        if adjustment_type is not None:
+            if adjustment_type not in ('penalty', 'reward'):
+                raise ValidationError("نوع الحركة غير صالح.")
+            adj.adjustment_type = adjustment_type
+        if amount is not None:
+            amt = _q2(amount)
+            if amt <= Decimal('0.00'):
+                raise ValidationError("المبلغ يجب أن يكون أكبر من صفر.")
+            adj.amount = amt
+        if effective_date is not None:
+            adj.effective_date = effective_date
+        if reason is not None:
+            r_clean = reason.strip()
+            if not r_clean:
+                raise ValidationError("السبب مطلوب.")
+            adj.reason = r_clean
+        adj.save()
+
+        AuditLogService.log(
+            action_type='HR_ADJUSTMENT_UPDATED',
+            module='hr',
+            actor=actor,
+            record_id=adj.pk,
+            record_name=adj.adjustment_number,
+            new_values={'type': adj.adjustment_type, 'amount': str(adj.amount), 'effective_date': adj.effective_date.isoformat()},
+            description=f"تعديل {adj.get_adjustment_type_display()} ({adj.adjustment_number})",
+            request=request,
+        )
+        return adj
+
+    @classmethod
+    @transaction.atomic
+    def approve_adjustment(
+        cls,
+        adj: EmployeeAdjustment,
+        *,
+        actor,
+        decision_notes: str = '',
+        request=None,
+    ) -> EmployeeAdjustment:
+        if not has_perm_or_admin(actor, 'hr:adjustments/approve'):
+            raise ValidationError("ليس لديك صلاحية اعتماد الجزاءات والمكافآت.")
+        if not can_user_access_object(actor, adj, 'approve'):
+            raise ValidationError("هذه الحركة خارج نطاق صلاحياتك.")
+        adj = EmployeeAdjustment.objects.select_for_update().select_related('employee').get(pk=adj.pk)
+        if adj.status != 'pending':
+            raise ValidationError("يمكن اعتماد الحركات قيد المراجعة فقط.")
+
+        adj.status = 'approved'
+        adj.approved_by = actor
+        adj.approved_at = timezone.now()
+        adj.decision_notes = (decision_notes or '').strip()
+        adj.save(update_fields=['status', 'approved_by', 'approved_at', 'decision_notes', 'updated_at'])
+
+        AuditLogService.log(
+            action_type='HR_ADJUSTMENT_APPROVED',
+            module='hr',
+            actor=actor,
+            record_id=adj.pk,
+            record_name=adj.adjustment_number,
+            new_values={'status': 'approved'},
+            description=f"اعتماد {adj.get_adjustment_type_display()} ({adj.adjustment_number}) للموظف {adj.employee.full_name}",
+            request=request,
+        )
+        _emit_adj_notification(
+            'hr.adjustment_approved',
+            adj,
+            actor,
+            title=f"تم اعتماد {adj.get_adjustment_type_display()} ({adj.adjustment_number})",
+            body=f"تم اعتماد {adj.get_adjustment_type_display()} بقيمة {adj.amount:,.2f} ج.م لإدراجه في كشف المرتبات.",
+        )
+        return adj
+
+    @classmethod
+    @transaction.atomic
+    def reject_adjustment(
+        cls,
+        adj: EmployeeAdjustment,
+        *,
+        actor,
+        decision_notes: str = '',
+        request=None,
+    ) -> EmployeeAdjustment:
+        if not has_perm_or_admin(actor, 'hr:adjustments/approve'):
+            raise ValidationError("ليس لديك صلاحية رفض الجزاءات والمكافآت.")
+        if not can_user_access_object(actor, adj, 'approve'):
+            raise ValidationError("هذه الحركة خارج نطاق صلاحياتك.")
+        adj = EmployeeAdjustment.objects.select_for_update().select_related('employee').get(pk=adj.pk)
+        if adj.status != 'pending':
+            raise ValidationError("يمكن رفض الحركات قيد المراجعة فقط.")
+
+        adj.status = 'rejected'
+        adj.approved_by = actor
+        adj.approved_at = timezone.now()
+        adj.decision_notes = (decision_notes or '').strip()
+        adj.save(update_fields=['status', 'approved_by', 'approved_at', 'decision_notes', 'updated_at'])
+
+        AuditLogService.log(
+            action_type='HR_ADJUSTMENT_REJECTED',
+            module='hr',
+            actor=actor,
+            record_id=adj.pk,
+            record_name=adj.adjustment_number,
+            reason=adj.decision_notes,
+            new_values={'status': 'rejected'},
+            description=f"رفض {adj.get_adjustment_type_display()} ({adj.adjustment_number})",
+            request=request,
+        )
+        return adj
+
+    @classmethod
+    @transaction.atomic
+    def cancel_adjustment(
+        cls,
+        adj: EmployeeAdjustment,
+        *,
+        actor,
+        reason: str = '',
+        request=None,
+    ) -> EmployeeAdjustment:
+        adj = EmployeeAdjustment.objects.select_for_update().select_related('employee', 'payroll_entry__payroll_run').get(pk=adj.pk)
+        if adj.status == 'applied' or (adj.payroll_entry_id and adj.payroll_entry.payroll_run.status != 'draft'):
+            raise ValidationError("لا يمكن إلغاء حركة مدرجة بالفعل في كشف مرتبات معتمد.")
+        if adj.status in ('cancelled', 'rejected'):
+            raise ValidationError("الحركة ملغاة أو مرفوضة بالفعل.")
+
+        is_owner_creator = bool(actor and adj.created_by_id == actor.pk and adj.status == 'pending')
+        can_approve = bool(actor and has_perm_or_admin(actor, 'hr:adjustments/approve') and can_user_access_object(actor, adj, 'manage'))
+        if not can_approve and not is_owner_creator:
+            raise ValidationError("ليس لديك صلاحية إلغاء هذه الحركة.")
+
+        adj.status = 'cancelled'
+        adj.payroll_entry = None
+        adj.cancelled_by = actor
+        adj.cancelled_at = timezone.now()
+        adj.cancellation_reason = (reason or '').strip()
+        adj.save(update_fields=['status', 'payroll_entry', 'cancelled_by', 'cancelled_at', 'cancellation_reason', 'updated_at'])
+
+        AuditLogService.log(
+            action_type='HR_ADJUSTMENT_CANCELLED',
+            module='hr',
+            actor=actor,
+            record_id=adj.pk,
+            record_name=adj.adjustment_number,
+            reason=adj.cancellation_reason,
+            new_values={'status': 'cancelled'},
+            description=f"إلغاء {adj.get_adjustment_type_display()} ({adj.adjustment_number})",
+            request=request,
+        )
+        return adj
+
+    @classmethod
+    @transaction.atomic
+    def bulk_approve(cls, adj_ids: List[int], *, actor, request=None) -> Tuple[int, int]:
+        if not has_perm_or_admin(actor, 'hr:adjustments/approve'):
+            raise ValidationError("ليس لديك صلاحية اعتماد الجزاءات والمكافآت.")
+        approved = 0
+        skipped = 0
+        for adj in EmployeeAdjustment.objects.select_related('employee').filter(pk__in=adj_ids, status='pending'):
+            if not can_user_access_object(actor, adj, 'approve'):
+                skipped += 1
+                continue
+            try:
+                cls.approve_adjustment(adj, actor=actor, decision_notes='اعتماد جماعي', request=request)
+                approved += 1
+            except ValidationError:
+                skipped += 1
+        return approved, skipped

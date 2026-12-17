@@ -56,6 +56,8 @@ urlpatterns = [
     path('purchases/', include('purchases.urls')),
     path('inventory/', include('inventory.urls')),
     path('treasury/', include('treasury.urls')),
+    path('finance/', include('accounting.urls')),
+    path('hr/', include('hr.urls')),
     path('sales/', include('sales.urls')),
     path('activities/', include('activities.urls')),
     path('performance/', include('reports.urls_performance')),

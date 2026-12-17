@@ -31,6 +31,8 @@ def sync_registered_permissions():
         'reports': _get_ct('reports', 'salestarget'),
         'settings': _get_ct('master_data', 'companyprofile'),
         'notifications': _get_ct('notifications', 'notification'),
+        'accounting': _get_ct('accounting', 'account'),
+        'hr': _get_ct('hr', 'employee'),
     }
 
     registered = get_all_registered_permissions()

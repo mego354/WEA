@@ -181,6 +181,16 @@ class Command(BaseCommand):
             'module:performance', 'performance:overview/view', 'performance:overview/export',
             'module:reports', 'reports:hub/view', 'reports:hub/export',
             'module:notifications', 'notifications:notifications/view',
+            'module:hr', 'hr:dashboard/view', 'hr:employees/list', 'hr:employees/view',
+            'hr:employees/change_branch',
+            'hr:leaves/list', 'hr:leaves/create', 'hr:leaves/edit', 'hr:leaves/approve', 'hr:leaves/calendar',
+            'hr:attendance/list', 'hr:attendance/checkin', 'hr:attendance/request_exception',
+            'hr:attendance/approve_exception', 'hr:attendance/correct', 'hr:attendance/approve',
+            'hr:meetings/list', 'hr:meetings/manage', 'hr:meetings/checkin', 'hr:meetings/override',
+            'hr:advances/list', 'hr:advances/create', 'hr:advances/approve',
+            'hr:adjustments/list', 'hr:adjustments/create', 'hr:adjustments/approve',
+            'hr:targets/view', 'hr:company_lists/view',
+            'hr:self_service/view',
         ]
         manager_role.permissions.set([perm_map[c] for c in manager_codenames if c in perm_map])
 
@@ -223,6 +233,17 @@ class Command(BaseCommand):
             'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/approve', 'inventory:transfers/execute',
             'module:reports', 'reports:hub/view', 'reports:hub/export',
             'module:notifications', 'notifications:notifications/view',
+            'module:accounting', 'accounting:dashboard/view', 'accounting:cashflow/view', 'accounting:dashboard/export',
+            'accounting:expenses/list', 'accounting:expenses/create', 'accounting:expenses/approve',
+            'accounting:expenses/reverse', 'accounting:expenses/export',
+            'accounting:reports/view', 'accounting:reports/export',
+            'module:hr', 'hr:self_service/view',
+            'hr:leaves/create', 'hr:leaves/edit',
+            'hr:attendance/checkin', 'hr:attendance/request_exception',
+            'hr:meetings/list', 'hr:meetings/checkin',
+            'hr:advances/list', 'hr:advances/create', 'hr:advances/approve', 'hr:advances/disburse',
+            'hr:adjustments/list', 'hr:targets/view', 'hr:company_lists/view',
+            'hr:payroll/view', 'hr:payroll/prepare', 'hr:payroll/pay', 'hr:payroll/export',
         ]
         accountant.permissions.set([perm_map[c] for c in acc_codenames if c in perm_map])
 
@@ -268,6 +289,12 @@ class Command(BaseCommand):
             'module:performance', 'performance:overview/view',
             'module:reports', 'reports:hub/view',
             'module:notifications', 'notifications:notifications/view',
+            'module:hr', 'hr:self_service/view',
+            'hr:leaves/create', 'hr:leaves/edit',
+            'hr:attendance/checkin', 'hr:attendance/request_exception',
+            'hr:meetings/list', 'hr:meetings/checkin',
+            'hr:advances/list', 'hr:advances/create',
+            'hr:targets/view', 'hr:company_lists/view',
         ]
         rep_role.permissions.set([perm_map[c] for c in rep_codenames if c in perm_map])
 
@@ -323,6 +350,8 @@ class Command(BaseCommand):
                 'treasury': ('all', 'all'),
                 'catalog': ('all', 'all'),
                 'accounts': ('all', 'all'),
+                'accounting': ('all', 'all'),
+                'hr': ('all', 'all'),
             },
             Role.ROLE_MANAGER: {
                 'contacts': ('area', 'area'),
@@ -333,6 +362,8 @@ class Command(BaseCommand):
                 'treasury': ('area', 'area'),
                 'catalog': ('all', 'own'),
                 'accounts': ('area', 'area'),
+                'accounting': ('area', 'area'),
+                'hr': ('area', 'area'),
             },
             Role.ROLE_ACCOUNTANT: {
                 'contacts': ('all', 'own'),
@@ -343,6 +374,8 @@ class Command(BaseCommand):
                 'treasury': ('all', 'all'),
                 'catalog': ('all', 'own'),
                 'accounts': ('own', 'own'),
+                'accounting': ('all', 'all'),
+                'hr': ('all', 'own'),
             },
             Role.ROLE_REP: {
                 'contacts': ('brick', 'brick'),
@@ -353,6 +386,8 @@ class Command(BaseCommand):
                 'treasury': ('own', 'own'),
                 'catalog': ('all', 'own'),
                 'accounts': ('own', 'own'),
+                'accounting': ('own', 'own'),
+                'hr': ('own', 'own'),
             },
             Role.ROLE_MEDICAL_REP: {
                 'contacts': ('brick', 'brick'),
@@ -363,6 +398,8 @@ class Command(BaseCommand):
                 'treasury': ('own', 'own'),
                 'catalog': ('all', 'own'),
                 'accounts': ('own', 'own'),
+                'accounting': ('own', 'own'),
+                'hr': ('own', 'own'),
             },
         }
 

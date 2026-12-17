@@ -1,0 +1,112 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}الاجتماعات وحضور الاجتماعات{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">الاجتماعات</span>{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">الاجتماعات وحضور المشاركين</h1>
+      <p class="text-xs text-slate-500 mt-0.5">جدولة الاجتماعات وتحديد الفروع والمشاركين وتسجيل الحضور الفعلي بالتحقق الجغرافي</p>
+    </div>
+    {% if can_manage %}
+    <div class="erp-hero-actions">
+      <a href="{% url 'hr_meeting_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-sm min-h-[40px]">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>اجتماع جديد</span>
+      </a>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Compact Search & Filter Drawer Toolbar -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <form method="GET" action="{% url 'hr_meetings_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
+        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        {% if selected_branch %}<input type="hidden" name="branch" value="{{ selected_branch }}">{% endif %}
+        {% if date_preset %}<input type="hidden" name="preset" value="{{ date_preset }}">{% endif %}
+        {% if date_from %}<input type="hidden" name="date_from" value="{{ date_from }}">{% endif %}
+        {% if date_to %}<input type="hidden" name="date_to" value="{{ date_to }}">{% endif %}
+        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_meetings" placeholder="بحث برقم الاجتماع أو العنوان أو الموقع..."
+               class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+        <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
+      </form>
+      <div class="flex items-center gap-1.5 shrink-0">
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
+      </div>
+    </div>
+  </div>
+
+  {% include 'components/active_filters.html' %}
+
+  <!-- Slide-out Filter Drawer -->
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer">
+    <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
+        <h2 class="text-sm font-bold text-slate-900">تصفية الاجتماعات</h2>
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">
+        <span class="material-symbols-outlined text-xl">close</span>
+      </button>
+    </div>
+    <form method="GET" action="{% url 'hr_meetings_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='date_from' to_name='date_to' active_preset=date_preset date_from=date_from date_to=date_to allow_all_time=True %}
+        <div>
+          <label class="mat-like-label">الحالة</label>
+          <select name="status" class="mat-like-control">
+            <option value="">كل الحالات</option>
+            {% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الفرع</label>
+          <select name="branch" data-smart-select="true" data-search-placeholder="ابحث عن الفرع..." class="mat-like-control">
+            <option value="">كل الفروع</option>
+            {% for br in branches %}<option value="{{ br.id }}" {% if selected_branch == br.id|stringformat:'s' %}selected{% endif %}>{{ br.name }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-slate-50 flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 h-10 rounded-xl bg-brand-600 text-white font-bold hover:bg-brand-700">تطبيق الفلاتر</button>
+        <a href="{% url 'hr_meetings_list' %}" class="px-4 h-10 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold flex items-center justify-center hover:bg-slate-100">مسح</a>
+      </div>
+    </form>
+  </aside>
+
+  <!-- Meetings List Cards -->
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+    {% for m in page_obj %}
+    <a href="{% url 'hr_meeting_detail' m.pk %}" class="block bg-white rounded-2xl border border-slate-200 p-4 hover:border-brand-300 hover:shadow-xs transition-all space-y-2">
+      <div class="flex items-center justify-between gap-2">
+        <span class="font-mono font-bold text-slate-500" dir="ltr">{{ m.meeting_number }}</span>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if m.status == 'completed' %}bg-emerald-50 text-emerald-700{% elif m.status == 'in_progress' %}bg-brand-50 text-brand-700{% elif m.status == 'cancelled' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">
+          {{ m.get_status_display }}
+        </span>
+      </div>
+      <div class="text-sm font-extrabold text-slate-900">{{ m.title }}</div>
+      <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+        <span>📅 {{ m.meeting_date|date:'Y-m-d' }} ({{ m.start_time|time:'H:i' }} - {{ m.end_time|time:'H:i' }})</span>
+        <span>📍 {{ m.branch.name|default:m.location_name|default:'-' }}</span>
+      </div>
+      <div class="flex items-center gap-3 pt-2 border-t border-slate-100 text-[11px] font-bold">
+        <span class="text-slate-600">المدعوون: {{ m.total_participants }}</span>
+        <span class="text-emerald-600">حاضر: {{ m.present_count }}</span>
+        <span class="text-amber-600">متأخر: {{ m.late_count }}</span>
+        <span class="text-rose-600">غائب: {{ m.absent_count }}</span>
+      </div>
+    </a>
+    {% empty %}
+    <div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400">لا توجد اجتماعات مطابقة للفلاتر المحددة.</div>
+    {% endfor %}
+  </div>
+
+  {% include 'components/pagination.html' with page_obj=page_obj %}
+</div>
+{% endblock %}

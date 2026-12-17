@@ -351,3 +351,95 @@ def scope_customers_for_responsible_users(customers_qs, auth_responsible_users, 
         u_custs = ScopeResolutionService.get_scoped_choices(u_obj, 'customers', context_module)
         union_q |= Q(pk__in=u_custs.values('pk'))
     return customers_qs.filter(union_q).distinct()
+
+
+def build_active_filters(
+    *,
+    search: str = '',
+    search_param: str = 'search',
+    date_preset: str = '',
+    default_date_preset: str = '',
+    start_str: str = '',
+    end_str: str = '',
+    date_preset_param: str = 'preset',
+    start_param: str = 'start_date',
+    end_param: str = 'end_date',
+    selected_areas_chips=None,
+    area_param: str = 'main_area',
+    selected_bricks_chips=None,
+    brick_param: str = 'brick',
+    extra_chips=None,
+) -> List[dict]:
+    """
+    Shared helper to construct canonical chip dictionaries for `templates/components/active_filters.html`.
+    Each chip dict has keys: `label`, `value`, `param`, and optional `remove_value`.
+    """
+    PRESET_LABELS = {
+        'today': 'اليوم',
+        'yesterday': 'أمس',
+        'this_week': 'هذا الأسبوع',
+        'week': 'هذا الأسبوع',
+        'last_7_days': 'آخر 7 أيام',
+        'last_30_days': 'آخر 30 يوم',
+        'this_month': 'الشهر الحالي',
+        'last_month': 'الشهر الماضي',
+        'quarter': 'هذا الربع',
+        'this_year': 'هذه السنة',
+        'year': 'هذه السنة',
+        'last_year': 'السنة الماضية',
+    }
+    chips: List[dict] = []
+
+    if search:
+        chips.append({
+            'label': 'بحث',
+            'value': search,
+            'param': search_param,
+            'remove_value': '',
+        })
+
+    if date_preset and date_preset != default_date_preset and date_preset != 'all_time':
+        if date_preset == 'custom':
+            if start_str:
+                chips.append({'label': 'من تاريخ', 'value': start_str, 'param': start_param, 'remove_value': ''})
+            if end_str:
+                chips.append({'label': 'إلى تاريخ', 'value': end_str, 'param': end_param, 'remove_value': ''})
+        else:
+            chips.append({
+                'label': 'الفترة',
+                'value': PRESET_LABELS.get(date_preset, date_preset),
+                'param': date_preset_param,
+                'remove_value': '',
+            })
+    elif not date_preset:
+        if start_str:
+            chips.append({'label': 'من تاريخ', 'value': start_str, 'param': start_param, 'remove_value': ''})
+        if end_str:
+            chips.append({'label': 'إلى تاريخ', 'value': end_str, 'param': end_param, 'remove_value': ''})
+
+    for ma in (selected_areas_chips or []):
+        chips.append({
+            'label': 'المحافظة',
+            'value': ma.get('name', ''),
+            'param': area_param,
+            'remove_value': str(ma.get('id', '')),
+        })
+
+    for br in (selected_bricks_chips or []):
+        chips.append({
+            'label': 'الخط',
+            'value': br.get('name', ''),
+            'param': brick_param,
+            'remove_value': str(br.get('id', '')),
+        })
+
+    for item in (extra_chips or []):
+        if item and item.get('label'):
+            chips.append({
+                'label': item['label'],
+                'value': item.get('value', ''),
+                'param': item.get('param', ''),
+                'remove_value': item.get('remove_value', ''),
+            })
+
+    return chips

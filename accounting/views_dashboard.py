@@ -1,0 +1,215 @@
+"""
+Unified 7-Source Financial Dashboard (`/finance/dashboard/`),
+Coded-Column Dashboard Excel/PDF Exports (`/finance/dashboard/export/`),
+and Accounting Settings Hub (`/settings/accounting/`).
+"""
+
+import json
+
+from django.contrib import messages
+from django.core.exceptions import PermissionDenied, ValidationError
+from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
+from django.utils import timezone
+
+from accounts.permissions import has_perm_or_admin, require_permission
+from accounts.scope_service import ScopeResolutionService
+from accounts.services import AuditLogService
+from accounting.dashboard_service import EXPORT_TABLE_COLUMNS, FinancialDashboardService
+from accounting.models import Account, AccountingSettings
+from accounting.posting_service import AccountingSeedService
+from master_data.excel_utils import export_structured_report_excel
+from master_data.models import ExpenseType
+from master_data.pdf_builder import pdf_http_response, render_report_payload_to_pdf
+from master_data.validation_utils import parse_decimal_input
+
+
+@require_permission('accounting:dashboard/view')
+def accounting_dashboard(request):
+    AccountingSeedService.ensure_chart_of_accounts()
+    data = FinancialDashboardService.get_dashboard_data(request)
+    f = data['filters']
+
+    vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'view')
+    responsible_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view')
+    expense_types = ExpenseType.objects.filter(is_active=True).order_by('display_order', 'id')
+
+    can_export = (
+        has_perm_or_admin(request.user, 'accounting:dashboard/export')
+        or has_perm_or_admin(request.user, 'accounting:reports/export')
+    )
+
+    return render(request, 'accounting/dashboard.html', {
+        'kpis': data['kpis'],
+        'source_definitions': data['source_definitions'],
+        'page_obj': data['page_obj'],
+        'trend_json': json.dumps(data['trend_series'], ensure_ascii=False),
+        'categories_json': json.dumps(data['expense_categories'], ensure_ascii=False),
+        'export_columns': EXPORT_TABLE_COLUMNS,
+        'date_ctx': f['date_ctx'],
+        'geo': f['geo'],
+        'selected_main_areas_chips': f['geo']['selected_areas_chips'],
+        'selected_bricks_chips': f['geo']['selected_bricks_chips'],
+        'active_filters': f['active_filters'],
+        'vaults': vaults,
+        'responsible_users': responsible_users,
+        'expense_types': expense_types,
+        'selected_sources': f['selected_sources'],
+        'selected_vaults': [str(v) for v in f['vault_ids']],
+        'selected_expense_types': [str(v) for v in f['expense_type_ids']],
+        'selected_responsible_users': [str(v) for v in f['responsible_user_ids']],
+        'search': f['search'],
+        'can_export': can_export,
+        'can_view_cashflow': has_perm_or_admin(request.user, 'accounting:cashflow/view') or has_perm_or_admin(request.user, 'accounting:dashboard/view'),
+    })
+
+
+@require_permission(['accounting:dashboard/export', 'accounting:reports/export'])
+def accounting_dashboard_export(request):
+    if not has_perm_or_admin(request.user, 'accounting:dashboard/view'):
+        raise PermissionDenied("ليس لديك صلاحية عرض لوحة المعلومات المالية.")
+
+    fmt = request.GET.get('format', 'excel').strip().lower()
+    raw_cols = request.GET.getlist('cols')
+    selected_cols = []
+    for item in raw_cols:
+        for part in str(item).split(','):
+            if part.strip():
+                selected_cols.append(part.strip())
+
+    payload = FinancialDashboardService.build_export_payload(
+        request, selected_col_keys=selected_cols or None
+    )
+    today_str = timezone.localdate().isoformat()
+
+    AuditLogService.log(
+        action_type='REPORT_EXPORTED',
+        module='accounting',
+        actor=request.user,
+        record_name='accounting_dashboard',
+        new_values={'format': fmt, 'cols': selected_cols},
+        description=f"تصدير لوحة المعلومات المالية الموحدة ({fmt.upper()})",
+        request=request,
+    )
+
+    if fmt == 'pdf':
+        pdf_bytes, _pdf_name = render_report_payload_to_pdf(payload, user=request.user)
+        return pdf_http_response(request, pdf_bytes, filename=f"WEA_Financial_Dashboard_{today_str}.pdf")
+
+    return export_structured_report_excel(
+        payload=payload,
+        filename=f"WEA_Financial_Dashboard_{today_str}",
+        user=request.user,
+    )
+
+
+@require_permission('settings:accounting/manage')
+def accounting_settings_view(request):
+    AccountingSeedService.ensure_chart_of_accounts()
+    cfg = AccountingSettings.get_settings()
+    tab = request.GET.get('tab', 'general')
+
+    if request.method == 'POST':
+        section = request.POST.get('section', 'general')
+        try:
+            if section == 'general':
+                cfg.auto_post_operational_entries = request.POST.get('auto_post_operational_entries') == 'on'
+                cfg.payroll_expense_presentation = request.POST.get('payroll_expense_presentation', 'gross')
+                thresh_raw = (request.POST.get('require_expense_approval_above') or '').strip()
+                cfg.require_expense_approval_above = (
+                    parse_decimal_input(thresh_raw, required=False) if thresh_raw else None
+                )
+                cfg.save()
+                AuditLogService.log(
+                    action_type='SETTINGS_UPDATED',
+                    module='accounting',
+                    actor=request.user,
+                    record_id=cfg.pk,
+                    record_name='AccountingSettings',
+                    description='تحديث إعدادات المحاسبة والمصروفات',
+                    request=request,
+                )
+                messages.success(request, "تم حفظ إعدادات المحاسبة بنجاح.")
+                return redirect(f"{reverse('accounting_settings')}?tab=general")
+
+            elif section == 'expense_type_save':
+                et_id = request.POST.get('et_id')
+                name = (request.POST.get('name') or '').strip()
+                if not name:
+                    raise ValidationError("اسم بند المصروف مطلوب.")
+                gl_id = request.POST.get('gl_account') or None
+                et_data = {
+                    'name': name,
+                    'category': request.POST.get('category', 'general'),
+                    'gl_account_id': int(gl_id) if gl_id else None,
+                    'display_order': int(request.POST.get('display_order') or 0),
+                    'is_active': request.POST.get('is_active') == 'on',
+                }
+                if et_id:
+                    et = get_object_or_404(ExpenseType, pk=et_id)
+                    for k, v in et_data.items():
+                        setattr(et, k, v)
+                    et.save()
+                    messages.success(request, f"تم تحديث بند المصروف ({et.name}).")
+                else:
+                    et = ExpenseType.objects.create(**et_data)
+                    messages.success(request, f"تم إضافة بند المصروف ({et.name}).")
+                return redirect(f"{reverse('accounting_settings')}?tab=categories")
+
+            elif section == 'expense_type_delete':
+                from django.db.models.deletion import ProtectedError
+                from accounting.models import ExpenseVoucher, VendorBill
+                et = get_object_or_404(ExpenseType, pk=request.POST.get('et_id'))
+                has_refs = (
+                    ExpenseVoucher.objects.filter(expense_type=et).exists()
+                    or VendorBill.objects.filter(expense_type=et).exists()
+                )
+                if has_refs:
+                    et.is_active = False
+                    et.save(update_fields=['is_active'])
+                    AuditLogService.log(
+                        action_type='SETTINGS_UPDATED', module='accounting', actor=request.user,
+                        record_id=et.pk, record_name=et.name,
+                        description=f"تعطيل بند المصروف ({et.name}) بدلاً من حذفه لوجود سندات مصروفات تاريخية مرتبطة به",
+                        request=request,
+                    )
+                    messages.warning(request, f"تم تعطيل بند المصروف ({et.name}) بدلاً من حذفه حفاظاً على السندات والقيود التاريخية.")
+                else:
+                    try:
+                        et_name, et_pk = et.name, et.pk
+                        et.delete()
+                        AuditLogService.log(
+                            action_type='SETTINGS_UPDATED', module='accounting', actor=request.user,
+                            record_id=et_pk, record_name=et_name,
+                            description=f"حذف بند مصروف غير مستخدم ({et_name})",
+                            request=request,
+                        )
+                        messages.success(request, f"تم حذف بند المصروف ({et_name}) بنجاح.")
+                    except ProtectedError:
+                        et.is_active = False
+                        et.save(update_fields=['is_active'])
+                        messages.warning(request, f"تم تعطيل بند المصروف ({et.name}) بدلاً من حذفه لارتباطه بسجلات قائمة.")
+                return redirect(f"{reverse('accounting_settings')}?tab=categories")
+        except (ValidationError, ValueError) as exc:
+            messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+
+    return render(request, 'accounting/settings_accounting.html', {
+        'tab': tab,
+        'cfg': cfg,
+        'expense_types': ExpenseType.objects.select_related('gl_account').order_by('display_order', 'id'),
+        'expense_accounts': Account.objects.filter(account_type='expense', is_active=True).order_by('code'),
+    })
+
+
+@require_permission('settings:accounting/manage')
+def accounting_expense_type_form(request, pk=None):
+    """Dedicated Create/Edit page for Operating Expense Types (/settings/accounting/categories/create|edit)."""
+    AccountingSeedService.ensure_chart_of_accounts()
+    et = get_object_or_404(ExpenseType, pk=pk) if pk else None
+    if request.method == 'POST':
+        return accounting_settings_view(request)
+    return render(request, 'accounting/expense_type_form.html', {
+        'is_edit': et is not None,
+        'et': et,
+        'expense_accounts': Account.objects.filter(account_type='expense', is_active=True).order_by('code'),
+    })

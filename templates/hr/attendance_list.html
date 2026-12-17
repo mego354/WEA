@@ -1,0 +1,382 @@
+{% extends 'layouts/base.html' %}
+{% load static erp_tags %}
+{% block title %}الحضور والانصراف{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">الحضور والانصراف</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="erp-page-hero">
+    <div>
+      <h1 class="text-xl font-extrabold text-slate-900">الحضور والانصراف اليومي</h1>
+      <p class="text-xs text-slate-500">تاريخ اليوم: {{ today }} &bull; التحقق الجغرافي والوقت من الخادم مباشرةً</p>
+    </div>
+    <div class="erp-hero-actions">
+      {% if total_exceptions_count %}
+      <button type="button" id="toggleGpsExcBtn" onclick="toggleGpsExceptionsPanel()" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border {% if pending_exceptions_count %}border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100{% else %}border-slate-200 bg-white text-slate-700 hover:bg-slate-50{% endif %} text-xs font-bold">
+        <span class="material-symbols-outlined text-base">location_off</span>
+        <span>طلبات استثناء GPS</span>
+        {% if pending_exceptions_count %}
+        <span class="px-1.5 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-mono font-bold">{{ pending_exceptions_count }}</span>
+        {% endif %}
+      </button>
+      {% endif %}
+      {% if can_export %}
+      <a href="{% url 'hr_attendance_export' %}?{{ request.GET.urlencode }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
+        <span class="material-symbols-outlined text-base text-emerald-600">download</span>
+        <span>تصدير Excel</span>
+      </a>
+      {% endif %}
+    </div>
+  </div>
+
+  {% if can_checkin and my_emp %}
+  <div class="bg-white p-4 rounded-2xl border border-brand-200 space-y-3 shadow-xs">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="text-sm font-extrabold text-slate-900">تسجيل حضور وانصراف اليوم — {{ my_emp.full_name }}</div>
+        <div class="text-xs text-slate-500">
+          وضع GPS: <strong>{{ my_emp.get_attendance_gps_mode_display }}</strong> &bull;
+          {% if my_today %}
+            الحضور: <strong class="font-mono">{{ my_today.check_in_at|date:'H:i'|default:'-' }}</strong> &bull;
+            الانصراف: <strong class="font-mono">{{ my_today.check_out_at|date:'H:i'|default:'-' }}</strong> &bull;
+            الحالة: <strong>{{ my_today.get_status_display }}</strong>
+          {% else %}
+            لم يتم تسجيل الحضور اليوم بعد.
+          {% endif %}
+        </div>
+      </div>
+      <div class="flex flex-wrap gap-2 w-full sm:w-auto">
+        {% if not my_today or not my_today.check_in_at %}
+        <button type="button" onclick="performGpsPunch('in')" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold min-h-[48px]">
+          <span class="material-symbols-outlined text-lg">my_location</span> تسجيل حضور
+        </button>
+        {% elif not my_today.check_out_at %}
+        <button type="button" onclick="performGpsPunch('out')" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-6 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold min-h-[48px]">
+          <span class="material-symbols-outlined text-lg">logout</span> تسجيل انصراف
+        </button>
+        {% else %}
+        <span class="px-3 py-2 rounded-xl bg-emerald-50 text-emerald-700 text-xs font-bold">تم استكمال حضور وانصراف اليوم</span>
+        {% endif %}
+      </div>
+    </div>
+    <div id="gpsPunchFeedback" class="hidden p-3 rounded-xl text-xs border"></div>
+
+    {% if my_pending_exceptions %}
+    <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 space-y-2 text-xs">
+      <div class="font-bold text-amber-900">طلبات استثناء معلقة لك اليوم:</div>
+      {% for ex in my_pending_exceptions %}
+      <div class="flex flex-wrap items-center justify-between gap-2 bg-white p-2.5 rounded-lg border border-amber-100">
+        <div><strong>{{ ex.request_number }}</strong> ({{ ex.get_action_type_display }}) — {{ ex.employee_reason }}</div>
+        <form method="post" action="{% url 'hr_attendance_exception_delete' ex.pk %}">
+          {% csrf_token %}
+          <button type="submit" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 font-bold text-[11px]">حذف وإعادة المحاولة</button>
+        </form>
+      </div>
+      {% endfor %}
+    </div>
+    {% endif %}
+  </div>
+  {% endif %}
+
+  {% if total_exceptions_count %}
+  <div id="gpsExceptionsPanel" class="{% if not show_exceptions %}hidden {% endif %}bg-white rounded-2xl border border-amber-200/80 overflow-hidden shadow-xs">
+    <div class="p-3 border-b bg-amber-50/60 font-bold text-xs text-slate-800 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-amber-600 text-base">location_off</span>
+        <span>طلبات استثناء الحضور والانصراف (GPS)</span>
+        <span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 text-[10px] font-bold">معلق: {{ pending_exceptions_count }}</span>
+      </div>
+      <div class="flex items-center gap-1.5 text-[11px]">
+        <a href="?{% if request.GET.urlencode %}{{ request.GET.urlencode }}&{% endif %}show_exceptions=1&exc_status=" class="px-2 py-1 rounded-lg {% if not exc_status %}bg-slate-900 text-white{% else %}bg-white text-slate-600 border{% endif %}">الكل ({{ total_exceptions_count }})</a>
+        <a href="?show_exceptions=1&exc_status=pending{% if selected_emp %}&employee={{ selected_emp }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}" class="px-2 py-1 rounded-lg {% if exc_status == 'pending' %}bg-amber-600 text-white{% else %}bg-white text-slate-600 border{% endif %}">قيد المراجعة</a>
+        <button type="button" onclick="toggleGpsExceptionsPanel()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-white" title="إخفاء">
+          <span class="material-symbols-outlined text-base">close</span>
+        </button>
+      </div>
+    </div>
+    <div class="divide-y divide-slate-100">
+      {% for ex in exc_page_obj %}
+      <div class="p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
+        <div class="space-y-0.5">
+          <div class="flex items-center gap-2 flex-wrap">
+            <span class="font-mono font-bold">{{ ex.request_number }}</span>
+            <span class="font-bold text-slate-900">{{ ex.employee.full_name }}</span>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if ex.status == 'approved' %}bg-emerald-50 text-emerald-700{% elif ex.status == 'pending' %}bg-amber-50 text-amber-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ ex.get_status_display }}</span>
+            <span class="text-slate-500">{{ ex.work_date }} &bull; {{ ex.get_action_type_display }} ({{ ex.attempted_at|date:'H:i' }})</span>
+          </div>
+          <div class="text-slate-600">السبب: {{ ex.employee_reason }}</div>
+          <div class="text-[11px] text-slate-400">
+            {{ ex.get_failure_code_display }}{% if ex.nearest_branch %} &bull; أقرب فرع: {{ ex.nearest_branch.name }}{% endif %}{% if ex.distance_m %} ({{ ex.distance_m|floatformat:0 }}م){% endif %}
+            {% if ex.manager_reason %} &bull; قرار المدير: {{ ex.manager_reason }}{% endif %}
+          </div>
+        </div>
+        {% if ex.status == 'pending' and can_approve_exception %}
+        <div class="flex flex-wrap items-center gap-1.5">
+          <form method="post" action="{% url 'hr_attendance_exception_action' ex.pk 'approve' %}" class="inline">
+            {% csrf_token %}
+            <button type="submit" class="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px]">اعتماد وتسجيل</button>
+          </form>
+          <form method="post" action="{% url 'hr_attendance_exception_action' ex.pk 'reject' %}" class="inline-flex items-center gap-1">
+            {% csrf_token %}
+            <input type="text" name="manager_reason" required placeholder="سبب الرفض..." class="h-8 px-2 rounded-lg border border-slate-200 text-[11px] w-32">
+            <button type="submit" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px]">رفض</button>
+          </form>
+        </div>
+        {% endif %}
+      </div>
+      {% empty %}
+      <div class="p-6 text-center text-xs text-slate-400">لا توجد طلبات استثناء مطابقة.</div>
+      {% endfor %}
+    </div>
+    {% if exc_page_obj.has_other_pages %}
+    <div class="p-2.5 border-t bg-slate-50 flex items-center justify-between text-[11px]">
+      <span class="text-slate-500">صفحة {{ exc_page_obj.number }} من {{ exc_page_obj.paginator.num_pages }}</span>
+      <div class="flex items-center gap-1.5">
+        {% if exc_page_obj.has_previous %}
+        <a href="?show_exceptions=1&exc_page={{ exc_page_obj.previous_page_number }}{% if exc_status %}&exc_status={{ exc_status }}{% endif %}{% if selected_emp %}&employee={{ selected_emp }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-bold hover:bg-slate-100">السابق</a>
+        {% endif %}
+        {% if exc_page_obj.has_next %}
+        <a href="?show_exceptions=1&exc_page={{ exc_page_obj.next_page_number }}{% if exc_status %}&exc_status={{ exc_status }}{% endif %}{% if selected_emp %}&employee={{ selected_emp }}{% endif %}{% if selected_status %}&status={{ selected_status }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}{% if search %}&search={{ search|urlencode }}{% endif %}" class="px-2.5 py-1 rounded-lg bg-white border border-slate-200 font-bold hover:bg-slate-100">التالي</a>
+        {% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+  <script>
+    function toggleGpsExceptionsPanel() {
+      const el = document.getElementById('gpsExceptionsPanel');
+      if (el) el.classList.toggle('hidden');
+    }
+  </script>
+  {% endif %}
+
+  <!-- Compact Search & Unified Filter Drawer Trigger Toolbar -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
+    <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <form method="GET" action="{% url 'hr_attendance_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
+        {% if selected_emp %}<input type="hidden" name="employee" value="{{ selected_emp }}">{% endif %}
+        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        {% if date_preset %}<input type="hidden" name="preset" value="{{ date_preset }}">{% endif %}
+        {% if start_date %}<input type="hidden" name="start_date" value="{{ start_date }}">{% endif %}
+        {% if end_date %}<input type="hidden" name="end_date" value="{{ end_date }}">{% endif %}
+        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_attendance" placeholder="بحث باسم أو كود الموظف..."
+               class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+        <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
+      </form>
+      <div class="flex items-center gap-1.5 shrink-0">
+        {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
+      </div>
+    </div>
+  </div>
+
+  {% include 'components/active_filters.html' %}
+
+  <!-- Slide-out Filter Drawer -->
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer">
+    <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
+        <h2 class="text-sm font-bold text-slate-900">تصفية سجلات الحضور</h2>
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100">
+        <span class="material-symbols-outlined text-xl">close</span>
+      </button>
+    </div>
+    <form method="GET" action="{% url 'hr_attendance_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_preset date_from=start_date date_to=end_date allow_all_time=True %}
+        <div>
+          <label class="mat-like-label">الموظف</label>
+          <select name="employee" data-smart-select="true" data-search-placeholder="ابحث عن الموظف..." class="mat-like-control">
+            <option value="">كل الموظفين</option>
+            {% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الحالة</label>
+          <select name="status" class="mat-like-control">
+            <option value="">الكل</option>
+            {% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-slate-50 flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 h-10 rounded-xl bg-brand-600 text-white font-bold hover:bg-brand-700">تطبيق الفلاتر</button>
+        <a href="{% url 'hr_attendance_list' %}" class="px-4 h-10 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold flex items-center justify-center hover:bg-slate-100">مسح</a>
+      </div>
+    </form>
+  </aside>
+
+  <!-- Mobile Cards -->
+  <div class="space-y-2 lg:hidden">
+    {% for a in page_obj %}
+    <div class="bg-white p-3.5 rounded-xl border border-slate-200 space-y-1.5 text-xs">
+      <div class="flex items-center justify-between">
+        <a href="{% url 'hr_employee_detail' a.employee_id %}?tab=attendance" class="font-bold text-brand-700">{{ a.employee.full_name }}</a>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if a.status == 'present' %}bg-emerald-50 text-emerald-700{% elif a.status == 'absent' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">{{ a.get_status_display }}</span>
+      </div>
+      <div class="flex justify-between text-slate-600 font-mono">
+        <span>{{ a.work_date }}</span>
+        <span>حضور: {{ a.check_in_at|date:'H:i'|default:'-' }} | انصراف: {{ a.check_out_at|date:'H:i'|default:'-' }}</span>
+      </div>
+      <div class="text-[11px] text-slate-400">GPS: {{ a.get_gps_verification_status_display }} {% if a.check_in_branch %}({{ a.check_in_branch.name }}){% endif %}</div>
+    </div>
+    {% empty %}
+    <div class="bg-white p-6 rounded-xl border text-center text-xs text-slate-400">لا توجد سجلات حضور</div>
+    {% endfor %}
+  </div>
+
+  <!-- Desktop Table -->
+  <div class="hidden lg:block bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">الموظف</th><th class="p-3">التاريخ</th><th class="p-3">الحضور</th><th class="p-3">الانصراف</th><th class="p-3">الفرع / GPS</th><th class="p-3">تأخير (د)</th><th class="p-3">إضافي (د)</th><th class="p-3">الحالة</th>{% if can_correct %}<th class="p-3">تصحيح</th>{% endif %}</tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for a in page_obj %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-bold"><a href="{% url 'hr_employee_detail' a.employee_id %}?tab=attendance" class="text-brand-700 hover:underline">{{ a.employee.full_name }}</a></td>
+          <td class="p-3 font-mono">{{ a.work_date }}</td>
+          <td class="p-3 font-mono">{{ a.check_in_at|date:'H:i'|default:'-' }}</td>
+          <td class="p-3 font-mono">{{ a.check_out_at|date:'H:i'|default:'-' }}</td>
+          <td class="p-3 text-[11px]">{{ a.check_in_branch.name|default:'-' }} <span class="text-slate-400">({{ a.get_gps_verification_status_display }})</span></td>
+          <td class="p-3">{{ a.late_minutes }}</td>
+          <td class="p-3">{{ a.overtime_minutes }}</td>
+          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if a.status == 'present' %}bg-emerald-50 text-emerald-700{% elif a.status == 'absent' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">{{ a.get_status_display }}</span></td>
+          {% if can_correct %}
+          <td class="p-3">
+            <button type="button" onclick="openAttendanceCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.employee.full_name|escapejs }}', '{{ a.work_date }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2 py-1 rounded border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-bold">تصحيح</button>
+          </td>
+          {% endif %}
+        </tr>
+        {% empty %}<tr><td colspan="{% if can_correct %}9{% else %}8{% endif %}" class="p-6 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% include 'components/pagination.html' %}
+</div>
+
+<!-- Attendance Exception Request Modal -->
+<div id="attExceptionModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl">
+    <div class="flex items-center justify-between border-b pb-2">
+      <h2 class="font-extrabold text-sm text-slate-900">تقديم طلب استثناء حضور / انصراف</h2>
+      <button type="button" onclick="document.getElementById('attExceptionModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700">&times;</button>
+    </div>
+    <div id="attExcFailureBanner" class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-xs"></div>
+    <form method="post" action="{% url 'hr_attendance_exception_submit' %}" class="space-y-3 text-xs">
+      {% csrf_token %}
+      <input type="hidden" name="action_type" id="attExcActionType" value="check_in">
+      <input type="hidden" name="lat" id="attExcLat">
+      <input type="hidden" name="lng" id="attExcLng">
+      <input type="hidden" name="accuracy" id="attExcAcc">
+      <input type="hidden" name="coords_timestamp_ms" id="attExcTs">
+      <input type="hidden" name="failure_code" id="attExcFailCode" value="other">
+      <input type="hidden" name="failure_message" id="attExcFailMsg">
+      <div>
+        <label class="mat-like-label">سبب طلب الاستثناء (إلزامي) *</label>
+        <textarea name="employee_reason" required rows="3" placeholder="اشرح سبب تعذر تسجيل الموقع (مثل: مأمورية خارجية، ضعف إشارة GPS)..." class="mat-like-control"></textarea>
+      </div>
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="document.getElementById('attExceptionModal').classList.add('hidden')" class="px-4 py-2 rounded-lg border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold">إرسال طلب الاستثناء للمدير</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+{% if can_correct %}
+<div id="attCorrectModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl">
+    <div class="flex items-center justify-between border-b pb-2">
+      <h2 class="font-extrabold text-sm text-slate-900">تصحيح سجل الحضور — <span id="attModalTitle" class="text-brand-700"></span></h2>
+      <button type="button" onclick="document.getElementById('attCorrectModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700">&times;</button>
+    </div>
+    <form id="attCorrectForm" method="post" class="space-y-3 text-xs">
+      {% csrf_token %}
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="mat-like-label">وقت الحضور</label><input type="time" name="check_in_time" id="attModalIn" class="mat-like-control"></div>
+        <div><label class="mat-like-label">وقت الانصراف</label><input type="time" name="check_out_time" id="attModalOut" class="mat-like-control"></div>
+      </div>
+      <div><label class="mat-like-label">الحالة</label><select name="status" id="attModalStatus" class="mat-like-control">{% for v, l in status_choices %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">سبب التصحيح *</label><input type="text" name="reason" required placeholder="إلزامي لسجل المراجعة..." class="mat-like-control"></div>
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="document.getElementById('attCorrectModal').classList.add('hidden')" class="px-4 py-2 rounded-lg border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-lg bg-brand-500 text-white font-bold">حفظ التصحيح</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<script src="{% static 'js/gps_capture.js' %}"></script>
+<script>
+const CSRF_TOKEN = '{{ csrf_token }}';
+function openAttendanceCorrectModal(actionUrl, name, wdate, ci, co, status) {
+  document.getElementById('attCorrectForm').action = actionUrl;
+  document.getElementById('attModalTitle').textContent = name + ' (' + wdate + ')';
+  document.getElementById('attModalIn').value = ci || '';
+  document.getElementById('attModalOut').value = co || '';
+  document.getElementById('attModalStatus').value = status || 'present';
+  document.getElementById('attCorrectModal').classList.remove('hidden');
+}
+
+function openAttExceptionModal(action, failCode, failMsg, coords) {
+  document.getElementById('attExcActionType').value = action === 'out' ? 'check_out' : 'check_in';
+  document.getElementById('attExcFailCode').value = failCode || 'other';
+  document.getElementById('attExcFailMsg').value = failMsg || '';
+  document.getElementById('attExcFailureBanner').textContent = failMsg || 'تعذر التحقق من الموقع الجغرافي.';
+  document.getElementById('attExcLat').value = coords ? coords.latitude : '';
+  document.getElementById('attExcLng').value = coords ? coords.longitude : '';
+  document.getElementById('attExcAcc').value = coords && coords.accuracy != null ? coords.accuracy : '';
+  document.getElementById('attExcTs').value = coords ? coords.timestamp_ms : '';
+  document.getElementById('attExceptionModal').classList.remove('hidden');
+}
+
+async function performGpsPunch(action) {
+  const fb = document.getElementById('gpsPunchFeedback');
+  fb.className = 'p-3 rounded-xl text-xs border border-sky-200 bg-sky-50 text-sky-900';
+  fb.textContent = 'جارٍ تحديد الموقع الجغرافي GPS...';
+  let coords = null;
+  try {
+    coords = await window.WEAGpsCapture.capture();
+    fb.textContent = `تم التقاط الموقع (الدقة: ${coords.accuracy || '-'}م). جارٍ التحقق من الخادم...`;
+  } catch (err) {
+    fb.className = 'p-3 rounded-xl text-xs border border-amber-200 bg-amber-50 text-amber-900';
+    fb.textContent = err.message;
+  }
+
+  const fd = new FormData();
+  fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
+  if (coords) {
+    fd.append('lat', coords.latitude);
+    fd.append('lng', coords.longitude);
+    if (coords.accuracy != null) fd.append('accuracy', coords.accuracy);
+    fd.append('coords_timestamp_ms', coords.timestamp_ms);
+  }
+
+  const url = action === 'in' ? '{% url "hr_attendance_punch" "in" %}' : '{% url "hr_attendance_punch" "out" %}';
+  const resp = await fetch(url, {
+    method: 'POST',
+    body: fd,
+    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+  });
+  const data = await resp.json();
+  if (data.ok) {
+    fb.className = 'p-3 rounded-xl text-xs border border-emerald-200 bg-emerald-50 text-emerald-900 font-bold';
+    fb.textContent = data.message;
+    setTimeout(() => window.location.reload(), 600);
+  } else {
+    fb.className = 'p-3 rounded-xl text-xs border border-rose-200 bg-rose-50 text-rose-900 space-y-2';
+    let html = `<div class="font-bold">${data.message}</div>`;
+    if (data.gps_failed && data.can_request_exception) {
+      html += `<button type="button" id="openExcBtn" class="px-4 py-2 rounded-lg bg-amber-600 text-white font-bold text-xs">تقديم طلب استثناء للمدير</button>`;
+    }
+    fb.innerHTML = html;
+    const btn = document.getElementById('openExcBtn');
+    if (btn) {
+      btn.onclick = () => openAttExceptionModal(action, data.failure_code, data.message, coords);
+    }
+  }
+}
+</script>
+{% endblock %}

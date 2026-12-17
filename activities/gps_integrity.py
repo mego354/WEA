@@ -1,12 +1,15 @@
 import logging
 from django.utils import timezone
+from master_data.gps_utils import (
+    CONFIRMED_SPEED_KMH,
+    DETECTOR_VERSION,
+    IMPOSSIBLE_SPEED_KMH,
+    MIN_JUMP_METERS,
+    calculate_haversine_distance,
+)
 
 logger = logging.getLogger(__name__)
 
-DETECTOR_VERSION = 'v1'
-IMPOSSIBLE_SPEED_KMH = 180.0
-CONFIRMED_SPEED_KMH = 500.0
-MIN_JUMP_METERS = 1000.0
 CLONE_CONTACT_MIN_DISTANCE_M = 200.0
 
 

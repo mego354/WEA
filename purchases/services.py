@@ -659,7 +659,7 @@ class PurchaseOrderService:
         """
         order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
 
-        if order.vendor_payments.exists():
+        if order.vendor_payments.filter(is_reversed=False).exists():
             raise ValidationError("لا يمكن حذف أمر شراء مرتبط بسندات صرف مسجلة. يرجى إلغاء سندات الصرف أولاً.")
 
         if VendorInstallment.objects.filter(transaction__purchase_order=order, closed_amount__gt=Decimal('0.00')).exists():

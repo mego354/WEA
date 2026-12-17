@@ -311,12 +311,13 @@ class VisitAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
             visit.waiting_for_reapproval = False
             visit.save(update_fields=['approval_status', 'approved_by', 'approved_at', 'waiting_for_reapproval'])
             ApprovalAuditLog.objects.create(
+                record_type='visit',
                 visit=visit,
                 actor=request.user,
                 action='approved',
-                previous_status=prev_status,
-                new_status='approved',
-                notes="اعتماد من لوحة الإدارة (Django Admin)",
+                status_before=prev_status,
+                status_after='approved',
+                reason="اعتماد من لوحة الإدارة (Django Admin)",
             )
             AuditLogService.log(
                 action_type='VISIT_APPROVED',
@@ -349,12 +350,13 @@ class VisitAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
             visit.approved_at = now
             visit.save(update_fields=['approval_status', 'approved_by', 'approved_at'])
             ApprovalAuditLog.objects.create(
+                record_type='visit',
                 visit=visit,
                 actor=request.user,
-                action='disapproved',
-                previous_status=prev_status,
-                new_status='disapproved',
-                notes="رفض من لوحة الإدارة (Django Admin)",
+                action='rejected',
+                status_before=prev_status,
+                status_after='disapproved',
+                reason="رفض من لوحة الإدارة (Django Admin)",
             )
             AuditLogService.log(
                 action_type='VISIT_DISAPPROVED',
@@ -424,7 +426,7 @@ class VisitPlanEditRequestAdmin(ImmutableAdminMixin, admin.ModelAdmin):
     list_display = ('id', 'plan', 'requested_by', 'status_badge', 'reviewed_by', 'created_at', 'reviewed_at')
     list_select_related = ('plan', 'requested_by', 'reviewed_by')
     list_filter = ('status', 'created_at')
-    search_fields = ('plan__plan_id', 'requested_by__username', 'reason', 'review_comment')
+    search_fields = ('plan__plan_id', 'requested_by__username', 'request_reason', 'decision_notes')
     date_hierarchy = 'created_at'
 
     def status_badge(self, obj):

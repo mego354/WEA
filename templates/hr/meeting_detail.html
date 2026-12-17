@@ -1,0 +1,124 @@
+{% extends 'layouts/base.html' %}
+{% load static %}
+{% block title %}{{ meeting.title }} ({{ meeting.meeting_number }}){% endblock %}
+{% block breadcrumb %}<a href="{% url 'hr_meetings_list' %}" class="hover:underline">الاجتماعات</a> / <span class="font-bold text-slate-800">{{ meeting.meeting_number }}</span>{% endblock %}
+{% block content %}
+<div class="space-y-4">
+  <div class="bg-white p-4 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">
+    <div class="space-y-1">
+      <div class="flex items-center gap-2 flex-wrap">
+        <h1 class="text-lg font-extrabold text-slate-900">{{ meeting.title }}</h1>
+        <span class="font-mono text-xs px-2 py-0.5 rounded bg-slate-100 text-slate-700">{{ meeting.meeting_number }}</span>
+        <span class="px-2 py-0.5 rounded-full text-[11px] font-bold {% if meeting.status == 'completed' %}bg-emerald-50 text-emerald-700{% elif meeting.status == 'cancelled' %}bg-rose-50 text-rose-700{% else %}bg-sky-50 text-sky-700{% endif %}">{{ meeting.get_status_display }}</span>
+      </div>
+      <div class="text-xs text-slate-500">
+        {{ meeting.meeting_date }} &bull; <span class="font-mono">{{ meeting.start_time|time:'H:i' }} — {{ meeting.end_time|time:'H:i' }}</span> &bull;
+        فترة السماح: <strong>{{ meeting.grace_minutes }} دقيقة</strong> &bull;
+        الموقع: <strong>{{ meeting.branch.name|default:meeting.location_name|default:meeting.get_location_mode_display }}</strong>
+      </div>
+      {% if meeting.description %}<p class="text-xs text-slate-600 pt-1">{{ meeting.description }}</p>{% endif %}
+      {% if meeting.cancelled_reason %}<div class="p-2 rounded bg-rose-50 text-rose-700 text-xs">سبب الإلغاء: {{ meeting.cancelled_reason }}</div>{% endif %}
+    </div>
+    {% if can_manage and meeting.status != 'cancelled' %}
+    <div class="flex flex-wrap gap-2">
+      <a href="{% url 'hr_meeting_edit' meeting.pk %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">تعديل</a>
+      <form method="post" action="{% url 'hr_meeting_cancel' meeting.pk %}" onsubmit="return confirm('هل أنت متأكد من إلغاء هذا الاجتماع؟');" class="inline">
+        {% csrf_token %}
+        <input type="hidden" name="reason" value="إلغاء من صفحة تفاصيل الاجتماع">
+        <button type="submit" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">إلغاء الاجتماع</button>
+      </form>
+    </div>
+    {% endif %}
+  </div>
+
+  {% if can_self_checkin %}
+  <div class="bg-white p-4 rounded-2xl border-2 border-brand-300 space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div class="text-sm font-extrabold text-slate-900">تسجيل حضورك للاجتماع</div>
+        <div class="text-xs text-slate-500">النافذة مفتوحة حتى {{ close_dt|date:'H:i' }} (فترة السماح حتى {{ grace_dt|date:'H:i' }})</div>
+      </div>
+      <button type="button" onclick="performMeetingCheckin()" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold min-h-[48px] inline-flex items-center justify-center gap-1.5">
+        <span class="material-symbols-outlined">how_to_reg</span> تسجيل الحضور الآن
+      </button>
+    </div>
+    <div id="mtgCheckinFb" class="hidden p-3 rounded-xl text-xs border"></div>
+  </div>
+  {% endif %}
+
+  <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 text-center">
+    <div class="bg-white p-3 rounded-xl border"><div class="text-[11px] text-slate-500">إجمالي المدعوين</div><div class="text-lg font-extrabold">{{ summary.total }}</div></div>
+    <div class="bg-white p-3 rounded-xl border"><div class="text-[11px] text-emerald-600">حاضر</div><div class="text-lg font-extrabold text-emerald-700">{{ summary.present }}</div></div>
+    <div class="bg-white p-3 rounded-xl border"><div class="text-[11px] text-amber-600">متأخر</div><div class="text-lg font-extrabold text-amber-600">{{ summary.late }}</div></div>
+    <div class="bg-white p-3 rounded-xl border"><div class="text-[11px] text-rose-600">غائب</div><div class="text-lg font-extrabold text-rose-600">{{ summary.absent }}</div></div>
+    <div class="bg-white p-3 rounded-xl border"><div class="text-[11px] text-sky-600">غائب بعذر</div><div class="text-lg font-extrabold text-sky-700">{{ summary.excused }}</div></div>
+    <div class="bg-white p-3 rounded-xl border"><div class="text-[11px] text-slate-400">بانتظار الحضور</div><div class="text-lg font-extrabold text-slate-600">{{ summary.invited }}</div></div>
+  </div>
+
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">الموظف</th><th class="p-3">القسم</th><th class="p-3">الحالة</th><th class="p-3">وقت الحضور</th><th class="p-3">تأخير (د)</th><th class="p-3">GPS</th>{% if can_override %}<th class="p-3">تعديل يدوي</th>{% endif %}</tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for att in attendances %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-bold"><a href="{% url 'hr_employee_detail' att.employee_id %}?tab=meetings" class="text-brand-700 hover:underline">{{ att.employee.full_name }}</a></td>
+          <td class="p-3">{{ att.employee.department.name|default:'-' }}</td>
+          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if att.status == 'present' %}bg-emerald-50 text-emerald-700{% elif att.status == 'late' %}bg-amber-50 text-amber-700{% elif att.status == 'absent' %}bg-rose-50 text-rose-700{% elif att.status == 'excused' %}bg-sky-50 text-sky-700{% else %}bg-slate-100 text-slate-600{% endif %}">{{ att.get_status_display }}</span></td>
+          <td class="p-3 font-mono">{{ att.checked_in_at|date:'H:i:s'|default:'-' }}</td>
+          <td class="p-3">{{ att.late_minutes }}</td>
+          <td class="p-3 text-[11px]">{{ att.gps_verification_status }}{% if att.distance_m != None %} ({{ att.distance_m|floatformat:0 }}م){% endif %}</td>
+          {% if can_override %}
+          <td class="p-3">
+            <form method="post" action="{% url 'hr_meeting_attendance_override' att.pk %}" class="flex flex-wrap items-center gap-1">
+              {% csrf_token %}
+              <select name="status" class="h-8 px-2 rounded border text-[11px]">{% for v, l in status_choices %}<option value="{{ v }}" {% if att.status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+              <input type="text" name="reason" required placeholder="السبب..." class="h-8 px-2 rounded border text-[11px] w-28">
+              <button type="submit" class="h-8 px-2.5 rounded bg-slate-800 text-white text-[11px] font-bold">حفظ</button>
+            </form>
+          </td>
+          {% endif %}
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script src="{% static 'js/gps_capture.js' %}"></script>
+<script>
+async function performMeetingCheckin() {
+  const fb = document.getElementById('mtgCheckinFb');
+  const needsGps = '{{ meeting.location_mode }}' !== 'no_gps';
+  fb.className = 'p-3 rounded-xl text-xs border border-sky-200 bg-sky-50 text-sky-900';
+  fb.textContent = needsGps ? 'جارٍ تحديد الموقع الجغرافي GPS...' : 'جارٍ تسجيل الحضور...';
+
+  const fd = new FormData();
+  fd.append('csrfmiddlewaretoken', '{{ csrf_token }}');
+  if (needsGps) {
+    try {
+      const coords = await window.WEAGpsCapture.capture();
+      fd.append('lat', coords.latitude);
+      fd.append('lng', coords.longitude);
+      if (coords.accuracy != null) fd.append('accuracy', coords.accuracy);
+      fd.append('coords_timestamp_ms', coords.timestamp_ms);
+    } catch (err) {
+      fb.className = 'p-3 rounded-xl text-xs border border-rose-200 bg-rose-50 text-rose-900 font-bold';
+      fb.textContent = err.message;
+      return;
+    }
+  }
+  const resp = await fetch('{% url "hr_meeting_checkin" meeting.pk %}', {
+    method: 'POST', body: fd, headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+  });
+  const data = await resp.json();
+  if (data.ok) {
+    fb.className = 'p-3 rounded-xl text-xs border border-emerald-200 bg-emerald-50 text-emerald-900 font-bold';
+    fb.textContent = data.message;
+    setTimeout(() => window.location.reload(), 600);
+  } else {
+    fb.className = 'p-3 rounded-xl text-xs border border-rose-200 bg-rose-50 text-rose-900 font-bold';
+    fb.textContent = data.message;
+  }
+}
+</script>
+{% endblock %}

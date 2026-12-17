@@ -307,6 +307,11 @@ class ExpenseType(models.Model):
     name_en = models.CharField(max_length=150, blank=True, verbose_name="الاسم بالإنجليزية")
     category = models.CharField(max_length=20, choices=EXPENSE_CATEGORIES, default='general', verbose_name="نوع المصروف")
     unit = models.CharField(max_length=50, blank=True, default='الوحدة', verbose_name="الوحدة")
+    gl_account = models.ForeignKey(
+        'accounting.Account', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='expense_types', verbose_name="الحساب المحاسبي المرتبط"
+    )
+    display_order = models.PositiveIntegerField(default=0, verbose_name="ترتيب العرض")
     is_active = models.BooleanField(default=True, verbose_name="مفعل")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الإنشاء")
 

@@ -488,7 +488,8 @@ class ERPReportPDFBuilder:
         if kind == "restricted":
             self.add_callout(sec.get("message") or f"القسم ({title}) مقيد بصلاحيات إضافية.", tone="amber")
         elif kind == "kpi_grid":
-            self.add_kpi_grid(sec.get("cards") or [], title=title, cols=sec.get("cols", 4))
+            cards = sec.get("cards") if sec.get("cards") is not None else sec.get("items")
+            self.add_kpi_grid(cards or [], title=title, cols=sec.get("cols", 4))
         elif kind == "key_value":
             self.add_key_value_grid(sec.get("items") or [], title=title, cols=sec.get("cols", 2))
         elif kind == "table":
@@ -558,6 +559,38 @@ class ERPReportPDFBuilder:
             canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, footer_user=footer_user, **kwargs),
         )
         return buf.getvalue()
+
+
+def filter_payload_columns(payload, selected_col_keys=None):
+    """
+    Filter table columns inside a structured report payload to the user-selected
+    coded column keys while ALWAYS preserving columns marked `required=True`.
+    Recalculates column count safely without mutating the original payload.
+    """
+    if not selected_col_keys:
+        return payload
+    allowed = {str(k).strip() for k in selected_col_keys if str(k).strip()}
+    if not allowed:
+        return payload
+
+    new_payload = dict(payload)
+    new_sections = []
+    for sec in (payload.get("sections") or []):
+        if sec.get("kind") == "table" and sec.get("columns"):
+            orig_cols = sec["columns"]
+            filtered_cols = [
+                c for c in orig_cols
+                if c.get("required") or str(c.get("key", "")) in allowed or str(c.get("col_code", "")) in allowed
+            ]
+            if not filtered_cols:
+                filtered_cols = orig_cols
+            sec_copy = dict(sec)
+            sec_copy["columns"] = filtered_cols
+            new_sections.append(sec_copy)
+        else:
+            new_sections.append(sec)
+    new_payload["sections"] = new_sections
+    return new_payload
 
 
 def render_report_payload_to_pdf(payload, user=None, orientation="auto"):
