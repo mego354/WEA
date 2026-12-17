@@ -22,8 +22,6 @@ Every contributor and AI agent must consult these documents before modifying sys
 | [**WEA_DATA_RESET_AND_REIMPORT_GUIDE.md**](WEA_DATA_RESET_AND_REIMPORT_GUIDE.md) | Step-by-step runbook for resetting business data (`wea_reset`), re-importing Excel datasets (`wea_import`), reconciling financials (`wea_reconcile`), and restoring backups. |
 | [**API_REFERENCE.md**](API_REFERENCE.md) | Specifications for JSON and AJAX endpoints, request/response contracts, and error responses. |
 | [**notifications-deep-linking.md**](notifications-deep-linking.md) | Arabic notifications registry (61 events), FCM HTTP v1 delivery, device registration, and Capacitor deep linking. |
-| [**REMEDIATION_TRACKER.md**](REMEDIATION_TRACKER.md) | Live remediation tracker for all 83 technical audit findings, statuses, migrations, and verification results. |
-| [**CREDENTIAL_ROTATION_AND_GIT_CLEANUP.md**](CREDENTIAL_ROTATION_AND_GIT_CLEANUP.md) | Operator checklist for rotating exposed production secrets (`OPS-01`) and safely coordinating Git history cleanup (`OPS-03`). |
 
 ---
 

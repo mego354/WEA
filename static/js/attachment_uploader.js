@@ -214,6 +214,8 @@
         capturedFile: null,
         capturedPreviewUrl: null,
         facingMode: 'environment',
+        torchSupported: false,
+        torchOn: false,
         onCapture: null,
         fallbackInput: null,
         maxMb: DEFAULT_MAX_MB,
@@ -245,21 +247,93 @@
             cancelBtn: doc.getElementById('erp-cam-cancel-btn'),
             closeBtn: doc.getElementById('erp-cam-close-btn'),
             switchBtn: doc.getElementById('erp-cam-switch-btn'),
+            flashBtn: doc.getElementById('erp-cam-flash-btn'),
+            flashIcon: doc.getElementById('erp-cam-flash-icon'),
         };
+    }
+
+    function getActiveVideoTrack() {
+        if (!cameraState.activeStream) return null;
+        if (typeof cameraState.activeStream.getVideoTracks === 'function') {
+            const vt = cameraState.activeStream.getVideoTracks();
+            if (vt && vt.length) return vt[0];
+        }
+        if (typeof cameraState.activeStream.getTracks === 'function') {
+            const tracks = cameraState.activeStream.getTracks();
+            if (tracks && tracks.length) return tracks[0];
+        }
+        return null;
+    }
+
+    function detectTorchCapability() {
+        const track = getActiveVideoTrack();
+        if (!track || typeof track.getCapabilities !== 'function') return false;
+        try {
+            const caps = track.getCapabilities();
+            return Boolean(caps && caps.torch);
+        } catch (_) {
+            return false;
+        }
+    }
+
+    function updateFlashButtonUI(isLive) {
+        const els = getCameraEls();
+        if (!els || !els.flashBtn) return;
+        const show = Boolean(isLive && cameraState.torchSupported);
+        if (show) {
+            els.flashBtn.classList.remove('hidden');
+        } else {
+            els.flashBtn.classList.add('hidden');
+        }
+        els.flashBtn.setAttribute('aria-pressed', cameraState.torchOn ? 'true' : 'false');
+        if (cameraState.torchOn) {
+            els.flashBtn.classList.add('text-amber-500', 'bg-amber-50');
+            els.flashBtn.classList.remove('text-slate-600');
+        } else {
+            els.flashBtn.classList.remove('text-amber-500', 'bg-amber-50');
+            els.flashBtn.classList.add('text-slate-600');
+        }
+        if (els.flashIcon) {
+            els.flashIcon.textContent = cameraState.torchOn ? 'flash_on' : 'flash_off';
+        }
+    }
+
+    async function toggleCameraFlash() {
+        const track = getActiveVideoTrack();
+        if (!track || !cameraState.torchSupported || typeof track.applyConstraints !== 'function') {
+            return false;
+        }
+        const nextState = !cameraState.torchOn;
+        try {
+            await track.applyConstraints({ advanced: [{ torch: nextState }] });
+            cameraState.torchOn = nextState;
+            updateFlashButtonUI(true);
+            return true;
+        } catch (_) {
+            notifyError('تعذر التحكم في الفلاش على هذا الجهاز.');
+            return false;
+        }
     }
 
     function stopActiveStream() {
         if (cameraState.activeStream) {
             try {
+                const track = getActiveVideoTrack();
+                if (track && cameraState.torchOn && typeof track.applyConstraints === 'function') {
+                    try { track.applyConstraints({ advanced: [{ torch: false }] }); } catch (_) {}
+                }
                 const tracks = typeof cameraState.activeStream.getTracks === 'function'
                     ? cameraState.activeStream.getTracks()
                     : [];
-                tracks.forEach(function (track) {
-                    try { track.stop(); } catch (_) {}
+                tracks.forEach(function (t) {
+                    try { t.stop(); } catch (_) {}
                 });
             } catch (_) {}
             cameraState.activeStream = null;
         }
+        cameraState.torchOn = false;
+        cameraState.torchSupported = false;
+        updateFlashButtonUI(false);
         const els = getCameraEls();
         if (els && els.video) {
             try {
@@ -297,6 +371,7 @@
         toggle(els.liveActions, mode === 'live');
         toggle(els.previewActions, mode === 'preview');
         toggle(els.switchBtn, mode === 'live');
+        updateFlashButtonUI(mode === 'live');
 
         if (mode === 'error') {
             if (els.errorMsg) els.errorMsg.textContent = errorText || 'تعذر تشغيل الكاميرا.';
@@ -411,6 +486,8 @@
         }
 
         cameraState.activeStream = stream;
+        cameraState.torchOn = false;
+        cameraState.torchSupported = detectTorchCapability();
         const els = getCameraEls();
         if (!els || !els.video) {
             stopActiveStream();
@@ -589,6 +666,11 @@
             els.switchBtn.addEventListener('click', function () {
                 cameraState.facingMode = cameraState.facingMode === 'environment' ? 'user' : 'environment';
                 startCameraStream(cameraState.facingMode);
+            });
+        }
+        if (els.flashBtn) {
+            els.flashBtn.addEventListener('click', function () {
+                toggleCameraFlash();
             });
         }
 
@@ -837,6 +919,7 @@
         _handleCaptureClick: handleCaptureClick,
         _handleRetakeClick: handleRetakeClick,
         _handleConfirmClick: handleConfirmClick,
+        _toggleCameraFlash: toggleCameraFlash,
     };
 
     global.ERPAttachmentUploader = api;

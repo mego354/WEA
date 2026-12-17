@@ -96,6 +96,8 @@ function createBrowserEnv({ isSecureContext = true, getUserMediaImpl = null, has
     register('erp-cam-cancel-btn', 'button', []);
     register('erp-cam-close-btn', 'button', []);
     register('erp-cam-switch-btn', 'button', ['hidden']);
+    register('erp-cam-flash-btn', 'button', ['hidden']);
+    register('erp-cam-flash-icon', 'span', []);
 
     const docListeners = {};
     const document = {
@@ -319,4 +321,56 @@ test('multi-file accumulation preserves existing PDF + sequential camera capture
     env.api.mergeFilesIntoInput(singleInput, [shot1], { replace: true, imageOnly: true });
     env.api.mergeFilesIntoInput(singleInput, [shot2], { replace: true, imageOnly: true });
     assert.deepEqual(singleInput.files.map(f => f.name), ['camera_2.jpg']);
+});
+
+test('flash/torch control shows only when supported, toggles torch constraint, and resets on close', async () => {
+    const applied = [];
+    let stopped = 0;
+    const torchTrack = {
+        getCapabilities: () => ({ torch: true }),
+        applyConstraints: async (c) => { applied.push(c); },
+        stop: () => { stopped += 1; },
+    };
+    const env = createBrowserEnv({
+        getUserMediaImpl: async () => ({
+            getTracks: () => [torchTrack],
+            getVideoTracks: () => [torchTrack],
+        }),
+    });
+
+    await env.api.openCameraModal({});
+    assert.equal(env.elementsById['erp-cam-flash-btn'].classList.contains('hidden'), false);
+    assert.equal(env.elementsById['erp-cam-flash-icon'].textContent, 'flash_off');
+
+    // Toggle flash ON
+    const onOk = await env.api._toggleCameraFlash();
+    assert.equal(onOk, true);
+    assert.equal(env.api._state.torchOn, true);
+    assert.equal(env.elementsById['erp-cam-flash-icon'].textContent, 'flash_on');
+    assert.equal(applied[0].advanced[0].torch, true);
+
+    // Toggle flash OFF
+    const offOk = await env.api._toggleCameraFlash();
+    assert.equal(offOk, true);
+    assert.equal(env.api._state.torchOn, false);
+    assert.equal(env.elementsById['erp-cam-flash-icon'].textContent, 'flash_off');
+    assert.equal(applied[1].advanced[0].torch, false);
+
+    // Turn ON then close -> turns off and stops track
+    await env.api._toggleCameraFlash();
+    env.api.closeCameraModal();
+    assert.equal(env.api._state.torchOn, false);
+    assert.equal(env.elementsById['erp-cam-flash-btn'].classList.contains('hidden'), true);
+    assert.equal(stopped, 1);
+
+    // Unsupported camera -> flash button stays hidden
+    const noTorchTrack = { getCapabilities: () => ({}), stop: () => {} };
+    const envNoTorch = createBrowserEnv({
+        getUserMediaImpl: async () => ({
+            getTracks: () => [noTorchTrack],
+            getVideoTracks: () => [noTorchTrack],
+        }),
+    });
+    await envNoTorch.api.openCameraModal({});
+    assert.equal(envNoTorch.elementsById['erp-cam-flash-btn'].classList.contains('hidden'), true);
 });
