@@ -189,7 +189,7 @@ def is_storage_key_referenced(storage_key):
     from accounts.models import User
     from contacts.models import ContactAttachment
     from purchases.models import PurchaseOrderAttachment
-    from activities.models import Visit
+    from hr.models import Employee, EmployeeDocument, LeaveRequest
 
     if ERPAttachment.objects.filter(storage_key=storage_key).exists():
         return True
@@ -204,6 +204,12 @@ def is_storage_key_referenced(storage_key):
     if ContactAttachment.objects.filter(file=storage_key).exists():
         return True
     if PurchaseOrderAttachment.objects.filter(file=storage_key).exists():
+        return True
+    if Employee.objects.filter(photo=storage_key).exists():
+        return True
+    if EmployeeDocument.objects.filter(file=storage_key).exists() or EmployeeDocument.objects.filter(storage_key=storage_key).exists():
+        return True
+    if LeaveRequest.objects.filter(attachment=storage_key).exists():
         return True
     return False
 
@@ -465,4 +471,5 @@ ATTACHMENT_MODEL_MAP = {
     'contact': ('contacts', 'Contact', 'contact', ['contacts:contacts/view', 'contacts:contacts/list'], ['contacts:contacts/edit', 'contacts:contacts/create'], ['contacts:contacts/edit']),
     'visit': ('activities', 'Visit', 'visit', ['activities:visits/view', 'activities:visits/list'], ['activities:visits/create', 'activities:visits/edit'], ['activities:visits/edit', 'activities:visits/delete']),
     'agreement': ('activities', 'Agreement', 'agreement', ['activities:agreements/view', 'activities:agreements/list'], ['activities:agreements/create', 'activities:agreements/edit'], ['activities:agreements/edit', 'activities:agreements/delete']),
+    'expensevoucher': ('accounting', 'ExpenseVoucher', 'expensevoucher', ['accounting:expenses/list'], ['accounting:expenses/create'], ['accounting:expenses/create', 'accounting:expenses/reverse']),
 }

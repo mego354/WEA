@@ -252,11 +252,13 @@ def expense_create(request):
                 reference_number=request.POST.get('reference_number', ''),
                 request=request,
             )
+            from master_data.storage import R2StorageError
             for uploaded in request.FILES.getlist('attachments'):
                 try:
                     store_attachment(voucher, uploaded, request.user)
-                except ValidationError as att_exc:
-                    messages.warning(request, f"تم حفظ السند ولكن تعذر رفع المرفق: {' '.join(att_exc.messages)}")
+                except (ValidationError, R2StorageError) as att_exc:
+                    err_txt = ' '.join(att_exc.messages) if hasattr(att_exc, 'messages') else str(att_exc)
+                    messages.warning(request, f"تم حفظ السند ولكن تعذر رفع المرفق: {err_txt}")
             messages.success(request, f"تم تسجيل سند المصروف {voucher.voucher_number} بنجاح.")
             return redirect('accounting_expenses_list')
         except (ValidationError, ValueError) as exc:
@@ -321,11 +323,13 @@ def expense_edit(request, pk):
                 reference_number=request.POST.get('reference_number', ''),
                 request=request,
             )
+            from master_data.storage import R2StorageError
             for uploaded in request.FILES.getlist('attachments'):
                 try:
                     store_attachment(voucher, uploaded, request.user)
-                except ValidationError as att_exc:
-                    messages.warning(request, f"تم تحديث السند ولكن تعذر رفع المرفق: {' '.join(att_exc.messages)}")
+                except (ValidationError, R2StorageError) as att_exc:
+                    err_txt = ' '.join(att_exc.messages) if hasattr(att_exc, 'messages') else str(att_exc)
+                    messages.warning(request, f"تم تحديث السند ولكن تعذر رفع المرفق: {err_txt}")
             messages.success(request, f"تم تحديث طلب المصروف {voucher.voucher_number} بنجاح.")
             return redirect('accounting_expenses_list')
         except (ValidationError, ValueError) as exc:

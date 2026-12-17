@@ -30,6 +30,7 @@ from django.core.management.base import BaseCommand, CommandError
 from accounts.models import User
 from catalog.models import Product
 from contacts.models import ContactAttachment
+from hr.models import Employee, EmployeeDocument, LeaveRequest
 from master_data.models import CompanyProfile, ERPAttachment
 from master_data.storage import R2StorageError
 from purchases.models import PurchaseOrderAttachment
@@ -42,6 +43,9 @@ MEDIA_MODEL_SPECS = (
     ('contacts.ContactAttachment', ContactAttachment, 'file'),
     ('purchases.PurchaseOrderAttachment', PurchaseOrderAttachment, 'file'),
     ('master_data.ERPAttachment', ERPAttachment, 'file'),
+    ('hr.Employee', Employee, 'photo'),
+    ('hr.EmployeeDocument', EmployeeDocument, 'file'),
+    ('hr.LeaveRequest', LeaveRequest, 'attachment'),
 )
 
 

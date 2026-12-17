@@ -712,6 +712,14 @@ class LeaveService:
             and can_user_access_object(actor, employee, 'manage')
         )
 
+        clean_attachment = None
+        if attachment is not None:
+            from django.core.files.base import ContentFile
+            from master_data.media_service import optimize_image_bytes, validate_uploaded_file
+            safe_name, detected_mime, raw_bytes = validate_uploaded_file(attachment)
+            final_bytes = optimize_image_bytes(raw_bytes, detected_mime)
+            clean_attachment = ContentFile(final_bytes, name=safe_name)
+
         now = timezone.now()
         lr = LeaveRequest.objects.create(
             request_number=req_num,
@@ -721,7 +729,7 @@ class LeaveService:
             end_date=end_date,
             days_count=days_count,
             reason=(reason or '').strip(),
-            attachment=attachment,
+            attachment=clean_attachment,
             status='approved' if can_auto_approve else 'pending',
             approved_by=actor if can_auto_approve else None,
             approved_at=now if can_auto_approve else None,
@@ -859,9 +867,16 @@ class LeaveService:
         lr.end_date = end_date
         lr.days_count = days_count
         lr.reason = (reason or '').strip()
+        old_attachment_key = lr.attachment.name if lr.attachment else ''
         if attachment is not None:
-            lr.attachment = attachment
+            from django.core.files.base import ContentFile
+            from master_data.media_service import optimize_image_bytes, schedule_storage_deletion, validate_uploaded_file
+            safe_name, detected_mime, raw_bytes = validate_uploaded_file(attachment)
+            final_bytes = optimize_image_bytes(raw_bytes, detected_mime)
+            lr.attachment = ContentFile(final_bytes, name=safe_name)
         lr.save(update_fields=['leave_type', 'start_date', 'end_date', 'days_count', 'reason', 'attachment', 'updated_at'])
+        if attachment is not None and old_attachment_key and old_attachment_key != (lr.attachment.name if lr.attachment else ''):
+            schedule_storage_deletion(old_attachment_key)
 
         new_bal.pending_days += days_count
         new_bal.save(update_fields=['pending_days', 'updated_at'])

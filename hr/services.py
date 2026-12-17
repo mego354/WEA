@@ -480,21 +480,23 @@ class EmployeeService:
         replace_document: EmployeeDocument = None,
         request=None,
     ) -> EmployeeDocument:
-        validate_uploaded_file(uploaded_file)
-        uploaded_file.seek(0)
-        raw_bytes = uploaded_file.read()
-        file_hash = hashlib.sha256(raw_bytes).hexdigest()
-        uploaded_file.seek(0)
+        from django.core.files.base import ContentFile
+        from master_data.media_service import optimize_image_bytes, record_r2_operation
+
+        safe_name, detected_mime, raw_bytes = validate_uploaded_file(uploaded_file)
+        final_bytes = optimize_image_bytes(raw_bytes, detected_mime)
+        file_hash = hashlib.sha256(final_bytes).hexdigest()
+        clean_file = ContentFile(final_bytes, name=safe_name)
 
         doc = EmployeeDocument(
             employee=emp,
             document_type=document_type,
-            title=(title or uploaded_file.name)[:200],
-            file=uploaded_file,
+            title=(title or safe_name)[:200],
+            file=clean_file,
             file_hash=file_hash,
-            original_filename=uploaded_file.name[:255],
-            mime_type=getattr(uploaded_file, 'content_type', '')[:100],
-            file_size_bytes=len(raw_bytes),
+            original_filename=safe_name[:255],
+            mime_type=(detected_mime or '')[:100],
+            file_size_bytes=len(final_bytes),
             issue_date=issue_date,
             expiry_date=expiry_date,
             is_current=True,
@@ -505,6 +507,7 @@ class EmployeeService:
         doc.save()
         doc.storage_key = doc.file.name
         doc.save(update_fields=['storage_key'])
+        record_r2_operation(bytes_delta=len(final_bytes), objects_delta=1, class_a_ops=1)
 
         if replace_document is not None and replace_document.employee_id == emp.pk:
             replace_document.is_current = False

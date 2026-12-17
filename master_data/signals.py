@@ -24,6 +24,7 @@ _ATTACHMENT_CAPABLE_MODELS = {
     ('contacts', 'contact'),
     ('activities', 'visit'),
     ('activities', 'agreement'),
+    ('accounting', 'expensevoucher'),
 }
 
 
@@ -32,7 +33,7 @@ def cleanup_erp_attachments_on_parent_delete(sender, instance, **kwargs):
     from master_data.models import ERPAttachment, CompanyProfile
 
     app_label = getattr(sender._meta, 'app_label', '')
-    if app_label not in {'sales', 'purchases', 'inventory', 'treasury', 'contacts', 'catalog', 'accounts', 'master_data', 'activities'}:
+    if app_label not in {'sales', 'purchases', 'inventory', 'treasury', 'contacts', 'catalog', 'accounts', 'master_data', 'activities', 'hr', 'accounting'}:
         return
     if sender is ERPAttachment:
         key = instance.storage_key or (instance.file.name if instance.file else '')
@@ -56,6 +57,16 @@ def cleanup_erp_attachments_on_parent_delete(sender, instance, **kwargs):
     ):
         if getattr(instance, 'file', None) and instance.file.name:
             schedule_storage_deletion(instance.file.name)
+    elif app_label == 'hr' and model_name == 'employee':
+        if getattr(instance, 'photo', None) and instance.photo.name:
+            schedule_storage_deletion(instance.photo.name)
+    elif app_label == 'hr' and model_name == 'employeedocument':
+        key = getattr(instance, 'storage_key', '') or (instance.file.name if getattr(instance, 'file', None) else '')
+        if key:
+            schedule_storage_deletion(key, size_bytes=getattr(instance, 'file_size_bytes', 0) or 0)
+    elif app_label == 'hr' and model_name == 'leaverequest':
+        if getattr(instance, 'attachment', None) and instance.attachment.name:
+            schedule_storage_deletion(instance.attachment.name)
 
     # Clean up any GenericForeignKey ERPAttachments ONLY for attachment-capable models.
     # Deleting each ERPAttachment triggers the sender is ERPAttachment branch above once (no double-scheduling).

@@ -777,9 +777,49 @@ def employee_document_download(request, doc_id):
     if not doc.file:
         raise Http404("الملف غير موجود.")
     from django.conf import settings as dj_settings
+    from django.http import HttpResponse
+    from master_data.storage import R2StorageError
     if getattr(dj_settings, 'R2_ENABLED', False):
-        return HttpResponseRedirect(doc.file.url)
+        try:
+            storage = doc.file.storage
+            if hasattr(storage, 'generate_presigned_url'):
+                url = storage.generate_presigned_url(
+                    doc.file.name,
+                    download_filename=doc.original_filename or 'document',
+                )
+            else:
+                url = doc.file.url
+            return HttpResponseRedirect(url)
+        except R2StorageError:
+            return HttpResponse("تعذر الوصول إلى خدمة التخزين السحابي حالياً، يرجى المحاولة لاحقاً.", status=503)
     return FileResponse(doc.file.open('rb'), as_attachment=True, filename=doc.original_filename or 'document')
+
+
+@require_permission(['hr:leaves/list', 'hr:self_service/view'])
+def leave_attachment_download(request, pk):
+    lr = get_object_or_404(LeaveRequest.objects.select_related('employee'), pk=pk)
+    is_self = bool(lr.employee.user_id and lr.employee.user_id == request.user.pk)
+    if not is_self:
+        if not has_perm_or_admin(request.user, 'hr:leaves/list') or not can_user_access_object(request.user, lr, 'view'):
+            raise PermissionDenied("غير مصرح لك بالوصول إلى مرفق طلب الإجازة هذا.")
+    if not lr.attachment:
+        raise Http404("المرفق غير موجود.")
+    import os
+    from django.conf import settings as dj_settings
+    from django.http import HttpResponse
+    from master_data.storage import R2StorageError
+    filename = os.path.basename(lr.attachment.name) or f"leave_{lr.request_number}"
+    if getattr(dj_settings, 'R2_ENABLED', False):
+        try:
+            storage = lr.attachment.storage
+            if hasattr(storage, 'generate_presigned_url'):
+                url = storage.generate_presigned_url(lr.attachment.name, download_filename=filename)
+            else:
+                url = lr.attachment.url
+            return HttpResponseRedirect(url)
+        except R2StorageError:
+            return HttpResponse("تعذر الوصول إلى خدمة التخزين السحابي حالياً، يرجى المحاولة لاحقاً.", status=503)
+    return FileResponse(lr.attachment.open('rb'), as_attachment=True, filename=filename)
 
 
 @require_permission(['hr:leaves/list', 'hr:self_service/view'])

@@ -23,6 +23,7 @@ urlpatterns = [
     path('api/leaves/preview/', views.leave_preview_api, name='hr_leave_preview_api'),
     path('leaves/create/', views.leave_request_create, name='hr_leave_create'),
     path('leaves/<int:pk>/edit/', views.leave_request_edit, name='hr_leave_edit'),
+    path('leaves/<int:pk>/attachment/', views.leave_attachment_download, name='hr_leave_attachment_download'),
     path('leaves/carryover/', views.leave_carryover_approve, name='hr_leave_carryover'),
     path('leaves/adjust-balance/', views.leave_balance_adjust, name='hr_leave_balance_adjust'),
     path('leaves/bulk-action/', views.leaves_bulk_action, name='hr_leaves_bulk_action'),
