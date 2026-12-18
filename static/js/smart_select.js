@@ -144,10 +144,10 @@
             this.trigger.type = 'button';
             this.trigger.className = [
                 'erp-smart-select-trigger relative z-[1] w-full flex items-center justify-between gap-2 text-right',
-                'rounded-lg border border-slate-300 bg-white transition-colors',
-                'focus:outline-none focus:ring-2 focus:ring-teal-500/30 focus:border-teal-500',
-                isCompact ? 'px-2.5 py-1.5 text-xs min-h-[34px]' : 'px-3 py-2 text-sm min-h-[40px]',
-                select.disabled ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'hover:border-slate-400 cursor-pointer',
+                'rounded-xl border border-slate-200 bg-slate-50 transition-colors',
+                'focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white focus:border-brand-500',
+                isCompact ? 'px-2.5 py-1.5 text-xs min-h-[36px]' : 'px-3.5 py-2 text-sm min-h-[42px]',
+                select.disabled ? 'bg-slate-100 text-slate-500 cursor-not-allowed' : 'hover:border-slate-300 cursor-pointer',
             ].join(' ');
             if (select.disabled) {
                 this.trigger.disabled = true;

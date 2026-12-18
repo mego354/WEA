@@ -70,41 +70,41 @@
                 <!-- SKU Code -->
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">
-                        الكود (SKU) <span class="text-red-500">*</span>
+                        الكود (SKU) <span class="text-rose-500">*</span>
                     </label>
-                    <input type="text" name="sku_code" required value="{{ product.sku_code|default:'' }}" placeholder="مثال: GE1 أو 7000"
+                    <input type="text" name="sku_code" required dir="ltr" value="{{ product.sku_code|default:'' }}" placeholder="مثال: GE1 أو 7000"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-mono text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
 
                 <!-- Barcode -->
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">باركود</label>
-                    <input type="text" name="barcode" value="{{ product.barcode|default:'' }}" placeholder="الباركود الدولي أو المحلي"
+                    <input type="text" name="barcode" dir="ltr" value="{{ product.barcode|default:'' }}" placeholder="الباركود الدولي أو المحلي"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-mono text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
 
                 <!-- Price -->
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">
-                        السعر (ج.م) <span class="text-red-500">*</span>
+                        السعر (ج.م) <span class="text-rose-500">*</span>
                     </label>
-                    <input type="number" step="0.001" name="retail_price" required value="{{ product.retail_price|stringformat:'.2f'|default:'0.00' }}" placeholder="0.000"
+                    <input type="number" step="0.001" min="0" name="retail_price" required dir="ltr" value="{{ product.retail_price|unlocalize|default:'0.00' }}" placeholder="0.000"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-bold text-slate-900 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
 
                 <!-- Tax Percentage -->
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">
-                        قيمة الضريبة % <span class="text-red-500">*</span>
+                        قيمة الضريبة % <span class="text-rose-500">*</span>
                     </label>
-                    <input type="number" step="0.01" name="tax_percentage" required value="{{ product.tax_percentage|unlocalize|default:'0' }}" placeholder="0%"
+                    <input type="number" step="0.01" min="0" max="100" name="tax_percentage" required dir="ltr" value="{{ product.tax_percentage|unlocalize|default:'0' }}" placeholder="0%"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-mono text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
 
                 <!-- Default Purchase Cost -->
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">تكلفة الشراء الافتراضية (ج.م)</label>
-                    <input type="number" step="0.001" name="default_purchase_cost" value="{{ product.default_purchase_cost|stringformat:'.2f'|default:'0.00' }}" placeholder="0.000"
+                    <input type="number" step="0.001" min="0" name="default_purchase_cost" dir="ltr" value="{{ product.default_purchase_cost|unlocalize|default:'0.00' }}" placeholder="0.000"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-bold text-slate-700 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
 
@@ -162,10 +162,10 @@
                         {% for tier in product.volume_discounts.all %}
                         <tr>
                             <td class="py-2 px-3">
-                                <input type="number" step="1" name="volume_min_qty[]" value="{{ tier.min_quantity|stringformat:'g' }}" placeholder="الكمية" class="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs">
+                                <input type="number" step="1" min="1" dir="ltr" name="volume_min_qty[]" value="{{ tier.min_quantity|unlocalize }}" placeholder="الكمية" class="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs">
                             </td>
                             <td class="py-2 px-3">
-                                <input type="number" step="0.01" name="volume_disc_pct[]" value="{{ tier.discount_percentage|unlocalize }}" placeholder="النسبة %" class="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs">
+                                <input type="number" step="0.01" min="0" max="100" dir="ltr" name="volume_disc_pct[]" value="{{ tier.discount_percentage|unlocalize }}" placeholder="النسبة %" class="w-full px-2.5 py-1.5 border border-slate-200 rounded text-xs">
                             </td>
                             <td class="py-2 px-3 text-center">
                                 <button type="button" onclick="this.closest('tr').remove()" class="text-red-500 hover:text-red-700">

@@ -215,14 +215,10 @@
                                     {% endif %}
 
                                     {% if pl_group.can_cancel_editing and pl_group.plan and not pl_group.can_edit_session %}
-                                    <form method="POST" action="{% url 'plan_cancel_editing' pl_group.plan.pk %}" class="inline" onsubmit="return confirm('إغلاق جلسة التعديل المعلقة وإعادة الخطة لحالة قيد الاعتماد؟');">
-                                        {% csrf_token %}
-                                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                                        <button type="submit" class="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 text-[11px] font-bold rounded-lg transition-colors">
-                                            <span class="material-symbols-outlined text-xs">lock_reset</span>
-                                            <span>إغلاق جلسة التعديل</span>
-                                        </button>
-                                    </form>
+                                    <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'plan_cancel_editing' pl_group.plan.pk %}', title: 'إغلاق جلسة التعديل', message: 'إغلاق جلسة التعديل المعلقة وإعادة الخطة لحالة قيد الاعتماد؟', submitText: 'إغلاق الجلسة', extraInputs: {next: '{{ request.get_full_path|escapejs }}'}})" class="inline-flex items-center gap-1 px-2.5 py-1 bg-slate-100 hover:bg-rose-50 text-slate-700 hover:text-rose-700 border border-slate-200 text-[11px] font-bold rounded-lg transition-colors">
+                                        <span class="material-symbols-outlined text-xs">lock_reset</span>
+                                        <span>إغلاق جلسة التعديل</span>
+                                    </button>
                                     {% endif %}
 
                                     {% if pl_group.can_approve and pl_group.plan and pl_group.approval_status == 'pending' and pl_group.edit_status != 'editing' %}

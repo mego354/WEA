@@ -88,7 +88,7 @@ def login_view(request):
                 request=request
             )
             messages.error(request, "تم تجاوز الحد المسموح لمحاولات تسجيل الدخول. يرجى المحاولة بعد 5 دقائق.")
-            return _apply_no_store_headers(render(request, 'accounts/login.html', status=429))
+            return _apply_no_store_headers(render(request, 'accounts/login.html', {'login_input': login_input}, status=429))
 
         # 1. Try direct authenticate by username or exact email
         user = authenticate(request, username=login_input, password=password)
@@ -121,7 +121,7 @@ def login_view(request):
                     request=request
                 )
                 messages.error(request, "هذا الحساب معطل حالياً. يرجى التواصل مع إدارة النظام.")
-                return _apply_no_store_headers(render(request, 'accounts/login.html'))
+                return _apply_no_store_headers(render(request, 'accounts/login.html', {'login_input': login_input}))
             cache.delete(throttle_key)
             login(request, user)
             AuditLogService.log(
@@ -150,6 +150,7 @@ def login_view(request):
                 request=request
             )
             messages.error(request, "البريد الإلكتروني أو كلمة المرور غير صحيحة.")
+            return _apply_no_store_headers(render(request, 'accounts/login.html', {'login_input': login_input}))
 
     return _apply_no_store_headers(render(request, 'accounts/login.html'))
 

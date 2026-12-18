@@ -1,7 +1,13 @@
 {% extends 'layouts/base.html' %}
 {% load l10n %}
 {% block title %}{% if is_edit %}تعديل اجتماع{% else %}جدولة اجتماع جديد{% endif %}{% endblock %}
-{% block breadcrumb %}<a href="{% url 'hr_meetings_list' %}" class="hover:underline">الاجتماعات</a> / <span class="font-bold text-slate-800">{% if is_edit %}تعديل{% else %}جديد{% endif %}</span>{% endblock %}
+{% block breadcrumb %}
+<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<a href="{% url 'hr_meetings_list' %}" class="hover:text-brand-600 transition-colors">الاجتماعات</a>
+<span class="material-symbols-outlined text-xs">chevron_left</span>
+<span class="font-bold text-slate-900">{% if is_edit %}تعديل{% else %}جديد{% endif %}</span>
+{% endblock %}
 {% block content %}
 <div class="max-w-3xl mx-auto bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
   <h1 class="text-lg font-extrabold text-slate-900">{% if is_edit %}تعديل بيانات الاجتماع ({{ meeting.meeting_number }}){% else %}جدولة اجتماع جديد{% endif %}</h1>
@@ -49,9 +55,9 @@
       </div>
 
       <div id="mtgCustomGpsBox" class="hidden grid grid-cols-1 sm:grid-cols-3 gap-2">
-        <div><label class="mat-like-label">خط العرض (Latitude) *</label><input type="text" name="latitude" id="mtgLat" value="{{ meeting.latitude|default:'' }}" class="mat-like-control" dir="ltr"></div>
-        <div><label class="mat-like-label">خط الطول (Longitude) *</label><input type="text" name="longitude" id="mtgLng" value="{{ meeting.longitude|default:'' }}" class="mat-like-control" dir="ltr"></div>
-        <div><label class="mat-like-label">نطاق السماح (متر)</label><input type="number" min="10" name="gps_tolerance_meters" value="{{ meeting.gps_tolerance_meters|unlocalize|default:'' }}" placeholder="{{ hr_cfg.default_attendance_gps_tolerance_m }}" class="mat-like-control"></div>
+        <div><label class="mat-like-label">خط العرض (Latitude) <span class="text-rose-500">*</span></label><input type="text" name="latitude" id="mtgLat" value="{{ meeting.latitude|unlocalize|default:'' }}" class="mat-like-control font-mono" dir="ltr"></div>
+        <div><label class="mat-like-label">خط الطول (Longitude) <span class="text-rose-500">*</span></label><input type="text" name="longitude" id="mtgLng" value="{{ meeting.longitude|unlocalize|default:'' }}" class="mat-like-control font-mono" dir="ltr"></div>
+        <div><label class="mat-like-label">نطاق السماح (متر)</label><input type="number" min="10" name="gps_tolerance_meters" value="{{ meeting.gps_tolerance_meters|unlocalize|default:'' }}" placeholder="{{ hr_cfg.default_attendance_gps_tolerance_m }}" class="mat-like-control font-mono" dir="ltr"></div>
       </div>
     </div>
 

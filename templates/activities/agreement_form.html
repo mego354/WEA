@@ -28,6 +28,11 @@
 
         <form method="POST" id="agreement-form" onsubmit="return handleAgreementSubmit(event)" class="p-6 space-y-4">
             {% csrf_token %}
+            {% if form.non_field_errors %}
+            <div class="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-700 text-xs font-semibold space-y-1">
+                {% for err in form.non_field_errors %}<p>{{ err }}</p>{% endfor %}
+            </div>
+            {% endif %}
 
             <!-- Customer Picker with Smart Select -->
             <div class="space-y-1.5 pb-2">
@@ -40,26 +45,26 @@
             </div>
 
             <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1.5">العنوان *</label>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5">العنوان <span class="text-rose-500">*</span></label>
                 {{ form.title }}
                 {% if form.title.errors %}<p class="text-xs text-rose-500 mt-1">{{ form.title.errors.0 }}</p>{% endif %}
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1.5">النوع *</label>
+                    <label class="block text-xs font-bold text-slate-700 mb-1.5">النوع <span class="text-rose-500">*</span></label>
                     {{ form.type }}
                     {% if form.type.errors %}<p class="text-xs text-rose-500 mt-1">{{ form.type.errors.0 }}</p>{% endif %}
                 </div>
                 <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1.5">المبلغ (ج.م) *</label>
+                    <label class="block text-xs font-bold text-slate-700 mb-1.5">المبلغ (ج.م) <span class="text-rose-500">*</span></label>
                     {{ form.amount }}
                     {% if form.amount.errors %}<p class="text-xs text-rose-500 mt-1">{{ form.amount.errors.0 }}</p>{% endif %}
                 </div>
             </div>
 
             <div>
-                <label class="block text-xs font-bold text-slate-700 mb-1.5">التاريخ *</label>
+                <label class="block text-xs font-bold text-slate-700 mb-1.5">التاريخ <span class="text-rose-500">*</span></label>
                 {{ form.date }}
                 {% if form.date.errors %}<p class="text-xs text-rose-500 mt-1">{{ form.date.errors.0 }}</p>{% endif %}
             </div>
@@ -70,13 +75,13 @@
                 {% if form.description.errors %}<p class="text-xs text-rose-500 mt-1">{{ form.description.errors.0 }}</p>{% endif %}
             </div>
 
-            <div class="pt-4 flex gap-3 border-t border-slate-100">
-                <button type="submit" class="px-6 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors">
-                    حفظ البيانات
-                </button>
+            <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
                 <a href="{% url 'agreements_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors">
                     إلغاء
                 </a>
+                <button type="submit" class="px-6 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors">
+                    حفظ البيانات
+                </button>
             </div>
         </form>
     </div>

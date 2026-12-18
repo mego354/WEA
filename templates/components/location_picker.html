@@ -7,6 +7,7 @@
     Leaflet assets are loaded by this component if the page has not loaded them.
 {% endcomment %}
 
+{% load l10n %}
 {% with pid=picker_id|default:'loc_picker' %}
 <div id="{{ pid }}_wrapper" class="space-y-2.5">
     {% if can_edit|default:True %}
@@ -83,9 +84,9 @@
 
     {# Keep blank until a location is actually saved or selected; avoids silently saving Cairo as the contact GPS. #}
     <input type="hidden" name="{{ lat_name|default:'latitude' }}" id="{{ pid }}_lat"
-           value="{% if has_saved_location and initial_lat != None and initial_lng != None %}{{ initial_lat }}{% endif %}">
+           value="{% if has_saved_location and initial_lat != None and initial_lng != None %}{{ initial_lat|unlocalize }}{% endif %}">
     <input type="hidden" name="{{ lng_name|default:'longitude' }}" id="{{ pid }}_lng"
-           value="{% if has_saved_location and initial_lat != None and initial_lng != None %}{{ initial_lng }}{% endif %}">
+           value="{% if has_saved_location and initial_lat != None and initial_lng != None %}{{ initial_lng|unlocalize }}{% endif %}">
 
     <div id="{{ pid }}_status_badge"
          class="flex items-center justify-between gap-2 p-2.5 rounded-xl border text-xs transition-all {% if has_saved_location %}bg-emerald-50 border-emerald-200 text-emerald-800{% else %}bg-slate-50 border-slate-200 text-slate-600{% endif %}">
@@ -96,7 +97,7 @@
             </span>
         </div>
         <div class="font-mono text-[10px] sm:text-[11px] font-bold text-slate-700 bg-white/80 px-2 py-1 rounded-md border border-slate-200/60 shrink-0" dir="ltr">
-            <span id="{{ pid }}_coords_display">{% if has_saved_location and initial_lat != None and initial_lng != None %}{{ initial_lat|floatformat:4 }}, {{ initial_lng|floatformat:4 }}{% else %}غير محدد{% endif %}</span>
+            <span id="{{ pid }}_coords_display">{% if has_saved_location and initial_lat != None and initial_lng != None %}{{ initial_lat|floatformat:"4u" }}, {{ initial_lng|floatformat:"4u" }}{% else %}غير محدد{% endif %}</span>
         </div>
     </div>
 </div>
@@ -137,8 +138,8 @@
     const addressInputId = "{{ address_input_id|default:''|escapejs }}";
     const canEdit = {% if can_edit|default:True %}true{% else %}false{% endif %};
     const hasSaved = {% if has_saved_location %}true{% else %}false{% endif %};
-    const parsedLat = Number("{{ initial_lat|default:'30.0444'|escapejs }}");
-    const parsedLng = Number("{{ initial_lng|default:'31.2357'|escapejs }}");
+    const parsedLat = Number("{{ initial_lat|unlocalize|default:'30.0444'|escapejs }}");
+    const parsedLng = Number("{{ initial_lng|unlocalize|default:'31.2357'|escapejs }}");
     const defaultLat = Number.isFinite(parsedLat) && parsedLat >= -90 && parsedLat <= 90 ? parsedLat : 30.0444;
     const defaultLng = Number.isFinite(parsedLng) && parsedLng >= -180 && parsedLng <= 180 ? parsedLng : 31.2357;
     const markerTitle = "{{ marker_label|default:'الموقع المحدد'|escapejs }}";

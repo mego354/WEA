@@ -87,13 +87,10 @@
                 </div>
 
                 {% if not d.is_builtin %}
-                <form method="POST" action="{% url 'reports_settings_delete' d.pk %}" onsubmit="return confirm('هل أنت متأكد من حذف هذا التقرير المخصص؟');">
-                    {% csrf_token %}
-                    <button type="submit" class="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-lg inline-flex items-center gap-1">
-                        <span class="material-symbols-outlined text-sm">delete</span>
-                        <span>حذف</span>
-                    </button>
-                </form>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'reports_settings_delete' d.pk %}', title: 'حذف تقرير مخصص', itemName: '{{ d.name|escapejs }}', message: 'هل أنت متأكد من حذف هذا التقرير المخصص؟', submitText: 'نعم، حذف'})" class="px-2.5 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold rounded-lg inline-flex items-center gap-1">
+                    <span class="material-symbols-outlined text-sm">delete</span>
+                    <span>حذف</span>
+                </button>
                 {% endif %}
             </div>
         </div>

@@ -277,6 +277,7 @@ def expense_create(request):
     return render(request, 'accounting/expense_create.html', {
         'voucher': None,
         'is_edit': False,
+        'form_data': request.POST if request.method == 'POST' else None,
         'expense_types': expense_types,
         'vaults': vaults,
         'areas': areas,
@@ -348,6 +349,7 @@ def expense_edit(request, pk):
     return render(request, 'accounting/expense_create.html', {
         'voucher': voucher,
         'is_edit': True,
+        'form_data': request.POST if request.method == 'POST' else None,
         'expense_types': expense_types,
         'vaults': vaults,
         'areas': areas,

@@ -519,10 +519,10 @@
             const submittedItems = [
                 {% for item in submitted_items %}
                 {
-                    productId: "{{ item.product_id }}",
-                    quantity: {{ item.quantity|default:"1" }},
-                    unitPrice: {{ item.unit_price|default:"0.00" }},
-                    discountPercentage: {{ item.discount_percentage|default:"0.00" }}
+                    productId: "{{ item.product_id|escapejs }}",
+                    quantity: window.ERPOrderCalc.parseNum("{{ item.quantity|default:'1'|escapejs }}", 1),
+                    unitPrice: window.ERPOrderCalc.parseNum("{{ item.unit_price|default:'0.00'|escapejs }}", 0),
+                    discountPercentage: window.ERPOrderCalc.parseNum("{{ item.discount_percentage|default:'0.00'|escapejs }}", 0)
                 },
                 {% endfor %}
             ];

@@ -253,20 +253,24 @@ function clearCopySelection() {
 function bulkDeleteSelectedFromCopyDraft() {
     const count = selectedDraftIds.size;
     if (count === 0) return;
-    if (!confirm(`هل أنت متأكد من إزالة ${count} زيارة من مسودة النسخ؟ (لن تتأثر الخطة المصدر بأي شكل)`)) {
-        return;
-    }
-    Array.from(selectedDraftIds).forEach(id => {
-        const row = document.querySelector(`#copy-rows-container .copy-customer-row[data-contact-id="${id}"]`);
-        if (row) row.remove();
-        selectedDraftIds.delete(id);
+    showConfirmDeleteModal({
+        title: 'إزالة من مسودة النسخ',
+        message: `هل أنت متأكد من إزالة ${count} زيارة من مسودة النسخ؟ (لن تتأثر الخطة المصدر بأي شكل)`,
+        submitText: 'نعم، إزالة',
+        onConfirm: () => {
+            Array.from(selectedDraftIds).forEach(id => {
+                const row = document.querySelector(`#copy-rows-container .copy-customer-row[data-contact-id="${id}"]`);
+                if (row) row.remove();
+                selectedDraftIds.delete(id);
+            });
+            const container = document.getElementById('copy-rows-container');
+            if (container && container.querySelectorAll('.copy-customer-row').length === 0) {
+                container.innerHTML = '<div class="p-6 text-center text-xs text-slate-400 bg-slate-50/50 rounded-xl border border-dashed border-slate-200">تمت إزالة جميع الزيارات الظاهرة من مسودة النسخ. أعد تحميل الصفحة أو غيّر الفلتر لاستعادة القائمة.</div>';
+            }
+            window.ERPToast.success(`تمت إزالة ${count} زيارة من مسودة النسخ فقط (الخطة المصدر لم تتغير).`);
+            syncCheckboxesAndCount();
+        }
     });
-    const container = document.getElementById('copy-rows-container');
-    if (container && container.querySelectorAll('.copy-customer-row').length === 0) {
-        container.innerHTML = '<div class="p-6 text-center text-xs text-slate-400 bg-slate-50/50 rounded-xl border border-dashed border-slate-200">تمت إزالة جميع الزيارات الظاهرة من مسودة النسخ. أعد تحميل الصفحة أو غيّر الفلتر لاستعادة القائمة.</div>';
-    }
-    window.ERPToast.success(`تمت إزالة ${count} زيارة من مسودة النسخ فقط (الخطة المصدر لم تتغير).`);
-    syncCheckboxesAndCount();
 }
 
 let copyTmplTimer = null;

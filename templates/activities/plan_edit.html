@@ -70,14 +70,10 @@
                 </form>
                 {% endif %}
                 {% if can_cancel_editing and not is_controlled_session %}
-                <form method="POST" action="{% url 'plan_cancel_editing' plan.pk %}" class="inline" onsubmit="return confirm('إغلاق جلسة التعديل وإعادة الخطة لحالة قيد الاعتماد؟');">
-                    {% csrf_token %}
-                    <input type="hidden" name="next" value="{{ back_url }}">
-                    <button type="submit" class="inline-flex items-center gap-1 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl transition-colors min-h-[38px]">
-                        <span class="material-symbols-outlined text-sm">lock_reset</span>
-                        <span>إغلاق جلسة التعديل</span>
-                    </button>
-                </form>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'plan_cancel_editing' plan.pk %}', title: 'إغلاق جلسة التعديل', message: 'إغلاق جلسة التعديل وإعادة الخطة لحالة قيد الاعتماد؟', submitText: 'إغلاق الجلسة', extraInputs: {next: '{{ back_url|escapejs }}'}})" class="inline-flex items-center gap-1 px-3 py-2 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold rounded-xl transition-colors min-h-[38px]">
+                    <span class="material-symbols-outlined text-sm">lock_reset</span>
+                    <span>إغلاق جلسة التعديل</span>
+                </button>
                 {% endif %}
             </div>
         </div>
@@ -210,15 +206,9 @@
                     {% endif %}
 
                     {% if r.can_remove %}
-                    <form method="POST" action="{% url 'plan_edit_page' plan.pk %}" class="inline" onsubmit="return confirm('حذف زيارة العميل {{ r.contact_name|escapejs }} من هذه الخطة؟');">
-                        {% csrf_token %}
-                        <input type="hidden" name="expected_revision" value="{{ plan.revision }}">
-                        <input type="hidden" name="remove_item_ids" value="{{ r.item_id }}">
-                        <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                        <button type="submit" class="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-colors" title="إزالة من الخطة" aria-label="إزالة من الخطة">
-                            <span class="material-symbols-outlined text-sm">delete</span>
-                        </button>
-                    </form>
+                    <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'plan_edit_page' plan.pk %}', title: 'إزالة زيارة من الخطة', itemName: '{{ r.contact_name|escapejs }}', message: 'حذف زيارة العميل {{ r.contact_name|escapejs }} من هذه الخطة؟', submitText: 'نعم، إزالة', extraInputs: {expected_revision: '{{ plan.revision }}', remove_item_ids: '{{ r.item_id }}', next: '{{ request.get_full_path|escapejs }}'}})" class="p-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-600 border border-rose-200 transition-colors" title="إزالة من الخطة" aria-label="إزالة من الخطة">
+                        <span class="material-symbols-outlined text-sm">delete</span>
+                    </button>
                     {% else %}
                     <span class="inline-flex items-center gap-0.5 px-2 py-1 rounded-lg bg-slate-100 text-slate-400 text-[10px] font-bold" title="زيارة بدأت أو اكتملت ولا يمكن حذفها">
                         <span class="material-symbols-outlined text-xs">lock</span>
@@ -325,12 +315,18 @@ function clearEditSelection() {
     syncEditSelectionUI();
 }
 
-async function confirmBulkDeleteEditVisits() {
+function confirmBulkDeleteEditVisits() {
     const count = selectedEditItemIds.size;
     if (count === 0) return;
-    if (!confirm(`هل أنت متأكد من حذف ${count} زيارة محددة من الخطة؟ (لن تتأثر الزيارات غير المحددة أو المخفية بالفلتر)`)) {
-        return;
-    }
+    showConfirmDeleteModal({
+        title: 'حذف الزيارات المحددة',
+        message: `هل أنت متأكد من حذف ${count} زيارة محددة من الخطة؟ (لن تتأثر الزيارات غير المحددة أو المخفية بالفلتر)`,
+        submitText: 'نعم، حذف',
+        onConfirm: () => { _executeBulkDeleteEditVisits(); }
+    });
+}
+
+async function _executeBulkDeleteEditVisits() {
     const fd = new FormData();
     fd.append('csrfmiddlewaretoken', CSRF_TOKEN);
     fd.append('expected_revision', EDIT_PLAN_REVISION);

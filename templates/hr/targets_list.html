@@ -122,7 +122,7 @@
   </div>
 
   <!-- Apply Incentives to Payroll Form -->
-  <form id="apply-targets-form" method="post" action="{% url 'hr_targets_apply_payroll' %}" onsubmit="return confirm('تأكيد إدراج حوافز الموظفين المحددين في كشف المرتبات؟');">
+  <form id="apply-targets-form" method="post" action="{% url 'hr_targets_apply_payroll' %}" onsubmit="if(!this.dataset.confirmed){event.preventDefault(); const f=this; showConfirmDeleteModal({title:'تأكيد إدراج الحوافز', message:'تأكيد إدراج حوافز الموظفين المحددين في كشف المرتبات؟', submitText:'تأكيد الإدراج', submitColor:'bg-brand-600 hover:bg-brand-700', icon:'payments', iconColor:'text-brand-600 bg-brand-50', onConfirm:()=>{f.dataset.confirmed='1'; f.submit();}}); return false;}">
     {% csrf_token %}
     <input type="hidden" name="period_start" value="{{ start_date|date:'Y-m-d' }}">
     <input type="hidden" name="period_end" value="{{ end_date|date:'Y-m-d' }}">

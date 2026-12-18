@@ -177,7 +177,7 @@
       <div><label class="mat-like-label">النوع</label><select name="document_type" class="mat-like-control">{% for v, l in document_types %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
       <div><label class="mat-like-label">العنوان</label><input name="title" required class="mat-like-control"></div>
       <div><label class="mat-like-label">الانتهاء</label><input type="date" name="expiry_date" class="mat-like-control"></div>
-      <div><label class="mat-like-label">الملف</label><input type="file" name="file" required class="mat-like-control pt-1.5"></div>
+      <div><label class="mat-like-label">الملف</label><input type="file" name="file" accept=".jpg,.jpeg,.png,.webp,.pdf" required class="mat-like-control"></div>
       <div class="sm:col-span-4 flex justify-end"><button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-500 text-white text-xs font-bold">رفع مستند</button></div>
     </form>
     {% endif %}
@@ -550,7 +550,7 @@
       </div>
       <div id="empLeavePreviewBox" class="hidden p-3 rounded-xl border text-xs space-y-1"></div>
       <div><label class="mat-like-label">السبب / الملاحظات</label><textarea name="reason" id="empLeaveReason" rows="2" class="mat-like-control"></textarea></div>
-      <div><label class="mat-like-label">مرفق طبي / مستند (إن وجد)</label><input type="file" name="attachment" class="mat-like-control pt-1.5"></div>
+      <div><label class="mat-like-label">مرفق طبي / مستند (إن وجد)</label><input type="file" name="attachment" accept=".jpg,.jpeg,.png,.webp,.pdf" class="mat-like-control"></div>
       <div class="flex justify-end gap-2 pt-2 border-t">
         <button type="button" onclick="document.getElementById('empLeaveModal').classList.add('hidden')" class="px-4 py-2 rounded-lg border text-slate-600 font-bold">إلغاء</button>
         <button type="submit" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold">حفظ وتقديم الطلب</button>

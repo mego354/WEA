@@ -38,8 +38,10 @@
 </div>
 
 <script>
+let _erpConfirmModalCallback = null;
+
 function showConfirmDeleteModal({
-    action,
+    action = '',
     title = 'تأكيد الحذف',
     itemName = '',
     message = '',
@@ -48,13 +50,15 @@ function showConfirmDeleteModal({
     submitColor = 'bg-red-600 hover:bg-red-700',
     icon = 'warning',
     iconColor = 'text-red-600 bg-red-50',
-    extraInputs = {}
+    extraInputs = {},
+    onConfirm = null
 }) {
+    _erpConfirmModalCallback = typeof onConfirm === 'function' ? onConfirm : null;
     const modal = document.getElementById('global-confirm-delete-modal');
     if (!modal) return;
 
     const form = document.getElementById('global-delete-form');
-    if (form) form.action = action;
+    if (form) form.action = action || '';
 
     const titleEl = document.getElementById('global-delete-title');
     if (titleEl) titleEl.textContent = title;
@@ -127,6 +131,7 @@ function showConfirmDeleteModal({
 }
 
 function closeConfirmDeleteModal() {
+    _erpConfirmModalCallback = null;
     const modal = document.getElementById('global-confirm-delete-modal');
     if (modal) modal.classList.add('hidden');
 }
@@ -135,7 +140,14 @@ function closeConfirmDeleteModal() {
 document.addEventListener('DOMContentLoaded', () => {
     const delForm = document.getElementById('global-delete-form');
     if (delForm) {
-        delForm.addEventListener('submit', function() {
+        delForm.addEventListener('submit', function(e) {
+            if (typeof _erpConfirmModalCallback === 'function') {
+                e.preventDefault();
+                const cb = _erpConfirmModalCallback;
+                closeConfirmDeleteModal();
+                cb();
+                return;
+            }
             const btn = document.getElementById('global-delete-submit-btn');
             if (btn) {
                 btn.disabled = true;

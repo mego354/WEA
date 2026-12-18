@@ -186,6 +186,9 @@
           </td>
           <td class="px-3 py-2.5">
             <div class="flex items-center gap-1.5">
+              <button type="button" onclick="openAttachmentsModal('expensevoucher', {{ v.pk }}, 'مرفقات المصروف {{ v.voucher_number|escapejs }}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold hover:bg-slate-200 inline-flex items-center gap-0.5" title="المرفقات">
+                <span class="material-symbols-outlined text-sm">attach_file</span>
+              </button>
               {% if v.status == 'pending_approval' and can_approve %}
               <form method="post" action="{% url 'accounting_expense_approve' v.pk %}">
                 {% csrf_token %}
@@ -228,6 +231,10 @@
         <span>{{ v.responsible_user.name|default:v.responsible_user.username|default:'-' }}</span>
       </div>
       <div class="flex items-center gap-2 pt-1">
+        <button type="button" onclick="openAttachmentsModal('expensevoucher', {{ v.pk }}, 'مرفقات المصروف {{ v.voucher_number|escapejs }}')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1">
+          <span class="material-symbols-outlined text-sm">attach_file</span>
+          <span>المرفقات</span>
+        </button>
         {% if v.status == 'pending_approval' and can_approve %}
         <form method="post" action="{% url 'accounting_expense_approve' v.pk %}">
           {% csrf_token %}
@@ -249,4 +256,5 @@
 
   {% include 'components/pagination.html' with page_obj=page_obj %}
 </div>
+{% include 'components/attachments_modal.html' %}
 {% endblock %}

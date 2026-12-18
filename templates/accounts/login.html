@@ -49,7 +49,7 @@
             {% if messages %}
             <div class="mb-5 space-y-2">
                 {% for message in messages %}
-                <div class="p-3.5 rounded-xl text-xs font-semibold flex items-center gap-2 {% if message.tags == 'error' %}bg-red-50 text-red-700 border border-red-200{% else %}bg-blue-50 text-blue-700 border border-blue-200{% endif %}">
+                <div class="p-3.5 rounded-xl text-xs font-semibold flex items-center gap-2 {% if message.tags == 'error' %}bg-rose-50 text-rose-700 border border-rose-200{% else %}bg-blue-50 text-blue-700 border border-blue-200{% endif %}">
                     <span class="material-symbols-outlined text-base">info</span>
                     <span>{{ message }}</span>
                 </div>
@@ -65,7 +65,7 @@
                 <div>
                     <label for="email" class="block text-xs font-bold text-slate-700 mb-1.5">البريد الإلكتروني أو اسم المستخدم</label>
                     <div class="relative">
-                        <input type="text" id="email" name="email" required
+                        <input type="text" id="email" name="email" value="{{ login_input|default:'' }}" dir="ltr" autocomplete="username" required
                                class="w-full pr-10 pl-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all text-slate-900 min-h-[46px]"
                                placeholder="user@wea.com أو اسم المستخدم">
                         <span class="material-symbols-outlined absolute right-3 top-3 text-slate-400 text-lg">mail</span>
@@ -76,7 +76,7 @@
                 <div>
                     <label for="password" class="block text-xs font-bold text-slate-700 mb-1.5">كلمة المرور</label>
                     <div class="relative">
-                        <input type="password" id="password" name="password" required
+                        <input type="password" id="password" name="password" dir="ltr" autocomplete="current-password" required
                                class="w-full pr-10 pl-11 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all text-slate-900 min-h-[46px]"
                                placeholder="أدخل كلمة المرور">
                         <span class="material-symbols-outlined absolute right-3 top-3 text-slate-400 text-lg">lock</span>

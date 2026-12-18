@@ -291,19 +291,33 @@
         }
         .mat-like-control {
             width: 100%;
+            min-height: 40px;
             height: 40px;
             background-color: #ffffff;
             border: 1px solid #cbd5e1;
-            border-radius: 6px;
+            border-radius: 0.75rem;
             padding: 0 0.75rem;
             font-size: 0.8125rem;
             color: #1e293b;
             outline: none;
             transition: border-color 0.2s, box-shadow 0.2s;
         }
+        textarea.mat-like-control {
+            height: auto;
+            min-height: 76px;
+            padding: 0.5rem 0.75rem;
+        }
+        input[type="file"].mat-like-control {
+            height: auto;
+            padding: 0.375rem 0.75rem;
+        }
         .mat-like-control:focus {
             border-color: #27bebe;
             box-shadow: 0 0 0 2px rgba(39, 190, 190, 0.2);
+        }
+        .dir-ltr {
+            direction: ltr;
+            unicode-bidi: isolate;
         }
     </style>
 
@@ -1410,6 +1424,10 @@
             window.addEventListener('pageshow', function(e) {
                 if (e.persisted || document.readyState === 'complete') {
                     window.ERPLoader.reset();
+                    document.querySelectorAll('[data-erp-auto-disabled="1"]').forEach(function(btn) {
+                        btn.disabled = false;
+                        delete btn.dataset.erpAutoDisabled;
+                    });
                 }
             });
 

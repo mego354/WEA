@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n %}
 
 {% block title %}{% if is_edit %}تعديل الإذن المخزني {{ memo.memo_number }}{% elif memo_type == 'inward' %}إذن إضافة مخزنية جديد{% else %}إذن صرف مخزني جديد{% endif %}{% endblock %}
 
@@ -167,7 +168,7 @@
             id: "{{ p.id }}",
             name: "{{ p.name|escapejs }}",
             sku: "{{ p.sku_code|escapejs }}",
-            cost: Number("{{ p.default_purchase_cost|default:'0.00' }}") || 0
+            cost: Number("{{ p.default_purchase_cost|unlocalize|default:'0.00' }}") || 0
         },
         {% endfor %}
     ];
