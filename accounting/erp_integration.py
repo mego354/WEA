@@ -110,6 +110,7 @@ class ERPAccountingBridge:
             lines.append({'account': cfg.tax_payable_account or '2220', 'debit': abs(d_tax), 'credit': Decimal('0.00'), 'contact': order.customer})
         if len(lines) < 2:
             return None
+        from uuid import uuid4
         return AccountingPostingService.post_journal_entry(
             entry_date=timezone.localdate(),
             description=f"قيد فرق تعديل أمر بيع {order.order_number}",
@@ -118,6 +119,7 @@ class ERPAccountingBridge:
             source_type='sales_order',
             source_model='salesorder',
             source_id=order.pk,
+            source_event_key=f"so:fin:delta:{order.pk}:{uuid4().hex[:8]}",
             reference=order.order_number,
             allow_control_account=True,
         )
@@ -141,6 +143,7 @@ class ERPAccountingBridge:
                 {'account': cfg.inventory_account or '1300', 'debit': amt, 'credit': Decimal('0.00'), 'contact': order.customer},
                 {'account': cfg.cogs_account or '5100', 'debit': Decimal('0.00'), 'credit': amt, 'contact': order.customer},
             ]
+        from uuid import uuid4
         return AccountingPostingService.post_journal_entry(
             entry_date=timezone.localdate(),
             description=f"قيد فرق تكلفة بضاعة مباعة (تعديل) أمر بيع {order.order_number}",
@@ -149,6 +152,7 @@ class ERPAccountingBridge:
             source_type='sales_order',
             source_model='salesorder',
             source_id=order.pk,
+            source_event_key=f"so:cogs:delta:{order.pk}:{uuid4().hex[:8]}",
             reference=order.order_number,
             allow_control_account=True,
         )
@@ -164,6 +168,19 @@ class ERPAccountingBridge:
     @classmethod
     def reverse_journal_by_event_key(cls, source_event_key: str, user, reason: str = ''):
         jes = JournalEntry.objects.filter(source_event_key=source_event_key, status='posted').order_by('id')
+        reversed_list = []
+        for je in jes:
+            reversed_list.append(AccountingPostingService.reverse_journal_entry(je, user=user, reason=reason))
+        return reversed_list
+
+    @classmethod
+    def reverse_journals_by_event_prefix(cls, source_model: str, source_id: int, prefix: str, user, reason: str = ''):
+        jes = JournalEntry.objects.filter(
+            source_model=source_model,
+            source_id=source_id,
+            source_event_key__startswith=prefix,
+            status='posted',
+        ).order_by('id')
         reversed_list = []
         for je in jes:
             reversed_list.append(AccountingPostingService.reverse_journal_entry(je, user=user, reason=reason))
@@ -688,7 +705,7 @@ class ERPAccountingBridge:
 
     @classmethod
     def on_manual_inventory_memo_updated(cls, memo, new_total_value, user):
-        if memo.is_system_generated:
+        if memo.is_system_generated or not _auto_post_enabled():
             return None
         cls.reverse_source_journals('inventorymemo', memo.pk, user, reason=f"تعديل إذن مخزني يدوي {memo.memo_number}")
         return cls.on_manual_inventory_memo(memo, new_total_value, user)

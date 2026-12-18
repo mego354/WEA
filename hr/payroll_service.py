@@ -34,18 +34,24 @@ def _q2(val) -> Decimal:
 
 
 def _next_seq_number(model_cls, field_name: str, prefix: str) -> str:
-    last_val = (
+    last_obj = (
         model_cls.objects.select_for_update()
         .filter(**{f"{field_name}__startswith": prefix})
-        .aggregate(m=Max(field_name))['m']
+        .order_by('-id')
+        .first()
     )
     seq = 1
-    if last_val:
+    if last_obj:
+        last_val = getattr(last_obj, field_name, '') or ''
         try:
             seq = int(last_val.split('-')[-1]) + 1
         except (ValueError, IndexError):
             seq = model_cls.objects.filter(**{f"{field_name}__startswith": prefix}).count() + 1
-    return f"{prefix}{seq:04d}"
+    candidate = f"{prefix}{seq:04d}"
+    while model_cls.objects.filter(**{field_name: candidate}).exists():
+        seq += 1
+        candidate = f"{prefix}{seq:04d}"
+    return candidate
 
 
 class EmployeeAdvanceService:
@@ -320,6 +326,10 @@ class EmployeeAdvanceService:
         adv = EmployeeAdvance.objects.select_for_update().select_related('employee').get(pk=advance.pk)
         if adv.status not in ('pending', 'approved'):
             raise ValidationError("لا يمكن صرف هذه السلفة في حالتها الحالية.")
+        if adv.payout_mode == 'payroll_only':
+            raise ValidationError("هذه السلفة مخصصة للخصم من الراتب فقط ولا تُصرف نقداً من الخزنة.")
+        if adv.installments.filter(Q(payroll_entry__isnull=False) | Q(paid_amount__gt=Decimal('0.00'))).exists():
+            raise ValidationError("لا يمكن إعادة صرف سلفة بها أقساط مرتبطة بكشف مرتبات أو مسددة.")
         d_date = disburse_date or timezone.localdate()
         FiscalPeriodService.assert_period_open(d_date)
 
@@ -424,6 +434,8 @@ class EmployeeAdvanceService:
         FiscalPeriodService.assert_period_open(p_date)
 
         vault = Vault.objects.select_for_update().get(pk=vault.pk)
+        if not vault.is_active:
+            raise ValidationError("الخزنة المختارة غير مفعلة.")
         prev_bal = vault.current_balance
         vault.current_balance = _q2(prev_bal + amount)
         vault.save(update_fields=['current_balance'])
@@ -512,6 +524,12 @@ class PayrollService:
     @classmethod
     @transaction.atomic
     def generate_payroll_run(cls, *, year: int, month: int, actor, notes: str = '', request=None) -> PayrollRun:
+        if actor is not None and not (getattr(actor, 'is_superuser', False) or getattr(actor, 'is_super_admin', False)):
+            from accounts.scope_service import ScopeResolutionService
+            hr_m = ScopeResolutionService.get_user_scope(actor, 'hr', 'manage')
+            acc_m = ScopeResolutionService.get_user_scope(actor, 'accounting', 'manage')
+            if hr_m != 'all' and acc_m != 'all':
+                raise ValidationError("يتطلب إنشاء كشف المرتبات الشهري صلاحية نطاق إدارة شامل (All) على الموارد البشرية أو المحاسبة.")
         if month < 1 or month > 12:
             raise ValidationError("الشهر غير صالح.")
         if PayrollRun.objects.select_for_update().filter(year=year, month=month).exclude(status='reversed').exists():
@@ -807,6 +825,8 @@ class PayrollService:
                         f"الموظف {entry.employee.full_name} لديه خصم عهدة تحصيلات ({entry.collection_custody_deduction:,.2f}) بدون خزنة عهدة مرتبطة."
                     )
                 vault = Vault.objects.select_for_update().get(pk=vault.pk)
+                if not vault.is_active:
+                    raise ValidationError(f"خزنة عهدة المندوب ({vault.name}) غير مفعلة.")
                 if vault.current_balance < entry.collection_custody_deduction:
                     raise ValidationError(
                         f"رصيد عهدة المندوب ({vault.name}: {vault.current_balance:,.2f}) أقل من خصم عهدة التحصيلات ({entry.collection_custody_deduction:,.2f})."
@@ -1199,8 +1219,12 @@ class PayrollService:
             # Restore deducted advance installments (preserving any prior cash repayment portion)
             rem_entry_adv = _q2(entry.advance_deduction)
             for inst in entry.advance_installments.select_for_update().select_related('advance').order_by('-year', '-month', '-id'):
+                if rem_entry_adv <= Decimal('0.00'):
+                    inst.payroll_entry = None
+                    inst.save(update_fields=['payroll_entry'])
+                    continue
                 adv = EmployeeAdvance.objects.select_for_update().get(pk=inst.advance_id)
-                restored = min(inst.paid_amount, rem_entry_adv) if rem_entry_adv > Decimal('0.00') else inst.paid_amount
+                restored = min(inst.paid_amount, rem_entry_adv)
                 rem_entry_adv = max(Decimal('0.00'), _q2(rem_entry_adv - restored))
                 inst.paid_amount = max(Decimal('0.00'), _q2(inst.paid_amount - restored))
                 inst.status = 'pending' if inst.paid_amount < inst.scheduled_amount else 'paid_cash'
@@ -1214,9 +1238,9 @@ class PayrollService:
                     adv.status = 'partially_repaid'
                 adv.save(update_fields=['repaid_amount', 'remaining_amount', 'status'])
 
-            # Release linked adjustments & target incentive awards cleanly
-            entry.adjustments.filter(status='applied').update(status='approved', payroll_entry=None)
-            entry.incentive_awards.filter(status='applied').update(status='confirmed', payroll_entry=None)
+            # Release linked adjustments & target incentive awards cleanly (both approved/confirmed draft links and applied)
+            entry.adjustments.filter(status__in=('approved', 'applied')).update(status='approved', payroll_entry=None)
+            entry.incentive_awards.filter(status__in=('confirmed', 'applied')).update(status='confirmed', payroll_entry=None)
 
         if run.accrual_journal_entry_id and run.accrual_journal_entry.status == 'posted':
             AccountingPostingService.reverse_journal_entry(run.accrual_journal_entry, user=actor, reason=reason, request=request)
@@ -1280,6 +1304,8 @@ class EndOfServiceService:
             created_by=actor,
         )
         eos.recalculate_net()
+        if eos.net_settlement < Decimal('0.00'):
+            raise ValidationError("صافي تسوية نهاية الخدمة لا يمكن أن يكون سالباً (إجمالي الاستقطاعات يتجاوز المستحقات).")
         eos.save()
 
         gross_ent = _q2(eos.prorated_salary + eos.leave_encashment + eos.other_entitlements - eos.other_deductions)
@@ -1290,7 +1316,11 @@ class EndOfServiceService:
         if eos.advance_recovery > 0:
             open_advs = list(
                 EmployeeAdvance.objects.select_for_update()
-                .filter(employee=employee, status__in=('disbursed', 'partially_repaid'))
+                .filter(employee=employee)
+                .filter(
+                    Q(payout_mode='vault_disbursement', status__in=('disbursed', 'partially_repaid'))
+                    | Q(payout_mode='payroll_only', status__in=('approved', 'partially_repaid'))
+                )
                 .order_by('advance_date', 'id')
             )
             total_open_adv = sum((a.remaining_amount for a in open_advs), Decimal('0.00'))
@@ -1354,6 +1384,8 @@ class EndOfServiceService:
         if eos.net_settlement > 0:
             if vault:
                 vault = Vault.objects.select_for_update().get(pk=vault.pk)
+                if not vault.is_active:
+                    raise ValidationError("الخزنة المختارة غير مفعلة.")
                 if vault.current_balance < eos.net_settlement:
                     raise ValidationError("رصيد الخزنة لا يكفي لصرف تسوية نهاية الخدمة.")
                 prev_bal = vault.current_balance
@@ -1375,7 +1407,7 @@ class EndOfServiceService:
             else:
                 lines_data.append({'account': acc_cfg.salaries_payable_account or '2200', 'debit': Decimal('0.00'), 'credit': eos.net_settlement, 'employee': employee})
 
-        if len(lines_data) >= 2:
+        if acc_cfg.auto_post_operational_entries and len(lines_data) >= 2:
             je = AccountingPostingService.post_journal_entry(
                 entry_date=s_date,
                 description=f"تسوية نهاية خدمة {eos.settlement_number} - {employee.full_name}",

@@ -132,7 +132,8 @@ def target_rule_edit(request, pk):
 @require_POST
 @require_permission('hr:targets/manage')
 def target_rule_save(request):
-    next_url = request.POST.get('next') or reverse('hr_targets_list')
+    from hr.views import _safe_redirect
+    raw_next = request.POST.get('next', '')
     try:
         rule_id = request.POST.get('rule_id')
         role = get_object_or_404(Role, pk=request.POST.get('role'))
@@ -145,18 +146,34 @@ def target_rule_save(request):
         if eff_to and eff_to < eff_from:
             raise ValidationError("تاريخ الانتهاء يجب أن يكون بعد أو يساوي تاريخ البداية.")
 
+        metric_mode = request.POST.get('metric_mode', 'order_value')
+        if metric_mode not in dict(RoleSalesTargetRule.METRIC_MODES):
+            raise ValidationError("معيار احتساب الهدف غير صالح.")
+        incentive_calc_type = request.POST.get('incentive_calc_type', 'fixed_amount')
+        if incentive_calc_type not in dict(RoleSalesTargetRule.INCENTIVE_TYPES):
+            raise ValidationError("نوع احتساب الحافز غير صالح.")
+        period_type = request.POST.get('period_type', 'monthly')
+        if period_type not in dict(RoleSalesTargetRule.PERIOD_TYPES):
+            raise ValidationError("دورية الهدف غير صالحة.")
+
+        target_val = parse_decimal_input(request.POST.get('target_orders_value') or '0', required=False, default=Decimal('0.00'))
+        incentive_val = parse_decimal_input(request.POST.get('incentive_value') or '0', required=False, default=Decimal('0.00'))
         cap_raw = (request.POST.get('max_incentive_cap') or '').strip()
+        cap_val = parse_decimal_input(cap_raw, required=False) if cap_raw else None
+        if target_val < Decimal('0.00') or incentive_val < Decimal('0.00') or (cap_val is not None and cap_val < Decimal('0.00')):
+            raise ValidationError("لا يمكن أن تكون قيم الهدف أو الحافز أو الحد الأقصى سالبة.")
+
         data = {
             'name': name,
             'role': role,
-            'period_type': request.POST.get('period_type', 'monthly'),
-            'metric_mode': request.POST.get('metric_mode', 'order_value'),
+            'period_type': period_type,
+            'metric_mode': metric_mode,
             'target_orders_count': max(0, int(request.POST.get('target_orders_count') or 0)),
-            'target_orders_value': parse_decimal_input(request.POST.get('target_orders_value') or '0', required=False, default=Decimal('0.00')),
+            'target_orders_value': target_val,
             'deduct_returns': request.POST.get('deduct_returns') == 'on',
-            'incentive_calc_type': request.POST.get('incentive_calc_type', 'fixed_amount'),
-            'incentive_value': parse_decimal_input(request.POST.get('incentive_value') or '0', required=False, default=Decimal('0.00')),
-            'max_incentive_cap': parse_decimal_input(cap_raw, required=False) if cap_raw else None,
+            'incentive_calc_type': incentive_calc_type,
+            'incentive_value': incentive_val,
+            'max_incentive_cap': cap_val,
             'effective_from': eff_from,
             'effective_to': eff_to,
             'is_active': request.POST.get('is_active') == 'on',
@@ -184,13 +201,14 @@ def target_rule_save(request):
         )
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect(next_url)
+    return _safe_redirect(request, raw_next, 'hr_targets_list')
 
 
 @require_POST
 @require_permission('hr:targets/apply_payroll')
 def targets_apply_to_payroll(request):
-    next_url = request.POST.get('next') or reverse('hr_targets_list')
+    from hr.views import _safe_redirect
+    raw_next = request.POST.get('next', '')
     try:
         emp_ids = [int(x) for x in request.POST.getlist('employee_ids') if str(x).isdigit()]
         period_start = date.fromisoformat(request.POST['period_start'])
@@ -223,4 +241,4 @@ def targets_apply_to_payroll(request):
             messages.warning(request, "لم يتم تحديد موظفين مؤهلين لإدراج الحوافز.")
     except (ValidationError, ValueError, KeyError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect(next_url)
+    return _safe_redirect(request, raw_next, 'hr_targets_list')

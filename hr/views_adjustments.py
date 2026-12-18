@@ -104,15 +104,17 @@ def adjustment_create(request):
         request.user, 'employee', 'manage'
     )
     if request.method == 'GET':
+        from hr.views import _sanitize_next_url
         return render(request, 'hr/adjustment_form.html', {
             'is_edit': False,
             'adj': None,
             'employees': employees,
             'preselected_employee': request.GET.get('employee', '').strip(),
-            'next_url': request.GET.get('next', '').strip(),
+            'next_url': _sanitize_next_url(request, request.GET.get('next', '')),
             'today': timezone.localdate(),
         })
-    next_url = request.POST.get('next') or reverse('hr_adjustments_list')
+    from hr.views import _safe_redirect
+    raw_next = request.POST.get('next', '')
     try:
         emp_qs = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
         emp = get_object_or_404(emp_qs, pk=request.POST.get('employee'))
@@ -137,7 +139,7 @@ def adjustment_create(request):
             messages.success(request, f"تم تسجيل {adj.get_adjustment_type_display()} ({adj.adjustment_number}) وإرساله للاعتماد.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect(next_url)
+    return _safe_redirect(request, raw_next, 'hr_adjustments_list')
 
 
 @require_permission('hr:adjustments/create')
@@ -149,12 +151,13 @@ def adjustment_edit(request, pk):
         if adj.status != 'pending':
             messages.error(request, "لا يمكن تعديل حركة غير معلقة.")
             return redirect('hr_adjustments_list')
+        from hr.views import _sanitize_next_url
         return render(request, 'hr/adjustment_form.html', {
             'is_edit': True,
             'adj': adj,
             'employees': [adj.employee],
             'preselected_employee': str(adj.employee_id),
-            'next_url': request.GET.get('next', '').strip(),
+            'next_url': _sanitize_next_url(request, request.GET.get('next', '')),
             'today': timezone.localdate(),
         })
     raw_next = (request.POST.get('next') or '').strip()

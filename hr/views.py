@@ -14,13 +14,26 @@ from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 
-def _safe_redirect(request, raw_next: str, fallback_name: str, **fallback_kwargs):
+def _sanitize_next_url(request, raw_next: str, fallback_url: str = '') -> str:
+    """Return raw_next only when it is a safe same-origin relative path (blocks javascript:, //evil, off-host)."""
     target = (raw_next or '').strip()
-    if target and url_has_allowed_host_and_scheme(
-        target,
-        allowed_hosts={request.get_host()},
-        require_https=request.is_secure(),
+    if (
+        target
+        and target.startswith('/')
+        and not target.startswith('//')
+        and url_has_allowed_host_and_scheme(
+            target,
+            allowed_hosts={request.get_host()},
+            require_https=request.is_secure(),
+        )
     ):
+        return target
+    return fallback_url
+
+
+def _safe_redirect(request, raw_next: str, fallback_name: str, **fallback_kwargs):
+    target = _sanitize_next_url(request, raw_next)
+    if target:
         return redirect(target)
     return redirect(fallback_name, **fallback_kwargs)
 
@@ -92,8 +105,8 @@ def employees_list(request):
     search = request.GET.get('search', '').strip()
     if status:
         qs = qs.filter(employment_status=status)
-    if dept_id:
-        qs = qs.filter(department_id=dept_id)
+    if dept_id.isdigit():
+        qs = qs.filter(department_id=int(dept_id))
     if search:
         qs = qs.filter(
             Q(employee_code__icontains=search)
@@ -154,8 +167,8 @@ def employees_export(request):
     search = request.GET.get('search', '').strip()
     if status:
         qs = qs.filter(employment_status=status)
-    if dept_id:
-        qs = qs.filter(department_id=dept_id)
+    if dept_id.isdigit():
+        qs = qs.filter(department_id=int(dept_id))
     if search:
         qs = qs.filter(
             Q(employee_code__icontains=search)
@@ -183,6 +196,16 @@ def employees_export(request):
         if can_view_salary:
             row.extend([float(emp.basic_salary), float(emp.default_allowances)])
         rows.append(row)
+    from accounts.services import AuditLogService
+    AuditLogService.log(
+        action_type='REPORT_EXPORTED',
+        module='hr',
+        actor=request.user,
+        record_name='WEA_Employees',
+        new_values={'row_count': len(rows)},
+        description=f"تصدير دليل الموظفين ({len(rows)} سجل)",
+        request=request,
+    )
     return _export_excel_rows(
         headers=headers,
         rows=rows,
@@ -325,7 +348,7 @@ def employee_assign_schedule(request, pk):
         messages.success(request, f"تم تعيين جدول العمل ({ws.name}) للموظف {emp.full_name} اعتباراً من {eff_date}.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect(next_url)
+    return _safe_redirect(request, next_url, 'hr_employee_detail', pk=emp.pk)
 
 
 @require_permission('hr:employees/edit')
@@ -437,7 +460,7 @@ def employee_change_branch(request, pk):
         messages.success(request, f"تم تغيير فرع الموظف ({emp.full_name}) إلى ({br.name}) مع حفظ السجل التاريخي.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect(next_url)
+    return _safe_redirect(request, next_url, 'hr_employee_detail', pk=emp.pk)
 
 
 @require_POST
@@ -490,7 +513,16 @@ def employees_bulk_action(request):
             if not has_perm_or_admin(request.user, 'hr:employees/edit'):
                 raise PermissionDenied("ليس لديك صلاحية تعديل بيانات الموظفين.")
             ws = get_object_or_404(WorkSchedule, pk=request.POST.get('bulk_schedule_id'), is_active=True)
-            updated_count = scoped_emps.update(work_schedule=ws)
+            from hr.schedule_service import WorkScheduleService
+            res = WorkScheduleService.bulk_assign_schedule(
+                employee_ids=list(scoped_emps.values_list('id', flat=True)),
+                schedule=ws,
+                effective_from=timezone.localdate(),
+                actor=request.user,
+                reason=(request.POST.get('bulk_reason') or 'تحديث جدول عمل جماعي').strip(),
+                request=request,
+            )
+            updated_count = res['assigned_count']
             messages.success(request, f"تم تحديث جدول العمل ({ws.name}) لـ {updated_count} موظف بنجاح.")
         else:
             messages.error(request, "إجراء جماعي غير معروف.")
@@ -534,37 +566,73 @@ def employee_assign_branches(request, pk):
 def employee_create(request):
     HRSeedService.ensure_defaults()
     areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', 'view')
+    can_edit_salary = has_perm_or_admin(request.user, 'hr:employees/edit_salary')
+    can_view_sensitive = has_perm_or_admin(request.user, 'hr:employees/view_sensitive')
+    is_super_actor = bool(getattr(request.user, 'is_super_admin', False) or request.user.is_superuser)
+    unlinked_users_qs = get_scoped_queryset(
+        User.objects.filter(is_active=True, employee_profile__isnull=True),
+        request.user, 'user', 'view',
+    ).order_by('name', 'username')
+    if not is_super_actor:
+        unlinked_users_qs = unlinked_users_qs.filter(is_superuser=False).exclude(role__is_super=True)
+    scoped_managers = get_scoped_queryset(
+        Employee.objects.filter(employment_status='active'), request.user, 'employee', 'view'
+    ).order_by('full_name')
+    form_data = {}
+
     if request.method == 'POST':
+        form_data = request.POST
         try:
-            emp = EmployeeService.create_employee(
+            reg_raw = (request.POST.get('region') or '').strip()
+            if reg_raw:
+                if not reg_raw.isdigit() or not areas.filter(pk=int(reg_raw)).exists():
+                    raise ValidationError("المحافظة / المنطقة المختارة خارج نطاق صلاحيتك أو غير صالحة.")
+            mgr_raw = (request.POST.get('direct_manager') or '').strip()
+            if mgr_raw:
+                if not mgr_raw.isdigit() or not scoped_managers.filter(pk=int(mgr_raw)).exists():
+                    raise ValidationError("المدير المباشر المحدد خارج نطاق صلاحيتك أو غير صالح.")
+            user_raw = (request.POST.get('user') or '').strip()
+            if user_raw:
+                if not user_raw.isdigit():
+                    raise ValidationError("حساب المستخدم المحدد غير صالح.")
+                if Employee.objects.filter(user_id=int(user_raw)).exists():
+                    raise ValidationError("حساب المستخدم المحدد مرتبط بالفعل بملف موظف آخر.")
+                if not unlinked_users_qs.filter(pk=int(user_raw)).exists():
+                    raise ValidationError("حساب المستخدم المحدد غير متاح أو خارج نطاق صلاحيتك.")
+
+            create_kwargs = dict(
                 actor=request.user,
                 request=request,
                 full_name=(request.POST.get('full_name') or '').strip(),
                 full_name_en=(request.POST.get('full_name_en') or '').strip(),
-                national_id=(request.POST.get('national_id') or '').strip(),
+                national_id=(request.POST.get('national_id') or '').strip() if can_view_sensitive else '',
                 mobile=(request.POST.get('mobile') or '').strip(),
-                address=(request.POST.get('address') or '').strip(),
-                date_of_birth=date.fromisoformat(request.POST['date_of_birth']) if request.POST.get('date_of_birth') else None,
+                address=(request.POST.get('address') or '').strip() if can_view_sensitive else '',
+                date_of_birth=date.fromisoformat(request.POST['date_of_birth']) if (can_view_sensitive and request.POST.get('date_of_birth')) else None,
                 marital_status=request.POST.get('marital_status', 'single'),
                 educational_qualification=(request.POST.get('educational_qualification') or '').strip(),
                 administration_id=request.POST.get('administration') or None,
                 department_id=request.POST.get('department') or None,
                 job_title_id=request.POST.get('job_title') or None,
-                region_id=request.POST.get('region') or None,
-                direct_manager_id=request.POST.get('direct_manager') or None,
-                user_id=request.POST.get('user') or None,
+                region_id=int(reg_raw) if reg_raw else None,
+                direct_manager_id=int(mgr_raw) if mgr_raw else None,
+                user_id=int(user_raw) if user_raw else None,
                 role_id=request.POST.get('role') or None,
                 assigned_branch_id=request.POST.get('assigned_branch') or None,
                 prior_experience_years=parse_decimal_input(request.POST.get('prior_experience_years') or '0', required=False, default=Decimal('0.00')),
                 hiring_date=date.fromisoformat(request.POST['hiring_date']) if request.POST.get('hiring_date') else timezone.localdate(),
-                basic_salary=parse_decimal_input(request.POST.get('basic_salary') or '0', required=False, default=Decimal('0.00')),
-                default_allowances=parse_decimal_input(request.POST.get('default_allowances') or '0', required=False, default=Decimal('0.00')),
-                default_mobile_deduction=parse_decimal_input(request.POST.get('default_mobile_deduction') or '0', required=False, default=Decimal('0.00')),
-                default_insurance_deduction=parse_decimal_input(request.POST.get('default_insurance_deduction') or '0', required=False, default=Decimal('0.00')),
                 payout_method=request.POST.get('payout_method', 'instapay'),
-                payout_bank_name=(request.POST.get('payout_bank_name') or '').strip(),
-                payout_account_ref=(request.POST.get('payout_account_ref') or '').strip(),
+                payout_bank_name=(request.POST.get('payout_bank_name') or '').strip() if can_view_sensitive else '',
+                payout_account_ref=(request.POST.get('payout_account_ref') or '').strip() if can_view_sensitive else '',
             )
+            if can_edit_salary:
+                create_kwargs.update(
+                    basic_salary=parse_decimal_input(request.POST.get('basic_salary') or '0', required=False, default=Decimal('0.00')),
+                    default_allowances=parse_decimal_input(request.POST.get('default_allowances') or '0', required=False, default=Decimal('0.00')),
+                    default_mobile_deduction=parse_decimal_input(request.POST.get('default_mobile_deduction') or '0', required=False, default=Decimal('0.00')),
+                    default_insurance_deduction=parse_decimal_input(request.POST.get('default_insurance_deduction') or '0', required=False, default=Decimal('0.00')),
+                )
+            emp = EmployeeService.create_employee(**create_kwargs)
             ws_id = (request.POST.get('work_schedule') or '').strip()
             if ws_id.isdigit():
                 ws_obj = WorkSchedule.objects.filter(pk=int(ws_id), is_active=True).first()
@@ -582,11 +650,18 @@ def employee_create(request):
             return redirect('hr_employee_detail', pk=emp.pk)
         except (ValidationError, ValueError) as exc:
             messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    else:
+        pre_user_id = (request.GET.get('user') or '').strip()
+        if pre_user_id.isdigit():
+            pre_u = unlinked_users_qs.select_related('role').filter(pk=int(pre_user_id)).first()
+            if pre_u:
+                form_data = {
+                    'user': str(pre_u.pk),
+                    'full_name': pre_u.name or pre_u.username,
+                    'mobile': pre_u.mobile or '',
+                    'role': str(pre_u.role_id) if pre_u.role_id else '',
+                }
 
-    unlinked_users = User.objects.filter(is_active=True, employee_profile__isnull=True).order_by('name', 'username')
-    scoped_managers = get_scoped_queryset(
-        Employee.objects.filter(employment_status='active'), request.user, 'employee', 'view'
-    ).order_by('full_name')
     role_defaults_map = {
         str(rsd.role_id): {
             'basic': str(rsd.default_basic_salary),
@@ -596,11 +671,13 @@ def employee_create(request):
             'insurance': str(rsd.default_insurance_deduction),
         }
         for rsd in RoleSalaryDefault.objects.all()
-    }
+    } if can_edit_salary else {}
     return render(request, 'hr/employee_form.html', {
         'emp': None,
         'is_edit': False,
-        'can_edit_salary': has_perm_or_admin(request.user, 'hr:employees/edit_salary'),
+        'form_data': form_data,
+        'can_edit_salary': can_edit_salary,
+        'can_view_sensitive': can_view_sensitive,
         'administrations': Administration.objects.filter(is_active=True),
         'departments': Department.objects.filter(is_active=True),
         'job_titles': JobTitle.objects.filter(is_active=True),
@@ -608,9 +685,10 @@ def employee_create(request):
         'branches': CompanyBranch.objects.filter(is_active=True).order_by('name'),
         'work_schedules': WorkSchedule.objects.filter(is_active=True).order_by('-is_default', 'name'),
         'roles': Role.objects.filter(is_active=True).order_by('display_name'),
+        'role_defaults_data': role_defaults_map,
         'role_defaults_json': json.dumps(role_defaults_map),
         'managers': scoped_managers,
-        'unlinked_users': unlinked_users,
+        'unlinked_users': unlinked_users_qs,
         'marital_choices': Employee.MARITAL_CHOICES,
         'payout_methods': Employee.PAYOUT_METHODS,
         'today': timezone.localdate(),
@@ -624,30 +702,49 @@ def employee_edit(request, pk):
     emp = get_object_or_404(scoped, pk=pk)
     areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', 'view')
     can_edit_salary = has_perm_or_admin(request.user, 'hr:employees/edit_salary')
+    can_view_sensitive = (
+        bool(emp.user_id and emp.user_id == request.user.pk)
+        or has_perm_or_admin(request.user, 'hr:employees/view_sensitive')
+    )
+    scoped_managers = get_scoped_queryset(
+        Employee.objects.filter(employment_status='active').exclude(pk=emp.pk), request.user, 'employee', 'view'
+    ).order_by('full_name')
+    form_data = None
 
     if request.method == 'POST':
+        form_data = request.POST
         try:
+            reg_raw = (request.POST.get('region') or '').strip()
+            if reg_raw:
+                if not reg_raw.isdigit() or (int(reg_raw) != emp.region_id and not areas.filter(pk=int(reg_raw)).exists()):
+                    raise ValidationError("المحافظة / المنطقة المختارة خارج نطاق صلاحيتك أو غير صالحة.")
+            mgr_raw = (request.POST.get('direct_manager') or '').strip()
+            if mgr_raw:
+                if not mgr_raw.isdigit() or (int(mgr_raw) != emp.direct_manager_id and not scoped_managers.filter(pk=int(mgr_raw)).exists()):
+                    raise ValidationError("المدير المباشر المحدد خارج نطاق صلاحيتك أو غير صالح.")
+
             updates = {
                 'full_name': (request.POST.get('full_name') or '').strip(),
                 'full_name_en': (request.POST.get('full_name_en') or '').strip(),
-                'national_id': (request.POST.get('national_id') or '').strip(),
                 'mobile': (request.POST.get('mobile') or '').strip(),
-                'address': (request.POST.get('address') or '').strip(),
-                'date_of_birth': date.fromisoformat(request.POST['date_of_birth']) if request.POST.get('date_of_birth') else None,
                 'marital_status': request.POST.get('marital_status', emp.marital_status),
                 'educational_qualification': (request.POST.get('educational_qualification') or '').strip(),
                 'administration_id': request.POST.get('administration') or None,
                 'department_id': request.POST.get('department') or None,
                 'job_title_id': request.POST.get('job_title') or None,
                 'role_id': request.POST.get('role') or None,
-                'region_id': request.POST.get('region') or None,
-                'direct_manager_id': request.POST.get('direct_manager') or None,
+                'region_id': int(reg_raw) if reg_raw else None,
+                'direct_manager_id': int(mgr_raw) if mgr_raw else None,
                 'hiring_date': date.fromisoformat(request.POST['hiring_date']) if request.POST.get('hiring_date') else emp.hiring_date,
                 'prior_experience_years': parse_decimal_input(request.POST.get('prior_experience_years') or str(emp.prior_experience_years), required=False, default=emp.prior_experience_years),
                 'payout_method': request.POST.get('payout_method', emp.payout_method),
-                'payout_bank_name': (request.POST.get('payout_bank_name') or '').strip(),
-                'payout_account_ref': (request.POST.get('payout_account_ref') or '').strip(),
             }
+            if can_view_sensitive:
+                updates['national_id'] = (request.POST.get('national_id') or '').strip()
+                updates['address'] = (request.POST.get('address') or '').strip()
+                updates['date_of_birth'] = date.fromisoformat(request.POST['date_of_birth']) if request.POST.get('date_of_birth') else None
+                updates['payout_bank_name'] = (request.POST.get('payout_bank_name') or '').strip()
+                updates['payout_account_ref'] = (request.POST.get('payout_account_ref') or '').strip()
             if can_edit_salary:
                 updates['basic_salary'] = parse_decimal_input(request.POST.get('basic_salary') or str(emp.basic_salary), required=False, default=emp.basic_salary)
                 updates['default_allowances'] = parse_decimal_input(request.POST.get('default_allowances') or str(emp.default_allowances), required=False, default=emp.default_allowances)
@@ -680,12 +777,10 @@ def employee_edit(request, pk):
         except (ValidationError, ValueError) as exc:
             messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
 
-    unlinked_users = User.objects.filter(
-        Q(is_active=True, employee_profile__isnull=True) | Q(pk=emp.user_id)
+    unlinked_users = get_scoped_queryset(
+        User.objects.filter(Q(is_active=True, employee_profile__isnull=True) | Q(pk=emp.user_id)),
+        request.user, 'user', 'view',
     ).order_by('name', 'username')
-    scoped_managers = get_scoped_queryset(
-        Employee.objects.filter(employment_status='active').exclude(pk=emp.pk), request.user, 'employee', 'view'
-    ).order_by('full_name')
     role_defaults_map = {
         str(d.role_id): {
             'basic_salary': str(d.default_basic_salary),
@@ -694,17 +789,20 @@ def employee_edit(request, pk):
             'insurance': str(d.default_insurance_deduction),
         }
         for d in RoleSalaryDefault.objects.all()
-    }
+    } if can_edit_salary else {}
     return render(request, 'hr/employee_form.html', {
         'emp': emp,
         'is_edit': True,
+        'form_data': form_data,
         'can_edit_salary': can_edit_salary,
+        'can_view_sensitive': can_view_sensitive,
         'administrations': Administration.objects.filter(is_active=True),
         'departments': Department.objects.filter(is_active=True),
         'job_titles': JobTitle.objects.filter(is_active=True),
         'roles': Role.objects.filter(is_active=True).order_by('name'),
         'branches': CompanyBranch.objects.filter(is_active=True).order_by('name'),
         'work_schedules': WorkSchedule.objects.filter(is_active=True).order_by('-is_default', 'name'),
+        'role_defaults_data': role_defaults_map,
         'role_defaults_json': json.dumps(role_defaults_map),
         'areas': areas,
         'managers': scoped_managers,
@@ -747,12 +845,16 @@ def employee_document_upload(request, pk):
         messages.error(request, "يرجى اختيار ملف للرفع.")
         return redirect('hr_employee_detail', pk=emp.pk)
     try:
+        from master_data.storage import R2StorageError
+        doc_type = request.POST.get('document_type', 'other')
+        if doc_type not in dict(EmployeeDocument.DOCUMENT_TYPES):
+            raise ValidationError("نوع المستند المحدد غير صالح.")
         replace_id = request.POST.get('replace_document_id')
-        replace_doc = EmployeeDocument.objects.filter(pk=replace_id, employee=emp).first() if replace_id else None
+        replace_doc = EmployeeDocument.objects.filter(pk=replace_id, employee=emp).first() if (replace_id and str(replace_id).isdigit()) else None
         EmployeeService.upload_document(
             emp,
             uploaded_file=uploaded_file,
-            document_type=request.POST.get('document_type', 'other'),
+            document_type=doc_type,
             title=request.POST.get('title', uploaded_file.name),
             actor=request.user,
             issue_date=date.fromisoformat(request.POST['issue_date']) if request.POST.get('issue_date') else None,
@@ -762,6 +864,8 @@ def employee_document_upload(request, pk):
             request=request,
         )
         messages.success(request, "تم رفع المستند بنجاح.")
+    except R2StorageError:
+        messages.error(request, "تعذر رفع المستند إلى التخزين السحابي حالياً. يرجى المحاولة لاحقاً.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return redirect(f"{reverse('hr_employee_detail', args=[emp.pk])}?tab=documents")
@@ -835,10 +939,10 @@ def leaves_list(request):
     search = request.GET.get('search', '').strip()
     if status:
         qs = qs.filter(status=status)
-    if emp_id:
-        qs = qs.filter(employee_id=emp_id)
-    if lt_id:
-        qs = qs.filter(leave_type_id=lt_id)
+    if emp_id.isdigit():
+        qs = qs.filter(employee_id=int(emp_id))
+    if lt_id.isdigit():
+        qs = qs.filter(leave_type_id=int(lt_id))
     if search:
         qs = qs.filter(Q(request_number__icontains=search) | Q(employee__full_name__icontains=search) | Q(reason__icontains=search))
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
@@ -959,9 +1063,7 @@ def leave_balance_adjust(request):
         messages.success(request, f"تم تعديل رصيد ({lt.name}) للموظف {emp.full_name} ليصبح المتبقي {bal.remaining_days} يوم.")
     except (ValidationError, ValueError, TypeError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    if next_url and next_url.startswith('/'):
-        return redirect(next_url)
-    return redirect('hr_leaves_list')
+    return _safe_redirect(request, next_url, 'hr_leaves_list')
 
 
 @require_POST
@@ -974,7 +1076,11 @@ def leaves_bulk_action(request):
         messages.warning(request, "يرجى تحديد طلب واحد على الأقل وإجراء صالح.")
         return redirect('hr_leaves_list')
     done = 0
-    for lr in LeaveRequest.objects.filter(pk__in=lr_ids, status='pending').select_related('employee', 'leave_type'):
+    scoped_lrs = get_scoped_queryset(
+        LeaveRequest.objects.filter(pk__in=lr_ids, status='pending').select_related('employee', 'leave_type'),
+        request.user, 'leaverequest', 'manage',
+    )
+    for lr in scoped_lrs:
         try:
             if action == 'approve':
                 LeaveService.approve_request(lr, request.user, notes=notes or 'اعتماد جماعي', request=request)
@@ -995,6 +1101,8 @@ def leaves_balances_manage(request):
     try:
         year = int(request.GET.get('year') or today.year)
     except (TypeError, ValueError):
+        year = today.year
+    if year < today.year - 5 or year > today.year + 2:
         year = today.year
     emp_id = request.GET.get('employee', '').strip()
     lt_id = request.GET.get('leave_type', '').strip()
@@ -1050,7 +1158,7 @@ def leave_request_create(request):
     scoped_emps = get_scoped_queryset(Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'), request.user, 'employee', 'view')
     if request.method == 'GET':
         pre_emp = request.GET.get('employee', '').strip()
-        next_url = request.GET.get('next', '').strip()
+        next_url = _sanitize_next_url(request, request.GET.get('next', ''))
         return render(request, 'hr/leave_form.html', {
             'is_edit': False,
             'lr': None,
@@ -1111,7 +1219,7 @@ def leave_request_edit(request, pk):
             'employees': [lr.employee],
             'leave_types': LeaveType.objects.filter(is_active=True).select_related('deducts_from_parent_type'),
             'preselected_employee': str(lr.employee_id),
-            'next_url': request.GET.get('next', '').strip(),
+            'next_url': _sanitize_next_url(request, request.GET.get('next', '')),
             'today': timezone.localdate(),
         })
     next_url = (request.POST.get('next') or '').strip()
@@ -1281,8 +1389,8 @@ def attendance_export(request):
     status = request.GET.get('status', '').strip()
     start_str = request.GET.get('start_date', '').strip()
     end_str = request.GET.get('end_date', '').strip()
-    if emp_id:
-        qs = qs.filter(employee_id=emp_id)
+    if emp_id.isdigit():
+        qs = qs.filter(employee_id=int(emp_id))
     if status:
         qs = qs.filter(status=status)
     if start_str:
@@ -1306,6 +1414,16 @@ def attendance_export(request):
         ]
         for a in qs
     ]
+    from accounts.services import AuditLogService
+    AuditLogService.log(
+        action_type='REPORT_EXPORTED',
+        module='hr',
+        actor=request.user,
+        record_name='WEA_Attendance',
+        new_values={'row_count': len(rows)},
+        description=f"تصدير سجل الحضور والانصراف ({len(rows)} سجل)",
+        request=request,
+    )
     return _export_excel_rows(
         headers=headers, rows=rows,
         filename=f"WEA_Attendance_{timezone.localdate()}",
@@ -1501,8 +1619,8 @@ def advances_list(request):
     emp_id = request.GET.get('employee', '').strip()
     status = request.GET.get('status', '').strip()
     search = request.GET.get('search', '').strip()
-    if emp_id:
-        qs = qs.filter(employee_id=emp_id)
+    if emp_id.isdigit():
+        qs = qs.filter(employee_id=int(emp_id))
     if status:
         qs = qs.filter(status=status)
     if search:
@@ -1544,7 +1662,7 @@ def advance_create(request):
             'employees': scoped_emps,
             'payout_modes': EmployeeAdvance.PAYOUT_MODE_CHOICES,
             'preselected_employee': request.GET.get('employee', '').strip(),
-            'next_url': request.GET.get('next', '').strip(),
+            'next_url': _sanitize_next_url(request, request.GET.get('next', '')),
             'can_override_limit': has_perm_or_admin(request.user, 'hr:advances/approve'),
             'today': timezone.localdate(),
         })
@@ -1582,9 +1700,7 @@ def advance_create(request):
             messages.success(request, f"تم تسجيل طلب السلفة {adv.advance_number} وإرساله للاعتماد.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    if next_url and next_url.startswith('/'):
-        return redirect(next_url)
-    return redirect('hr_advances_list')
+    return _safe_redirect(request, next_url, 'hr_advances_list')
 
 
 @require_POST
@@ -1674,6 +1790,35 @@ def payroll_list(request):
 
     active_filters = build_active_filters(search=search, extra_chips=extra_chips)
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=20)
+    # Scope displayed totals to user's visible PayrollEntry rows when not viewing company-wide
+    is_full_hr_view = bool(
+        getattr(request.user, 'is_superuser', False)
+        or getattr(request.user, 'is_super_admin', False)
+        or ScopeResolutionService.get_user_scope(request.user, 'hr', 'view') == 'all'
+    )
+    if not is_full_hr_view and page_obj.object_list:
+        from django.db.models import Sum
+        page_run_ids = [r.pk for r in page_obj.object_list]
+        scoped_sums = (
+            get_scoped_queryset(
+                PayrollEntry.objects.filter(payroll_run_id__in=page_run_ids),
+                request.user, 'payrollentry', 'view',
+            )
+            .values('payroll_run_id')
+            .annotate(
+                s_gross=Sum('gross_earnings'),
+                s_ded=Sum('total_deductions'),
+                s_net=Sum('net_salary'),
+                s_paid=Sum('paid_amount'),
+            )
+        )
+        sums_map = {row['payroll_run_id']: row for row in scoped_sums}
+        for r in page_obj.object_list:
+            sm = sums_map.get(r.pk) or {}
+            r.total_gross = sm.get('s_gross') or Decimal('0.00')
+            r.total_deductions = sm.get('s_ded') or Decimal('0.00')
+            r.total_net = sm.get('s_net') or Decimal('0.00')
+            r.total_paid = sm.get('s_paid') or Decimal('0.00')
     today = timezone.localdate()
     return render(request, 'hr/payroll_list.html', {
         'page_obj': page_obj,
@@ -1703,10 +1848,20 @@ def payroll_generate(request):
         year = int(request.POST.get('year') or request.GET.get('year') or today.year)
     except (TypeError, ValueError):
         year = today.year
+    if year < 2000 or year > 2100:
+        year = today.year
     try:
         month = int(request.POST.get('month') or request.GET.get('month') or today.month)
     except (TypeError, ValueError):
         month = today.month
+    if month < 1 or month > 12:
+        month = today.month
+
+    if not (getattr(request.user, 'is_superuser', False) or getattr(request.user, 'is_super_admin', False)):
+        hr_m = ScopeResolutionService.get_user_scope(request.user, 'hr', 'manage')
+        acc_m = ScopeResolutionService.get_user_scope(request.user, 'accounting', 'manage')
+        if hr_m != 'all' and acc_m != 'all':
+            raise PermissionDenied("يتطلب إعداد كشف المرتبات الشهري نطاق إدارة شامل (All) على الموارد البشرية أو المحاسبة.")
 
     if request.method == 'POST':
         try:
@@ -1741,7 +1896,10 @@ def payroll_generate(request):
         basic=Sum('basic_salary'),
         allowances=Sum('default_allowances'),
     )
-    existing_run = PayrollRun.objects.filter(year=year, month=month).exclude(status='reversed').first()
+    existing_run = get_scoped_queryset(
+        PayrollRun.objects.filter(year=year, month=month).exclude(status='reversed'),
+        request.user, 'payrollrun', 'view',
+    ).first()
     pending_adjustments_count = get_scoped_queryset(
         EmployeeAdjustment.objects.filter(status='pending', effective_date__gte=period_start, effective_date__lte=period_end),
         request.user, 'employeeadjustment', 'view',
@@ -1779,6 +1937,23 @@ def payroll_detail(request, pk):
         run.entries.select_related('employee', 'employee__job_title', 'custody_vault', 'branch_snapshot', 'role_snapshot'),
         request.user, 'payrollentry', 'view'
     )
+    is_full_hr_view = bool(
+        getattr(request.user, 'is_superuser', False)
+        or getattr(request.user, 'is_super_admin', False)
+        or ScopeResolutionService.get_user_scope(request.user, 'hr', 'view') == 'all'
+    )
+    if not is_full_hr_view:
+        from django.db.models import Sum
+        agg = entries.aggregate(
+            s_gross=Sum('gross_earnings'),
+            s_ded=Sum('total_deductions'),
+            s_net=Sum('net_salary'),
+            s_paid=Sum('paid_amount'),
+        )
+        run.total_gross = agg['s_gross'] or Decimal('0.00')
+        run.total_deductions = agg['s_ded'] or Decimal('0.00')
+        run.total_net = agg['s_net'] or Decimal('0.00')
+        run.total_paid = agg['s_paid'] or Decimal('0.00')
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
     can_manage_run = can_user_access_object(request.user, run, 'manage')
     return render(request, 'hr/payroll_detail.html', {
@@ -1984,6 +2159,17 @@ def payroll_export_excel(request, pk):
         ]
         for e in get_scoped_queryset(run.entries.select_related('employee', 'employee__job_title'), request.user, 'payrollentry', 'view')
     ]
+    from accounts.services import AuditLogService
+    AuditLogService.log(
+        action_type='REPORT_EXPORTED',
+        module='hr',
+        actor=request.user,
+        record_id=run.pk,
+        record_name=run.run_code,
+        new_values={'row_count': len(rows)},
+        description=f"تصدير كشف المرتبات {run.run_code} ({len(rows)} موظف)",
+        request=request,
+    )
     return _export_excel_rows(
         headers=headers,
         rows=rows,

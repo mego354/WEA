@@ -372,9 +372,12 @@ def hr_settings_view(request):
                 return redirect(f"{reverse('hr_settings')}?tab=branches")
 
             elif section == 'branch_delete':
+                from django.db.models.deletion import ProtectedError
+                from hr.models import EmployeeBranchHistory
                 br = get_object_or_404(CompanyBranch, pk=request.POST.get('branch_id'))
                 has_refs = (
                     Employee.objects.filter(assigned_branch=br).exists()
+                    or EmployeeBranchHistory.objects.filter(Q(previous_branch=br) | Q(new_branch=br)).exists()
                     or AttendanceRecord.objects.filter(check_in_branch=br).exists()
                     or AttendanceRecord.objects.filter(check_out_branch=br).exists()
                     or AttendanceRecord.objects.filter(assigned_branch_snapshot=br).exists()
@@ -392,14 +395,19 @@ def hr_settings_view(request):
                     )
                     messages.warning(request, f"تم تعطيل الفرع ({br.name}) بدلاً من حذفه نهائياً للحفاظ على السجلات التاريخية المرتبطة به.")
                 else:
-                    br_name = br.name
-                    br_code = br.code
-                    br.delete()
-                    AuditLogService.log(
-                        action_type='BRANCH_DELETED', module='hr', actor=request.user,
-                        record_name=br_code, description=f"حذف فرع غير مرتبط ({br_name})", request=request,
-                    )
-                    messages.success(request, f"تم حذف الفرع ({br_name}) نهائياً.")
+                    try:
+                        br_name = br.name
+                        br_code = br.code
+                        br.delete()
+                        AuditLogService.log(
+                            action_type='BRANCH_DELETED', module='hr', actor=request.user,
+                            record_name=br_code, description=f"حذف فرع غير مرتبط ({br_name})", request=request,
+                        )
+                        messages.success(request, f"تم حذف الفرع ({br_name}) نهائياً.")
+                    except ProtectedError:
+                        br.is_active = False
+                        br.save(update_fields=['is_active', 'updated_at'])
+                        messages.warning(request, f"تم تعطيل الفرع ({br.name}) بدلاً من حذفه لارتباطه بسجلات قائمة.")
                 return redirect(f"{reverse('hr_settings')}?tab=branches")
 
             elif section == 'role_salary_save':

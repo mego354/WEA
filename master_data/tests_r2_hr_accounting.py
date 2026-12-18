@@ -12,7 +12,10 @@ from accounting.services import ExpenseService
 from hr.leave_service import LeaveService
 from hr.models import LeaveType
 from hr.services import EmployeeService, HRSeedService
-from master_data.management.commands.migrate_media_to_r2 import MEDIA_MODEL_SPECS
+from master_data.management.commands.migrate_media_to_r2 import (
+    MEDIA_MODEL_SPECS,
+    collect_db_media_inventory,
+)
 from master_data.media_service import ATTACHMENT_MODEL_MAP, is_storage_key_referenced, store_attachment
 from master_data.models import Area, ExpenseType
 from master_data.storage import PRIVATE_KEY_PREFIXES
@@ -91,3 +94,26 @@ class IntegrationPhase4R2MediaTests(TestCase):
         self.client.force_login(self.rep2)
         res_peer = self.client.get(reverse('hr_leave_attachment_download', args=[lr.pk]))
         self.assertEqual(res_peer.status_code, 403)
+
+    def test_collect_db_media_inventory_includes_all_hr_models(self):
+        """Regression: collect_db_media_inventory must scan hr.Employee, hr.EmployeeDocument, and hr.LeaveRequest."""
+        doc = EmployeeService.upload_document(
+            self.emp1,
+            uploaded_file=SimpleUploadedFile('contract.pdf', VALID_PDF, content_type='application/pdf'),
+            document_type='contract',
+            title='عقد عمل اختباري',
+            actor=self.admin,
+        )
+        lt = LeaveType.objects.filter(is_active=True, requires_attachment=False).first()
+        LeaveService.ensure_employee_balances(self.emp1, 2026)
+        lr = LeaveService.submit_request(
+            employee=self.emp1, leave_type=lt, start_date=date(2026, 12, 27), end_date=date(2026, 12, 27),
+            actor=self.rep1, reason='Inventory check leave',
+            attachment=SimpleUploadedFile('leave_doc.pdf', VALID_PDF, content_type='application/pdf'),
+        )
+        inv = collect_db_media_inventory()
+        self.assertIn('hr.Employee', inv['model_counts'])
+        self.assertIn('hr.EmployeeDocument', inv['model_counts'])
+        self.assertIn('hr.LeaveRequest', inv['model_counts'])
+        self.assertIn(doc.storage_key, inv['refs'])
+        self.assertIn(lr.attachment.name, inv['refs'])

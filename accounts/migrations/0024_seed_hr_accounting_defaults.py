@@ -6,9 +6,11 @@
 # - Idempotently seeds Chart of Accounts & AccountingSettings (auto_post_operational_entries=False).
 
 from django.db import migrations
+from django.db.models import Q
 
 
 def forward(apps, schema_editor):
+    db_alias = schema_editor.connection.alias
     Permission = apps.get_model('auth', 'Permission')
     ContentType = apps.get_model('contenttypes', 'ContentType')
     Role = apps.get_model('accounts', 'Role')
@@ -37,7 +39,7 @@ def forward(apps, schema_editor):
     def get_ct(module_key):
         if module_key not in app_ct_cache:
             app_label, model_name = app_model_map.get(module_key, ('accounts', 'role'))
-            ct, _ = ContentType.objects.get_or_create(app_label=app_label, model=model_name)
+            ct, _ = ContentType.objects.using(db_alias).get_or_create(app_label=app_label, model=model_name)
             app_ct_cache[module_key] = ct
         return app_ct_cache[module_key]
 
@@ -48,9 +50,9 @@ def forward(apps, schema_editor):
         codename = p_info['codename']
         name = p_info['name']
         ct = get_ct(p_info['module_key'])
-        perm_obj = Permission.objects.filter(codename=codename).order_by('id').first()
+        perm_obj = Permission.objects.using(db_alias).filter(codename=codename).order_by('id').first()
         if perm_obj is None:
-            perm_obj = Permission.objects.create(
+            perm_obj = Permission.objects.using(db_alias).create(
                 codename=codename,
                 name=name,
                 content_type=ct,
@@ -61,7 +63,7 @@ def forward(apps, schema_editor):
     # Grant new HR/Accounting/Settings permissions strictly to superadmin only;
     # preserve all customized hosted non-superadmin roles untouched.
     if new_superadmin_perms:
-        for role in Role.objects.filter(name__in=['superadmin', 'SuperAdmin']):
+        for role in Role.objects.using(db_alias).filter(Q(name__in=['superadmin', 'SuperAdmin']) | Q(is_super=True)):
             role.permissions.add(*new_superadmin_perms)
 
     # Add missing RoleModuleScope rows for 'accounting' and 'hr' only (never overwrite existing).
@@ -73,12 +75,12 @@ def forward(apps, schema_editor):
         'rep': {'accounting': ('own', 'own'), 'hr': ('own', 'own')},
         'medical_rep': {'accounting': ('own', 'own'), 'hr': ('own', 'own')},
     }
-    for role in Role.objects.all():
+    for role in Role.objects.using(db_alias).all():
         scope_map = default_scopes.get(role.name)
         if not scope_map:
             continue
         for mod_key, (v_scope, m_scope) in scope_map.items():
-            RoleModuleScope.objects.get_or_create(
+            RoleModuleScope.objects.using(db_alias).get_or_create(
                 role=role,
                 module=mod_key,
                 defaults={'view_scope': v_scope, 'manage_scope': m_scope},

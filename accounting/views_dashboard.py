@@ -50,6 +50,8 @@ def accounting_dashboard(request):
         'kpis': kpis,
         'source_definitions': data['source_definitions'],
         'page_obj': data['page_obj'],
+        'trend_series_data': data['trend_series'],
+        'expense_categories_data': data['expense_categories'],
         'trend_json': json.dumps(data['trend_series'], ensure_ascii=False),
         'categories_json': json.dumps(data['expense_categories'], ensure_ascii=False),
         'export_columns': EXPORT_TABLE_COLUMNS,
@@ -150,9 +152,14 @@ def accounting_settings_view(request):
                 if gl_id:
                     if not gl_id.isdigit():
                         raise ValidationError("الحساب المحاسبي المحدد غير صالح.")
-                    gl_obj = Account.objects.filter(pk=int(gl_id), is_active=True).first()
+                    gl_obj = Account.objects.filter(
+                        pk=int(gl_id),
+                        is_active=True,
+                        account_type='expense',
+                        is_control_account=False,
+                    ).first()
                     if not gl_obj:
-                        raise ValidationError("الحساب المحاسبي المحدد غير موجود أو معطل.")
+                        raise ValidationError("الحساب المحاسبي المحدد غير موجود أو ليس حساب مصروفات فرعي مفعل.")
                 et_data = {
                     'name': name,
                     'category': request.POST.get('category', 'general'),
@@ -222,7 +229,7 @@ def accounting_settings_view(request):
         'tab': tab,
         'cfg': cfg,
         'expense_types': ExpenseType.objects.select_related('gl_account').order_by('display_order', 'id'),
-        'expense_accounts': Account.objects.filter(account_type='expense', is_active=True).order_by('code'),
+        'expense_accounts': Account.objects.filter(account_type='expense', is_control_account=False, is_active=True).order_by('code'),
     })
 
 
@@ -231,10 +238,65 @@ def accounting_expense_type_form(request, pk=None):
     """Dedicated Create/Edit page for Operating Expense Types (/settings/accounting/categories/create|edit)."""
     AccountingSeedService.ensure_chart_of_accounts()
     et = get_object_or_404(ExpenseType, pk=pk) if pk else None
+    expense_accounts = Account.objects.filter(account_type='expense', is_control_account=False, is_active=True).order_by('code')
     if request.method == 'POST':
-        return accounting_settings_view(request)
+        try:
+            name = (request.POST.get('name') or '').strip()
+            if not name:
+                raise ValidationError("اسم بند المصروف مطلوب.")
+            gl_id = (request.POST.get('gl_account') or '').strip()
+            gl_obj = None
+            if gl_id:
+                if not gl_id.isdigit():
+                    raise ValidationError("الحساب المحاسبي المحدد غير صالح.")
+                gl_obj = Account.objects.filter(
+                    pk=int(gl_id),
+                    is_active=True,
+                    account_type='expense',
+                    is_control_account=False,
+                ).first()
+                if not gl_obj:
+                    raise ValidationError("الحساب المحاسبي المحدد غير موجود أو ليس حساب مصروفات فرعي مفعل.")
+            display_order_raw = (request.POST.get('display_order') or '0').strip()
+            display_order = int(display_order_raw) if display_order_raw else 0
+            if display_order < 0:
+                raise ValidationError("ترتيب العرض لا يمكن أن يكون سالباً.")
+            et_data = {
+                'name': name,
+                'category': request.POST.get('category', 'general'),
+                'gl_account': gl_obj,
+                'display_order': display_order,
+                'is_active': request.POST.get('is_active') == 'on',
+            }
+            if et is not None:
+                for k, v in et_data.items():
+                    setattr(et, k, v)
+                et.save()
+                messages.success(request, f"تم تحديث بند المصروف ({et.name}).")
+            else:
+                et = ExpenseType.objects.create(**et_data)
+                messages.success(request, f"تم إضافة بند المصروف ({et.name}).")
+            AuditLogService.log(
+                action_type='SETTINGS_UPDATED',
+                module='accounting',
+                actor=request.user,
+                record_id=et.pk,
+                record_name=et.name,
+                new_values={'gl_account': gl_obj.code if gl_obj else None, 'is_active': et.is_active},
+                description=f"حفظ بند المصروف ({et.name})",
+                request=request,
+            )
+            return redirect(f"{reverse('accounting_settings')}?tab=categories")
+        except (ValidationError, ValueError) as exc:
+            messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+            return render(request, 'accounting/expense_type_form.html', {
+                'is_edit': et is not None,
+                'et': et,
+                'form_data': request.POST,
+                'expense_accounts': expense_accounts,
+            })
     return render(request, 'accounting/expense_type_form.html', {
         'is_edit': et is not None,
         'et': et,
-        'expense_accounts': Account.objects.filter(account_type='expense', is_active=True).order_by('code'),
+        'expense_accounts': expense_accounts,
     })

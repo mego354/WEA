@@ -16,6 +16,7 @@ from accounts.permissions import (
     require_permission,
 )
 from accounts.scope_service import ScopeResolutionService
+from accounts.services import AuditLogService
 from accounting.models import (
     ExpenseVoucher,
     JournalEntry,
@@ -205,6 +206,15 @@ def expenses_export(request):
         ]
         for v in qs
     ]
+    AuditLogService.log(
+        action_type='REPORT_EXPORTED',
+        module='accounting',
+        actor=request.user,
+        record_name='WEA_Expenses',
+        new_values={'row_count': len(rows)},
+        description=f"تصدير سجل المصروفات التشغيلية ({len(rows)} سجل)",
+        request=request,
+    )
     return _export_excel_rows(
         filename=f"WEA_Expenses_{timezone.localdate()}",
         headers=headers,

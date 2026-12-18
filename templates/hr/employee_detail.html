@@ -401,26 +401,27 @@
 <!-- Modals -->
 {% if can_change_branch %}
 <div id="changeBranchModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
+  <div class="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 space-y-3 shadow-xl text-xs">
     <div class="flex justify-between items-center border-b pb-2"><h3 class="font-extrabold text-sm">تغيير الفرع المعين</h3><button type="button" onclick="document.getElementById('changeBranchModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
     <form method="post" action="{% url 'hr_employee_change_branch' emp.pk %}" class="space-y-3">
       {% csrf_token %}
-      <div><label class="mat-like-label">الفرع الجديد *</label><select name="assigned_branch" required class="mat-like-control">{% for br in all_branches %}<option value="{{ br.id }}" {% if emp.assigned_branch_id == br.id %}selected{% endif %}>{{ br.name }} ({{ br.code }})</option>{% endfor %}</select></div>
+      <div><label class="mat-like-label">الفرع الجديد <span class="text-rose-500">*</span></label><select name="assigned_branch" required class="mat-like-control">{% for br in all_branches %}<option value="{{ br.id }}" {% if emp.assigned_branch_id == br.id %}selected{% endif %}>{{ br.name }} ({{ br.code }})</option>{% endfor %}</select></div>
       <div><label class="mat-like-label">تاريخ السريان</label><input type="date" name="effective_date" value="{{ today|date:'Y-m-d' }}" class="mat-like-control"></div>
       <div><label class="mat-like-label">السبب</label><input type="text" name="reason" placeholder="سبب النقل..." class="mat-like-control"></div>
       <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="document.getElementById('changeBranchModal').classList.add('hidden')" class="px-3 py-1.5 rounded-lg border">إلغاء</button><button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-600 text-white font-bold">حفظ التغيير</button></div>
     </form>
   </div>
 </div>
+{% endif %}
 
 {% if can_edit_emp %}
 <div id="assignScheduleModal" class="fixed inset-0 bg-slate-900/50 z-50 hidden flex items-center justify-center p-4">
-  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
+  <div class="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 space-y-3 shadow-xl text-xs">
     <div class="flex justify-between items-center border-b pb-2"><h3 class="font-extrabold text-sm">تعيين / تغيير جدول العمل</h3><button type="button" onclick="document.getElementById('assignScheduleModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
     <form method="post" action="{% url 'hr_employee_assign_schedule' emp.pk %}" class="space-y-3">
       {% csrf_token %}
       <div>
-        <label class="mat-like-label">جدول العمل الجديد *</label>
+        <label class="mat-like-label">جدول العمل الجديد <span class="text-rose-500">*</span></label>
         <select name="work_schedule" required class="mat-like-control">
           {% for ws in work_schedules %}
           <option value="{{ ws.id }}" {% if emp.work_schedule_id == ws.id %}selected{% endif %}>{{ ws }}</option>
@@ -428,7 +429,7 @@
         </select>
       </div>
       <div>
-        <label class="mat-like-label">تاريخ بدء السريان *</label>
+        <label class="mat-like-label">تاريخ بدء السريان <span class="text-rose-500">*</span></label>
         <input type="date" name="effective_from" value="{{ today|date:'Y-m-d' }}" required class="mat-like-control" dir="ltr">
       </div>
       <div>
@@ -442,7 +443,6 @@
     </form>
   </div>
 </div>
-{% endif %}
 {% endif %}
 
 {% if can_edit_salary %}
@@ -577,12 +577,27 @@ function refreshEmpLeavePreview() {
     .then(r => r.json())
     .then(d => {
       box.classList.remove('hidden');
+      box.replaceChildren();
       if (d.valid) {
         box.className = 'p-3 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-900 text-xs space-y-1';
-        box.innerHTML = `<div><strong>أيام العمل المحتسبة:</strong> ${d.days_count} يوم &bull; <strong>الرصيد المتبقي:</strong> ${d.remaining_days} يوم</div>`;
+        const row = document.createElement('div');
+        const b1 = document.createElement('strong');
+        b1.textContent = 'أيام العمل المحتسبة: ';
+        row.appendChild(b1);
+        row.appendChild(document.createTextNode(`${d.days_count} يوم • `));
+        const b2 = document.createElement('strong');
+        b2.textContent = 'الرصيد المتبقي: ';
+        row.appendChild(b2);
+        row.appendChild(document.createTextNode(`${d.remaining_days} يوم`));
+        box.appendChild(row);
       } else {
         box.className = 'p-3 rounded-xl border border-rose-200 bg-rose-50 text-rose-900 text-xs space-y-1';
-        box.innerHTML = `<div class="font-bold">${(d.errors || ['بيانات غير صالحة']).join('<br>')}</div>`;
+        (d.errors || ['بيانات غير صالحة']).forEach(errMsg => {
+          const line = document.createElement('div');
+          line.className = 'font-bold';
+          line.textContent = String(errMsg);
+          box.appendChild(line);
+        });
       }
     }).catch(() => {});
 }

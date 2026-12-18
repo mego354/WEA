@@ -186,3 +186,36 @@ class IntegrationPhase3GLReconciliationTests(TestCase):
                 confirm='POST OPENING 2027-01-01',
                 stdout=StringIO(),
             )
+
+    def test_edited_sales_order_reversal_reverses_delta_journals_cleanly(self):
+        """Regression: reversing stock/financials on an edited Sales Order must reverse delta JEs too."""
+        self._enable_gl(True)
+        InventoryMemoService.create_memo(
+            warehouse=self.wh, memo_type='inward', statement='رصيد مخزني عكس تعديل',
+            items_data=[{'product': self.prod, 'quantity': Decimal('20'), 'unit_cost': Decimal('60.00')}],
+            user=self.admin,
+        )
+        so = SalesOrderService.create_order(
+            customer=self.customer, source_warehouse=self.wh, order_date=date(2026, 12, 10),
+            items_data=[{'product': self.prod, 'quantity': Decimal('4'), 'unit_price': Decimal('100.00'), 'tax_percentage': Decimal('0.00')}],
+            user=self.admin,
+        )
+        SalesOrderService.update_order(
+            so, customer=self.customer, source_warehouse=self.wh, order_date=date(2026, 12, 10),
+            items_data=[{'product': self.prod, 'quantity': Decimal('6'), 'unit_price': Decimal('120.00'), 'tax_percentage': Decimal('14.00')}],
+            user=self.admin,
+        )
+        # Should have initial + delta JEs posted
+        self.assertGreaterEqual(
+            JournalEntry.objects.filter(source_model='salesorder', source_id=so.pk, status='posted').count(),
+            3,
+        )
+        SalesOrderService._reverse_stock(so, self.admin, reason='عكس مخزون اختباري')
+        SalesOrderService._reverse_financials(so, self.admin, reason='عكس مالي اختباري')
+        self.assertEqual(
+            JournalEntry.objects.filter(source_model='salesorder', source_id=so.pk, status='posted').count(),
+            0,
+        )
+        rec = FinancialReportingService.get_subledger_reconciliation()
+        for row in rec:
+            self.assertEqual(row['variance'], Decimal('0.00'), f"Variance on {row['label']}: {row['variance']}")

@@ -16,6 +16,8 @@ from hr.models import CompanyPolicyCategory, CompanyPolicyItem, CompanyPolicyRev
 class CompanyPolicyService:
     @classmethod
     def ensure_default_categories(cls):
+        if CompanyPolicyCategory.objects.exists():
+            return
         defaults = [
             ('قواعد الحضور والانصراف', 'schedule', 10),
             ('لوائح الإجازات والاستئذان', 'event_available', 20),

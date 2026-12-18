@@ -174,9 +174,9 @@ def company_list_category_save(request):
     cat_id = (request.POST.get('cat_id') or '').strip()
     title = (request.POST.get('title') or '').strip()
     icon = (request.POST.get('icon') or 'policy').strip()
-    order = int(request.POST.get('display_order') or 0)
     is_active = request.POST.get('is_active', 'on') == 'on'
     try:
+        order = int(request.POST.get('display_order') or 0)
         if cat_id.isdigit():
             cat = get_object_or_404(CompanyPolicyCategory, pk=int(cat_id))
             CompanyPolicyService.update_category(

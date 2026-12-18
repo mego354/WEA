@@ -32,37 +32,43 @@
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">الاسم الكامل (عربي) <span class="text-rose-500">*</span></label>
-            <input name="full_name" value="{{ emp.full_name|default:'' }}" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            <input name="full_name" value="{% if form_data %}{{ form_data.full_name|default:'' }}{% else %}{{ emp.full_name|default:'' }}{% endif %}" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">الاسم (إنجليزي)</label>
-            <input name="full_name_en" value="{{ emp.full_name_en|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            <input name="full_name_en" value="{% if form_data %}{{ form_data.full_name_en|default:'' }}{% else %}{{ emp.full_name_en|default:'' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
           </div>
+          {% if can_view_sensitive %}
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">الرقم القومي (14 رقم)</label>
-            <input name="national_id" value="{{ emp.national_id|default:'' }}" maxlength="14" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+            <input name="national_id" value="{% if form_data %}{{ form_data.national_id|default:'' }}{% else %}{{ emp.national_id|default:'' }}{% endif %}" maxlength="14" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
           </div>
+          {% endif %}
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">الموبايل</label>
-            <input name="mobile" value="{{ emp.mobile|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+            <input type="tel" name="mobile" value="{% if form_data %}{{ form_data.mobile|default:'' }}{% else %}{{ emp.mobile|default:'' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
           </div>
+          {% if can_view_sensitive %}
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">تاريخ الميلاد</label>
-            <input type="date" name="date_of_birth" value="{{ emp.date_of_birth|date:'Y-m-d'|default:'' }}" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            <input type="date" name="date_of_birth" value="{% if form_data %}{{ form_data.date_of_birth|default:'' }}{% else %}{{ emp.date_of_birth|date:'Y-m-d'|default:'' }}{% endif %}" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
           </div>
+          {% endif %}
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">الحالة الاجتماعية</label>
             <select name="marital_status" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
-              {% for v, l in marital_choices %}<option value="{{ v }}" {% if emp and emp.marital_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+              {% for v, l in marital_choices %}<option value="{{ v }}" {% if form_data %}{% if form_data.marital_status == v %}selected{% endif %}{% elif emp and emp.marital_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
             </select>
           </div>
+          {% if can_view_sensitive %}
           <div class="sm:col-span-2">
             <label class="block text-xs font-bold text-slate-700 mb-1.5">العنوان</label>
-            <input name="address" value="{{ emp.address|default:'' }}" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            <input name="address" value="{% if form_data %}{{ form_data.address|default:'' }}{% else %}{{ emp.address|default:'' }}{% endif %}" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
           </div>
+          {% endif %}
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">المؤهل الدراسي</label>
-            <input name="educational_qualification" value="{{ emp.educational_qualification|default:'' }}" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            <input name="educational_qualification" value="{% if form_data %}{{ form_data.educational_qualification|default:'' }}{% else %}{{ emp.educational_qualification|default:'' }}{% endif %}" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
           </div>
         </div>
       </div>
@@ -93,9 +99,9 @@
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">الدور الوظيفي (للراتب والأهداف)</label>
-            <select name="role" id="emp-role-select" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            <select name="role" id="emp-role-select" data-smart-select="true" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
               <option value="">-- اختر الدور --</option>
-              {% for r in roles %}<option value="{{ r.id }}" {% if emp and emp.role_id == r.id %}selected{% endif %}>{{ r.display_name }}</option>{% endfor %}
+              {% for r in roles %}<option value="{{ r.id }}" {% if form_data %}{% if form_data.role == r.id|stringformat:'s' %}selected{% endif %}{% elif emp and emp.role_id == r.id %}selected{% endif %}>{{ r.display_name }}</option>{% endfor %}
             </select>
           </div>
           <div>
@@ -135,7 +141,7 @@
             <label class="block text-xs font-bold text-slate-700 mb-1.5">حساب ERP المرتبط (اختياري)</label>
             <select name="user" data-smart-select="true" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
               <option value="">-- بدون حساب دخول --</option>
-              {% for u in unlinked_users %}<option value="{{ u.id }}">{{ u.name|default:u.username }} ({{ u.username }})</option>{% endfor %}
+              {% for u in unlinked_users %}<option value="{{ u.id }}" {% if form_data and form_data.user == u.id|stringformat:'s' %}selected{% endif %}>{{ u.name|default:u.username }} ({{ u.username }})</option>{% endfor %}
             </select>
           </div>
           {% endif %}
@@ -156,19 +162,19 @@
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">الراتب الأساسي (ج.م)</label>
-            <input type="number" step="0.01" name="basic_salary" id="emp-basic-salary" value="{{ emp.basic_salary|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
+            <input type="number" step="0.01" min="0" name="basic_salary" id="emp-basic-salary" value="{% if form_data and form_data.basic_salary != None %}{{ form_data.basic_salary }}{% else %}{{ emp.basic_salary|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">البدلات الافتراضية</label>
-            <input type="number" step="0.01" name="default_allowances" id="emp-allowances" value="{{ emp.default_allowances|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+            <input type="number" step="0.01" min="0" name="default_allowances" id="emp-allowances" value="{% if form_data and form_data.default_allowances != None %}{{ form_data.default_allowances }}{% else %}{{ emp.default_allowances|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">خصم الموبايل الافتراضي</label>
-            <input type="number" step="0.01" name="default_mobile_deduction" id="emp-mobile-ded" value="{{ emp.default_mobile_deduction|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+            <input type="number" step="0.01" min="0" name="default_mobile_deduction" id="emp-mobile-ded" value="{% if form_data and form_data.default_mobile_deduction != None %}{{ form_data.default_mobile_deduction }}{% else %}{{ emp.default_mobile_deduction|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">خصم التأمينات الافتراضي</label>
-            <input type="number" step="0.01" name="default_insurance_deduction" id="emp-ins-ded" value="{{ emp.default_insurance_deduction|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+            <input type="number" step="0.01" min="0" name="default_insurance_deduction" id="emp-ins-ded" value="{% if form_data and form_data.default_insurance_deduction != None %}{{ form_data.default_insurance_deduction }}{% else %}{{ emp.default_insurance_deduction|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
           </div>
           {% if is_edit %}
           <div class="sm:col-span-2">
@@ -182,14 +188,16 @@
               {% for v, l in payout_methods %}<option value="{{ v }}" {% if emp and emp.payout_method == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
             </select>
           </div>
+          {% if can_view_sensitive %}
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم البنك</label>
-            <input name="payout_bank_name" value="{{ emp.payout_bank_name|default:'' }}" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+            <input name="payout_bank_name" value="{% if form_data %}{{ form_data.payout_bank_name|default:'' }}{% else %}{{ emp.payout_bank_name|default:'' }}{% endif %}" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
           </div>
           <div>
             <label class="block text-xs font-bold text-slate-700 mb-1.5">رقم الحساب / المحفظة</label>
-            <input name="payout_account_ref" value="{{ emp.payout_account_ref|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+            <input name="payout_account_ref" value="{% if form_data %}{{ form_data.payout_account_ref|default:'' }}{% else %}{{ emp.payout_account_ref|default:'' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
           </div>
+          {% endif %}
         </div>
       </div>
       {% endif %}
@@ -201,10 +209,11 @@
     </form>
   </div>
 </div>
-{% if not is_edit and can_edit_salary and role_defaults_json %}
+{% if not is_edit and can_edit_salary and role_defaults_data %}
+{{ role_defaults_data|json_script:"emp-role-defaults-json" }}
 <script>
 (function(){
-  const defaultsMap = {{ role_defaults_json|safe }};
+  const defaultsMap = JSON.parse(document.getElementById('emp-role-defaults-json').textContent || '{}');
   const sel = document.getElementById('emp-role-select');
   if (!sel) return;
   sel.addEventListener('change', function(){

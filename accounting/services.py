@@ -39,18 +39,24 @@ def _q2(val) -> Decimal:
 
 
 def _next_doc_number(model_cls, field_name: str, prefix: str) -> str:
-    last_val = (
+    last_obj = (
         model_cls.objects.select_for_update()
         .filter(**{f"{field_name}__startswith": prefix})
-        .aggregate(m=Max(field_name))['m']
+        .order_by('-id')
+        .first()
     )
     seq = 1
-    if last_val:
+    if last_obj:
+        last_val = getattr(last_obj, field_name, '') or ''
         try:
             seq = int(last_val.split('-')[-1]) + 1
         except (ValueError, IndexError):
             seq = model_cls.objects.filter(**{f"{field_name}__startswith": prefix}).count() + 1
-    return f"{prefix}{seq:04d}"
+    candidate = f"{prefix}{seq:04d}"
+    while model_cls.objects.filter(**{field_name: candidate}).exists():
+        seq += 1
+        candidate = f"{prefix}{seq:04d}"
+    return candidate
 
 
 class ExpenseService:
@@ -92,11 +98,14 @@ class ExpenseService:
         if not target_gl:
             target_gl = AccountingPostingService.get_account_by_code('6200')
 
-        if payment_mode == 'accrued':
+        if payment_mode != 'paid_vault':
             raise ValidationError(
                 "المصروفات المستحقة (غير المسددة من خزنة) معطلة مؤقتاً في هذا الإصدار لحين تفعيل دورة سدادها. يرجى اختيار مصروف مدفوع من خزنة."
             )
-        if payment_mode == 'paid_vault' and not vault:
+        valid_methods = dict(ExpenseVoucher.PAYMENT_METHODS)
+        if payment_method not in valid_methods:
+            raise ValidationError("طريقة الدفع المحددة غير صالحة.")
+        if not vault:
             raise ValidationError("يجب اختيار الخزنة أو الحساب البنكي للمصروف المدفوع.")
 
         threshold = settings_obj.require_expense_approval_above or Decimal('0.00')
@@ -302,20 +311,23 @@ class ExpenseService:
                 raise ValidationError("بيان المصروف مطلوب.")
             voucher.description = description.strip()
         if payment_mode is not None:
-            if payment_mode == 'accrued':
+            if payment_mode != 'paid_vault':
                 raise ValidationError(
                     "المصروفات المستحقة (غير المسددة من خزنة) معطلة مؤقتاً في هذا الإصدار لحين تفعيل دورة سدادها. يرجى اختيار مصروف مدفوع من خزنة."
                 )
             voucher.payment_mode = payment_mode
         if payment_method is not None:
+            if payment_method not in dict(ExpenseVoucher.PAYMENT_METHODS):
+                raise ValidationError("طريقة الدفع المحددة غير صالحة.")
             voucher.payment_method = payment_method
-        if voucher.payment_mode == 'paid_vault':
-            target_vault = vault if vault is not None else voucher.vault
-            if not target_vault:
-                raise ValidationError("يجب اختيار الخزنة أو الحساب البنكي للمصروف المدفوع.")
-            voucher.vault = target_vault
-        else:
-            voucher.vault = None
+        if voucher.payment_mode != 'paid_vault':
+            raise ValidationError(
+                "المصروفات المستحقة (غير المسددة من خزنة) معطلة مؤقتاً في هذا الإصدار لحين تفعيل دورة سدادها. يرجى اختيار مصروف مدفوع من خزنة."
+            )
+        target_vault = vault if vault is not None else voucher.vault
+        if not target_vault:
+            raise ValidationError("يجب اختيار الخزنة أو الحساب البنكي للمصروف المدفوع.")
+        voucher.vault = target_vault
         if supplier is not None or 'supplier' in (request.POST if request else {}):
             voucher.supplier = supplier
         if brick is not None or 'brick' in (request.POST if request else {}):

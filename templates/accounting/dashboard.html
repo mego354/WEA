@@ -116,6 +116,8 @@
       {% for a in geo.selected_area_ids %}<input type="hidden" name="main_area" value="{{ a }}">{% endfor %}
       {% for b in geo.selected_brick_ids %}<input type="hidden" name="brick" value="{{ b }}">{% endfor %}
       {% for u in selected_responsible_users %}<input type="hidden" name="responsible_user" value="{{ u }}">{% endfor %}
+      {% for v in selected_vaults %}<input type="hidden" name="vault" value="{{ v }}">{% endfor %}
+      {% for et in selected_expense_types %}<input type="hidden" name="expense_type" value="{{ et }}">{% endfor %}
       {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
       <span class="text-[11px] font-bold text-slate-500 ml-1">المصادر المالية:</span>
       {% for src in source_definitions %}
@@ -311,6 +313,8 @@
 </div>
 {% endif %}
 
+{{ trend_series_data|json_script:"fin-trend-json" }}
+{{ expense_categories_data|json_script:"fin-categories-json" }}
 <script src="{% static 'libs/echarts.min.js' %}"></script>
 <script>
 let finChartsInited = false;
@@ -319,8 +323,8 @@ function toggleFinCharts() {
   panel.classList.toggle('hidden');
   if (!panel.classList.contains('hidden') && !finChartsInited && window.echarts) {
     finChartsInited = true;
-    const trend = {{ trend_json|safe }};
-    const cats = {{ categories_json|safe }};
+    const trend = JSON.parse(document.getElementById('fin-trend-json').textContent || '{}');
+    const cats = JSON.parse(document.getElementById('fin-categories-json').textContent || '[]');
     const c1 = echarts.init(document.getElementById('finCashflowChart'));
     c1.setOption({
       tooltip: { trigger: 'axis' },

@@ -1159,7 +1159,14 @@ class SalesOrderService:
                     CustomerAccountService.recalculate_account_ledger(account)
                 CustomerAccountService.sync_account_due_balances(account)
 
-            if old_grand_total != order.grand_total or old_tax_amount != order.tax_amount:
+            if old_customer.id != customer.id:
+                from accounting.erp_integration import ERPAccountingBridge
+                ERPAccountingBridge.reverse_journals_by_event_prefix(
+                    'salesorder', order.pk, 'so:fin:', user,
+                    reason=f"إعادة تصنيف عميل أمر بيع {order.order_number}",
+                )
+                ERPAccountingBridge.on_sales_order_financial_posted(order, user)
+            elif old_grand_total != order.grand_total or old_tax_amount != order.tax_amount:
                 from accounting.erp_integration import ERPAccountingBridge
                 ERPAccountingBridge.on_sales_order_financial_delta(
                     order,
@@ -1397,8 +1404,8 @@ class SalesOrderService:
         order.stock_posted_at = None
         order.save(update_fields=['memo', 'stock_posted', 'stock_posted_at'])
         from accounting.erp_integration import ERPAccountingBridge
-        ERPAccountingBridge.reverse_journal_by_event_key(
-            f"so:cogs:post:{order.pk}", user, reason=reason or f"عكس تكلفة أمر بيع {order.order_number}"
+        ERPAccountingBridge.reverse_journals_by_event_prefix(
+            'salesorder', order.pk, 'so:cogs:', user, reason=reason or f"عكس تكلفة أمر بيع {order.order_number}"
         )
 
     @classmethod
@@ -1439,8 +1446,8 @@ class SalesOrderService:
         order.financial_posted_at = None
         order.save(update_fields=['financial_posted', 'financial_posted_at'])
         from accounting.erp_integration import ERPAccountingBridge
-        ERPAccountingBridge.reverse_journal_by_event_key(
-            f"so:fin:post:{order.pk}", user, reason=reason or f"عكس أمر بيع {order.order_number}"
+        ERPAccountingBridge.reverse_journals_by_event_prefix(
+            'salesorder', order.pk, 'so:fin:', user, reason=reason or f"عكس أمر بيع {order.order_number}"
         )
         CustomerAccountService.sync_account_due_balances(account)
 

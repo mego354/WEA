@@ -675,8 +675,6 @@ _NAV_URL_MAP = {
     'accounting_expenses_list': ('submenu-accounting', 'accounting_expenses'),
     'accounting_expense_create': ('submenu-accounting', 'accounting_expenses'),
     'accounting_expense_edit': ('submenu-accounting', 'accounting_expenses'),
-    'accounting_vendor_bills_list': ('submenu-accounting', 'accounting_expenses'),
-    'accounting_vendor_bill_create': ('submenu-accounting', 'accounting_expenses'),
     'accounting_supplier_statement': ('submenu-accounting', 'accounting_expenses'),
     'accounting_statements': ('submenu-accounting', 'accounting_statements'),
 }

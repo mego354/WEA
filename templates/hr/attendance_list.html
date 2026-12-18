@@ -375,6 +375,11 @@ async function performGpsPunch(action) {
     const btnWrap = document.createElement('div');
     btnWrap.className = 'flex flex-wrap items-center gap-2';
     if (data.gps_failed && data.can_bypass_gps) {
+      const reasonInput = document.createElement('input');
+      reasonInput.type = 'text';
+      reasonInput.placeholder = 'سبب تجاوز GPS (مطلوب عند التفعيل)...';
+      reasonInput.className = 'flex-1 min-w-[180px] px-2.5 py-1.5 rounded-lg border border-rose-200 bg-white text-slate-800 text-xs';
+      btnWrap.appendChild(reasonInput);
       const bypassBtn = document.createElement('button');
       bypassBtn.type = 'button';
       bypassBtn.className = 'px-4 py-2 rounded-lg bg-brand-600 text-white font-bold text-xs';
@@ -382,7 +387,8 @@ async function performGpsPunch(action) {
       bypassBtn.onclick = () => {
         const bfd = new FormData();
         bfd.append('csrfmiddlewaretoken', CSRF_TOKEN);
-        bfd.append('bypass_gps', '1');
+        bfd.append('force_bypass', '1');
+        bfd.append('bypass_reason', (reasonInput.value || '').trim());
         if (coords) {
           bfd.append('lat', coords.latitude);
           bfd.append('lng', coords.longitude);

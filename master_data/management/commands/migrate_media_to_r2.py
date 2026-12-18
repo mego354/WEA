@@ -88,9 +88,13 @@ def collect_db_media_inventory(model_filter: str = '') -> dict:
         ('contacts.ContactAttachment', ContactAttachment.objects.all(), 'file'),
         ('purchases.PurchaseOrderAttachment', PurchaseOrderAttachment.objects.all(), 'file'),
         ('master_data.ERPAttachment', ERPAttachment.objects.select_related('content_type').all(), 'file'),
+        ('hr.Employee', Employee.objects.exclude(photo='').exclude(photo__isnull=True), 'photo'),
+        ('hr.EmployeeDocument', EmployeeDocument.objects.all(), 'file'),
+        ('hr.LeaveRequest', LeaveRequest.objects.exclude(attachment='').exclude(attachment__isnull=True), 'attachment'),
     ]
 
     norm_filter = (model_filter or '').strip().lower()
+    storage_key_models = {'master_data.ERPAttachment', 'hr.EmployeeDocument'}
 
     for label, qs, attr in sources:
         if norm_filter and label.lower() != norm_filter:
@@ -100,9 +104,9 @@ def collect_db_media_inventory(model_filter: str = '') -> dict:
             raw_key = ''
             file_field = getattr(obj, attr, None)
             file_name = (getattr(file_field, 'name', '') or '').strip() if file_field else ''
-            storage_key = (getattr(obj, 'storage_key', '') or '').strip() if label == 'master_data.ERPAttachment' else ''
+            storage_key = (getattr(obj, 'storage_key', '') or '').strip() if label in storage_key_models else ''
 
-            if label == 'master_data.ERPAttachment':
+            if label in storage_key_models:
                 if storage_key and file_name and storage_key != file_name:
                     path_anomalies.append({
                         'model': label,

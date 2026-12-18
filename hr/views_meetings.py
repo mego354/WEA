@@ -168,6 +168,8 @@ def meeting_create(request):
             close_after = int(close_after_raw) if close_after_raw else None
             tol_raw = (request.POST.get('gps_tolerance_meters') or '').strip()
             tol = int(tol_raw) if tol_raw else None
+            if grace < 0 or open_before < 0 or (close_after is not None and close_after < 0) or (tol is not None and tol < 0):
+                raise ValidationError("قيم الدقائق ونطاق GPS يجب أن تكون أرقاماً غير سالبة.")
 
             mtg = MeetingService.create_meeting(
                 title=request.POST.get('title', ''),
@@ -227,14 +229,15 @@ def meeting_detail(request, pk):
     can_manage = has_perm_or_admin(request.user, 'hr:meetings/manage') and can_user_access_object(request.user, mtg, 'manage')
     can_override = has_perm_or_admin(request.user, 'hr:meetings/override') and can_user_access_object(request.user, mtg, 'manage')
 
-    summary = {
-        'total': attendances.count(),
-        'present': attendances.filter(status='present').count(),
-        'late': attendances.filter(status='late').count(),
-        'absent': attendances.filter(status='absent').count(),
-        'excused': attendances.filter(status='excused').count(),
-        'invited': attendances.filter(status='invited').count(),
-    }
+    from django.db.models import Count
+    summary = attendances.aggregate(
+        total=Count('id'),
+        present=Count('id', filter=Q(status='present')),
+        late=Count('id', filter=Q(status='late')),
+        absent=Count('id', filter=Q(status='absent')),
+        excused=Count('id', filter=Q(status='excused')),
+        invited=Count('id', filter=Q(status='invited')),
+    )
 
     return render(request, 'hr/meeting_detail.html', {
         'meeting': mtg,

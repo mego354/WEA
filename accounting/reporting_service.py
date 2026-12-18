@@ -17,7 +17,7 @@ from django.db.models.functions import ExtractMonth
 from django.utils import timezone
 
 from accounting.models import Account, JournalEntry, JournalEntryLine
-from accounting.posting_service import AccountingSeedService
+from accounting.posting_service import AccountingPostingService, AccountingSeedService
 from hr.models import EmployeeAdvance, PayrollEntry
 from inventory.models import InventoryStock
 from sales.models import CustomerAccount
@@ -43,7 +43,8 @@ class FinancialReportingService:
     @classmethod
     def get_trial_balance(cls, start_date: date, end_date: date) -> dict:
         AccountingSeedService.ensure_chart_of_accounts()
-        accounts = list(Account.objects.filter(is_active=True).order_by('code'))
+        # Include inactive accounts if they have historical opening/period movements so Trial Balance always balances
+        accounts = list(Account.objects.all().order_by('code'))
 
         open_rows = (
             JournalEntryLine.objects.filter(
@@ -363,6 +364,7 @@ class FinancialReportingService:
                 journal_entry__entry_date__lte=end_date,
                 account_id__in=cash_ids,
             )
+            .exclude(journal_entry__source_type='vault_transfer')
             .values('journal_entry__source_type')
             .annotate(inflow=Sum('debit'), outflow=Sum('credit'))
         )
@@ -419,9 +421,11 @@ class FinancialReportingService:
             dr, cr = gl_map.get(code, (Decimal('0.00'), Decimal('0.00')))
             return _q2(cr - dr)
 
+        cfg = AccountingPostingService.get_settings()
         sub_ar = _q2(CustomerAccount.objects.aggregate(t=Sum('current_balance'))['t'])
         sub_ap = _q2(VendorAccount.objects.aggregate(t=Sum('current_balance'))['t'])
-        sub_vaults = _q2(Vault.objects.filter(is_active=True).aggregate(t=Sum('current_balance'))['t'])
+        # Include all vaults with non-zero balances (consistent with opening balance cutover & GL)
+        sub_vaults = _q2(Vault.objects.aggregate(t=Sum('current_balance'))['t'])
         sub_inv = _q2(
             InventoryStock.objects.aggregate(t=Sum(F('qty_on_hand') * F('product_cost')))['t']
         )
@@ -435,25 +439,31 @@ class FinancialReportingService:
             ).aggregate(t=Sum(F('net_salary') - F('paid_amount')))['t']
         )
 
-        gl_ar = _gl_dr('1200')
-        gl_ap = _gl_cr('2100')
+        ar_code = cfg.ar_account.code if cfg.ar_account_id else '1200'
+        ap_code = cfg.ap_account.code if cfg.ap_account_id else '2100'
+        inv_code = cfg.inventory_account.code if cfg.inventory_account_id else '1300'
+        adv_code = cfg.employee_advances_account.code if cfg.employee_advances_account_id else '1400'
+        sal_code = cfg.salaries_payable_account.code if cfg.salaries_payable_account_id else '2200'
+
+        gl_ar = _gl_dr(ar_code)
+        gl_ap = _gl_cr(ap_code)
         cash_ids = cls._get_cash_account_ids()
         cash_agg = JournalEntryLine.objects.filter(
             journal_entry__status__in=POSTED_STATUSES,
             account_id__in=cash_ids,
         ).aggregate(dr=Sum('debit'), cr=Sum('credit'))
         gl_vaults = _q2((cash_agg['dr'] or 0) - (cash_agg['cr'] or 0))
-        gl_inv = _gl_dr('1300')
-        gl_adv = _gl_dr('1400')
-        gl_sal_pay = _gl_cr('2200')
+        gl_inv = _gl_dr(inv_code)
+        gl_adv = _gl_dr(adv_code)
+        gl_sal_pay = _gl_cr(sal_code)
 
         items = [
-            ('العملاء (AR — 1200)', gl_ar, sub_ar),
-            ('الموردون (AP — 2100)', gl_ap, sub_ap),
+            (f'العملاء (AR — {ar_code})', gl_ar, sub_ar),
+            (f'الموردون (AP — {ap_code})', gl_ap, sub_ap),
             ('الخزن والبنوك والعهد (1110+1120+1130)', gl_vaults, sub_vaults),
-            ('المخزون السلعي (1300)', gl_inv, sub_inv),
-            ('سلف العاملين (1400)', gl_adv, sub_adv),
-            ('مرتبات مستحقة الصرف (2200)', gl_sal_pay, sub_sal_pay),
+            (f'المخزون السلعي ({inv_code})', gl_inv, sub_inv),
+            (f'سلف العاملين ({adv_code})', gl_adv, sub_adv),
+            (f'مرتبات مستحقة الصرف ({sal_code})', gl_sal_pay, sub_sal_pay),
         ]
         return [
             {

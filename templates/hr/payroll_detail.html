@@ -95,13 +95,13 @@
             <div class="flex flex-wrap items-center gap-1">
               <a href="{% url 'hr_payroll_entry_payslip' e.id %}" class="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[10px] font-bold">قسيمة</a>
               {% if can_prepare %}
-              <button type="button" onclick="openPayrollEditModal({{ e.id }}, '{{ e.employee.full_name|escapejs }}', '{{ e.basic_salary }}', '{{ e.allowances }}', '{{ e.overtime }}', '{{ e.incentives_bonuses }}', '{{ e.mobile_deduction }}', '{{ e.insurance_deduction }}', '{{ e.other_deductions }}', '{{ e.collection_custody_deduction }}', '{{ e.advance_deduction }}', '{{ e.notes|escapejs }}')" class="px-2 py-1 bg-amber-100 text-amber-800 rounded text-[10px] font-bold">تعديل</button>
+              <button type="button" onclick="openPayrollEditModal({{ e.id }}, '{{ e.employee.full_name|escapejs }}', '{{ e.basic_salary|unlocalize }}', '{{ e.allowances|unlocalize }}', '{{ e.overtime|unlocalize }}', '{{ e.incentives_bonuses|unlocalize }}', '{{ e.mobile_deduction|unlocalize }}', '{{ e.insurance_deduction|unlocalize }}', '{{ e.other_deductions|unlocalize }}', '{{ e.collection_custody_deduction|unlocalize }}', '{{ e.advance_deduction|unlocalize }}', '{{ e.notes|escapejs }}')" class="px-2 py-1 bg-amber-100 text-amber-800 rounded text-[10px] font-bold">تعديل</button>
               {% endif %}
               {% if can_pay and e.remaining_to_pay > 0 %}
               <form method="post" action="{% url 'hr_payroll_disburse_entry' e.id %}" class="flex items-center gap-1">
                 {% csrf_token %}
                 <select name="vault" required class="h-7 border rounded px-1 text-[10px]">{% for v in vaults %}<option value="{{ v.id }}">{{ v.name }}</option>{% endfor %}</select>
-                <input type="number" step="0.01" name="amount" value="{{ e.remaining_to_pay|unlocalize }}" class="w-20 h-7 border rounded px-1 text-[10px]">
+                <input type="number" step="0.01" min="0.01" name="amount" value="{{ e.remaining_to_pay|unlocalize }}" dir="ltr" class="w-20 h-7 border rounded px-1 text-[10px]">
                 <button class="px-2 py-1 bg-brand-500 text-white rounded text-[10px] font-bold">صرف</button>
               </form>
               {% endif %}
@@ -116,7 +116,7 @@
 
 {% if can_prepare %}
 <div id="payrollEditModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
-  <div class="bg-white rounded-2xl max-w-lg w-full p-5 space-y-3 shadow-xl">
+  <div class="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 space-y-3 shadow-xl">
     <div class="flex items-center justify-between"><h2 class="font-bold text-sm text-slate-900" id="peModalTitle">تعديل قسيمة راتب</h2><button type="button" onclick="document.getElementById('payrollEditModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
     <form method="post" id="peEditForm" class="space-y-2 text-xs">
       {% csrf_token %}

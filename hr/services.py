@@ -39,8 +39,20 @@ def _q2(val) -> Decimal:
 
 class HRSeedService:
     @classmethod
-    @transaction.atomic
     def ensure_defaults(cls):
+        """Fast-path read check; only enters atomic write seeding when defaults are missing."""
+        hr_settings = HRSettings.objects.filter(pk=1).first()
+        if (
+            hr_settings is not None
+            and LeaveType.objects.filter(code='annual').exists()
+            and WorkSchedule.objects.exists()
+        ):
+            return hr_settings
+        return cls._seed_defaults_atomic()
+
+    @classmethod
+    @transaction.atomic
+    def _seed_defaults_atomic(cls):
         """Idempotently seeds HRSettings, default LeaveTypes (provisional quotas), and default WorkSchedule."""
         hr_settings = HRSettings.get_settings()
 
@@ -112,12 +124,22 @@ class EmployeeService:
             if Employee.objects.select_for_update().filter(national_id=nid).exists():
                 raise ValidationError({'national_id': "الرقم القومي مسجل بالفعل لموظف آخر."})
 
+        # Prevent duplicate employee-user linkage cleanly under row lock
+        linked_user = data.get('user')
+        linked_user_id = data.get('user_id') or (linked_user.pk if linked_user else None)
+        if linked_user_id:
+            if Employee.objects.select_for_update().filter(user_id=linked_user_id).exists():
+                raise ValidationError({'user': "حساب المستخدم المحدد مرتبط بالفعل بملف موظف آخر."})
+
         employee_code = data.pop('employee_code', None) or cls._generate_next_employee_code()
 
-        # Sync role from linked user when not explicitly provided
-        linked_user = data.get('user')
-        if not data.get('role') and not data.get('role_id') and linked_user and getattr(linked_user, 'role_id', None):
-            data['role_id'] = linked_user.role_id
+        # Sync role from linked user when not explicitly provided (handles both user and user_id kwargs)
+        if not data.get('role') and not data.get('role_id') and linked_user_id:
+            if linked_user is None:
+                from accounts.models import User as _User
+                linked_user = _User.objects.filter(pk=linked_user_id).only('id', 'role_id').first()
+            if linked_user and getattr(linked_user, 'role_id', None):
+                data['role_id'] = linked_user.role_id
 
         # Apply RoleSalaryDefault when salary fields are omitted / zero
         role_id_eff = data.get('role_id') or (data.get('role').pk if data.get('role') else None)
@@ -139,8 +161,8 @@ class EmployeeService:
             mob_ded = _q2(raw_mob or 0)
             ins_ded = _q2(raw_ins or 0)
 
-        if basic_salary < 0 or allowances < 0:
-            raise ValidationError("لا يمكن أن يكون الراتب أو البدلات قيمة سالبة.")
+        if basic_salary < 0 or allowances < 0 or mob_ded < 0 or ins_ded < 0:
+            raise ValidationError("لا يمكن أن تكون قيم الراتب أو البدلات أو الاستقطاعات سالبة.")
 
         data['basic_salary'] = basic_salary
         data['default_allowances'] = allowances
@@ -222,6 +244,8 @@ class EmployeeService:
         for k, v in updates.items():
             if k in salary_fields:
                 v = _q2(v)
+                if v < Decimal('0.00'):
+                    raise ValidationError("لا يمكن أن تكون قيم الراتب أو البدلات أو الاستقطاعات سالبة.")
             setattr(emp, k, v)
 
         emp.full_clean()
@@ -366,11 +390,15 @@ class EmployeeService:
             changed_by=actor,
         )
 
-        # Never silently deactivate User; only when explicitly requested by actor
+        # Never silently deactivate User; only when explicitly requested by actor with users:users/edit and never SuperAdmin
+        user_deactivated = False
         if deactivate_linked_user and new_status in ('dismissed', 'resigned') and emp.user_id:
-            if not emp.user.is_superuser:
-                emp.user.is_active = False
-                emp.user.save(update_fields=['is_active'])
+            from accounts.permissions import has_perm_or_admin
+            if not (emp.user.is_superuser or getattr(emp.user, 'is_super_admin', False)):
+                if actor and has_perm_or_admin(actor, 'users:users/edit'):
+                    emp.user.is_active = False
+                    emp.user.save(update_fields=['is_active'])
+                    user_deactivated = True
 
         AuditLogService.log(
             action_type='EMPLOYEE_STATUS_CHANGED',
@@ -379,7 +407,7 @@ class EmployeeService:
             record_id=emp.pk,
             record_name=str(emp),
             previous_values={'employment_status': prev_status},
-            new_values={'employment_status': new_status, 'effective_date': str(eff_date), 'user_deactivated': bool(deactivate_linked_user)},
+            new_values={'employment_status': new_status, 'effective_date': str(eff_date), 'user_deactivated': user_deactivated},
             reason=reason.strip(),
             description=f"تغيير حالة الموظف {emp.employee_code} من {prev_status} إلى {new_status}",
             request=request,

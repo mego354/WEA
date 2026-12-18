@@ -286,12 +286,17 @@ class AdjustmentService:
         if not can_approve and not is_owner_creator:
             raise ValidationError("ليس لديك صلاحية إلغاء هذه الحركة.")
 
+        draft_run = adj.payroll_entry.payroll_run if (adj.payroll_entry_id and adj.payroll_entry.payroll_run.status == 'draft') else None
         adj.status = 'cancelled'
         adj.payroll_entry = None
         adj.cancelled_by = actor
         adj.cancelled_at = timezone.now()
         adj.cancellation_reason = (reason or '').strip()
         adj.save(update_fields=['status', 'payroll_entry', 'cancelled_by', 'cancelled_at', 'cancellation_reason', 'updated_at'])
+
+        if draft_run is not None:
+            from hr.payroll_service import PayrollService
+            PayrollService.sync_draft_run(draft_run, actor=actor, request=request)
 
         AuditLogService.log(
             action_type='HR_ADJUSTMENT_CANCELLED',

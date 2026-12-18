@@ -183,11 +183,13 @@ class Command(BaseCommand):
             errors.append(f"Failed to verify canonical superadmin role: {exc}")
 
         # C. Core singleton settings integrity (strictly read-only; never calls get_or_create)
+        from accounting.models import Account, AccountingSettings
         singleton_specs = [
             ('CompanyProfile', CompanyProfile),
             ('LocationSettings', LocationSettings),
             ('SalesSettings', SalesSettings),
             ('PurchaseSettings', PurchaseSettings),
+            ('AccountingSettings', AccountingSettings),
         ]
         missing_singletons = []
         for label, model_cls in singleton_specs:
@@ -206,3 +208,17 @@ class Command(BaseCommand):
             self.stdout.write(
                 f"  Core Settings : OK ({', '.join(lbl for lbl, _ in singleton_specs)})"
             )
+
+        # D. Chart of Accounts seeded check (strictly read-only)
+        try:
+            coa_count = Account.objects.count()
+            if coa_count == 0:
+                warnings.append("Accounting Chart of Accounts is empty (0 accounts).")
+            else:
+                acc_cfg = AccountingSettings.objects.filter(id=1).first()
+                gl_mode = 'ON' if (acc_cfg and acc_cfg.auto_post_operational_entries) else 'OFF (safe default)'
+                self.stdout.write(
+                    f"  Accounting COA: OK ({coa_count} accounts, auto_post_operational_entries={gl_mode})"
+                )
+        except Exception as exc:
+            errors.append(f"Failed to verify Accounting Chart of Accounts: {exc}")

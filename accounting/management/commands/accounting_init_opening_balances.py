@@ -2,13 +2,14 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.management.base import BaseCommand, CommandError
+from django.db import transaction
 from django.db.models import F, Sum
 
 from accounts.models import User
 from accounts.services import AuditLogService
-from accounting.models import JournalEntry
+from accounting.models import Account, AccountingSettings, JournalEntry
 from accounting.posting_service import AccountingPostingService, AccountingSeedService
-from hr.models import EmployeeAdvance
+from hr.models import EmployeeAdvance, PayrollEntry
 from inventory.models import InventoryStock
 from sales.models import CustomerAccount
 from treasury.models import Vault, VendorAccount
@@ -44,7 +45,8 @@ class Command(BaseCommand):
         confirm = (options['confirm'] or '').strip()
         expected_confirm = f"POST OPENING {cutoff.isoformat()}"
 
-        AccountingSeedService.ensure_chart_of_accounts()
+        if apply_flag:
+            AccountingSeedService.ensure_chart_of_accounts()
         event_key = f"opening_balance:{cutoff.isoformat()}"
 
         existing = JournalEntry.objects.filter(source_event_key=event_key, status='posted').first()
@@ -64,14 +66,32 @@ class Command(BaseCommand):
                 raise CommandError(msg + " Reconcile first or pass --force-with-existing-journals if intentionally verified.")
             self.stdout.write(self.style.WARNING(msg))
 
+        cfg = AccountingSettings.objects.filter(id=1).select_related(
+            'ar_account', 'ap_account', 'inventory_account',
+            'employee_advances_account', 'salaries_payable_account',
+            'opening_balance_equity_account',
+        ).first()
+        ar_code = cfg.ar_account.code if (cfg and cfg.ar_account_id) else '1200'
+        inv_code = cfg.inventory_account.code if (cfg and cfg.inventory_account_id) else '1300'
+        adv_code = cfg.employee_advances_account.code if (cfg and cfg.employee_advances_account_id) else '1400'
+        ap_code = cfg.ap_account.code if (cfg and cfg.ap_account_id) else '2100'
+        sal_code = cfg.salaries_payable_account.code if (cfg and cfg.salaries_payable_account_id) else '2200'
+        eq_code = cfg.opening_balance_equity_account.code if (cfg and cfg.opening_balance_equity_account_id) else '3300'
+
         # Compute live subledger totals honoring custom Vault.gl_account overrides & non-zero inactive vaults
         vault_totals_by_gl = {}
         for v in Vault.objects.select_related('gl_account').all():
             bal = _q2(v.current_balance)
             if bal == Decimal('0.00'):
                 continue
-            gl_acc = AccountingPostingService.get_vault_gl_account(v)
-            gl_code = gl_acc.code if hasattr(gl_acc, 'code') else str(gl_acc)
+            if v.gl_account_id and v.gl_account:
+                gl_code = v.gl_account.code
+            elif v.assigned_user_id:
+                gl_code = '1130'
+            elif getattr(v, 'vault_type', 'cash') in ('bank', 'wallet'):
+                gl_code = '1120'
+            else:
+                gl_code = '1110'
             vault_totals_by_gl[gl_code] = _q2(vault_totals_by_gl.get(gl_code, Decimal('0.00')) + bal)
 
         cash_vaults = vault_totals_by_gl.get('1110', Decimal('0.00'))
@@ -81,6 +101,12 @@ class Command(BaseCommand):
         inv_total = _q2(InventoryStock.objects.aggregate(t=Sum(F('qty_on_hand') * F('product_cost')))['t'])
         adv_total = _q2(EmployeeAdvance.objects.filter(status__in=('disbursed', 'partially_repaid')).aggregate(t=Sum('remaining_amount'))['t'])
         ap_total = _q2(VendorAccount.objects.aggregate(t=Sum('current_balance'))['t'])
+        sal_pay_total = _q2(
+            PayrollEntry.objects.filter(
+                payroll_run__status__in=('approved', 'partially_paid'),
+                payment_status__in=('unpaid', 'partial'),
+            ).aggregate(t=Sum(F('net_salary') - F('paid_amount')))['t']
+        )
 
         lines_data = []
         def _add(code, val, is_asset=True, desc=''):
@@ -104,28 +130,30 @@ class Command(BaseCommand):
                 '1130': 'رصيد افتتاحي عهدة تحصيلات المناديب',
             }
             _add(gl_code, val, True, desc_map.get(gl_code, f'رصيد افتتاحي خزن ({gl_code})'))
-        _add('1200', ar_total, True, 'رصيد افتتاحي حسابات العملاء (AR)')
-        _add('1300', inv_total, True, 'رصيد افتتاحي تقييم المخزون (WAC)')
-        _add('1400', adv_total, True, 'رصيد افتتاحي سلف العاملين')
-        _add('2100', ap_total, False, 'رصيد افتتاحي حسابات الموردين (AP)')
+        _add(ar_code, ar_total, True, 'رصيد افتتاحي حسابات العملاء (AR)')
+        _add(inv_code, inv_total, True, 'رصيد افتتاحي تقييم المخزون (WAC)')
+        _add(adv_code, adv_total, True, 'رصيد افتتاحي سلف العاملين')
+        _add(ap_code, ap_total, False, 'رصيد افتتاحي حسابات الموردين (AP)')
+        _add(sal_code, sal_pay_total, False, 'رصيد افتتاحي مرتبات مستحقة الصرف')
 
         tot_dr = sum((l['debit'] for l in lines_data), Decimal('0.00'))
         tot_cr = sum((l['credit'] for l in lines_data), Decimal('0.00'))
         equity_plug = _q2(tot_dr - tot_cr)
         if equity_plug > 0:
-            lines_data.append({'account': '3300', 'debit': Decimal('0.00'), 'credit': equity_plug, 'description': 'متمم أرصدة افتتاحية (يُصنف بواسطة المحاسب)'})
+            lines_data.append({'account': eq_code, 'debit': Decimal('0.00'), 'credit': equity_plug, 'description': 'متمم أرصدة افتتاحية (يُصنف بواسطة المحاسب)'})
         elif equity_plug < 0:
-            lines_data.append({'account': '3300', 'debit': abs(equity_plug), 'credit': Decimal('0.00'), 'description': 'متمم أرصدة افتتاحية (يُصنف بواسطة المحاسب)'})
+            lines_data.append({'account': eq_code, 'debit': abs(equity_plug), 'credit': Decimal('0.00'), 'description': 'متمم أرصدة افتتاحية (يُصنف بواسطة المحاسب)'})
 
         self.stdout.write(f"\n=== WEA Opening Balance Preview ({cutoff.isoformat()}) ===")
         self.stdout.write(f"  1110 Cash Vaults        : {cash_vaults:>14,.2f} EGP")
         self.stdout.write(f"  1120 Bank & Wallets     : {bank_vaults:>14,.2f} EGP")
         self.stdout.write(f"  1130 Rep Custody Vaults : {rep_custody:>14,.2f} EGP")
-        self.stdout.write(f"  1200 Accounts Receivable: {ar_total:>14,.2f} EGP")
-        self.stdout.write(f"  1300 Inventory (WAC)    : {inv_total:>14,.2f} EGP")
-        self.stdout.write(f"  1400 Employee Advances  : {adv_total:>14,.2f} EGP")
-        self.stdout.write(f"  2100 Accounts Payable   : {ap_total:>14,.2f} EGP (Credit)")
-        self.stdout.write(f"  3300 Opening Equity Plug: {equity_plug:>14,.2f} EGP")
+        self.stdout.write(f"  {ar_code} Accounts Receivable: {ar_total:>14,.2f} EGP")
+        self.stdout.write(f"  {inv_code} Inventory (WAC)    : {inv_total:>14,.2f} EGP")
+        self.stdout.write(f"  {adv_code} Employee Advances  : {adv_total:>14,.2f} EGP")
+        self.stdout.write(f"  {ap_code} Accounts Payable   : {ap_total:>14,.2f} EGP (Credit)")
+        self.stdout.write(f"  {sal_code} Salaries Payable   : {sal_pay_total:>14,.2f} EGP (Credit)")
+        self.stdout.write(f"  {eq_code} Opening Equity Plug: {equity_plug:>14,.2f} EGP")
         self.stdout.write(f"  Journal Lines Count     : {len(lines_data)}")
 
         if not apply_flag:
@@ -144,28 +172,29 @@ class Command(BaseCommand):
         if not actor:
             actor = User.objects.filter(is_superuser=True, is_active=True).first()
 
-        je = AccountingPostingService.post_journal_entry(
-            entry_date=cutoff,
-            description=f"قيد الأرصدة الافتتاحية المعتمد بتاريخ {cutoff.isoformat()}",
-            lines_data=lines_data,
-            user=actor,
-            source_type='opening_balance',
-            source_model='opening_balance',
-            source_id=cutoff.year * 10000 + cutoff.month * 100 + cutoff.day,
-            source_event_key=event_key,
-            reference=f"OPEN-{cutoff.isoformat()}",
-            allow_control_account=True,
-        )
-        settings_obj = AccountingPostingService.get_settings()
-        settings_obj.cutover_date = cutoff
-        settings_obj.save(update_fields=['cutover_date'])
-        AuditLogService.log(
-            action_type='OPENING_BALANCE_POSTED',
-            module='accounting',
-            actor=actor,
-            record_id=je.pk,
-            record_name=je.entry_number,
-            new_values={'cutoff_date': cutoff.isoformat(), 'equity_plug': str(equity_plug)},
-            description=f"ترحيل قيد الأرصدة الافتتاحية {je.entry_number}",
-        )
+        with transaction.atomic():
+            je = AccountingPostingService.post_journal_entry(
+                entry_date=cutoff,
+                description=f"قيد الأرصدة الافتتاحية المعتمد بتاريخ {cutoff.isoformat()}",
+                lines_data=lines_data,
+                user=actor,
+                source_type='opening_balance',
+                source_model='opening_balance',
+                source_id=cutoff.year * 10000 + cutoff.month * 100 + cutoff.day,
+                source_event_key=event_key,
+                reference=f"OPEN-{cutoff.isoformat()}",
+                allow_control_account=True,
+            )
+            settings_obj = AccountingPostingService.get_settings()
+            settings_obj.cutover_date = cutoff
+            settings_obj.save(update_fields=['cutover_date'])
+            AuditLogService.log(
+                action_type='OPENING_BALANCE_POSTED',
+                module='accounting',
+                actor=actor,
+                record_id=je.pk,
+                record_name=je.entry_number,
+                new_values={'cutoff_date': cutoff.isoformat(), 'equity_plug': str(equity_plug)},
+                description=f"ترحيل قيد الأرصدة الافتتاحية {je.entry_number}",
+            )
         self.stdout.write(self.style.SUCCESS(f"\n[APPLIED] Posted Opening Balance Journal Entry: {je.entry_number} (Total: {je.total_debit:,.2f} EGP)"))

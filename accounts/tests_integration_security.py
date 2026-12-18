@@ -238,3 +238,50 @@ class IntegrationPhase2SecurityTests(TestCase):
         self.assertNotIn('accountant', NOTIFICATION_EVENTS_BY_CODE['hr.leave_cancelled']['default_roles'])
         # Confirm auto_post_operational_entries defaults to False (Decision 2.1)
         self.assertFalse(AccountingSettings.get_settings().auto_post_operational_entries)
+
+    def test_expense_service_rejects_arbitrary_payment_mode_allowlist(self):
+        """SEC-01: Any payment_mode other than 'paid_vault' must be rejected (cannot bypass accrued disable)."""
+        et = ExpenseType.objects.filter(is_active=True).first()
+        with self.assertRaises(ValidationError):
+            ExpenseService.create_expense(
+                expense_date=date(2026, 12, 15),
+                expense_type=et,
+                amount=Decimal('100.00'),
+                description='Arbitrary mode bypass attempt',
+                user=self.admin_user,
+                payment_mode='custom_bypass',
+            )
+
+    def test_rolesalarydefault_not_leaked_when_hr_view_scope_all(self):
+        """Shared #3: Accountant (hr view_scope=all, no salary/settings perm) must NOT see RoleSalaryDefault."""
+        from hr.models import RoleSalaryDefault
+        RoleSalaryDefault.objects.update_or_create(
+            role=self.rep_role,
+            defaults={'default_basic_salary': Decimal('7500.00')},
+        )
+        qs = get_scoped_queryset(RoleSalaryDefault.objects.all(), self.accountant, 'rolesalarydefault', 'view')
+        self.assertEqual(qs.count(), 0)
+
+    def test_area_manager_cannot_generate_company_wide_payroll(self):
+        """SEC-02: Area manager lacks hr/accounting manage_scope='all' and cannot generate company-wide payroll."""
+        from django.contrib.auth.models import Permission
+        from hr.payroll_service import PayrollService
+        self.mgr_role.permissions.add(
+            Permission.objects.get(codename='module:hr'),
+            Permission.objects.get(codename='hr:payroll/prepare'),
+        )
+        with self.assertRaises(ValidationError):
+            PayrollService.generate_payroll_run(year=2026, month=9, actor=self.cairo_mgr)
+
+    def test_open_redirect_and_xss_next_url_sanitized_in_hr(self):
+        """SEC-05 & SEC-06: javascript: and //evil.com next params must be stripped/blocked."""
+        self.client.force_login(self.admin_user)
+        res = self.client.get(reverse('hr_leave_create') + '?next=javascript:alert(1)')
+        self.assertEqual(res.status_code, 200)
+        self.assertNotContains(res, 'javascript:alert(1)')
+        res_post = self.client.post(
+            reverse('hr_employee_assign_schedule', args=[self.emp_cairo.pk]),
+            {'work_schedule': WorkSchedule.objects.first().pk, 'next': 'https://evil.example/phish'},
+        )
+        self.assertEqual(res_post.status_code, 302)
+        self.assertNotIn('evil.example', res_post['Location'])

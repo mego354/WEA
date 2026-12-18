@@ -644,16 +644,21 @@ class PurchaseOrderService:
             previous_values=prev_values,
             new_values=new_values
         )
-        if (order.financial_posted or was_invoiced) and (
-            old_grand_total != order.grand_total or old_tax_amount != order.tax_amount
-        ):
+        if order.financial_posted or was_invoiced:
             from accounting.erp_integration import ERPAccountingBridge
-            ERPAccountingBridge.on_purchase_order_financial_delta(
-                order,
-                order.grand_total - old_grand_total,
-                order.tax_amount - old_tax_amount,
-                user,
-            )
+            if old_supplier.id != order.supplier.id:
+                ERPAccountingBridge.reverse_source_journals(
+                    'purchaseorder', order.pk, user,
+                    reason=f"إعادة تصنيف مورد أمر شراء {order.order_number}",
+                )
+                ERPAccountingBridge.on_purchase_order_financial_posted(order, user)
+            elif old_grand_total != order.grand_total or old_tax_amount != order.tax_amount:
+                ERPAccountingBridge.on_purchase_order_financial_delta(
+                    order,
+                    order.grand_total - old_grand_total,
+                    order.tax_amount - old_tax_amount,
+                    user,
+                )
         return order
 
     @classmethod

@@ -26,7 +26,7 @@ Strict Accounting Classification (Zero Double-Counting):
 Every source is independently gated by its module RBAC permission + `ScopeResolutionService`.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.core.paginator import Paginator
@@ -279,7 +279,7 @@ class FinancialDashboardService:
             if area_ids:
                 col_qs = col_qs.filter(Q(customer__area_id__in=area_ids) | Q(customer__area__parent_id__in=area_ids))
             if brick_ids:
-                col_qs = col_qs.filter(customer__area_id__in=brick_ids)
+                col_qs = col_qs.filter(Q(customer__brick_id__in=brick_ids) | Q(customer__area_id__in=brick_ids))
             if resp_ids:
                 col_qs = col_qs.filter(created_by_id__in=resp_ids)
             if vault_ids:
@@ -328,7 +328,7 @@ class FinancialDashboardService:
             if area_ids:
                 vp_qs = vp_qs.filter(Q(supplier__area_id__in=area_ids) | Q(supplier__area__parent_id__in=area_ids))
             if brick_ids:
-                vp_qs = vp_qs.filter(supplier__area_id__in=brick_ids)
+                vp_qs = vp_qs.filter(Q(supplier__brick_id__in=brick_ids) | Q(supplier__area_id__in=brick_ids))
             if resp_ids:
                 vp_qs = vp_qs.filter(created_by_id__in=resp_ids)
             if vault_ids:
@@ -451,7 +451,7 @@ class FinancialDashboardService:
             if area_ids:
                 ag_qs = ag_qs.filter(Q(customer__area_id__in=area_ids) | Q(customer__area__parent_id__in=area_ids))
             if brick_ids:
-                ag_qs = ag_qs.filter(customer__area_id__in=brick_ids)
+                ag_qs = ag_qs.filter(Q(customer__brick_id__in=brick_ids) | Q(customer__area_id__in=brick_ids))
             if resp_ids:
                 ag_qs = ag_qs.filter(created_by_id__in=resp_ids)
             if search:
@@ -528,7 +528,11 @@ class FinancialDashboardService:
                         'signed_amount': -d.amount,
                     })
 
-                # Non-cash payroll accruals in period (approved_at date in range)
+                tz = timezone.get_current_timezone()
+                sd_dt = timezone.make_aware(datetime.combine(sd, time.min), tz)
+                ed_dt_excl = timezone.make_aware(datetime.combine(ed + timedelta(days=1), time.min), tz)
+
+                # Non-cash payroll accruals in period (approved_at in range — avoids MySQL __date timezone table dependency)
                 scoped_entries = get_scoped_queryset(
                     PayrollEntry.objects.filter(
                         payroll_run__status__in=('approved', 'partially_paid', 'paid'),
@@ -540,8 +544,8 @@ class FinancialDashboardService:
                 if brick_ids:
                     scoped_entries = scoped_entries.filter(employee__brick_id__in=brick_ids)
                 non_cash_payroll_accruals = scoped_entries.filter(
-                    payroll_run__approved_at__date__gte=sd,
-                    payroll_run__approved_at__date__lte=ed,
+                    payroll_run__approved_at__gte=sd_dt,
+                    payroll_run__approved_at__lt=ed_dt_excl,
                 ).aggregate(t=Coalesce(Sum('gross_earnings'), ZERO))['t']
 
                 unpaid_payroll_liabilities = scoped_entries.filter(
@@ -554,11 +558,14 @@ class FinancialDashboardService:
                 )['t']
 
             if has_perm_or_admin(user, 'hr:advances/list'):
+                tz = timezone.get_current_timezone()
+                sd_dt = timezone.make_aware(datetime.combine(sd, time.min), tz)
+                ed_dt_excl = timezone.make_aware(datetime.combine(ed + timedelta(days=1), time.min), tz)
                 adv_qs = get_scoped_queryset(
                     EmployeeAdvance.objects.filter(
                         payout_mode='vault_disbursement',
-                        disbursed_at__date__gte=sd,
-                        disbursed_at__date__lte=ed,
+                        disbursed_at__gte=sd_dt,
+                        disbursed_at__lt=ed_dt_excl,
                     ).exclude(status__in=('pending', 'rejected', 'cancelled')).select_related('employee', 'employee__region', 'vault', 'created_by'),
                     user, 'employeeadvance', 'view',
                 )
@@ -574,10 +581,14 @@ class FinancialDashboardService:
                     adv_qs = adv_qs.filter(Q(advance_number__icontains=search) | Q(employee__full_name__icontains=search))
                 cash_out_advances = adv_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
+                # Aggregate trend_out across full queryset (not truncated [:150])
+                for dt_val, amt_val in adv_qs.values_list('disbursed_at', 'amount'):
+                    if dt_val and amt_val:
+                        d_key = timezone.localtime(dt_val).date().isoformat()
+                        trend_out[d_key] = trend_out.get(d_key, ZERO) + amt_val
+
                 for adv in adv_qs.order_by('-disbursed_at')[:150 if not include_all_rows_for_export else 2500]:
                     adv_dt = timezone.localtime(adv.disbursed_at).date()
-                    d_key = adv_dt.isoformat()
-                    trend_out[d_key] = trend_out.get(d_key, ZERO) + adv.amount
                     unified_rows.append({
                         'tx_date': adv_dt,
                         'source': 'payrolls',
@@ -594,24 +605,38 @@ class FinancialDashboardService:
                         'signed_amount': -adv.amount,
                     })
 
-                # Cash advance repayments (Actual Cash Inflow)
+                # Cash advance repayments (Actual Cash Inflow — exclude reversed vault transactions)
                 rep_tx_qs = get_scoped_queryset(
                     VaultTransaction.objects.filter(
                         reference_type='employee_advance_repayment',
                         transaction_type='inflow',
-                        created_at__date__gte=sd,
-                        created_at__date__lte=ed,
+                        is_reversed=False,
+                        created_at__gte=sd_dt,
+                        created_at__lt=ed_dt_excl,
                     ).select_related('vault', 'created_by'),
                     user, 'vaulttransaction', 'view',
                 )
                 if vault_ids:
                     rep_tx_qs = rep_tx_qs.filter(vault_id__in=vault_ids)
+                if resp_ids:
+                    rep_tx_qs = rep_tx_qs.filter(created_by_id__in=resp_ids)
+                if search:
+                    rep_tx_qs = rep_tx_qs.filter(description__icontains=search)
                 cash_in_advance_repayments = rep_tx_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+                for dt_val, amt_val in rep_tx_qs.values_list('created_at', 'amount'):
+                    if dt_val and amt_val:
+                        d_key = timezone.localtime(dt_val).date().isoformat()
+                        trend_in[d_key] = trend_in.get(d_key, ZERO) + amt_val
 
-                outstanding_advances = get_scoped_queryset(
-                    EmployeeAdvance.objects.filter(status__in=('approved', 'disbursed', 'partially_repaid')),
+                outstanding_adv_qs = get_scoped_queryset(
+                    EmployeeAdvance.objects.filter(status__in=('disbursed', 'partially_repaid')),
                     user, 'employeeadvance', 'view',
-                ).aggregate(t=Coalesce(Sum('remaining_amount'), ZERO))['t']
+                )
+                if area_ids:
+                    outstanding_adv_qs = outstanding_adv_qs.filter(employee__region_id__in=area_ids)
+                if brick_ids:
+                    outstanding_adv_qs = outstanding_adv_qs.filter(employee__brick_id__in=brick_ids)
+                outstanding_advances = outstanding_adv_qs.aggregate(t=Coalesce(Sum('remaining_amount'), ZERO))['t']
 
         # ── 6. CUSTOMER ACCOUNTS (Non-Cash Subledger Movements + Receivables) ────
         if 'customer_accounts' in active:
@@ -619,7 +644,7 @@ class FinancialDashboardService:
             if area_ids:
                 ca_qs = ca_qs.filter(Q(customer__area_id__in=area_ids) | Q(customer__area__parent_id__in=area_ids))
             if brick_ids:
-                ca_qs = ca_qs.filter(customer__area_id__in=brick_ids)
+                ca_qs = ca_qs.filter(Q(customer__brick_id__in=brick_ids) | Q(customer__area_id__in=brick_ids))
             outstanding_receivables = ca_qs.aggregate(t=Coalesce(Sum('current_balance'), ZERO))['t']
 
             ct_qs = get_scoped_queryset(
@@ -633,7 +658,7 @@ class FinancialDashboardService:
             if area_ids:
                 ct_qs = ct_qs.filter(Q(account__customer__area_id__in=area_ids) | Q(account__customer__area__parent_id__in=area_ids))
             if brick_ids:
-                ct_qs = ct_qs.filter(account__customer__area_id__in=brick_ids)
+                ct_qs = ct_qs.filter(Q(account__customer__brick_id__in=brick_ids) | Q(account__customer__area_id__in=brick_ids))
             if resp_ids:
                 ct_qs = ct_qs.filter(created_by_id__in=resp_ids)
             if search:
@@ -666,7 +691,7 @@ class FinancialDashboardService:
             if area_ids:
                 va_qs = va_qs.filter(Q(supplier__area_id__in=area_ids) | Q(supplier__area__parent_id__in=area_ids))
             if brick_ids:
-                va_qs = va_qs.filter(supplier__area_id__in=brick_ids)
+                va_qs = va_qs.filter(Q(supplier__brick_id__in=brick_ids) | Q(supplier__area_id__in=brick_ids))
             outstanding_payables = va_qs.aggregate(t=Coalesce(Sum('current_balance'), ZERO))['t']
 
             vt_qs = get_scoped_queryset(
@@ -680,7 +705,7 @@ class FinancialDashboardService:
             if area_ids:
                 vt_qs = vt_qs.filter(Q(account__supplier__area_id__in=area_ids) | Q(account__supplier__area__parent_id__in=area_ids))
             if brick_ids:
-                vt_qs = vt_qs.filter(account__supplier__area_id__in=brick_ids)
+                vt_qs = vt_qs.filter(Q(account__supplier__brick_id__in=brick_ids) | Q(account__supplier__area_id__in=brick_ids))
             if resp_ids:
                 vt_qs = vt_qs.filter(created_by_id__in=resp_ids)
             if search:

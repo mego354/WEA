@@ -489,6 +489,28 @@ class ScopeResolutionService:
 
         scope = cls.get_user_scope(user, module, scope_type)
 
+        # HR config & salary default models enforce explicit permission guards even when scope == 'all'
+        if m_name in (
+            'administration', 'department', 'jobtitle', 'companybranch',
+            'workschedule', 'leavetype', 'leaveentitlementrule', 'publicholiday',
+            'rolesalarydefault', 'rolesalestargetrule',
+            'companypolicycategory', 'companypolicyitem', 'companypolicyrevision',
+        ):
+            if scope_type == 'view':
+                if m_name == 'rolesalarydefault':
+                    if not (
+                        user.has_permission('settings:hr/manage')
+                        or user.has_permission('hr:employees/view_salary')
+                        or user.has_permission('hr:employees/edit_salary')
+                    ):
+                        return queryset.none()
+                return queryset
+            if m_name == 'rolesalestargetrule':
+                return queryset if user.has_permission('hr:targets/manage') else queryset.none()
+            if m_name in ('companypolicycategory', 'companypolicyitem', 'companypolicyrevision'):
+                return queryset if user.has_permission('hr:company_lists/manage') else queryset.none()
+            return queryset if user.has_permission('settings:hr/manage') else queryset.none()
+
         if scope == 'all':
             return queryset
 
@@ -1116,28 +1138,6 @@ class ScopeResolutionService:
             return queryset.filter(created_by=user)
 
         # 24. HR Models (OWN / BRICK / AREA + direct_manager hierarchy / ALL)
-        elif m_name in (
-            'administration', 'department', 'jobtitle', 'companybranch',
-            'workschedule', 'leavetype', 'leaveentitlementrule', 'publicholiday',
-            'rolesalarydefault', 'rolesalestargetrule',
-            'companypolicycategory', 'companypolicyitem', 'companypolicyrevision',
-        ):
-            if scope_type == 'view':
-                if m_name == 'rolesalarydefault':
-                    if not (
-                        user.has_permission('settings:hr/manage')
-                        or user.has_permission('hr:employees/view_salary')
-                        or user.has_permission('hr:employees/edit_salary')
-                    ):
-                        return queryset.none()
-                return queryset
-            # Manage scope on HR config models requires explicit admin/manage permission
-            if m_name == 'rolesalestargetrule':
-                return queryset if user.has_permission('hr:targets/manage') else queryset.none()
-            if m_name in ('companypolicycategory', 'companypolicyitem', 'companypolicyrevision'):
-                return queryset if user.has_permission('hr:company_lists/manage') else queryset.none()
-            return queryset if user.has_permission('settings:hr/manage') else queryset.none()
-
         elif m_name == 'employee':
             non_global_user_q = (
                 Q(region__isnull=True, brick__isnull=True, user__is_superuser=False)
