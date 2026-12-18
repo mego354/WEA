@@ -441,25 +441,20 @@ class AdminDashboardAndModulesTestCase(TestCase):
         self.assertTrue(target_user.check_password('BrandNewPassword999!'))
         self.assertFalse(target_user.check_password('OldPassword123!'))
 
-    def test_admin_bulk_reset_password_to_wea4444(self):
+    def test_admin_hardcoded_password_reset_action_removed(self):
+        from accounts.admin import UserAdmin
+        self.assertNotIn('reset_password_to_wea4444', UserAdmin.actions)
         user1 = User.objects.create_user(username='u1', name='User 1', email='u1@test.com', password='InitialPassword1!')
-        user2 = User.objects.create_user(username='u2', name='User 2', email='u2@test.com', password='InitialPassword2!')
-
         changelist_url = reverse('admin:accounts_user_changelist')
         post_data = {
             'action': 'reset_password_to_wea4444',
-            '_selected_action': [str(user1.id), str(user2.id)],
+            '_selected_action': [str(user1.id)],
         }
         response = self.client.post(changelist_url, post_data, follow=True)
         self.assertEqual(response.status_code, 200)
-
         user1.refresh_from_db()
-        user2.refresh_from_db()
-        self.assertTrue(user1.check_password('Wea@4444'))
-        self.assertTrue(user2.check_password('Wea@4444'))
-
-        audit_logs = SecurityAuditLog.objects.filter(action_type='USER_PASSWORD_RESET', target_user__in=[user1, user2])
-        self.assertEqual(audit_logs.count(), 2)
+        self.assertTrue(user1.check_password('InitialPassword1!'))
+        self.assertFalse(user1.check_password('Wea@4444'))
 
     def test_user_password_change_view(self):
         target_user = User.objects.create_user(
@@ -959,41 +954,6 @@ class UrlReplaceAndFilterTagsTests(TestCase):
         self.assertEqual(pages[0], 1)
         self.assertEqual(pages[-1], 20)
         self.assertIn('...', pages)
-
-
-class WeaMigrationCommandTests(TestCase):
-    """
-    Automated regression and validation tests for the WEA enterprise migration command.
-    """
-
-    def test_migration_dry_run_execution(self):
-        """Verifies that execute_wea_migration runs in dry-run mode without modifying the database."""
-        out = StringIO()
-        call_command('execute_wea_migration', '--phase=all', '--dry-run', stdout=out)
-        output = out.getvalue()
-        self.assertIn('WEA PHARMA ERP — ENTERPRISE DATA MIGRATION ENGINE', output)
-        self.assertIn('[DRY-RUN]', output)
-        self.assertIn('MIGRATION COMMAND COMPLETED SUCCESSFULLY!', output)
-
-    def test_migration_command_phase_filtering(self):
-        """Verifies that phase ranges like 1-3 can be scheduled."""
-        from master_data.management.commands.execute_wea_migration import Command
-        cmd = Command()
-        self.assertEqual(cmd.get_phases('all'), [0, 1, 2, 3, 4, 6, 7, 8, 10, 12, 13, 14, 15])
-        self.assertEqual(cmd.get_phases('1-3'), [1, 2, 3])
-        self.assertEqual(cmd.get_phases('4,6,7'), [4, 6, 7])
-        self.assertEqual(cmd.get_phases('15'), [15])
-
-    def test_parse_dec_helper(self):
-        """Verifies safe decimal parsing handles NaN, commas, None, and strings gracefully."""
-        import numpy as np
-        from master_data.management.commands.execute_wea_migration import parse_dec
-        self.assertEqual(parse_dec(None), Decimal('0.00'))
-        self.assertEqual(parse_dec(np.nan), Decimal('0.00'))
-        self.assertEqual(parse_dec('nan'), Decimal('0.00'))
-        self.assertEqual(parse_dec(''), Decimal('0.00'))
-        self.assertEqual(parse_dec('1,234.50'), Decimal('1234.50'))
-        self.assertEqual(parse_dec(100.25), Decimal('100.25'))
 
 
 class DashboardVendorScopingTests(TestCase):

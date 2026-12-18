@@ -103,13 +103,27 @@ class Phase1FinancialAndStorageTests(TestCase):
         self.assertEqual(resp.context["stats"]["total_count"], 1)
 
     def test_arch02_normal_collection_and_vendor_payment_clamp_overdue_and_due_this_month(self):
+        from sales.models import CustomerTransaction
         c_acc = CustomerAccount.get_or_create_for_customer(self.customer)
+        CustomerTransaction.objects.create(
+            account=c_acc,
+            transaction_type="debit",
+            reason="opening_balance",
+            transaction_date=timezone.localdate(),
+            debit=Decimal("1000.00"),
+            credit=Decimal("0.00"),
+            running_balance=Decimal("1000.00"),
+            description="رصيد افتتاحي للاختبار",
+            created_by=self.user,
+        )
         c_acc.current_balance = Decimal("1000.00")
         c_acc.overdue_balance = Decimal("600.00")
         c_acc.due_this_month_balance = Decimal("400.00")
         c_acc.save()
 
-        # Pay 700 -> remaining balance = 300 -> both overdue & due_this_month must clamp to <= 300
+        # Pay 700 -> remaining balance = 300. Under authoritative FIFO legacy-debt reduction
+        # (AGENTS.md Rule C.29 / Decision 3 Option C), unallocated collection reduces legacy
+        # overdue (600 -> 0) first, then the remaining 100 reduces due_this_month (400 -> 300).
         CollectionService.record_collection(
             customer=self.customer,
             vault=self.vault,
@@ -119,7 +133,7 @@ class Phase1FinancialAndStorageTests(TestCase):
         )
         c_acc.refresh_from_db()
         self.assertEqual(c_acc.current_balance, Decimal("300.00"))
-        self.assertEqual(c_acc.overdue_balance, Decimal("300.00"))
+        self.assertEqual(c_acc.overdue_balance, Decimal("0.00"))
         self.assertEqual(c_acc.due_this_month_balance, Decimal("300.00"))
 
         # Vendor account clamping

@@ -206,6 +206,7 @@ class Phase2ComprehensiveVerificationTests(TestCase):
             'date': tomorrow,
             'template_id': self.template.id,
             'contact_ids': [self.contact_cairo.id],
+            'notes': 'ملاحظات الخطة',
         }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
 
         self.assertEqual(res.status_code, 200)
@@ -237,6 +238,7 @@ class Phase2ComprehensiveVerificationTests(TestCase):
             'date': tomorrow.strftime('%Y-%m-%d'),
             'template_id': self.template.id,
             'contact_ids': [self.contact_cairo.id],
+            'notes': 'ملاحظات الخطة',
         }, HTTP_X_REQUESTED_WITH='XMLHttpRequest')
         self.assertEqual(res_bulk.status_code, 200)
         planned_visit = Visit.objects.get(id=res_bulk.json()['created_visit_ids'][0])

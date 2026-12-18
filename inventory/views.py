@@ -710,6 +710,9 @@ def inventory_memo_create(request):
             return render_memo_form_error("يرجى إضافة صنف واحد على الأقل.")
 
         try:
+            if request.FILES.getlist('attachments'):
+                from master_data.media_service import validate_attachments_from_request
+                validate_attachments_from_request(request)
             with db_transaction.atomic():
                 memo = InventoryMemoService.create_memo(
                     warehouse=warehouse,
@@ -719,9 +722,9 @@ def inventory_memo_create(request):
                     user=request.user,
                     notes=notes
                 )
-                if request.FILES.getlist('attachments'):
-                    from master_data.media_service import store_attachments_from_request_safe
-                    store_attachments_from_request_safe(memo, request)
+            if request.FILES.getlist('attachments'):
+                from master_data.media_service import store_attachments_from_request_safe
+                store_attachments_from_request_safe(memo, request)
 
             if submitted_token:
                 consumed_map = dict(request.session.get('inventory_memo_consumed', {}))

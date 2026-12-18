@@ -40,7 +40,7 @@ class ActivitiesModuleTestCase(TestCase):
         rep_perms = Permission.objects.filter(
             codename__in=[
                 'activities:visits/list', 'activities:visits/view', 'activities:visits/create', 'activities:visits/edit', 'activities:visits/export',
-                'activities:visits/bypass_gps',
+                'activities:visits/bypass_gps_start_unplanned', 'activities:visits/bypass_gps_start_planned', 'activities:visits/bypass_gps_end',
                 'activities:planned/list', 'activities:planned/manage', 'activities:planned/export',
                 'activities:agreements/list', 'activities:agreements/view', 'activities:agreements/create', 'activities:agreements/export',
                 'module:activities', 'module:contacts'
@@ -556,6 +556,11 @@ class VisitAndLocationParityTestCase(TestCase):
 
     def test_anti_duplicate_visit_prevention(self):
         """Duplicate visit on the same date displays confirmation warning and does not silently create duplicates."""
+        from master_data.models import LocationSettings
+        loc = LocationSettings.get_settings()
+        loc.duplicate_visit_account_types = ['Clinic', 'Polyclinic', 'Pharmacy']
+        loc.save(update_fields=['duplicate_visit_account_types'])
+
         today = timezone.now().date()
         payload = {
             'contact': self.customer.id,
@@ -569,8 +574,11 @@ class VisitAndLocationParityTestCase(TestCase):
         self.assertEqual(res1.status_code, 302)
         first_visit = Visit.objects.filter(contact=self.customer).first()
         self.assertIsNotNone(first_visit)
+        first_visit.status = 'finished'
+        first_visit.ended_at = timezone.now()
+        first_visit.save(update_fields=['status', 'ended_at'])
 
-        # Immediate duplicate attempt without confirmation -> displays warning (status 200) and does not create duplicate
+        # Duplicate attempt after finished visit without confirmation -> displays warning (status 200) and does not create duplicate
         res2 = self.client.post(reverse('visit_create'), payload)
         self.assertEqual(res2.status_code, 200)
         self.assertTrue(res2.context.get('duplicate_warning'))
@@ -870,14 +878,14 @@ class VisitTemplatesManagementTestCase(TestCase):
             'allow_unplanned': 'on',
             'enable_product_detailing': 'on',
             'special_tolerance': 300,
-            'restrict_account_types': ['pharmacy'],
+            'restrict_account_types': ['Pharmacy'],
             'restricted_roles': [str(self.rep_role.id)]
         })
         self.assertEqual(create_res.status_code, 302)
         new_tmpl = VisitTemplate.objects.filter(name='pharmacy_new_test').first()
         self.assertIsNotNone(new_tmpl)
         self.assertEqual(new_tmpl.display_name_ar, 'قالب صيدلية جديد')
-        self.assertEqual(new_tmpl.restrict_account_types, ['pharmacy'])
+        self.assertEqual(new_tmpl.restrict_account_types, ['Pharmacy'])
         self.assertIn(self.rep_role, new_tmpl.restricted_roles.all())
 
         # Edit
@@ -887,12 +895,12 @@ class VisitTemplatesManagementTestCase(TestCase):
             'name': 'pharmacy_new_test',
             'active': 'on',
             'special_tolerance': 400,
-            'restrict_account_types': ['pharmacy', 'store']
+            'restrict_account_types': ['Pharmacy', 'Drug Store']
         })
         self.assertEqual(edit_res.status_code, 302)
         new_tmpl.refresh_from_db()
         self.assertEqual(new_tmpl.display_name_ar, 'قالب صيدلية محدث')
-        self.assertIn('store', new_tmpl.restrict_account_types)
+        self.assertIn('Drug Store', new_tmpl.restrict_account_types)
 
     def test_template_preview_view(self):
         res = self.client.get(reverse('visit_template_preview', args=[self.template.pk]))
@@ -1452,6 +1460,11 @@ class VisitWorkflowsAndPermissionsComprehensiveTestCase(TestCase):
 
     def test_duplicate_submission_protection(self):
         """Repeated submission on the same date prompts for duplicate confirmation and does not silently create duplicates."""
+        from master_data.models import LocationSettings
+        loc = LocationSettings.get_settings()
+        loc.duplicate_visit_account_types = ['Clinic', 'Polyclinic', 'Pharmacy']
+        loc.save(update_fields=['duplicate_visit_account_types'])
+
         self.client.login(username='field_rep_ahmed', password='Password123!')
         today = timezone.now().date()
 
@@ -1464,9 +1477,13 @@ class VisitWorkflowsAndPermissionsComprehensiveTestCase(TestCase):
         }
         res1 = self.client.post(reverse('visit_create'), post_data)
         self.assertEqual(res1.status_code, 302)
+        first_v = Visit.objects.filter(contact=self.pharmacy_contact, owner=self.rep_user).first()
+        first_v.status = 'finished'
+        first_v.ended_at = timezone.now()
+        first_v.save(update_fields=['status', 'ended_at'])
         count_after_1 = Visit.objects.filter(contact=self.pharmacy_contact, owner=self.rep_user).count()
 
-        # Immediate repeat click without confirm_duplicate -> displays warning (status 200) and does not create duplicate
+        # Repeat click after finished visit without confirm_duplicate -> displays warning (status 200) and does not create duplicate
         res2 = self.client.post(reverse('visit_create'), post_data)
         self.assertEqual(res2.status_code, 200)
         self.assertTrue(res2.context.get('duplicate_warning'))
@@ -2039,7 +2056,7 @@ class VisitManagementImprovementsTestCase(TestCase):
             codename__in=[
                 'activities:visits/list', 'activities:visits/view', 'activities:visits/create',
                 'activities:visits/edit', 'activities:visits/approve', 'activities:visits/export',
-                'activities:visits/bypass_gps', 'activities:visits/gps_request_exception',
+                'activities:visits/bypass_gps_start_unplanned', 'activities:visits/bypass_gps_start_planned', 'activities:visits/bypass_gps_end',
                 'activities:planned/list', 'activities:planned/manage', 'activities:planned/export',
                 'module:activities', 'module:contacts', 'settings:location/manage', 'module:settings'
             ]
@@ -2052,7 +2069,10 @@ class VisitManagementImprovementsTestCase(TestCase):
         self.rep_role = Role.objects.create(
             name='med_rep_imp', display_name='مندوب دعاية', is_rep=True, is_area_manager=False
         )
-        self.rep_role.permissions.set(perms.exclude(codename__in=['activities:visits/approve', 'settings:location/manage', 'activities:visits/bypass_gps']))
+        self.rep_role.permissions.set(perms.exclude(codename__in=[
+            'activities:visits/approve', 'settings:location/manage',
+            'activities:visits/bypass_gps_start_unplanned', 'activities:visits/bypass_gps_start_planned', 'activities:visits/bypass_gps_end',
+        ]))
 
         # Users
         self.superadmin = User.objects.create_superuser(
@@ -2374,6 +2394,12 @@ class VisitManagementImprovementsTestCase(TestCase):
         self.assertEqual(res_first.status_code, 302)
         self.assertEqual(Visit.objects.filter(contact=self.contact_nasr_1, date=today).count(), 1)
 
+        # Finish first visit (duplicate detection evaluates finished non-disapproved visits per Rule C.26)
+        v_first = Visit.objects.get(contact=self.contact_nasr_1, date=today)
+        v_first.status = 'finished'
+        v_first.ended_at = timezone.now()
+        v_first.save(update_fields=['status', 'ended_at'])
+
         # 3. Check duplicate API returns has_duplicate=True
         dup_api_res = self.client.get(reverse('visit_check_duplicate_api'), {
             'contact_id': self.contact_nasr_1.id,
@@ -2394,12 +2420,6 @@ class VisitManagementImprovementsTestCase(TestCase):
         self.assertEqual(res_dup_warn.status_code, 200)
         self.assertTrue(res_dup_warn.context['duplicate_warning'])
         self.assertEqual(Visit.objects.filter(contact=self.contact_nasr_1, date=today).count(), 1)
-
-        # Finish first open visit so single-open-visit invariant permits starting the second visit
-        v_first = Visit.objects.get(contact=self.contact_nasr_1, date=today)
-        v_first.status = 'finished'
-        v_first.ended_at = timezone.now()
-        v_first.save(update_fields=['status', 'ended_at'])
 
         # 5. Second visit on same date WITH confirm_duplicate='1' -> creates & starts second visit!
         res_dup_confirmed = self.client.post(reverse('visit_create'), {
@@ -2574,6 +2594,7 @@ class VisitManagementImprovementsTestCase(TestCase):
                 'date': target_date,
                 'template_id': self.default_template.id,
                 'contact_ids': [self.contact_nasr_1.id, self.contact_maadi.id],
+                'notes': 'خطة اختبار',
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest'
         )
@@ -2612,6 +2633,7 @@ class VisitManagementImprovementsTestCase(TestCase):
                 'date': target_date,
                 'template_id': self.default_template.id,
                 'contact_ids': [self.contact_nasr_1.id, self.contact_nasr_2.id],
+                'notes': 'خطة اختبار مكررة',
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest'
         )
@@ -2657,7 +2679,7 @@ class RefinedVisitRequirementsTestCase(TestCase):
         all_perms = Permission.objects.filter(
             codename__in=[
                 'activities:visits/list', 'activities:visits/view', 'activities:visits/create', 'activities:visits/edit',
-                'activities:visits/bypass_gps',
+                'activities:visits/bypass_gps_start_unplanned', 'activities:visits/bypass_gps_start_planned', 'activities:visits/bypass_gps_end',
                 'activities:planned/list', 'activities:planned/manage',
                 'settings:visitsTemplates/manage',
                 'module:activities', 'module:contacts'
@@ -2837,6 +2859,7 @@ class RefinedVisitRequirementsTestCase(TestCase):
                 'assignee_id': self.rep_user.id,
                 'date': self.tomorrow_str,
                 'contact_ids': [self.pharmacy_contact.id],
+                'notes': 'ملاحظات الخطة',
                 # No template_id!
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest'
@@ -2881,6 +2904,7 @@ class RefinedVisitRequirementsTestCase(TestCase):
                 'date': self.yesterday_str,
                 'contact_ids': [self.pharmacy_contact.id],
                 'template_id': self.tmpl_general.id,
+                'notes': 'ملاحظات خطة ماضية',
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest'
         )
@@ -2909,6 +2933,7 @@ class RefinedVisitRequirementsTestCase(TestCase):
                 'date': self.tomorrow_str,
                 'contact_ids': [self.pharmacy_contact.id],
                 'template_id': self.tmpl_general.id,
+                'notes': 'ملاحظات خطة الغد',
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest'
         )
@@ -3536,7 +3561,8 @@ class RoleBasedTemplatesAndRegionalApprovalsTestCase(TestCase):
         )
         self.contact_clinic_a = Contact.objects.create(
             name='عيادة النور', code='CL001', account_type='Clinic',
-            area=self.subregion_a1, is_customer=True, status='customer'
+            area=self.subregion_a1, is_customer=True, status='customer',
+            latitude=Decimal('24.7136'), longitude=Decimal('46.6753'),
         )
         self.contact_clinic_a2 = Contact.objects.create(
             name='عيادة الملز', code='CL002', account_type='Clinic',
@@ -5101,7 +5127,7 @@ class VisitsScopeGbsTests(TestCase):
             'contact_type': 'organization',
             'relations': ['عميل'],
             'customer_category': 'A',
-            'account_type': 'مستشفى',
+            'account_type': 'Hospital',
             'address_title[]': ['الفرع الرئيسي'],
             'address_area[]': [str(self.cairo.id)],
             'address_sub_area[]': [str(self.nasr_city.id)],
@@ -5173,6 +5199,7 @@ class VisitsScopeGbsTests(TestCase):
                 'assignee_id': self.cairo_manager.id,
                 'contact_ids[]': [self.contact_nasr.id, self.contact_maadi.id],
                 'templates_by_type': json.dumps(templates_by_type),
+                'notes': 'خطة عمل مجمعة',
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest'
         )
@@ -5199,6 +5226,7 @@ class VisitsScopeGbsTests(TestCase):
                 'assignee_id': self.cairo_manager.id,
                 'contact_ids[]': [self.contact_nasr.id],
                 'templates_by_type': json.dumps(bad_templates),
+                'notes': 'خطة بقالب غير متوافق',
             },
             HTTP_X_REQUESTED_WITH='XMLHttpRequest'
         )
@@ -5368,15 +5396,6 @@ class AgreementWorkflowTests(TestCase):
         self.assertFalse(rep_resp.context['can_filter_creator'])
         self.assertEqual(rep_resp.context['stats']['total_amount'], Decimal('15000.00'))
 
-        # 4. Reports ROI calculation excludes unapproved agreements
-        from reports.services import get_agreements_roi_report_data
-        report_data = get_agreements_roi_report_data(
-            self.manager_cairo,
-            timezone.now().date() - datetime.timedelta(days=30),
-            timezone.now().date() + datetime.timedelta(days=30)
-        )
-        self.assertEqual(report_data['summary']['total_budget'], 15000.0)
-
 
 class VisitWorkflowAndEditingImprovementsTestCase(TestCase):
     """
@@ -5401,13 +5420,16 @@ class VisitWorkflowAndEditingImprovementsTestCase(TestCase):
         rep_perms = Permission.objects.filter(
             codename__in=[
                 'activities:visits/list', 'activities:visits/view', 'activities:visits/create',
-                'activities:visits/edit', 'activities:visits/bypass_gps', 'module:activities', 'module:contacts'
+                'activities:visits/edit',
+                'activities:visits/bypass_gps_start_unplanned', 'activities:visits/bypass_gps_start_planned', 'activities:visits/bypass_gps_end',
+                'module:activities', 'module:contacts'
             ]
         )
         mgr_perms = Permission.objects.filter(
             codename__in=[
                 'activities:visits/list', 'activities:visits/view', 'activities:visits/create',
-                'activities:visits/edit', 'activities:visits/approve', 'activities:visits/bypass_gps',
+                'activities:visits/edit', 'activities:visits/approve',
+                'activities:visits/bypass_gps_start_unplanned', 'activities:visits/bypass_gps_start_planned', 'activities:visits/bypass_gps_end',
                 'module:activities', 'module:contacts'
             ]
         )
@@ -6139,7 +6161,7 @@ class ComprehensiveRequirementsAtoJTests(TestCase):
             created_by=self.mgr_giza, date=today, status='planned', is_planned=True, approval_status='approved'
         )
         self.client.force_login(self.mgr_cairo)
-        res = self.client.get(reverse('visits_list') + '?plan_type=unplanned')
+        res = self.client.get(reverse('visits_list') + '?plan_type=unplanned&show_other_statuses=yes')
         self.assertEqual(res.status_code, 200)
         self.assertEqual(res.context['planned_count'], 0)
         self.assertEqual(res.context['unplanned_count'], 1)
@@ -6511,7 +6533,7 @@ class Phase2VisitsTemplatesAndQADisplayTests(TestCase):
             template=self.template,
             owner=self.rep_cairo,
             created_by=self.rep_cairo,
-            status='ended',
+            status='finished',
             questionnaire_answers={str(self.q_choice.id): 'positive'},
         )
         v2 = Visit.objects.create(

@@ -507,10 +507,10 @@ class Phase21SecurityPermissionsScopeTests(TestCase):
         self.assertEqual(SecurityAuditLog.objects.count(), audits_before)
         self.assertEqual(InventoryStock.objects.get(warehouse=self.wh_main, product=self.product).qty_on_hand, Decimal('10.00'))
 
-        # 2. Failure during attachment upload inside inventory_memo_create -> full rollback
+        # 2. Failure during pre-commit attachment validation in inventory_memo_create -> HTTP 400 + zero DB writes
         self.client.force_login(self.accountant)
         fake_file = SimpleUploadedFile('receipt.pdf', b'%PDF-1.4 test', content_type='application/pdf')
-        with patch('master_data.media_service.store_attachments_from_request', side_effect=ValidationError('فشل تخزين المرفق')):
+        with patch('master_data.media_service.validate_attachments_from_request', side_effect=ValidationError('مرفق غير صالح')):
             res = self.client.post(reverse('inventory_memo_create'), {
                 'memo_type': 'inward',
                 'warehouse': str(self.wh_main.pk),
@@ -523,3 +523,19 @@ class Phase21SecurityPermissionsScopeTests(TestCase):
         self.assertEqual(res.status_code, 400)
         self.assertEqual(InventoryMemo.objects.count(), memos_before)
         self.assertEqual(InventoryStock.objects.get(warehouse=self.wh_main, product=self.product).qty_on_hand, Decimal('10.00'))
+
+        # 3. Post-commit R2 storage failure -> memo commits safely (302) with safe-storage warning
+        fake_file2 = SimpleUploadedFile('receipt2.pdf', b'%PDF-1.4 test', content_type='application/pdf')
+        with patch('master_data.media_service.store_attachments_from_request', side_effect=ValidationError('فشل تخزين المرفق')):
+            res2 = self.client.post(reverse('inventory_memo_create'), {
+                'memo_type': 'inward',
+                'warehouse': str(self.wh_main.pk),
+                'statement': 'حركة ناجحة رغم تحذير المرفق',
+                'product_id[]': [str(self.product.pk)],
+                'quantity[]': ['5'],
+                'unit_cost[]': ['60.00'],
+                'attachments': [fake_file2],
+            })
+        self.assertEqual(res2.status_code, 302)
+        self.assertEqual(InventoryMemo.objects.count(), memos_before + 1)
+        self.assertEqual(InventoryStock.objects.get(warehouse=self.wh_main, product=self.product).qty_on_hand, Decimal('15.00'))
