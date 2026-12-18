@@ -61,6 +61,7 @@ from hr.models import (
     EmployeeBranchHistory,
     EmployeeDocument,
     EmployeeIncentiveAward,
+    EmployeeStatusHistory,
     HRSettings,
     JobTitle,
     LeaveBalance,
@@ -272,6 +273,16 @@ def employee_detail(request, pk):
         )
         target_row = t_calc['rows'][0] if t_calc['rows'] else None
 
+    branch_history_list = list(emp.branch_history.select_related('previous_branch', 'new_branch', 'changed_by')[:20])
+    active_branches_list = list(CompanyBranch.objects.filter(is_active=True).order_by('name')) if (can_edit_emp or can_change_branch) else []
+    history_branches_list = list(active_branches_list)
+    if can_change_branch:
+        active_br_ids = {b.pk for b in history_branches_list}
+        for bh in branch_history_list:
+            if bh.new_branch_id and bh.new_branch_id not in active_br_ids:
+                history_branches_list.append(bh.new_branch)
+                active_br_ids.add(bh.new_branch_id)
+
     context = {
         'emp': emp,
         'tab': tab,
@@ -296,24 +307,25 @@ def employee_detail(request, pk):
         'can_approve_leave': can_approve_leave,
         'service_years': LeaveService.get_service_years(emp, today),
         'leave_types': LeaveType.objects.filter(is_active=True).select_related('deducts_from_parent_type'),
-        'documents': emp.documents.filter(is_archived=False) if can_view_docs else [],
-        'leave_balances': emp.leave_balances.filter(year=cur_year).select_related('leave_type', 'applied_rule'),
-        'leave_requests': emp.leave_requests.select_related('leave_type', 'approved_by')[:30],
-        'attendance_records': emp.attendance_records.select_related('check_in_branch', 'check_out_branch', 'assigned_branch_snapshot')[:31],
-        'attendance_exceptions': emp.attendance_exceptions.select_related('nearest_branch', 'reviewed_by')[:15],
+        'documents': emp.documents.filter(is_archived=False).select_related('uploaded_by') if can_view_docs else [],
+        'leave_balances': emp.leave_balances.filter(year=cur_year).select_related('leave_type', 'applied_rule') if tab == 'leaves' else [],
+        'leave_requests': emp.leave_requests.select_related('leave_type', 'approved_by')[:30] if tab == 'leaves' else [],
+        'attendance_records': emp.attendance_records.select_related('check_in_branch', 'check_out_branch', 'assigned_branch_snapshot')[:31] if tab in ('attendance', 'meetings') else [],
+        'attendance_exceptions': emp.attendance_exceptions.select_related('nearest_branch', 'reviewed_by')[:15] if tab in ('attendance', 'meetings') else [],
         'assigned_branches': emp.branch_assignments.select_related('branch').all(),
-        'branch_history': emp.branch_history.select_related('previous_branch', 'new_branch', 'changed_by')[:20],
-        'all_branches': CompanyBranch.objects.filter(is_active=True).order_by('name') if (can_edit_emp or can_change_branch) else [],
-        'meeting_attendances': MeetingAttendance.objects.filter(employee=emp).select_related('meeting', 'meeting__branch').order_by('-meeting__meeting_date', '-meeting__start_time')[:20],
-        'salary_history': emp.salary_history.all()[:20] if can_view_salary else [],
-        'payroll_entries': emp.payroll_entries.select_related('payroll_run')[:12] if can_view_salary else [],
-        'advances': emp.advances.all()[:15] if (can_view_salary or is_self) else [],
-        'adjustments': emp.adjustments.select_related('created_by', 'approved_by', 'payroll_entry__payroll_run')[:20] if (can_view_salary or is_self or can_create_adjustment) else [],
-        'incentive_awards': emp.incentive_awards.select_related('target_rule', 'payroll_entry__payroll_run')[:15] if can_view_targets else [],
+        'branch_history': branch_history_list,
+        'all_branches': active_branches_list,
+        'history_branches': history_branches_list,
+        'meeting_attendances': MeetingAttendance.objects.filter(employee=emp).select_related('meeting', 'meeting__branch').order_by('-meeting__meeting_date', '-meeting__start_time')[:20] if tab in ('attendance', 'meetings') else [],
+        'salary_history': emp.salary_history.select_related('changed_by')[:20] if (can_view_salary and tab in ('financials', 'finance')) else [],
+        'payroll_entries': emp.payroll_entries.select_related('payroll_run')[:12] if (can_view_salary and tab in ('financials', 'finance')) else [],
+        'advances': emp.advances.all()[:15] if ((can_view_salary or is_self) and tab in ('financials', 'finance')) else [],
+        'adjustments': emp.adjustments.select_related('created_by', 'approved_by', 'payroll_entry__payroll_run')[:20] if ((can_view_salary or is_self or can_create_adjustment) and tab in ('financials', 'finance')) else [],
+        'incentive_awards': emp.incentive_awards.select_related('target_rule', 'payroll_entry__payroll_run')[:15] if (can_view_targets and tab == 'targets') else [],
         'target_row': target_row,
         'status_history': emp.status_history.select_related('changed_by')[:20],
         'schedule_history': emp.schedule_history.select_related('schedule', 'assigned_by')[:20],
-        'work_schedules': WorkSchedule.objects.filter(is_active=True).order_by('-is_default', 'name'),
+        'work_schedules': WorkSchedule.objects.filter(is_active=True).order_by('-is_default', 'name') if can_edit_emp else [],
         'clearance': EmployeeService.get_offboarding_clearance_checklist(emp) if (can_change_status or can_view_salary) else None,
         'document_types': EmployeeDocument.DOCUMENT_TYPES,
         'status_choices': Employee.STATUS_CHOICES,
@@ -458,6 +470,37 @@ def employee_change_branch(request, pk):
             request=request,
         )
         messages.success(request, f"تم تغيير فرع الموظف ({emp.full_name}) إلى ({br.name}) مع حفظ السجل التاريخي.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return _safe_redirect(request, next_url, 'hr_employee_detail', pk=emp.pk)
+
+
+@require_POST
+@require_permission('hr:employees/change_branch')
+def employee_branch_history_edit(request, pk, hist_id):
+    scoped = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
+    emp = get_object_or_404(scoped, pk=pk)
+    get_object_or_404(EmployeeBranchHistory, pk=hist_id, employee=emp)
+    next_url = request.POST.get('next') or f"{reverse('hr_employee_detail', args=[emp.pk])}?tab=profile"
+    try:
+        br_id = (request.POST.get('new_branch') or '').strip()
+        if not br_id.isdigit():
+            raise ValidationError("يرجى اختيار فرع صالح.")
+        br = get_object_or_404(CompanyBranch, pk=int(br_id))
+        eff_raw = (request.POST.get('effective_date') or '').strip()
+        if not eff_raw:
+            raise ValidationError("تاريخ السريان مطلوب.")
+        eff_date = date.fromisoformat(eff_raw)
+        EmployeeService.update_branch_history(
+            emp,
+            hist_id,
+            actor=request.user,
+            new_branch=br,
+            effective_date=eff_date,
+            reason=request.POST.get('reason', ''),
+            request=request,
+        )
+        messages.success(request, "تم تحديث سجل تنقل الفرع بنجاح.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return _safe_redirect(request, next_url, 'hr_employee_detail', pk=emp.pk)
@@ -833,6 +876,33 @@ def employee_change_status(request, pk):
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return redirect('hr_employee_detail', pk=emp.pk)
+
+
+@require_POST
+@require_permission('hr:employees/change_status')
+def employee_status_history_edit(request, pk, hist_id):
+    scoped = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
+    emp = get_object_or_404(scoped, pk=pk)
+    get_object_or_404(EmployeeStatusHistory, pk=hist_id, employee=emp)
+    next_url = request.POST.get('next') or f"{reverse('hr_employee_detail', args=[emp.pk])}?tab=profile"
+    try:
+        eff_raw = (request.POST.get('effective_date') or '').strip()
+        if not eff_raw:
+            raise ValidationError("تاريخ السريان مطلوب.")
+        eff_date = date.fromisoformat(eff_raw)
+        EmployeeService.update_status_history(
+            emp,
+            hist_id,
+            actor=request.user,
+            new_status=(request.POST.get('new_status') or '').strip(),
+            effective_date=eff_date,
+            reason=request.POST.get('reason', ''),
+            request=request,
+        )
+        messages.success(request, "تم تحديث سجل الحالة الوظيفية بنجاح.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return _safe_redirect(request, next_url, 'hr_employee_detail', pk=emp.pk)
 
 
 @require_POST

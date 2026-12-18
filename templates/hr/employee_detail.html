@@ -116,11 +116,30 @@
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل تنقلات الفروع</div>
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">من فرع</th><th class="p-2.5">إلى فرع</th><th class="p-2.5">السبب</th></tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">من فرع</th><th class="p-2.5">إلى فرع</th><th class="p-2.5">السبب</th>{% if can_change_branch %}<th class="p-2.5 text-center">إجراء</th>{% endif %}</tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for bh in branch_history %}
-          <tr><td class="p-2.5 font-mono">{{ bh.effective_date }}</td><td class="p-2.5">{{ bh.previous_branch.name|default:'-' }}</td><td class="p-2.5 font-bold text-brand-700">{{ bh.new_branch.name|default:'-' }}</td><td class="p-2.5">{{ bh.reason|default:'-' }}</td></tr>
-          {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تنقلات فروع مسجلة</td></tr>{% endfor %}
+          <tr>
+            <td class="p-2.5 font-mono whitespace-nowrap" dir="ltr">{{ bh.effective_date|date:'Y-m-d' }}</td>
+            <td class="p-2.5">{{ bh.previous_branch.name|default:'-' }}</td>
+            <td class="p-2.5 font-bold text-brand-700">{{ bh.new_branch.name|default:'-' }}</td>
+            <td class="p-2.5">{{ bh.reason|default:'-' }}</td>
+            {% if can_change_branch %}
+            <td class="p-2.5 text-center whitespace-nowrap">
+              <button type="button"
+                      onclick="openEditBranchHistoryModal(this)"
+                      data-action="{% url 'hr_employee_branch_history_edit' emp.pk bh.pk %}"
+                      data-branch-id="{{ bh.new_branch_id|default:'' }}"
+                      data-effective-date="{{ bh.effective_date|date:'Y-m-d' }}"
+                      data-reason="{{ bh.reason|default:'' }}"
+                      class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 hover:border-brand-400 hover:text-brand-700 text-slate-600 text-[11px] font-bold transition-colors">
+                <span class="material-symbols-outlined text-sm">edit</span>
+                <span>تعديل</span>
+              </button>
+            </td>
+            {% endif %}
+          </tr>
+          {% empty %}<tr><td colspan="{% if can_change_branch %}5{% else %}4{% endif %}" class="p-4 text-center text-slate-400">لا توجد تنقلات فروع مسجلة</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
@@ -157,11 +176,30 @@
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل تغييرات الحالة الوظيفية</div>
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">من</th><th class="p-2.5">إلى</th><th class="p-2.5">السبب</th></tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">من</th><th class="p-2.5">إلى</th><th class="p-2.5">السبب</th>{% if can_change_status %}<th class="p-2.5 text-center">إجراء</th>{% endif %}</tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for h in status_history %}
-          <tr><td class="p-2.5 font-mono">{{ h.effective_date }}</td><td class="p-2.5">{{ h.get_previous_status_display }}</td><td class="p-2.5 font-bold">{{ h.get_new_status_display }}</td><td class="p-2.5">{{ h.reason|default:'-' }}</td></tr>
-          {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تغييرات حالة</td></tr>{% endfor %}
+          <tr>
+            <td class="p-2.5 font-mono whitespace-nowrap" dir="ltr">{{ h.effective_date|date:'Y-m-d' }}</td>
+            <td class="p-2.5">{{ h.get_previous_status_display }}</td>
+            <td class="p-2.5 font-bold">{{ h.get_new_status_display }}</td>
+            <td class="p-2.5">{{ h.reason|default:'-' }}</td>
+            {% if can_change_status %}
+            <td class="p-2.5 text-center whitespace-nowrap">
+              <button type="button"
+                      onclick="openEditStatusHistoryModal(this)"
+                      data-action="{% url 'hr_employee_status_history_edit' emp.pk h.pk %}"
+                      data-status="{{ h.new_status }}"
+                      data-effective-date="{{ h.effective_date|date:'Y-m-d' }}"
+                      data-reason="{{ h.reason|default:'' }}"
+                      class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 hover:border-brand-400 hover:text-brand-700 text-slate-600 text-[11px] font-bold transition-colors">
+                <span class="material-symbols-outlined text-sm">edit</span>
+                <span>تعديل</span>
+              </button>
+            </td>
+            {% endif %}
+          </tr>
+          {% empty %}<tr><td colspan="{% if can_change_status %}5{% else %}4{% endif %}" class="p-4 text-center text-slate-400">لا توجد تغييرات حالة</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
@@ -412,6 +450,76 @@
     </form>
   </div>
 </div>
+
+<div id="editBranchHistoryModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="editBranchHistTitle">
+  <div class="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 space-y-3 shadow-xl text-xs" onclick="event.stopPropagation()">
+    <div class="flex justify-between items-center border-b pb-2">
+      <h3 id="editBranchHistTitle" class="font-extrabold text-sm text-slate-900">تعديل سجل تنقل فرع</h3>
+      <button type="button" onclick="document.getElementById('editBranchHistoryModal').classList.add('hidden')" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 material-symbols-outlined text-lg">close</button>
+    </div>
+    <form id="editBranchHistoryForm" method="post" action="" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=profile">
+      <div>
+        <label class="mat-like-label">الفرع الجديد <span class="text-rose-500">*</span></label>
+        <select name="new_branch" id="editBranchHistBranch" required class="mat-like-control">
+          {% for br in history_branches %}<option value="{{ br.id }}">{{ br.name }} ({{ br.code }}){% if not br.is_active %} [غير نشط]{% endif %}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">تاريخ السريان <span class="text-rose-500">*</span></label>
+        <input type="date" name="effective_date" id="editBranchHistDate" required dir="ltr" class="mat-like-control">
+      </div>
+      <div>
+        <label class="mat-like-label">السبب / الملاحظات</label>
+        <input type="text" name="reason" id="editBranchHistReason" maxlength="255" placeholder="سبب النقل..." class="mat-like-control">
+      </div>
+      <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+        لا يؤثر هذا التعديل على لقطات الفروع التاريخية في سجلات الحضور أو المرتبات السابقة.
+      </div>
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="document.getElementById('editBranchHistoryModal').classList.add('hidden')" class="px-3 py-1.5 rounded-lg border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-bold">حفظ التعديل</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_change_status %}
+<div id="editStatusHistoryModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" aria-labelledby="editStatusHistTitle">
+  <div class="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 space-y-3 shadow-xl text-xs" onclick="event.stopPropagation()">
+    <div class="flex justify-between items-center border-b pb-2">
+      <h3 id="editStatusHistTitle" class="font-extrabold text-sm text-slate-900">تعديل سجل الحالة الوظيفية</h3>
+      <button type="button" onclick="document.getElementById('editStatusHistoryModal').classList.add('hidden')" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 material-symbols-outlined text-lg">close</button>
+    </div>
+    <form id="editStatusHistoryForm" method="post" action="" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=profile">
+      <div>
+        <label class="mat-like-label">الحالة الناتجة <span class="text-rose-500">*</span></label>
+        <select name="new_status" id="editStatusHistStatus" required class="mat-like-control">
+          {% for v, l in status_choices %}<option value="{{ v }}">{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">تاريخ السريان <span class="text-rose-500">*</span></label>
+        <input type="date" name="effective_date" id="editStatusHistDate" required dir="ltr" class="mat-like-control">
+      </div>
+      <div>
+        <label class="mat-like-label">السبب (إلزامي للاستقالة والفصل)</label>
+        <textarea name="reason" id="editStatusHistReason" rows="2" placeholder="سبب التغيير..." class="mat-like-control"></textarea>
+      </div>
+      <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] text-slate-600">
+        يُحفظ هذا التعديل في سجل التدقيق الأمني ولا يغيّر حالة تفعيل حساب دخول المستخدم (ERP) تلقائياً.
+      </div>
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="document.getElementById('editStatusHistoryModal').classList.add('hidden')" class="px-3 py-1.5 rounded-lg border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-600 hover:bg-brand-700 text-white font-bold">حفظ التعديل</button>
+      </div>
+    </form>
+  </div>
+</div>
 {% endif %}
 
 {% if can_edit_emp %}
@@ -603,4 +711,32 @@ function refreshEmpLeavePreview() {
 }
 </script>
 {% endif %}
+<script>
+function openEditBranchHistoryModal(btn) {
+  const modal = document.getElementById('editBranchHistoryModal');
+  const form = document.getElementById('editBranchHistoryForm');
+  if (!modal || !form || !btn) return;
+  form.action = btn.dataset.action || '';
+  const brSel = document.getElementById('editBranchHistBranch');
+  const dtInp = document.getElementById('editBranchHistDate');
+  const rsInp = document.getElementById('editBranchHistReason');
+  if (brSel) brSel.value = btn.dataset.branchId || '';
+  if (dtInp) dtInp.value = btn.dataset.effectiveDate || '';
+  if (rsInp) rsInp.value = btn.dataset.reason || '';
+  modal.classList.remove('hidden');
+}
+function openEditStatusHistoryModal(btn) {
+  const modal = document.getElementById('editStatusHistoryModal');
+  const form = document.getElementById('editStatusHistoryForm');
+  if (!modal || !form || !btn) return;
+  form.action = btn.dataset.action || '';
+  const stSel = document.getElementById('editStatusHistStatus');
+  const dtInp = document.getElementById('editStatusHistDate');
+  const rsInp = document.getElementById('editStatusHistReason');
+  if (stSel) stSel.value = btn.dataset.status || '';
+  if (dtInp) dtInp.value = btn.dataset.effectiveDate || '';
+  if (rsInp) rsInp.value = btn.dataset.reason || '';
+  modal.classList.remove('hidden');
+}
+</script>
 {% endblock %}
