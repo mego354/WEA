@@ -315,6 +315,36 @@
             border-color: #27bebe;
             box-shadow: 0 0 0 2px rgba(39, 190, 190, 0.2);
         }
+        /* Mobile-resilient native date/time/month inputs (iOS Safari, Android Chrome, RTL flex/grid) */
+        input[type="date"],
+        input[type="time"],
+        input[type="month"] {
+            min-width: 0;
+            max-width: 100%;
+            box-sizing: border-box;
+            -webkit-appearance: none;
+            appearance: none;
+            min-height: 40px;
+        }
+        input[type="date"].mat-like-control,
+        input[type="time"].mat-like-control,
+        input[type="month"].mat-like-control {
+            display: flex;
+            align-items: center;
+        }
+        input[type="date"]::-webkit-date-and-time-value,
+        input[type="time"]::-webkit-date-and-time-value,
+        input[type="month"]::-webkit-date-and-time-value {
+            text-align: right;
+            min-height: 1.25em;
+        }
+        @media (max-width: 639px) {
+            input[type="date"],
+            input[type="time"],
+            input[type="month"] {
+                font-size: 16px;
+            }
+        }
         .dir-ltr {
             direction: ltr;
             unicode-bidi: isolate;

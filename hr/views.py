@@ -925,11 +925,11 @@ def employee_document_upload(request, pk):
             emp,
             uploaded_file=uploaded_file,
             document_type=doc_type,
-            title=request.POST.get('title', uploaded_file.name),
+            title=(request.POST.get('title') or '').strip(),
             actor=request.user,
             issue_date=date.fromisoformat(request.POST['issue_date']) if request.POST.get('issue_date') else None,
             expiry_date=date.fromisoformat(request.POST['expiry_date']) if request.POST.get('expiry_date') else None,
-            notes=request.POST.get('notes', ''),
+            notes=(request.POST.get('notes') or '').strip(),
             replace_document=replace_doc,
             request=request,
         )

@@ -374,3 +374,43 @@ test('flash/torch control shows only when supported, toggles torch constraint, a
     await envNoTorch.api.openCameraModal({});
     assert.equal(envNoTorch.elementsById['erp-cam-flash-btn'].classList.contains('hidden'), true);
 });
+
+test('single-file employee document uploader replaces file on camera capture and clears cleanly on modal close', async () => {
+    const mock = makeMockStream();
+    const env = createBrowserEnv({ getUserMediaImpl: async () => mock.stream });
+
+    const root = new env.MockElement('form');
+    const primary = new env.MockElement('input');
+    primary.multiple = false;
+    primary.setAttribute('name', 'file');
+    const camTrigger = new env.MockElement('button');
+    const camFallback = new env.MockElement('input');
+    const previewList = new env.MockElement('div');
+    root.querySelector = (sel) => {
+        if (sel === '[data-erp-file-input]') return primary;
+        if (sel === '[data-erp-camera-trigger]') return camTrigger;
+        if (sel === '[data-erp-camera-input]') return camFallback;
+        if (sel === '.attachment-preview-list') return previewList;
+        return null;
+    };
+    env.api.bindUploaderWidget(root);
+
+    // 1. User selects a PDF first
+    const pdf = new File([new Uint8Array([37, 80, 68, 70])], 'contract.pdf', { type: 'application/pdf', lastModified: 10 });
+    env.api.mergeFilesIntoInput(primary, [pdf], { replace: true });
+    assert.deepEqual(primary.files.map(f => f.name), ['contract.pdf']);
+
+    // 2. User clicks camera button, captures photo, confirms -> replaces PDF with single JPEG file
+    camTrigger.click();
+    await new Promise(r => setTimeout(r, 5));
+    await env.api._handleCaptureClick();
+    env.api._handleConfirmClick();
+    assert.equal(primary.files.length, 1);
+    assert.match(primary.files[0].name, /^camera_\d{8}_\d{6}\.jpg$/);
+    assert.equal(mock.getStoppedCount(), 1);
+
+    // 3. Clearing uploader resets accumulated files and preview list
+    env.api.clearUploader(root);
+    assert.equal(primary._erpAccumulatedFiles.length, 0);
+    assert.equal(primary.value, '');
+});

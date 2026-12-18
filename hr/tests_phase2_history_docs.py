@@ -255,3 +255,75 @@ class Phase2HRHistoryEditingAndQuickFixesTests(TestCase):
         br_hist.refresh_from_db()
         # Preserved & deactivated instead of NameError or destructive delete!
         self.assertFalse(br_hist.is_active)
+
+    def test_employee_documents_modal_optional_title_notes_camera_and_mobile_dates(self):
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.utils import timezone
+        from hr.models import EmployeeDocument
+
+        emp = self._make_emp(name='موظف مستندات')
+        c = Client()
+        c.force_login(self.admin)
+
+        # 1. Detail page renders Documents modal with camera uploader, optional title/notes, pre-filled mobile date, and no dead modals
+        resp_get = c.get(reverse('hr_employee_detail', args=[emp.pk]))
+        self.assertEqual(resp_get.status_code, 200)
+        html = resp_get.content.decode('utf-8')
+        self.assertIn('id="addEmployeeDocumentModal"', html)
+        self.assertIn('إضافة مستند', html)
+        self.assertIn('العنوان (اختياري)', html)
+        self.assertIn('ملاحظات (اختياري)', html)
+        self.assertIn('data-erp-uploader="1"', html)
+        self.assertIn('data-erp-camera-trigger="1"', html)
+        self.assertIn(f'name="effective_date" value="{timezone.localdate().isoformat()}" dir="ltr"', html)
+        self.assertNotIn('id="empAdvanceModal"', html)
+        self.assertNotIn('id="empAdjModal"', html)
+        self.assertNotIn('id="empLeaveModal"', html)
+
+        # 2. Upload valid PDF with empty title & empty notes -> succeeds and falls back to filename in display
+        pdf_bytes = b'%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n'
+        upload_1 = SimpleUploadedFile('national_id_scan.pdf', pdf_bytes, content_type='application/pdf')
+        resp_post1 = c.post(reverse('hr_employee_document_upload', args=[emp.pk]), {
+            'document_type': 'national_id',
+            'title': '',
+            'notes': '',
+            'file': upload_1,
+        })
+        self.assertEqual(resp_post1.status_code, 302)
+        doc1 = EmployeeDocument.objects.filter(employee=emp).order_by('-id').first()
+        self.assertIsNotNone(doc1)
+        self.assertEqual(doc1.title, '')
+        self.assertEqual(doc1.notes, '')
+        self.assertEqual(doc1.original_filename, 'national_id_scan.pdf')
+        self.assertIn('national_id_scan.pdf', str(doc1))
+
+        # 3. Upload with custom title & notes -> both persisted & rendered cleanly
+        upload_2 = SimpleUploadedFile('contract_2026.pdf', pdf_bytes, content_type='application/pdf')
+        resp_post2 = c.post(reverse('hr_employee_document_upload', args=[emp.pk]), {
+            'document_type': 'employment_contract',
+            'title': 'عقد العمل السنوي',
+            'notes': 'نسخة موقعة من الطرفين',
+            'issue_date': '2026-01-01',
+            'expiry_date': '2027-01-01',
+            'file': upload_2,
+        })
+        self.assertEqual(resp_post2.status_code, 302)
+        doc2 = EmployeeDocument.objects.filter(employee=emp, document_type='employment_contract').first()
+        self.assertEqual(doc2.title, 'عقد العمل السنوي')
+        self.assertEqual(doc2.notes, 'نسخة موقعة من الطرفين')
+
+        resp_after = c.get(reverse('hr_employee_detail', args=[emp.pk]))
+        after_html = resp_after.content.decode('utf-8')
+        self.assertIn('national_id_scan.pdf', after_html)
+        self.assertIn('عقد العمل السنوي', after_html)
+        self.assertIn('نسخة موقعة من الطرفين', after_html)
+
+        # 4. Unauthorized user (rep without hr:documents/manage) gets 403 on upload
+        c.force_login(self.rep_user)
+        upload_3 = SimpleUploadedFile('unauth.pdf', pdf_bytes, content_type='application/pdf')
+        resp_unauth = c.post(reverse('hr_employee_document_upload', args=[emp.pk]), {
+            'document_type': 'other',
+            'file': upload_3,
+        })
+        self.assertEqual(resp_unauth.status_code, 403)
+

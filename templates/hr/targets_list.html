@@ -56,14 +56,14 @@
     </div>
     <form method="GET" action="{% url 'hr_targets_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
-        <div class="grid grid-cols-2 gap-3">
-          <div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div class="min-w-0">
             <label class="mat-like-label">من تاريخ</label>
-            <input type="date" name="start_date" value="{{ start_date|date:'Y-m-d' }}" class="mat-like-control">
+            <input type="date" name="start_date" value="{{ start_date|date:'Y-m-d' }}" dir="ltr" class="mat-like-control">
           </div>
-          <div>
+          <div class="min-w-0">
             <label class="mat-like-label">إلى تاريخ</label>
-            <input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" class="mat-like-control">
+            <input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" dir="ltr" class="mat-like-control">
           </div>
         </div>
         <div>

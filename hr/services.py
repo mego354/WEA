@@ -800,10 +800,13 @@ class EmployeeService:
         file_hash = hashlib.sha256(final_bytes).hexdigest()
         clean_file = ContentFile(final_bytes, name=safe_name)
 
+        clean_title = (title or '').strip()[:200]
+        clean_notes = (notes or '').strip()
+
         doc = EmployeeDocument(
             employee=emp,
             document_type=document_type,
-            title=(title or safe_name)[:200],
+            title=clean_title,
             file=clean_file,
             file_hash=file_hash,
             original_filename=safe_name[:255],
@@ -813,7 +816,7 @@ class EmployeeService:
             expiry_date=expiry_date,
             is_current=True,
             is_archived=False,
-            notes=notes,
+            notes=clean_notes,
             uploaded_by=actor,
         )
         doc.save()
@@ -826,12 +829,13 @@ class EmployeeService:
             replace_document.replaced_by = doc
             replace_document.save(update_fields=['is_current', 'replaced_by'])
 
+        doc_display = doc.title or doc.original_filename or 'مستند'
         AuditLogService.log(
             action_type='EMPLOYEE_DOCUMENT_UPLOADED',
             module='hr',
             actor=actor,
             record_id=doc.pk,
-            record_name=f"{emp.employee_code} - {doc.title}",
+            record_name=f"{emp.employee_code} - {doc_display}",
             new_values={'document_type': document_type, 'replaced_id': replace_document.pk if replace_document else None},
             description=f"رفع مستند ({doc.get_document_type_display()}) للموظف {emp.employee_code}",
             request=request,
