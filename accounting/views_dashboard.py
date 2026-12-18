@@ -159,6 +159,22 @@ def accounting_dashboard_export(request):
     )
 
 
+def _get_allowed_expense_type_accounts():
+    """Return active manual-posting COA expense accounts eligible for ExpenseType mapping
+    (excluding header/control/COGS accounts 5000, 5100, 6000).
+    """
+    return (
+        Account.objects.filter(
+            account_type='expense',
+            is_control_account=False,
+            allow_manual_posting=True,
+            is_active=True,
+        )
+        .exclude(code__in=('5000', '5100', '6000'))
+        .order_by('code')
+    )
+
+
 @require_permission('settings:accounting/manage')
 def accounting_settings_view(request):
     AccountingSeedService.ensure_chart_of_accounts()
@@ -199,14 +215,9 @@ def accounting_settings_view(request):
                 if gl_id:
                     if not gl_id.isdigit():
                         raise ValidationError("الحساب المحاسبي المحدد غير صالح.")
-                    gl_obj = Account.objects.filter(
-                        pk=int(gl_id),
-                        is_active=True,
-                        account_type='expense',
-                        is_control_account=False,
-                    ).first()
+                    gl_obj = _get_allowed_expense_type_accounts().filter(pk=int(gl_id)).first()
                     if not gl_obj:
-                        raise ValidationError("الحساب المحاسبي المحدد غير موجود أو ليس حساب مصروفات فرعي مفعل.")
+                        raise ValidationError("الحساب المحاسبي المحدد غير موجود أو غير مسموح بربطه كبند مصروف تشغيلي.")
                 et_data = {
                     'name': name,
                     'category': request.POST.get('category', 'general'),
@@ -276,7 +287,7 @@ def accounting_settings_view(request):
         'tab': tab,
         'cfg': cfg,
         'expense_types': ExpenseType.objects.select_related('gl_account').order_by('display_order', 'id'),
-        'expense_accounts': Account.objects.filter(account_type='expense', is_control_account=False, is_active=True).order_by('code'),
+        'expense_accounts': _get_allowed_expense_type_accounts(),
     })
 
 
@@ -285,7 +296,7 @@ def accounting_expense_type_form(request, pk=None):
     """Dedicated Create/Edit page for Operating Expense Types (/settings/accounting/categories/create|edit)."""
     AccountingSeedService.ensure_chart_of_accounts()
     et = get_object_or_404(ExpenseType, pk=pk) if pk else None
-    expense_accounts = Account.objects.filter(account_type='expense', is_control_account=False, is_active=True).order_by('code')
+    expense_accounts = _get_allowed_expense_type_accounts()
     if request.method == 'POST':
         try:
             name = (request.POST.get('name') or '').strip()
@@ -296,14 +307,9 @@ def accounting_expense_type_form(request, pk=None):
             if gl_id:
                 if not gl_id.isdigit():
                     raise ValidationError("الحساب المحاسبي المحدد غير صالح.")
-                gl_obj = Account.objects.filter(
-                    pk=int(gl_id),
-                    is_active=True,
-                    account_type='expense',
-                    is_control_account=False,
-                ).first()
+                gl_obj = expense_accounts.filter(pk=int(gl_id)).first()
                 if not gl_obj:
-                    raise ValidationError("الحساب المحاسبي المحدد غير موجود أو ليس حساب مصروفات فرعي مفعل.")
+                    raise ValidationError("الحساب المحاسبي المحدد غير موجود أو غير مسموح بربطه كبند مصروف تشغيلي.")
             display_order_raw = (request.POST.get('display_order') or '0').strip()
             display_order = int(display_order_raw) if display_order_raw else 0
             if display_order < 0:

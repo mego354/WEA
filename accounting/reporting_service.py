@@ -112,61 +112,167 @@ class FinancialReportingService:
     @classmethod
     def get_monthly_pnl(cls, year: int) -> dict:
         """
-        Accrual Monthly & Annual P&L (Approved Q1 & Q2):
-        - Net Revenue = Sales Revenue (4100) - Sales Returns (4110) + Other Revenues (4200)
+        Strictly GL-driven Accrual Monthly & Annual P&L:
+        - Net Revenue = Sales Revenue (4100) - Sales Returns (4110) + Other Revenues (4200 + custom revenues)
         - Gross Profit = Net Revenue - COGS (5100)
-        - Operating & Manufacturing Expenses broken down across all WEA workbook categories (5200, 5300, 6100..6800)
+        - Operating & Manufacturing Expenses are grouped dynamically by active `master_data.ExpenseType`
+          categories configured in `/settings/accounting/`.
+        - ExpenseVoucher / VendorBill journal entries (and their reversals) attribute to their exact
+          `expense_type_id` when active. Other direct GL expense lines attribute to an active `ExpenseType`
+          only when mapped unambiguously to a unique active category; otherwise they are reported in a
+          trailing `غير مصنف / قيود أخرى` column shown ONLY when non-zero.
+        - Never injects operational Sales revenue/returns/COGS when `auto_post_operational_entries=False`.
         """
+        from accounting.models import ExpenseVoucher, VendorBill
+        from master_data.models import ExpenseType
+
         AccountingSeedService.ensure_chart_of_accounts()
-        agg = (
+        cfg = AccountingPostingService.get_settings()
+        auto_post_enabled = bool(cfg.auto_post_operational_entries)
+        auto_post_notice = (
+            ""
+            if auto_post_enabled
+            else (
+                "تنبيه: الترحيل الآلي لقيود العمليات التشغيلية غير مفعل حالياً في إعدادات المحاسبة؛ "
+                "وبالتالي فإن إيرادات المبيعات ومرتجعاتها وتكلفة البضاعة المباعة (COGS) غير مرحّلة تلقائياً "
+                "إلى الأستاذ العام ولا تظهر ضمن قائمة الأرباح والخسائر هذه حتى يتم تفعيل الترحيل أو تسجيل قيودها."
+            )
+        )
+
+        # Active Settings-configured expense categories (sole source of P&L expense columns)
+        active_ets = list(
+            ExpenseType.objects.filter(is_active=True)
+            .select_related('gl_account')
+            .order_by('display_order', 'id')
+        )
+        active_et_by_id = {et.id: et for et in active_ets}
+
+        # Map gl_account_id -> unique active ExpenseType key (only when unambiguous: count == 1)
+        gl_to_et_ids = {}
+        for et in active_ets:
+            if et.gl_account_id:
+                gl_to_et_ids.setdefault(et.gl_account_id, []).append(et.id)
+        unique_gl_to_key = {
+            gl_id: f"et_{et_ids[0]}"
+            for gl_id, et_ids in gl_to_et_ids.items()
+            if len(et_ids) == 1
+        }
+
+        # 1. Revenue & COGS lines aggregated by month & account code
+        rev_cogs_agg = (
             JournalEntryLine.objects.filter(
                 journal_entry__status__in=POSTED_STATUSES,
                 journal_entry__entry_date__year=year,
-                account__account_type__in=('revenue', 'expense'),
             )
+            .filter(Q(account__account_type='revenue') | Q(account__code='5100'))
             .annotate(m=ExtractMonth('journal_entry__entry_date'))
             .values('m', 'account__code', 'account__account_type')
             .annotate(dr=Sum('debit'), cr=Sum('credit'))
         )
-        # Map (month, code) -> (dr, cr) and preserve custom accounts so P&L reconciles 100% with Balance Sheet
-        data = {}
+        rev_cogs_data = {}
         custom_rev_by_m = {m: Decimal('0.00') for m in range(1, 13)}
-        custom_exp_by_m = {m: Decimal('0.00') for m in range(1, 13)}
-        standard_expense_codes = {'6100', '6200', '6250', '6300', '5200', '6400', '6500', '6600', '6700', '5300', '6800'}
-        for r in agg:
+        for r in rev_cogs_agg:
             m_num = r['m']
             code = r['account__code']
             dr_v, cr_v = _q2(r['dr']), _q2(r['cr'])
-            data[(m_num, code)] = (dr_v, cr_v)
+            rev_cogs_data[(m_num, code)] = (dr_v, cr_v)
             if r['account__account_type'] == 'revenue' and code not in ('4100', '4110', '4200'):
                 custom_rev_by_m[m_num] += _q2(cr_v - dr_v)
-            elif r['account__account_type'] == 'expense' and code != '5100' and code not in standard_expense_codes:
-                custom_exp_by_m[m_num] += _q2(dr_v - cr_v)
 
         def _cr_net(m, code):
-            dr, cr = data.get((m, code), (Decimal('0.00'), Decimal('0.00')))
+            dr, cr = rev_cogs_data.get((m, code), (Decimal('0.00'), Decimal('0.00')))
             return _q2(cr - dr)
 
         def _dr_net(m, code):
-            dr, cr = data.get((m, code), (Decimal('0.00'), Decimal('0.00')))
+            dr, cr = rev_cogs_data.get((m, code), (Decimal('0.00'), Decimal('0.00')))
             return _q2(dr - cr)
 
-        # Exact 9 workbook categories (Cols E, G, I, K, M, O, Q, S, U) + inventory adjustments, settlements & other
+        # 2. All GL expense lines (excluding COGS 5100) attributed cleanly with zero double-counting
+        exp_lines_agg = list(
+            JournalEntryLine.objects.filter(
+                journal_entry__status__in=POSTED_STATUSES,
+                journal_entry__entry_date__year=year,
+                account__account_type='expense',
+            )
+            .exclude(account__code='5100')
+            .annotate(m=ExtractMonth('journal_entry__entry_date'))
+            .values(
+                'm',
+                'account_id',
+                'journal_entry__source_type',
+                'journal_entry__source_id',
+                'journal_entry__reversed_entry__source_type',
+                'journal_entry__reversed_entry__source_id',
+            )
+            .annotate(dr=Sum('debit'), cr=Sum('credit'))
+        )
+
+        # Bulk-resolve ExpenseVoucher & VendorBill -> expense_type_id (O(1) queries)
+        ev_ids = set()
+        vb_ids = set()
+        for r in exp_lines_agg:
+            st = r['journal_entry__source_type']
+            sid = r['journal_entry__source_id']
+            if st == 'reversal' and r['journal_entry__reversed_entry__source_type']:
+                st = r['journal_entry__reversed_entry__source_type']
+                sid = r['journal_entry__reversed_entry__source_id']
+            if st == 'expense_voucher' and sid:
+                ev_ids.add(sid)
+            elif st == 'vendor_bill' and sid:
+                vb_ids.add(sid)
+
+        ev_type_map = (
+            dict(ExpenseVoucher.objects.filter(pk__in=ev_ids).values_list('id', 'expense_type_id'))
+            if ev_ids else {}
+        )
+        vb_type_map = (
+            dict(VendorBill.objects.filter(pk__in=vb_ids).values_list('id', 'expense_type_id'))
+            if vb_ids else {}
+        )
+
+        et_keys = [f"et_{et.id}" for et in active_ets]
+        exp_by_m = {m: {k: Decimal('0.00') for k in et_keys} for m in range(1, 13)}
+        unmapped_by_m = {m: Decimal('0.00') for m in range(1, 13)}
+
+        for r in exp_lines_agg:
+            m_num = r['m']
+            net_exp = _q2(_q2(r['dr']) - _q2(r['cr']))
+            if net_exp == Decimal('0.00'):
+                continue
+
+            st = r['journal_entry__source_type']
+            sid = r['journal_entry__source_id']
+            if st == 'reversal' and r['journal_entry__reversed_entry__source_type']:
+                st = r['journal_entry__reversed_entry__source_type']
+                sid = r['journal_entry__reversed_entry__source_id']
+
+            target_key = None
+            if st == 'expense_voucher' and sid in ev_type_map:
+                et_id = ev_type_map[sid]
+                if et_id in active_et_by_id:
+                    target_key = f"et_{et_id}"
+            elif st == 'vendor_bill' and sid in vb_type_map:
+                et_id = vb_type_map[sid]
+                if et_id in active_et_by_id:
+                    target_key = f"et_{et_id}"
+            else:
+                target_key = unique_gl_to_key.get(r['account_id'])
+
+            if target_key and target_key in exp_by_m[m_num]:
+                exp_by_m[m_num][target_key] = _q2(exp_by_m[m_num][target_key] + net_exp)
+            else:
+                unmapped_by_m[m_num] = _q2(unmapped_by_m[m_num] + net_exp)
+
+        has_unmapped = any(unmapped_by_m[m] != Decimal('0.00') for m in range(1, 13))
+
         workbook_categories = [
-            ('6100', 'مرتبات وحوافز', 'Salaries & Incentives'),
-            ('6200', 'مصروفات إدارية', 'Administrative Expenses'),
-            ('6250', 'مصروفات مكتبية', 'Office Expenses'),
-            ('6300', 'الحسابات والضرائب', 'Taxes & Accountant'),
-            ('5200', 'تكاليف تصنيع', 'Manufacturing Costs'),
-            ('6400', 'نقل وتوزيع', 'Transportation & Distribution'),
-            ('6700', 'رسوم تسجيل وترخيص', 'Regulatory Fees'),
-            ('6500', 'مصروفات الدعاية', 'Promotional Expenses'),
-            ('6600', 'مصروفات التسويق', 'Marketing Expenses'),
-            ('5300', 'تسويات مخزنية', 'Inventory Adjustments'),
-            ('6800', 'تسويات حسابات', 'Account Settlements'),
-            ('OTHER', 'مصروفات أخرى', 'Other Expenses'),
+            (f"et_{et.id}", et.name, et.name_en or et.name)
+            for et in active_ets
         ]
-        expense_codes = ['6100', '6200', '6250', '6300', '5200', '6400', '6700', '6500', '6600', '5300', '6800']
+        if has_unmapped:
+            workbook_categories.append(('UNMAPPED', 'غير مصنف / قيود أخرى', 'Unclassified / Other GL Entries'))
+
+        category_keys = [c for c, _, _ in workbook_categories]
         months_rows = []
         ytd = {
             'sales_revenue': Decimal('0.00'),
@@ -175,8 +281,8 @@ class FinancialReportingService:
             'net_revenue': Decimal('0.00'),
             'cogs': Decimal('0.00'),
             'gross_profit': Decimal('0.00'),
-            'expenses_by_code': {c: Decimal('0.00') for c in expense_codes},
-            'expense_pcts': {c: Decimal('0.00') for c in expense_codes},
+            'expenses_by_code': {c: Decimal('0.00') for c in category_keys},
+            'expense_pcts': {c: Decimal('0.00') for c in category_keys},
             'other_expenses': Decimal('0.00'),
             'total_expenses': Decimal('0.00'),
             'expense_to_revenue_pct': Decimal('0.00'),
@@ -192,12 +298,14 @@ class FinancialReportingService:
             cogs = _dr_net(m, '5100')
             gross_profit = _q2(net_rev - cogs)
 
-            exp_map = {c: _dr_net(m, c) for c in expense_codes}
-            other_exp = _q2(custom_exp_by_m[m])
-            total_exp = _q2(sum(exp_map.values(), Decimal('0.00')) + other_exp)
+            exp_map = dict(exp_by_m[m])
+            other_exp = _q2(unmapped_by_m[m])
+            if has_unmapped:
+                exp_map['UNMAPPED'] = other_exp
+            total_exp = _q2(sum(exp_by_m[m].values(), Decimal('0.00')) + other_exp)
             exp_pcts = {
-                c: (_q2((exp_map[c] / total_exp) * Decimal('100')) if total_exp > 0 else Decimal('0.00'))
-                for c in expense_codes
+                c: (_q2((exp_map.get(c, Decimal('0.00')) / total_exp) * Decimal('100')) if total_exp > 0 else Decimal('0.00'))
+                for c in category_keys
             }
             exp_to_rev_pct = _q2((total_exp / net_rev) * Decimal('100')) if net_rev > 0 else Decimal('0.00')
             net_profit = _q2(gross_profit - total_exp)
@@ -224,12 +332,8 @@ class FinancialReportingService:
                 'category_cells': [
                     {
                         'code': c,
-                        'amount': other_exp if c == 'OTHER' else exp_map[c],
-                        'pct': (
-                            _q2((other_exp / total_exp) * Decimal('100'))
-                            if (c == 'OTHER' and total_exp > 0)
-                            else (Decimal('0.00') if c == 'OTHER' else exp_pcts[c])
-                        ),
+                        'amount': exp_map.get(c, Decimal('0.00')),
+                        'pct': exp_pcts[c],
                     }
                     for c, _, _ in workbook_categories
                 ],
@@ -241,13 +345,13 @@ class FinancialReportingService:
             ytd['net_revenue'] += net_rev
             ytd['cogs'] += cogs
             ytd['gross_profit'] += gross_profit
-            for c in expense_codes:
-                ytd['expenses_by_code'][c] += exp_map[c]
+            for c in category_keys:
+                ytd['expenses_by_code'][c] += exp_map.get(c, Decimal('0.00'))
             ytd['other_expenses'] += other_exp
             ytd['total_expenses'] += total_exp
             ytd['net_profit'] += net_profit
 
-        for c in expense_codes:
+        for c in category_keys:
             ytd['expense_pcts'][c] = (
                 _q2((ytd['expenses_by_code'][c] / ytd['total_expenses']) * Decimal('100'))
                 if ytd['total_expenses'] > 0 else Decimal('0.00')
@@ -260,18 +364,18 @@ class FinancialReportingService:
         ytd['category_cells'] = [
             {
                 'code': c,
-                'amount': ytd['other_expenses'] if c == 'OTHER' else ytd['expenses_by_code'][c],
-                'pct': (
-                    _q2((ytd['other_expenses'] / ytd['total_expenses']) * Decimal('100'))
-                    if (c == 'OTHER' and ytd['total_expenses'] > 0)
-                    else (Decimal('0.00') if c == 'OTHER' else ytd['expense_pcts'][c])
-                ),
+                'label': ar_lbl,
+                'amount': ytd['expenses_by_code'][c],
+                'pct': ytd['expense_pcts'][c],
             }
-            for c, _, _ in workbook_categories
+            for c, ar_lbl, _ in workbook_categories
         ]
         return {
             'year': year,
             'workbook_categories': workbook_categories,
+            'has_unmapped': has_unmapped,
+            'auto_post_operational_entries': auto_post_enabled,
+            'auto_post_notice': auto_post_notice,
             'months': months_rows,
             'ytd': ytd,
         }
@@ -357,7 +461,25 @@ class FinancialReportingService:
         )
         opening_cash = _q2((open_agg['dr'] or 0) - (open_agg['cr'] or 0))
 
-        period_lines = (
+        # Exclude same-period reversed + reversal JE pairs so edits/reversals never inflate gross inflows/outflows
+        # while preserving cross-period reversals so closing_cash always reconciles with Balance Sheet cash.
+        same_period_reversals = list(
+            JournalEntry.objects.filter(
+                status='posted',
+                source_type='reversal',
+                reversed_entry__isnull=False,
+                entry_date__gte=start_date,
+                entry_date__lte=end_date,
+                reversed_entry__entry_date__gte=start_date,
+                reversed_entry__entry_date__lte=end_date,
+            ).values_list('id', 'reversed_entry_id')
+        )
+        excluded_je_ids = set()
+        for rev_id, orig_id in same_period_reversals:
+            excluded_je_ids.add(rev_id)
+            excluded_je_ids.add(orig_id)
+
+        period_qs = (
             JournalEntryLine.objects.filter(
                 journal_entry__status__in=POSTED_STATUSES,
                 journal_entry__entry_date__gte=start_date,
@@ -365,6 +487,12 @@ class FinancialReportingService:
                 account_id__in=cash_ids,
             )
             .exclude(journal_entry__source_type='vault_transfer')
+        )
+        if excluded_je_ids:
+            period_qs = period_qs.exclude(journal_entry_id__in=excluded_je_ids)
+
+        period_lines = (
+            period_qs
             .values('journal_entry__source_type')
             .annotate(inflow=Sum('debit'), outflow=Sum('credit'))
         )
@@ -561,8 +689,10 @@ class FinancialReportingService:
         base_qs = VendorTransaction.objects.filter(account=account).select_related('purchase_order', 'created_by')
         opening_balance = Decimal('0.00')
         if start_date:
-            open_agg = base_qs.filter(transaction_date__lt=start_date).aggregate(
-                cr=Sum('credit'), dr=Sum('debit')
+            open_agg = (
+                base_qs.filter(transaction_date__lt=start_date)
+                .exclude(is_reversed=True, reversal_transaction__isnull=True)
+                .aggregate(cr=Sum('credit'), dr=Sum('debit'))
             )
             opening_balance = _q2(_q2(open_agg['cr']) - _q2(open_agg['dr']))
 
@@ -579,18 +709,31 @@ class FinancialReportingService:
                 | Q(notes__icontains=search)
                 | Q(purchase_order__order_number__icontains=search)
             )
-        tx_qs = tx_qs.order_by('transaction_date', 'id')
+        tx_list = list(tx_qs.order_by('transaction_date', 'id'))
+        period_tx_ids = {tx.id for tx in tx_list}
+
+        # Identify reversed transactions and same-window reversal pairs so cancelled pairs
+        # remain visible for audit without inflating active credit/debit totals.
+        excluded_from_totals_ids = set()
+        for tx in tx_list:
+            if tx.is_reversed:
+                if tx.reversal_transaction_id is None:
+                    excluded_from_totals_ids.add(tx.id)
+                elif tx.reversal_transaction_id in period_tx_ids:
+                    excluded_from_totals_ids.add(tx.id)
+                    excluded_from_totals_ids.add(tx.reversal_transaction_id)
 
         running = opening_balance
         tot_cr = Decimal('0.00')
         tot_dr = Decimal('0.00')
         rows = []
-        for tx in tx_qs:
+        for tx in tx_list:
             cr = _q2(tx.credit)
             dr = _q2(tx.debit)
-            tot_cr += cr
-            tot_dr += dr
-            running = _q2(running + cr - dr)
+            if tx.id not in excluded_from_totals_ids:
+                tot_cr += cr
+                tot_dr += dr
+                running = _q2(running + cr - dr)
             rows.append({
                 'tx': tx,
                 'date': tx.transaction_date,
@@ -598,6 +741,7 @@ class FinancialReportingService:
                 'credit': cr,
                 'debit': dr,
                 'running_balance': running,
+                'is_excluded_reversal': tx.id in excluded_from_totals_ids,
             })
 
         return {

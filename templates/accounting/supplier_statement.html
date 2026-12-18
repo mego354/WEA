@@ -32,8 +32,8 @@
     </div>
     <div class="flex-1 min-w-[160px]"><label class="mat-like-label">بحث في البيان</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم فاتورة أو بيان..."></div>
     <div class="w-40"><label class="mat-like-label">نوع المستند</label><select name="reason" class="mat-like-control"><option value="">الكل</option>{% for v, l in reason_choices %}<option value="{{ v }}" {% if selected_reason == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-    <div class="w-36"><label class="mat-like-label">من تاريخ</label><input type="date" name="start_date" value="{{ start_date }}" class="mat-like-control"></div>
-    <div class="w-36"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="end_date" value="{{ end_date }}" class="mat-like-control"></div>
+    <div class="w-full sm:w-44 min-w-0"><label class="mat-like-label">من تاريخ</label><input type="date" name="start_date" value="{{ start_date }}" dir="ltr" class="mat-like-control"></div>
+    <div class="w-full sm:w-44 min-w-0"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="end_date" value="{{ end_date }}" dir="ltr" class="mat-like-control"></div>
     <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
     <a href="{% url 'accounting_supplier_statement' stmt.supplier.pk %}" class="h-10 px-3 rounded-lg border border-slate-200 inline-flex items-center text-xs font-bold text-slate-600">إعادة ضبط</a>
   </form>
@@ -52,7 +52,7 @@
       </thead>
       <tbody class="divide-y divide-slate-100">
         {% for r in stmt.rows %}
-        <tr class="hover:bg-slate-50 {% if r.tx.is_reversed %}opacity-50 line-through{% endif %}">
+        <tr class="hover:bg-slate-50 {% if r.tx.is_reversed or r.is_excluded_reversal %}opacity-50 line-through{% endif %}">
           <td class="p-3 whitespace-nowrap">{{ r.date }}</td>
           <td class="p-3 font-bold">{{ r.doc_type }}</td>
           <td class="p-3 text-slate-700">{{ r.tx.description }}</td>

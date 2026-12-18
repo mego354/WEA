@@ -38,13 +38,23 @@
     {% if tab == 'pnl' or tab == 'annual_summary' %}
     <div class="w-32"><label class="mat-like-label">السنة المالية</label><input type="number" name="year" value="{{ year|unlocalize }}" class="mat-like-control"></div>
     {% elif tab == 'balance_sheet' %}
-    <div class="w-44"><label class="mat-like-label">حتى تاريخ</label><input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" class="mat-like-control"></div>
+    <div class="w-full sm:w-44 min-w-0"><label class="mat-like-label">حتى تاريخ</label><input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" dir="ltr" class="mat-like-control"></div>
     {% else %}
-    <div class="w-44"><label class="mat-like-label">من تاريخ</label><input type="date" name="start_date" value="{{ start_date|date:'Y-m-d' }}" class="mat-like-control"></div>
-    <div class="w-44"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" class="mat-like-control"></div>
+    <div class="w-full sm:w-44 min-w-0"><label class="mat-like-label">من تاريخ</label><input type="date" name="start_date" value="{{ start_date|date:'Y-m-d' }}" dir="ltr" class="mat-like-control"></div>
+    <div class="w-full sm:w-44 min-w-0"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" dir="ltr" class="mat-like-control"></div>
     {% endif %}
     <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">عرض التقرير</button>
   </form>
+  {% endif %}
+
+  {% if pnl and not pnl.auto_post_operational_entries %}
+  <div class="bg-amber-50 border border-amber-200 rounded-xl px-4 py-3 text-xs text-amber-900 flex items-start gap-2.5">
+    <span class="material-symbols-outlined text-lg text-amber-600 shrink-0 mt-0.5">warning</span>
+    <div class="space-y-0.5">
+      <div class="font-extrabold">قائمة أرباح وخسائر مستخرجة من الأستاذ العام فقط (الترحيل الآلي غير مفعل)</div>
+      <p class="leading-relaxed">{{ pnl.auto_post_notice }}</p>
+    </div>
+  </div>
   {% endif %}
 
   {% if tab == 'pnl' and pnl %}

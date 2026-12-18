@@ -248,3 +248,199 @@ class Phase2FinanceDashboardTests(TestCase):
         r_bricks = c.get(reverse('accounting_search_bricks_api'), {'main_area': str(self.cairo.pk)})
         self.assertEqual(r_bricks.status_code, 200)
         self.assertTrue(any(b['id'] == self.maadi.pk for b in r_bricks.json()['results']))
+
+
+class Phase2FinanceStatementsTests(TestCase):
+    """Tests for Settings-driven GL P&L, Cash Flow reversal fix, Supplier Statement, GL picker & Export Auth."""
+
+    @classmethod
+    def setUpTestData(cls):
+        call_command('sync_permissions')
+        AccountingSeedService.ensure_chart_of_accounts()
+        cls.super_role = Role.objects.get(name='superadmin')
+        cls.admin = User.objects.create_user(
+            username='p2_stmt_admin', password='p', name='مدير القوائم', role=cls.super_role, is_superuser=True,
+        )
+        cls.gov = Area.objects.create(name='القاهرة قوائم', code='P2S-CAI', area_type='governorate')
+        cls.vault = Vault.objects.create(
+            name='خزنة القوائم P2', vault_type='cash', current_balance=Decimal('50000.00'), is_active=True,
+        )
+        cls.supp = Contact.objects.create(
+            name='مورد القوائم P2', is_supplier=True, is_customer=False, status='customer', area=cls.gov,
+        )
+
+    def test_gl_driven_pnl_dynamic_expense_types_and_unmapped_column(self):
+        from django.utils import timezone
+        today = timezone.localdate()
+        yr = today.year
+        # Create two active ExpenseTypes sharing account 6400 + one inactive ExpenseType
+        acc_6400 = Account.objects.get(code='6400')
+        acc_5300 = Account.objects.get(code='5300')
+        et_custom_a = ExpenseType.objects.create(name='بند نقل أ', gl_account=acc_6400, display_order=91, is_active=True)
+        et_custom_b = ExpenseType.objects.create(name='بند نقل ب', gl_account=acc_6400, display_order=92, is_active=True)
+        et_inactive = ExpenseType.objects.create(name='بند معطل P2', gl_account=acc_6400, display_order=93, is_active=False)
+
+        # Post vouchers to custom_a (1200) and custom_b (800), plus one reversed voucher (500)
+        ExpenseService.create_expense(
+            expense_date=today, expense_type=et_custom_a, amount=Decimal('1200.00'),
+            description='نقل أ', user=self.admin, payment_mode='paid_vault', vault=self.vault,
+        )
+        ExpenseService.create_expense(
+            expense_date=today, expense_type=et_custom_b, amount=Decimal('800.00'),
+            description='نقل ب', user=self.admin, payment_mode='paid_vault', vault=self.vault,
+        )
+        ev_rev = ExpenseService.create_expense(
+            expense_date=today, expense_type=et_custom_a, amount=Decimal('500.00'),
+            description='نقل معكوس', user=self.admin, payment_mode='paid_vault', vault=self.vault,
+        )
+        ExpenseService.reverse_expense(ev_rev, self.admin, reason='تصحيح')
+
+        pnl = FinancialReportingService.get_monthly_pnl(yr)
+        cat_keys = [c for c, _, _ in pnl['workbook_categories']]
+        cat_labels = [lbl for _, lbl, _ in pnl['workbook_categories']]
+
+        # Active categories present, inactive category absent, NO UNMAPPED column when zero!
+        self.assertIn(f'et_{et_custom_a.id}', cat_keys)
+        self.assertIn(f'et_{et_custom_b.id}', cat_keys)
+        self.assertNotIn(f'et_{et_inactive.id}', cat_keys)
+        self.assertNotIn('UNMAPPED', cat_keys)
+        self.assertNotIn('غير مصنف / قيود أخرى', cat_labels)
+
+        # Exact attribution with ZERO cross-collision on shared 6400 and ZERO phantom reversal leakage
+        self.assertEqual(pnl['ytd']['expenses_by_code'][f'et_{et_custom_a.id}'], Decimal('1200.00'))
+        self.assertEqual(pnl['ytd']['expenses_by_code'][f'et_{et_custom_b.id}'], Decimal('800.00'))
+        self.assertEqual(pnl['ytd']['total_expenses'], Decimal('2000.00'))
+
+        # Now post a direct GL entry on 5300 (no active ExpenseType mapped) -> UNMAPPED appears!
+        acc_cash = Account.objects.get(code='1110')
+        AccountingPostingService.post_journal_entry(
+            entry_date=today,
+            description='تسوية مخزون مباشرة',
+            lines_data=[
+                {'account': acc_5300, 'debit': Decimal('350.00'), 'credit': Decimal('0.00')},
+                {'account': acc_cash, 'debit': Decimal('0.00'), 'credit': Decimal('350.00')},
+            ],
+            user=self.admin,
+            source_type='manual',
+            allow_control_account=True,
+        )
+        pnl2 = FinancialReportingService.get_monthly_pnl(yr)
+        self.assertTrue(pnl2['has_unmapped'])
+        self.assertEqual(pnl2['workbook_categories'][-1][0], 'UNMAPPED')
+        self.assertEqual(pnl2['workbook_categories'][-1][1], 'غير مصنف / قيود أخرى')
+        self.assertEqual(pnl2['ytd']['expenses_by_code']['UNMAPPED'], Decimal('350.00'))
+        self.assertEqual(pnl2['ytd']['total_expenses'], Decimal('2350.00'))
+
+        # Auto-post warning banner shown when auto_post_operational_entries=False (default)
+        self.assertFalse(pnl2['auto_post_operational_entries'])
+        c = Client()
+        c.force_login(self.admin)
+        resp_html = c.get(reverse('accounting_statements'), {'tab': 'pnl', 'year': str(yr)})
+        self.assertEqual(resp_html.status_code, 200)
+        html = resp_html.content.decode('utf-8')
+        self.assertIn('الترحيل الآلي غير مفعل', html)
+        self.assertIn('بند نقل أ', html)
+        self.assertIn('غير مصنف / قيود أخرى', html)
+        self.assertNotIn('بند معطل P2', html)
+
+        # PDF & Excel exports both succeed with dynamic categories
+        r_pdf = c.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': str(yr), 'format': 'pdf'})
+        self.assertEqual(r_pdf.status_code, 200)
+        self.assertTrue(r_pdf.content.startswith(b'%PDF'))
+
+        r_xls = c.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': str(yr), 'format': 'excel'})
+        self.assertEqual(r_xls.status_code, 200)
+        import io, openpyxl
+        wb = openpyxl.load_workbook(io.BytesIO(r_xls.content))
+        ws = wb.active
+        all_vals = [str(cell.value or '') for row in ws.iter_rows() for cell in row]
+        self.assertTrue(any('بند نقل أ' in v for v in all_vals))
+        self.assertTrue(any('غير مصنف / قيود أخرى' in v for v in all_vals))
+        self.assertTrue(any('الترحيل الآلي' in v for v in all_vals))
+
+    def test_cash_flow_excludes_same_period_edited_and_reversed_pairs(self):
+        from django.utils import timezone
+        today = timezone.localdate()
+        et = ExpenseType.objects.filter(is_active=True, gl_account__code='6200').first()
+        ev = ExpenseService.create_expense(
+            expense_date=today, expense_type=et, amount=Decimal('1000.00'),
+            description='مصروف قبل التعديل', user=self.admin, payment_mode='paid_vault', vault=self.vault,
+        )
+        # Edit posted expense 1000 -> 1001 (reverses original JE and posts replacement JE)
+        ExpenseService.update_expense(
+            ev, user=self.admin, expense_date=today, expense_type=et,
+            amount=Decimal('1001.00'), description='مصروف بعد التعديل', payment_mode='paid_vault',
+            vault=self.vault,
+        )
+        cf = FinancialReportingService.get_cash_flow(today.replace(day=1), today)
+        # Must NOT inflate inflows=1000, outflows=2001! Must be inflows=0, outflows=1001!
+        self.assertEqual(cf['total_inflows'], Decimal('0.00'))
+        self.assertEqual(cf['total_outflows'], Decimal('1001.00'))
+        self.assertEqual(cf['net_change'], Decimal('-1001.00'))
+
+    def test_supplier_statement_excludes_reversed_pair_from_totals(self):
+        va, _ = VendorAccount.objects.update_or_create(supplier=self.supp, defaults={'current_balance': Decimal('0.00')})
+        VendorTransaction.objects.create(
+            account=va, transaction_type='credit', credit=Decimal('5000.00'),
+            transaction_date=date(2027, 7, 1), reason='purchase', description='فاتورة أصلية', created_by=self.admin,
+        )
+        va.current_balance = Decimal('5000.00')
+        va.save(update_fields=['current_balance'])
+
+        # Record a vendor settlement (debit 1000) and reverse it
+        tx_settle, _ = TreasuryService.record_vendor_settlement(
+            supplier=self.supp, direction='debit', amount=Decimal('1000.00'),
+            reason_note='تسوية خاطئة', user=self.admin,
+        )
+        TreasuryService.reverse_vendor_settlement(tx_settle.pk, user=self.admin, reason_note='عكس التسوية')
+
+        stmt = FinancialReportingService.get_supplier_statement(self.supp)
+        # Active totals must reflect ONLY the 5000 invoice — NOT 6000 credit / 1000 debit!
+        self.assertEqual(stmt['total_credit'], Decimal('5000.00'))
+        self.assertEqual(stmt['total_debit'], Decimal('0.00'))
+        self.assertEqual(stmt['closing_balance'], Decimal('5000.00'))
+        self.assertEqual(stmt['current_balance'], Decimal('5000.00'))
+        # Audit rows still preserved (3 rows total)
+        self.assertEqual(len(stmt['rows']), 3)
+
+    def test_gl_account_picker_rejects_header_and_cogs_accounts(self):
+        c = Client()
+        c.force_login(self.admin)
+        acc_5000 = Account.objects.get(code='5000')
+        acc_5100 = Account.objects.get(code='5100')
+        acc_6000 = Account.objects.get(code='6000')
+
+        resp_get = c.get(reverse('accounting_expense_type_create'))
+        self.assertEqual(resp_get.status_code, 200)
+        picker_codes = {a.code for a in resp_get.context['expense_accounts']}
+        self.assertNotIn('5000', picker_codes)
+        self.assertNotIn('5100', picker_codes)
+        self.assertNotIn('6000', picker_codes)
+        self.assertIn('6200', picker_codes)
+
+        for forbidden_acc in (acc_5000, acc_5100, acc_6000):
+            resp_post = c.post(reverse('accounting_expense_type_create'), {
+                'name': f'بند مرفوض {forbidden_acc.code}',
+                'gl_account': str(forbidden_acc.pk),
+                'category': 'general',
+                'display_order': '10',
+                'is_active': 'on',
+            })
+            self.assertEqual(resp_post.status_code, 200)
+            self.assertFalse(ExpenseType.objects.filter(name=f'بند مرفوض {forbidden_acc.code}').exists())
+
+    def test_statement_export_requires_reports_view_permission(self):
+        from accounts.models import Permission, RoleModuleScope
+        export_only_role = Role.objects.create(name='export_only_test', display_name='Export Only', is_active=True)
+        perm_export = Permission.objects.get(codename='accounting:reports/export')
+        export_only_role.permissions.add(perm_export)
+        RoleModuleScope.objects.update_or_create(
+            role=export_only_role, module='accounting',
+            defaults={'view_scope': 'all', 'manage_scope': 'none'},
+        )
+        u_exp = User.objects.create_user(username='p2_export_only', password='p', role=export_only_role)
+        c = Client()
+        c.force_login(u_exp)
+        resp = c.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': '2027', 'format': 'excel'})
+        self.assertEqual(resp.status_code, 403)
+
