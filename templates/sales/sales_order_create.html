@@ -141,15 +141,21 @@
                 <span>الخصم الإضافي ومصاريف الشحن</span>
             </h2>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
+                <input type="hidden" name="custom_discount_mode" id="customDiscountModeInput" value="{{ form_data.custom_discount_mode|default:'percentage' }}">
                 <div>
-                    <label class="block font-bold text-slate-700 mb-1.5">خصم إضافي على الأمر %</label>
-                    <input type="number" step="0.01" min="0" max="100" name="custom_discount_percentage" id="customDiscountInput" value="{{ form_data.custom_discount_percentage|unlocalize|default:'0.00' }}" oninput="calculateGrandTotal()"
+                    <label class="block font-bold text-slate-700 mb-1.5">خصم إضافي على الأمر (%)</label>
+                    <input type="number" step="0.01" min="0" max="100" name="custom_discount_percentage" id="customDiscountInput" dir="ltr" value="{{ form_data.custom_discount_percentage|unlocalize|default:'0.00' }}" oninput="onCustomDiscountPercentageInput()"
+                           class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-mono text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1.5">خصم إضافي على الأمر (ج.م)</label>
+                    <input type="number" step="0.01" min="0" name="custom_discount_amount" id="customDiscountAmountInput" dir="ltr" value="{{ form_data.custom_discount_amount|unlocalize|default:'0.00' }}" oninput="onCustomDiscountAmountInput()"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-mono text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">مصاريف الشحن / التوصيل (ج.م)</label>
-                    <input type="number" step="0.01" min="0" name="shipping_fees" id="shippingFeesInput" value="{{ form_data.shipping_fees|unlocalize|default:'0.00' }}" oninput="calculateGrandTotal()"
+                    <input type="number" step="0.01" min="0" name="shipping_fees" id="shippingFeesInput" dir="ltr" value="{{ form_data.shipping_fees|unlocalize|default:'0.00' }}" oninput="calculateGrandTotal()"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg font-mono text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
                 <div class="col-span-full">
@@ -207,6 +213,7 @@
     </form>
 </div>
 
+<script src="{% static 'js/order_form_calc.js' %}"></script>
 <script>
     const availableProducts = [
         {% for p in products %}
@@ -484,20 +491,40 @@
             itemsDiscountTotal += discAmt;
         });
 
-        const netItems = grossSubtotal - itemsDiscountTotal;
+        const netItems = Math.max(0, window.ERPOrderCalc.round2(grossSubtotal - itemsDiscountTotal));
 
         const customDiscInput = document.getElementById('customDiscountInput');
-        let customDiscPct = parseFloat(customDiscInput ? customDiscInput.value : 0) || 0;
-        if (customDiscPct < 0) customDiscPct = 0;
-        if (customDiscPct > 100) customDiscPct = 100;
+        const customDiscAmtInput = document.getElementById('customDiscountAmountInput');
+        const customDiscModeInput = document.getElementById('customDiscountModeInput');
+        const mode = (customDiscModeInput && customDiscModeInput.value === 'amount') ? 'amount' : 'percentage';
 
-        const customDiscAmt = netItems * (customDiscPct / 100);
+        const discRes = window.ERPOrderCalc.calcCustomDiscount(
+            netItems,
+            customDiscInput ? customDiscInput.value : 0,
+            customDiscAmtInput ? customDiscAmtInput.value : 0,
+            mode
+        );
+        const customDiscPct = discRes.pct;
+        const customDiscAmt = discRes.amt;
+
+        if (customDiscAmtInput) {
+            customDiscAmtInput.max = netItems.toFixed(2);
+        }
+        if (mode === 'percentage') {
+            if (customDiscAmtInput && document.activeElement !== customDiscAmtInput) {
+                customDiscAmtInput.value = customDiscAmt.toFixed(2);
+            }
+        } else {
+            if (customDiscInput && document.activeElement !== customDiscInput) {
+                customDiscInput.value = customDiscPct.toFixed(2);
+            }
+        }
 
         const shippingInput = document.getElementById('shippingFeesInput');
-        let shippingFees = parseFloat(shippingInput ? shippingInput.value : 0) || 0;
+        let shippingFees = window.ERPOrderCalc.parseNum(shippingInput ? shippingInput.value : 0, 0);
         if (shippingFees < 0) shippingFees = 0;
 
-        const grandTotal = Math.max(0, netItems - customDiscAmt + shippingFees);
+        const grandTotal = Math.max(0, window.ERPOrderCalc.round2(netItems - customDiscAmt + shippingFees));
 
         document.getElementById('grossSubtotalDisplay').innerText = grossSubtotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ج.م';
         document.getElementById('itemsDiscountDisplay').innerText = '- ' + itemsDiscountTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ج.م';
@@ -506,6 +533,18 @@
         document.getElementById('customDiscountAmountDisplay').innerText = '- ' + customDiscAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ج.م';
         document.getElementById('shippingFeesDisplay').innerText = '+ ' + shippingFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ج.م';
         document.getElementById('grandTotalDisplay').innerText = grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' ج.م';
+    }
+
+    function onCustomDiscountPercentageInput() {
+        const modeEl = document.getElementById('customDiscountModeInput');
+        if (modeEl) modeEl.value = 'percentage';
+        calculateGrandTotal();
+    }
+
+    function onCustomDiscountAmountInput() {
+        const modeEl = document.getElementById('customDiscountModeInput');
+        if (modeEl) modeEl.value = 'amount';
+        calculateGrandTotal();
     }
 
     document.addEventListener('DOMContentLoaded', () => {

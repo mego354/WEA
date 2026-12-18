@@ -327,15 +327,21 @@
                 <span>الخصم الإضافي ومصاريف الشحن</span>
             </h2>
 
-            <div class="grid grid-cols-1 md:grid-cols-2 gap-6 text-xs">
+            <div class="grid grid-cols-1 md:grid-cols-3 gap-5 text-xs">
+                <input type="hidden" name="custom_discount_mode" id="poCustomDiscountModeInput" value="{% if form_data %}{{ form_data.custom_discount_mode|default:'percentage' }}{% else %}percentage{% endif %}">
                 <div>
-                    <label class="block font-bold text-slate-700 mb-1.5">خصم إضافي على الأمر %</label>
-                    <input type="number" step="0.01" min="0" max="100" name="custom_discount_percentage" value="{% if form_data %}{{ form_data.custom_discount_percentage|unlocalize }}{% else %}{{ order.custom_discount_percentage|stringformat:'.2f' }}{% endif %}" oninput="recalculatePOTotals()"
+                    <label class="block font-bold text-slate-700 mb-1.5">خصم إضافي على الأمر (%)</label>
+                    <input type="number" step="0.01" min="0" max="100" name="custom_discount_percentage" id="poCustomDiscountPctInput" dir="ltr" value="{% if form_data %}{{ form_data.custom_discount_percentage|unlocalize }}{% else %}{{ order.custom_discount_percentage|stringformat:'.2f' }}{% endif %}" oninput="onPOCustomDiscountPercentageInput()"
+                           class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 font-mono focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
+                </div>
+                <div>
+                    <label class="block font-bold text-slate-700 mb-1.5">خصم إضافي على الأمر (ج.م)</label>
+                    <input type="number" step="0.01" min="0" name="custom_discount_amount" id="poCustomDiscountAmtInput" dir="ltr" value="{% if form_data %}{{ form_data.custom_discount_amount|unlocalize|default:'0.00' }}{% else %}{{ order.custom_discount_amount|stringformat:'.2f' }}{% endif %}" oninput="onPOCustomDiscountAmountInput()"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 font-mono focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
                 <div>
                     <label class="block font-bold text-slate-700 mb-1.5">مصاريف الشحن والتوصيل (ج.م)</label>
-                    <input type="number" step="0.01" min="0" name="shipping_fees" value="{% if form_data %}{{ form_data.shipping_fees|unlocalize }}{% else %}{{ order.shipping_fees|stringformat:'.2f' }}{% endif %}" oninput="recalculatePOTotals()"
+                    <input type="number" step="0.01" min="0" name="shipping_fees" dir="ltr" value="{% if form_data %}{{ form_data.shipping_fees|unlocalize }}{% else %}{{ order.shipping_fees|stringformat:'.2f' }}{% endif %}" oninput="recalculatePOTotals()"
                            class="w-full px-3.5 py-2.5 bg-slate-50/50 border border-slate-200 rounded-lg text-slate-800 font-mono focus:outline-none focus:border-[#27bebe] focus:bg-white transition-colors">
                 </div>
             </div>
@@ -403,9 +409,30 @@ function recalculatePOTotals() {
         if (rowTotalEl) rowTotalEl.textContent = fmt(line.total) + ' ج.م';
     });
 
-    const customDiscPct = calc.parseNum(document.querySelector('input[name="custom_discount_percentage"]')?.value, 0);
+    const pctEl = document.getElementById('poCustomDiscountPctInput');
+    const amtEl = document.getElementById('poCustomDiscountAmtInput');
+    const modeEl = document.getElementById('poCustomDiscountModeInput');
+    const mode = (modeEl && modeEl.value === 'amount') ? 'amount' : 'percentage';
+
     const shipping = calc.parseNum(document.querySelector('input[name="shipping_fees"]')?.value, 0);
-    const totals = calc.calcOrderTotals(lines, customDiscPct, shipping);
+    const totals = calc.calcOrderTotals(
+        lines,
+        pctEl ? pctEl.value : 0,
+        shipping,
+        amtEl ? amtEl.value : 0,
+        mode
+    );
+
+    if (amtEl) amtEl.max = totals.afterItemsDiscount.toFixed(2);
+    if (mode === 'percentage') {
+        if (amtEl && document.activeElement !== amtEl) {
+            amtEl.value = totals.customDiscountAmount.toFixed(2);
+        }
+    } else {
+        if (pctEl && document.activeElement !== pctEl) {
+            pctEl.value = totals.customDiscountPct.toFixed(2);
+        }
+    }
 
     const qtyEl = document.getElementById('po-summary-qty');
     const subEl = document.getElementById('po-summary-subtotal');
@@ -415,6 +442,34 @@ function recalculatePOTotals() {
     if (subEl) subEl.textContent = fmt(calc.round2(totals.afterItemsDiscount + totals.taxTotal));
     if (adjEl) adjEl.textContent = fmt(calc.round2(totals.shipping - totals.customDiscountAmount));
     if (grandEl) grandEl.textContent = fmt(totals.grandTotal);
+}
+
+function onPOCustomDiscountPercentageInput() {
+    const modeEl = document.getElementById('poCustomDiscountModeInput');
+    if (modeEl) modeEl.value = 'percentage';
+    recalculatePOTotals();
+}
+
+function onPOCustomDiscountAmountInput() {
+    const modeEl = document.getElementById('poCustomDiscountModeInput');
+    if (modeEl) modeEl.value = 'amount';
+    recalculatePOTotals();
+}
+
+function initPOCustomDiscountModeFromOrder() {
+    {% if not form_data %}
+    const modeEl = document.getElementById('poCustomDiscountModeInput');
+    const pctEl = document.getElementById('poCustomDiscountPctInput');
+    const amtEl = document.getElementById('poCustomDiscountAmtInput');
+    if (!modeEl || !pctEl || !amtEl) return;
+    const pct = window.ERPOrderCalc.parseNum(pctEl.value, 0);
+    const amt = window.ERPOrderCalc.parseNum(amtEl.value, 0);
+    const netOrder = Math.max(0, window.ERPOrderCalc.round2({{ order.subtotal|stringformat:'.2f' }} - {{ order.items_discount_total|stringformat:'.2f' }}));
+    const pctDerived = window.ERPOrderCalc.round2(netOrder * (pct / 100));
+    if (amt > 0 && Math.abs(amt - pctDerived) > 0.001) {
+        modeEl.value = 'amount';
+    }
+    {% endif %}
 }
 
 function addItemRow() {
@@ -455,6 +510,9 @@ function updatePrice(selectElem) {
     }
     recalculatePOTotals();
 }
-document.addEventListener('DOMContentLoaded', recalculatePOTotals);
+document.addEventListener('DOMContentLoaded', () => {
+    initPOCustomDiscountModeFromOrder();
+    recalculatePOTotals();
+});
 </script>
 {% endblock %}

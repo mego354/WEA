@@ -83,7 +83,8 @@ class PurchaseOrderService:
     @transaction.atomic
     def create_order(supplier, target_warehouse, order_date, items_data, user, 
                      delivery_address=None, expected_delivery_date=None, due_date=None,
-                     custom_discount_percentage=Decimal('0.00'), shipping_fees=Decimal('0.00'), notes=""):
+                     custom_discount_percentage=Decimal('0.00'), shipping_fees=Decimal('0.00'), notes="",
+                     custom_discount_amount=None, custom_discount_mode='percentage'):
         """
         Creates a new purchase order with validated line items and audit log.
         """
@@ -96,9 +97,17 @@ class PurchaseOrderService:
         if not supplier:
             raise ValidationError("يجب تحديد المورد.")
 
+        disc_mode = 'amount' if str(custom_discount_mode or '').strip().lower() == 'amount' else 'percentage'
         custom_discount_percentage = Decimal(str(custom_discount_percentage or 0))
-        if custom_discount_percentage < 0 or custom_discount_percentage > 100:
-            raise ValidationError("نسبة الخصم الإضافي على أمر الشراء يجب أن تكون بين 0% و 100%.")
+        custom_discount_amount = Decimal(str(custom_discount_amount or 0)) if custom_discount_amount is not None else Decimal('0.00')
+        if disc_mode == 'amount':
+            if custom_discount_amount < 0:
+                raise ValidationError("قيمة الخصم الإضافي على أمر الشراء يجب أن تكون قيمة موجبة أو صفر.")
+            custom_discount_percentage = Decimal('0.00')
+        else:
+            if custom_discount_percentage < 0 or custom_discount_percentage > 100:
+                raise ValidationError("نسبة الخصم الإضافي على أمر الشراء يجب أن تكون بين 0% و 100%.")
+            custom_discount_amount = Decimal('0.00')
 
         shipping_fees = Decimal(str(shipping_fees or 0))
         if shipping_fees < 0:
@@ -133,8 +142,15 @@ class PurchaseOrderService:
             items_disc += da
             items_tax += ta
 
-        after_items_disc = subtotal - items_disc
-        custom_disc_amt = (after_items_disc * (custom_discount_percentage / Decimal('100.0'))).quantize(Decimal('0.01')) if custom_discount_percentage > 0 else Decimal('0.00')
+        after_items_disc = max(Decimal('0.00'), subtotal - items_disc)
+        if disc_mode == 'amount':
+            if custom_discount_amount > after_items_disc:
+                raise ValidationError(
+                    f"قيمة الخصم الإضافي ({custom_discount_amount:,.2f} ج.م) لا يمكن أن تتجاوز صافي قيمة الأصناف ({after_items_disc:,.2f} ج.م)."
+                )
+            custom_disc_amt = custom_discount_amount.quantize(Decimal('0.01'))
+        else:
+            custom_disc_amt = (after_items_disc * (custom_discount_percentage / Decimal('100.0'))).quantize(Decimal('0.01')) if custom_discount_percentage > 0 else Decimal('0.00')
         est_grand_total = max(Decimal('0.00'), after_items_disc - custom_disc_amt) + items_tax + shipping_fees
 
         if account.credit_limit and account.credit_limit > Decimal('0.00'):
@@ -168,6 +184,7 @@ class PurchaseOrderService:
             expected_delivery_date=expected_delivery_date,
             due_date=due_date,
             custom_discount_percentage=Decimal(str(custom_discount_percentage or 0)),
+            custom_discount_amount=custom_discount_amount,
             shipping_fees=Decimal(str(shipping_fees or 0)),
             notes=notes,
             created_by=user,
@@ -196,7 +213,7 @@ class PurchaseOrderService:
                 tax_percentage=Decimal(str(itm.get('tax_percentage', 0)))
             )
 
-        order.recalculate_totals()
+        order.recalculate_totals(prefer_amount=(disc_mode == 'amount'))
 
         if not needs_approval:
             PurchaseOrderService._post_stock(order, user)
@@ -245,7 +262,8 @@ class PurchaseOrderService:
     def update_order(order: PurchaseOrder, supplier, target_warehouse, order_date, items_data, user,
                      delivery_address=None, expected_delivery_date=None, due_date=None,
                      custom_discount_percentage=Decimal('0.00'), shipping_fees=Decimal('0.00'),
-                     delivery_agent=None, delivery_time=None, notes=""):
+                     delivery_agent=None, delivery_time=None, notes="",
+                     custom_discount_amount=None, custom_discount_mode='percentage'):
         """
         Updates a PurchaseOrder in ANY non-cancelled status with:
         - Net-delta stock & lot reconciliation (never fails just because part of received stock was sold)
@@ -270,9 +288,17 @@ class PurchaseOrderService:
         if not supplier:
             raise ValidationError("يجب تحديد المورد.")
 
+        disc_mode = 'amount' if str(custom_discount_mode or '').strip().lower() == 'amount' else 'percentage'
         custom_discount_percentage = Decimal(str(custom_discount_percentage or 0))
-        if custom_discount_percentage < 0 or custom_discount_percentage > 100:
-            raise ValidationError("نسبة الخصم الإضافي على أمر الشراء يجب أن تكون بين 0% و 100%.")
+        custom_discount_amount = Decimal(str(custom_discount_amount or 0)) if custom_discount_amount is not None else Decimal('0.00')
+        if disc_mode == 'amount':
+            if custom_discount_amount < 0:
+                raise ValidationError("قيمة الخصم الإضافي على أمر الشراء يجب أن تكون قيمة موجبة أو صفر.")
+            custom_discount_percentage = Decimal('0.00')
+        else:
+            if custom_discount_percentage < 0 or custom_discount_percentage > 100:
+                raise ValidationError("نسبة الخصم الإضافي على أمر الشراء يجب أن تكون بين 0% و 100%.")
+            custom_discount_amount = Decimal('0.00')
 
         shipping_fees = Decimal(str(shipping_fees or 0))
         if shipping_fees < 0:
@@ -292,6 +318,7 @@ class PurchaseOrderService:
         new_cost_by_prod = {}
         new_lot_qty = {}  # (prod_id, batch, exp) -> qty
         product_map = {}
+        est_after_items_disc = Decimal('0.00')
         for idx, itm in enumerate(items_data, start=1):
             prod_obj = itm.get('product')
             prod_label = getattr(prod_obj, 'name', '') or f"البند #{idx}"
@@ -305,6 +332,10 @@ class PurchaseOrderService:
             tax_pct = Decimal(str(itm.get('tax_percentage', 0)))
             if tax_pct < 0 or tax_pct > 100:
                 raise ValidationError(f"نسبة الضريبة في البند #{idx} يجب أن تكون بين 0% و 100%.")
+
+            line_sub = (qty * price).quantize(Decimal('0.01'))
+            line_disc = (line_sub * (disc / Decimal('100.0'))).quantize(Decimal('0.01')) if disc > Decimal('0.00') else Decimal('0.00')
+            est_after_items_disc += max(Decimal('0.00'), line_sub - line_disc)
 
             batch = (itm.get('batch_number') or '').strip()
             exp = itm.get('expiry_date') or None
@@ -324,6 +355,11 @@ class PurchaseOrderService:
                 'discount_percentage': disc,
                 'tax_percentage': tax_pct,
             })
+
+        if disc_mode == 'amount' and custom_discount_amount > est_after_items_disc:
+            raise ValidationError(
+                f"قيمة الخصم الإضافي ({custom_discount_amount:,.2f} ج.م) لا يمكن أن تتجاوز صافي قيمة الأصناف ({est_after_items_disc:,.2f} ج.م)."
+            )
 
         # Validate new quantities >= already returned quantities
         if has_returns:
@@ -409,7 +445,7 @@ class PurchaseOrderService:
         order.expected_delivery_date = expected_delivery_date
         order.due_date = due_date
         order.custom_discount_percentage = custom_discount_percentage
-        order.custom_discount_amount = Decimal('0.00')
+        order.custom_discount_amount = custom_discount_amount
         order.shipping_fees = shipping_fees
         if delivery_agent is not None:
             order.delivery_agent = delivery_agent
@@ -460,7 +496,7 @@ class PurchaseOrderService:
                 kept_item_ids.append(obj.id)
         order.items.exclude(id__in=kept_item_ids).delete()
 
-        order.recalculate_totals()
+        order.recalculate_totals(prefer_amount=(disc_mode == 'amount'))
 
         # Decision 1: Validate new net payable >= already paid amount
         if has_payments:

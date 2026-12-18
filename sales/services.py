@@ -649,7 +649,7 @@ class SalesOrderService:
 
     @classmethod
     @transaction.atomic
-    def create_order(cls, customer, source_warehouse, order_date, items_data, user, delivery_address=None, delivery_date=None, due_date=None, custom_discount_percentage=Decimal('0.00'), shipping_fees=Decimal('0.00'), notes='', validate_stock=True):
+    def create_order(cls, customer, source_warehouse, order_date, items_data, user, delivery_address=None, delivery_date=None, due_date=None, custom_discount_percentage=Decimal('0.00'), shipping_fees=Decimal('0.00'), notes='', validate_stock=True, custom_discount_amount=None, custom_discount_mode='percentage'):
         """
         Creates a new SalesOrder with line items, stock validation, and discount/grand_total computation.
         """
@@ -677,9 +677,17 @@ class SalesOrderService:
         if not source_warehouse.is_active:
             raise ValidationError(f"مخزن الصرف المحدد ({source_warehouse.name}) غير نشط حالياً.")
 
+        disc_mode = 'amount' if str(custom_discount_mode or '').strip().lower() == 'amount' else 'percentage'
         custom_disc_pct = Decimal(str(custom_discount_percentage or '0.00'))
-        if custom_disc_pct < Decimal('0.00') or custom_disc_pct > Decimal('100.00'):
-            raise ValidationError("نسبة الخصم الإضافي على أمر البيع يجب أن تكون بين 0% و 100%.")
+        custom_disc_amt = Decimal(str(custom_discount_amount or '0.00')) if custom_discount_amount is not None else Decimal('0.00')
+        if disc_mode == 'amount':
+            if custom_disc_amt < Decimal('0.00'):
+                raise ValidationError("قيمة الخصم الإضافي على أمر البيع يجب أن تكون قيمة موجبة أو صفر.")
+            custom_disc_pct = Decimal('0.00')
+        else:
+            if custom_disc_pct < Decimal('0.00') or custom_disc_pct > Decimal('100.00'):
+                raise ValidationError("نسبة الخصم الإضافي على أمر البيع يجب أن تكون بين 0% و 100%.")
+            custom_disc_amt = Decimal('0.00')
 
         shipping = Decimal(str(shipping_fees or '0.00'))
         if shipping < Decimal('0.00'):
@@ -688,6 +696,7 @@ class SalesOrderService:
         # Pre-validate line items values and aggregated stock availability (prevents duplicate-line oversell)
         qty_by_product = {}
         prod_map = {}
+        est_after_items_disc = Decimal('0.00')
         for item in items_data:
             product = item['product']
             qty = parse_positive_integer_quantity(item.get('quantity'), item_label=product.name)
@@ -699,8 +708,17 @@ class SalesOrderService:
             if disc < Decimal('0.00') or disc > Decimal('100.00'):
                 raise ValidationError(f"نسبة الخصم للصنف '{product.name}' يجب أن تكون بين 0% و 100%.")
 
+            line_sub = (qty * price).quantize(Decimal('0.01'))
+            line_disc = (line_sub * (disc / Decimal('100.0'))).quantize(Decimal('0.01')) if disc > Decimal('0.00') else Decimal('0.00')
+            est_after_items_disc += max(Decimal('0.00'), line_sub - line_disc)
+
             qty_by_product[product.id] = qty_by_product.get(product.id, Decimal('0.00')) + qty
             prod_map[product.id] = product
+
+        if disc_mode == 'amount' and custom_disc_amt > est_after_items_disc:
+            raise ValidationError(
+                f"قيمة الخصم الإضافي ({custom_disc_amt:,.2f} ج.م) لا يمكن أن تتجاوز صافي قيمة الأصناف ({est_after_items_disc:,.2f} ج.م)."
+            )
 
         if validate_stock:
             for prod_id in sorted(qty_by_product.keys()):
@@ -741,6 +759,7 @@ class SalesOrderService:
             delivery_date=delivery_date,
             due_date=due_date,
             custom_discount_percentage=custom_disc_pct,
+            custom_discount_amount=custom_disc_amt,
             shipping_fees=shipping,
             status='pending' if needs_approval else 'invoiced',
             approved_by=None if needs_approval else user,
@@ -767,7 +786,7 @@ class SalesOrderService:
                 tax_percentage=tax_pct,
             )
 
-        order.recalculate_totals()
+        order.recalculate_totals(prefer_amount=(disc_mode == 'amount'))
 
         if not needs_approval:
             cls._post_order_stock_and_ledger(order, user)
@@ -829,6 +848,8 @@ class SalesOrderService:
         shipping_fees=Decimal('0.00'),
         notes='',
         validate_stock=True,
+        custom_discount_amount=None,
+        custom_discount_mode='percentage',
     ):
         """
         Updates a sales order in ANY non-cancelled status with:
@@ -870,9 +891,17 @@ class SalesOrderService:
         if not source_warehouse.is_active:
             raise ValidationError(f"مخزن الصرف المحدد ({source_warehouse.name}) غير نشط حالياً.")
 
+        disc_mode = 'amount' if str(custom_discount_mode or '').strip().lower() == 'amount' else 'percentage'
         custom_disc_pct = Decimal(str(custom_discount_percentage or '0.00'))
-        if custom_disc_pct < Decimal('0.00') or custom_disc_pct > Decimal('100.00'):
-            raise ValidationError("نسبة الخصم الإضافي على أمر البيع يجب أن تكون بين 0% و 100%.")
+        custom_disc_amt = Decimal(str(custom_discount_amount or '0.00')) if custom_discount_amount is not None else Decimal('0.00')
+        if disc_mode == 'amount':
+            if custom_disc_amt < Decimal('0.00'):
+                raise ValidationError("قيمة الخصم الإضافي على أمر البيع يجب أن تكون قيمة موجبة أو صفر.")
+            custom_disc_pct = Decimal('0.00')
+        else:
+            if custom_disc_pct < Decimal('0.00') or custom_disc_pct > Decimal('100.00'):
+                raise ValidationError("نسبة الخصم الإضافي على أمر البيع يجب أن تكون بين 0% و 100%.")
+            custom_disc_amt = Decimal('0.00')
 
         shipping = Decimal(str(shipping_fees or '0.00'))
         if shipping < Decimal('0.00'):
@@ -893,6 +922,7 @@ class SalesOrderService:
         normalized_items = []
         new_qty_by_prod = {}
         product_map = {}
+        est_after_items_disc = Decimal('0.00')
         for item in items_data:
             product = item['product']
             qty = parse_positive_integer_quantity(item.get('quantity'), item_label=product.name)
@@ -907,6 +937,10 @@ class SalesOrderService:
             if tax_pct < Decimal('0.00') or tax_pct > Decimal('100.00'):
                 raise ValidationError(f"نسبة الضريبة للصنف '{product.name}' يجب أن تكون بين 0% و 100%.")
 
+            line_sub = (qty * price).quantize(Decimal('0.01'))
+            line_disc = (line_sub * (disc / Decimal('100.0'))).quantize(Decimal('0.01')) if disc > Decimal('0.00') else Decimal('0.00')
+            est_after_items_disc += max(Decimal('0.00'), line_sub - line_disc)
+
             product_map[product.id] = product
             new_qty_by_prod[product.id] = new_qty_by_prod.get(product.id, Decimal('0.00')) + qty
             normalized_items.append({
@@ -916,6 +950,11 @@ class SalesOrderService:
                 'discount_percentage': disc,
                 'tax_percentage': tax_pct,
             })
+
+        if disc_mode == 'amount' and custom_disc_amt > est_after_items_disc:
+            raise ValidationError(
+                f"قيمة الخصم الإضافي ({custom_disc_amt:,.2f} ج.م) لا يمكن أن تتجاوز صافي قيمة الأصناف ({est_after_items_disc:,.2f} ج.م)."
+            )
 
         # Check already-returned quantities per product (cannot reduce below returned qty)
         if has_returns:
@@ -1021,7 +1060,7 @@ class SalesOrderService:
         if delivery_address is not None:
             order.delivery_address = delivery_address
         order.custom_discount_percentage = custom_disc_pct
-        order.custom_discount_amount = Decimal('0.00')
+        order.custom_discount_amount = custom_disc_amt
         order.shipping_fees = shipping
         order.notes = notes
         order.save(update_fields=[
@@ -1060,7 +1099,7 @@ class SalesOrderService:
                 kept_item_ids.append(obj.id)
         order.items.exclude(id__in=kept_item_ids).delete()
 
-        order.recalculate_totals()
+        order.recalculate_totals(prefer_amount=(disc_mode == 'amount'))
 
         # Decision 1: Validate new collectible total >= already collected amount
         if has_collections:

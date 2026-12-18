@@ -65,7 +65,33 @@
         };
     }
 
-    function calcOrderTotals(lines, customDiscountPct, shippingFees) {
+    function calcCustomDiscount(afterItemsDiscount, customDiscountPct, customDiscountAmt, mode) {
+        const base = Math.max(0, round2(afterItemsDiscount));
+        const activeMode = String(mode || '').toLowerCase() === 'amount' ? 'amount' : 'percentage';
+
+        if (activeMode === 'amount') {
+            const rawAmt = Math.max(0, parseNum(customDiscountAmt, 0));
+            const amt = Math.min(base, round2(rawAmt));
+            const pct = base > 0 ? Math.min(100, round2((amt / base) * 100)) : 0;
+            return {
+                mode: 'amount',
+                pct: pct,
+                amt: amt,
+                exceeded: rawAmt > base && base > 0,
+            };
+        }
+
+        const pct = Math.min(100, Math.max(0, round2(parseNum(customDiscountPct, 0))));
+        const amt = pct > 0 ? round2(base * (pct / 100)) : 0;
+        return {
+            mode: 'percentage',
+            pct: pct,
+            amt: amt,
+            exceeded: false,
+        };
+    }
+
+    function calcOrderTotals(lines, customDiscountPct, shippingFees, customDiscountAmt, customDiscountMode) {
         let rawSubtotal = 0;
         let itemsDiscountTotal = 0;
         let taxTotal = 0;
@@ -78,8 +104,13 @@
         });
 
         const afterItemsDiscount = Math.max(0, round2(rawSubtotal - itemsDiscountTotal));
-        const customPct = Math.min(100, Math.max(0, parseNum(customDiscountPct, 0)));
-        const customDiscountAmount = customPct > 0 ? round2(afterItemsDiscount * (customPct / 100)) : 0;
+        const discRes = calcCustomDiscount(
+            afterItemsDiscount,
+            customDiscountPct,
+            customDiscountAmt,
+            customDiscountMode
+        );
+        const customDiscountAmount = discRes.amt;
         const afterAllDiscount = Math.max(0, round2(afterItemsDiscount - customDiscountAmount));
         const shipping = Math.max(0, parseNum(shippingFees, 0));
         const grandTotal = round2(afterAllDiscount + taxTotal + shipping);
@@ -88,6 +119,8 @@
             rawSubtotal: rawSubtotal,
             itemsDiscountTotal: itemsDiscountTotal,
             afterItemsDiscount: afterItemsDiscount,
+            customDiscountMode: discRes.mode,
+            customDiscountPct: discRes.pct,
             customDiscountAmount: customDiscountAmount,
             taxTotal: taxTotal,
             shipping: shipping,
@@ -103,6 +136,7 @@
         round2: round2,
         parseNum: parseNum,
         calcLine: calcLine,
+        calcCustomDiscount: calcCustomDiscount,
         calcOrderTotals: calcOrderTotals,
         formatMoney: formatMoney,
     };

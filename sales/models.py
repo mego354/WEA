@@ -434,8 +434,13 @@ class SalesOrder(models.Model):
             return False
         return self.due_date < timezone.localdate() and self.outstanding_balance > Decimal('0.00')
 
-    def recalculate_totals(self):
-        """Calculates accurate financial breakdown from line items and discounts matching Purchases."""
+    def recalculate_totals(self, prefer_amount=False):
+        """Calculates accurate financial breakdown from line items and discounts matching Purchases.
+
+        When ``prefer_amount=True``, ``self.custom_discount_amount`` is treated as authoritative
+        (clamped to ``[0, after_items_disc]``) and ``self.custom_discount_percentage`` is derived
+        from it so exact money discounts (e.g. 100.00 off 300.00) never suffer 0.01 rounding drift.
+        """
         items = self.items.all()
         raw_subtotal = sum((item.subtotal for item in items), Decimal('0.00'))
         items_disc = sum((item.discount_amount for item in items), Decimal('0.00'))
@@ -443,23 +448,36 @@ class SalesOrder(models.Model):
 
         self.subtotal = raw_subtotal
         self.items_discount_total = items_disc
-        
+
         after_items_disc = max(Decimal('0.00'), raw_subtotal - items_disc)
-        
+
         custom_disc_pct = Decimal(str(self.custom_discount_percentage or '0'))
         custom_disc_amt = Decimal(str(self.custom_discount_amount or '0'))
         shipping = Decimal(str(self.shipping_fees or '0'))
 
-        if custom_disc_pct > 0:
+        if prefer_amount:
+            custom_disc_amt = min(after_items_disc, max(Decimal('0.00'), custom_disc_amt)).quantize(Decimal('0.01'))
+            if after_items_disc > Decimal('0.00') and custom_disc_amt > Decimal('0.00'):
+                custom_disc_pct = min(
+                    Decimal('100.00'),
+                    ((custom_disc_amt / after_items_disc) * Decimal('100.0')).quantize(Decimal('0.01')),
+                )
+            else:
+                custom_disc_pct = Decimal('0.00')
+        elif custom_disc_pct > Decimal('0.00'):
             custom_disc_amt = (after_items_disc * (custom_disc_pct / Decimal('100.0'))).quantize(Decimal('0.01'))
-        
+        else:
+            custom_disc_amt = min(after_items_disc, max(Decimal('0.00'), custom_disc_amt)).quantize(Decimal('0.01'))
+
+        self.custom_discount_percentage = custom_disc_pct
         self.custom_discount_amount = custom_disc_amt
         after_all_disc = max(Decimal('0.00'), after_items_disc - custom_disc_amt)
         self.tax_amount = items_tax
         self.grand_total = after_all_disc + self.tax_amount + shipping
         self.save(update_fields=[
-            'subtotal', 'items_discount_total', 'custom_discount_amount',
-            'tax_amount', 'shipping_fees', 'grand_total'
+            'subtotal', 'items_discount_total',
+            'custom_discount_percentage', 'custom_discount_amount',
+            'tax_amount', 'shipping_fees', 'grand_total',
         ])
 
     def save(self, *args, **kwargs):
@@ -633,13 +651,13 @@ class SalesReturnOrder(models.Model):
                 Decimal('0.00'),
                 (so.subtotal or Decimal('0.00')) - (so.items_discount_total or Decimal('0.00')),
             )
-            if so_custom_pct > Decimal('0.00'):
-                prorated_custom_disc = (after_items_disc * (so_custom_pct / Decimal('100.0'))).quantize(Decimal('0.01'))
-            elif so_custom_amt > Decimal('0.00') and so_after_items > Decimal('0.00'):
+            if so_custom_amt > Decimal('0.00') and so_after_items > Decimal('0.00'):
                 prorated_custom_disc = min(
                     after_items_disc,
                     (after_items_disc * so_custom_amt / so_after_items).quantize(Decimal('0.01')),
                 )
+            elif so_custom_pct > Decimal('0.00'):
+                prorated_custom_disc = (after_items_disc * (so_custom_pct / Decimal('100.0'))).quantize(Decimal('0.01'))
 
         self.discount_total = items_disc + prorated_custom_disc
         after_all_disc = max(Decimal('0.00'), after_items_disc - prorated_custom_disc)

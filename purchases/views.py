@@ -244,6 +244,10 @@ def purchase_order_create(request):
         expected_delivery_date = request.POST.get('expected_delivery_date') or None
         due_date = request.POST.get('due_date') or None
         custom_discount_percentage = request.POST.get('custom_discount_percentage') or '0.00'
+        custom_discount_amount = request.POST.get('custom_discount_amount') or '0.00'
+        custom_discount_mode = (request.POST.get('custom_discount_mode') or 'percentage').strip().lower()
+        if custom_discount_mode not in ('percentage', 'amount'):
+            custom_discount_mode = 'percentage'
         shipping_fees = request.POST.get('shipping_fees') or '0.00'
         delivery_agent = request.POST.get('delivery_agent', '').strip()
         delivery_time = request.POST.get('delivery_time', '').strip()
@@ -292,6 +296,8 @@ def purchase_order_create(request):
                     'expected_delivery_date': expected_delivery_date or '',
                     'due_date': due_date or '',
                     'custom_discount_percentage': custom_discount_percentage,
+                    'custom_discount_amount': custom_discount_amount,
+                    'custom_discount_mode': custom_discount_mode,
                     'shipping_fees': shipping_fees,
                     'delivery_agent': delivery_agent,
                     'delivery_time': delivery_time,
@@ -308,6 +314,13 @@ def purchase_order_create(request):
                 required=False,
                 default=Decimal('0.00'),
                 max_value=Decimal('100.00'),
+                quantize_to=Decimal('0.01'),
+            )
+            parsed_custom_disc_amt = parse_decimal_input(
+                custom_discount_amount,
+                field_label="قيمة الخصم الإضافي",
+                required=False,
+                default=Decimal('0.00'),
                 quantize_to=Decimal('0.01'),
             )
             parsed_shipping = parse_decimal_input(
@@ -386,6 +399,8 @@ def purchase_order_create(request):
                 items_data=items_data,
                 user=request.user,
                 custom_discount_percentage=parsed_custom_disc,
+                custom_discount_amount=parsed_custom_disc_amt,
+                custom_discount_mode=custom_discount_mode,
                 shipping_fees=parsed_shipping,
                 notes=notes
             )
@@ -448,6 +463,10 @@ def purchase_order_edit(request, pk):
             from contacts.models import ContactAddress
             delivery_address_obj = ContactAddress.objects.filter(pk=int(delivery_address_id)).first()
         custom_discount_percentage = request.POST.get('custom_discount_percentage') or '0.00'
+        custom_discount_amount = request.POST.get('custom_discount_amount') or '0.00'
+        custom_discount_mode = (request.POST.get('custom_discount_mode') or 'percentage').strip().lower()
+        if custom_discount_mode not in ('percentage', 'amount'):
+            custom_discount_mode = 'percentage'
         shipping_fees = request.POST.get('shipping_fees') or '0.00'
         delivery_agent = request.POST.get('delivery_agent')
         delivery_time = request.POST.get('delivery_time')
@@ -501,6 +520,8 @@ def purchase_order_edit(request, pk):
                     'expected_delivery_date': str(expected_delivery_date or ''),
                     'due_date': str(due_date or ''),
                     'custom_discount_percentage': custom_discount_percentage,
+                    'custom_discount_amount': custom_discount_amount,
+                    'custom_discount_mode': custom_discount_mode,
                     'shipping_fees': shipping_fees,
                     'delivery_agent': delivery_agent if delivery_agent is not None else (order.delivery_agent or ''),
                     'delivery_time': delivery_time if delivery_time is not None else (order.delivery_time or ''),
@@ -517,6 +538,13 @@ def purchase_order_edit(request, pk):
                 required=False,
                 default=Decimal('0.00'),
                 max_value=Decimal('100.00'),
+                quantize_to=Decimal('0.01'),
+            )
+            parsed_custom_disc_amt = parse_decimal_input(
+                custom_discount_amount,
+                field_label="قيمة الخصم الإضافي",
+                required=False,
+                default=Decimal('0.00'),
                 quantize_to=Decimal('0.01'),
             )
             parsed_shipping = parse_decimal_input(
@@ -601,6 +629,8 @@ def purchase_order_edit(request, pk):
                 items_data=items_data,
                 user=request.user,
                 custom_discount_percentage=parsed_custom_disc,
+                custom_discount_amount=parsed_custom_disc_amt,
+                custom_discount_mode=custom_discount_mode,
                 shipping_fees=parsed_shipping,
                 delivery_agent=delivery_agent.strip() if delivery_agent is not None else None,
                 delivery_time=delivery_time.strip() if delivery_time is not None else None,

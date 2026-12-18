@@ -473,6 +473,10 @@ def sales_order_create(request):
         delivery_date = request.POST.get('delivery_date') or None
         due_date = request.POST.get('due_date') or None
         custom_discount_percentage = request.POST.get('custom_discount_percentage') or '0.00'
+        custom_discount_amount = request.POST.get('custom_discount_amount') or '0.00'
+        custom_discount_mode = (request.POST.get('custom_discount_mode') or 'percentage').strip().lower()
+        if custom_discount_mode not in ('percentage', 'amount'):
+            custom_discount_mode = 'percentage'
         shipping_fees = request.POST.get('shipping_fees') or '0.00'
         notes = request.POST.get('notes', '').strip()
 
@@ -496,6 +500,8 @@ def sales_order_create(request):
                 'delivery_date': delivery_date,
                 'due_date': due_date,
                 'custom_discount_percentage': custom_discount_percentage,
+                'custom_discount_amount': custom_discount_amount,
+                'custom_discount_mode': custom_discount_mode,
                 'shipping_fees': shipping_fees,
                 'notes': notes,
             }
@@ -534,6 +540,13 @@ def sales_order_create(request):
                 required=False,
                 default=Decimal('0.00'),
                 max_value=Decimal('100.00'),
+                quantize_to=Decimal('0.01'),
+            )
+            parsed_custom_disc_amt = parse_decimal_input(
+                custom_discount_amount,
+                field_label="قيمة الخصم الإضافي",
+                required=False,
+                default=Decimal('0.00'),
                 quantize_to=Decimal('0.01'),
             )
             parsed_shipping = parse_decimal_input(
@@ -621,6 +634,8 @@ def sales_order_create(request):
                 delivery_date=delivery_date,
                 due_date=due_date,
                 custom_discount_percentage=parsed_custom_disc,
+                custom_discount_amount=parsed_custom_disc_amt,
+                custom_discount_mode=custom_discount_mode,
                 shipping_fees=parsed_shipping,
                 notes=notes
             )
@@ -681,6 +696,10 @@ def sales_order_edit(request, pk):
         delivery_date = request.POST.get('delivery_date') or None
         due_date = request.POST.get('due_date') or None
         custom_discount_percentage = request.POST.get('custom_discount_percentage') or '0.00'
+        custom_discount_amount = request.POST.get('custom_discount_amount') or '0.00'
+        custom_discount_mode = (request.POST.get('custom_discount_mode') or 'percentage').strip().lower()
+        if custom_discount_mode not in ('percentage', 'amount'):
+            custom_discount_mode = 'percentage'
         shipping_fees = request.POST.get('shipping_fees') or '0.00'
         notes = request.POST.get('notes', '').strip()
 
@@ -736,6 +755,8 @@ def sales_order_edit(request, pk):
                     'delivery_date': delivery_date,
                     'due_date': due_date,
                     'custom_discount_percentage': custom_discount_percentage,
+                    'custom_discount_amount': custom_discount_amount,
+                    'custom_discount_mode': custom_discount_mode,
                     'shipping_fees': shipping_fees,
                     'notes': notes,
                 },
@@ -751,6 +772,13 @@ def sales_order_edit(request, pk):
                 required=False,
                 default=Decimal('0.00'),
                 max_value=Decimal('100.00'),
+                quantize_to=Decimal('0.01'),
+            )
+            parsed_custom_disc_amt = parse_decimal_input(
+                custom_discount_amount,
+                field_label="قيمة الخصم الإضافي",
+                required=False,
+                default=Decimal('0.00'),
                 quantize_to=Decimal('0.01'),
             )
             parsed_shipping = parse_decimal_input(
@@ -836,6 +864,8 @@ def sales_order_edit(request, pk):
                 delivery_date=delivery_date,
                 due_date=due_date,
                 custom_discount_percentage=parsed_custom_disc,
+                custom_discount_amount=parsed_custom_disc_amt,
+                custom_discount_mode=custom_discount_mode,
                 shipping_fees=parsed_shipping,
                 notes=notes,
                 validate_stock=True,
