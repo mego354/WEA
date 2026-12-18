@@ -301,8 +301,8 @@ def expense_edit(request, pk):
     from accounts.permissions import has_explicit_role_permission
     scoped = get_scoped_queryset(ExpenseVoucher.objects.all(), request.user, 'expensevoucher', 'manage')
     voucher = get_object_or_404(scoped, pk=pk)
-    if voucher.status not in ('draft', 'pending_approval'):
-        messages.error(request, "لا يمكن تعديل سند مصروف مرحّل أو معكوس. استخدم العكس المحاسبي.")
+    if voucher.status == 'reversed':
+        messages.error(request, "لا يمكن تعديل سند مصروف معكوس.")
         return redirect('accounting_expenses_list')
 
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
@@ -352,7 +352,7 @@ def expense_edit(request, pk):
                 except (ValidationError, R2StorageError) as att_exc:
                     err_txt = ' '.join(att_exc.messages) if hasattr(att_exc, 'messages') else str(att_exc)
                     messages.warning(request, f"تم تحديث السند ولكن تعذر رفع المرفق: {err_txt}")
-            messages.success(request, f"تم تحديث طلب المصروف {voucher.voucher_number} بنجاح.")
+            messages.success(request, f"تم تحديث سند المصروف {voucher.voucher_number} بنجاح.")
             return redirect('accounting_expenses_list')
         except (ValidationError, ValueError) as exc:
             messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
@@ -370,6 +370,8 @@ def expense_edit(request, pk):
         'payment_modes': [m for m in ExpenseVoucher.PAYMENT_MODES if m[0] != 'accrued'],
         'payment_methods': ExpenseVoucher.PAYMENT_METHODS,
         'can_exceed_vault_balance': can_exceed_vault_balance,
+        'edit_old_vault_id': voucher.vault_id if voucher.status == 'posted' else None,
+        'edit_old_amount': voucher.amount if voucher.status == 'posted' else Decimal('0.00'),
         'today': timezone.localdate(),
     })
 

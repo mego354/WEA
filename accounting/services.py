@@ -351,12 +351,49 @@ class ExpenseService:
         request=None,
         allow_negative_vault_balance: bool = False,
     ) -> ExpenseVoucher:
-        """Allows editing ONLY unposted (draft / pending_approval) expense vouchers."""
-        voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
-        if voucher.status not in ('draft', 'pending_approval'):
-            raise ValidationError("لا يمكن تعديل سند مصروف مرحّل أو معكوس. يرجى استخدام العكس المحاسبي.")
+        """
+        Edits an expense voucher in any non-reversed status (`draft`, `pending_approval`, `posted`).
+        - For `draft` / `pending_approval`: validates vault/period and updates fields in place.
+        - For `posted`: enforces open fiscal periods (old & new), performs canonical row-locked
+          net-delta or cross-vault reconciliation with immutable VaultTransaction entries (honoring
+          `treasury:payments/allow_vault_balance_exceeding`), reverses and re-posts the immutable
+          JournalEntry when any accounting-relevant field changes, and writes an enriched audit log.
+        """
+        import uuid
 
-        prev_vals = {'amount': str(voucher.amount), 'expense_type': voucher.expense_type.name, 'description': voucher.description}
+        voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
+        if voucher.status == 'reversed':
+            raise ValidationError("لا يمكن تعديل سند مصروف معكوس.")
+        if voucher.status not in ('draft', 'pending_approval', 'posted'):
+            raise ValidationError("حالة سند المصروف لا تسمح بالتعديل.")
+
+        was_posted = (voucher.status == 'posted')
+        old_date = voucher.expense_date
+        old_amount = voucher.amount
+        old_vault_id = voucher.vault_id
+        old_vault_name = voucher.vault.name if voucher.vault_id else ''
+        old_gl_id = voucher.gl_account_id
+        old_exp_type_id = voucher.expense_type_id
+        old_area_id = voucher.area_id
+        old_supplier_id = voucher.supplier_id
+        old_desc = voucher.description
+        old_ref = voucher.reference_number
+        old_je = voucher.journal_entry if voucher.journal_entry_id else None
+
+        prev_vals = {
+            'status': voucher.status,
+            'expense_date': str(old_date),
+            'amount': str(old_amount),
+            'expense_type': voucher.expense_type.name,
+            'gl_account': voucher.gl_account.code if voucher.gl_account_id else '',
+            'vault': old_vault_name,
+            'description': old_desc,
+            'reference_number': old_ref,
+        }
+
+        if was_posted:
+            FiscalPeriodService.assert_period_open(old_date)
+
         if expense_date is not None:
             if hasattr(expense_date, 'date'):
                 expense_date = expense_date.date()
@@ -391,11 +428,7 @@ class ExpenseService:
         target_vault = vault if vault is not None else voucher.vault
         if not target_vault:
             raise ValidationError("يجب اختيار الخزنة أو الحساب البنكي للمصروف المدفوع.")
-        vault_locked = Vault.objects.select_for_update().get(pk=target_vault.pk)
-        if not vault_locked.is_active:
-            raise ValidationError("الخزنة المختارة غير مفعلة.")
-        cls._validate_vault_balance(vault_locked, voucher.amount, user, allow_negative_vault_balance)
-        voucher.vault = vault_locked
+
         if supplier is not None or 'supplier' in (request.POST if request else {}):
             voucher.supplier = supplier
         if brick is not None or 'brick' in (request.POST if request else {}):
@@ -409,16 +442,217 @@ class ExpenseService:
         if reference_number is not None:
             voucher.reference_number = (reference_number or '')[:100]
 
+        vault_balance_exceeded = False
+        prev_vault_bal = None
+        new_vault_bal = None
+        overdraft_amount = Decimal('0.00')
+        old_je_num = old_je.entry_number if old_je else None
+        new_je_num = old_je_num
+
+        if not was_posted:
+            vault_locked = Vault.objects.select_for_update().get(pk=target_vault.pk)
+            if not vault_locked.is_active:
+                raise ValidationError("الخزنة المختارة غير مفعلة.")
+            cls._validate_vault_balance(vault_locked, voucher.amount, user, allow_negative_vault_balance)
+            voucher.vault = vault_locked
+            voucher.save()
+            AuditLogService.log(
+                action_type='EXPENSE_UPDATED',
+                module='accounting',
+                actor=user,
+                record_id=voucher.pk,
+                record_name=voucher.voucher_number,
+                previous_values=prev_vals,
+                new_values={'amount': str(voucher.amount), 'expense_type': voucher.expense_type.name, 'vault': vault_locked.name},
+                description=f"تعديل مسودة/طلب مصروف {voucher.voucher_number}",
+                request=request,
+            )
+            return voucher
+
+        # Posted expense reconciliation: canonical row-level locking on affected vault(s)
+        lock_ids = sorted({vid for vid in (old_vault_id, target_vault.pk) if vid})
+        locked_vaults = {v.pk: v for v in Vault.objects.select_for_update().filter(pk__in=lock_ids).order_by('pk')}
+        new_vault = locked_vaults[target_vault.pk]
+        if not new_vault.is_active:
+            raise ValidationError("الخزنة المختارة غير مفعلة.")
+
+        if old_vault_id == new_vault.pk:
+            amount_delta = _q2(voucher.amount - old_amount)
+            prev_vault_bal = new_vault.current_balance
+            if amount_delta > Decimal('0.00'):
+                vault_balance_exceeded = cls._validate_vault_balance(
+                    new_vault, amount_delta, user, allow_negative_vault_balance
+                )
+                new_vault.current_balance = _q2(prev_vault_bal - amount_delta)
+                new_vault.save(update_fields=['current_balance'])
+                VaultTransaction.objects.create(
+                    vault=new_vault,
+                    transaction_type='outflow',
+                    previous_balance=prev_vault_bal,
+                    amount=amount_delta,
+                    running_balance=new_vault.current_balance,
+                    reference_type='expense_voucher_edit',
+                    reference_id=voucher.pk,
+                    description=f"تعديل زيادة سند مصروف {voucher.voucher_number} ({old_amount:,.2f} -> {voucher.amount:,.2f} ج.م)",
+                    created_by=user,
+                )
+            elif amount_delta < Decimal('0.00'):
+                refund_amt = abs(amount_delta)
+                new_vault.current_balance = _q2(prev_vault_bal + refund_amt)
+                new_vault.save(update_fields=['current_balance'])
+                VaultTransaction.objects.create(
+                    vault=new_vault,
+                    transaction_type='inflow',
+                    previous_balance=prev_vault_bal,
+                    amount=refund_amt,
+                    running_balance=new_vault.current_balance,
+                    reference_type='expense_voucher_edit',
+                    reference_id=voucher.pk,
+                    description=f"تعديل تخفيض سند مصروف {voucher.voucher_number} ({old_amount:,.2f} -> {voucher.amount:,.2f} ج.م)",
+                    created_by=user,
+                )
+            new_vault_bal = new_vault.current_balance
+        else:
+            # Vault changed: refund old vault, then deduct full new amount from new vault
+            if old_vault_id and old_vault_id in locked_vaults:
+                old_vault = locked_vaults[old_vault_id]
+                old_v_prev = old_vault.current_balance
+                old_vault.current_balance = _q2(old_v_prev + old_amount)
+                old_vault.save(update_fields=['current_balance'])
+                refund_vtx = VaultTransaction.objects.create(
+                    vault=old_vault,
+                    transaction_type='inflow',
+                    previous_balance=old_v_prev,
+                    amount=old_amount,
+                    running_balance=old_vault.current_balance,
+                    reference_type='expense_voucher_edit',
+                    reference_id=voucher.pk,
+                    description=f"استرداد تعديل خزنة سند مصروف {voucher.voucher_number}",
+                    created_by=user,
+                )
+                if voucher.vault_transaction_id and not voucher.vault_transaction.is_reversed:
+                    orig_vtx = voucher.vault_transaction
+                    orig_vtx.is_reversed = True
+                    orig_vtx.reversed_by = user
+                    orig_vtx.reversal_transaction = refund_vtx
+                    orig_vtx.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
+
+            prev_vault_bal = new_vault.current_balance
+            vault_balance_exceeded = cls._validate_vault_balance(
+                new_vault, voucher.amount, user, allow_negative_vault_balance
+            )
+            new_vault.current_balance = _q2(prev_vault_bal - voucher.amount)
+            new_vault.save(update_fields=['current_balance'])
+            new_vtx = VaultTransaction.objects.create(
+                vault=new_vault,
+                transaction_type='outflow',
+                previous_balance=prev_vault_bal,
+                amount=voucher.amount,
+                running_balance=new_vault.current_balance,
+                reference_type='expense_voucher_edit',
+                reference_id=voucher.pk,
+                description=f"تعديل سند مصروف {voucher.voucher_number} - {voucher.expense_type.name}: {voucher.description[:120]}",
+                created_by=user,
+            )
+            voucher.vault_transaction = new_vtx
+            new_vault_bal = new_vault.current_balance
+
+        if new_vault_bal is not None and new_vault_bal < Decimal('0.00'):
+            overdraft_amount = abs(new_vault_bal)
+
+        voucher.vault = new_vault
+
+        # Immutable GL reconciliation: reverse old JE (in old period) and post replacement JE when accounting fields change
+        accounting_changed = (
+            voucher.expense_date != old_date
+            or voucher.amount != old_amount
+            or voucher.vault_id != old_vault_id
+            or voucher.gl_account_id != old_gl_id
+            or voucher.expense_type_id != old_exp_type_id
+            or voucher.area_id != old_area_id
+            or voucher.supplier_id != old_supplier_id
+            or voucher.description != old_desc
+            or voucher.reference_number != old_ref
+        )
+        if accounting_changed and old_je is not None:
+            if old_je.status == 'posted':
+                AccountingPostingService.reverse_journal_entry(
+                    old_je,
+                    user=user,
+                    reason=f"تعديل سند مصروف {voucher.voucher_number}",
+                    reversal_date=old_date,
+                    request=request,
+                )
+            credit_account = AccountingPostingService.get_vault_gl_account(new_vault)
+            new_je = AccountingPostingService.post_journal_entry(
+                entry_date=voucher.expense_date,
+                description=f"سند مصروف {voucher.voucher_number} ({voucher.expense_type.name}) [معدّل] - {voucher.description[:120]}",
+                lines_data=[
+                    {
+                        'account': voucher.gl_account,
+                        'debit': voucher.amount,
+                        'credit': Decimal('0.00'),
+                        'description': voucher.description[:200],
+                        'area': voucher.area,
+                        'contact': voucher.supplier,
+                        'employee': getattr(voucher, 'employee', None),
+                        'department': getattr(voucher, 'department', None),
+                    },
+                    {
+                        'account': credit_account,
+                        'debit': Decimal('0.00'),
+                        'credit': voucher.amount,
+                        'description': f"سداد معدل {voucher.voucher_number}",
+                        'vault': new_vault,
+                        'area': voucher.area,
+                    },
+                ],
+                user=user,
+                source_type='expense_voucher',
+                source_model='expensevoucher',
+                source_id=voucher.pk,
+                source_event_key=f"expense_voucher:edit:{voucher.pk}:{uuid.uuid4().hex[:10]}",
+                reference=voucher.voucher_number,
+                allow_control_account=True,
+                request=request,
+            )
+            voucher.journal_entry = new_je
+            new_je_num = new_je.entry_number
+
         voucher.save()
+
+        audit_desc = f"تعديل سند مصروف مرحّل {voucher.voucher_number} ({old_amount:,.2f} -> {voucher.amount:,.2f} ج.م)"
+        if vault_balance_exceeded and prev_vault_bal is not None and new_vault_bal is not None:
+            audit_desc += (
+                f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_vault_bal:,.2f} إلى {new_vault_bal:,.2f} ج.م]"
+            )
+        audit_new_vals = {
+            'status': voucher.status,
+            'expense_date': str(voucher.expense_date),
+            'amount': str(voucher.amount),
+            'expense_type': voucher.expense_type.name,
+            'gl_account': voucher.gl_account.code if voucher.gl_account_id else '',
+            'vault': new_vault.name,
+            'description': voucher.description,
+            'old_journal': old_je_num,
+            'new_journal': new_je_num,
+            'vault_balance_exceeded': vault_balance_exceeded,
+            'overdraft_amount': str(overdraft_amount),
+            'override_permission_used': cls.VAULT_BALANCE_EXCEEDING_PERM if vault_balance_exceeded else None,
+        }
+        if prev_vault_bal is not None:
+            audit_new_vals['previous_vault_balance'] = str(prev_vault_bal)
+            audit_new_vals['new_vault_balance'] = str(new_vault_bal)
+
         AuditLogService.log(
-            action_type='EXPENSE_PENDING_APPROVAL',
+            action_type='EXPENSE_UPDATED',
             module='accounting',
             actor=user,
             record_id=voucher.pk,
             record_name=voucher.voucher_number,
             previous_values=prev_vals,
-            new_values={'amount': str(voucher.amount), 'expense_type': voucher.expense_type.name},
-            description=f"تعديل مسودة/طلب مصروف {voucher.voucher_number}",
+            new_values=audit_new_vals,
+            description=audit_desc,
             request=request,
         )
         return voucher

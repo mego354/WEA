@@ -549,6 +549,7 @@ class SecurityAuditLog(models.Model):
         'JOURNAL_REVERSED': {'ar': 'عكس قيد يومية', 'en': 'Journal Reversed'},
         'EXPENSE_PENDING_APPROVAL': {'ar': 'سند مصروف بانتظار الاعتماد', 'en': 'Expense Pending Approval'},
         'EXPENSE_POSTED': {'ar': 'ترحيل سند مصروف تشغيلي', 'en': 'Expense Posted'},
+        'EXPENSE_UPDATED': {'ar': 'تعديل سند مصروف تشغيلي', 'en': 'Expense Updated'},
         'EXPENSE_REVERSED': {'ar': 'عكس سند مصروف تشغيلي', 'en': 'Expense Reversed'},
         'VENDOR_BILL_POSTED': {'ar': 'ترحيل فاتورة خدمات مورد', 'en': 'Vendor Bill Posted'},
         'VENDOR_BILL_REVERSED': {'ar': 'عكس فاتورة خدمات مورد', 'en': 'Vendor Bill Reversed'},

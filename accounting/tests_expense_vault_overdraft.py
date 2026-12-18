@@ -251,3 +251,111 @@ class ExpenseVaultBalanceExceedingTests(TestCase):
         self.assertEqual(voucher.status, 'posted')
         self.vault.refresh_from_db()
         self.assertEqual(self.vault.current_balance, Decimal('-120.00'))
+
+    def test_edit_posted_expense_same_vault_cross_vault_overdraft_gl_and_reversal(self):
+        vault2 = Vault.objects.create(
+            name='خزنة مصروفات ثانية',
+            vault_type='cash',
+            area=self.area,
+            current_balance=Decimal('50.00'),
+            is_active=True,
+        )
+        # 1. Create posted expense of 80.00 on vault (100 -> 20)
+        self.client.force_login(self.denied_user)
+        res_create = self.client.post(reverse('accounting_expense_create'), {
+            'expense_date': '2026-12-18',
+            'expense_type': str(self.exp_type.pk),
+            'amount': '80.00',
+            'payment_mode': 'paid_vault',
+            'payment_method': 'cash',
+            'vault': str(self.vault.pk),
+            'description': 'مصروف مرحل أصلي',
+        })
+        self.assertEqual(res_create.status_code, 302)
+        voucher = ExpenseVoucher.objects.order_by('-id').first()
+        self.assertEqual(voucher.status, 'posted')
+        orig_je = voucher.journal_entry
+        self.vault.refresh_from_db()
+        self.assertEqual(self.vault.current_balance, Decimal('20.00'))
+
+        # List page shows Edit button for posted expense
+        list_resp = self.client.get(reverse('accounting_expenses_list'))
+        self.assertContains(list_resp, reverse('accounting_expense_edit', args=[voucher.pk]))
+
+        # 2. Same vault increase within available balance (80 -> 95, delta=+15 <= 20) succeeds even without overdraft perm
+        res_inc_ok = self.client.post(reverse('accounting_expense_edit', args=[voucher.pk]), {
+            'expense_date': '2026-12-18',
+            'expense_type': str(self.exp_type.pk),
+            'amount': '95.00',
+            'payment_mode': 'paid_vault',
+            'payment_method': 'cash',
+            'vault': str(self.vault.pk),
+            'description': 'مصروف مرحل معدل ضمن الرصيد',
+        })
+        self.assertEqual(res_inc_ok.status_code, 302)
+        voucher.refresh_from_db()
+        self.vault.refresh_from_db()
+        orig_je.refresh_from_db()
+        self.assertEqual(voucher.amount, Decimal('95.00'))
+        self.assertEqual(self.vault.current_balance, Decimal('5.00'))
+        self.assertEqual(orig_je.status, 'reversed')
+        self.assertEqual(voucher.journal_entry.status, 'posted')
+        self.assertEqual(voucher.journal_entry.total_debit, Decimal('95.00'))
+
+        # 3. Same vault increase exceeding balance (95 -> 150, delta=+55 > 5) blocked for denied_user
+        res_inc_denied = self.client.post(reverse('accounting_expense_edit', args=[voucher.pk]), {
+            'expense_date': '2026-12-18',
+            'expense_type': str(self.exp_type.pk),
+            'amount': '150.00',
+            'payment_mode': 'paid_vault',
+            'payment_method': 'cash',
+            'vault': str(self.vault.pk),
+            'description': 'تجاوز بدون صلاحية',
+        })
+        self.assertEqual(res_inc_denied.status_code, 200)
+        self.vault.refresh_from_db()
+        self.assertEqual(self.vault.current_balance, Decimal('5.00'))
+
+        # 4. Authorized user CAN edit posted expense to exceed vault (95 -> 150 -> vault=-50)
+        self.client.force_login(self.allowed_user)
+        res_inc_ovd = self.client.post(reverse('accounting_expense_edit', args=[voucher.pk]), {
+            'expense_date': '2026-12-18',
+            'expense_type': str(self.exp_type.pk),
+            'amount': '150.00',
+            'payment_mode': 'paid_vault',
+            'payment_method': 'cash',
+            'vault': str(self.vault.pk),
+            'description': 'تعديل مصروف مرحل بتجاوز الرصيد',
+        })
+        self.assertEqual(res_inc_ovd.status_code, 302)
+        voucher.refresh_from_db()
+        self.vault.refresh_from_db()
+        self.assertEqual(voucher.amount, Decimal('150.00'))
+        self.assertEqual(self.vault.current_balance, Decimal('-50.00'))
+
+        # 5. Cross-vault switch to vault2 (50) with amount=120: refunds 150 to vault1 (-> +100), deducts 120 from vault2 (-> -70)
+        res_switch = self.client.post(reverse('accounting_expense_edit', args=[voucher.pk]), {
+            'expense_date': '2026-12-18',
+            'expense_type': str(self.exp_type.pk),
+            'amount': '120.00',
+            'payment_mode': 'paid_vault',
+            'payment_method': 'cash',
+            'vault': str(vault2.pk),
+            'description': 'نقل المصروف إلى خزنة أخرى',
+        })
+        self.assertEqual(res_switch.status_code, 302)
+        voucher.refresh_from_db()
+        self.vault.refresh_from_db()
+        vault2.refresh_from_db()
+        self.assertEqual(voucher.vault_id, vault2.pk)
+        self.assertEqual(voucher.amount, Decimal('120.00'))
+        self.assertEqual(self.vault.current_balance, Decimal('100.00'))
+        self.assertEqual(vault2.current_balance, Decimal('-70.00'))
+
+        # 6. Reversing the edited posted expense restores vault2 back to 50.00 and blocks further edits
+        ExpenseService.reverse_expense(voucher, self.allowed_user, reason='عكس نهائي')
+        vault2.refresh_from_db()
+        self.assertEqual(vault2.current_balance, Decimal('50.00'))
+        res_edit_rev = self.client.get(reverse('accounting_expense_edit', args=[voucher.pk]))
+        self.assertEqual(res_edit_rev.status_code, 302)
+

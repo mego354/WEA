@@ -115,6 +115,8 @@
 <script>
 (function () {
   const CAN_EXCEED_VAULT = {{ can_exceed_vault_balance|yesno:"true,false" }};
+  const EDIT_OLD_VAULT_ID = "{{ edit_old_vault_id|default:'' }}";
+  const EDIT_OLD_AMOUNT = parseFloat("{{ edit_old_amount|stringformat:'.2f'|default:'0.00' }}") || 0;
   const amtEl = document.getElementById('expenseAmountInput');
   const vaultEl = document.getElementById('expenseVaultSelect');
   const alertBox = document.getElementById('expenseVaultBalanceAlert');
@@ -136,20 +138,26 @@
       return;
     }
     const bal = parseFloat(balRaw);
-    if (isNaN(bal) || (bal - amt) >= -0.0001) {
+    if (isNaN(bal)) {
       alertBox.classList.add('hidden');
       return;
     }
-    const afterBal = bal - amt;
+    const samePostedVault = EDIT_OLD_VAULT_ID !== '' && String(vaultEl.value) === EDIT_OLD_VAULT_ID;
+    const effectiveBal = samePostedVault ? (bal + EDIT_OLD_AMOUNT) : bal;
+    if ((effectiveBal - amt) >= -0.0001) {
+      alertBox.classList.add('hidden');
+      return;
+    }
+    const afterBal = effectiveBal - amt;
     alertBox.classList.remove('hidden');
     if (CAN_EXCEED_VAULT) {
       alertBox.className = 'sm:col-span-2 px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-start gap-2 bg-amber-50 border-amber-200 text-amber-800';
       alertIcon.textContent = 'warning';
-      alertMsg.textContent = `تنبيه: قيمة المصروف تتجاوز رصيد الخزنة الحالي (${fmtSigned(bal)} ج.م) وسيصبح الرصيد سالباً (${fmtSigned(afterBal)} ج.م — عجز) باستخدام صلاحية تجاوز رصيد الخزنة.`;
+      alertMsg.textContent = `تنبيه: قيمة المصروف تتجاوز رصيد الخزنة المتاح (${fmtSigned(effectiveBal)} ج.م) وسيصبح الرصيد سالباً (${fmtSigned(afterBal)} ج.م — عجز) باستخدام صلاحية تجاوز رصيد الخزنة.`;
     } else {
       alertBox.className = 'sm:col-span-2 px-3.5 py-2.5 rounded-xl border text-xs font-bold flex items-start gap-2 bg-rose-50 border-rose-200 text-rose-700';
       alertIcon.textContent = 'error';
-      alertMsg.textContent = `رصيد الخزنة الحالي (${fmtSigned(bal)} ج.م) غير كافٍ لصرف ${fmtSigned(amt)} ج.م.`;
+      alertMsg.textContent = `رصيد الخزنة المتاح (${fmtSigned(effectiveBal)} ج.م) غير كافٍ لصرف ${fmtSigned(amt)} ج.م.`;
     }
   }
 

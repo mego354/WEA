@@ -195,7 +195,7 @@
                 <button class="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700">اعتماد</button>
               </form>
               {% endif %}
-              {% if v.status == 'pending_approval' and can_create %}
+              {% if v.status != 'reversed' and can_create %}
               <a href="{% url 'accounting_expense_edit' v.pk %}" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold hover:bg-slate-200">تعديل</a>
               {% endif %}
               {% if v.status == 'posted' and can_reverse %}
@@ -241,7 +241,7 @@
           <button class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button>
         </form>
         {% endif %}
-        {% if v.status == 'pending_approval' and can_create %}
+        {% if v.status != 'reversed' and can_create %}
         <a href="{% url 'accounting_expense_edit' v.pk %}" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold">تعديل</a>
         {% endif %}
         {% if v.status == 'posted' and can_reverse %}

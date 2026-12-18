@@ -333,7 +333,8 @@ class AccountingAuditRemediationTests(TestCase):
         pending.refresh_from_db()
         self.assertEqual(pending.status, 'reversed')
 
-        # Posted expense (created by admin -> auto-approved & posted) must refuse update and cancel
+        # Posted expense (created by admin -> auto-approved & posted) CAN be edited with vault/GL reconciliation,
+        # cannot be cancelled via cancel_pending_expense, and reversed expenses CANNOT be edited
         posted = ExpenseService.create_expense(
             expense_date=date(2026, 12, 11),
             expense_type=self.exp_type,
@@ -344,7 +345,14 @@ class AccountingAuditRemediationTests(TestCase):
             vault=self.vault,
         )
         self.assertEqual(posted.status, 'posted')
-        with self.assertRaises(ValidationError):
-            ExpenseService.update_expense(posted, user=self.admin, amount=Decimal('999.00'))
+        old_je_id = posted.journal_entry_id
+        ExpenseService.update_expense(posted, user=self.admin, amount=Decimal('650.00'), description='مصروف مرحل معدل')
+        posted.refresh_from_db()
+        self.assertEqual(posted.amount, Decimal('650.00'))
+        self.assertEqual(posted.description, 'مصروف مرحل معدل')
+        self.assertNotEqual(posted.journal_entry_id, old_je_id)
         with self.assertRaises(ValidationError):
             ExpenseService.cancel_pending_expense(posted, user=self.admin)
+        ExpenseService.reverse_expense(posted, user=self.admin, reason='عكس اختبار')
+        with self.assertRaises(ValidationError):
+            ExpenseService.update_expense(posted, user=self.admin, amount=Decimal('700.00'))
