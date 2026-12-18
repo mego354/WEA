@@ -226,6 +226,7 @@ def expenses_export(request):
 
 @require_permission('accounting:expenses/create')
 def expense_create(request):
+    from accounts.permissions import has_explicit_role_permission
     AccountingSeedService.ensure_chart_of_accounts()
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
     areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', 'view')
@@ -233,6 +234,9 @@ def expense_create(request):
     responsible_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view')
     suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
     expense_types = ExpenseType.objects.filter(is_active=True).select_related('gl_account').order_by('display_order', 'id')
+    can_exceed_vault_balance = has_explicit_role_permission(
+        request.user, ExpenseService.VAULT_BALANCE_EXCEEDING_PERM
+    )
 
     if request.method == 'POST':
         try:
@@ -261,6 +265,7 @@ def expense_create(request):
                 responsible_user=resp_user,
                 reference_number=request.POST.get('reference_number', ''),
                 request=request,
+                allow_negative_vault_balance=can_exceed_vault_balance,
             )
             from master_data.storage import R2StorageError
             for uploaded in request.FILES.getlist('attachments'):
@@ -286,12 +291,14 @@ def expense_create(request):
         'suppliers': suppliers,
         'payment_modes': [m for m in ExpenseVoucher.PAYMENT_MODES if m[0] != 'accrued'],
         'payment_methods': ExpenseVoucher.PAYMENT_METHODS,
+        'can_exceed_vault_balance': can_exceed_vault_balance,
         'today': timezone.localdate(),
     })
 
 
 @require_permission('accounting:expenses/create')
 def expense_edit(request, pk):
+    from accounts.permissions import has_explicit_role_permission
     scoped = get_scoped_queryset(ExpenseVoucher.objects.all(), request.user, 'expensevoucher', 'manage')
     voucher = get_object_or_404(scoped, pk=pk)
     if voucher.status not in ('draft', 'pending_approval'):
@@ -304,6 +311,9 @@ def expense_edit(request, pk):
     responsible_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view')
     suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
     expense_types = ExpenseType.objects.filter(is_active=True).select_related('gl_account').order_by('display_order', 'id')
+    can_exceed_vault_balance = has_explicit_role_permission(
+        request.user, ExpenseService.VAULT_BALANCE_EXCEEDING_PERM
+    )
 
     if request.method == 'POST':
         try:
@@ -333,6 +343,7 @@ def expense_edit(request, pk):
                 responsible_user=resp_user,
                 reference_number=request.POST.get('reference_number', ''),
                 request=request,
+                allow_negative_vault_balance=can_exceed_vault_balance,
             )
             from master_data.storage import R2StorageError
             for uploaded in request.FILES.getlist('attachments'):
@@ -358,6 +369,7 @@ def expense_edit(request, pk):
         'suppliers': suppliers,
         'payment_modes': [m for m in ExpenseVoucher.PAYMENT_MODES if m[0] != 'accrued'],
         'payment_methods': ExpenseVoucher.PAYMENT_METHODS,
+        'can_exceed_vault_balance': can_exceed_vault_balance,
         'today': timezone.localdate(),
     })
 
@@ -378,10 +390,19 @@ def expense_cancel(request, pk):
 @require_POST
 @require_permission('accounting:expenses/approve')
 def expense_approve(request, pk):
+    from accounts.permissions import has_explicit_role_permission
     scoped = get_scoped_queryset(ExpenseVoucher.objects.all(), request.user, 'expensevoucher', 'manage')
     voucher = get_object_or_404(scoped, pk=pk)
+    can_exceed_vault_balance = has_explicit_role_permission(
+        request.user, ExpenseService.VAULT_BALANCE_EXCEEDING_PERM
+    )
     try:
-        ExpenseService.approve_expense(voucher, request.user, request=request)
+        ExpenseService.approve_expense(
+            voucher,
+            request.user,
+            request=request,
+            allow_negative_vault_balance=can_exceed_vault_balance,
+        )
         messages.success(request, f"تم اعتماد وترحيل سند المصروف {voucher.voucher_number}.")
     except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))

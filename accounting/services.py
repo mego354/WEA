@@ -60,6 +60,29 @@ def _next_doc_number(model_cls, field_name: str, prefix: str) -> str:
 
 
 class ExpenseService:
+    VAULT_BALANCE_EXCEEDING_PERM = 'treasury:payments/allow_vault_balance_exceeding'
+
+    @classmethod
+    def _validate_vault_balance(cls, vault_locked: Vault, amount: Decimal, user, allow_negative_vault_balance: bool) -> bool:
+        """
+        Checks vault balance under row lock. Exceeding balance is strictly rejected unless BOTH:
+        - caller explicitly opts in via allow_negative_vault_balance=True, AND
+        - user holds the explicit Role Settings permission
+          'treasury:payments/allow_vault_balance_exceeding' (no SuperAdmin auto-bypass).
+        Returns True if this expense will exceed the current vault balance.
+        """
+        vault_balance_exceeded = vault_locked.current_balance < amount
+        if vault_balance_exceeded:
+            from accounts.permissions import has_explicit_role_permission
+            if not (
+                allow_negative_vault_balance
+                and has_explicit_role_permission(user, cls.VAULT_BALANCE_EXCEEDING_PERM)
+            ):
+                raise ValidationError(
+                    f"رصيد الخزنة ({vault_locked.name}: {vault_locked.current_balance:,.2f} ج.م) لا يكفي لصرف المصروف ({amount:,.2f} ج.م)."
+                )
+        return vault_balance_exceeded
+
     @classmethod
     @transaction.atomic
     def create_expense(
@@ -82,6 +105,7 @@ class ExpenseService:
         department=None,
         reference_number: str = '',
         request=None,
+        allow_negative_vault_balance: bool = False,
     ) -> ExpenseVoucher:
         amount = _q2(amount)
         if amount <= Decimal('0.00'):
@@ -148,8 +172,18 @@ class ExpenseService:
         needs_approval = threshold > Decimal('0.00') and amount > threshold and not can_auto_approve
 
         if not needs_approval:
-            voucher = cls._post_expense(voucher, user, request=request)
+            voucher = cls._post_expense(
+                voucher,
+                user,
+                request=request,
+                allow_negative_vault_balance=allow_negative_vault_balance,
+            )
         else:
+            if payment_mode == 'paid_vault' and vault:
+                vault_locked = Vault.objects.select_for_update().get(pk=vault.pk)
+                if not vault_locked.is_active:
+                    raise ValidationError("الخزنة المختارة غير مفعلة.")
+                cls._validate_vault_balance(vault_locked, amount, user, allow_negative_vault_balance)
             voucher.status = 'pending_approval'
             voucher.save(update_fields=['status'])
             AuditLogService.log(
@@ -173,7 +207,13 @@ class ExpenseService:
 
     @classmethod
     @transaction.atomic
-    def _post_expense(cls, voucher: ExpenseVoucher, user, request=None) -> ExpenseVoucher:
+    def _post_expense(
+        cls,
+        voucher: ExpenseVoucher,
+        user,
+        request=None,
+        allow_negative_vault_balance: bool = False,
+    ) -> ExpenseVoucher:
         voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
         if voucher.status == 'posted':
             return voucher
@@ -181,16 +221,22 @@ class ExpenseService:
         settings_obj = AccountingPostingService.get_settings()
 
         vault_tx = None
+        prev_bal = None
+        new_vault_bal = None
+        vault_balance_exceeded = False
+        overdraft_amount = Decimal('0.00')
         if voucher.payment_mode == 'paid_vault':
             vault = Vault.objects.select_for_update().get(pk=voucher.vault_id)
             if not vault.is_active:
                 raise ValidationError("الخزنة المختارة غير مفعلة.")
-            if vault.current_balance < voucher.amount:
-                raise ValidationError(
-                    f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} ج.م) لا يكفي لصرف المصروف ({voucher.amount:,.2f} ج.م)."
-                )
+            vault_balance_exceeded = cls._validate_vault_balance(
+                vault, voucher.amount, user, allow_negative_vault_balance
+            )
             prev_bal = vault.current_balance
             vault.current_balance = _q2(prev_bal - voucher.amount)
+            new_vault_bal = vault.current_balance
+            if new_vault_bal < Decimal('0.00'):
+                overdraft_amount = abs(new_vault_bal)
             vault.save(update_fields=['current_balance'])
             vault_tx = VaultTransaction.objects.create(
                 vault=vault,
@@ -247,14 +293,31 @@ class ExpenseService:
         voucher.approved_at = timezone.now()
         voucher.save(update_fields=['vault_transaction', 'journal_entry', 'status', 'approved_by', 'approved_at', 'updated_at'])
 
+        audit_desc = f"ترحيل سند مصروف {voucher.voucher_number} بقيمة {voucher.amount:,.2f} ج.م"
+        if vault_balance_exceeded and prev_bal is not None and new_vault_bal is not None:
+            audit_desc += (
+                f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_bal:,.2f} إلى {new_vault_bal:,.2f} ج.م]"
+            )
+        audit_new_values = {
+            'amount': str(voucher.amount),
+            'gl_account': voucher.gl_account.code,
+            'journal': je.entry_number,
+            'vault_balance_exceeded': vault_balance_exceeded,
+            'overdraft_amount': str(overdraft_amount),
+            'override_permission_used': cls.VAULT_BALANCE_EXCEEDING_PERM if vault_balance_exceeded else None,
+        }
+        if prev_bal is not None:
+            audit_new_values['previous_vault_balance'] = str(prev_bal)
+            audit_new_values['new_vault_balance'] = str(new_vault_bal)
+
         AuditLogService.log(
             action_type='EXPENSE_POSTED',
             module='accounting',
             actor=user,
             record_id=voucher.pk,
             record_name=voucher.voucher_number,
-            new_values={'amount': str(voucher.amount), 'gl_account': voucher.gl_account.code, 'journal': je.entry_number},
-            description=f"ترحيل سند مصروف {voucher.voucher_number} بقيمة {voucher.amount:,.2f} ج.م",
+            new_values=audit_new_values,
+            description=audit_desc,
             request=request,
         )
         _emit_accounting_notification(
@@ -286,6 +349,7 @@ class ExpenseService:
         responsible_user=None,
         reference_number: str = None,
         request=None,
+        allow_negative_vault_balance: bool = False,
     ) -> ExpenseVoucher:
         """Allows editing ONLY unposted (draft / pending_approval) expense vouchers."""
         voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
@@ -327,7 +391,11 @@ class ExpenseService:
         target_vault = vault if vault is not None else voucher.vault
         if not target_vault:
             raise ValidationError("يجب اختيار الخزنة أو الحساب البنكي للمصروف المدفوع.")
-        voucher.vault = target_vault
+        vault_locked = Vault.objects.select_for_update().get(pk=target_vault.pk)
+        if not vault_locked.is_active:
+            raise ValidationError("الخزنة المختارة غير مفعلة.")
+        cls._validate_vault_balance(vault_locked, voucher.amount, user, allow_negative_vault_balance)
+        voucher.vault = vault_locked
         if supplier is not None or 'supplier' in (request.POST if request else {}):
             voucher.supplier = supplier
         if brick is not None or 'brick' in (request.POST if request else {}):
@@ -382,11 +450,22 @@ class ExpenseService:
 
     @classmethod
     @transaction.atomic
-    def approve_expense(cls, voucher: ExpenseVoucher, user, request=None) -> ExpenseVoucher:
+    def approve_expense(
+        cls,
+        voucher: ExpenseVoucher,
+        user,
+        request=None,
+        allow_negative_vault_balance: bool = False,
+    ) -> ExpenseVoucher:
         voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
         if voucher.status != 'pending_approval':
             raise ValidationError("هذا المصروف ليس بانتظار الاعتماد.")
-        return cls._post_expense(voucher, user, request=request)
+        return cls._post_expense(
+            voucher,
+            user,
+            request=request,
+            allow_negative_vault_balance=allow_negative_vault_balance,
+        )
 
     @classmethod
     @transaction.atomic
