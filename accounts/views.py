@@ -511,6 +511,7 @@ def user_detail(request, pk):
 
     from inventory.models import Warehouse
     from treasury.models import Vault
+    from hr.models import Employee
 
     assigned_areas = target_user.assigned_areas.select_related('parent').all().order_by('name')
     assigned_warehouses = Warehouse.objects.filter(assigned_user=target_user)
@@ -521,6 +522,38 @@ def user_detail(request, pk):
 
     can_edit = can_user_access_object(request.user, target_user, 'edit')
 
+    # HR Employee Profile integration (strict permission + object-level DataScope, non-sensitive summary only)
+    linked_employee_raw = (
+        Employee.objects.select_related('department', 'job_title', 'assigned_branch')
+        .filter(user=target_user)
+        .first()
+    )
+    is_self_profile = bool(request.user.pk == target_user.pk)
+    is_super_actor = bool(getattr(request.user, 'is_super_admin', False) or request.user.is_superuser)
+    has_emp_view_perm = has_perm_or_admin(request.user, 'hr:employees/view')
+    has_self_hr_perm = is_self_profile and has_perm_or_admin(request.user, 'hr:self_service/view')
+    has_emp_create_perm = has_perm_or_admin(request.user, 'hr:employees/create')
+
+    can_view_linked_employee = False
+    if linked_employee_raw is not None:
+        if has_self_hr_perm:
+            can_view_linked_employee = True
+        elif has_emp_view_perm and can_user_access_object(request.user, linked_employee_raw, 'view'):
+            can_view_linked_employee = True
+
+    can_create_linked_employee = bool(
+        linked_employee_raw is None
+        and target_user.is_active
+        and has_emp_create_perm
+        and (is_super_actor or not (target_user.is_superuser or getattr(target_user, 'is_super_admin', False)))
+    )
+    show_hr_profile_card = bool(
+        can_view_linked_employee
+        or has_emp_view_perm
+        or has_emp_create_perm
+        or has_self_hr_perm
+    )
+
     context = {
         'target_user': target_user,
         'assigned_areas': assigned_areas,
@@ -530,6 +563,11 @@ def user_detail(request, pk):
         'vaults': assigned_vaults,
         'recent_audit_logs': recent_audit_logs,
         'can_edit': can_edit,
+        'show_hr_profile_card': show_hr_profile_card,
+        'has_linked_employee': linked_employee_raw is not None,
+        'linked_employee': linked_employee_raw if can_view_linked_employee else None,
+        'can_view_linked_employee': can_view_linked_employee,
+        'can_create_linked_employee': can_create_linked_employee,
     }
     return render(request, 'accounts/user_detail.html', context)
 

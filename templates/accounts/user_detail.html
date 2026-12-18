@@ -44,7 +44,13 @@
         </div>
 
         <!-- Top Actions -->
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+            {% if can_view_linked_employee and linked_employee %}
+            <a href="{% url 'hr_employee_detail' linked_employee.pk %}" class="px-3.5 py-2 bg-teal-50 hover:bg-teal-100 border border-teal-200 text-teal-800 text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 shadow-2xs min-h-[42px]">
+                <span class="material-symbols-outlined text-base text-[#27bebe]">badge</span>
+                <span>ملف الموظف</span>
+            </a>
+            {% endif %}
             {% if can_edit %}
             <a href="{% url 'user_edit' target_user.pk %}" class="px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl transition-all flex items-center gap-1.5 shadow-sm shadow-teal-500/20 min-h-[42px]">
                 <span class="material-symbols-outlined text-base">edit</span>
@@ -192,6 +198,74 @@
                     {% endif %}
                 </div>
             </div>
+
+            {% if show_hr_profile_card %}
+            <!-- HR Employee Profile Card (non-sensitive summary + permission-gated link) -->
+            <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-6 space-y-3">
+                <div class="flex items-center justify-between">
+                    <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider flex items-center gap-1.5">
+                        <span class="material-symbols-outlined text-base text-[#27bebe]">badge</span>
+                        <span>ملف الموظف (الموارد البشرية)</span>
+                    </h3>
+                    {% if can_view_linked_employee and linked_employee %}
+                        {% if linked_employee.employment_status == 'active' %}
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">{{ linked_employee.get_employment_status_display }}</span>
+                        {% elif linked_employee.employment_status == 'on_leave' %}
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200">{{ linked_employee.get_employment_status_display }}</span>
+                        {% else %}
+                        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">{{ linked_employee.get_employment_status_display }}</span>
+                        {% endif %}
+                    {% endif %}
+                </div>
+
+                {% if can_view_linked_employee and linked_employee %}
+                <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-2 text-xs">
+                    <div class="flex items-center justify-between gap-2">
+                        <span class="font-bold text-slate-900 text-sm">{{ linked_employee.full_name }}</span>
+                        <span class="font-mono text-[11px] font-bold text-slate-500 bg-white px-2 py-0.5 rounded-lg border border-slate-200" dir="ltr">{{ linked_employee.employee_code }}</span>
+                    </div>
+                    {% if linked_employee.job_title or linked_employee.department %}
+                    <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[11px] text-slate-600">
+                        {% if linked_employee.job_title %}
+                        <span class="inline-flex items-center gap-1">
+                            <span class="material-symbols-outlined text-xs text-slate-400">work</span>
+                            <span>{{ linked_employee.job_title.title }}</span>
+                        </span>
+                        {% endif %}
+                        {% if linked_employee.department %}
+                        <span class="inline-flex items-center gap-1">
+                            <span class="material-symbols-outlined text-xs text-slate-400">apartment</span>
+                            <span>{{ linked_employee.department.name }}</span>
+                        </span>
+                        {% endif %}
+                    </div>
+                    {% endif %}
+                    <a href="{% url 'hr_employee_detail' linked_employee.pk %}" class="mt-2 w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl transition-colors min-h-[38px]">
+                        <span class="material-symbols-outlined text-base">open_in_new</span>
+                        <span>فتح ملف الموظف</span>
+                    </a>
+                </div>
+                {% elif has_linked_employee %}
+                <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 text-xs text-slate-500 flex items-center gap-2">
+                    <span class="material-symbols-outlined text-base text-slate-400">lock</span>
+                    <span>يوجد ملف موظف مرتبط (خارج نطاق صلاحية العرض)</span>
+                </div>
+                {% else %}
+                <div class="p-3.5 bg-slate-50 rounded-xl border border-slate-200/80 space-y-2.5 text-xs">
+                    <div class="flex items-center gap-2 text-slate-500">
+                        <span class="material-symbols-outlined text-base text-slate-400">person_off</span>
+                        <span>لا يوجد ملف موظف مرتبط بهذا الحساب</span>
+                    </div>
+                    {% if can_create_linked_employee %}
+                    <a href="{% url 'hr_employee_create' %}?user={{ target_user.pk }}" class="w-full inline-flex items-center justify-center gap-1.5 px-3 py-2 bg-white hover:bg-teal-50 border border-teal-200 text-teal-700 text-xs font-bold rounded-xl transition-colors min-h-[38px]">
+                        <span class="material-symbols-outlined text-base text-[#27bebe]">person_add</span>
+                        <span>إنشاء وربط ملف موظف</span>
+                    </a>
+                    {% endif %}
+                </div>
+                {% endif %}
+            </div>
+            {% endif %}
 
             <!-- Recent Security Audit Logs -->
             <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-6 space-y-3">
