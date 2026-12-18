@@ -6,11 +6,15 @@ This document details the test suite structure, execution workflows, standards, 
 
 ## 1. Test Suite Layout
 
-The test suite spans all 11 Django apps (`*/tests.py`, `activities/tests_phase2.py`, `activities/tests_erp_updates.py`, `master_data/tests_excel.py`, and `reports/tests/`):
+The test suite spans all 13 Django apps (`*/tests.py`, `activities/tests_phase2.py`, `activities/tests_erp_updates.py`, `master_data/tests_excel.py`, `hr/tests.py`, `accounting/tests*.py`, and `reports/tests/`):
 
 ```text
 ERP/
+├── accounting/tests.py            # COA, Fiscal Years/Periods, GL Posting, Trial Balance, P&L, Balance Sheet, Cash Flow, Subledger Reconciliation, Financial Dashboard, Expenses
+├── accounting/tests_integration_gl.py # ERP-to-GL bridge, auto_post_operational_entries=False guard, SO/PO delta & contact reclassification JEs, Opening Balance Cutover safety
 ├── accounts/tests.py              # RBAC, Scopes, Security Hardening, Audit, Provisioning, Safe Deletion
+├── accounts/tests_integration_security.py # HR/Accounting RBAC, Accountant Financial-HR scopes, RoleSalaryDefault guard, IDOR & Settings Hub 8 tests
+├── accounts/tests_user_employee_link.py # User Detail HR Employee Profile integration, DataScope, sensitive-field isolation & create CTA
 ├── accounts/tests_phase2_1_security.py # Phase 2.1 Security, POST-Only Mutations, Profitability & Scope Isolation, Stock Memo Atomicity
 ├── activities/tests.py            # Visits, Bulk Planning, Reapproval, GPS, Agreements, Templates
 ├── activities/tests_phase2.py     # Phase 2 Visits, Templates & Arabic QA Display
@@ -18,15 +22,18 @@ ERP/
 ├── activities/tests_erp_updates.py# Any-Stage Deletion, Customer Search, Statuses, Agenda Counts, GPS Bypass, Atomic Create+Start, Open Visit Constraint, Notifications
 ├── catalog/tests.py               # Products, Categories, Discounts, Packaging, Filtered Stats
 ├── contacts/tests.py              # Contacts, Edit Prepopulation, GPS Persistence, Multiselect APIs, sync_contact_statuses
+├── hr/tests.py                    # Employees, Documents, Branches, Schedules, GPS Attendance, Leaves, Payroll, Advances, Adjustments, Targets, Meetings, Policies
 ├── inventory/tests.py             # Warehouses, Stock, Lots, Transfers, Memos, Filtered Stats
 ├── master_data/tests.py           # Areas, Dashboard Stats, Settings, Pagination, Filters, PDF/R2
-├── master_data/tests_phase2_2_settings.py # Phase 2.2: 6 Settings Hubs, Obsolete Role Control Removal, Branding Validation, Unplanned GPS Enforcement, Retired Pages
+├── master_data/tests_form_consistency.py # Full-app form localization (|unlocalize), zero native confirm/alert, bfcache pageshow, Expense uploader
+├── master_data/tests_r2_hr_accounting.py # 9-model R2 media inventory, HR document/leave downloads, ExpenseVoucher attachments
+├── master_data/tests_phase2_2_settings.py # 8 Settings Hubs, Obsolete Role Control Removal, Branding Validation, Unplanned GPS Enforcement, Retired Pages
 ├── master_data/tests_excel.py     # Global Excel Import/Export Engine (10 importers + scoped exports)
-├── notifications/tests.py         # Notification registry (61 events), Role rules, DataScope, FCM & deep links
+├── notifications/tests.py         # Notification registry (106 events across 12 modules), Role rules, DataScope, FCM & deep links
 ├── purchases/tests.py             # Purchase Orders, Returns, Receiving, Supplier Payments
-├── reports/tests/                 # Calculations, Performance Dashboards, Permissions/Scope, 8 Reports, Phase 2 Visit Analytics & Selective Export
+├── reports/tests/                 # Calculations, Performance Dashboards, Permissions/Scope, Composable Reports Engine, Phase 2 Visit Analytics & Selective Export
 ├── sales/tests.py                 # Sales Orders, Returns, Collections, Rep Scoping
-└── treasury/tests.py              # Vaults, Transfers, Reversals, Payment Requests, Auth Security
+└── treasury/tests.py              # Vaults, Transfers, Reversals, Vendor Payments, Auth Security
 ```
 
 ---
@@ -138,3 +145,6 @@ python manage.py test activities.tests.AgreementWorkflowTests.test_agreement_ant
 - `reports/test_parity_and_per_rep.py` (4 tests): Per-representative visit statistics across Performance Overview & Reports (Web + PDF + Excel openpyxl cells) under Decision 1, single-rep omission, deduplicated `working_days`, M2M `top_detailed_products` anti-double-count, explicit Lead auto-visibility, `credit_info` isolation, `ReportDefinition.default_filters` preservation, and fail-closed mixed `area` tampering.
 - Isolated test runner command (PowerShell): `$env:DB_ENGINE="sqlite"; python manage.py test`
 - Financial integrity, overdue debt, discounted returns, collection delete-only, vendor payment editing, corporate-supplier DataScope parity, `50069` ledger-serial search/display/export, and double-debit prevention suite: `treasury/tests_financial_integrity.py` (`$env:DB_ENGINE="sqlite"; python manage.py test treasury.tests_financial_integrity`).
+- HR, Payroll, Accounting, Integration Security, User–Employee Profile Integration, 9-Model R2 Media & Form Consistency suites (validated on both SQLite and MySQL 9.0.1 `utf8mb4` / `STRICT_TRANS_TABLES`):
+  `python manage.py test hr accounting accounts.tests_integration_security accounts.tests_user_employee_link master_data.tests_r2_hr_accounting master_data.tests_form_consistency --verbosity=1`
+- JavaScript WebRTC camera & attachment uploader unit tests (`node --test static/js/tests/attachment_uploader.test.mjs`).

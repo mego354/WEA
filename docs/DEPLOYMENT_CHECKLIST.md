@@ -33,8 +33,9 @@ Use this short checklist every time you deploy or sync your local database.
   ```
 
 ### 3. Quick Verify
-- [ ] Open `https://projecting.pythonanywhere.com` → login → check Sales, Purchases, Stock, Vaults, and `/notifications/`.
-- [ ] Confirm `db_deploy_check` printed `Deployment check PASSED`.
+- [ ] Open `https://projecting.pythonanywhere.com` → login → check Sales, Purchases, Stock, Vaults, HR, Accounting, User Detail HR Profile link, and `/notifications/`.
+- [ ] Confirm `db_deploy_check` printed `Deployment check PASSED` and `auto_post_operational_entries=OFF (safe default)`.
+- [ ] Confirm PythonAnywhere Scheduled Task is configured for `cd /home/Projecting/WEA && /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py finalize_meeting_attendance`.
 
 ---
 

@@ -81,25 +81,25 @@ python manage.py collectstatic --noinput
 
 ### HR & Accounting Post-Deploy Notes & Cutover Sequence
 
-1. **Scheduled Meeting Attendance Finalization**: Configure a periodic task (e.g., every 15 minutes on PythonAnywhere Scheduled Tasks) running:
+1. **Scheduled Meeting Attendance Finalization**: Configure a periodic task on PythonAnywhere **Tasks** tab (recommended: hourly or every 15 minutes if supported by plan) running:
    ```bash
-   python manage.py finalize_meeting_attendance
+   cd /home/Projecting/WEA && /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py finalize_meeting_attendance
    ```
    (Meeting finalization is intentionally decoupled from HTTP GET views to avoid row locking on page loads.)
-2. **Accounting GL Cutover (`auto_post_operational_entries`)**: By default after deployment, `AccountingSettings.auto_post_operational_entries` is `False` so existing Sales, Purchases, Treasury, and Inventory operations continue normally without emitting unaligned GL entries. When ready for the separately approved opening-balance cutover:
+2. **Accounting GL Cutover (`auto_post_operational_entries`)**: By default after deployment, `AccountingSettings.auto_post_operational_entries` is `False` so existing Sales, Purchases, Treasury, and Inventory operations continue normally without emitting unaligned GL entries. When ready for the separately approved opening-balance cutover (after taking a verified production MySQL backup):
    ```bash
-   # Step A: Dry-run reconciliation report (zero writes)
-   python manage.py accounting_init_opening_balances --cutover-date YYYY-MM-DD
+   # Step A: Dry-run reconciliation report (zero DB writes)
+   /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py accounting_init_opening_balances --cutoff-date YYYY-MM-DD
 
-   # Step B: After reconciling all 6 control accounts and verifying backup
-   python manage.py accounting_init_opening_balances --cutover-date YYYY-MM-DD --apply --confirm "INIT OPENING BALANCES"
+   # Step B: After reconciling all control accounts and verifying backup
+   /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py accounting_init_opening_balances --cutoff-date YYYY-MM-DD --apply --confirm "POST OPENING YYYY-MM-DD"
    ```
    Only after the opening-balance entry is verified balanced should a SuperAdmin enable `auto_post_operational_entries = True` in `/settings/accounting/`.
 
 > **Production Safety Guards**: Production detection is strictly based on `DJANGO_ENV == 'production'` (never `DEBUG`, so guards remain active even if `DEBUG=True` temporarily). In production:
 > - `setup_permissions` (without `--permissions-only`), `migrate_to_canonical_roles`, and `seed_notification_rules --overwrite` refuse to run unless explicit destructive confirmation flags (`--force-reset-roles --confirm-reset`, `--confirm-destructive`, or `--confirm-overwrite`) are passed.
-> - Development/seeding/cleanup commands (`seed_activities`, `setup_egypt_areas`, `cleanup_test_activities`) are unconditionally blocked in production with no override flag.
-> - `db_deploy_check` performs read-only host configuration integrity checks (permission catalog sync, active canonical `superadmin` role, and readable core singleton settings `CompanyProfile`, `LocationSettings`, `SalesSettings`, `PurchaseSettings`) without mutating any records.
+> - Development/seeding/cleanup commands (`seed_activities`, `setup_egypt_areas`, `cleanup_test_activities`, `hr_bootstrap_employees` without explicit external `--workbook`) are blocked in production.
+> - `db_deploy_check` performs read-only host configuration integrity checks (257 registered permissions, active canonical `superadmin` role, readable core singleton settings `CompanyProfile`, `LocationSettings`, `SalesSettings`, `PurchaseSettings`, `AccountingSettings`, seeded 37-account COA, and `auto_post_operational_entries` state) without mutating any records.
 > - **Fresh-DB Bootstrap Limitation**: Historical applied migrations `accounts.0005` and `accounts.0011` invoke `setup_permissions`, which is blocked under `DJANGO_ENV=production`. On existing live databases they are already applied and skipped; for a fresh disaster-recovery database, restore from a verified production MySQL backup rather than running `migrate` from scratch under `DJANGO_ENV=production`.
 
 ---
@@ -236,7 +236,8 @@ Every `FileField`/`ImageField` stores a relative key (e.g., `attachments/sales/s
 | Media Category | Models | Storage Key Prefix | URL Resolution in Production (`r2_strict`) |
 |---|---|---|---|
 | **Public branding & catalog** | `master_data.CompanyProfile.logo`, `catalog.Product.thumbnail` | `branding/`, `products/thumbnails/` | Public `CLOUDFLARE_R2_CUSTOM_DOMAIN` URL (or presigned fallback if custom domain is unset) |
-| **Private business attachments** | `master_data.ERPAttachment` (sales, purchases, visits, agreements, contacts, collections, memos), `contacts.ContactAttachment`, `purchases.PurchaseOrderAttachment`, `accounts.User.avatar` | `attachments/`, `contacts/attachments/`, `purchase_orders/attachments/`, `visits/`, `avatars/` | Authenticated RBAC + DataScope views redirect (`302`) to short-lived (300s) S3v4 presigned R2 URLs |
+| **Private business & accounting attachments** | `master_data.ERPAttachment` (sales, purchases, visits, agreements, contacts, collections, memos, `accounting.ExpenseVoucher`), `contacts.ContactAttachment`, `purchases.PurchaseOrderAttachment`, `accounts.User.avatar` | `attachments/`, `contacts/attachments/`, `purchase_orders/attachments/`, `visits/`, `avatars/` | Authenticated RBAC + DataScope views redirect (`302`) to short-lived (300s) S3v4 presigned R2 URLs |
+| **Private HR media & documents** | `hr.Employee.photo`, `hr.EmployeeDocument.file`, `hr.LeaveRequest.attachment` | `hr/employees/photos/`, `hr/employees/documents/`, `hr/leaves/attachments/` | Authenticated RBAC + DataScope HR download endpoints (`/hr/employees/<pk>/documents/<doc_id>/download/`, `/hr/leaves/<pk>/attachment/`) returning presigned R2 URLs |
 
 ### Why Pre-R2 Local Media Stops Displaying After Enabling R2
 

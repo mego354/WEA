@@ -8,17 +8,19 @@ This document describes the concrete system architecture and technical design of
 
 ```text
 ERP/
-├── accounts/               # Users, canonical roles, granular permissions, RBAC/ABAC scope resolution, security audit trail
+├── accounting/             # Chart of Accounts, fiscal periods, immutable double-entry GL, ERP-to-GL bridge, unified 7-source financial dashboard, expenses, statements
+├── accounts/               # Users, canonical roles, 257 granular permissions, RBAC/ABAC scope resolution, security audit trail
 ├── activities/             # Field visits, visit templates, GPS verification, agenda, approval workflows
 ├── catalog/                # Pharmaceutical products, categories, volume discounts, packaging units
 ├── contacts/               # Healthcare professionals (doctors), pharmacies, suppliers, UDF, timeline, todos
+├── hr/                     # Employees, branches, work schedules, GPS attendance, leaves, payroll, advances, adjustments, targets/incentives, meetings, policies
 ├── inventory/              # Multi-warehouse management, lot/batch tracking, transfers, stock in/out memos
-├── master_data/            # Territorial hierarchy (governorate/brick), singleton system settings, executive dashboard
+├── master_data/            # Territorial hierarchy (governorate/brick), singleton system settings, executive dashboard, 9-model R2 media service
 ├── purchases/              # Purchase orders, stock receiving, supplier invoice settlement, return orders
 ├── sales/                  # Sales orders, collections, customer ledgers, payment terms, returns
 ├── treasury/               # Cash vaults, deposits, withdrawals, internal transfers, vendor payments
-├── notifications/          # Centralized Capacitor-ready notifications (61 events, RoleNotificationRule, /api/v1/notifications/, device registry)
-├── reports/                # Performance dashboards and 8 standalone Excel/print reports
+├── notifications/          # Centralized Capacitor-ready notifications (106 events across 12 modules, RoleNotificationRule, /api/v1/notifications/, device registry)
+├── reports/                # Performance dashboards and DB-driven composable Reports Engine (HTML/PDF/Excel parity)
 ├── config/                 # Django settings, root URL routing, WSGI/ASGI handlers
 ├── templates/              # Server-rendered HTML templates (Tailwind RTL, components, layouts)
 ├── static/                 # Static assets (JS table column manager, styles)
@@ -95,7 +97,8 @@ erDiagram
    - Custom user model extending `AbstractUser`.
    - Single canonical `Role` (`superadmin`, `manager`, `accountant`, `rep`, `medical_rep`).
    - Many-to-Many `assigned_areas` representing authorized territorial boundaries.
-   - Permissions and module scopes are inherited strictly from the assigned `Role` (managed via the 3-tab Role Settings UI: Basic & Scopes, Permissions Matrix, and Notification Rules). Individual per-user permission override screens have been removed.
+   - Permissions and module scopes are inherited strictly from the assigned `Role` (managed via the 3-tab Role Settings UI: Basic & Scopes, Permissions Matrix, and Notification Rules). Individual per-user permission override screens (`UserModuleScope`) have been removed.
+   - Optionally linked 1:1 to `hr.Employee` (`Employee.user`, single source of truth); surfaced in `accounts/views.py::user_detail` via a permission- and DataScope-gated HR Profile card without exposing sensitive employee PII or auto-creating records.
    - Automatically provisions dedicated warehouse and cash vault for representatives on user creation or role assignment (`ensure_representative_resources`).
 
 2. **Area (`master_data.Area`)**:
