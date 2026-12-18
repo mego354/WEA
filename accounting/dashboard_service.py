@@ -184,6 +184,9 @@ class FinancialDashboardService:
         selected_area_ids, selected_brick_ids, selected_areas_chips, selected_bricks_chips = cls._resolve_finance_geo_filters(
             request, authorized_sources
         )
+        allowed_areas_qs, allowed_bricks_qs = cls.get_finance_geo_choices(user, authorized_sources)
+        allowed_areas = list(allowed_areas_qs)
+        allowed_bricks = list(allowed_bricks_qs)
 
         sources_submitted = request.GET.get('sources_submitted') == '1'
         raw_sources = [s.strip() for s in request.GET.getlist('source') if s.strip()]
@@ -282,6 +285,8 @@ class FinancialDashboardService:
             'selected_brick_ids': selected_brick_ids,
             'selected_areas_chips': selected_areas_chips,
             'selected_bricks_chips': selected_bricks_chips,
+            'allowed_areas': allowed_areas,
+            'allowed_bricks': allowed_bricks,
         }
         return {
             'start_date': start_date,

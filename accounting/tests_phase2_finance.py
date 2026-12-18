@@ -443,4 +443,3 @@ class Phase2FinanceStatementsTests(TestCase):
         c.force_login(u_exp)
         resp = c.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': '2027', 'format': 'excel'})
         self.assertEqual(resp.status_code, 403)
-

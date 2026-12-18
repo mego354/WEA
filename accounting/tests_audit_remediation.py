@@ -234,7 +234,11 @@ class AccountingAuditRemediationTests(TestCase):
             source_type='manual',
         )
         pnl = FinancialReportingService.get_monthly_pnl(2027)
-        self.assertEqual(len(pnl['workbook_categories']), 12)
+        active_ets = list(ExpenseType.objects.filter(is_active=True))
+        self.assertEqual(len(pnl['workbook_categories']), len(active_ets))
+        self.assertFalse(pnl['has_unmapped'])
+        et_6200 = ExpenseType.objects.get(gl_account__code='6200', is_active=True)
+        et_6250 = ExpenseType.objects.get(gl_account__code='6250', is_active=True)
         jan = pnl['months'][0]
         feb = pnl['months'][1]
         self.assertEqual(jan['net_revenue'], Decimal('100000.00'))
@@ -242,10 +246,10 @@ class AccountingAuditRemediationTests(TestCase):
         self.assertEqual(jan['net_profit'], Decimal('80000.00'))
         self.assertEqual(jan['margin_pct'], Decimal('80.00'))
         self.assertEqual(jan['expense_to_revenue_pct'], Decimal('20.00'))
-        self.assertEqual(jan['expenses']['6200'], Decimal('15000.00'))
-        self.assertEqual(jan['expense_pcts']['6200'], Decimal('75.00'))
-        self.assertEqual(jan['expenses']['6250'], Decimal('5000.00'))
-        self.assertEqual(jan['expense_pcts']['6250'], Decimal('25.00'))
+        self.assertEqual(jan['expenses'][f'et_{et_6200.id}'], Decimal('15000.00'))
+        self.assertEqual(jan['expense_pcts'][f'et_{et_6200.id}'], Decimal('75.00'))
+        self.assertEqual(jan['expenses'][f'et_{et_6250.id}'], Decimal('5000.00'))
+        self.assertEqual(jan['expense_pcts'][f'et_{et_6250.id}'], Decimal('25.00'))
         # Zero-revenue month must never raise ZeroDivisionError
         self.assertEqual(feb['margin_pct'], Decimal('0.00'))
         self.assertEqual(feb['expense_to_revenue_pct'], Decimal('0.00'))

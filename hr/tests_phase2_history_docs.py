@@ -326,4 +326,3 @@ class Phase2HRHistoryEditingAndQuickFixesTests(TestCase):
             'file': upload_3,
         })
         self.assertEqual(resp_unauth.status_code, 403)
-
