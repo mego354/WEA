@@ -1,15 +1,15 @@
 {% extends 'layouts/base.html' %}
 {% load erp_tags %}
 
-{% block title %}المصروفات التشغيلية{% endblock %}
-{% block breadcrumb %}<span class="font-bold text-slate-800">المصروفات التشغيلية</span>{% endblock %}
+{% block title %}المصروفات{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">المصروفات</span>{% endblock %}
 
 {% block content %}
 <div class="space-y-4">
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
-      <h1 class="text-xl font-extrabold text-slate-900">المصروفات التشغيلية</h1>
-      <p class="text-xs text-slate-500 mt-0.5">إدارة كافة مصروفات الشركة التشغيلية وربطها بالخزائن والمحافظات والخطوط والمستخدم المسؤول والأستاذ العام</p>
+      <h1 class="text-xl font-extrabold text-slate-900">المصروفات</h1>
+      <p class="text-xs text-slate-500 mt-0.5">إدارة كافة مصروفات الشركة وربطها بالخزائن والمحافظات والخطوط والمستخدم المسؤول والأستاذ العام</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
       {% if can_export %}
@@ -71,7 +71,7 @@
     <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
       <div class="flex items-center gap-2">
         <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
-        <h2 class="text-sm font-bold text-slate-900">تصفية المصروفات التشغيلية</h2>
+        <h2 class="text-sm font-bold text-slate-900">تصفية المصروفات</h2>
       </div>
       <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
         <span class="material-symbols-outlined text-xl">close</span>
@@ -93,8 +93,8 @@
           </select>
         </div>
 
-        {% url 'contacts_search_areas_api' as exp_areas_url %}
-        {% url 'contacts_search_bricks_api' as exp_bricks_url %}
+        {% url 'accounting_search_areas_api' as exp_areas_url %}
+        {% url 'accounting_search_bricks_api' as exp_bricks_url %}
         {% include 'components/area_brick_multiselect.html' with component_id='fin_expenses' area_field_name='main_area' brick_field_name='brick' areas_api_url=exp_areas_url bricks_api_url=exp_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
 
         <div>

@@ -93,6 +93,10 @@ class UnifiedFinancialsDashboardTests(TestCase):
         )
         va, _ = VendorAccount.objects.update_or_create(supplier=cls.supp_cairo, defaults={'current_balance': Decimal('7000.00')})
         VendorTransaction.objects.create(
+            account=va, transaction_type='credit', credit=Decimal('10000.00'),
+            transaction_date=today, reason='purchase', description='فاتورة مشتريات', created_by=cls.admin,
+        )
+        VendorTransaction.objects.create(
             account=va, transaction_type='debit', debit=Decimal('3000.00'),
             transaction_date=today, reason='payment', description='دفعة مورد', created_by=cls.admin,
         )

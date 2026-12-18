@@ -66,12 +66,12 @@ def _filter_expenses_queryset(request, qs):
     if end_dt:
         qs = qs.filter(expense_date__lte=end_dt)
 
-    # Scoped cascading Governorate -> Brick filter
-    selected_area_ids, selected_brick_ids, selected_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
-        request,
-        'contacts',
-        area_params=('main_area', 'area_id', 'governorate'),
-        brick_params=('brick', 'brick_id'),
+    # Scoped cascading Governorate -> Brick filter (financial union scope, aligned with accounting_search_areas_api)
+    from accounting.dashboard_service import FinancialDashboardService
+    selected_area_ids, selected_brick_ids, selected_areas_chips, selected_bricks_chips = (
+        FinancialDashboardService._resolve_finance_geo_filters(
+            request, FinancialDashboardService.get_authorized_sources(request.user)
+        )
     )
     if selected_area_ids:
         qs = qs.filter(Q(area_id__in=selected_area_ids) | Q(brick__parent_id__in=selected_area_ids))
