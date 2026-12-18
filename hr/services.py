@@ -376,7 +376,7 @@ class EmployeeService:
         if new_status in ('dismissed', 'resigned'):
             emp.leaving_date = eff_date
             emp.leaving_reason = reason.strip()
-        elif new_status == 'active':
+        else:
             emp.leaving_date = None
             emp.leaving_reason = ''
         emp.save(update_fields=['employment_status', 'leaving_date', 'leaving_reason', 'updated_at'])

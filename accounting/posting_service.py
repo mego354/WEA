@@ -198,6 +198,15 @@ class AccountingSeedService:
                     is_active=True,
                 )
 
+        # Backfill NULL-only legacy ExpenseType mappings without overwriting admin settings
+        for legacy_name, acc_code in (
+            ('بدل انتقال وزيارات', '6400'),
+            ('ضيافة وهدايا عينات', '6500'),
+        ):
+            acc = acc_by_code.get(acc_code)
+            if acc:
+                ExpenseType.objects.filter(name=legacy_name, gl_account__isnull=True).update(gl_account=acc)
+
         # Ensure current year and 2027 fiscal years exist
         cur_year = timezone.localdate().year
         for yr in sorted({cur_year, 2027}):

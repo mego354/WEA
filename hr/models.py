@@ -543,7 +543,7 @@ class EmployeeDocument(models.Model):
 
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='documents', verbose_name="الموظف")
     document_type = models.CharField(max_length=30, choices=DOCUMENT_TYPES, db_index=True, verbose_name="نوع المستند")
-    title = models.CharField(max_length=200, verbose_name="عنوان المستند")
+    title = models.CharField(max_length=200, blank=True, default='', verbose_name="عنوان المستند")
     file = models.FileField(upload_to='hr/documents/%Y/%m/', verbose_name="الملف")
     storage_key = models.CharField(max_length=500, blank=True, default='', db_index=True)
     file_hash = models.CharField(max_length=64, blank=True, default='')
@@ -569,7 +569,8 @@ class EmployeeDocument(models.Model):
         ]
 
     def __str__(self):
-        return f"{self.employee.employee_code} - {self.get_document_type_display()} ({self.title})"
+        label = self.title or self.original_filename or 'مستند'
+        return f"{self.employee.employee_code} - {self.get_document_type_display()} ({label})"
 
 
 class EmployeeStatusHistory(models.Model):
@@ -584,7 +585,7 @@ class EmployeeStatusHistory(models.Model):
     class Meta:
         verbose_name = "سجل تغيير حالة موظف"
         verbose_name_plural = "سجلات تغييرات حالات الموظفين"
-        ordering = ['-created_at']
+        ordering = ['-effective_date', '-created_at']
 
 
 class EmployeeSalaryHistory(models.Model):
