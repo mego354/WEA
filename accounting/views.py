@@ -764,18 +764,26 @@ def accounting_statements_export(request):
             subtitle_txt = f"{subtitle_txt} — {auto_notice}"
         if fmt == 'pdf':
             cols = [
-                {'header': 'الشهر', 'key': 'month', 'pdf_weight': 1.3, 'align': 'right'},
-                {'header': 'صافي الإيرادات (ج.م)', 'key': 'rev', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
-                {'header': 'تكلفة البضاعة (ج.م)', 'key': 'cogs', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
-                {'header': 'إجمالي المصروفات (ج.م)', 'key': 'exp', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
-                {'header': 'صافي الربح (ج.م)', 'key': 'net', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
-                {'header': 'هامش الربح %', 'key': 'margin', 'pdf_weight': 0.9, 'align': 'center'},
+                {'header': 'الشهر', 'key': 'month', 'pdf_weight': 1.0, 'align': 'right'},
+                {'header': 'إيرادات المبيعات', 'key': 'sales_rev', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'مرتجعات المبيعات', 'key': 'sales_ret', 'pdf_weight': 1.0, 'align': 'center', 'format': 'money'},
+                {'header': 'إيرادات أخرى', 'key': 'other_rev', 'pdf_weight': 1.0, 'align': 'center', 'format': 'money'},
+                {'header': 'صافي الإيرادات', 'key': 'rev', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'تكلفة البضاعة', 'key': 'cogs', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'مجمل الربح', 'key': 'gp', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'المصروفات التشغيلية', 'key': 'exp', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'صافي الربح', 'key': 'net', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'الهامش %', 'key': 'margin', 'pdf_weight': 0.75, 'align': 'center'},
             ]
             pdf_rows = [
                 {
                     'month': m['month_name'],
+                    'sales_rev': m['sales_revenue'],
+                    'sales_ret': m['sales_returns'],
+                    'other_rev': m['other_revenue'],
                     'rev': m['net_revenue'],
                     'cogs': m['cogs'],
+                    'gp': m['gross_profit'],
                     'exp': m['total_expenses'],
                     'net': m['net_profit'],
                     'margin': f"{m['margin_pct']}%",
@@ -784,8 +792,12 @@ def accounting_statements_export(request):
             ]
             summary_row = {
                 'month': f"إجمالي {year}",
+                'sales_rev': pnl['ytd']['sales_revenue'],
+                'sales_ret': pnl['ytd']['sales_returns'],
+                'other_rev': pnl['ytd']['other_revenue'],
                 'rev': pnl['ytd']['net_revenue'],
                 'cogs': pnl['ytd']['cogs'],
+                'gp': pnl['ytd']['gross_profit'],
                 'exp': pnl['ytd']['total_expenses'],
                 'net': pnl['ytd']['net_profit'],
                 'margin': f"{pnl['ytd']['margin_pct']}%",
@@ -796,9 +808,9 @@ def accounting_statements_export(request):
                     'title': f"ملخص الأداء المالي لعام {year}",
                     'cols': 4,
                     'cards': [
+                        {'label': 'إجمالي إيرادات المبيعات', 'value': pnl['ytd']['sales_revenue'], 'format': 'money', 'tone': 'slate'},
                         {'label': 'صافي الإيرادات', 'value': pnl['ytd']['net_revenue'], 'format': 'money', 'tone': 'indigo'},
                         {'label': 'مجمل الربح', 'value': pnl['ytd']['gross_profit'], 'format': 'money', 'tone': 'teal'},
-                        {'label': 'إجمالي المصروفات', 'value': pnl['ytd']['total_expenses'], 'format': 'money', 'tone': 'rose'},
                         {'label': 'صافي الربح', 'value': pnl['ytd']['net_profit'], 'format': 'money', 'tone': 'emerald' if pnl['ytd']['net_profit'] >= Decimal('0.00') else 'rose'},
                     ],
                 },
@@ -827,7 +839,7 @@ def accounting_statements_export(request):
                 })
             sections.append({
                 'kind': 'table',
-                'title': 'التفصيل الشهري للإيرادات والمصروفات',
+                'title': 'التفصيل الشهري للإيرادات والتكلفة والمصروفات',
                 'columns': cols,
                 'rows': pdf_rows,
                 'summary_row': summary_row,
@@ -842,45 +854,71 @@ def accounting_statements_export(request):
             pdf_bytes, _ = render_report_payload_to_pdf(payload, user=request.user)
             return pdf_http_response(request, pdf_bytes, filename=f"WEA_IncomeStatement_{year}.pdf")
         if tab == 'annual_summary':
-            headers = ['الشهر', 'إجمالي المصروفات (ج.م)', 'صافي الإيرادات (ج.م)', 'صافي الربح (ج.م)', 'هامش الربح %']
+            headers = [
+                'الشهر', 'إيرادات المبيعات (ج.م)', 'مرتجعات المبيعات (ج.م)', 'إيرادات أخرى (ج.م)',
+                'صافي الإيرادات (ج.م)', 'تكلفة البضاعة (ج.م)', 'مجمل الربح (ج.م)',
+                'المصروفات التشغيلية (ج.م)', 'صافي الربح (ج.م)', 'هامش الربح %',
+            ]
             rows = [
-                [m['month_name'], float(m['total_expenses']), float(m['net_revenue']), float(m['net_profit']), float(m['margin_pct'])]
+                [
+                    m['month_name'], float(m['sales_revenue']), float(m['sales_returns']),
+                    float(m['other_revenue']), float(m['net_revenue']), float(m['cogs']),
+                    float(m['gross_profit']), float(m['total_expenses']), float(m['net_profit']),
+                    float(m['margin_pct']),
+                ]
                 for m in pnl['months']
             ] + [[
                 f"إجمالي {year}",
-                float(pnl['ytd']['total_expenses']),
+                float(pnl['ytd']['sales_revenue']),
+                float(pnl['ytd']['sales_returns']),
+                float(pnl['ytd']['other_revenue']),
                 float(pnl['ytd']['net_revenue']),
+                float(pnl['ytd']['cogs']),
+                float(pnl['ytd']['gross_profit']),
+                float(pnl['ytd']['total_expenses']),
                 float(pnl['ytd']['net_profit']),
                 float(pnl['ytd']['margin_pct']),
             ]]
             excel_title = f"ملخص الإيرادات والمصروفات السنوي {year}"
             if auto_notice:
-                rows.append([auto_notice, '', '', '', ''])
+                notice_row = [''] * len(headers)
+                notice_row[0] = auto_notice
+                rows.append(notice_row)
             return _export_excel_rows(
                 filename=f"WEA_Annual_Summary_{year}",
                 headers=headers, rows=rows, title=excel_title, user=request.user,
             )
-        headers = ['الشهر', 'من', 'إلى']
+        headers = [
+            'الشهر', 'من', 'إلى',
+            'إيرادات المبيعات', 'مرتجعات المبيعات', 'إيرادات أخرى',
+            'صافي الإيرادات', 'تكلفة البضاعة', 'مجمل الربح',
+        ]
         for _, ar_lbl, _ in pnl['workbook_categories']:
             headers.extend([ar_lbl, f'% {ar_lbl}'])
-        headers.extend(['إجمالي المصروفات', '% المصروفات/الإيراد', 'صافي الإيرادات', 'تكلفة البضاعة', 'صافي الربح', 'هامش الربح %'])
+        headers.extend(['إجمالي المصروفات', '% المصروفات/الإيراد', 'صافي الربح', 'هامش الربح %'])
         rows = []
         for m in pnl['months']:
-            r = [m['month_name'], str(m['start_date']), str(m['end_date'])]
+            r = [
+                m['month_name'], str(m['start_date']), str(m['end_date']),
+                float(m['sales_revenue']), float(m['sales_returns']), float(m['other_revenue']),
+                float(m['net_revenue']), float(m['cogs']), float(m['gross_profit']),
+            ]
             for c in m['category_cells']:
                 r.extend([float(c['amount']), float(c['pct'])])
             r.extend([
                 float(m['total_expenses']), float(m['expense_to_revenue_pct']),
-                float(m['net_revenue']), float(m['cogs']),
                 float(m['net_profit']), float(m['margin_pct']),
             ])
             rows.append(r)
-        ytd_r = [f"إجمالي {year}", f"{year}-01-01", f"{year}-12-31"]
+        ytd_r = [
+            f"إجمالي {year}", f"{year}-01-01", f"{year}-12-31",
+            float(pnl['ytd']['sales_revenue']), float(pnl['ytd']['sales_returns']), float(pnl['ytd']['other_revenue']),
+            float(pnl['ytd']['net_revenue']), float(pnl['ytd']['cogs']), float(pnl['ytd']['gross_profit']),
+        ]
         for c in pnl['ytd']['category_cells']:
             ytd_r.extend([float(c['amount']), float(c['pct'])])
         ytd_r.extend([
             float(pnl['ytd']['total_expenses']), float(pnl['ytd']['expense_to_revenue_pct']),
-            float(pnl['ytd']['net_revenue']), float(pnl['ytd']['cogs']),
             float(pnl['ytd']['net_profit']), float(pnl['ytd']['margin_pct']),
         ])
         rows.append(ytd_r)

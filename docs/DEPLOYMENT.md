@@ -289,3 +289,44 @@ Management commands summary:
 - **External Capacitor Mobile App Wrapper:** Because the mobile app wrapper is maintained externally and loads `https://projecting.pythonanywhere.com` inside a native WebView, enabling camera access inside the native app requires:
   - **Android (`AndroidManifest.xml` + `MainActivity`/WebChromeClient):** `<uses-permission android:name="android.permission.CAMERA" />`, `WebChromeClient.onPermissionRequest` granting `RESOURCE_VIDEO_CAPTURE` (for `getUserMedia`), `FileProvider` for camera output URIs, and `WebChromeClient.onShowFileChooser` handling `fileChooserParams.isCaptureEnabled()` (for fallback `<input capture>`).
   - **iOS (`Info.plist`):** `NSCameraUsageDescription` and `NSPhotoLibraryUsageDescription` for WKWebView `getUserMedia` and file/camera pickers.
+
+---
+
+## 8. Controlled Accounting Cutover Runbook (Target: January 1, 2027)
+
+> **STRICT PRODUCTION SAFETY**: Never execute opening-balance cutover or enable `AccountingSettings.auto_post_operational_entries` during routine code deployments. Cutover requires explicit owner & accountant sign-off after a verified MySQL backup.
+
+### Prerequisites (Before January 1, 2027)
+1. Confirm all 2026 operational transactions (Sales Orders, Sales Returns, Collections, Purchase Orders, Purchase Returns, Vendor Payments, Inventory Memos, Vault Transfers, and December 2026 Payroll) are finalized.
+2. Confirm `AccountingSettings.auto_post_operational_entries` is still **`False`**.
+3. Verify `InventoryStock` has zero negative quantities and that all stocked items have valid `product_cost` (WAC).
+4. Verify AR/AP subledger health (if `accounting_init_opening_balances` dry-run reports any `AR/AP subledger drift`, run `python manage.py reconstruct_wea_financials` on a staging clone first and reconcile before cutover).
+
+### Step-by-Step Authorized Cutover Execution (PythonAnywhere / Production)
+
+```bash
+# 1. Create a verified production MySQL backup FIRST
+/home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py db_backup --label pre-accounting-cutover-2027
+
+# 2. Run READ-ONLY dry-run preview & readiness audit (ZERO database writes)
+#    Inspect COA check, AR/AP drift check, zero-cost inventory warnings, vault GL split (1110/1120/1130), and 3300 equity plug.
+/home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py accounting_init_opening_balances --cutoff-date 2027-01-01
+
+# 3. Obtain written accountant sign-off on the dry-run preview numbers, then apply the Opening Balance JE
+#    (keeps auto_post_operational_entries=False and prints live 6-account Subledger Reconciliation)
+/home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py accounting_init_opening_balances \
+    --cutoff-date 2027-01-01 \
+    --apply \
+    --confirm "POST OPENING 2027-01-01" \
+    --actor <accountant_or_superadmin_username>
+```
+
+### Verification & Enabling Live GL Auto-Posting
+1. Open `/finance/statements/?tab=reconciliation` and confirm **all 6 control accounts** (`1200` AR, `2100` AP, `1110+1120+1130` Vaults/Banks/Custody, `1300` Inventory, `1400` Employee Advances, `2200` Salaries Payable) report **`0.00` variance (`متطابق`)**.
+2. Open `/finance/statements/?tab=trial_balance&start_date=2027-01-01&end_date=2027-01-01` and `/finance/statements/?tab=balance_sheet&end_date=2027-01-01` and confirm both report **balanced (`متوازن`)**.
+3. Only after verification passes, open `/settings/accounting/` and enable **`ترحيل القيود المحاسبية تلقائياً من العمليات`** (`auto_post_operational_entries = True`).
+4. Note: Any pre-cutover transaction dated before `2027-01-01` is automatically skipped by `AccountingPostingService.should_auto_post_operational()` so historical 2026 edits cannot double-count balances captured in the `2027-01-01` opening entry.
+
+### Rollback Procedure (If Cutover Must Be Aborted Before Live 2027 Posting)
+1. Keep or switch `auto_post_operational_entries = False` in `/settings/accounting/`.
+2. Either reverse the `OPEN-2027-01-01` JournalEntry via `AccountingPostingService.reverse_journal_entry(...)` (preserving immutable audit history) OR, if no post-cutover production transactions were entered, restore the `pre-accounting-cutover-2027` MySQL backup. Never physically delete posted `JournalEntry` rows.

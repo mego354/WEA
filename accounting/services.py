@@ -703,13 +703,14 @@ class ExpenseService:
 
     @classmethod
     @transaction.atomic
-    def reverse_expense(cls, voucher: ExpenseVoucher, user, reason: str = '', request=None) -> ExpenseVoucher:
+    def reverse_expense(cls, voucher: ExpenseVoucher, user, reason: str = '', request=None, reversal_date: date = None) -> ExpenseVoucher:
         voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
         if voucher.status == 'reversed':
             raise ValidationError("سند المصروف معكوس بالفعل.")
         if voucher.status != 'posted':
             raise ValidationError("يمكن عكس سندات المصروفات المرحّلة فقط.")
-        FiscalPeriodService.assert_period_open(timezone.localdate())
+        rev_date = reversal_date or max(timezone.localdate(), voucher.expense_date)
+        FiscalPeriodService.assert_period_open(rev_date)
 
         if voucher.vault_transaction_id and voucher.vault_id:
             vault = Vault.objects.select_for_update().get(pk=voucher.vault_id)
@@ -738,6 +739,7 @@ class ExpenseService:
                 voucher.journal_entry,
                 user=user,
                 reason=reason or f"عكس سند مصروف {voucher.voucher_number}",
+                reversal_date=rev_date,
                 request=request,
             )
 
@@ -865,11 +867,12 @@ class RevenueService:
 
     @classmethod
     @transaction.atomic
-    def reverse_revenue(cls, voucher: RevenueVoucher, user, reason: str = '', request=None) -> RevenueVoucher:
+    def reverse_revenue(cls, voucher: RevenueVoucher, user, reason: str = '', request=None, reversal_date: date = None) -> RevenueVoucher:
         voucher = RevenueVoucher.objects.select_for_update().get(pk=voucher.pk)
         if voucher.status != 'posted':
             raise ValidationError("يمكن عكس سندات الإيرادات المرحّلة فقط.")
-        FiscalPeriodService.assert_period_open(timezone.localdate())
+        rev_date = reversal_date or max(timezone.localdate(), voucher.revenue_date)
+        FiscalPeriodService.assert_period_open(rev_date)
 
         vault = Vault.objects.select_for_update().get(pk=voucher.vault_id)
         if vault.current_balance < voucher.amount:
@@ -896,7 +899,13 @@ class RevenueService:
             orig.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
 
         if voucher.journal_entry_id and voucher.journal_entry.status == 'posted':
-            AccountingPostingService.reverse_journal_entry(voucher.journal_entry, user=user, reason=reason, request=request)
+            AccountingPostingService.reverse_journal_entry(
+                voucher.journal_entry,
+                user=user,
+                reason=reason,
+                reversal_date=rev_date,
+                request=request,
+            )
 
         voucher.status = 'reversed'
         voucher.reversed_by = user
@@ -1038,25 +1047,26 @@ class VendorBillService:
 
     @classmethod
     @transaction.atomic
-    def reverse_bill(cls, bill: VendorBill, user, reason: str = '', request=None) -> VendorBill:
+    def reverse_bill(cls, bill: VendorBill, user, reason: str = '', request=None, reversal_date: date = None) -> VendorBill:
         bill = VendorBill.objects.select_for_update().get(pk=bill.pk)
         if bill.status != 'posted':
             raise ValidationError("يمكن عكس فواتير خدمات الموردين المرحّلة فقط.")
-        FiscalPeriodService.assert_period_open(timezone.localdate())
+        rev_date = reversal_date or max(timezone.localdate(), bill.bill_date)
+        FiscalPeriodService.assert_period_open(rev_date)
 
         if bill.vendor_transaction_id:
             if VendorInstallment.objects.filter(transaction=bill.vendor_transaction, closed_amount__gt=Decimal('0.00')).exists():
                 raise ValidationError("لا يمكن عكس فاتورة مورد تم سداد جزء منها. يرجى عكس سندات الصرف أولاً.")
             va = VendorAccount.objects.select_for_update().get(pk=bill.vendor_transaction.account_id)
             va.current_balance = _q2(va.current_balance - bill.amount)
-            va.last_transaction_date = timezone.localdate()
+            va.last_transaction_date = rev_date
             va.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
 
             rev_vtx = VendorTransaction.objects.create(
                 account=va,
                 transaction_type='debit',
                 reason='adjustment',
-                transaction_date=timezone.localdate(),
+                transaction_date=rev_date,
                 credit=Decimal('0.00'),
                 debit=bill.amount,
                 running_balance=va.current_balance,
@@ -1070,7 +1080,13 @@ class VendorBillService:
             VendorInstallment.objects.filter(transaction=orig_vtx).update(open_amount=Decimal('0.00'), is_settled=True)
 
         if bill.journal_entry_id and bill.journal_entry.status == 'posted':
-            AccountingPostingService.reverse_journal_entry(bill.journal_entry, user=user, reason=reason, request=request)
+            AccountingPostingService.reverse_journal_entry(
+                bill.journal_entry,
+                user=user,
+                reason=reason,
+                reversal_date=rev_date,
+                request=request,
+            )
 
         bill.status = 'reversed'
         bill.reversed_by = user

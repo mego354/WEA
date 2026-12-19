@@ -1335,11 +1335,13 @@ class SalesOrderService:
             created_by=user,
         )
         for item in items_list:
+            stock = stocks_map[(order.source_warehouse_id, item.product_id)]
+            unit_wac = stock.product_cost if (stock.product_cost and stock.product_cost > 0) else item.product.default_purchase_cost
             InventoryMemoItem.objects.create(
                 memo=memo,
                 product=item.product,
                 quantity=item.quantity,
-                unit_cost=item.product.default_purchase_cost,
+                unit_cost=unit_wac or Decimal('0.00'),
             )
         total_cogs = Decimal('0.00')
         for pid, total_qty in sorted(agg_qty.items()):
@@ -1791,30 +1793,33 @@ class SalesOrderService:
         if order.status not in ['preparing', 'manager_approval']:
             raise ValidationError(f"يجب أن يكون الطلب في مرحلة التجهيز (Preparing) قبل تسليمه.")
 
+        now_dt = timezone.now()
         # Create Outward Inventory Memo
-        memo_number = f"MEMO-OUT-{order.serial_num}"
+        memo_number = cls._next_unique_memo_number(f"MEMO-OUT-{order.serial_num}")
         memo = InventoryMemo.objects.create(
             memo_number=memo_number,
             memo_type='outward',
             warehouse=order.source_warehouse,
             statement=f"صرف أمر بيع رقم {order.order_number} للعميل {order.customer.name}",
             status='applied',
-            applied_at=timezone.now(),
+            applied_at=now_dt,
             notes=f"Generated from Sales Order #{order.order_number}",
             created_by=user
         )
 
+        total_cogs_del = Decimal('0.00')
         for item in order.items.select_related('product'):
+            stock = InventoryStock.objects.select_for_update().get(
+                warehouse=order.source_warehouse,
+                product=item.product
+            )
+            wac = (stock.product_cost if (stock.product_cost and stock.product_cost > 0) else item.product.default_purchase_cost) or Decimal('0.00')
+            total_cogs_del += item.quantity * wac
             InventoryMemoItem.objects.create(
                 memo=memo,
                 product=item.product,
                 quantity=item.quantity,
-                unit_cost=item.product.default_purchase_cost
-            )
-
-            stock = InventoryStock.objects.select_for_update().get(
-                warehouse=order.source_warehouse,
-                product=item.product
+                unit_cost=wac
             )
             stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - item.quantity)
             stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - item.quantity)
@@ -1822,13 +1827,10 @@ class SalesOrderService:
 
         order.memo = memo
         order.status = 'delivered'
-        order.save(update_fields=['memo', 'status', 'updated_at'])
+        order.stock_posted = True
+        order.stock_posted_at = order.stock_posted_at or now_dt
+        order.save(update_fields=['memo', 'status', 'stock_posted', 'stock_posted_at', 'updated_at'])
 
-        total_cogs_del = Decimal('0.00')
-        for item in order.items.select_related('product'):
-            st = InventoryStock.objects.filter(warehouse=order.source_warehouse, product=item.product).first()
-            wac = (st.product_cost if (st and st.product_cost and st.product_cost > 0) else item.product.default_purchase_cost) or Decimal('0.00')
-            total_cogs_del += item.quantity * wac
         from accounting.erp_integration import ERPAccountingBridge
         ERPAccountingBridge.on_sales_order_stock_posted(order, total_cogs_del, user)
 
@@ -1856,6 +1858,7 @@ class SalesOrderService:
         if order.status not in ['delivered', 'manager_approval', 'preparing']:
             raise ValidationError(f"يجب اعتماد أو تسليم الطلب قبل ترحيل الفاتورة للحسابات.")
 
+        now_dt = timezone.now()
         account = CustomerAccount.get_or_create_for_customer(order.customer)
         account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_sales_order_transaction(order, account=account)
@@ -1863,9 +1866,11 @@ class SalesOrderService:
             new_balance = account.current_balance + order.grand_total
             CustomerTransaction.objects.create(
                 account=account,
+                sales_order=order,
                 transaction_type='debit',
                 reason='sales',
-                transaction_date=timezone.now().date(),
+                transaction_date=order.order_date or now_dt.date(),
+                due_date=order.due_date,
                 debit=order.grand_total,
                 credit=Decimal('0.00'),
                 running_balance=new_balance,
@@ -1873,13 +1878,15 @@ class SalesOrderService:
                 created_by=user
             )
             account.current_balance = new_balance
-            account.last_transaction_date = timezone.now().date()
+            account.last_transaction_date = order.order_date or now_dt.date()
             account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
         else:
             new_balance = account.current_balance
 
         order.status = 'invoiced'
-        order.save(update_fields=['status', 'updated_at'])
+        order.financial_posted = True
+        order.financial_posted_at = order.financial_posted_at or now_dt
+        order.save(update_fields=['status', 'financial_posted', 'financial_posted_at', 'updated_at'])
         from accounting.erp_integration import ERPAccountingBridge
         ERPAccountingBridge.on_sales_order_financial_posted(order, user)
         CustomerAccountService.sync_account_due_balances(account)
@@ -3128,16 +3135,23 @@ class SalesReturnOrderService:
             notes=f"Generated from Sales Return #{locked_order.order_number}",
             created_by=user,
         )
+        resalable_cogs = Decimal('0.00')
+        damaged_cogs = Decimal('0.00')
         for item in items_list:
+            st = stocks_map.get((locked_order.target_warehouse_id, item.product_id))
+            if st is None:
+                st = InventoryStock.objects.filter(warehouse=locked_order.target_warehouse, product=item.product).first()
+            wac = (st.product_cost if (st and st.product_cost and st.product_cost > 0) else item.product.default_purchase_cost) or Decimal('0.00')
             InventoryMemoItem.objects.create(
                 memo=memo,
                 product=item.product,
                 quantity=item.quantity,
-                unit_cost=item.product.default_purchase_cost,
+                unit_cost=wac,
                 batch_number=item.batch_number,
                 expiry_date=item.expiry_date,
             )
             if item.condition == 'resalable':
+                resalable_cogs += item.quantity * wac
                 stock = stocks_map[(locked_order.target_warehouse_id, item.product_id)]
                 stock.qty_on_hand += item.quantity
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
@@ -3151,21 +3165,14 @@ class SalesReturnOrderService:
                     if item.expiry_date and not lot.expiry_date:
                         lot.expiry_date = item.expiry_date
                     lot.save(update_fields=['quantity', 'expiry_date'])
+            else:
+                damaged_cogs += item.quantity * wac
 
         locked_order.memo = memo
         locked_order.stocked_at = now_dt
         locked_order.stock_posted = True
         locked_order.stock_posted_at = now_dt
         locked_order.save(update_fields=['memo', 'stocked_at', 'stock_posted', 'stock_posted_at'])
-        resalable_cogs = Decimal('0.00')
-        damaged_cogs = Decimal('0.00')
-        for item in locked_order.items.select_related('product'):
-            st = InventoryStock.objects.filter(warehouse=locked_order.target_warehouse, product=item.product).first()
-            wac = (st.product_cost if (st and st.product_cost and st.product_cost > 0) else item.product.default_purchase_cost) or Decimal('0.00')
-            if item.condition == 'resalable':
-                resalable_cogs += item.quantity * wac
-            else:
-                damaged_cogs += item.quantity * wac
         from accounting.erp_integration import ERPAccountingBridge
         ERPAccountingBridge.on_sales_return_stock_posted(locked_order, resalable_cogs, damaged_cogs, user)
         return memo

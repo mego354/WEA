@@ -158,13 +158,19 @@ class FinancialReportingService:
             if len(et_ids) == 1
         }
 
+        sales_rev_code = cfg.sales_revenue_account.code if cfg.sales_revenue_account_id else '4100'
+        sales_ret_code = cfg.sales_returns_account.code if cfg.sales_returns_account_id else '4110'
+        other_rev_code = cfg.other_revenue_account.code if cfg.other_revenue_account_id else '4200'
+        cogs_code = cfg.cogs_account.code if cfg.cogs_account_id else '5100'
+        known_rev_codes = {sales_rev_code, sales_ret_code, other_rev_code}
+
         # 1. Revenue & COGS lines aggregated by month & account code
         rev_cogs_agg = (
             JournalEntryLine.objects.filter(
                 journal_entry__status__in=POSTED_STATUSES,
                 journal_entry__entry_date__year=year,
             )
-            .filter(Q(account__account_type='revenue') | Q(account__code='5100'))
+            .filter(Q(account__account_type='revenue') | Q(account__code=cogs_code))
             .annotate(m=ExtractMonth('journal_entry__entry_date'))
             .values('m', 'account__code', 'account__account_type')
             .annotate(dr=Sum('debit'), cr=Sum('credit'))
@@ -176,7 +182,7 @@ class FinancialReportingService:
             code = r['account__code']
             dr_v, cr_v = _q2(r['dr']), _q2(r['cr'])
             rev_cogs_data[(m_num, code)] = (dr_v, cr_v)
-            if r['account__account_type'] == 'revenue' and code not in ('4100', '4110', '4200'):
+            if r['account__account_type'] == 'revenue' and code not in known_rev_codes:
                 custom_rev_by_m[m_num] += _q2(cr_v - dr_v)
 
         def _cr_net(m, code):
@@ -187,14 +193,14 @@ class FinancialReportingService:
             dr, cr = rev_cogs_data.get((m, code), (Decimal('0.00'), Decimal('0.00')))
             return _q2(dr - cr)
 
-        # 2. All GL expense lines (excluding COGS 5100) attributed cleanly with zero double-counting
+        # 2. All GL expense lines (excluding COGS) attributed cleanly with zero double-counting
         exp_lines_agg = list(
             JournalEntryLine.objects.filter(
                 journal_entry__status__in=POSTED_STATUSES,
                 journal_entry__entry_date__year=year,
                 account__account_type='expense',
             )
-            .exclude(account__code='5100')
+            .exclude(account__code=cogs_code)
             .annotate(m=ExtractMonth('journal_entry__entry_date'))
             .values(
                 'm',
@@ -291,12 +297,13 @@ class FinancialReportingService:
 
         for m in range(1, 13):
             last_day = calendar.monthrange(year, m)[1]
-            sales_rev = _cr_net(m, '4100')
-            sales_ret = _dr_net(m, '4110')
-            other_rev = _q2(_cr_net(m, '4200') + custom_rev_by_m[m])
+            sales_rev = _cr_net(m, sales_rev_code)
+            sales_ret = _dr_net(m, sales_ret_code)
+            other_rev = _q2(_cr_net(m, other_rev_code) + custom_rev_by_m[m])
             net_rev = _q2(sales_rev - sales_ret + other_rev)
-            cogs = _dr_net(m, '5100')
+            cogs = _dr_net(m, cogs_code)
             gross_profit = _q2(net_rev - cogs)
+            gross_margin_pct = _q2((gross_profit / net_rev) * Decimal('100')) if net_rev > 0 else Decimal('0.00')
 
             exp_map = dict(exp_by_m[m])
             other_exp = _q2(unmapped_by_m[m])
@@ -322,6 +329,7 @@ class FinancialReportingService:
                 'net_revenue': net_rev,
                 'cogs': cogs,
                 'gross_profit': gross_profit,
+                'gross_margin_pct': gross_margin_pct,
                 'expenses': exp_map,
                 'expense_pcts': exp_pcts,
                 'other_expenses': other_exp,
@@ -356,6 +364,10 @@ class FinancialReportingService:
                 _q2((ytd['expenses_by_code'][c] / ytd['total_expenses']) * Decimal('100'))
                 if ytd['total_expenses'] > 0 else Decimal('0.00')
             )
+        ytd['gross_margin_pct'] = (
+            _q2((ytd['gross_profit'] / ytd['net_revenue']) * Decimal('100'))
+            if ytd['net_revenue'] > 0 else Decimal('0.00')
+        )
         ytd['expense_to_revenue_pct'] = (
             _q2((ytd['total_expenses'] / ytd['net_revenue']) * Decimal('100'))
             if ytd['net_revenue'] > 0 else Decimal('0.00')
@@ -372,6 +384,12 @@ class FinancialReportingService:
         ]
         return {
             'year': year,
+            'account_codes': {
+                'sales_revenue': sales_rev_code,
+                'sales_returns': sales_ret_code,
+                'other_revenue': other_rev_code,
+                'cogs': cogs_code,
+            },
             'workbook_categories': workbook_categories,
             'has_unmapped': has_unmapped,
             'auto_post_operational_entries': auto_post_enabled,
