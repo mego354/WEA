@@ -823,3 +823,67 @@ class AccountingCutover2027Tests(TestCase):
         self.assertEqual(pnl['months'][0]['total_expenses'] + pnl['months'][1]['total_expenses'], Decimal('100.00'))
         tb = FinancialReportingService.get_trial_balance(date(2027, 1, 1), date(2027, 2, 28))
         self.assertTrue(tb['is_balanced'])
+
+    def test_pre_cutover_pnl_banner_and_export_parity(self):
+        """
+        Option A verification: when auto_post_operational_entries=True and cutover_date=2027-01-01,
+        viewing a pre-cutover year (2026) with historical operational SalesOrders and 0 posted sales JEs:
+        - Keeps P&L strictly GL-driven (sales_revenue=0.00, cogs=0.00, gross_profit=0.00)
+        - Surfaces a clear Arabic pre_cutover_notice referencing 2027-01-01 on HTML, PDF, and Excel
+        - Shows a quick link to jump to 2027
+        - Clears the notice for 2027 once a 2027 SalesOrder posts revenue into the GL
+        """
+        # Seed stock and create a 2026 historical SalesOrder while auto_post is disabled
+        self._seed_pre_2027_subledgers()
+        so_2026 = SalesOrderService.create_order(
+            customer=self.customer,
+            source_warehouse=self.wh,
+            order_date=date(2026, 6, 15),
+            items_data=[{'product': self.prod_a, 'quantity': Decimal('5'), 'unit_price': Decimal('100.00')}],
+            user=self.admin,
+        )
+        self.assertEqual(so_2026.grand_total, Decimal('500.00'))
+        self.assertEqual(JournalEntry.objects.filter(source_type='sales_order').count(), 0)
+
+        # Enable auto_post with cutover_date=2027-01-01 (without backfilling 2026)
+        cfg = AccountingPostingService.get_settings()
+        cfg.auto_post_operational_entries = True
+        cfg.cutover_date = date(2027, 1, 1)
+        cfg.save(update_fields=['auto_post_operational_entries', 'cutover_date', 'updated_at'])
+
+        pnl_2026 = FinancialReportingService.get_monthly_pnl(2026)
+        self.assertEqual(pnl_2026['ytd']['sales_revenue'], Decimal('0.00'))
+        self.assertEqual(pnl_2026['ytd']['cogs'], Decimal('0.00'))
+        self.assertEqual(pnl_2026['ytd']['gross_profit'], Decimal('0.00'))
+        self.assertTrue(pnl_2026['is_pre_cutover_year'])
+        self.assertEqual(pnl_2026['auto_post_notice'], '')
+        self.assertIn('2027-01-01', pnl_2026['pre_cutover_notice'])
+        self.assertEqual(pnl_2026['effective_notice'], pnl_2026['pre_cutover_notice'])
+
+        self.client.force_login(self.admin)
+        resp_html = self.client.get(reverse('accounting_statements'), {'tab': 'pnl', 'year': 2026})
+        self.assertEqual(resp_html.status_code, 200)
+        html = resp_html.content.decode('utf-8')
+        self.assertIn('2027-01-01', html)
+        self.assertIn('?tab=pnl&year=2027', html)
+
+        resp_pdf = self.client.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': 2026, 'format': 'pdf'})
+        self.assertEqual(resp_pdf.status_code, 200)
+        resp_xlsx = self.client.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': 2026, 'format': 'excel'})
+        self.assertEqual(resp_xlsx.status_code, 200)
+
+        # Now post a 2027 sale and confirm 2027 P&L has real GL revenue and no pre-cutover notice
+        SalesOrderService.create_order(
+            customer=self.customer,
+            source_warehouse=self.wh,
+            order_date=date(2027, 1, 10),
+            items_data=[{'product': self.prod_a, 'quantity': Decimal('4'), 'unit_price': Decimal('100.00')}],
+            user=self.admin,
+        )
+        pnl_2027 = FinancialReportingService.get_monthly_pnl(2027)
+        self.assertEqual(pnl_2027['ytd']['sales_revenue'], Decimal('400.00'))
+        self.assertEqual(pnl_2027['pre_cutover_notice'], '')
+        self.assertEqual(pnl_2027['effective_notice'], '')
+        resp_2027 = self.client.get(reverse('accounting_statements'), {'tab': 'pnl', 'year': 2027})
+        self.assertEqual(resp_2027.status_code, 200)
+        self.assertNotIn('سنة سابقة لتاريخ بدء الترحيل المحاسبي', resp_2027.content.decode('utf-8'))

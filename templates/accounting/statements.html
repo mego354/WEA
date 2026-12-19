@@ -55,6 +55,22 @@
       <p class="leading-relaxed">{{ pnl.auto_post_notice }}</p>
     </div>
   </div>
+  {% elif pnl and pnl.pre_cutover_notice %}
+  <div class="bg-sky-50 border border-sky-200 rounded-xl px-4 py-3 text-xs text-sky-900 flex flex-wrap items-start justify-between gap-3">
+    <div class="flex items-start gap-2.5 flex-1 min-w-[240px]">
+      <span class="material-symbols-outlined text-lg text-sky-600 shrink-0 mt-0.5">info</span>
+      <div class="space-y-0.5">
+        <div class="font-extrabold">سنة سابقة لتاريخ بدء الترحيل المحاسبي في الأستاذ العام</div>
+        <p class="leading-relaxed">{{ pnl.pre_cutover_notice }}</p>
+      </div>
+    </div>
+    {% if pnl.cutover_date and pnl.cutover_date.year != year %}
+    <a href="?tab={{ tab }}&year={{ pnl.cutover_date.year|unlocalize }}" class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-700 text-white font-bold shrink-0 self-center">
+      <span>عرض سنة {{ pnl.cutover_date.year|unlocalize }}</span>
+      <span class="material-symbols-outlined text-sm">arrow_back</span>
+    </a>
+    {% endif %}
+  </div>
   {% endif %}
 
   {% if tab == 'pnl' and pnl %}

@@ -758,7 +758,7 @@ def accounting_statements_export(request):
         )
     elif tab in ('annual_summary', 'pnl'):
         pnl = FinancialReportingService.get_monthly_pnl(year)
-        auto_notice = pnl.get('auto_post_notice') or ''
+        auto_notice = pnl.get('effective_notice') or pnl.get('auto_post_notice') or ''
         subtitle_txt = 'محسوبة من قيود الأستاذ العام المرحلة على أساس الاستحقاق'
         if auto_notice:
             subtitle_txt = f"{subtitle_txt} — {auto_notice}"

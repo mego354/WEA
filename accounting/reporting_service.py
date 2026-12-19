@@ -125,10 +125,13 @@ class FinancialReportingService:
         """
         from accounting.models import ExpenseVoucher, VendorBill
         from master_data.models import ExpenseType
+        from sales.models import SalesOrder
 
         AccountingSeedService.ensure_chart_of_accounts()
         cfg = AccountingPostingService.get_settings()
         auto_post_enabled = bool(cfg.auto_post_operational_entries)
+        cutover_date = cfg.cutover_date
+        is_pre_cutover_year = bool(cutover_date and year < cutover_date.year)
         auto_post_notice = (
             ""
             if auto_post_enabled
@@ -382,6 +385,40 @@ class FinancialReportingService:
             }
             for c, ar_lbl, _ in workbook_categories
         ]
+        pre_cutover_notice = ""
+        if auto_post_enabled and ytd['sales_revenue'] == Decimal('0.00'):
+            has_posted_sales_je = JournalEntry.objects.filter(
+                status='posted',
+                source_type='sales_order',
+                entry_date__year=year,
+            ).exists()
+            if not has_posted_sales_je:
+                has_operational_sales = SalesOrder.objects.filter(
+                    order_date__year=year,
+                ).filter(
+                    Q(status__in=('delivered', 'invoiced')) | Q(financial_posted=True)
+                ).exists()
+                if is_pre_cutover_year and has_operational_sales:
+                    pre_cutover_notice = (
+                        f"ملاحظة: السنة المالية {year} تسبق تاريخ بدء المحاسبة الرسمي ({cutover_date.isoformat()})؛ "
+                        f"أوامر البيع التاريخية لهذه السنة غير مرحّلة في الأستاذ العام وتبقى ضمن تقارير المبيعات التشغيلية فقط. "
+                        f"تبدأ إيرادات المبيعات وتكلفة البضاعة المباعة بالظهور تلقائياً في قائمة الأرباح والخسائر اعتباراً من {cutover_date.isoformat()}."
+                    )
+                elif is_pre_cutover_year:
+                    pre_cutover_notice = (
+                        f"ملاحظة: السنة المالية {year} تسبق تاريخ بدء المحاسبة الرسمي ({cutover_date.isoformat()})؛ "
+                        f"وبالتالي لا تحتوي على قيود مبيعات مرحّلة في الأستاذ العام. "
+                        f"تبدأ إيرادات المبيعات وتكلفة البضاعة المباعة بالظهور تلقائياً اعتباراً من {cutover_date.isoformat()}."
+                    )
+                elif has_operational_sales:
+                    pre_cutover_notice = (
+                        f"ملاحظة: توجد أوامر بيع مسجّلة في عام {year} لم تُرحّل بعد إلى الأستاذ العام "
+                        f"(أُنشئت قبل تفعيل الترحيل الآلي)؛ لذلك تظهر إيرادات المبيعات وتكلفة البضاعة المباعة بقيمة 0.00 "
+                        f"لأن هذه القائمة مستخرجة حصرياً من قيود الأستاذ العام المرحلة."
+                    )
+
+        effective_notice = auto_post_notice or pre_cutover_notice
+
         return {
             'year': year,
             'account_codes': {
@@ -394,6 +431,10 @@ class FinancialReportingService:
             'has_unmapped': has_unmapped,
             'auto_post_operational_entries': auto_post_enabled,
             'auto_post_notice': auto_post_notice,
+            'cutover_date': cutover_date,
+            'is_pre_cutover_year': is_pre_cutover_year,
+            'pre_cutover_notice': pre_cutover_notice,
+            'effective_notice': effective_notice,
             'months': months_rows,
             'ytd': ytd,
         }
