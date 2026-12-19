@@ -4,6 +4,8 @@ from accounting import views, views_dashboard
 urlpatterns = [
     path('dashboard/', views_dashboard.accounting_dashboard, name='accounting_dashboard'),
     path('dashboard/export/', views_dashboard.accounting_dashboard_export, name='accounting_dashboard_export'),
+    path('api/areas/', views_dashboard.accounting_search_areas_api, name='accounting_search_areas_api'),
+    path('api/bricks/', views_dashboard.accounting_search_bricks_api, name='accounting_search_bricks_api'),
     path('expenses/', views.expenses_list, name='accounting_expenses_list'),
     path('expenses/create/', views.expense_create, name='accounting_expense_create'),
     path('expenses/<int:pk>/edit/', views.expense_edit, name='accounting_expense_edit'),

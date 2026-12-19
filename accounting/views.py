@@ -66,12 +66,12 @@ def _filter_expenses_queryset(request, qs):
     if end_dt:
         qs = qs.filter(expense_date__lte=end_dt)
 
-    # Scoped cascading Governorate -> Brick filter
-    selected_area_ids, selected_brick_ids, selected_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
-        request,
-        'contacts',
-        area_params=('main_area', 'area_id', 'governorate'),
-        brick_params=('brick', 'brick_id'),
+    # Scoped cascading Governorate -> Brick filter (financial union scope, aligned with accounting_search_areas_api)
+    from accounting.dashboard_service import FinancialDashboardService
+    selected_area_ids, selected_brick_ids, selected_areas_chips, selected_bricks_chips = (
+        FinancialDashboardService._resolve_finance_geo_filters(
+            request, FinancialDashboardService.get_authorized_sources(request.user)
+        )
     )
     if selected_area_ids:
         qs = qs.filter(Q(area_id__in=selected_area_ids) | Q(brick__parent_id__in=selected_area_ids))
@@ -544,6 +544,8 @@ def accounting_statements(request):
 @require_permission('accounting:reports/export')
 def accounting_statements_export(request):
     from django.core.exceptions import PermissionDenied
+    if not has_perm_or_admin(request.user, 'accounting:reports/view'):
+        raise PermissionDenied("تصدير القوائم المالية يتطلب صلاحية عرض القوائم المالية.")
     if ScopeResolutionService.get_user_scope(request.user, 'accounting', 'view') != 'all':
         raise PermissionDenied("تصدير القوائم المالية يتطلب نطاق عرض شامل (ALL) لموديول الحسابات.")
     from accounts.services import AuditLogService
@@ -756,6 +758,10 @@ def accounting_statements_export(request):
         )
     elif tab in ('annual_summary', 'pnl'):
         pnl = FinancialReportingService.get_monthly_pnl(year)
+        auto_notice = pnl.get('auto_post_notice') or ''
+        subtitle_txt = 'محسوبة من قيود الأستاذ العام المرحلة على أساس الاستحقاق'
+        if auto_notice:
+            subtitle_txt = f"{subtitle_txt} — {auto_notice}"
         if fmt == 'pdf':
             cols = [
                 {'header': 'الشهر', 'key': 'month', 'pdf_weight': 1.3, 'align': 'right'},
@@ -784,24 +790,54 @@ def accounting_statements_export(request):
                 'net': pnl['ytd']['net_profit'],
                 'margin': f"{pnl['ytd']['margin_pct']}%",
             }
+            sections = [
+                {
+                    'kind': 'kpi_grid',
+                    'title': f"ملخص الأداء المالي لعام {year}",
+                    'cols': 4,
+                    'cards': [
+                        {'label': 'صافي الإيرادات', 'value': pnl['ytd']['net_revenue'], 'format': 'money', 'tone': 'indigo'},
+                        {'label': 'مجمل الربح', 'value': pnl['ytd']['gross_profit'], 'format': 'money', 'tone': 'teal'},
+                        {'label': 'إجمالي المصروفات', 'value': pnl['ytd']['total_expenses'], 'format': 'money', 'tone': 'rose'},
+                        {'label': 'صافي الربح', 'value': pnl['ytd']['net_profit'], 'format': 'money', 'tone': 'emerald' if pnl['ytd']['net_profit'] >= Decimal('0.00') else 'rose'},
+                    ],
+                },
+            ]
+            if tab == 'pnl':
+                cat_cols = [
+                    {'header': 'بند المصروف (إعدادات المحاسبة)', 'key': 'label', 'pdf_weight': 2.5, 'align': 'right'},
+                    {'header': f'الإجمالي السنوي {year} (ج.م)', 'key': 'amount', 'pdf_weight': 1.4, 'align': 'center', 'format': 'money'},
+                    {'header': 'النسبة من المصروفات %', 'key': 'pct', 'pdf_weight': 1.1, 'align': 'center'},
+                ]
+                cat_rows = [
+                    {'label': cell['label'], 'amount': cell['amount'], 'pct': f"{cell['pct']}%"}
+                    for cell in pnl['ytd']['category_cells']
+                ]
+                cat_summary = {
+                    'label': 'إجمالي المصروفات',
+                    'amount': pnl['ytd']['total_expenses'],
+                    'pct': '100.0%' if pnl['ytd']['total_expenses'] > Decimal('0.00') else '0.0%',
+                }
+                sections.append({
+                    'kind': 'table',
+                    'title': 'توزيع المصروفات حسب البنود المفعّلة في الإعدادات',
+                    'columns': cat_cols,
+                    'rows': cat_rows,
+                    'summary_row': cat_summary,
+                })
+            sections.append({
+                'kind': 'table',
+                'title': 'التفصيل الشهري للإيرادات والمصروفات',
+                'columns': cols,
+                'rows': pdf_rows,
+                'summary_row': summary_row,
+            })
             payload = {
                 'title': f"قائمة الدخل والأرباح والخسائر ({year})",
-                'subtitle': 'محسوبة من قيود الأستاذ العام المرحلة على أساس الاستحقاق',
+                'subtitle': subtitle_txt,
                 'period_label': f"السنة المالية {year}",
-                'sections': [
-                    {
-                        'kind': 'kpi_grid',
-                        'title': f"ملخص الأداء المالي لعام {year}",
-                        'cols': 4,
-                        'cards': [
-                            {'label': 'صافي الإيرادات', 'value': pnl['ytd']['net_revenue'], 'format': 'money', 'tone': 'indigo'},
-                            {'label': 'مجمل الربح', 'value': pnl['ytd']['gross_profit'], 'format': 'money', 'tone': 'teal'},
-                            {'label': 'إجمالي المصروفات', 'value': pnl['ytd']['total_expenses'], 'format': 'money', 'tone': 'rose'},
-                            {'label': 'صافي الربح', 'value': pnl['ytd']['net_profit'], 'format': 'money', 'tone': 'emerald' if pnl['ytd']['net_profit'] >= Decimal('0.00') else 'rose'},
-                        ],
-                    },
-                    {'kind': 'table', 'title': 'التفصيل الشهري للإيرادات والمصروفات', 'columns': cols, 'rows': pdf_rows, 'summary_row': summary_row},
-                ],
+                'filter_summary': auto_notice,
+                'sections': sections,
             }
             pdf_bytes, _ = render_report_payload_to_pdf(payload, user=request.user)
             return pdf_http_response(request, pdf_bytes, filename=f"WEA_IncomeStatement_{year}.pdf")
@@ -817,9 +853,12 @@ def accounting_statements_export(request):
                 float(pnl['ytd']['net_profit']),
                 float(pnl['ytd']['margin_pct']),
             ]]
+            excel_title = f"ملخص الإيرادات والمصروفات السنوي {year}"
+            if auto_notice:
+                rows.append([auto_notice, '', '', '', ''])
             return _export_excel_rows(
                 filename=f"WEA_Annual_Summary_{year}",
-                headers=headers, rows=rows, title=f"ملخص الإيرادات والمصروفات السنوي {year}", user=request.user,
+                headers=headers, rows=rows, title=excel_title, user=request.user,
             )
         headers = ['الشهر', 'من', 'إلى']
         for _, ar_lbl, _ in pnl['workbook_categories']:
@@ -845,6 +884,10 @@ def accounting_statements_export(request):
             float(pnl['ytd']['net_profit']), float(pnl['ytd']['margin_pct']),
         ])
         rows.append(ytd_r)
+        if auto_notice:
+            notice_row = [''] * len(headers)
+            notice_row[0] = auto_notice
+            rows.append(notice_row)
         return _export_excel_rows(
             filename=f"WEA_Detailed_Monthly_PnL_{year}",
             headers=headers, rows=rows, title=f"تفصيلي الإيرادات والمصروفات {year}", user=request.user,

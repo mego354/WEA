@@ -376,7 +376,7 @@ class EmployeeService:
         if new_status in ('dismissed', 'resigned'):
             emp.leaving_date = eff_date
             emp.leaving_reason = reason.strip()
-        elif new_status == 'active':
+        else:
             emp.leaving_date = None
             emp.leaving_reason = ''
         emp.save(update_fields=['employment_status', 'leaving_date', 'leaving_reason', 'updated_at'])
@@ -425,6 +425,149 @@ class EmployeeService:
         except Exception:
             pass
         return emp
+
+    @classmethod
+    @transaction.atomic
+    def update_status_history(
+        cls,
+        emp: Employee,
+        history_id: int,
+        *,
+        actor,
+        new_status: str,
+        effective_date: date,
+        reason: str = '',
+        request=None,
+    ) -> EmployeeStatusHistory:
+        """
+        Atomically edit an EmployeeStatusHistory record (latest or historical).
+        - Validates chronological order against hiring_date and neighbor records.
+        - Validates transition integrity (prev != new and next.new != new).
+        - Propagates next_record.previous_status when editing a non-latest record.
+        - Synchronizes Employee.employment_status / leaving_date / leaving_reason
+          when editing the latest record (clearing leaving fields for non-termination statuses).
+        - Never alters User.is_active as an incidental side effect.
+        - Always writes SecurityAuditLog (EMPLOYEE_STATUS_HISTORY_UPDATED); emits
+          `hr.employee_status_changed` ONLY when editing the latest record actually
+          changes Employee.employment_status.
+        """
+        emp = Employee.objects.select_for_update().get(pk=emp.pk)
+        records = list(
+            EmployeeStatusHistory.objects.select_for_update()
+            .filter(employee=emp)
+            .order_by('effective_date', 'created_at', 'id')
+        )
+        idx = next((i for i, r in enumerate(records) if r.pk == history_id), None)
+        if idx is None:
+            raise ValidationError("سجل الحالة الوظيفية المطلوب غير موجود لهذا الموظف.")
+        rec = records[idx]
+
+        valid_statuses = {k for k, _ in Employee.STATUS_CHOICES}
+        if new_status not in valid_statuses:
+            raise ValidationError("حالة الموظف غير صالحة.")
+        if not effective_date:
+            raise ValidationError("تاريخ السريان مطلوب.")
+        if emp.hiring_date and effective_date < emp.hiring_date:
+            raise ValidationError("لا يمكن أن يسبق تاريخ سريان الحالة تاريخ تعيين الموظف.")
+
+        clean_reason = (reason or '').strip()
+        if new_status in ('dismissed', 'resigned') and not clean_reason:
+            raise ValidationError("يجب كتابة سبب الاستقالة أو الفصل.")
+
+        prev_rec = records[idx - 1] if idx > 0 else None
+        next_rec = records[idx + 1] if idx + 1 < len(records) else None
+        if prev_rec and effective_date < prev_rec.effective_date:
+            raise ValidationError(
+                f"تاريخ السريان ({effective_date}) لا يمكن أن يسبق تاريخ السجل السابق ({prev_rec.effective_date})."
+            )
+        if next_rec and effective_date > next_rec.effective_date:
+            raise ValidationError(
+                f"تاريخ السريان ({effective_date}) لا يمكن أن يتجاوز تاريخ السجل التالي ({next_rec.effective_date})."
+            )
+
+        expected_prev_status = prev_rec.new_status if prev_rec else rec.previous_status
+        if new_status == expected_prev_status:
+            raise ValidationError("الحالة الجديدة يجب أن تختلف عن الحالة السابقة لهذا السجل.")
+        if next_rec and next_rec.new_status == new_status:
+            raise ValidationError("لا يمكن اختيار حالة مطابقة للحالة الناتجة في السجل الزمني التالي.")
+
+        # Clean no-op check
+        if (
+            rec.previous_status == expected_prev_status
+            and rec.new_status == new_status
+            and rec.effective_date == effective_date
+            and rec.reason == clean_reason
+        ):
+            return rec
+
+        prev_vals = {
+            'history_id': rec.pk,
+            'previous_status': rec.previous_status,
+            'new_status': rec.new_status,
+            'effective_date': str(rec.effective_date),
+            'reason': rec.reason,
+        }
+
+        rec.previous_status = expected_prev_status
+        rec.new_status = new_status
+        rec.effective_date = effective_date
+        rec.reason = clean_reason
+        rec.save(update_fields=['previous_status', 'new_status', 'effective_date', 'reason'])
+
+        propagated_next_id = None
+        if next_rec and next_rec.previous_status != new_status:
+            next_rec.previous_status = new_status
+            next_rec.save(update_fields=['previous_status'])
+            propagated_next_id = next_rec.pk
+
+        is_latest = next_rec is None
+        status_actually_changed = False
+        if is_latest:
+            status_actually_changed = (emp.employment_status != new_status)
+            emp.employment_status = new_status
+            if new_status in ('dismissed', 'resigned'):
+                emp.leaving_date = effective_date
+                emp.leaving_reason = clean_reason
+            else:
+                emp.leaving_date = None
+                emp.leaving_reason = ''
+            emp.save(update_fields=['employment_status', 'leaving_date', 'leaving_reason', 'updated_at'])
+
+        AuditLogService.log(
+            action_type='EMPLOYEE_STATUS_HISTORY_UPDATED',
+            module='hr',
+            actor=actor,
+            record_id=emp.pk,
+            record_name=str(emp),
+            previous_values=prev_vals,
+            new_values={
+                'history_id': rec.pk,
+                'previous_status': rec.previous_status,
+                'new_status': rec.new_status,
+                'effective_date': str(rec.effective_date),
+                'reason': rec.reason,
+                'is_latest': is_latest,
+                'propagated_next_id': propagated_next_id,
+            },
+            reason=clean_reason,
+            description=f"تعديل سجل الحالة الوظيفية #{rec.pk} للموظف {emp.employee_code}",
+            request=request,
+        )
+
+        if is_latest and status_actually_changed:
+            try:
+                from notifications.services import NotificationService
+                NotificationService.emit(
+                    event_code='hr.employee_status_changed',
+                    target_obj=emp,
+                    actor=actor,
+                    title=f"تغيير حالة الموظف ({emp.full_name})",
+                    body=f"تم تحديث حالة {emp.full_name} إلى ({emp.get_employment_status_display()}).",
+                    dedupe_key=f"hr.employee_status_changed:employee:{emp.pk}:hist_edit:{rec.pk}:{new_status}:{effective_date.isoformat()}",
+                )
+            except Exception:
+                pass
+        return rec
 
     @classmethod
     @transaction.atomic
@@ -494,6 +637,147 @@ class EmployeeService:
 
     @classmethod
     @transaction.atomic
+    def update_branch_history(
+        cls,
+        emp: Employee,
+        history_id: int,
+        *,
+        actor,
+        new_branch: CompanyBranch,
+        effective_date: date,
+        reason: str = '',
+        request=None,
+    ) -> EmployeeBranchHistory:
+        """
+        Atomically edit an EmployeeBranchHistory record (latest or historical).
+        - Validates chronological order against hiring_date and neighbor records.
+        - Rejects assigning a different inactive branch (allows keeping unchanged historical inactive branch).
+        - Propagates next_record.previous_branch when editing a non-latest record.
+        - Synchronizes Employee.assigned_branch and primary EmployeeBranchAssignment when editing
+          the latest record, while preserving historical AttendanceRecord / PayrollEntry / Incentive snapshots.
+        - Always writes SecurityAuditLog (EMPLOYEE_BRANCH_HISTORY_UPDATED); emits `hr.branch_changed`
+          ONLY when editing the latest record actually changes Employee.assigned_branch.
+        """
+        emp = Employee.objects.select_for_update().select_related('assigned_branch').get(pk=emp.pk)
+        records = list(
+            EmployeeBranchHistory.objects.select_for_update()
+            .select_related('previous_branch', 'new_branch')
+            .filter(employee=emp)
+            .order_by('effective_date', 'created_at', 'id')
+        )
+        idx = next((i for i, r in enumerate(records) if r.pk == history_id), None)
+        if idx is None:
+            raise ValidationError("سجل تنقل الفرع المطلوب غير موجود لهذا الموظف.")
+        rec = records[idx]
+
+        if not new_branch:
+            raise ValidationError("يرجى اختيار الفرع.")
+        if new_branch.pk != rec.new_branch_id and not new_branch.is_active:
+            raise ValidationError("الفرع المختار غير نشط ولا يمكن تعيينه.")
+        if not effective_date:
+            raise ValidationError("تاريخ السريان مطلوب.")
+        if emp.hiring_date and effective_date < emp.hiring_date:
+            raise ValidationError("لا يمكن أن يسبق تاريخ سريان النقل تاريخ تعيين الموظف.")
+
+        prev_rec = records[idx - 1] if idx > 0 else None
+        next_rec = records[idx + 1] if idx + 1 < len(records) else None
+        if prev_rec and effective_date < prev_rec.effective_date:
+            raise ValidationError(
+                f"تاريخ السريان ({effective_date}) لا يمكن أن يسبق تاريخ السجل السابق ({prev_rec.effective_date})."
+            )
+        if next_rec and effective_date > next_rec.effective_date:
+            raise ValidationError(
+                f"تاريخ السريان ({effective_date}) لا يمكن أن يتجاوز تاريخ السجل التالي ({next_rec.effective_date})."
+            )
+
+        expected_prev_branch_id = prev_rec.new_branch_id if prev_rec else rec.previous_branch_id
+        if expected_prev_branch_id and new_branch.pk == expected_prev_branch_id:
+            raise ValidationError("الفرع الجديد يجب أن يختلف عن الفرع السابق لهذا السجل.")
+        if next_rec and next_rec.new_branch_id == new_branch.pk:
+            raise ValidationError("لا يمكن اختيار فرع مطابق للفرع الناتج في السجل الزمني التالي.")
+
+        clean_reason = (reason or '').strip()[:255]
+        # Clean no-op check
+        if (
+            rec.previous_branch_id == expected_prev_branch_id
+            and rec.new_branch_id == new_branch.pk
+            and rec.effective_date == effective_date
+            and rec.reason == clean_reason
+        ):
+            return rec
+
+        prev_vals = {
+            'history_id': rec.pk,
+            'previous_branch': rec.previous_branch.name if rec.previous_branch_id else None,
+            'new_branch': rec.new_branch.name if rec.new_branch_id else None,
+            'effective_date': str(rec.effective_date),
+            'reason': rec.reason,
+        }
+
+        rec.previous_branch_id = expected_prev_branch_id
+        rec.new_branch = new_branch
+        rec.effective_date = effective_date
+        rec.reason = clean_reason
+        rec.save(update_fields=['previous_branch', 'new_branch', 'effective_date', 'reason'])
+
+        propagated_next_id = None
+        if next_rec and next_rec.previous_branch_id != new_branch.pk:
+            next_rec.previous_branch = new_branch
+            next_rec.save(update_fields=['previous_branch'])
+            propagated_next_id = next_rec.pk
+
+        is_latest = next_rec is None
+        branch_actually_changed = False
+        if is_latest:
+            branch_actually_changed = (emp.assigned_branch_id != new_branch.pk)
+            if branch_actually_changed:
+                emp.assigned_branch = new_branch
+                emp.save(update_fields=['assigned_branch', 'updated_at'])
+            EmployeeBranchAssignment.objects.filter(employee=emp, is_primary=True).exclude(branch=new_branch).update(is_primary=False)
+            EmployeeBranchAssignment.objects.update_or_create(
+                employee=emp,
+                branch=new_branch,
+                defaults={'is_primary': True, 'assigned_by': actor},
+            )
+
+        AuditLogService.log(
+            action_type='EMPLOYEE_BRANCH_HISTORY_UPDATED',
+            module='hr',
+            actor=actor,
+            record_id=emp.pk,
+            record_name=str(emp),
+            previous_values=prev_vals,
+            new_values={
+                'history_id': rec.pk,
+                'previous_branch_id': rec.previous_branch_id,
+                'new_branch': new_branch.name,
+                'effective_date': str(rec.effective_date),
+                'reason': rec.reason,
+                'is_latest': is_latest,
+                'propagated_next_id': propagated_next_id,
+            },
+            reason=clean_reason,
+            description=f"تعديل سجل تنقل الفرع #{rec.pk} للموظف {emp.full_name} إلى ({new_branch.name})",
+            request=request,
+        )
+
+        if is_latest and branch_actually_changed:
+            try:
+                from notifications.services import NotificationService
+                NotificationService.emit(
+                    event_code='hr.branch_changed',
+                    target_obj=emp,
+                    actor=actor,
+                    title="تحديث الفرع المخصص لك",
+                    body=f"تم تحديث الفرع المخصص لك إلى ({new_branch.name}) اعتباراً من {effective_date}.",
+                    dedupe_key=f"hr.branch_changed:employee:{emp.pk}:hist_edit:{rec.pk}:{new_branch.pk}:{effective_date.isoformat()}",
+                )
+            except Exception:
+                pass
+        return rec
+
+    @classmethod
+    @transaction.atomic
     def upload_document(
         cls,
         emp: Employee,
@@ -516,10 +800,13 @@ class EmployeeService:
         file_hash = hashlib.sha256(final_bytes).hexdigest()
         clean_file = ContentFile(final_bytes, name=safe_name)
 
+        clean_title = (title or '').strip()[:200]
+        clean_notes = (notes or '').strip()
+
         doc = EmployeeDocument(
             employee=emp,
             document_type=document_type,
-            title=(title or safe_name)[:200],
+            title=clean_title,
             file=clean_file,
             file_hash=file_hash,
             original_filename=safe_name[:255],
@@ -529,7 +816,7 @@ class EmployeeService:
             expiry_date=expiry_date,
             is_current=True,
             is_archived=False,
-            notes=notes,
+            notes=clean_notes,
             uploaded_by=actor,
         )
         doc.save()
@@ -542,12 +829,13 @@ class EmployeeService:
             replace_document.replaced_by = doc
             replace_document.save(update_fields=['is_current', 'replaced_by'])
 
+        doc_display = doc.title or doc.original_filename or 'مستند'
         AuditLogService.log(
             action_type='EMPLOYEE_DOCUMENT_UPLOADED',
             module='hr',
             actor=actor,
             record_id=doc.pk,
-            record_name=f"{emp.employee_code} - {doc.title}",
+            record_name=f"{emp.employee_code} - {doc_display}",
             new_values={'document_type': document_type, 'replaced_id': replace_document.pk if replace_document else None},
             description=f"رفع مستند ({doc.get_document_type_display()}) للموظف {emp.employee_code}",
             request=request,

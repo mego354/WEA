@@ -12,6 +12,7 @@ The test suite spans all 13 Django apps (`*/tests.py`, `activities/tests_phase2.
 ERP/
 ├── accounting/tests.py            # COA, Fiscal Years/Periods, GL Posting, Trial Balance, P&L, Balance Sheet, Cash Flow, Subledger Reconciliation, Financial Dashboard, Expenses
 ├── accounting/tests_integration_gl.py # ERP-to-GL bridge, auto_post_operational_entries=False guard, SO/PO delta & contact reclassification JEs, Opening Balance Cutover safety
+├── accounting/tests_phase2_finance.py # Phase 2 v6.4 Finance Dashboard accuracy/scope/toggle, Settings-driven GL P&L, Cash Flow & Supplier Statement reversal fixes, GL picker & export auth
 ├── accounts/tests.py              # RBAC, Scopes, Security Hardening, Audit, Provisioning, Safe Deletion
 ├── accounts/tests_integration_security.py # HR/Accounting RBAC, Accountant Financial-HR scopes, RoleSalaryDefault guard, IDOR & Settings Hub 8 tests
 ├── accounts/tests_user_employee_link.py # User Detail HR Employee Profile integration, DataScope, sensitive-field isolation & create CTA
@@ -23,6 +24,8 @@ ERP/
 ├── catalog/tests.py               # Products, Categories, Discounts, Packaging, Filtered Stats
 ├── contacts/tests.py              # Contacts, Edit Prepopulation, GPS Persistence, Multiselect APIs, sync_contact_statuses
 ├── hr/tests.py                    # Employees, Documents, Branches, Schedules, GPS Attendance, Leaves, Payroll, Advances, Adjustments, Targets, Meetings, Policies
+├── hr/tests_phase2_history_docs.py# Phase 2 v6.4 Status/Branch History editing & chain propagation, IDOR/scope, branch delete Q fix, Documents camera modal & optional title/notes
+├── static/js/tests/attachment_uploader.test.mjs # Node.js unit tests (`node --test`) for WebRTC camera modal, multi-file accumulation & single-file document replacement
 ├── inventory/tests.py             # Warehouses, Stock, Lots, Transfers, Memos, Filtered Stats
 ├── master_data/tests.py           # Areas, Dashboard Stats, Settings, Pagination, Filters, PDF/R2
 ├── master_data/tests_form_consistency.py # Full-app form localization (|unlocalize), zero native confirm/alert, bfcache pageshow, Expense uploader

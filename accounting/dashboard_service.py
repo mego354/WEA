@@ -40,7 +40,7 @@ from accounting.models import ExpenseVoucher
 from activities.models import Agreement
 from hr.models import EmployeeAdvance, PayrollDisbursement, PayrollEntry, PayrollRun
 from master_data.date_filter_utils import resolve_date_range
-from master_data.filter_utils import resolve_scoped_area_brick_filters
+from master_data.filter_utils import build_contact_area_q, parse_multi_int
 from sales.models import Collection, CustomerAccount, CustomerTransaction
 from treasury.models import Vault, VaultTransaction, VendorAccount, VendorPayment, VendorTransaction
 
@@ -49,12 +49,22 @@ ZERO = Decimal('0.00')
 SOURCE_DEFINITIONS = [
     ('collections', 'التحصيلات النقدية', 'sales:collections/list', 'cash_in'),
     ('vendor_payments', 'مدفوعات الموردين', 'treasury:payments/list', 'cash_out'),
-    ('expenses', 'المصروفات التشغيلية', 'accounting:expenses/list', 'mixed'),
+    ('expenses', 'المصروفات', 'accounting:expenses/list', 'mixed'),
     ('agreements', 'الاتفاقيات التعاقدية', 'activities:agreements/list', 'contractual'),
     ('payrolls', 'المرتبات والسلف', 'hr:payroll/view', 'mixed'),
     ('customer_accounts', 'حسابات العملاء', 'sales:customers/accounting', 'non_cash'),
     ('vendor_accounts', 'حسابات الموردين', 'treasury:vendors/accounting', 'non_cash'),
 ]
+
+SOURCE_MODULE_MAP = {
+    'collections': 'sales',
+    'vendor_payments': 'treasury',
+    'expenses': 'accounting',
+    'agreements': 'activities',
+    'payrolls': 'hr',
+    'customer_accounts': 'sales',
+    'vendor_accounts': 'treasury',
+}
 
 EXPORT_TABLE_COLUMNS = [
     {'header': 'التاريخ', 'key': 'tx_date', 'col_code': 'tx_date', 'width': 13, 'pdf_weight': 1.1, 'required': True, 'align': 'center'},
@@ -94,6 +104,73 @@ class FinancialDashboardService:
         return authorized
 
     @classmethod
+    def get_finance_geo_choices(cls, user, authorized_sources=None):
+        """Return union of authorized governorate and brick QuerySets across financial modules."""
+        from master_data.models import Area
+
+        is_super = bool(user.is_superuser or getattr(user, 'is_super_admin', False))
+        if is_super:
+            return (
+                Area.objects.filter(parent__isnull=True, is_company_area=False).order_by('name'),
+                Area.objects.filter(parent__isnull=False, is_company_area=False).select_related('parent').order_by('name'),
+            )
+
+        if authorized_sources is None:
+            authorized_sources = cls.get_authorized_sources(user)
+        modules = {'accounting'}
+        for sc in authorized_sources:
+            mod = SOURCE_MODULE_MAP.get(sc)
+            if mod:
+                modules.add(mod)
+
+        gov_ids = set()
+        brick_ids = set()
+        for mod in modules:
+            gov_ids.update(ScopeResolutionService.get_scoped_choices(user, 'governorates', mod, 'view').values_list('id', flat=True))
+            brick_ids.update(ScopeResolutionService.get_scoped_choices(user, 'bricks', mod, 'view').values_list('id', flat=True))
+
+        gov_qs = Area.objects.filter(id__in=gov_ids, is_company_area=False).order_by('name') if gov_ids else Area.objects.none()
+        brick_qs = Area.objects.filter(id__in=brick_ids, is_company_area=False).select_related('parent').order_by('name') if brick_ids else Area.objects.none()
+        return gov_qs, brick_qs
+
+    @classmethod
+    def _resolve_finance_geo_filters(cls, request, authorized_sources):
+        from master_data.models import Area
+
+        raw_area_ids = parse_multi_int(request.GET, 'main_area', 'area_id', 'governorate')
+        raw_brick_ids = parse_multi_int(request.GET, 'brick', 'brick_id')
+        if not raw_area_ids and not raw_brick_ids:
+            return [], [], [], []
+
+        auth_areas_qs, auth_bricks_qs = cls.get_finance_geo_choices(request.user, authorized_sources)
+        auth_area_ids = set(auth_areas_qs.values_list('id', flat=True))
+        auth_brick_parent_map = dict(auth_bricks_qs.values_list('id', 'parent_id'))
+
+        area_ids = [aid for aid in raw_area_ids if aid in auth_area_ids]
+        brick_ids = [
+            bid for bid in raw_brick_ids
+            if bid in auth_brick_parent_map and (not area_ids or auth_brick_parent_map[bid] in area_ids)
+        ]
+
+        selected_areas_chips = (
+            list(Area.objects.filter(id__in=area_ids).values('id', 'name', 'code')) if area_ids else []
+        )
+        selected_bricks_chips = (
+            [
+                {
+                    'id': b.id,
+                    'name': b.name,
+                    'code': b.code or '',
+                    'parent_id': b.parent_id,
+                    'parent_name': b.parent.name if b.parent else '',
+                }
+                for b in Area.objects.filter(id__in=brick_ids).select_related('parent')
+            ]
+            if brick_ids else []
+        )
+        return area_ids, brick_ids, selected_areas_chips, selected_bricks_chips
+
+    @classmethod
     def parse_filters(cls, request):
         user = request.user
         start_date, end_date, preset, start_str, end_str = resolve_date_range(request, default_preset='this_month')
@@ -103,23 +180,24 @@ class FinancialDashboardService:
         if not end_date:
             end_date = today
 
-        selected_area_ids, selected_brick_ids, selected_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
-            request,
-            'contacts',
-            area_params=('main_area', 'area_id', 'governorate'),
-            brick_params=('brick', 'brick_id'),
-        )
-        allowed_areas = list(ScopeResolutionService.get_scoped_choices(user, 'governorates', 'contacts', 'view'))
-        allowed_bricks = list(ScopeResolutionService.get_scoped_choices(user, 'bricks', 'contacts', 'view'))
-
         authorized_sources = cls.get_authorized_sources(user)
+        selected_area_ids, selected_brick_ids, selected_areas_chips, selected_bricks_chips = cls._resolve_finance_geo_filters(
+            request, authorized_sources
+        )
+        allowed_areas_qs, allowed_bricks_qs = cls.get_finance_geo_choices(user, authorized_sources)
+        allowed_areas = list(allowed_areas_qs)
+        allowed_bricks = list(allowed_bricks_qs)
+
+        sources_submitted = request.GET.get('sources_submitted') == '1'
         raw_sources = [s.strip() for s in request.GET.getlist('source') if s.strip()]
         if raw_sources:
             active_sources = [s for s in raw_sources if s in authorized_sources]
+        elif sources_submitted:
+            active_sources = []
         else:
             active_sources = list(authorized_sources)
 
-        # Server-side DataScope validation for responsible_user & vault IDs
+        # Server-side DataScope validation for responsible_user & vault IDs (single fetch, reused downstream)
         scoped_users = list(ScopeResolutionService.get_scoped_choices(user, 'users', 'accounting', 'view'))
         scoped_user_map = {u.id: u for u in scoped_users}
         raw_resp_ids = _parse_int_list(request.GET.getlist('responsible_user'))
@@ -129,7 +207,9 @@ class FinancialDashboardService:
         else:
             resp_user_ids = []
 
-        scoped_vaults = list(ScopeResolutionService.get_scoped_choices(user, 'vaults', 'treasury', 'view'))
+        scoped_vaults = list(
+            ScopeResolutionService.get_scoped_choices(user, 'vaults', 'treasury', 'view').select_related('area')
+        )
         scoped_vault_map = {v.id: v for v in scoped_vaults}
         raw_vault_ids = _parse_int_list(request.GET.getlist('vault'))
         if raw_vault_ids:
@@ -168,7 +248,7 @@ class FinancialDashboardService:
                     'param': 'expense_type',
                     'remove_value': str(et.id),
                 })
-        if raw_sources and set(active_sources) != set(authorized_sources):
+        if (raw_sources or sources_submitted) and set(active_sources) != set(authorized_sources):
             src_label_map = {c: l for c, l, _p, _k in SOURCE_DEFINITIONS}
             for sc in active_sources:
                 extra_chips.append({
@@ -218,11 +298,14 @@ class FinancialDashboardService:
             'authorized_sources': authorized_sources,
             'active_sources': active_sources,
             'selected_sources': raw_sources,
+            'sources_submitted': sources_submitted,
             'responsible_user_ids': resp_user_ids,
             'vault_ids': vault_ids,
             'expense_type_ids': expense_type_ids,
             'search': search,
             'active_filters': active_filters,
+            'scoped_vaults': scoped_vaults,
+            'scoped_users': scoped_users,
         }
 
     @classmethod
@@ -237,6 +320,24 @@ class FinancialDashboardService:
         vault_ids = f['vault_ids']
         et_ids = f['expense_type_ids']
         search = f['search']
+
+        # When filtering by ExpenseType, only the 'expenses' source can match — never mix unfiltered sources
+        effective_active = (active & {'expenses'}) if et_ids else active
+
+        # Truncation tracking for web view slices
+        is_truncated = False
+        truncated_limits = {}
+
+        def _slice_with_truncation(qs, limit, key):
+            nonlocal is_truncated
+            if include_all_rows_for_export:
+                return list(qs)
+            items = list(qs[:limit + 1])
+            if len(items) > limit:
+                is_truncated = True
+                truncated_limits[key] = limit
+                return items[:limit]
+            return items
 
         # Accumulators
         cash_in_collections = ZERO
@@ -267,7 +368,7 @@ class FinancialDashboardService:
         expense_categories_chart = []
 
         # ── 1. COLLECTIONS (Actual Cash Inflow) ──────────────────────────────────
-        if 'collections' in active:
+        if 'collections' in effective_active:
             col_qs = get_scoped_queryset(
                 Collection.objects.filter(
                     is_reversed=False,
@@ -277,7 +378,7 @@ class FinancialDashboardService:
                 user, 'collection', 'view',
             )
             if area_ids:
-                col_qs = col_qs.filter(Q(customer__area_id__in=area_ids) | Q(customer__area__parent_id__in=area_ids))
+                col_qs = col_qs.filter(build_contact_area_q(area_ids, prefix='customer'))
             if brick_ids:
                 col_qs = col_qs.filter(Q(customer__brick_id__in=brick_ids) | Q(customer__area_id__in=brick_ids))
             if resp_ids:
@@ -294,9 +395,7 @@ class FinancialDashboardService:
                 d_key = row['collection_date'].isoformat()
                 trend_in[d_key] = trend_in.get(d_key, ZERO) + (row['t'] or ZERO)
 
-            col_slice = col_qs.order_by('-collection_date', '-id')
-            if not include_all_rows_for_export:
-                col_slice = col_slice[:300]
+            col_slice = _slice_with_truncation(col_qs.order_by('-collection_date', '-id'), 300, 'collections')
             for c in col_slice:
                 loc = c.customer.area.name if (c.customer and c.customer.area) else '-'
                 unified_rows.append({
@@ -316,7 +415,7 @@ class FinancialDashboardService:
                 })
 
         # ── 2. VENDOR PAYMENTS (Actual Cash Outflow) ─────────────────────────────
-        if 'vendor_payments' in active:
+        if 'vendor_payments' in effective_active:
             vp_qs = get_scoped_queryset(
                 VendorPayment.objects.filter(
                     is_reversed=False,
@@ -326,7 +425,7 @@ class FinancialDashboardService:
                 user, 'vendorpayment', 'view',
             )
             if area_ids:
-                vp_qs = vp_qs.filter(Q(supplier__area_id__in=area_ids) | Q(supplier__area__parent_id__in=area_ids))
+                vp_qs = vp_qs.filter(build_contact_area_q(area_ids, prefix='supplier'))
             if brick_ids:
                 vp_qs = vp_qs.filter(Q(supplier__brick_id__in=brick_ids) | Q(supplier__area_id__in=brick_ids))
             if resp_ids:
@@ -343,9 +442,7 @@ class FinancialDashboardService:
                 d_key = row['payment_date'].isoformat()
                 trend_out[d_key] = trend_out.get(d_key, ZERO) + (row['t'] or ZERO)
 
-            vp_slice = vp_qs.order_by('-payment_date', '-id')
-            if not include_all_rows_for_export:
-                vp_slice = vp_slice[:300]
+            vp_slice = _slice_with_truncation(vp_qs.order_by('-payment_date', '-id'), 300, 'vendor_payments')
             for vp in vp_slice:
                 unified_rows.append({
                     'tx_date': vp.payment_date,
@@ -364,61 +461,70 @@ class FinancialDashboardService:
                 })
 
         # ── 3. OPERATING EXPENSES (Paid = Cash Outflow | Accrued = Non-Cash) ────
-        if 'expenses' in active:
-            exp_qs = get_scoped_queryset(
-                ExpenseVoucher.objects.filter(
-                    status='posted',
-                    expense_date__gte=sd,
-                    expense_date__lte=ed,
-                ).select_related('expense_type', 'vault', 'area', 'brick', 'responsible_user', 'created_by'),
-                user, 'expensevoucher', 'view',
-            )
-            if area_ids:
-                exp_qs = exp_qs.filter(Q(area_id__in=area_ids) | Q(brick__parent_id__in=area_ids))
-            if brick_ids:
-                exp_qs = exp_qs.filter(brick_id__in=brick_ids)
-            if resp_ids:
-                exp_qs = exp_qs.filter(Q(responsible_user_id__in=resp_ids) | Q(created_by_id__in=resp_ids))
-            if vault_ids:
-                exp_qs = exp_qs.filter(vault_id__in=vault_ids)
-            if et_ids:
-                exp_qs = exp_qs.filter(expense_type_id__in=et_ids)
-            if search:
-                exp_qs = exp_qs.filter(
-                    Q(voucher_number__icontains=search) | Q(description__icontains=search) | Q(expense_type__name__icontains=search)
+        if 'expenses' in effective_active:
+            def _apply_expense_filters(base_qs):
+                if area_ids:
+                    base_qs = base_qs.filter(Q(area_id__in=area_ids) | Q(brick__parent_id__in=area_ids))
+                if brick_ids:
+                    base_qs = base_qs.filter(brick_id__in=brick_ids)
+                if resp_ids:
+                    base_qs = base_qs.filter(
+                        Q(responsible_user_id__in=resp_ids)
+                        | Q(responsible_user__isnull=True, created_by_id__in=resp_ids)
+                    )
+                if vault_ids:
+                    base_qs = base_qs.filter(vault_id__in=vault_ids)
+                if et_ids:
+                    base_qs = base_qs.filter(expense_type_id__in=et_ids)
+                if search:
+                    base_qs = base_qs.filter(
+                        Q(voucher_number__icontains=search)
+                        | Q(description__icontains=search)
+                        | Q(reference_number__icontains=search)
+                        | Q(expense_type__name__icontains=search)
+                        | Q(responsible_user__name__icontains=search)
+                    )
+                return base_qs
+
+            exp_qs = _apply_expense_filters(
+                get_scoped_queryset(
+                    ExpenseVoucher.objects.filter(
+                        status='posted',
+                        expense_date__gte=sd,
+                        expense_date__lte=ed,
+                    ).select_related('expense_type', 'vault', 'area', 'brick', 'responsible_user', 'created_by'),
+                    user, 'expensevoucher', 'view',
                 )
+            )
 
             paid_exp_qs = exp_qs.filter(payment_mode='paid_vault')
             accr_exp_qs = exp_qs.filter(payment_mode='accrued')
             cash_out_expenses = paid_exp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
             non_cash_accrued_expenses = accr_exp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
-            pend_exp_qs = get_scoped_queryset(
-                ExpenseVoucher.objects.filter(
-                    status='pending_approval',
-                    expense_date__gte=sd,
-                    expense_date__lte=ed,
-                ),
-                user, 'expensevoucher', 'view',
+            pend_exp_qs = _apply_expense_filters(
+                get_scoped_queryset(
+                    ExpenseVoucher.objects.filter(
+                        status='pending_approval',
+                        expense_date__gte=sd,
+                        expense_date__lte=ed,
+                    ),
+                    user, 'expensevoucher', 'view',
+                )
             )
-            if area_ids:
-                pend_exp_qs = pend_exp_qs.filter(Q(area_id__in=area_ids) | Q(brick__parent_id__in=area_ids))
-            if brick_ids:
-                pend_exp_qs = pend_exp_qs.filter(brick_id__in=brick_ids)
             pending_expenses_total = pend_exp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
             for row in paid_exp_qs.values('expense_date').annotate(t=Sum('amount')):
                 d_key = row['expense_date'].isoformat()
                 trend_out[d_key] = trend_out.get(d_key, ZERO) + (row['t'] or ZERO)
 
+            # Pie chart matches the paid-vault cash expenses KPI strictly
             expense_categories_chart = [
                 {'name': r['expense_type__name'] or 'أخرى', 'value': float(r['t'] or 0)}
-                for r in exp_qs.values('expense_type__name').annotate(t=Sum('amount')).order_by('-t')[:10]
+                for r in paid_exp_qs.values('expense_type__name').annotate(t=Sum('amount')).order_by('-t')[:10]
             ]
 
-            exp_slice = exp_qs.order_by('-expense_date', '-id')
-            if not include_all_rows_for_export:
-                exp_slice = exp_slice[:300]
+            exp_slice = _slice_with_truncation(exp_qs.order_by('-expense_date', '-id'), 300, 'expenses')
             for ex in exp_slice:
                 is_cash = ex.payment_mode == 'paid_vault'
                 loc_parts = [p for p in [ex.area.name if ex.area else '', ex.brick.name if ex.brick else ''] if p]
@@ -426,7 +532,7 @@ class FinancialDashboardService:
                 unified_rows.append({
                     'tx_date': ex.expense_date,
                     'source': 'expenses',
-                    'source_label': 'مصروف تشغيلي',
+                    'source_label': 'مصروف',
                     'category': 'cash_out' if is_cash else 'non_cash',
                     'category_label': 'تدفق نقدي خارج' if is_cash else 'استحقاق غير نقدي',
                     'reference': ex.voucher_number,
@@ -440,16 +546,17 @@ class FinancialDashboardService:
                 })
 
         # ── 4. AGREEMENTS (Contractual Indicators — Never Cash!) ────────────────
-        if 'agreements' in active:
+        if 'agreements' in effective_active:
             ag_qs = get_scoped_queryset(
                 Agreement.objects.filter(
                     date__gte=sd,
                     date__lte=ed,
+                    status__in=('approved', 'done'),
                 ).select_related('customer', 'customer__area', 'customer__area__parent', 'type', 'created_by'),
                 user, 'agreement', 'view',
             )
             if area_ids:
-                ag_qs = ag_qs.filter(Q(customer__area_id__in=area_ids) | Q(customer__area__parent_id__in=area_ids))
+                ag_qs = ag_qs.filter(build_contact_area_q(area_ids, prefix='customer'))
             if brick_ids:
                 ag_qs = ag_qs.filter(Q(customer__brick_id__in=brick_ids) | Q(customer__area_id__in=brick_ids))
             if resp_ids:
@@ -462,9 +569,7 @@ class FinancialDashboardService:
             for row in ag_qs.values('status').annotate(t=Sum('amount')):
                 agreements_by_status[row['status']] = row['t'] or ZERO
 
-            ag_slice = ag_qs.order_by('-date', '-id')
-            if not include_all_rows_for_export:
-                ag_slice = ag_slice[:200]
+            ag_slice = _slice_with_truncation(ag_qs.order_by('-date', '-id'), 200, 'agreements')
             for ag in ag_slice:
                 unified_rows.append({
                     'tx_date': ag.date,
@@ -483,7 +588,11 @@ class FinancialDashboardService:
                 })
 
         # ── 5. PAYROLLS & ADVANCES ──────────────────────────────────────────────
-        if 'payrolls' in active:
+        if 'payrolls' in effective_active:
+            emp_area_q = (
+                Q(employee__region_id__in=area_ids) | Q(employee__brick__parent_id__in=area_ids)
+                if area_ids else Q()
+            )
             if has_perm_or_admin(user, 'hr:payroll/view'):
                 disb_qs = get_scoped_queryset(
                     PayrollDisbursement.objects.filter(
@@ -494,7 +603,10 @@ class FinancialDashboardService:
                     user, 'payrolldisbursement', 'view',
                 )
                 if area_ids:
-                    disb_qs = disb_qs.filter(payroll_entry__employee__region_id__in=area_ids)
+                    disb_qs = disb_qs.filter(
+                        Q(payroll_entry__employee__region_id__in=area_ids)
+                        | Q(payroll_entry__employee__brick__parent_id__in=area_ids)
+                    )
                 if brick_ids:
                     disb_qs = disb_qs.filter(payroll_entry__employee__brick_id__in=brick_ids)
                 if resp_ids:
@@ -511,7 +623,8 @@ class FinancialDashboardService:
                     d_key = row['payment_date'].isoformat()
                     trend_out[d_key] = trend_out.get(d_key, ZERO) + (row['t'] or ZERO)
 
-                for d in disb_qs.order_by('-payment_date', '-id')[:200 if not include_all_rows_for_export else 2500]:
+                disb_slice = _slice_with_truncation(disb_qs.order_by('-payment_date', '-id'), 200, 'payroll_disbursements')
+                for d in disb_slice:
                     unified_rows.append({
                         'tx_date': d.payment_date,
                         'source': 'payrolls',
@@ -540,7 +653,7 @@ class FinancialDashboardService:
                     user, 'payrollentry', 'view',
                 )
                 if area_ids:
-                    scoped_entries = scoped_entries.filter(employee__region_id__in=area_ids)
+                    scoped_entries = scoped_entries.filter(emp_area_q)
                 if brick_ids:
                     scoped_entries = scoped_entries.filter(employee__brick_id__in=brick_ids)
                 non_cash_payroll_accruals = scoped_entries.filter(
@@ -561,18 +674,20 @@ class FinancialDashboardService:
                 tz = timezone.get_current_timezone()
                 sd_dt = timezone.make_aware(datetime.combine(sd, time.min), tz)
                 ed_dt_excl = timezone.make_aware(datetime.combine(ed + timedelta(days=1), time.min), tz)
-                adv_qs = get_scoped_queryset(
-                    EmployeeAdvance.objects.filter(
-                        payout_mode='vault_disbursement',
-                        disbursed_at__gte=sd_dt,
-                        disbursed_at__lt=ed_dt_excl,
-                    ).exclude(status__in=('pending', 'rejected', 'cancelled')).select_related('employee', 'employee__region', 'vault', 'created_by'),
+                adv_base_scoped = get_scoped_queryset(
+                    EmployeeAdvance.objects.select_related('employee', 'employee__region', 'vault', 'created_by'),
                     user, 'employeeadvance', 'view',
                 )
                 if area_ids:
-                    adv_qs = adv_qs.filter(employee__region_id__in=area_ids)
+                    adv_base_scoped = adv_base_scoped.filter(emp_area_q)
                 if brick_ids:
-                    adv_qs = adv_qs.filter(employee__brick_id__in=brick_ids)
+                    adv_base_scoped = adv_base_scoped.filter(employee__brick_id__in=brick_ids)
+
+                adv_qs = adv_base_scoped.filter(
+                    payout_mode='vault_disbursement',
+                    disbursed_at__gte=sd_dt,
+                    disbursed_at__lt=ed_dt_excl,
+                ).exclude(status__in=('pending', 'rejected', 'cancelled'))
                 if resp_ids:
                     adv_qs = adv_qs.filter(Q(created_by_id__in=resp_ids) | Q(employee__user_id__in=resp_ids))
                 if vault_ids:
@@ -581,13 +696,14 @@ class FinancialDashboardService:
                     adv_qs = adv_qs.filter(Q(advance_number__icontains=search) | Q(employee__full_name__icontains=search))
                 cash_out_advances = adv_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
-                # Aggregate trend_out across full queryset (not truncated [:150])
+                # Aggregate trend_out across full queryset (not truncated)
                 for dt_val, amt_val in adv_qs.values_list('disbursed_at', 'amount'):
                     if dt_val and amt_val:
                         d_key = timezone.localtime(dt_val).date().isoformat()
                         trend_out[d_key] = trend_out.get(d_key, ZERO) + amt_val
 
-                for adv in adv_qs.order_by('-disbursed_at')[:150 if not include_all_rows_for_export else 2500]:
+                adv_slice = _slice_with_truncation(adv_qs.order_by('-disbursed_at'), 150, 'advances')
+                for adv in adv_slice:
                     adv_dt = timezone.localtime(adv.disbursed_at).date()
                     unified_rows.append({
                         'tx_date': adv_dt,
@@ -605,7 +721,7 @@ class FinancialDashboardService:
                         'signed_amount': -adv.amount,
                     })
 
-                # Cash advance repayments (Actual Cash Inflow — exclude reversed vault transactions)
+                # Cash advance repayments (Actual Cash Inflow — strictly scoped via EmployeeAdvance + area/brick filters)
                 rep_tx_qs = get_scoped_queryset(
                     VaultTransaction.objects.filter(
                         reference_type='employee_advance_repayment',
@@ -613,13 +729,15 @@ class FinancialDashboardService:
                         is_reversed=False,
                         created_at__gte=sd_dt,
                         created_at__lt=ed_dt_excl,
+                        reference_id__in=adv_base_scoped.values('pk'),
                     ).select_related('vault', 'created_by'),
                     user, 'vaulttransaction', 'view',
                 )
                 if vault_ids:
                     rep_tx_qs = rep_tx_qs.filter(vault_id__in=vault_ids)
                 if resp_ids:
-                    rep_tx_qs = rep_tx_qs.filter(created_by_id__in=resp_ids)
+                    rep_adv_user_ids = adv_base_scoped.filter(employee__user_id__in=resp_ids).values('pk')
+                    rep_tx_qs = rep_tx_qs.filter(Q(created_by_id__in=resp_ids) | Q(reference_id__in=rep_adv_user_ids))
                 if search:
                     rep_tx_qs = rep_tx_qs.filter(description__icontains=search)
                 cash_in_advance_repayments = rep_tx_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
@@ -628,24 +746,53 @@ class FinancialDashboardService:
                         d_key = timezone.localtime(dt_val).date().isoformat()
                         trend_in[d_key] = trend_in.get(d_key, ZERO) + amt_val
 
-                outstanding_adv_qs = get_scoped_queryset(
-                    EmployeeAdvance.objects.filter(status__in=('disbursed', 'partially_repaid')),
-                    user, 'employeeadvance', 'view',
-                )
-                if area_ids:
-                    outstanding_adv_qs = outstanding_adv_qs.filter(employee__region_id__in=area_ids)
-                if brick_ids:
-                    outstanding_adv_qs = outstanding_adv_qs.filter(employee__brick_id__in=brick_ids)
+                rep_slice = _slice_with_truncation(rep_tx_qs.order_by('-created_at', '-id'), 150, 'advance_repayments')
+                if rep_slice:
+                    rep_adv_ids = [tx.reference_id for tx in rep_slice if tx.reference_id]
+                    adv_meta = {
+                        a.pk: a
+                        for a in EmployeeAdvance.objects.filter(pk__in=rep_adv_ids).select_related('employee', 'employee__region')
+                    }
+                    for tx in rep_slice:
+                        adv_obj = adv_meta.get(tx.reference_id)
+                        rep_dt = timezone.localtime(tx.created_at).date()
+                        unified_rows.append({
+                            'tx_date': rep_dt,
+                            'source': 'payrolls',
+                            'source_label': 'سداد سلفة موظف',
+                            'category': 'cash_in',
+                            'category_label': 'تدفق نقدي داخل',
+                            'reference': adv_obj.advance_number if adv_obj else f"ADV-REP-{tx.pk}",
+                            'counterparty': adv_obj.employee.full_name if adv_obj else (tx.description or '-'),
+                            'location': (adv_obj.employee.region.name if (adv_obj and adv_obj.employee.region) else '-'),
+                            'responsible': (tx.created_by.name or tx.created_by.username) if tx.created_by else '-',
+                            'vault_or_method': tx.vault.name if tx.vault else '-',
+                            'status_label': 'مسدد نقداً',
+                            'amount': tx.amount,
+                            'signed_amount': tx.amount,
+                        })
+
+                outstanding_adv_qs = adv_base_scoped.filter(status__in=('disbursed', 'partially_repaid'))
                 outstanding_advances = outstanding_adv_qs.aggregate(t=Coalesce(Sum('remaining_amount'), ZERO))['t']
 
-        # ── 6. CUSTOMER ACCOUNTS (Non-Cash Subledger Movements + Receivables) ────
-        if 'customer_accounts' in active:
+        # ── 6. CUSTOMER ACCOUNTS (Non-Cash Subledger Movements + Authoritative Receivables) ────
+        if 'customer_accounts' in effective_active:
+            from sales.services import CustomerAccountService
+
             ca_qs = get_scoped_queryset(CustomerAccount.objects.select_related('customer__area'), user, 'customeraccount', 'view')
             if area_ids:
-                ca_qs = ca_qs.filter(Q(customer__area_id__in=area_ids) | Q(customer__area__parent_id__in=area_ids))
+                ca_qs = ca_qs.filter(build_contact_area_q(area_ids, prefix='customer'))
             if brick_ids:
                 ca_qs = ca_qs.filter(Q(customer__brick_id__in=brick_ids) | Q(customer__area_id__in=brick_ids))
-            outstanding_receivables = ca_qs.aggregate(t=Coalesce(Sum('current_balance'), ZERO))['t']
+            acc_rows = list(
+                CustomerAccount.objects.filter(id__in=ca_qs.values('id'))
+                .values('id', 'customer_id', 'current_balance', 'overdue_balance', 'due_this_month_balance')
+            )
+            due_metrics_map = CustomerAccountService.compute_accounts_due_metrics(acc_rows)
+            outstanding_receivables = sum(
+                (m['effective_balance'] for m in due_metrics_map.values() if m['effective_balance'] > ZERO),
+                ZERO,
+            )
 
             ct_qs = get_scoped_queryset(
                 CustomerTransaction.objects.filter(
@@ -656,7 +803,7 @@ class FinancialDashboardService:
                 user, 'customertransaction', 'view',
             )
             if area_ids:
-                ct_qs = ct_qs.filter(Q(account__customer__area_id__in=area_ids) | Q(account__customer__area__parent_id__in=area_ids))
+                ct_qs = ct_qs.filter(build_contact_area_q(area_ids, prefix='account__customer'))
             if brick_ids:
                 ct_qs = ct_qs.filter(Q(account__customer__brick_id__in=brick_ids) | Q(account__customer__area_id__in=brick_ids))
             if resp_ids:
@@ -666,7 +813,8 @@ class FinancialDashboardService:
             ct_agg = ct_qs.aggregate(d=Coalesce(Sum('debit'), ZERO), c=Coalesce(Sum('credit'), ZERO))
             non_cash_customer_movements = ct_agg['d'] + ct_agg['c']
 
-            for ct in ct_qs.order_by('-transaction_date', '-id')[:150 if not include_all_rows_for_export else 1500]:
+            ct_slice = _slice_with_truncation(ct_qs.order_by('-transaction_date', '-id'), 150, 'customer_accounts')
+            for ct in ct_slice:
                 cust = ct.account.customer if ct.account else None
                 amt = ct.debit if ct.debit else ct.credit
                 unified_rows.append({
@@ -685,14 +833,24 @@ class FinancialDashboardService:
                     'signed_amount': ZERO,
                 })
 
-        # ── 7. VENDOR ACCOUNTS (Non-Cash Subledger Movements + Payables) ────────
-        if 'vendor_accounts' in active:
+        # ── 7. VENDOR ACCOUNTS (Non-Cash Subledger Movements + Authoritative Payables) ────────
+        if 'vendor_accounts' in effective_active:
+            from treasury.services import TreasuryService
+
             va_qs = get_scoped_queryset(VendorAccount.objects.select_related('supplier__area'), user, 'vendoraccount', 'view')
             if area_ids:
-                va_qs = va_qs.filter(Q(supplier__area_id__in=area_ids) | Q(supplier__area__parent_id__in=area_ids))
+                va_qs = va_qs.filter(build_contact_area_q(area_ids, prefix='supplier'))
             if brick_ids:
                 va_qs = va_qs.filter(Q(supplier__brick_id__in=brick_ids) | Q(supplier__area_id__in=brick_ids))
-            outstanding_payables = va_qs.aggregate(t=Coalesce(Sum('current_balance'), ZERO))['t']
+            v_acc_rows = list(
+                VendorAccount.objects.filter(id__in=va_qs.values('id'))
+                .only('id', 'supplier_id', 'current_balance', 'overdue_balance')
+            )
+            vendor_due_map = TreasuryService.compute_vendor_due_metrics(v_acc_rows)
+            outstanding_payables = sum(
+                (m['effective_balance'] for m in vendor_due_map.values()),
+                ZERO,
+            )
 
             vt_qs = get_scoped_queryset(
                 VendorTransaction.objects.filter(
@@ -703,7 +861,7 @@ class FinancialDashboardService:
                 user, 'vendortransaction', 'view',
             )
             if area_ids:
-                vt_qs = vt_qs.filter(Q(account__supplier__area_id__in=area_ids) | Q(account__supplier__area__parent_id__in=area_ids))
+                vt_qs = vt_qs.filter(build_contact_area_q(area_ids, prefix='account__supplier'))
             if brick_ids:
                 vt_qs = vt_qs.filter(Q(account__supplier__brick_id__in=brick_ids) | Q(account__supplier__area_id__in=brick_ids))
             if resp_ids:
@@ -713,7 +871,8 @@ class FinancialDashboardService:
             vt_agg = vt_qs.aggregate(d=Coalesce(Sum('debit'), ZERO), c=Coalesce(Sum('credit'), ZERO))
             non_cash_vendor_movements = vt_agg['d'] + vt_agg['c']
 
-            for vt in vt_qs.order_by('-transaction_date', '-id')[:150 if not include_all_rows_for_export else 1500]:
+            vt_slice = _slice_with_truncation(vt_qs.order_by('-transaction_date', '-id'), 150, 'vendor_accounts')
+            for vt in vt_slice:
                 supp = vt.account.supplier if vt.account else None
                 amt = vt.credit if vt.credit else vt.debit
                 unified_rows.append({
@@ -748,9 +907,27 @@ class FinancialDashboardService:
             'outflows': [float(trend_out.get(d, ZERO)) for d in all_days],
         }
 
-        # Vault summary (scoped)
-        scoped_vaults = ScopeResolutionService.get_scoped_choices(user, 'vaults', 'treasury', 'view')
-        vault_total_liquidity = scoped_vaults.aggregate(t=Coalesce(Sum('current_balance'), ZERO))['t']
+        # Vault summary (reuses already-fetched scoped_vaults and applies active filters)
+        vaults_for_liq = list(f['scoped_vaults'])
+        if not effective_active:
+            vaults_for_liq = []
+        else:
+            if vault_ids:
+                v_set = set(vault_ids)
+                vaults_for_liq = [v for v in vaults_for_liq if v.id in v_set]
+            if area_ids:
+                a_set = set(area_ids)
+                vaults_for_liq = [
+                    v for v in vaults_for_liq
+                    if v.area_id in a_set or (v.area_id and v.area and v.area.parent_id in a_set)
+                ]
+            if brick_ids:
+                b_set = set(brick_ids)
+                vaults_for_liq = [v for v in vaults_for_liq if v.area_id in b_set]
+            if resp_ids:
+                r_set = set(resp_ids)
+                vaults_for_liq = [v for v in vaults_for_liq if v.assigned_user_id in r_set]
+        vault_total_liquidity = sum(((v.current_balance or ZERO) for v in vaults_for_liq), ZERO)
 
         # Pagination for web view
         page_num = request.GET.get('page') or 1
@@ -780,6 +957,7 @@ class FinancialDashboardService:
             'outstanding_advances': outstanding_advances,
             'vault_total_liquidity': vault_total_liquidity,
             'transactions_count': len(unified_rows),
+            'is_truncated': is_truncated,
             # Backwards-compatible KPI aliases
             'total_collections': cash_in_collections,
             'total_vendor_payments': cash_out_vendor_payments,
@@ -798,6 +976,9 @@ class FinancialDashboardService:
                 {'code': c, 'label': l, 'authorized': c in f['authorized_sources'], 'active': c in active}
                 for c, l, _p, _k in SOURCE_DEFINITIONS
             ],
+            'effective_sources': sorted(effective_active),
+            'is_truncated': is_truncated,
+            'truncated_limits': truncated_limits,
             'unified_rows': unified_rows,
             'page_obj': page_obj,
             'trend_series': trend_series,
@@ -825,21 +1006,21 @@ class FinancialDashboardService:
         if f['search']:
             filter_summary += f" | بحث: {f['search']}"
 
-        active_set = set(f['active_sources'])
+        active_set = set(data.get('effective_sources', f['active_sources']))
         kpi_cards = [
             {
                 'label': 'التدفقات النقدية الداخلة (فعلي)',
                 'value': k['actual_cash_inflows'],
                 'format': 'money',
                 'tone': 'emerald',
-                'sub': f"تحصيلات: {k['cash_in_collections']:,.0f} | سداد سلف: {k['cash_in_advance_repayments']:,.0f}",
+                'sub': f"تحصيلات: {k['cash_in_collections']:,.2f} | سداد سلف: {k['cash_in_advance_repayments']:,.2f}",
             },
             {
                 'label': 'التدفقات النقدية الخارجة (فعلي)',
                 'value': k['actual_cash_outflows'],
                 'format': 'money',
                 'tone': 'rose',
-                'sub': f"موردين: {k['cash_out_vendor_payments']:,.0f} | مصروفات: {k['cash_out_expenses']:,.0f} | مرتبات/سلف: {(k['cash_out_payroll'] + k['cash_out_advances']):,.0f}",
+                'sub': f"موردين: {k['cash_out_vendor_payments']:,.2f} | مصروفات: {k['cash_out_expenses']:,.2f} | مرتبات/سلف: {(k['cash_out_payroll'] + k['cash_out_advances']):,.2f}",
             },
             {
                 'label': 'صافي التدفق النقدي الفعلي',
@@ -853,7 +1034,7 @@ class FinancialDashboardService:
                 'value': k['total_non_cash_accruals'],
                 'format': 'money',
                 'tone': 'amber',
-                'sub': f"مصروفات مستحقة: {k['non_cash_accrued_expenses']:,.0f} | رواتب: {k['non_cash_payroll_accruals']:,.0f}",
+                'sub': f"مصروفات مستحقة: {k['non_cash_accrued_expenses']:,.2f} | رواتب: {k['non_cash_payroll_accruals']:,.2f}",
             },
         ]
         if 'agreements' in active_set:
@@ -894,16 +1075,20 @@ class FinancialDashboardService:
             })
 
         summary_row = {
-            'tx_date': 'الإجمالي',
+            'tx_date': 'صافي النقدية',
             'source_label': f"{len(rows)} حركة",
-            'category_label': '',
+            'category_label': 'داخل − خارج',
             'reference': '',
-            'counterparty': f"صافي النقدية: {k['net_cash_flow']:,.2f} ج.م",
+            'counterparty': (
+                f"داخل: {k['actual_cash_inflows']:,.2f} | "
+                f"خارج: {k['actual_cash_outflows']:,.2f} | "
+                f"استحقاقات: {k['total_non_cash_accruals']:,.2f}"
+            ),
             'location': '',
             'responsible': '',
             'vault_or_method': '',
             'status_label': '',
-            'amount': sum((r['amount'] for r in rows), ZERO),
+            'amount': k['net_cash_flow'],
         }
 
         sections = [

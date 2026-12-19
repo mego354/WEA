@@ -17,9 +17,9 @@
     <div><label class="mat-like-label">جدول الأعمال / التفاصيل</label><textarea name="description" rows="2" class="mat-like-control">{{ meeting.description|default:'' }}</textarea></div>
 
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-      <div><label class="mat-like-label">التاريخ *</label><input type="date" name="meeting_date" required value="{% if meeting %}{{ meeting.meeting_date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" class="mat-like-control"></div>
-      <div><label class="mat-like-label">وقت البداية *</label><input type="time" name="start_time" required value="{% if meeting %}{{ meeting.start_time|time:'H:i' }}{% else %}10:00{% endif %}" class="mat-like-control"></div>
-      <div><label class="mat-like-label">وقت النهاية *</label><input type="time" name="end_time" required value="{% if meeting %}{{ meeting.end_time|time:'H:i' }}{% else %}11:00{% endif %}" class="mat-like-control"></div>
+      <div class="min-w-0"><label class="mat-like-label">التاريخ *</label><input type="date" name="meeting_date" required dir="ltr" value="{% if meeting %}{{ meeting.meeting_date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" class="mat-like-control"></div>
+      <div class="min-w-0"><label class="mat-like-label">وقت البداية *</label><input type="time" name="start_time" required dir="ltr" value="{% if meeting %}{{ meeting.start_time|time:'H:i' }}{% else %}10:00{% endif %}" class="mat-like-control"></div>
+      <div class="min-w-0"><label class="mat-like-label">وقت النهاية *</label><input type="time" name="end_time" required dir="ltr" value="{% if meeting %}{{ meeting.end_time|time:'H:i' }}{% else %}11:00{% endif %}" class="mat-like-control"></div>
     </div>
 
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">

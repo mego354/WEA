@@ -4,11 +4,11 @@ Coded-Column Dashboard Excel/PDF Exports (`/finance/dashboard/export/`),
 and Accounting Settings Hub (`/settings/accounting/`).
 """
 
-import json
 from decimal import Decimal
 
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -31,8 +31,9 @@ def accounting_dashboard(request):
     data = FinancialDashboardService.get_dashboard_data(request)
     f = data['filters']
 
-    vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'view')
-    responsible_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view')
+    # Reuse already-fetched scoped vaults & users from FinancialDashboardService.parse_filters
+    vaults = f['scoped_vaults']
+    responsible_users = f['scoped_users']
     expense_types = ExpenseType.objects.filter(is_active=True).order_by('display_order', 'id')
 
     can_export = (
@@ -49,11 +50,13 @@ def accounting_dashboard(request):
     return render(request, 'accounting/dashboard.html', {
         'kpis': kpis,
         'source_definitions': data['source_definitions'],
+        'effective_sources': data['effective_sources'],
+        'has_active_sources': bool(f['active_sources']),
+        'sources_submitted': f['sources_submitted'],
+        'is_truncated': data['is_truncated'],
         'page_obj': data['page_obj'],
         'trend_series_data': data['trend_series'],
         'expense_categories_data': data['expense_categories'],
-        'trend_json': json.dumps(data['trend_series'], ensure_ascii=False),
-        'categories_json': json.dumps(data['expense_categories'], ensure_ascii=False),
         'export_columns': EXPORT_TABLE_COLUMNS,
         'date_ctx': f['date_ctx'],
         'geo': f['geo'],
@@ -71,6 +74,50 @@ def accounting_dashboard(request):
         'can_export': can_export,
         'can_view_cashflow': has_perm_or_admin(request.user, 'accounting:cashflow/view') or has_perm_or_admin(request.user, 'accounting:dashboard/view'),
     })
+
+
+@require_permission(['accounting:dashboard/view', 'accounting:expenses/list', 'accounting:reports/view'])
+def accounting_search_areas_api(request):
+    """Union-scoped Governorate autocomplete API for Financial Dashboard & Expenses."""
+    from master_data.search_utils import filter_by_arabic_search
+
+    q = (request.GET.get('q') or '').strip()
+    gov_qs, _ = FinancialDashboardService.get_finance_geo_choices(request.user)
+    if q:
+        gov_qs = filter_by_arabic_search(gov_qs, q, ['name', 'code'])
+    results = [{'id': a.id, 'name': a.name, 'code': a.code or ''} for a in gov_qs[:100]]
+    return JsonResponse({'results': results})
+
+
+@require_permission(['accounting:dashboard/view', 'accounting:expenses/list', 'accounting:reports/view'])
+def accounting_search_bricks_api(request):
+    """Union-scoped Brick autocomplete API for Financial Dashboard & Expenses."""
+    from master_data.filter_utils import parse_multi_int
+    from master_data.search_utils import filter_by_arabic_search
+
+    q = (request.GET.get('q') or '').strip()
+    main_area_ids = parse_multi_int(request.GET, 'main_area', 'main_area[]', 'area_id', 'area_id[]')
+    gov_qs, brick_qs = FinancialDashboardService.get_finance_geo_choices(request.user)
+    if main_area_ids:
+        auth_gov_ids = set(gov_qs.values_list('id', flat=True))
+        valid_main_ids = [aid for aid in main_area_ids if aid in auth_gov_ids]
+        if valid_main_ids:
+            brick_qs = brick_qs.filter(parent_id__in=valid_main_ids)
+        else:
+            return JsonResponse({'results': []})
+    if q:
+        brick_qs = filter_by_arabic_search(brick_qs, q, ['name', 'code'])
+    results = [
+        {
+            'id': b.id,
+            'name': b.name,
+            'code': b.code or '',
+            'parent_id': b.parent_id,
+            'parent_name': b.parent.name if b.parent else '',
+        }
+        for b in brick_qs[:150]
+    ]
+    return JsonResponse({'results': results})
 
 
 @require_permission(['accounting:dashboard/export', 'accounting:reports/export'])
@@ -109,6 +156,22 @@ def accounting_dashboard_export(request):
         payload=payload,
         filename=f"WEA_Financial_Dashboard_{today_str}",
         user=request.user,
+    )
+
+
+def _get_allowed_expense_type_accounts():
+    """Return active manual-posting COA expense accounts eligible for ExpenseType mapping
+    (excluding header/control/COGS accounts 5000, 5100, 6000).
+    """
+    return (
+        Account.objects.filter(
+            account_type='expense',
+            is_control_account=False,
+            allow_manual_posting=True,
+            is_active=True,
+        )
+        .exclude(code__in=('5000', '5100', '6000'))
+        .order_by('code')
     )
 
 
@@ -152,14 +215,9 @@ def accounting_settings_view(request):
                 if gl_id:
                     if not gl_id.isdigit():
                         raise ValidationError("الحساب المحاسبي المحدد غير صالح.")
-                    gl_obj = Account.objects.filter(
-                        pk=int(gl_id),
-                        is_active=True,
-                        account_type='expense',
-                        is_control_account=False,
-                    ).first()
+                    gl_obj = _get_allowed_expense_type_accounts().filter(pk=int(gl_id)).first()
                     if not gl_obj:
-                        raise ValidationError("الحساب المحاسبي المحدد غير موجود أو ليس حساب مصروفات فرعي مفعل.")
+                        raise ValidationError("الحساب المحاسبي المحدد غير موجود أو غير مسموح بربطه كبند مصروف تشغيلي.")
                 et_data = {
                     'name': name,
                     'category': request.POST.get('category', 'general'),
@@ -229,7 +287,7 @@ def accounting_settings_view(request):
         'tab': tab,
         'cfg': cfg,
         'expense_types': ExpenseType.objects.select_related('gl_account').order_by('display_order', 'id'),
-        'expense_accounts': Account.objects.filter(account_type='expense', is_control_account=False, is_active=True).order_by('code'),
+        'expense_accounts': _get_allowed_expense_type_accounts(),
     })
 
 
@@ -238,7 +296,7 @@ def accounting_expense_type_form(request, pk=None):
     """Dedicated Create/Edit page for Operating Expense Types (/settings/accounting/categories/create|edit)."""
     AccountingSeedService.ensure_chart_of_accounts()
     et = get_object_or_404(ExpenseType, pk=pk) if pk else None
-    expense_accounts = Account.objects.filter(account_type='expense', is_control_account=False, is_active=True).order_by('code')
+    expense_accounts = _get_allowed_expense_type_accounts()
     if request.method == 'POST':
         try:
             name = (request.POST.get('name') or '').strip()
@@ -249,14 +307,9 @@ def accounting_expense_type_form(request, pk=None):
             if gl_id:
                 if not gl_id.isdigit():
                     raise ValidationError("الحساب المحاسبي المحدد غير صالح.")
-                gl_obj = Account.objects.filter(
-                    pk=int(gl_id),
-                    is_active=True,
-                    account_type='expense',
-                    is_control_account=False,
-                ).first()
+                gl_obj = expense_accounts.filter(pk=int(gl_id)).first()
                 if not gl_obj:
-                    raise ValidationError("الحساب المحاسبي المحدد غير موجود أو ليس حساب مصروفات فرعي مفعل.")
+                    raise ValidationError("الحساب المحاسبي المحدد غير موجود أو غير مسموح بربطه كبند مصروف تشغيلي.")
             display_order_raw = (request.POST.get('display_order') or '0').strip()
             display_order = int(display_order_raw) if display_order_raw else 0
             if display_order < 0:

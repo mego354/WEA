@@ -694,7 +694,6 @@ _NAV_PATH_PREFIXES = [
     ('/hr/payroll', ('submenu-hr', 'hr_payroll')),
     ('/finance/dashboard', ('submenu-accounting', 'accounting_dashboard')),
     ('/finance/expenses', ('submenu-accounting', 'accounting_expenses')),
-    ('/finance/vendor-bills', ('submenu-accounting', 'accounting_expenses')),
     ('/finance/statements', ('submenu-accounting', 'accounting_statements')),
     ('/settings/hr', ('submenu-settings', 'settings_hr_hub')),
     ('/settings/accounting', ('submenu-settings', 'settings_accounting_hub')),

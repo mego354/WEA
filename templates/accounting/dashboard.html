@@ -13,6 +13,11 @@
       <p class="text-xs text-slate-500 mt-0.5">فصل محاسبي دقيق بين التدفقات النقدية الفعلية، الاستحقاقات غير النقدية، المؤشرات التعاقدية، والأرصدة القائمة</p>
     </div>
     <div class="flex flex-wrap items-center gap-2">
+      <button type="button" id="fin-stats-toggle-btn" onclick="toggleFinStats()" aria-expanded="true" aria-controls="fin-stats-panel"
+              class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
+        <span id="fin-stats-toggle-icon" class="material-symbols-outlined text-base">visibility_off</span>
+        <span id="fin-stats-toggle-label">إخفاء الإحصائيات</span>
+      </button>
       <button type="button" onclick="toggleFinCharts()" class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
         <span class="material-symbols-outlined text-base">insights</span>
         <span>الرسوم البيانية</span>
@@ -26,64 +31,91 @@
     </div>
   </div>
 
-  <!-- Row 1: Actual Cash-Flow KPIs -->
-  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-    <div class="bg-white rounded-2xl border border-emerald-200/80 p-3.5">
-      <div class="flex items-center justify-between text-[11px] font-bold text-emerald-700">
-        <span>التدفقات النقدية الداخلة (فعلي)</span>
-        <span class="material-symbols-outlined text-base">arrow_downward</span>
-      </div>
-      <div class="text-xl font-extrabold text-emerald-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_inflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
-      <div class="text-[10px] text-slate-500 mt-1">تحصيلات: {{ kpis.cash_in_collections|floatformat:0 }} | سداد سلف: {{ kpis.cash_in_advance_repayments|floatformat:0 }}</div>
+  <!-- Collapsible Statistics Panel (visible by default; persisted in localStorage['wea_fin_dashboard_stats_v1']) -->
+  <div id="fin-stats-panel" class="space-y-3">
+    <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+      <span class="font-bold text-slate-600">ملخص المؤشرات المالية للفترة:</span>
+      <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-slate-100 border border-slate-200/80 font-mono font-bold text-slate-700" dir="ltr">{{ date_ctx.start_str }} → {{ date_ctx.end_str }}</span>
     </div>
 
-    <div class="bg-white rounded-2xl border border-rose-200/80 p-3.5">
-      <div class="flex items-center justify-between text-[11px] font-bold text-rose-700">
-        <span>التدفقات النقدية الخارجة (فعلي)</span>
-        <span class="material-symbols-outlined text-base">arrow_upward</span>
+    <!-- Row 1: Actual Cash-Flow KPIs -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div class="bg-white rounded-2xl border border-emerald-200/80 p-3.5">
+        <div class="flex items-center justify-between text-[11px] font-bold text-emerald-700">
+          <span>التدفقات النقدية الداخلة (فعلي)</span>
+          <span class="material-symbols-outlined text-base">arrow_downward</span>
+        </div>
+        <div class="text-xl font-extrabold text-emerald-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_inflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-[10px] text-slate-500 mt-1">تحصيلات: <span class="font-mono" dir="ltr">{{ kpis.cash_in_collections|floatformat:2 }}</span> | سداد سلف: <span class="font-mono" dir="ltr">{{ kpis.cash_in_advance_repayments|floatformat:2 }}</span></div>
       </div>
-      <div class="text-xl font-extrabold text-rose-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_outflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
-      <div class="text-[10px] text-slate-500 mt-1">موردين: {{ kpis.cash_out_vendor_payments|floatformat:0 }} | مصروفات: {{ kpis.cash_out_expenses|floatformat:0 }} | مرتبات/سلف: {{ kpis.cash_out_payroll_and_advances|floatformat:0 }}</div>
+
+      <div class="bg-white rounded-2xl border border-rose-200/80 p-3.5">
+        <div class="flex items-center justify-between text-[11px] font-bold text-rose-700">
+          <span>التدفقات النقدية الخارجة (فعلي)</span>
+          <span class="material-symbols-outlined text-base">arrow_upward</span>
+        </div>
+        <div class="text-xl font-extrabold text-rose-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_outflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-[10px] text-slate-500 mt-1">موردين: <span class="font-mono" dir="ltr">{{ kpis.cash_out_vendor_payments|floatformat:2 }}</span> | مصروفات: <span class="font-mono" dir="ltr">{{ kpis.cash_out_expenses|floatformat:2 }}</span> | مرتبات/سلف: <span class="font-mono" dir="ltr">{{ kpis.cash_out_payroll_and_advances|floatformat:2 }}</span></div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-brand-200/80 p-3.5">
+        <div class="flex items-center justify-between text-[11px] font-bold text-brand-700">
+          <span>صافي التدفق النقدي الفعلي</span>
+          <span class="material-symbols-outlined text-base">account_balance_wallet</span>
+        </div>
+        <div class="text-xl font-extrabold mt-1 font-mono {% if kpis.net_cash_flow < 0 %}text-rose-700{% else %}text-brand-700{% endif %}" dir="ltr">{{ kpis.net_cash_flow|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-[10px] text-slate-500 mt-1">السيولة الحالية بالخزن: <strong class="font-mono" dir="ltr">{{ kpis.vault_total_liquidity|floatformat:2 }}</strong></div>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-amber-200/80 p-3.5">
+        <div class="flex items-center justify-between text-[11px] font-bold text-amber-700">
+          <span>الاستحقاقات غير النقدية</span>
+          <span class="material-symbols-outlined text-base">receipt_long</span>
+        </div>
+        <div class="text-xl font-extrabold text-amber-700 mt-1 font-mono" dir="ltr">{{ kpis.total_non_cash_accruals|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-[10px] text-slate-500 mt-1">مصروفات مستحقة: <span class="font-mono" dir="ltr">{{ kpis.non_cash_accrued_expenses|floatformat:2 }}</span> | رواتب: <span class="font-mono" dir="ltr">{{ kpis.non_cash_payroll_accruals|floatformat:2 }}</span></div>
+        {% if 'agreements' in effective_sources %}
+        <div class="text-[10px] text-indigo-600 mt-0.5 font-semibold">اتفاقيات تعاقدية معتمدة/منفذة (مؤشر منفصل): <span class="font-mono" dir="ltr">{{ kpis.agreements_total|floatformat:2 }}</span></div>
+        {% endif %}
+      </div>
     </div>
 
-    <div class="bg-white rounded-2xl border border-brand-200/80 p-3.5">
-      <div class="flex items-center justify-between text-[11px] font-bold text-brand-700">
-        <span>صافي التدفق النقدي الفعلي</span>
-        <span class="material-symbols-outlined text-base">account_balance_wallet</span>
+    <!-- Row 2: Outstanding Balances & Liabilities -->
+    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+      <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
+        <span class="text-slate-500 font-bold">ذمم العملاء القائمة</span>
+        <span class="font-mono font-extrabold text-indigo-700" dir="ltr">{{ kpis.outstanding_receivables|floatformat:2 }}</span>
       </div>
-      <div class="text-xl font-extrabold mt-1 font-mono {% if kpis.net_cash_flow < 0 %}text-rose-700{% else %}text-brand-700{% endif %}" dir="ltr">{{ kpis.net_cash_flow|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
-      <div class="text-[10px] text-slate-500 mt-1">السيولة الحالية بالخزن: <strong dir="ltr">{{ kpis.vault_total_liquidity|floatformat:2 }}</strong></div>
-    </div>
-
-    <div class="bg-white rounded-2xl border border-amber-200/80 p-3.5">
-      <div class="flex items-center justify-between text-[11px] font-bold text-amber-700">
-        <span>استحقاقات غير نقدية &amp; تعاقدات</span>
-        <span class="material-symbols-outlined text-base">receipt_long</span>
+      <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
+        <span class="text-slate-500 font-bold">مستحقات الموردين</span>
+        <span class="font-mono font-extrabold text-rose-700" dir="ltr">{{ kpis.outstanding_payables|floatformat:2 }}</span>
       </div>
-      <div class="text-xl font-extrabold text-amber-700 mt-1 font-mono" dir="ltr">{{ kpis.total_non_cash_accruals|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
-      <div class="text-[10px] text-slate-500 mt-1">مصروفات مستحقة: {{ kpis.non_cash_accrued_expenses|floatformat:0 }} | اتفاقيات (غير نقدي): {{ kpis.agreements_total|floatformat:0 }}</div>
+      <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
+        <span class="text-slate-500 font-bold">مرتبات معتمدة غير منصرفة</span>
+        <span class="font-mono font-extrabold text-amber-700" dir="ltr">{{ kpis.unpaid_payroll_liabilities|floatformat:2 }}</span>
+      </div>
+      <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
+        <span class="text-slate-500 font-bold">سلف موظفين قائمة</span>
+        <span class="font-mono font-extrabold text-slate-800" dir="ltr">{{ kpis.outstanding_advances|floatformat:2 }}</span>
+      </div>
     </div>
   </div>
-
-  <!-- Row 2: Outstanding Balances & Liabilities -->
-  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
-    <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
-      <span class="text-slate-500 font-bold">ذمم العملاء القائمة</span>
-      <span class="font-mono font-extrabold text-indigo-700" dir="ltr">{{ kpis.outstanding_receivables|floatformat:2 }}</span>
-    </div>
-    <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
-      <span class="text-slate-500 font-bold">مستحقات الموردين</span>
-      <span class="font-mono font-extrabold text-rose-700" dir="ltr">{{ kpis.outstanding_payables|floatformat:2 }}</span>
-    </div>
-    <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
-      <span class="text-slate-500 font-bold">مرتبات معتمدة غير منصرفة</span>
-      <span class="font-mono font-extrabold text-amber-700" dir="ltr">{{ kpis.unpaid_payroll_liabilities|floatformat:2 }}</span>
-    </div>
-    <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
-      <span class="text-slate-500 font-bold">سلف موظفين قائمة</span>
-      <span class="font-mono font-extrabold text-slate-800" dir="ltr">{{ kpis.outstanding_advances|floatformat:2 }}</span>
-    </div>
-  </div>
+  <script>
+  (function () {
+    try {
+      if (window.localStorage && localStorage.getItem('wea_fin_dashboard_stats_v1') === '0') {
+        var panel = document.getElementById('fin-stats-panel');
+        var btn = document.getElementById('fin-stats-toggle-btn');
+        var lbl = document.getElementById('fin-stats-toggle-label');
+        var ico = document.getElementById('fin-stats-toggle-icon');
+        if (panel) panel.classList.add('hidden');
+        if (btn) btn.setAttribute('aria-expanded', 'false');
+        if (lbl) lbl.textContent = 'إظهار الإحصائيات';
+        if (ico) ico.textContent = 'visibility';
+      }
+    } catch (e) {}
+  })();
+  </script>
 
   <!-- Compact Search, 7 Source Toggles & Filter Drawer Trigger Toolbar -->
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3 space-y-2.5">
@@ -92,6 +124,7 @@
         <input type="hidden" name="preset" value="{{ date_ctx.preset }}">
         <input type="hidden" name="start_date" value="{{ date_ctx.start_str }}">
         <input type="hidden" name="end_date" value="{{ date_ctx.end_str }}">
+        {% if sources_submitted %}<input type="hidden" name="sources_submitted" value="1">{% endif %}
         {% for s in selected_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}
         {% for a in geo.selected_area_ids %}<input type="hidden" name="main_area" value="{{ a }}">{% endfor %}
         {% for b in geo.selected_brick_ids %}<input type="hidden" name="brick" value="{{ b }}">{% endfor %}
@@ -110,6 +143,7 @@
 
     <!-- 7 Source Toggle Pills -->
     <form method="GET" action="{% url 'accounting_dashboard' %}" class="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+      <input type="hidden" name="sources_submitted" value="1">
       <input type="hidden" name="preset" value="{{ date_ctx.preset }}">
       <input type="hidden" name="start_date" value="{{ date_ctx.start_str }}">
       <input type="hidden" name="end_date" value="{{ date_ctx.end_str }}">
@@ -128,8 +162,18 @@
         </label>
         {% endif %}
       {% endfor %}
+      {% if not has_active_sources %}
+      <a href="{% url 'accounting_dashboard' %}?preset={{ date_ctx.preset }}&start_date={{ date_ctx.start_str }}&end_date={{ date_ctx.end_str }}" class="mr-auto text-[11px] font-bold text-brand-600 hover:underline">تفعيل جميع المصادر</a>
+      {% endif %}
     </form>
   </div>
+
+  {% if not has_active_sources %}
+  <div class="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 text-xs text-amber-800 flex flex-wrap items-center justify-between gap-2">
+    <span>لم يتم تحديد أي مصدر مالي حالياً. اختر مصدراً واحداً على الأقل من الأعلى لعرض المؤشرات والحركات.</span>
+    <a href="{% url 'accounting_dashboard' %}?preset={{ date_ctx.preset }}&start_date={{ date_ctx.start_str }}&end_date={{ date_ctx.end_str }}" class="px-3 py-1 rounded-lg bg-amber-600 text-white font-bold hover:bg-amber-700">تفعيل الكل</a>
+  </div>
+  {% endif %}
 
   {% include 'components/active_filters.html' %}
 
@@ -148,11 +192,12 @@
     <form method="GET" action="{% url 'accounting_dashboard' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+        {% if sources_submitted %}<input type="hidden" name="sources_submitted" value="1">{% endif %}
         {% for s in selected_sources %}<input type="hidden" name="source" value="{{ s }}">{% endfor %}
         {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_ctx.preset date_from=date_ctx.start_str date_to=date_ctx.end_str allow_all_time=False include_quarter=True %}
 
-        {% url 'contacts_search_areas_api' as fin_areas_url %}
-        {% url 'contacts_search_bricks_api' as fin_bricks_url %}
+        {% url 'accounting_search_areas_api' as fin_areas_url %}
+        {% url 'accounting_search_bricks_api' as fin_bricks_url %}
         {% include 'components/area_brick_multiselect.html' with component_id='fin_dashboard' area_field_name='main_area' brick_field_name='brick' areas_api_url=fin_areas_url bricks_api_url=fin_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
 
         <div>
@@ -197,10 +242,17 @@
       <div id="finCashflowChart" class="w-full h-64"></div>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-4">
-      <h3 class="text-xs font-extrabold text-slate-800 mb-2">توزيع المصروفات التشغيلية</h3>
+      <h3 class="text-xs font-extrabold text-slate-800 mb-2">توزيع المصروفات النقدية (من الخزن)</h3>
       <div id="finExpenseCatChart" class="w-full h-64"></div>
     </div>
   </div>
+
+  {% if is_truncated %}
+  <div class="bg-sky-50 border border-sky-200 rounded-2xl px-4 py-2.5 text-xs text-sky-900 flex items-center gap-2">
+    <span class="material-symbols-outlined text-base text-sky-600 shrink-0">info</span>
+    <span>يعرض الجدول أحدث الحركات من كل مصدر للحفاظ على سرعة العرض (المؤشرات العليا وتصدير Excel / PDF تشمل كافة الحركات المطابقة للفلاتر بالكامل).</span>
+  </div>
+  {% endif %}
 
   <!-- Unified Transactions Stream -->
   <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
@@ -317,6 +369,22 @@
 {{ expense_categories_data|json_script:"fin-categories-json" }}
 <script src="{% static 'libs/echarts.min.js' %}"></script>
 <script>
+function toggleFinStats() {
+  const panel = document.getElementById('fin-stats-panel');
+  const btn = document.getElementById('fin-stats-toggle-btn');
+  const lbl = document.getElementById('fin-stats-toggle-label');
+  const ico = document.getElementById('fin-stats-toggle-icon');
+  if (!panel) return;
+  const nowHidden = panel.classList.toggle('hidden');
+  if (btn) btn.setAttribute('aria-expanded', nowHidden ? 'false' : 'true');
+  if (lbl) lbl.textContent = nowHidden ? 'إظهار الإحصائيات' : 'إخفاء الإحصائيات';
+  if (ico) ico.textContent = nowHidden ? 'visibility' : 'visibility_off';
+  try {
+    if (window.localStorage) {
+      localStorage.setItem('wea_fin_dashboard_stats_v1', nowHidden ? '0' : '1');
+    }
+  } catch (e) {}
+}
 let finChartsInited = false;
 function toggleFinCharts() {
   const panel = document.getElementById('fin-charts-panel');

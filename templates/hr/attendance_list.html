@@ -293,9 +293,9 @@
     </div>
     <form id="attCorrectForm" method="post" class="space-y-3 text-xs">
       {% csrf_token %}
-      <div class="grid grid-cols-2 gap-2">
-        <div><label class="mat-like-label">وقت الحضور</label><input type="time" name="check_in_time" id="attModalIn" class="mat-like-control"></div>
-        <div><label class="mat-like-label">وقت الانصراف</label><input type="time" name="check_out_time" id="attModalOut" class="mat-like-control"></div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <div class="min-w-0"><label class="mat-like-label">وقت الحضور</label><input type="time" name="check_in_time" id="attModalIn" dir="ltr" class="mat-like-control"></div>
+        <div class="min-w-0"><label class="mat-like-label">وقت الانصراف</label><input type="time" name="check_out_time" id="attModalOut" dir="ltr" class="mat-like-control"></div>
       </div>
       <div><label class="mat-like-label">الحالة</label><select name="status" id="attModalStatus" class="mat-like-control">{% for v, l in status_choices %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
       <div><label class="mat-like-label">سبب التصحيح *</label><input type="text" name="reason" required placeholder="إلزامي لسجل المراجعة..." class="mat-like-control"></div>

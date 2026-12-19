@@ -100,9 +100,13 @@ class EmployeeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 @admin.register(EmployeeDocument)
 class EmployeeDocumentAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
-    list_display = ('employee', 'document_type', 'title', 'expiry_date', 'is_current', 'is_archived')
+    list_display = ('employee', 'document_type', 'display_title', 'issue_date', 'expiry_date', 'is_current', 'is_archived')
     list_filter = ('document_type', 'is_current', 'is_archived')
-    search_fields = ('employee__employee_code', 'employee__full_name', 'title')
+    search_fields = ('employee__employee_code', 'employee__full_name', 'title', 'original_filename', 'notes')
+
+    @admin.display(description="العنوان")
+    def display_title(self, obj):
+        return obj.title or obj.original_filename or '-'
 
     def perform_service_delete(self, request, obj):
         obj.is_archived = True
