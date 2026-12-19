@@ -360,12 +360,12 @@ def list_suggestions_api(request):
             return JsonResponse({'error': 'غير مصرح'}, status=403)
         from accounting.models import ExpenseVoucher
         qs = get_scoped_queryset(
-            ExpenseVoucher.objects.select_related('expense_type', 'responsible_user').order_by('-expense_date', '-id'),
+            ExpenseVoucher.objects.select_related('expense_type', 'responsible_user', 'supplier', 'customer').order_by('-expense_date', '-id'),
             request.user, 'expensevoucher', 'view',
         )
         qs = filter_by_arabic_search(
             qs,
-            ['voucher_number', 'description', 'reference_number', 'expense_type__name', 'responsible_user__name'],
+            ['voucher_number', 'description', 'reference_number', 'expense_type__name', 'responsible_user__name', 'supplier__name', 'customer__name'],
             q, raw_fields=['voucher_number', 'reference_number'],
         )
         for obj in qs[:limit]:

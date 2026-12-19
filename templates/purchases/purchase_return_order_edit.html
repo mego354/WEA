@@ -3,15 +3,6 @@
 
 {% block title %}تعديل مرتجع مشتريات {{ return_order.order_number }}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'purchase_return_orders_list' %}" class="hover:text-brand-600 transition-colors">مرتجعات المشتريات</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'purchase_return_order_detail' return_order.id %}" class="hover:text-brand-600 transition-colors">{{ return_order.order_number }}</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-[#27bebe]">تعديل</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-6xl mx-auto pb-20 md:pb-8 space-y-5">

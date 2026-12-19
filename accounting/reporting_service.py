@@ -110,7 +110,17 @@ class FinancialReportingService:
         }
 
     @classmethod
-    def get_monthly_pnl(cls, year: int) -> dict:
+    def get_pnl_expense_categories(cls):
+        """Authoritative active ExpenseType categories from Settings (`home/settings/accounting/?tab=categories`)."""
+        from master_data.models import ExpenseType
+        return list(
+            ExpenseType.objects.filter(is_active=True)
+            .select_related('gl_account')
+            .order_by('display_order', 'id')
+        )
+
+    @classmethod
+    def get_monthly_pnl(cls, year: int, category_ids=None) -> dict:
         """
         Strictly GL-driven Accrual Monthly & Annual P&L:
         - Net Revenue = Sales Revenue (4100) - Sales Returns (4110) + Other Revenues (4200 + custom revenues)
@@ -143,12 +153,13 @@ class FinancialReportingService:
         )
 
         # Active Settings-configured expense categories (sole source of P&L expense columns)
-        active_ets = list(
-            ExpenseType.objects.filter(is_active=True)
-            .select_related('gl_account')
-            .order_by('display_order', 'id')
-        )
+        active_ets = cls.get_pnl_expense_categories()
         active_et_by_id = {et.id: et for et in active_ets}
+        valid_filter_ids = None
+        if category_ids:
+            parsed_ids = [int(cid) for cid in category_ids if str(cid).isdigit() and int(cid) in active_et_by_id]
+            if parsed_ids:
+                valid_filter_ids = set(parsed_ids)
 
         # Map gl_account_id -> unique active ExpenseType key (only when unambiguous: count == 1)
         gl_to_et_ids = {}
@@ -274,12 +285,19 @@ class FinancialReportingService:
 
         has_unmapped = any(unmapped_by_m[m] != Decimal('0.00') for m in range(1, 13))
 
-        workbook_categories = [
-            (f"et_{et.id}", et.name, et.name_en or et.name)
-            for et in active_ets
-        ]
-        if has_unmapped:
-            workbook_categories.append(('UNMAPPED', 'غير مصنف / قيود أخرى', 'Unclassified / Other GL Entries'))
+        if valid_filter_ids is not None:
+            workbook_categories = [
+                (f"et_{et.id}", et.name, et.name_en or et.name)
+                for et in active_ets
+                if et.id in valid_filter_ids
+            ]
+        else:
+            workbook_categories = [
+                (f"et_{et.id}", et.name, et.name_en or et.name)
+                for et in active_ets
+            ]
+            if has_unmapped:
+                workbook_categories.append(('UNMAPPED', 'غير مصنف / قيود أخرى', 'Unclassified / Other GL Entries'))
 
         category_keys = [c for c, _, _ in workbook_categories]
         months_rows = []
@@ -294,6 +312,7 @@ class FinancialReportingService:
             'expense_pcts': {c: Decimal('0.00') for c in category_keys},
             'other_expenses': Decimal('0.00'),
             'total_expenses': Decimal('0.00'),
+            'selected_categories_total': Decimal('0.00'),
             'expense_to_revenue_pct': Decimal('0.00'),
             'net_profit': Decimal('0.00'),
         }
@@ -313,6 +332,7 @@ class FinancialReportingService:
             if has_unmapped:
                 exp_map['UNMAPPED'] = other_exp
             total_exp = _q2(sum(exp_by_m[m].values(), Decimal('0.00')) + other_exp)
+            selected_cat_total = _q2(sum((exp_map.get(c, Decimal('0.00')) for c in category_keys), Decimal('0.00')))
             exp_pcts = {
                 c: (_q2((exp_map.get(c, Decimal('0.00')) / total_exp) * Decimal('100')) if total_exp > 0 else Decimal('0.00'))
                 for c in category_keys
@@ -337,6 +357,7 @@ class FinancialReportingService:
                 'expense_pcts': exp_pcts,
                 'other_expenses': other_exp,
                 'total_expenses': total_exp,
+                'selected_categories_total': selected_cat_total,
                 'expense_to_revenue_pct': exp_to_rev_pct,
                 'net_profit': net_profit,
                 'margin_pct': margin_pct,
@@ -360,6 +381,7 @@ class FinancialReportingService:
                 ytd['expenses_by_code'][c] += exp_map.get(c, Decimal('0.00'))
             ytd['other_expenses'] += other_exp
             ytd['total_expenses'] += total_exp
+            ytd['selected_categories_total'] += selected_cat_total
             ytd['net_profit'] += net_profit
 
         for c in category_keys:

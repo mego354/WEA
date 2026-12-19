@@ -2,15 +2,6 @@
 
 {% block title %}{% if is_create %}إنشاء دور جديد{% else %}تعديل دور المستخدم: {{ role.display_name }}{% endif %}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-[#27bebe] transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="text-slate-500">الإعدادات</span>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'roles_list' %}" class="hover:text-[#27bebe] transition-colors">أدوار المستخدمين</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-[#27bebe]">{% if is_create %}إنشاء دور جديد{% else %}تعديل دور المستخدم{% endif %}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-5xl mx-auto space-y-5">

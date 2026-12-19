@@ -603,6 +603,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('hr:employees/view_sensitive', 'عرض البيانات الحساسة (الرقم القومي وتاريخ الميلاد والعنوان)', 'admin'),
                     ('hr:employees/create', 'إضافة موظف جديد', 'write'),
                     ('hr:employees/edit', 'تعديل بيانات الموظف الأساسية والوظيفية', 'write'),
+                    ('hr:employees/delete', 'حذف موظف (بدون أي حركات أو سجلات مرتبطة)', 'delete'),
                     ('hr:employees/change_branch', 'تغيير الفرع المخصص للموظف (فردي أو جماعي)', 'workflow'),
                     ('hr:employees/change_status', 'تغيير حالة الموظف (إجازة / استقالة / فصل)', 'workflow'),
                     ('hr:employees/view_salary', 'عرض الراتب الأساسي وسجل الرواتب وكشف حساب الموظف', 'financial'),

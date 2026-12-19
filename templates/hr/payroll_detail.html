@@ -1,7 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% load l10n %}
 {% block title %}كشف مرتبات {{ run.run_code }}{% endblock %}
-{% block breadcrumb %}<a href="{% url 'hr_payroll_list' %}" class="hover:underline">كشوف المرتبات</a> / <span class="font-bold text-slate-800">{{ run.run_code }}</span>{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <div class="erp-page-hero">

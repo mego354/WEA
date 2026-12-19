@@ -1,13 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% load l10n %}
 {% block title %}{% if is_edit %}تعديل اجتماع{% else %}جدولة اجتماع جديد{% endif %}{% endblock %}
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'hr_meetings_list' %}" class="hover:text-brand-600 transition-colors">الاجتماعات</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">{% if is_edit %}تعديل{% else %}جديد{% endif %}</span>
-{% endblock %}
 {% block content %}
 <div class="max-w-3xl mx-auto bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
   <h1 class="text-lg font-extrabold text-slate-900">{% if is_edit %}تعديل بيانات الاجتماع ({{ meeting.meeting_number }}){% else %}جدولة اجتماع جديد{% endif %}</h1>

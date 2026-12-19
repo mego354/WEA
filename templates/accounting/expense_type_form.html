@@ -3,13 +3,6 @@
 
 {% block title %}{% if is_edit %}تعديل بند مصروف{% else %}إضافة بند مصروف جديد{% endif %}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'accounting_settings' %}?tab=categories" class="hover:text-brand-600 transition-colors">إعدادات المحاسبة</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">{% if is_edit %}تعديل بند مصروف{% else %}بند مصروف جديد{% endif %}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-2xl mx-auto space-y-5">

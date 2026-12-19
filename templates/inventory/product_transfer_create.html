@@ -2,13 +2,6 @@
 
 {% block title %}{% if edit_mode %}تعديل تحويل مخزني {{ transfer.reference_number }}{% else %}تحويل بضاعة بين المخازن{% endif %}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'product_transfers_list' %}" class="hover:text-brand-600 transition-colors">التحويلات بين المخازن</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-brand-600">{% if edit_mode %}تعديل {{ transfer.reference_number }}{% else %}تحويل مخزني جديد{% endif %}</span>
-{% endblock %}
 
 {% block content %}
 <form method="POST" enctype="multipart/form-data" id="transferForm" class="space-y-6">

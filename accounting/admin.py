@@ -77,9 +77,10 @@ class JournalEntryLineAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 @admin.register(ExpenseVoucher)
 class ExpenseVoucherAdmin(ImmutableAdminMixin, admin.ModelAdmin):
-    list_display = ('voucher_number', 'expense_date', 'expense_type', 'gl_account', 'amount', 'payment_mode', 'area', 'brick', 'responsible_user', 'status')
+    list_display = ('voucher_number', 'expense_date', 'expense_type', 'gl_account', 'supplier', 'customer', 'amount', 'payment_mode', 'area', 'brick', 'responsible_user', 'status')
     list_filter = ('status', 'payment_mode', 'expense_type', 'area')
-    search_fields = ('voucher_number', 'description', 'reference_number')
+    search_fields = ('voucher_number', 'description', 'reference_number', 'supplier__name', 'customer__name')
+    raw_id_fields = ('supplier', 'customer', 'journal_entry', 'vault_transaction')
 
 
 @admin.register(RevenueVoucher)

@@ -1,0 +1,28 @@
+{% resolve_breadcrumbs as erp_breadcrumbs %}
+<nav aria-label="breadcrumb" class="min-w-0 flex-1 overflow-hidden">
+  <ol class="flex items-center gap-1 sm:gap-1.5 text-xs sm:text-sm text-slate-500 min-w-0">
+    {% for crumb in erp_breadcrumbs %}
+      {% with is_parent=forloop.revcounter %}
+      <li class="{% if not forloop.first and not forloop.last and is_parent != 2 %}hidden sm:inline-flex{% else %}inline-flex{% endif %} items-center gap-1 min-w-0 {% if forloop.last %}shrink{% else %}shrink-0{% endif %}">
+        {% if not forloop.first %}
+        <span class="material-symbols-outlined text-sm text-slate-300 shrink-0 rtl:rotate-0 ltr:rotate-180" aria-hidden="true">chevron_left</span>
+        {% endif %}
+        {% if crumb.is_current %}
+        <span class="inline-flex items-center gap-1 font-bold text-slate-800 truncate max-w-[170px] sm:max-w-[280px] md:max-w-md" aria-current="page" title="{{ crumb.label }}">
+          {% if crumb.is_home %}<span class="material-symbols-outlined text-base text-brand-600 shrink-0" aria-hidden="true">home</span>{% endif %}
+          <span class="truncate">{{ crumb.label }}</span>
+        </span>
+        {% elif crumb.url %}
+        <a href="{{ crumb.url }}" class="inline-flex items-center gap-1 text-slate-500 hover:text-brand-600 transition-colors truncate max-w-[110px] sm:max-w-[180px]" title="{{ crumb.label }}">
+          {% if crumb.is_home %}<span class="material-symbols-outlined text-base shrink-0" aria-hidden="true">home</span><span class="hidden sm:inline truncate">{{ crumb.label }}</span>{% else %}<span class="truncate">{{ crumb.label }}</span>{% endif %}
+        </a>
+        {% else %}
+        <span class="inline-flex items-center gap-1 text-slate-400 truncate max-w-[110px] sm:max-w-[180px]" title="{{ crumb.label }}">
+          {% if crumb.is_home %}<span class="material-symbols-outlined text-base shrink-0" aria-hidden="true">home</span><span class="hidden sm:inline truncate">{{ crumb.label }}</span>{% else %}<span class="truncate">{{ crumb.label }}</span>{% endif %}
+        </span>
+        {% endif %}
+      </li>
+      {% endwith %}
+    {% endfor %}
+  </ol>
+</nav>

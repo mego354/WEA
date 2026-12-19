@@ -3,13 +3,6 @@
 
 {% block title %}{% if is_edit %}تعديل حركة {{ adj.adjustment_number }}{% else %}تسجيل جزاء أو مكافأة أو بدل{% endif %}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'hr_adjustments_list' %}" class="hover:text-brand-600 transition-colors">الجزاءات والمكافآت والبدلات</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">{% if is_edit %}تعديل {{ adj.adjustment_number }}{% else %}تسجيل جديد{% endif %}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-2xl mx-auto space-y-5">

@@ -93,6 +93,17 @@ def url_remove_param(context, param_name, value=None, **kwargs):
                 del dict_[param_name]
         else:
             del dict_[param_name]
+            # Removing a date preset chip must also clear companion start/end date params
+            # so resolve_date_range does not fall back to `custom` with the old bounds.
+            if param_name in ('preset', 'period'):
+                for dp in ('start_date', 'end_date', 'date_from', 'date_to'):
+                    dict_.pop(dp, None)
+            elif param_name in ('start_date', 'end_date', 'date_from', 'date_to'):
+                has_any_date = any(dict_.get(dp) for dp in ('start_date', 'end_date', 'date_from', 'date_to'))
+                if not has_any_date:
+                    for pp in ('preset', 'period'):
+                        if dict_.get(pp) == 'custom':
+                            dict_.pop(pp, None)
     for key, val in kwargs.items():
         if val is None or val == '':
             if key in dict_:
@@ -667,9 +678,17 @@ _NAV_URL_MAP = {
     'hr_policy_item_create': ('submenu-hr', 'hr_company_lists'),
     'hr_policy_item_edit': ('submenu-hr', 'hr_company_lists'),
     'hr_policy_category_create': ('submenu-hr', 'hr_company_lists'),
+    'hr_policy_category_edit': ('submenu-hr', 'hr_company_lists'),
+    'hr_policy_categories': ('submenu-hr', 'hr_company_lists'),
+    'hr_employees_bulk_schedule': ('submenu-hr', 'hr_employees'),
+    'hr_leaves_balances': ('submenu-hr', 'hr_leaves'),
     'hr_payroll_list': ('submenu-hr', 'hr_payroll'),
+    'hr_payroll_generate': ('submenu-hr', 'hr_payroll'),
     'hr_payroll_detail': ('submenu-hr', 'hr_payroll'),
     'hr_payroll_entry_payslip': ('submenu-hr', 'hr_payroll'),
+    'hr_settings': ('submenu-settings', 'settings_hr_hub'),
+    'hr_settings_item_create': ('submenu-settings', 'settings_hr_hub'),
+    'hr_settings_item_edit': ('submenu-settings', 'settings_hr_hub'),
     # Accounting & Finance (الحسابات والمصروفات)
     'accounting_dashboard': ('submenu-accounting', 'accounting_dashboard'),
     'accounting_expenses_list': ('submenu-accounting', 'accounting_expenses'),
@@ -677,6 +696,18 @@ _NAV_URL_MAP = {
     'accounting_expense_edit': ('submenu-accounting', 'accounting_expenses'),
     'accounting_supplier_statement': ('submenu-accounting', 'accounting_expenses'),
     'accounting_statements': ('submenu-accounting', 'accounting_statements'),
+    'accounting_settings': ('submenu-settings', 'settings_accounting_hub'),
+    'accounting_expense_type_create': ('submenu-settings', 'settings_accounting_hub'),
+    'accounting_expense_type_edit': ('submenu-settings', 'settings_accounting_hub'),
+    # Missing edit/copy routes
+    'plan_edit': ('submenu-activities', 'planned_visits'),
+    'plan_copy': ('submenu-activities', 'planned_visits'),
+    'collection_edit': ('submenu-sales', 'collections'),
+    'vendor_payment_edit': ('submenu-purchases', 'vendor_payments'),
+    'sales_order_edit': ('submenu-sales', 'sales_orders'),
+    'sales_return_order_edit': ('submenu-sales', 'sales_returns'),
+    'purchase_return_order_edit': ('submenu-purchases', 'purchase_returns'),
+    'product_transfer_edit': ('submenu-inventory', 'inventory_memos'),
 }
 
 # Ordered longest-prefix-first fallback when resolver_match is absent (e.g. unit tests)
@@ -794,6 +825,13 @@ def resolve_active_nav(context):
             return {'section': section, 'item': item}
 
     return {'section': '', 'item': ''}
+
+
+@register.simple_tag(takes_context=True)
+def resolve_breadcrumbs(context):
+    """Resolve centralized, permission-safe breadcrumb trail for the current request."""
+    from master_data.breadcrumbs import build_breadcrumbs
+    return build_breadcrumbs(context)
 
 
 

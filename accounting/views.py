@@ -4,6 +4,7 @@ from decimal import Decimal
 from django.contrib import messages
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db.models import Q, Sum
+from django.http import JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
@@ -57,6 +58,9 @@ def _filter_expenses_queryset(request, qs):
     payment_mode = request.GET.get('payment_mode', '').strip()
     vault_id = request.GET.get('vault', '').strip()
     resp_id = request.GET.get('responsible_user', '').strip()
+    supplier_id = request.GET.get('supplier', '').strip()
+    customer_id = request.GET.get('customer', '').strip()
+    contact_kind = request.GET.get('contact_kind', '').strip()
     search = request.GET.get('search', '').strip()
 
     # Date range via shared date_filter_utils
@@ -83,6 +87,9 @@ def _filter_expenses_queryset(request, qs):
     scoped_vault_map = {v.id: v for v in scoped_vaults}
     scoped_users = list(ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view'))
     scoped_user_map = {u.id: u for u in scoped_users}
+    scoped_suppliers = list(ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view'))
+    scoped_supplier_map = {s.id: s for s in scoped_suppliers}
+    selected_customer_obj = None
 
     extra_chips = []
     if expense_type_id.isdigit():
@@ -108,11 +115,36 @@ def _filter_expenses_queryset(request, qs):
     if resp_id.isdigit():
         uid = int(resp_id)
         if uid in scoped_user_map:
-            qs = qs.filter(responsible_user_id=uid)
+            qs = qs.filter(Q(responsible_user_id=uid) | Q(responsible_user__isnull=True, created_by_id=uid))
             u_obj = scoped_user_map[uid]
             extra_chips.append({'label': 'المسؤول', 'value': u_obj.name or u_obj.username, 'param': 'responsible_user', 'remove_value': ''})
         else:
             qs = qs.none()
+    if supplier_id.isdigit():
+        sid = int(supplier_id)
+        if sid in scoped_supplier_map:
+            qs = qs.filter(supplier_id=sid)
+            extra_chips.append({'label': 'المورد', 'value': scoped_supplier_map[sid].name, 'param': 'supplier', 'remove_value': ''})
+        else:
+            qs = qs.none()
+    if customer_id.isdigit():
+        cid = int(customer_id)
+        scoped_cust = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'contacts', 'view').filter(pk=cid).first()
+        if scoped_cust:
+            selected_customer_obj = scoped_cust
+            qs = qs.filter(customer_id=cid)
+            extra_chips.append({'label': 'العميل', 'value': scoped_cust.name, 'param': 'customer', 'remove_value': ''})
+        else:
+            qs = qs.none()
+    if contact_kind in ('supplier', 'customer', 'general'):
+        kind_labels = {'supplier': 'مرتبط بمورد', 'customer': 'مرتبط بعميل', 'general': 'عام (بدون جهة)'}
+        if contact_kind == 'supplier':
+            qs = qs.filter(supplier__isnull=False)
+        elif contact_kind == 'customer':
+            qs = qs.filter(customer__isnull=False)
+        else:
+            qs = qs.filter(supplier__isnull=True, customer__isnull=True)
+        extra_chips.append({'label': 'نوع الجهة', 'value': kind_labels[contact_kind], 'param': 'contact_kind', 'remove_value': ''})
     if search:
         qs = qs.filter(
             Q(voucher_number__icontains=search)
@@ -120,6 +152,8 @@ def _filter_expenses_queryset(request, qs):
             | Q(reference_number__icontains=search)
             | Q(expense_type__name__icontains=search)
             | Q(responsible_user__name__icontains=search)
+            | Q(supplier__name__icontains=search)
+            | Q(customer__name__icontains=search)
         )
 
     active_filters = build_active_filters(
@@ -143,6 +177,10 @@ def _filter_expenses_queryset(request, qs):
         'selected_payment_mode': payment_mode,
         'selected_vault': vault_id,
         'selected_responsible_user': resp_id,
+        'selected_supplier': supplier_id,
+        'selected_customer': customer_id,
+        'selected_customer_obj': selected_customer_obj,
+        'selected_contact_kind': contact_kind,
         'date_preset': preset or '',
         'start_date': start_str or '',
         'end_date': end_str or '',
@@ -152,24 +190,52 @@ def _filter_expenses_queryset(request, qs):
         'active_filters': active_filters,
         'vaults': scoped_vaults,
         'responsible_users': scoped_users,
+        'suppliers': scoped_suppliers,
     }
+
+
+@require_permission(['accounting:expenses/create', 'accounting:expenses/list'])
+def accounting_customers_search_api(request):
+    from master_data.search_utils import filter_by_arabic_search, parse_search_limit, serialize_contact_option
+
+    q = (request.GET.get('q') or request.GET.get('search') or '').strip()
+    limit = parse_search_limit(request)
+    qs = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'contacts', 'view')
+    if q:
+        qs = filter_by_arabic_search(
+            qs,
+            ['name', 'area__name', 'brick__name'],
+            q,
+            raw_fields=['code', 'mobile', 'serial_num'],
+            numeric_id_field='serial_num',
+        )
+    total_count = qs.count()
+    results = [serialize_contact_option(c) for c in qs[:limit]]
+    return JsonResponse({'results': results, 'count': len(results), 'total_count': total_count})
 
 
 @require_permission('accounting:expenses/list')
 def expenses_list(request):
     AccountingSeedService.ensure_chart_of_accounts()
     qs = get_scoped_queryset(
-        ExpenseVoucher.objects.select_related('expense_type', 'gl_account', 'vault', 'area', 'brick', 'responsible_user', 'journal_entry', 'created_by'),
+        ExpenseVoucher.objects.select_related('expense_type', 'gl_account', 'vault', 'area', 'brick', 'responsible_user', 'journal_entry', 'created_by', 'supplier', 'customer'),
         request.user, 'expensevoucher', 'view'
     )
     qs, filter_ctx = _filter_expenses_queryset(request, qs)
-    total_posted = qs.filter(status='posted').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+    posted_qs = qs.filter(status='posted')
+    total_posted = posted_qs.aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+    total_posted_supplier = posted_qs.filter(supplier__isnull=False).aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+    total_posted_customer = posted_qs.filter(customer__isnull=False).aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+    total_posted_general = posted_qs.filter(supplier__isnull=True, customer__isnull=True).aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
     total_pending = qs.filter(status='pending_approval').aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
     ctx = {
         'expense_types': ExpenseType.objects.filter(is_active=True).order_by('display_order', 'id'),
         'page_obj': page_obj,
         'total_posted': total_posted,
+        'total_posted_supplier': total_posted_supplier,
+        'total_posted_customer': total_posted_customer,
+        'total_posted_general': total_posted_general,
         'total_pending': total_pending,
         'status_choices': ExpenseVoucher.STATUS_CHOICES,
         'payment_modes': ExpenseVoucher.PAYMENT_MODES,
@@ -185,11 +251,11 @@ def expenses_list(request):
 @require_permission('accounting:expenses/export')
 def expenses_export(request):
     qs = get_scoped_queryset(
-        ExpenseVoucher.objects.select_related('expense_type', 'gl_account', 'vault', 'area', 'brick', 'responsible_user'),
+        ExpenseVoucher.objects.select_related('expense_type', 'gl_account', 'vault', 'area', 'brick', 'responsible_user', 'supplier', 'customer'),
         request.user, 'expensevoucher', 'view'
     )
     qs, _ = _filter_expenses_queryset(request, qs)
-    headers = ['رقم السند', 'التاريخ', 'البند', 'الحساب المحاسبي', 'البيان', 'المحافظة / الخط', 'المسؤول', 'القيمة (ج.م)', 'السداد', 'الخزنة / البنك', 'الحالة']
+    headers = ['رقم السند', 'التاريخ', 'البند', 'الحساب المحاسبي', 'البيان', 'المورد', 'العميل', 'المحافظة / الخط', 'المسؤول', 'القيمة (ج.م)', 'السداد', 'الخزنة / البنك', 'الحالة']
     rows = [
         [
             v.voucher_number,
@@ -197,6 +263,8 @@ def expenses_export(request):
             v.expense_type.name,
             f"{v.gl_account.code} - {v.gl_account.name}",
             v.description,
+            v.supplier.name if v.supplier else '-',
+            v.customer.name if v.customer else '-',
             v.brick.name if v.brick else (v.area.name if v.area else '-'),
             (v.responsible_user.name or v.responsible_user.username) if v.responsible_user else '-',
             float(v.amount),
@@ -233,10 +301,12 @@ def expense_create(request):
     bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts', 'view')
     responsible_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view')
     suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
+    scoped_customers = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'contacts', 'view')
     expense_types = ExpenseType.objects.filter(is_active=True).select_related('gl_account').order_by('display_order', 'id')
     can_exceed_vault_balance = has_explicit_role_permission(
         request.user, ExpenseService.VAULT_BALANCE_EXCEEDING_PERM
     )
+    selected_customer = None
 
     if request.method == 'POST':
         try:
@@ -246,7 +316,19 @@ def expense_create(request):
             payment_mode = request.POST.get('payment_mode', 'paid_vault')
             payment_method = request.POST.get('payment_method', 'cash')
             vault = get_object_or_404(vaults, pk=request.POST.get('vault')) if payment_mode == 'paid_vault' and request.POST.get('vault') else None
-            supplier = suppliers.filter(pk=request.POST.get('supplier')).first() if request.POST.get('supplier') else None
+            raw_supplier = (request.POST.get('supplier') or '').strip()
+            supplier = None
+            if raw_supplier:
+                supplier = suppliers.filter(pk=raw_supplier).first() if raw_supplier.isdigit() else None
+                if supplier is None:
+                    raise ValidationError("المورد المحدد غير صالح أو خارج نطاق صلاحياتك.")
+            raw_customer = (request.POST.get('customer') or '').strip()
+            customer = None
+            if raw_customer:
+                customer = scoped_customers.filter(pk=raw_customer).first() if raw_customer.isdigit() else None
+                if customer is None:
+                    raise ValidationError("العميل المحدد غير صالح أو خارج نطاق صلاحياتك.")
+                selected_customer = customer
             area = areas.filter(pk=request.POST.get('area')).first() if request.POST.get('area') else None
             brick = bricks.filter(pk=request.POST.get('brick')).first() if request.POST.get('brick') else None
             resp_user = responsible_users.filter(pk=request.POST.get('responsible_user')).first() if request.POST.get('responsible_user') else request.user
@@ -260,6 +342,7 @@ def expense_create(request):
                 payment_method=payment_method,
                 vault=vault,
                 supplier=supplier,
+                customer=customer,
                 area=area,
                 brick=brick,
                 responsible_user=resp_user,
@@ -289,6 +372,7 @@ def expense_create(request):
         'bricks': bricks,
         'responsible_users': responsible_users,
         'suppliers': suppliers,
+        'selected_customer': selected_customer,
         'payment_modes': [m for m in ExpenseVoucher.PAYMENT_MODES if m[0] != 'accrued'],
         'payment_methods': ExpenseVoucher.PAYMENT_METHODS,
         'can_exceed_vault_balance': can_exceed_vault_balance,
@@ -299,7 +383,7 @@ def expense_create(request):
 @require_permission('accounting:expenses/create')
 def expense_edit(request, pk):
     from accounts.permissions import has_explicit_role_permission
-    scoped = get_scoped_queryset(ExpenseVoucher.objects.all(), request.user, 'expensevoucher', 'manage')
+    scoped = get_scoped_queryset(ExpenseVoucher.objects.select_related('supplier', 'customer'), request.user, 'expensevoucher', 'manage')
     voucher = get_object_or_404(scoped, pk=pk)
     if voucher.status == 'reversed':
         messages.error(request, "لا يمكن تعديل سند مصروف معكوس.")
@@ -310,10 +394,12 @@ def expense_edit(request, pk):
     bricks = ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'contacts', 'view')
     responsible_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'accounting', 'view')
     suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
+    scoped_customers = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'contacts', 'view')
     expense_types = ExpenseType.objects.filter(is_active=True).select_related('gl_account').order_by('display_order', 'id')
     can_exceed_vault_balance = has_explicit_role_permission(
         request.user, ExpenseService.VAULT_BALANCE_EXCEEDING_PERM
     )
+    selected_customer = voucher.customer
 
     if request.method == 'POST':
         try:
@@ -323,7 +409,25 @@ def expense_edit(request, pk):
             payment_mode = request.POST.get('payment_mode', voucher.payment_mode)
             payment_method = request.POST.get('payment_method', voucher.payment_method)
             vault = get_object_or_404(vaults, pk=request.POST.get('vault')) if payment_mode == 'paid_vault' and request.POST.get('vault') else None
-            supplier = suppliers.filter(pk=request.POST.get('supplier')).first() if request.POST.get('supplier') else None
+            raw_supplier = (request.POST.get('supplier') or '').strip()
+            supplier = None
+            if raw_supplier:
+                if voucher.supplier_id and raw_supplier.isdigit() and int(raw_supplier) == voucher.supplier_id:
+                    supplier = voucher.supplier
+                else:
+                    supplier = suppliers.filter(pk=raw_supplier).first() if raw_supplier.isdigit() else None
+                    if supplier is None:
+                        raise ValidationError("المورد المحدد غير صالح أو خارج نطاق صلاحياتك.")
+            raw_customer = (request.POST.get('customer') or '').strip()
+            customer = None
+            if raw_customer:
+                if voucher.customer_id and raw_customer.isdigit() and int(raw_customer) == voucher.customer_id:
+                    customer = voucher.customer
+                else:
+                    customer = scoped_customers.filter(pk=raw_customer).first() if raw_customer.isdigit() else None
+                    if customer is None:
+                        raise ValidationError("العميل المحدد غير صالح أو خارج نطاق صلاحياتك.")
+            selected_customer = customer
             area = areas.filter(pk=request.POST.get('area')).first() if request.POST.get('area') else None
             brick = bricks.filter(pk=request.POST.get('brick')).first() if request.POST.get('brick') else None
             resp_user = responsible_users.filter(pk=request.POST.get('responsible_user')).first() if request.POST.get('responsible_user') else voucher.responsible_user
@@ -338,6 +442,7 @@ def expense_edit(request, pk):
                 payment_method=payment_method,
                 vault=vault,
                 supplier=supplier,
+                customer=customer,
                 area=area,
                 brick=brick,
                 responsible_user=resp_user,
@@ -367,6 +472,7 @@ def expense_edit(request, pk):
         'bricks': bricks,
         'responsible_users': responsible_users,
         'suppliers': suppliers,
+        'selected_customer': selected_customer,
         'payment_modes': [m for m in ExpenseVoucher.PAYMENT_MODES if m[0] != 'accrued'],
         'payment_methods': ExpenseVoucher.PAYMENT_METHODS,
         'can_exceed_vault_balance': can_exceed_vault_balance,
@@ -528,7 +634,18 @@ def accounting_statements(request):
         'can_export': has_perm_or_admin(request.user, 'accounting:reports/export'),
     }
     if tab in ('pnl', 'annual_summary'):
-        context['pnl'] = FinancialReportingService.get_monthly_pnl(year)
+        pnl_categories = FinancialReportingService.get_pnl_expense_categories()
+        valid_cat_ids = {et.id for et in pnl_categories}
+        selected_category_ids = [
+            int(c) for c in request.GET.getlist('categories')
+            if str(c).strip().isdigit() and int(c) in valid_cat_ids
+        ]
+        context['pnl_categories'] = pnl_categories
+        context['selected_category_ids'] = selected_category_ids
+        context['selected_category_ids_str'] = [str(cid) for cid in selected_category_ids]
+        context['pnl'] = FinancialReportingService.get_monthly_pnl(
+            year, category_ids=selected_category_ids or None
+        )
     elif tab == 'trial_balance':
         context['trial_balance'] = FinancialReportingService.get_trial_balance(start_date, end_date)
     elif tab == 'balance_sheet':
@@ -757,7 +874,15 @@ def accounting_statements_export(request):
             headers=headers, rows=rows, title="مطابقة الأستاذ العام بالمساعد", user=request.user,
         )
     elif tab in ('annual_summary', 'pnl'):
-        pnl = FinancialReportingService.get_monthly_pnl(year)
+        pnl_categories = FinancialReportingService.get_pnl_expense_categories()
+        valid_cat_ids = {et.id for et in pnl_categories}
+        selected_category_ids = [
+            int(c) for c in request.GET.getlist('categories')
+            if str(c).strip().isdigit() and int(c) in valid_cat_ids
+        ]
+        pnl = FinancialReportingService.get_monthly_pnl(
+            year, category_ids=selected_category_ids or None
+        )
         auto_notice = pnl.get('effective_notice') or pnl.get('auto_post_notice') or ''
         subtitle_txt = 'محسوبة من قيود الأستاذ العام المرحلة على أساس الاستحقاق'
         if auto_notice:

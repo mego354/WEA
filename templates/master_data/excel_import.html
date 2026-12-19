@@ -3,13 +3,6 @@
 
 {% block title %}استيراد Excel — {{ importer.title_ar }}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{{ back_url }}" class="hover:text-brand-600 transition-colors">{{ importer.title_ar }}</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-brand-600">استيراد Excel</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-6xl mx-auto pb-20 md:pb-8 space-y-5">

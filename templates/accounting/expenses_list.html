@@ -2,7 +2,6 @@
 {% load erp_tags %}
 
 {% block title %}المصروفات{% endblock %}
-{% block breadcrumb %}<span class="font-bold text-slate-800">المصروفات</span>{% endblock %}
 
 {% block content %}
 <div class="space-y-4">
@@ -28,12 +27,24 @@
   </div>
 
   <!-- Summary KPIs -->
-  <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-    <div class="bg-white rounded-2xl border border-emerald-200/80 p-3.5 flex items-center justify-between">
+  <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+    <div class="bg-white rounded-2xl border border-emerald-200/80 p-3.5 flex flex-col justify-between gap-1">
       <span class="font-bold text-slate-600">إجمالي المصروفات المرحّلة (ضمن الفلتر)</span>
       <span class="font-mono text-lg font-extrabold text-emerald-700" dir="ltr">{{ total_posted|floatformat:2 }} ج.م</span>
     </div>
-    <div class="bg-white rounded-2xl border border-amber-200/80 p-3.5 flex items-center justify-between">
+    <div class="bg-white rounded-2xl border border-indigo-200/80 p-3.5 flex flex-col justify-between gap-1">
+      <span class="font-bold text-slate-600">مصروفات مرتبطة بموردين</span>
+      <span class="font-mono text-base font-extrabold text-indigo-700" dir="ltr">{{ total_posted_supplier|floatformat:2 }} ج.م</span>
+    </div>
+    <div class="bg-white rounded-2xl border border-sky-200/80 p-3.5 flex flex-col justify-between gap-1">
+      <span class="font-bold text-slate-600">مصروفات مرتبطة بعملاء</span>
+      <span class="font-mono text-base font-extrabold text-sky-700" dir="ltr">{{ total_posted_customer|floatformat:2 }} ج.م</span>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200/80 p-3.5 flex flex-col justify-between gap-1">
+      <span class="font-bold text-slate-600">مصروفات عامة (بدون جهة)</span>
+      <span class="font-mono text-base font-extrabold text-slate-700" dir="ltr">{{ total_posted_general|floatformat:2 }} ج.م</span>
+    </div>
+    <div class="bg-white rounded-2xl border border-amber-200/80 p-3.5 flex flex-col justify-between gap-1">
       <span class="font-bold text-slate-600">بانتظار الاعتماد</span>
       <span class="font-mono text-lg font-extrabold text-amber-700" dir="ltr">{{ total_pending|floatformat:2 }} ج.م</span>
     </div>
@@ -51,6 +62,9 @@
         {% if selected_payment_mode %}<input type="hidden" name="payment_mode" value="{{ selected_payment_mode }}">{% endif %}
         {% if selected_vault %}<input type="hidden" name="vault" value="{{ selected_vault }}">{% endif %}
         {% if selected_responsible_user %}<input type="hidden" name="responsible_user" value="{{ selected_responsible_user }}">{% endif %}
+        {% if selected_supplier %}<input type="hidden" name="supplier" value="{{ selected_supplier }}">{% endif %}
+        {% if selected_customer %}<input type="hidden" name="customer" value="{{ selected_customer }}">{% endif %}
+        {% if selected_contact_kind %}<input type="hidden" name="contact_kind" value="{{ selected_contact_kind }}">{% endif %}
         {% for a in selected_main_areas_chips %}<input type="hidden" name="main_area" value="{{ a.id }}">{% endfor %}
         {% for b in selected_bricks_chips %}<input type="hidden" name="brick" value="{{ b.id }}">{% endfor %}
         <input type="text" name="search" value="{{ search }}" data-smart-search="finance_expenses" placeholder="بحث برقم السند أو البند أو البيان أو المسؤول..."
@@ -117,6 +131,36 @@
           </select>
         </div>
 
+        <div>
+          <label class="mat-like-label">المورد</label>
+          <select name="supplier" data-smart-select="true" data-search-placeholder="ابحث عن المورد..." class="mat-like-control">
+            <option value="">كل الموردين</option>
+            {% for s in suppliers %}
+            <option value="{{ s.id }}" {% if selected_supplier == s.id|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+
+        <div>
+          <label class="mat-like-label">العميل</label>
+          <select name="customer" data-smart-select="true" data-search-url="{% url 'accounting_customers_search_api' %}" data-search-placeholder="ابحث عن العميل..." class="mat-like-control">
+            <option value="">كل العملاء</option>
+            {% if selected_customer_obj %}
+            <option value="{{ selected_customer_obj.id }}" selected>{{ selected_customer_obj.name }}</option>
+            {% endif %}
+          </select>
+        </div>
+
+        <div>
+          <label class="mat-like-label">نوع الجهة</label>
+          <select name="contact_kind" class="mat-like-control">
+            <option value="">الكل</option>
+            <option value="supplier" {% if selected_contact_kind == 'supplier' %}selected{% endif %}>مرتبط بمورد</option>
+            <option value="customer" {% if selected_contact_kind == 'customer' %}selected{% endif %}>مرتبط بعميل</option>
+            <option value="general" {% if selected_contact_kind == 'general' %}selected{% endif %}>عام (بدون جهة)</option>
+          </select>
+        </div>
+
         <div class="grid grid-cols-2 gap-3">
           <div>
             <label class="mat-like-label">الحالة</label>
@@ -154,6 +198,7 @@
           <th class="px-3 py-2.5">التاريخ</th>
           <th class="px-3 py-2.5">البند / الحساب</th>
           <th class="px-3 py-2.5">البيان</th>
+          <th class="px-3 py-2.5">المورد / العميل</th>
           <th class="px-3 py-2.5">المحافظة / الخط</th>
           <th class="px-3 py-2.5">المسؤول</th>
           <th class="px-3 py-2.5">السداد / الخزنة</th>
@@ -172,6 +217,11 @@
             <div class="text-[11px] text-slate-400 font-mono">{{ v.gl_account.code }}</div>
           </td>
           <td class="px-3 py-2.5 text-slate-700 max-w-xs truncate" title="{{ v.description }}">{{ v.description }}</td>
+          <td class="px-3 py-2.5 text-slate-600">
+            {% if v.supplier %}<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold mb-0.5">مورد: {{ v.supplier.name }}</span>{% endif %}
+            {% if v.customer %}<span class="inline-flex items-center px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-bold">عميل: {{ v.customer.name }}</span>{% endif %}
+            {% if not v.supplier and not v.customer %}<span class="text-slate-400">-</span>{% endif %}
+          </td>
           <td class="px-3 py-2.5 text-slate-600">
             {% if v.brick %}{{ v.brick.name }}{% if v.area %} <span class="text-[10px] text-slate-400">({{ v.area.name }})</span>{% endif %}
             {% elif v.area %}{{ v.area.name }}{% else %}-{% endif %}
@@ -205,7 +255,7 @@
           </td>
         </tr>
         {% empty %}
-        <tr><td colspan="10" class="px-4 py-8 text-center text-slate-400">لا توجد مصروفات مطابقة للفلاتر المحددة.</td></tr>
+        <tr><td colspan="11" class="px-4 py-8 text-center text-slate-400">لا توجد مصروفات مطابقة للفلاتر المحددة.</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -226,6 +276,12 @@
         <span class="font-mono font-extrabold text-slate-900" dir="ltr">{{ v.amount|floatformat:2 }} ج.م</span>
       </div>
       <p class="text-slate-600">{{ v.description }}</p>
+      {% if v.supplier or v.customer %}
+      <div class="flex flex-wrap gap-1.5 text-[10px]">
+        {% if v.supplier %}<span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold">مورد: {{ v.supplier.name }}</span>{% endif %}
+        {% if v.customer %}<span class="px-2 py-0.5 rounded bg-sky-50 text-sky-700 font-bold">عميل: {{ v.customer.name }}</span>{% endif %}
+      </div>
+      {% endif %}
       <div class="flex flex-wrap items-center justify-between text-[11px] text-slate-500 pt-1 border-t border-slate-100 gap-1">
         <span>{{ v.expense_date|date:'Y-m-d' }} • {{ v.vault.name|default:v.get_payment_mode_display }}</span>
         <span>{{ v.responsible_user.name|default:v.responsible_user.username|default:'-' }}</span>

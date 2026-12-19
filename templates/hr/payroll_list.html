@@ -2,7 +2,6 @@
 {% load erp_tags %}
 
 {% block title %}كشوف المرتبات الشهرية{% endblock %}
-{% block breadcrumb %}<span class="font-bold text-slate-800">كشوف المرتبات</span>{% endblock %}
 
 {% block content %}
 <div class="space-y-4">
@@ -114,7 +113,14 @@
               {{ r.get_status_display }}
             </span>
           </td>
-          <td class="p-3"><a href="{% url 'hr_payroll_detail' r.pk %}" class="text-brand-600 font-bold hover:underline">عرض / إدارة</a></td>
+          <td class="p-3 whitespace-nowrap">
+            <div class="inline-flex items-center gap-2">
+              <a href="{% url 'hr_payroll_detail' r.pk %}" class="text-brand-600 font-bold hover:underline">عرض / إدارة</a>
+              {% if r.status == 'draft' and can_prepare %}
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_payroll_delete_draft' r.pk %}', title: 'حذف مسودة كشف المرتبات', itemName: '{{ r.run_code|escapejs }}', message: 'هل أنت متأكد من حذف مسودة كشف المرتبات ({{ r.run_code|escapejs }})؟ سيتم فك ارتباط جميع التعديلات والحوافز وإعادتها لحالة معتمد.', submitText: 'حذف المسودة'})" class="text-rose-600 font-bold hover:underline">حذف المسودة</button>
+              {% endif %}
+            </div>
+          </td>
         </tr>
         {% empty %}
         <tr><td colspan="8" class="p-8 text-center text-slate-400">لا توجد كشوف مرتبات مطابقة.</td></tr>

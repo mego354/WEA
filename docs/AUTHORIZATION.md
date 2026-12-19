@@ -165,7 +165,7 @@ if not can_user_access_object(request.user, visit, 'edit'):
 | Agreement Deletion | Yes (`activities:agreements/delete`) | Subordinates | If granted | Own |
 | Agreement Completion (`done`) | Yes (`activities:agreements/approve`) | Subordinates & Own in Main Area | No | No |
 | Sales Order Creation | Yes | Yes (Immediate stock deduction + customer debit) | If granted | Own Warehouse |
-| Sales Order Edit | Yes (`sales:orders/edit`) | Subordinates (Blocked if collections exist) | No | Own (Blocked if collections exist) |
+| Sales Order Edit | Yes (`sales:orders/edit`) | Subordinates (All non-cancelled statuses, net-delta editing) | No | Own (All non-cancelled statuses, net-delta editing) |
 | Sales Order Deletion | Yes (`sales:orders/delete`) | If granted (Blocked if collections exist) | If granted | No |
 | Sales Order Payment Status | Yes (`sales:orders/manage_payment_status`) | If granted (`sales:orders/manage_payment_status`) | If granted (`sales:orders/manage_payment_status`) | No |
 | Sales Return Creation | Yes (`sales:returns/create`) | Yes (Immediate restocking + customer credit) | If granted | Own Orders |
@@ -183,19 +183,16 @@ if not can_user_access_object(request.user, visit, 'edit'):
 | Warehouse Deletion | Yes (`inventory:warehouses/delete`) | If granted (Blocked if stock > 0, memos, or orders exist) | No | No |
 | Vault Creation & Editing | Yes (`treasury:vaults/manage`) | If granted (Assigned Main Area / Subareas) | If granted (`treasury:vaults/manage`) | No |
 | Vault Deletion | Yes (`treasury:vaults/delete`) | If granted (Blocked if balance != 0, transactions, or payments exist) | No | No |
-| User Profile Linked Assets Assignment | Yes (`accounts:users/edit`) | Subordinate Reps (Scoped warehouses & vaults) | No | No |
+| User Profile Linked Assets Assignment | Yes (`users:users/edit`) | Subordinate Reps (Scoped warehouses & vaults) | No | No |
 | Inventory Stock In / Out (Memos) | Yes | If granted (`inventory:memos/manage`) | Yes (`inventory:memos/manage` + `inventory` scope) | Own Custody Warehouse (`inventory:memos/manage`) |
 | Transfer Request | Yes | Yes (`inventory:transfers/create`) | Yes (`inventory:transfers/create` or `approve`) | Own Custody Warehouse (`inventory:transfers/create`) |
 | Transfer Approval & Execution | Yes | No | Yes (`inventory:transfers/approve`, `execute` — no hardcoded bypass) | No |
 | Vault Deposits & Withdrawals | Yes | Subordinates + Perm | Yes | Own Vault |
-| Performance Overview & Analysis | Yes | Assigned Main Area (`performance:overview/view`, `performance:analysis/view`) | If granted | Own Performance (`performance:overview/view`) |
+| Performance Overview | Yes | Assigned Main Area (`performance:overview/view`) | If granted | Own Performance (`performance:overview/view`) |
 | Performance Overview Export (Selective Multi-Sheet) | Yes (`performance:overview/export`) | Assigned Main Area (`performance:overview/export`) | If granted | If granted (Own Scoped) |
-| Performance Daily & Detailed | Yes | Assigned Main Area (`performance:daily/view`, `performance:detailed/view`) | If granted | Own Daily Activity (`performance:daily/view`) |
 | Account-Type Report Groups Settings (`/settings/report-groups/`) | Yes (`settings:reportGroups/manage`) | If granted | If granted | No |
 | Contact Classifications Settings — Specialties & Account Types (`/settings/contact-classifications/`) | Yes (`settings:contactClassifications/manage`, seeded to `superadmin` only) | If granted | If granted | No |
-| Reports Hub & Financial / Profitability Reports (`ar-aging`, `trial-balance`, `net-sales`) | Yes | Assigned Main Area (`reports:financial/view`, `reports:financial/export`) | All Financials (`reports:financial/view`, `reports:financial/export`) | No (COGS/margin strictly restricted from reps) |
-| Sales & Inventory Reports (`customer-360`, `item-sales-by-customer`, `delivery-stock`, `item-purchases`) | Yes | Assigned Main Area | All Supply Chain & Sales (`reports:inventory/view`, `reports:sales/view`) | Own Sales (`reports:sales/view`) |
-| Activities & Agreements Reports | Yes | Assigned Main Area | If granted | Own Activities (`reports:activities/view`) |
+| Reports Hub & Composable Reports (`/reports/`) | Yes (`reports:hub/view`, `reports:hub/export`) | Assigned Main Area (Financial sections independently gated) | All Authorized Sections | Own Scoped (Financial sections strictly restricted) |
 | Cloudflare R2 Storage Settings (`/settings/storage/`) | Yes (`settings:storage/manage`, SuperAdmin-gated) | No | No | No |
 | Transaction Attachments Upload / View / Delete | Yes | Scoped (`can_user_access_object`) | Scoped | Own / Scoped |
 | Order / Return PDF Export | Yes | Scoped (`sales:orders/pdf`, `sales:returns/pdf`, `purchases:orders/pdf`, `purchases:returns/pdf`) | Scoped | Own / Scoped |
@@ -230,7 +227,7 @@ if not can_user_access_object(request.user, visit, 'edit'):
 
 ## Permission Registry Audit & Lifecycle Controls
 
-- **Authoritative Catalog (`accounts/permission_registry.py`)**: All permission codenames and alias normalizations (`normalize_permission_codename`) live in a single authoritative catalog (**257 synchronized permissions** across all 13 modules, including HR & Accounting seeded via `accounts.0023` & `accounts.0024`). Misleading/unused codenames (`system:rbac/manage`, `settings:rbac/view`, `settings:rbac/export`, `notifications:rules/manage`, `notifications:devices/manage`, `settings:contactsUdf/manage`, `treasury:reports/view`) have been pruned via migration `accounts.0020_audit_permissions_and_seed_notifications`, and `contacts:contacts/delete_address` (`حذف عناوين جهات الاتصال`, standard permission seeded strictly to `superadmin`, with main-address deletion blocked across all app and Django Admin paths) was added via additive migration `accounts.0021_add_contact_delete_address_permission`.
+- **Authoritative Catalog (`accounts/permission_registry.py`)**: All permission codenames and alias normalizations (`normalize_permission_codename`) live in a single authoritative catalog (**258 synchronized permissions** across all **14** catalog modules, including HR & Accounting seeded via `accounts.0023` & `accounts.0024`, plus `hr:employees/delete` seeded strictly to `superadmin` via `accounts.0025`). Misleading/unused codenames (`system:rbac/manage`, `settings:rbac/view`, `settings:rbac/export`, `notifications:rules/manage`, `notifications:devices/manage`, `settings:contactsUdf/manage`, `treasury:reports/view`) have been pruned via migration `accounts.0020_audit_permissions_and_seed_notifications`, and `contacts:contacts/delete_address` (`حذف عناوين جهات الاتصال`, standard permission seeded strictly to `superadmin`, with main-address deletion blocked across all app and Django Admin paths) was added via additive migration `accounts.0021_add_contact_delete_address_permission`.
 - **Role Settings (`/auth/roles/*`)**: Remains strictly SuperAdmin-gated.
 - **Notifications View Gating (`notifications:notifications/view`)**: Seeded to all 5 canonical roles (`superadmin`, `manager`, `accountant`, `rep`, `medical_rep`) and enforced on `/notifications/`, `/notifications/<id>/open/`, all `/api/v1/notifications/*` JSON endpoints, header bell UI, and `NotificationService.resolve_recipients()`.
 - **SuperAdmin-Seeded Financial & Warehouse Memo Lifecycle Permissions**:

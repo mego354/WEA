@@ -397,3 +397,86 @@ class WorkScheduleService:
             request=request,
         )
         return snapshot
+
+    @classmethod
+    @transaction.atomic
+    def update_future_assignment(
+        cls,
+        *,
+        employee: Employee,
+        history_id: int,
+        schedule: WorkSchedule,
+        effective_from: date,
+        reason: str = '',
+        actor,
+        request=None,
+    ) -> EmployeeWorkScheduleHistory:
+        if not has_perm_or_admin(actor, 'hr:employees/edit'):
+            raise ValidationError("ليس لديك صلاحية تعديل تعيين جدول عمل.")
+        if not can_user_access_object(actor, employee, 'manage'):
+            raise ValidationError("الموظف خارج نطاق الصلاحيات الخاص بك.")
+        row = EmployeeWorkScheduleHistory.objects.select_for_update().select_related('schedule').filter(
+            pk=history_id, employee=employee
+        ).first()
+        if not row:
+            raise ValidationError("سجل جدول العمل غير موجود أو لا يتبع هذا الموظف.")
+        today = timezone.localdate()
+        if row.effective_from <= today:
+            raise ValidationError("لا يمكن تعديل سجل جدول عمل سارٍ أو تاريخي حفاظاً على دقة سجلات الحضور.")
+        if effective_from <= today:
+            raise ValidationError("يجب أن يكون تاريخ السريان الجديد في المستقبل (بعد اليوم).")
+        if not schedule or not schedule.is_active:
+            raise ValidationError("جدول العمل المختار غير مفعل.")
+
+        prev_row = (
+            EmployeeWorkScheduleHistory.objects.select_for_update()
+            .filter(employee=employee, effective_from__lt=row.effective_from)
+            .exclude(pk=row.pk)
+            .order_by('-effective_from', '-id')
+            .first()
+        )
+        next_row = (
+            EmployeeWorkScheduleHistory.objects.select_for_update()
+            .filter(employee=employee, effective_from__gt=row.effective_from)
+            .exclude(pk=row.pk)
+            .order_by('effective_from', 'id')
+            .first()
+        )
+        if prev_row and effective_from <= prev_row.effective_from:
+            raise ValidationError(f"تاريخ السريان يجب أن يكون بعد تاريخ التعيين السابق ({prev_row.effective_from}).")
+        if next_row and effective_from >= next_row.effective_from:
+            raise ValidationError(f"تاريخ السريان يجب أن يكون قبل تاريخ التعيين اللاحق ({next_row.effective_from}).")
+
+        prev_vals = {
+            'schedule_id': row.schedule_id,
+            'schedule_name': row.schedule.name,
+            'effective_from': row.effective_from.isoformat(),
+            'reason': row.reason,
+        }
+        row.schedule = schedule
+        row.effective_from = effective_from
+        row.effective_to = (next_row.effective_from - timedelta(days=1)) if next_row else None
+        row.reason = (reason or '').strip()
+        row.save(update_fields=['schedule', 'effective_from', 'effective_to', 'reason'])
+
+        if prev_row is not None:
+            prev_row.effective_to = effective_from - timedelta(days=1)
+            prev_row.save(update_fields=['effective_to'])
+
+        AuditLogService.log(
+            action_type='EMPLOYEE_SCHEDULE_ASSIGNED',
+            module='hr',
+            actor=actor,
+            record_id=employee.pk,
+            record_name=employee.employee_code,
+            previous_values=prev_vals,
+            new_values={
+                'schedule_id': schedule.pk,
+                'schedule_name': schedule.name,
+                'effective_from': effective_from.isoformat(),
+                'reason': row.reason,
+            },
+            description=f"تعديل تعيين جدول عمل مستقبلي للموظف {employee.full_name} إلى ({schedule.name}) بدءاً من {effective_from}",
+            request=request,
+        )
+        return row

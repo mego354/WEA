@@ -3,13 +3,6 @@
 
 {% block title %}اتفاقية #{{ agreement.serial_num }}{% endblock %}
 
-{% block breadcrumb %}
-    <a href="{% url 'home' %}" class="text-slate-400 hover:text-slate-600 transition-colors">الرئيسية</a>
-    <span class="material-symbols-outlined text-sm text-slate-300">chevron_left</span>
-    <a href="{% url 'agreements_list' %}" class="text-slate-400 hover:text-slate-600 transition-colors">الاتفاقيات</a>
-    <span class="material-symbols-outlined text-sm text-slate-300">chevron_left</span>
-    <span class="font-bold text-slate-800">اتفاقية #{{ agreement.serial_num }}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto space-y-6">

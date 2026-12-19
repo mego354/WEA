@@ -3,13 +3,6 @@
 
 {% block title %}{% if is_edit %}تعديل لائحة {{ item.code }}{% else %}إضافة لائحة / بند جديد{% endif %}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'hr_company_lists' %}" class="hover:text-brand-600 transition-colors">لوائح الشركة</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">{% if is_edit %}تعديل {{ item.code }}{% else %}لائحة جديدة{% endif %}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-2xl mx-auto space-y-5">

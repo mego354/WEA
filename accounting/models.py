@@ -314,6 +314,7 @@ class ExpenseVoucher(models.Model):
     vault = models.ForeignKey('treasury.Vault', on_delete=models.PROTECT, null=True, blank=True, related_name='expense_vouchers', verbose_name="الخزنة / البنك")
     vault_transaction = models.OneToOneField('treasury.VaultTransaction', on_delete=models.SET_NULL, null=True, blank=True, related_name='expense_voucher', verbose_name="حركة الخزنة")
     supplier = models.ForeignKey('contacts.Contact', on_delete=models.SET_NULL, null=True, blank=True, related_name='expense_vouchers', verbose_name="المورد / الجهة")
+    customer = models.ForeignKey('contacts.Contact', on_delete=models.SET_NULL, null=True, blank=True, related_name='customer_expense_vouchers', verbose_name="العميل")
     area = models.ForeignKey('master_data.Area', on_delete=models.SET_NULL, null=True, blank=True, related_name='expense_vouchers', verbose_name="المنطقة")
     brick = models.ForeignKey('master_data.Area', on_delete=models.SET_NULL, null=True, blank=True, related_name='brick_expense_vouchers', verbose_name="الخط الجغرافي / Brick")
     responsible_user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='responsible_expenses', verbose_name="المستخدم المسؤول")
@@ -340,6 +341,7 @@ class ExpenseVoucher(models.Model):
             models.Index(fields=['expense_type', 'expense_date'], name='exp_type_date_idx'),
             models.Index(fields=['status', 'payment_mode', 'expense_date'], name='exp_st_pm_dt_idx'),
             models.Index(fields=['responsible_user', 'expense_date'], name='exp_resp_dt_idx'),
+            models.Index(fields=['customer', 'expense_date'], name='exp_cust_dt_idx'),
         ]
 
     def __str__(self):

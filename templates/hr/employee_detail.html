@@ -1,7 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% load l10n %}
 {% block title %}{{ emp.full_name }} ({{ emp.employee_code }}){% endblock %}
-{% block breadcrumb %}<a href="{% url 'hr_employees_list' %}" class="hover:underline">الموظفون</a> / <span class="font-bold text-slate-800">{{ emp.full_name }}</span>{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <!-- Compact Profile Header + Permission-Controlled Quick Actions -->
@@ -54,6 +53,11 @@
       <a href="{% url 'hr_employee_edit' emp.pk %}" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">
         <span class="material-symbols-outlined text-base">edit</span> تعديل
       </a>
+      {% endif %}
+      {% if can_safely_delete_emp %}
+      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_employee_delete' emp.pk %}', title: 'حذف ملف موظف (بدون حركات)', itemName: '{{ emp.full_name|escapejs }}', message: 'هل أنت متأكد من حذف ملف الموظف ({{ emp.full_name|escapejs }}) نهائياً؟ لا توجد أي سجلات مرتبطة به ولن يتم حذف حساب المستخدم.', submitText: 'تأكيد الحذف'})" class="inline-flex items-center gap-1 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-bold">
+        <span class="material-symbols-outlined text-base">delete</span> حذف
+      </button>
       {% endif %}
     </div>
   </div>
@@ -132,16 +136,25 @@
             <td class="p-2.5 min-w-[200px] whitespace-normal break-words leading-relaxed align-top">{{ bh.reason|default:'-' }}</td>
             {% if can_change_branch %}
             <td class="p-2.5 text-center whitespace-nowrap">
-              <button type="button"
-                      onclick="openEditBranchHistoryModal(this)"
-                      data-action="{% url 'hr_employee_branch_history_edit' emp.pk bh.pk %}"
-                      data-branch-id="{{ bh.new_branch_id|default:'' }}"
-                      data-effective-date="{{ bh.effective_date|date:'Y-m-d' }}"
-                      data-reason="{{ bh.reason|default:'' }}"
-                      class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 hover:border-brand-400 hover:text-brand-700 text-slate-600 text-[11px] font-bold transition-colors">
-                <span class="material-symbols-outlined text-sm">edit</span>
-                <span>تعديل</span>
-              </button>
+              <div class="inline-flex items-center gap-1">
+                <button type="button"
+                        onclick="openEditBranchHistoryModal(this)"
+                        data-action="{% url 'hr_employee_branch_history_edit' emp.pk bh.pk %}"
+                        data-branch-id="{{ bh.new_branch_id|default:'' }}"
+                        data-effective-date="{{ bh.effective_date|date:'Y-m-d' }}"
+                        data-reason="{{ bh.reason|default:'' }}"
+                        class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 hover:border-brand-400 hover:text-brand-700 text-slate-600 text-[11px] font-bold transition-colors">
+                  <span class="material-symbols-outlined text-sm">edit</span>
+                  <span>تعديل</span>
+                </button>
+                {% if forloop.first %}
+                <button type="button"
+                        onclick="showConfirmDeleteModal({action: '{% url 'hr_employee_branch_history_delete' emp.pk bh.pk %}', title: 'حذف أحدث سجل تنقل فرع', itemName: '{{ bh.new_branch.name|default:bh.effective_date|escapejs }}', message: 'سيتم حذف أحدث سجل تنقل فرع وإعادة احتساب الفرع الحالي للموظف تلقائياً.', submitText: 'تأكيد الحذف', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=profile'}})"
+                        class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] font-bold transition-colors">
+                  <span class="material-symbols-outlined text-sm">delete</span>
+                </button>
+                {% endif %}
+              </div>
             </td>
             {% endif %}
           </tr>
@@ -180,7 +193,10 @@
             {% if can_edit_emp %}
             <td class="p-2.5 text-center whitespace-nowrap">
               {% if sh.effective_from > today %}
-              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_employee_schedule_history_delete' emp.pk sh.pk %}', title: 'إلغاء تعيين جدول مستقبلي', itemName: '{{ sh.schedule.name|escapejs }}', message: 'هل أنت متأكد من إلغاء تعيين جدول العمل المستقبلي ({{ sh.schedule.name|escapejs }})؟', submitText: 'إلغاء التعيين'})" class="px-2 py-1 rounded-lg border border-rose-200 text-rose-600 text-[11px] font-bold hover:bg-rose-50">حذف</button>
+              <div class="inline-flex items-center gap-1">
+                <button type="button" onclick="openEditFutureScheduleModal('{% url 'hr_employee_schedule_history_edit' emp.pk sh.pk %}', '{{ sh.schedule_id }}', '{{ sh.effective_from|date:'Y-m-d' }}', '{{ sh.reason|default:''|escapejs }}')" class="px-2 py-1 rounded-lg border border-slate-200 text-slate-700 text-[11px] font-bold hover:bg-slate-50">تعديل</button>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_employee_schedule_history_delete' emp.pk sh.pk %}', title: 'إلغاء تعيين جدول مستقبلي', itemName: '{{ sh.schedule.name|escapejs }}', message: 'هل أنت متأكد من إلغاء تعيين جدول العمل المستقبلي ({{ sh.schedule.name|escapejs }})؟', submitText: 'إلغاء التعيين'})" class="px-2 py-1 rounded-lg border border-rose-200 text-rose-600 text-[11px] font-bold hover:bg-rose-50">حذف</button>
+              </div>
               {% else %}
               <span class="text-[10px] text-slate-400">—</span>
               {% endif %}
@@ -204,16 +220,25 @@
             <td class="p-2.5 min-w-[200px] whitespace-normal break-words leading-relaxed align-top">{{ h.reason|default:'-' }}</td>
             {% if can_change_status %}
             <td class="p-2.5 text-center whitespace-nowrap">
-              <button type="button"
-                      onclick="openEditStatusHistoryModal(this)"
-                      data-action="{% url 'hr_employee_status_history_edit' emp.pk h.pk %}"
-                      data-status="{{ h.new_status }}"
-                      data-effective-date="{{ h.effective_date|date:'Y-m-d' }}"
-                      data-reason="{{ h.reason|default:'' }}"
-                      class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 hover:border-brand-400 hover:text-brand-700 text-slate-600 text-[11px] font-bold transition-colors">
-                <span class="material-symbols-outlined text-sm">edit</span>
-                <span>تعديل</span>
-              </button>
+              <div class="inline-flex items-center gap-1">
+                <button type="button"
+                        onclick="openEditStatusHistoryModal(this)"
+                        data-action="{% url 'hr_employee_status_history_edit' emp.pk h.pk %}"
+                        data-status="{{ h.new_status }}"
+                        data-effective-date="{{ h.effective_date|date:'Y-m-d' }}"
+                        data-reason="{{ h.reason|default:'' }}"
+                        class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 hover:border-brand-400 hover:text-brand-700 text-slate-600 text-[11px] font-bold transition-colors">
+                  <span class="material-symbols-outlined text-sm">edit</span>
+                  <span>تعديل</span>
+                </button>
+                {% if forloop.first %}
+                <button type="button"
+                        onclick="showConfirmDeleteModal({action: '{% url 'hr_employee_status_history_delete' emp.pk h.pk %}', title: 'حذف أحدث سجل حالة وظيفية', itemName: '{{ h.get_new_status_display|escapejs }}', message: 'سيتم حذف أحدث سجل حالة وظيفية وإعادة احتساب الحالة الوظيفية الحالية للموظف تلقائياً.', submitText: 'تأكيد الحذف', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=profile'}})"
+                        class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] font-bold transition-colors">
+                  <span class="material-symbols-outlined text-sm">delete</span>
+                </button>
+                {% endif %}
+              </div>
             </td>
             {% endif %}
           </tr>
@@ -295,7 +320,12 @@
             <td class="p-2.5">{{ a.get_status_display }}</td>
             {% if can_correct_attendance %}
             <td class="p-2.5 text-center whitespace-nowrap">
-              <button type="button" onclick="openEmpAttCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.work_date|date:'Y-m-d' }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2 py-1 rounded border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-bold">تصحيح</button>
+              <div class="inline-flex items-center gap-1">
+                <button type="button" onclick="openEmpAttCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.work_date|date:'Y-m-d' }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2 py-1 rounded border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-bold">تصحيح</button>
+                {% if not a.check_in_at and not a.check_out_at and a.status != 'on_leave' %}
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_attendance_delete' a.pk %}', title: 'حذف سجل حضور يدوي', itemName: '{{ a.work_date|date:'Y-m-d' }}', message: 'هل أنت متأكد من حذف سجل الحضور اليدوي بتاريخ {{ a.work_date|date:'Y-m-d' }}؟', submitText: 'تأكيد الحذف', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=attendance'}})" class="px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] font-bold">حذف</button>
+                {% endif %}
+              </div>
             </td>
             {% endif %}
           </tr>
@@ -303,6 +333,45 @@
         </tbody>
       </table>
     </div>
+    {% if attendance_exceptions %}
+    <div class="bg-white rounded-2xl border border-amber-200/80 overflow-x-auto">
+      <div class="p-3 font-bold text-xs border-b bg-amber-50/60 text-amber-900">طلبات استثناء الحضور (GPS)</div>
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الرقم</th><th class="p-2.5">التاريخ</th><th class="p-2.5">النوع</th><th class="p-2.5">السبب</th><th class="p-2.5">الحالة</th><th class="p-2.5">إجراء</th></tr></thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for ex in attendance_exceptions %}
+          <tr>
+            <td class="p-2.5 font-mono font-bold">{{ ex.request_number }}</td>
+            <td class="p-2.5 font-mono">{{ ex.work_date }}</td>
+            <td class="p-2.5">{{ ex.get_action_type_display }}</td>
+            <td class="p-2.5 text-slate-600">{{ ex.employee_reason|default:'-' }}</td>
+            <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if ex.status == 'approved' %}bg-emerald-50 text-emerald-700{% elif ex.status == 'pending' %}bg-amber-50 text-amber-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ ex.get_status_display }}</span></td>
+            <td class="p-2.5 whitespace-nowrap">
+              <div class="flex flex-wrap items-center gap-1">
+                {% if ex.can_approve_row %}
+                <form method="post" action="{% url 'hr_attendance_exception_action' ex.pk 'approve' %}" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=attendance">
+                  <button class="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button>
+                </form>
+                <form method="post" action="{% url 'hr_attendance_exception_action' ex.pk 'reject' %}" class="inline-flex items-center gap-1">
+                  {% csrf_token %}
+                  <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=attendance">
+                  <input type="text" name="manager_reason" required placeholder="سبب الرفض" class="h-7 px-2 rounded border border-slate-200 text-[11px] w-24">
+                  <button class="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-bold">رفض</button>
+                </form>
+                {% endif %}
+                {% if ex.can_delete_row %}
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_attendance_exception_delete' ex.pk %}', title: 'حذف طلب الاستثناء', itemName: '{{ ex.request_number|escapejs }}', message: 'هل أنت متأكد من حذف طلب الاستثناء المعلق ({{ ex.request_number|escapejs }})؟', submitText: 'تأكيد الحذف', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=attendance'}})" class="px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] font-bold">حذف</button>
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
     {% if meeting_attendances %}
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل الاجتماعات</div>
@@ -355,15 +424,15 @@
             <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if lr.status == 'approved' %}bg-emerald-50 text-emerald-700{% elif lr.status == 'pending' %}bg-amber-50 text-amber-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ lr.get_status_display }}</span></td>
             <td class="p-2.5">
               <div class="flex flex-wrap gap-1">
-                {% if lr.status == 'pending' and can_edit_leave %}
+                {% if lr.can_edit_row %}
                 <a href="{% url 'hr_leave_edit' lr.pk %}?next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dleaves" class="px-2 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold">تعديل</a>
                 {% endif %}
-                {% if lr.status == 'pending' and can_approve_leave %}
-                <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}" class="inline">{% csrf_token %}<button class="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button></form>
-                <form method="post" action="{% url 'hr_leave_action' lr.pk 'reject' %}" class="inline">{% csrf_token %}<button class="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-bold">رفض</button></form>
+                {% if lr.can_approve_row %}
+                <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=leaves"><button class="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button></form>
+                <form method="post" action="{% url 'hr_leave_action' lr.pk 'reject' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=leaves"><button class="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-bold">رفض</button></form>
                 {% endif %}
-                {% if lr.status == 'pending' or lr.status == 'approved' and can_approve_leave %}
-                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_leave_action' lr.pk 'cancel' %}', title: 'إلغاء طلب الإجازة', itemName: '{{ lr.request_number|escapejs }}', message: 'تأكيد إلغاء طلب الإجازة ({{ lr.request_number|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 rounded border border-rose-200 text-rose-700 text-[11px] font-bold">إلغاء</button>
+                {% if lr.can_cancel_row %}
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_leave_action' lr.pk 'cancel' %}', title: 'إلغاء طلب الإجازة', itemName: '{{ lr.request_number|escapejs }}', message: 'تأكيد إلغاء طلب الإجازة ({{ lr.request_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=leaves'}})" class="px-2 py-1 rounded border border-rose-200 text-rose-700 text-[11px] font-bold">إلغاء</button>
                 {% endif %}
               </div>
             </td>
@@ -403,11 +472,27 @@
               <td class="p-2.5 font-mono font-bold text-rose-600" dir="ltr">{{ adv.remaining_amount|floatformat:2 }}</td>
               <td class="p-2.5">{{ adv.get_status_display }}</td>
               <td class="p-2.5 whitespace-nowrap">
-                {% if adv.status == 'pending' %}
-                  {% if can_approve_advance or can_create_advance and adv.created_by_id == request.user.pk %}
-                  <a href="{% url 'hr_advance_edit' adv.pk %}?next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                <div class="flex flex-wrap items-center gap-1">
+                  {% if adv.can_edit_row %}
+                  <a href="{% url 'hr_advance_edit' adv.pk %}?next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold">تعديل</a>
                   {% endif %}
-                {% endif %}
+                  {% if adv.can_approve_row %}
+                  <form method="post" action="{% url 'hr_advance_action' adv.pk 'approve' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=financials"><button class="px-2 py-0.5 rounded bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button></form>
+                  <form method="post" action="{% url 'hr_advance_action' adv.pk 'reject' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=financials"><button class="px-2 py-0.5 rounded bg-rose-600 text-white text-[11px] font-bold">رفض</button></form>
+                  {% endif %}
+                  {% if adv.can_disburse_row %}
+                  <button type="button" onclick="openEmpAdvDisburseModal('{% url 'hr_advance_disburse' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}')" class="px-2 py-0.5 rounded bg-brand-600 text-white text-[11px] font-bold">صرف</button>
+                  {% endif %}
+                  {% if adv.can_repay_row %}
+                  <button type="button" onclick="openEmpAdvRepayModal('{% url 'hr_advance_repay' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.remaining_amount|stringformat:'.2f' }}')" class="px-2 py-0.5 rounded bg-sky-600 text-white text-[11px] font-bold">سداد</button>
+                  {% endif %}
+                  {% if adv.can_cancel_row %}
+                  <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2 py-0.5 rounded border border-rose-200 text-rose-600 text-[11px] font-bold">إلغاء</button>
+                  {% endif %}
+                  {% if adv.can_reverse_row %}
+                  <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_reverse' adv.pk %}', title: 'عكس صرف السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'سيتم رد مبلغ السلفة ({{ adv.advance_number|escapejs }}) للخزنة وعكس القيد المحاسبي.', submitText: 'تأكيد العكس', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">عكس</button>
+                  {% endif %}
+                </div>
               </td>
             </tr>
             {% empty %}<tr><td colspan="6" class="p-4 text-center text-slate-400">لا توجد سلف</td></tr>{% endfor %}
@@ -432,16 +517,22 @@
               <td class="p-2.5 min-w-[200px] whitespace-normal break-words leading-relaxed align-top">{{ adj.reason }}</td>
               <td class="p-2.5 whitespace-nowrap align-top">{{ adj.get_status_display }}</td>
               <td class="p-2.5 whitespace-nowrap align-top">
-                {% if adj.status == 'pending' and can_create_adjustment %}
-                <a href="{% url 'hr_adjustment_edit' adj.pk %}?next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="text-brand-600 font-bold hover:underline">تعديل</a>
-                {% endif %}
-                {% if adj.status == 'pending' or adj.status == 'approved' %}
-                  {% if not adj.payroll_entry_id or adj.payroll_entry.payroll_run.status == 'draft' %}
-                    {% if can_approve_adjustment or adj.status == 'pending' and adj.created_by_id == request.user.pk %}
-                    <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="mr-1.5 text-rose-600 font-bold hover:underline">إلغاء</button>
+                <div class="flex flex-wrap items-center gap-1">
+                  {% if adj.status == 'pending' and can_create_adjustment %}
+                  <a href="{% url 'hr_adjustment_edit' adj.pk %}?next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold">تعديل</a>
+                  {% endif %}
+                  {% if adj.status == 'pending' and can_approve_adjustment %}
+                  <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'approve' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=financials"><button class="px-2 py-0.5 rounded bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button></form>
+                  <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'reject' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=financials"><button class="px-2 py-0.5 rounded bg-rose-600 text-white text-[11px] font-bold">رفض</button></form>
+                  {% endif %}
+                  {% if adj.status == 'pending' or adj.status == 'approved' %}
+                    {% if not adj.payroll_entry_id or adj.payroll_entry.payroll_run.status == 'draft' %}
+                      {% if can_approve_adjustment or adj.status == 'pending' and adj.created_by_id == request.user.pk %}
+                      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2 py-0.5 rounded border border-rose-200 text-rose-600 text-[11px] font-bold">إلغاء</button>
+                      {% endif %}
                     {% endif %}
                   {% endif %}
-                {% endif %}
+                </div>
               </td>
             </tr>
             {% empty %}<tr><td colspan="6" class="p-4 text-center text-slate-400">لا توجد جزاءات أو مكافآت أو بدلات</td></tr>{% endfor %}
@@ -458,7 +549,12 @@
           <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الكشف</th><th class="p-2.5">الإجمالي</th><th class="p-2.5">الصافي</th><th class="p-2.5">القسيمة</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
             {% for pe in payroll_entries %}
-            <tr><td class="p-2.5 font-mono font-bold">{{ pe.payroll_run.run_code }}</td><td class="p-2.5 font-mono" dir="ltr">{{ pe.gross_earnings|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold text-emerald-700" dir="ltr">{{ pe.net_salary|floatformat:2 }}</td><td class="p-2.5"><a href="{% url 'hr_payroll_entry_payslip' pe.id %}" class="text-brand-600 font-bold hover:underline">عرض</a></td></tr>
+            <tr>
+              <td class="p-2.5 font-mono font-bold">{% if can_view_payroll %}<a href="{% url 'hr_payroll_detail' pe.payroll_run_id %}" class="text-brand-700 hover:underline">{{ pe.payroll_run.run_code }}</a>{% else %}{{ pe.payroll_run.run_code }}{% endif %}</td>
+              <td class="p-2.5 font-mono" dir="ltr">{{ pe.gross_earnings|floatformat:2 }}</td>
+              <td class="p-2.5 font-mono font-bold text-emerald-700" dir="ltr">{{ pe.net_salary|floatformat:2 }}</td>
+              <td class="p-2.5"><a href="{% url 'hr_payroll_entry_payslip' pe.id %}" class="text-brand-600 font-bold hover:underline">عرض</a></td>
+            </tr>
             {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد كشوف مرتبات</td></tr>{% endfor %}
           </tbody>
         </table>
@@ -959,4 +1055,121 @@ function openEmpAttCorrectModal(actionUrl, workDate, ci, co, statusVal) {
   </div>
 </div>
 {% endif %}
+{% if can_edit_emp %}
+<div id="editFutureScheduleModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-slate-900">تعديل تعيين جدول عمل مستقبلي</h3>
+      <button type="button" onclick="document.getElementById('editFutureScheduleModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button>
+    </div>
+    <form method="post" id="editFutureScheduleForm" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=profile">
+      <div>
+        <label class="mat-like-label">جدول العمل <span class="text-rose-500">*</span></label>
+        <select name="work_schedule" id="editFutSchedSelect" required class="mat-like-control">
+          {% for ws in work_schedules %}<option value="{{ ws.id }}">{{ ws.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">تاريخ السريان (مستقبلي) <span class="text-rose-500">*</span></label>
+        <input type="date" name="effective_from" id="editFutSchedDate" required dir="ltr" class="mat-like-control">
+      </div>
+      <div>
+        <label class="mat-like-label">السبب</label>
+        <input type="text" name="reason" id="editFutSchedReason" class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('editFutureScheduleModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold">حفظ التعديل</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_disburse_advance %}
+<div id="empAdvDisburseModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-slate-900" id="empAdvDisburseTitle">صرف سلفة من خزنة</h3>
+      <button type="button" onclick="document.getElementById('empAdvDisburseModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button>
+    </div>
+    <form method="post" id="empAdvDisburseForm" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=financials">
+      <div>
+        <label class="mat-like-label">الخزنة / البنك <span class="text-rose-500">*</span></label>
+        <select name="vault" required class="mat-like-control">
+          <option value="">-- اختر الخزنة --</option>
+          {% for v in advance_vaults %}<option value="{{ v.id }}">{{ v.name }} ({{ v.current_balance|floatformat:2 }} ج.م)</option>{% endfor %}
+        </select>
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('empAdvDisburseModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold">تأكيد الصرف</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="empAdvRepayModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-slate-900" id="empAdvRepayTitle">تسجيل سداد نقدي لسلفة</h3>
+      <button type="button" onclick="document.getElementById('empAdvRepayModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button>
+    </div>
+    <form method="post" id="empAdvRepayForm" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=financials">
+      <div>
+        <label class="mat-like-label">الخزنة المستلمة <span class="text-rose-500">*</span></label>
+        <select name="vault" required class="mat-like-control">
+          <option value="">-- اختر الخزنة --</option>
+          {% for v in advance_vaults %}<option value="{{ v.id }}">{{ v.name }} ({{ v.current_balance|floatformat:2 }} ج.م)</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">مبلغ السداد (ج.م) <span class="text-rose-500">*</span></label>
+        <input type="number" step="0.01" min="0.01" name="amount" id="empAdvRepayAmount" required dir="ltr" class="mat-like-control font-mono">
+      </div>
+      <div>
+        <label class="mat-like-label">ملاحظات</label>
+        <input type="text" name="notes" class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('empAdvRepayModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-sky-600 hover:bg-sky-700 text-white font-bold">تسجيل السداد</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+<script>
+function openEditFutureScheduleModal(actionUrl, schedId, effDate, reason) {
+  var f = document.getElementById('editFutureScheduleForm');
+  if (!f) return;
+  f.action = actionUrl;
+  document.getElementById('editFutSchedSelect').value = schedId || '';
+  document.getElementById('editFutSchedDate').value = effDate || '';
+  document.getElementById('editFutSchedReason').value = reason || '';
+  document.getElementById('editFutureScheduleModal').classList.remove('hidden');
+}
+function openEmpAdvDisburseModal(actionUrl, advNum, amt) {
+  var f = document.getElementById('empAdvDisburseForm');
+  if (!f) return;
+  f.action = actionUrl;
+  document.getElementById('empAdvDisburseTitle').textContent = 'صرف سلفة ' + advNum + ' (' + amt + ' ج.م)';
+  document.getElementById('empAdvDisburseModal').classList.remove('hidden');
+}
+function openEmpAdvRepayModal(actionUrl, advNum, remAmt) {
+  var f = document.getElementById('empAdvRepayForm');
+  if (!f) return;
+  f.action = actionUrl;
+  document.getElementById('empAdvRepayTitle').textContent = 'سداد نقدي للسلفة ' + advNum;
+  document.getElementById('empAdvRepayAmount').value = remAmt || '';
+  document.getElementById('empAdvRepayModal').classList.remove('hidden');
+}
+</script>
 {% endblock %}

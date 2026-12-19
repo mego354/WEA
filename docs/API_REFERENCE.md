@@ -677,3 +677,24 @@ Base paths: `/api/v1/notifications/` (versioned mobile/Capacitor API) and `/noti
 - **Enhanced Balance APIs**:
   - `GET /sales/api/customer-balance/<int:pk>/` (`sales_customer_balance_api`) now returns live authoritative `current_balance`, `overdue_balance`, and `due_this_month_balance`.
   - `GET /treasury/api/vendors/<int:pk>/balance/` (`treasury_vendor_balance_api`) now returns live authoritative `current_balance` and `overdue_balance` (also permits `treasury:payments/edit`).
+
+
+---
+
+## Finance Customer Search API
+
+### `GET /finance/api/customers/search/` (`accounting_customers_search_api`)
+- **Permissions**: `accounting:expenses/create` OR `accounting:expenses/list`
+- **DataScope**: `ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'contacts', 'view')` (strictly `is_customer=True, status='customer'` within user's authorized scope).
+- **Query Parameters**:
+  - `q` / `search` (optional): Arabic-normalized search across `name`, `area__name`, `brick__name`, `code`, `mobile`, `serial_num`.
+  - `limit` (optional): max returned items (via `parse_search_limit`).
+- **Response (`200 OK`)**:
+  ```json
+  {
+    "results": [{"id": 12, "text": "...", "subtext": "..."}],
+    "count": 1,
+    "total_count": 1
+  }
+  ```
+- **Used by**: `templates/accounting/expense_create.html` and `templates/accounting/expenses_list.html` via `static/js/smart_select.js` (`data-smart-select="true" data-search-url`).

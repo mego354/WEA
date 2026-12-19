@@ -2,7 +2,6 @@
 {% load erp_tags static %}
 
 {% block title %}لوحة المعلومات المالية الموحدة{% endblock %}
-{% block breadcrumb %}<span class="font-bold text-slate-800">لوحة المعلومات المالية الموحدة</span>{% endblock %}
 
 {% block content %}
 <div class="space-y-4">
@@ -55,7 +54,7 @@
           <span class="material-symbols-outlined text-base">arrow_upward</span>
         </div>
         <div class="text-xl font-extrabold text-rose-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_outflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
-        <div class="text-[10px] text-slate-500 mt-1">موردين: <span class="font-mono" dir="ltr">{{ kpis.cash_out_vendor_payments|floatformat:2 }}</span> | مصروفات: <span class="font-mono" dir="ltr">{{ kpis.cash_out_expenses|floatformat:2 }}</span> | مرتبات/سلف: <span class="font-mono" dir="ltr">{{ kpis.cash_out_payroll_and_advances|floatformat:2 }}</span></div>
+        <div class="text-[10px] text-slate-500 mt-1">موردين: <span class="font-mono" dir="ltr">{{ kpis.cash_out_vendor_payments|floatformat:2 }}</span> | <a href="{% url 'accounting_expenses_list' %}?{{ expenses_drilldown_base }}&status=posted&payment_mode=paid_vault" class="hover:text-brand-600 underline decoration-dotted">مصروفات نقدية</a>: <span class="font-mono" dir="ltr">{{ kpis.cash_out_expenses|floatformat:2 }}</span> | مرتبات/سلف: <span class="font-mono" dir="ltr">{{ kpis.cash_out_payroll_and_advances|floatformat:2 }}</span></div>
       </div>
 
       <div class="bg-white rounded-2xl border border-brand-200/80 p-3.5">
@@ -98,6 +97,55 @@
         <span class="text-slate-500 font-bold">سلف موظفين قائمة</span>
         <span class="font-mono font-extrabold text-slate-800" dir="ltr">{{ kpis.outstanding_advances|floatformat:2 }}</span>
       </div>
+    </div>
+
+    <!-- Row 3: Operating Expenses Reconciliation & HR Adjustments (Non-Cash) -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-3 text-xs">
+      {% if 'expenses' in effective_sources %}
+      <div class="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <a href="{% url 'accounting_expenses_list' %}?{{ expenses_drilldown_base }}&status=posted" class="font-extrabold text-slate-800 hover:text-brand-600 inline-flex items-center gap-1">
+            <span>إجمالي المصروفات التشغيلية المرحّلة</span>
+            <span class="material-symbols-outlined text-sm text-brand-600">open_in_new</span>
+          </a>
+          <span class="font-mono text-base font-extrabold text-emerald-700" dir="ltr">{{ kpis.total_operating_expenses|floatformat:2 }} <span class="text-[10px] font-sans font-normal">ج.م</span></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+          <span>مدفوعة من خزنة: <strong class="font-mono" dir="ltr">{{ kpis.cash_out_expenses|floatformat:2 }}</strong></span>
+          <span>مستحقة: <strong class="font-mono" dir="ltr">{{ kpis.non_cash_accrued_expenses|floatformat:2 }}</strong></span>
+          {% if kpis.pending_expenses_total > 0 %}
+          <a href="{% url 'accounting_expenses_list' %}?{{ expenses_drilldown_base }}&status=pending_approval" class="text-amber-700 font-bold hover:underline">بانتظار الاعتماد: <span class="font-mono" dir="ltr">{{ kpis.pending_expenses_total|floatformat:2 }}</span></a>
+          {% endif %}
+        </div>
+        <div class="flex flex-wrap items-center gap-2 pt-1.5 border-t border-slate-100 text-[10px]">
+          <span class="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700 font-bold">موردين: <span class="font-mono" dir="ltr">{{ kpis.expenses_posted_supplier|floatformat:2 }}</span></span>
+          <span class="px-2 py-0.5 rounded bg-sky-50 text-sky-700 font-bold">عملاء: <span class="font-mono" dir="ltr">{{ kpis.expenses_posted_customer|floatformat:2 }}</span></span>
+          <span class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-bold">عام: <span class="font-mono" dir="ltr">{{ kpis.expenses_posted_general|floatformat:2 }}</span></span>
+        </div>
+      </div>
+      {% endif %}
+
+      {% if 'hr_adjustments' in effective_sources %}
+      <div class="bg-white rounded-2xl border border-violet-200/80 p-3.5 space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <a href="{% url 'hr_adjustments_list' %}" class="font-extrabold text-violet-900 hover:text-brand-600 inline-flex items-center gap-1">
+            <span>التعديلات الوظيفية (غير نقدية — عبر المرتبات)</span>
+            <span class="material-symbols-outlined text-sm text-violet-600">open_in_new</span>
+          </a>
+          <span class="font-mono text-base font-extrabold {% if kpis.hr_adj_approved_net < 0 %}text-emerald-700{% else %}text-violet-700{% endif %}" dir="ltr" title="صافي التعديلات المعتمدة غير المدرجة بكشف مرتبات">{{ kpis.hr_adj_approved_net|floatformat:2 }} <span class="text-[10px] font-sans font-normal">ج.م</span></span>
+        </div>
+        <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
+          <span class="font-bold text-slate-700">معتمد (غير مدرج براتب):</span>
+          <span class="text-emerald-700">مكافآت +<strong class="font-mono" dir="ltr">{{ kpis.hr_adj_approved_rewards|floatformat:2 }}</strong></span>
+          <span class="text-sky-700">بدلات +<strong class="font-mono" dir="ltr">{{ kpis.hr_adj_approved_allowances|floatformat:2 }}</strong></span>
+          <span class="text-rose-700">جزاءات -<strong class="font-mono" dir="ltr">{{ kpis.hr_adj_approved_penalties|floatformat:2 }}</strong></span>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-[10px] text-slate-500">
+          <span>مدرج بالمرتبات (غير مضاف للإجمالي لتجنب التكرار): صافي <strong class="font-mono text-slate-700" dir="ltr">{{ kpis.hr_adj_applied_net|floatformat:2 }}</strong> (+{{ kpis.hr_adj_applied_rewards|floatformat:2 }} / +{{ kpis.hr_adj_applied_allowances|floatformat:2 }} / -{{ kpis.hr_adj_applied_penalties|floatformat:2 }})</span>
+          {% if kpis.hr_adj_pending_count > 0 %}<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 font-bold">قيد المراجعة: {{ kpis.hr_adj_pending_count }}</span>{% endif %}
+        </div>
+      </div>
+      {% endif %}
     </div>
   </div>
   <script>

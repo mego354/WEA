@@ -98,7 +98,7 @@ def targets_list(request):
     })
 
 
-@require_permission('hr:targets/manage')
+@require_permission(['hr:targets/manage', 'settings:hr/manage'])
 def target_rule_create(request):
     if request.method == 'POST':
         return target_rule_save(request)
@@ -113,7 +113,7 @@ def target_rule_create(request):
     })
 
 
-@require_permission('hr:targets/manage')
+@require_permission(['hr:targets/manage', 'settings:hr/manage'])
 def target_rule_edit(request, pk):
     rule = get_object_or_404(RoleSalesTargetRule, pk=pk)
     if request.method == 'POST':
@@ -133,7 +133,7 @@ def target_rule_edit(request, pk):
 
 
 @require_POST
-@require_permission('hr:targets/manage')
+@require_permission(['hr:targets/manage', 'settings:hr/manage'])
 def target_rule_save(request):
     from hr.views import _safe_redirect
     raw_next = request.POST.get('next', '')
@@ -248,7 +248,7 @@ def targets_apply_to_payroll(request):
 
 
 @require_POST
-@require_permission('hr:targets/manage')
+@require_permission(['hr:targets/manage', 'settings:hr/manage'])
 def target_rule_delete(request, pk):
     from django.db.models.deletion import ProtectedError
     from hr.views import _safe_redirect

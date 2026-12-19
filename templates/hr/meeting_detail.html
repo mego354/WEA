@@ -1,7 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% load static %}
 {% block title %}{{ meeting.title }} ({{ meeting.meeting_number }}){% endblock %}
-{% block breadcrumb %}<a href="{% url 'hr_meetings_list' %}" class="hover:underline">الاجتماعات</a> / <span class="font-bold text-slate-800">{{ meeting.meeting_number }}</span>{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <div class="bg-white p-4 rounded-2xl border border-slate-200 flex flex-wrap items-center justify-between gap-3">

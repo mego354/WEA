@@ -1,7 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% load l10n %}
 {% block title %}القوائم المالية والمطابقة{% endblock %}
-{% block breadcrumb %}<span class="font-bold text-slate-800">القوائم المالية</span>{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <div class="erp-page-hero">
@@ -11,11 +10,11 @@
     </div>
     {% if can_export %}
     <div class="flex flex-wrap items-center gap-2">
-      <a href="{% url 'accounting_statements_export' %}?tab={{ tab }}&year={{ year }}&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}&format=pdf" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs">
+      <a href="{% url 'accounting_statements_export' %}?tab={{ tab }}&year={{ year }}&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}{% for cid in selected_category_ids %}&categories={{ cid }}{% endfor %}&format=pdf" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold shadow-xs">
         <span class="material-symbols-outlined text-base">picture_as_pdf</span>
         <span>تصدير PDF</span>
       </a>
-      <a href="{% url 'accounting_statements_export' %}?tab={{ tab }}&year={{ year }}&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}&format=excel" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs">
+      <a href="{% url 'accounting_statements_export' %}?tab={{ tab }}&year={{ year }}&start_date={{ start_date|date:'Y-m-d' }}&end_date={{ end_date|date:'Y-m-d' }}{% for cid in selected_category_ids %}&categories={{ cid }}{% endfor %}&format=excel" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs">
         <span class="material-symbols-outlined text-base">download</span>
         <span>تصدير Excel</span>
       </a>
@@ -37,6 +36,19 @@
     <input type="hidden" name="tab" value="{{ tab }}">
     {% if tab == 'pnl' or tab == 'annual_summary' %}
     <div class="w-32"><label class="mat-like-label">السنة المالية</label><input type="number" name="year" value="{{ year|unlocalize }}" class="mat-like-control"></div>
+    {% if tab == 'pnl' and pnl_categories %}
+    <div class="flex-1 min-w-[240px]">
+      <label class="mat-like-label">فئات المصروفات (من إعدادات المحاسبة)</label>
+      <div class="flex flex-wrap gap-1.5 p-2 rounded-xl border border-slate-200 bg-slate-50 max-h-24 overflow-y-auto text-[11px]">
+        {% for cat in pnl_categories %}
+        <label class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border cursor-pointer {% if cat.id in selected_category_ids %}bg-brand-600 text-white border-brand-600{% else %}bg-white text-slate-700 border-slate-200 hover:bg-slate-100{% endif %}">
+          <input type="checkbox" name="categories" value="{{ cat.id }}" {% if cat.id in selected_category_ids %}checked{% endif %} class="rounded border-slate-300 text-brand-600">
+          <span class="font-bold">{{ cat.name }}</span>
+        </label>
+        {% endfor %}
+      </div>
+    </div>
+    {% endif %}
     {% elif tab == 'balance_sheet' %}
     <div class="w-full sm:w-44 min-w-0"><label class="mat-like-label">حتى تاريخ</label><input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" dir="ltr" class="mat-like-control"></div>
     {% else %}
@@ -44,7 +56,16 @@
     <div class="w-full sm:w-44 min-w-0"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" dir="ltr" class="mat-like-control"></div>
     {% endif %}
     <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">عرض التقرير</button>
+    {% if selected_category_ids %}
+    <a href="?tab={{ tab }}&year={{ year|unlocalize }}" class="h-10 px-3 rounded-lg border border-slate-200 bg-white text-slate-600 text-xs font-bold inline-flex items-center hover:bg-slate-50">مسح فلتر الفئات</a>
+    {% endif %}
   </form>
+  {% if tab == 'pnl' and selected_category_ids %}
+  <div class="bg-brand-50 border border-brand-200 rounded-xl px-4 py-2.5 text-xs text-brand-900 flex flex-wrap items-center justify-between gap-2">
+    <span>يتم عرض أعمدة الفئات المحددة فقط ({{ selected_category_ids|length }} فئة)، بينما يظل <strong>إجمالي المصروفات التشغيلية</strong> و<strong>صافي الربح</strong> يعكسان كامل القائمة المحاسبية دون حذف أي قيود.</span>
+    <span class="font-mono font-extrabold" dir="ltr">إجمالي الفئات المحددة: {{ pnl.ytd.selected_categories_total|floatformat:2 }} ج.م</span>
+  </div>
+  {% endif %}
   {% endif %}
 
   {% if pnl and not pnl.auto_post_operational_entries %}

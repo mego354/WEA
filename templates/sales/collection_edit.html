@@ -4,13 +4,6 @@
 
 {% block title %}تعديل سند تحصيل #{{ collection.serial_num }}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'collections_list' %}" class="hover:text-brand-600 transition-colors">سندات التحصيل</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">تعديل سند #{{ collection.serial_num }}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-3xl mx-auto pb-16 space-y-6">

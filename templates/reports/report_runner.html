@@ -3,13 +3,6 @@
 
 {% block title %}{{ report_def.name }}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-[#27bebe] transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'reports_hub' %}" class="hover:text-[#27bebe] transition-colors">الأداء والتقارير</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-[#27bebe]">{{ report_def.name }}</span>
-{% endblock %}
 
 {% block content %}
 <div class="space-y-5">

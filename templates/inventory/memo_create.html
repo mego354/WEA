@@ -3,13 +3,6 @@
 
 {% block title %}{% if is_edit %}تعديل الإذن المخزني {{ memo.memo_number }}{% elif memo_type == 'inward' %}إذن إضافة مخزنية جديد{% else %}إذن صرف مخزني جديد{% endif %}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'inventory_memos_list' %}" class="hover:text-brand-600 transition-colors">أذونات المخازن</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">{% if is_edit %}تعديل {{ memo.memo_number }}{% elif memo_type == 'inward' %}إذن إضافة جديد{% else %}إذن صرف جديد{% endif %}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-6xl mx-auto pb-16 space-y-6">

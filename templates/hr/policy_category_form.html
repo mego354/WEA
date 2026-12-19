@@ -3,15 +3,6 @@
 
 {% block title %}{% if is_edit %}تعديل تصنيف لوائح{% else %}إضافة تصنيف لوائح{% endif %}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'hr_company_lists' %}" class="hover:text-brand-600 transition-colors">لوائح الشركة</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'hr_policy_categories' %}" class="hover:text-brand-600 transition-colors">التصنيفات</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">{% if is_edit %}تعديل تصنيف{% else %}تصنيف جديد{% endif %}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-xl mx-auto space-y-5">

@@ -3,13 +3,6 @@
 
 {% block title %}[{{ contact.formatted_number }}] {{ contact.name }} - تفاصيل جهة الاتصال{% endblock %}
 
-{% block breadcrumb %}
-    <a href="{% url 'home' %}" class="text-slate-400 hover:text-slate-600 transition-colors">الرئيسية</a>
-    <span class="material-symbols-outlined text-sm text-slate-300">chevron_left</span>
-    <a href="{% url 'contacts_list' %}" class="text-slate-400 hover:text-slate-600 transition-colors">جهات الاتصال</a>
-    <span class="material-symbols-outlined text-sm text-slate-300">chevron_left</span>
-    <span class="font-bold text-slate-800">{{ contact.name }}</span>
-{% endblock %}
 
 {% block extra_head %}
 <style>

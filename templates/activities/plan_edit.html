@@ -3,13 +3,6 @@
 
 {% block title %}تعديل خطة الزيارات {{ plan.plan_id }}{% endblock %}
 
-{% block breadcrumb %}
-    <a href="{% url 'home' %}" class="text-slate-400 hover:text-slate-600 transition-colors">الرئيسية</a>
-    <span class="material-symbols-outlined text-sm text-slate-300">chevron_left</span>
-    <a href="{% url 'planned_visits_list' %}" class="text-slate-400 hover:text-slate-600 transition-colors">خطة الزيارات</a>
-    <span class="material-symbols-outlined text-sm text-slate-300">chevron_left</span>
-    <span class="font-bold text-slate-800">تعديل الخطة {{ plan.plan_id }}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-5xl mx-auto space-y-5">

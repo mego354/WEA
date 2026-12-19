@@ -1,6 +1,6 @@
 """
-Centralized 54-Event Notification Registry for WEA Pharma ERP.
-Single source of truth for all business notification events across all 10 ERP apps.
+Centralized 106-Event Notification Registry for WEA Pharma ERP.
+Single source of truth for all business notification events across all 12 ERP modules.
 """
 
 from typing import Dict, List, Optional, Any
@@ -20,7 +20,7 @@ NOTIFICATION_MODULES_META = {
     'accounting': {'name_ar': 'الحسابات العامة والمصروفات', 'icon': 'account_balance'},
 }
 
-# Complete 54-event catalog across all 10 existing ERP apps
+# Complete 106-event catalog across all 12 ERP modules
 NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
     # --- 1. SALES (13 events) ---
     {

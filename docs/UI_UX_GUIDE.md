@@ -179,3 +179,14 @@ This document outlines the user interface specifications, front-end architecture
   - **Destructive / Financial Actions**: All delete, archive, cancel, and reverse actions across HR (documents, future schedules, leaves, manual attendance, unused meetings, pending/disbursed advances, adjustments, target rules, incentive awards, draft payroll runs/entries, and HR settings/org structure) use `showConfirmDeleteModal()` or dedicated reason-capturing modals (mandatory reason for financial reversals and attendance deletion) with zero native browser `confirm()`/`alert()`. Desktop tables and mobile cards expose identical lifecycle actions.
   - **`بدل` Visual Semantics**: Consistent 3-way color coding across `/hr/adjustments/`, employee financials tab, payroll detail (Column E breakdown sub-line), and payslip: `مكافأة` (emerald green `+`), `بدل` (sky blue `+`), `جزاء / خصم` (rose red `-`).
   - **Branding Default Branch Section (`/home/settings/branding/`)**: Inline **"موقع الفرع الافتراضي"** card reuses `templates/components/location_picker.html` (zero duplicate map implementations), provides a Google Maps URL coordinate extraction helper + outbound link, shows active assigned employee count for the selected branch, dynamically syncs fields when switching branches, and preserves submitted values on HTTP `400` validation errors.
+
+
+---
+
+## Centralized Breadcrumb System (`master_data/breadcrumbs.py` & `templates/components/breadcrumbs.html`)
+
+- All 128 authenticated ERP templates extending `templates/layouts/base.html` share a single semantic `<nav aria-label="breadcrumb">` component rendered automatically in the sticky topbar via `{% include 'components/breadcrumbs.html' %}` and `{% resolve_breadcrumbs %}`.
+- **Visual standard**: Home icon (`home`), single RTL/LTR-aware chevron (`chevron_left` with `rtl:rotate-0 ltr:rotate-180`), standardized link style (`text-slate-500 hover:text-brand-600`), and `aria-current="page"` bold current title (`font-bold text-slate-800`).
+- **Mobile (375px)**: Intermediate levels collapse with `hidden sm:inline-flex` while keeping Home, immediate parent, and current page visible and truncated with zero horizontal overflow.
+- **Permission safety**: Parent links are rendered as `<a>` only when the current user passes `has_perm_or_admin` for that route; otherwise they render as plain text.
+- **Excluded layouts**: Login (`accounts/login.html`), Django Admin (`admin/*`), Print/PDF (`*_print.html`), and component/AJAX partials.

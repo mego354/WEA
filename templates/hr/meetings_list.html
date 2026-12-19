@@ -2,7 +2,6 @@
 {% load erp_tags %}
 
 {% block title %}الاجتماعات وحضور الاجتماعات{% endblock %}
-{% block breadcrumb %}<span class="font-bold text-slate-800">الاجتماعات</span>{% endblock %}
 
 {% block content %}
 <div class="space-y-4">
@@ -83,25 +82,37 @@
   <!-- Meetings List Cards -->
   <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
     {% for m in page_obj %}
-    <a href="{% url 'hr_meeting_detail' m.pk %}" class="block bg-white rounded-2xl border border-slate-200 p-4 hover:border-brand-300 hover:shadow-xs transition-all space-y-2">
-      <div class="flex items-center justify-between gap-2">
-        <span class="font-mono font-bold text-slate-500" dir="ltr">{{ m.meeting_number }}</span>
-        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if m.status == 'completed' %}bg-emerald-50 text-emerald-700{% elif m.status == 'in_progress' %}bg-brand-50 text-brand-700{% elif m.status == 'cancelled' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">
-          {{ m.get_status_display }}
-        </span>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 hover:border-brand-300 hover:shadow-xs transition-all space-y-2">
+      <a href="{% url 'hr_meeting_detail' m.pk %}" class="block space-y-2">
+        <div class="flex items-center justify-between gap-2">
+          <span class="font-mono font-bold text-slate-500" dir="ltr">{{ m.meeting_number }}</span>
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if m.status == 'completed' %}bg-emerald-50 text-emerald-700{% elif m.status == 'in_progress' %}bg-brand-50 text-brand-700{% elif m.status == 'cancelled' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">
+            {{ m.get_status_display }}
+          </span>
+        </div>
+        <div class="text-sm font-extrabold text-slate-900">{{ m.title }}</div>
+        <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
+          <span>📅 {{ m.meeting_date|date:'Y-m-d' }} ({{ m.start_time|time:'H:i' }} - {{ m.end_time|time:'H:i' }})</span>
+          <span>📍 {{ m.branch.name|default:m.location_name|default:'-' }}</span>
+        </div>
+      </a>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px] font-bold">
+        <div class="flex items-center gap-3">
+          <span class="text-slate-600">المدعوون: {{ m.total_participants }}</span>
+          <span class="text-emerald-600">حاضر: {{ m.present_count }}</span>
+          <span class="text-amber-600">متأخر: {{ m.late_count }}</span>
+          <span class="text-rose-600">غائب: {{ m.absent_count }}</span>
+        </div>
+        {% if can_manage and m.status != 'cancelled' %}
+        <div class="flex items-center gap-1.5">
+          <a href="{% url 'hr_meeting_edit' m.pk %}" class="px-2 py-0.5 rounded bg-slate-100 text-slate-700 hover:bg-slate-200">تعديل</a>
+          {% if m.status != 'completed' and m.present_count == 0 and m.late_count == 0 and m.absent_count == 0 %}
+          <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_meeting_delete' m.pk %}', title: 'حذف اجتماع غير مستخدم', itemName: '{{ m.title|escapejs }}', message: 'هل أنت متأكد من حذف الاجتماع ({{ m.title|escapejs }})؟', submitText: 'تأكيد الحذف'})" class="px-2 py-0.5 rounded border border-rose-200 text-rose-600 hover:bg-rose-50">حذف</button>
+          {% endif %}
+        </div>
+        {% endif %}
       </div>
-      <div class="text-sm font-extrabold text-slate-900">{{ m.title }}</div>
-      <div class="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
-        <span>📅 {{ m.meeting_date|date:'Y-m-d' }} ({{ m.start_time|time:'H:i' }} - {{ m.end_time|time:'H:i' }})</span>
-        <span>📍 {{ m.branch.name|default:m.location_name|default:'-' }}</span>
-      </div>
-      <div class="flex items-center gap-3 pt-2 border-t border-slate-100 text-[11px] font-bold">
-        <span class="text-slate-600">المدعوون: {{ m.total_participants }}</span>
-        <span class="text-emerald-600">حاضر: {{ m.present_count }}</span>
-        <span class="text-amber-600">متأخر: {{ m.late_count }}</span>
-        <span class="text-rose-600">غائب: {{ m.absent_count }}</span>
-      </div>
-    </a>
+    </div>
     {% empty %}
     <div class="md:col-span-2 bg-white rounded-2xl border border-slate-200 p-8 text-center text-slate-400">لا توجد اجتماعات مطابقة للفلاتر المحددة.</div>
     {% endfor %}

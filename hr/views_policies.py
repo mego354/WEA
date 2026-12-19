@@ -214,7 +214,8 @@ def company_list_item_toggle(request, pk):
 
 @require_permission('hr:company_lists/view')
 def company_list_item_revisions_api(request, pk):
-    visible_qs = CompanyPolicyService.get_visible_items_queryset(request.user, include_archived=True)
+    include_archived = has_perm_or_admin(request.user, 'hr:company_lists/manage')
+    visible_qs = CompanyPolicyService.get_visible_items_queryset(request.user, include_archived=include_archived)
     item = get_object_or_404(visible_qs, pk=pk)
     revs = [
         {

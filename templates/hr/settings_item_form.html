@@ -3,13 +3,6 @@
 
 {% block title %}{% if is_edit %}تعديل {{ entity_label }}{% else %}إضافة {{ entity_label }} جديد{% endif %}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'hr_settings' %}?tab={{ back_tab }}" class="hover:text-brand-600 transition-colors">إعدادات الموارد البشرية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">{% if is_edit %}تعديل {{ entity_label }}{% else %}إضافة {{ entity_label }}{% endif %}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-3xl mx-auto space-y-5">

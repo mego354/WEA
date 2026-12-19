@@ -47,8 +47,29 @@ def accounting_dashboard(request):
         + Decimal(str(kpis.get('cash_out_advances') or 0))
     )
 
+    from urllib.parse import urlencode
+    drill_params = [
+        ('preset', f['date_ctx']['preset']),
+        ('start_date', f['date_ctx']['start_str']),
+        ('end_date', f['date_ctx']['end_str']),
+    ]
+    for aid in f['area_ids']:
+        drill_params.append(('main_area', str(aid)))
+    for bid in f['brick_ids']:
+        drill_params.append(('brick', str(bid)))
+    if len(f['vault_ids']) == 1:
+        drill_params.append(('vault', str(f['vault_ids'][0])))
+    if len(f['responsible_user_ids']) == 1:
+        drill_params.append(('responsible_user', str(f['responsible_user_ids'][0])))
+    if len(f['expense_type_ids']) == 1:
+        drill_params.append(('expense_type', str(f['expense_type_ids'][0])))
+    if f['search']:
+        drill_params.append(('search', f['search']))
+    expenses_drilldown_base = urlencode(drill_params)
+
     return render(request, 'accounting/dashboard.html', {
         'kpis': kpis,
+        'expenses_drilldown_base': expenses_drilldown_base,
         'source_definitions': data['source_definitions'],
         'effective_sources': data['effective_sources'],
         'has_active_sources': bool(f['active_sources']),

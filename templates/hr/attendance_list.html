@@ -1,7 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% load static erp_tags %}
 {% block title %}الحضور والانصراف{% endblock %}
-{% block breadcrumb %}<span class="font-bold text-slate-800">الحضور والانصراف</span>{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <div class="erp-page-hero">
@@ -126,6 +125,7 @@
             <input type="text" name="manager_reason" required placeholder="سبب الرفض..." class="h-8 px-2 rounded-lg border border-slate-200 text-[11px] w-32">
             <button type="submit" class="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-[11px]">رفض</button>
           </form>
+          <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_attendance_exception_delete' ex.pk %}', title: 'حذف طلب الاستثناء', itemName: '{{ ex.request_number|escapejs }}', message: 'هل أنت متأكد من حذف طلب الاستثناء المعلق ({{ ex.request_number|escapejs }})؟', submitText: 'تأكيد الحذف'})" class="px-2.5 py-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 font-bold text-[11px]">حذف</button>
         </div>
         {% endif %}
       </div>

@@ -38,7 +38,7 @@ from accounts.permissions import get_scoped_queryset, has_perm_or_admin
 from accounts.scope_service import ScopeResolutionService
 from accounting.models import ExpenseVoucher
 from activities.models import Agreement
-from hr.models import EmployeeAdvance, PayrollDisbursement, PayrollEntry, PayrollRun
+from hr.models import EmployeeAdjustment, EmployeeAdvance, PayrollDisbursement, PayrollEntry, PayrollRun
 from master_data.date_filter_utils import resolve_date_range
 from master_data.filter_utils import build_contact_area_q, parse_multi_int
 from sales.models import Collection, CustomerAccount, CustomerTransaction
@@ -54,6 +54,7 @@ SOURCE_DEFINITIONS = [
     ('payrolls', 'المرتبات والسلف', 'hr:payroll/view', 'mixed'),
     ('customer_accounts', 'حسابات العملاء', 'sales:customers/accounting', 'non_cash'),
     ('vendor_accounts', 'حسابات الموردين', 'treasury:vendors/accounting', 'non_cash'),
+    ('hr_adjustments', 'التعديلات الوظيفية', 'hr:adjustments/list', 'non_cash'),
 ]
 
 SOURCE_MODULE_MAP = {
@@ -64,6 +65,7 @@ SOURCE_MODULE_MAP = {
     'payrolls': 'hr',
     'customer_accounts': 'sales',
     'vendor_accounts': 'treasury',
+    'hr_adjustments': 'hr',
 }
 
 EXPORT_TABLE_COLUMNS = [
@@ -353,6 +355,19 @@ class FinancialDashboardService:
         non_cash_vendor_movements = ZERO
         pending_expenses_total = ZERO
         total_vendor_bills = ZERO
+        expenses_posted_supplier = ZERO
+        expenses_posted_customer = ZERO
+        expenses_posted_general = ZERO
+
+        hr_adj_approved_rewards = ZERO
+        hr_adj_approved_allowances = ZERO
+        hr_adj_approved_penalties = ZERO
+        hr_adj_approved_net = ZERO
+        hr_adj_applied_rewards = ZERO
+        hr_adj_applied_allowances = ZERO
+        hr_adj_applied_penalties = ZERO
+        hr_adj_applied_net = ZERO
+        hr_adj_pending_count = 0
 
         agreements_total = ZERO
         agreements_by_status = {}
@@ -483,6 +498,8 @@ class FinancialDashboardService:
                         | Q(reference_number__icontains=search)
                         | Q(expense_type__name__icontains=search)
                         | Q(responsible_user__name__icontains=search)
+                        | Q(supplier__name__icontains=search)
+                        | Q(customer__name__icontains=search)
                     )
                 return base_qs
 
@@ -492,7 +509,7 @@ class FinancialDashboardService:
                         status='posted',
                         expense_date__gte=sd,
                         expense_date__lte=ed,
-                    ).select_related('expense_type', 'vault', 'area', 'brick', 'responsible_user', 'created_by'),
+                    ).select_related('expense_type', 'vault', 'area', 'brick', 'responsible_user', 'created_by', 'supplier', 'customer'),
                     user, 'expensevoucher', 'view',
                 )
             )
@@ -501,6 +518,9 @@ class FinancialDashboardService:
             accr_exp_qs = exp_qs.filter(payment_mode='accrued')
             cash_out_expenses = paid_exp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
             non_cash_accrued_expenses = accr_exp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            expenses_posted_supplier = exp_qs.filter(supplier__isnull=False).aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            expenses_posted_customer = exp_qs.filter(customer__isnull=False).aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            expenses_posted_general = exp_qs.filter(supplier__isnull=True, customer__isnull=True).aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
             pend_exp_qs = _apply_expense_filters(
                 get_scoped_queryset(
@@ -659,7 +679,17 @@ class FinancialDashboardService:
                 non_cash_payroll_accruals = scoped_entries.filter(
                     payroll_run__approved_at__gte=sd_dt,
                     payroll_run__approved_at__lt=ed_dt_excl,
-                ).aggregate(t=Coalesce(Sum('gross_earnings'), ZERO))['t']
+                ).aggregate(
+                    t=Coalesce(
+                        Sum(
+                            ExpressionWrapper(
+                                F('gross_earnings') - F('other_deductions'),
+                                output_field=DecimalField(max_digits=14, decimal_places=2),
+                            )
+                        ),
+                        ZERO,
+                    )
+                )['t']
 
                 unpaid_payroll_liabilities = scoped_entries.filter(
                     payroll_run__status__in=('approved', 'partially_paid'),
@@ -891,6 +921,73 @@ class FinancialDashboardService:
                     'signed_amount': ZERO,
                 })
 
+        # ── 8. HR ADJUSTMENTS (Non-Cash Payroll Modifiers — Zero Double-Counting) ──
+        if 'hr_adjustments' in effective_active and has_perm_or_admin(user, 'hr:adjustments/list'):
+            adj_qs = get_scoped_queryset(
+                EmployeeAdjustment.objects.filter(
+                    effective_date__gte=sd,
+                    effective_date__lte=ed,
+                ).select_related('employee', 'employee__region', 'employee__brick', 'employee__user', 'created_by'),
+                user, 'employeeadjustment', 'view',
+            )
+            if area_ids:
+                adj_qs = adj_qs.filter(
+                    Q(employee__region_id__in=area_ids) | Q(employee__brick__parent_id__in=area_ids)
+                )
+            if brick_ids:
+                adj_qs = adj_qs.filter(employee__brick_id__in=brick_ids)
+            if resp_ids:
+                adj_qs = adj_qs.filter(Q(created_by_id__in=resp_ids) | Q(employee__user_id__in=resp_ids))
+            if search:
+                adj_qs = adj_qs.filter(
+                    Q(adjustment_number__icontains=search)
+                    | Q(employee__full_name__icontains=search)
+                    | Q(reason__icontains=search)
+                )
+
+            approved_adj = adj_qs.filter(status='approved')
+            hr_adj_approved_rewards = approved_adj.filter(adjustment_type='reward').aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            hr_adj_approved_allowances = approved_adj.filter(adjustment_type='allowance').aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            hr_adj_approved_penalties = approved_adj.filter(adjustment_type='penalty').aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            hr_adj_approved_net = (hr_adj_approved_rewards + hr_adj_approved_allowances) - hr_adj_approved_penalties
+
+            applied_adj = adj_qs.filter(status='applied')
+            hr_adj_applied_rewards = applied_adj.filter(adjustment_type='reward').aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            hr_adj_applied_allowances = applied_adj.filter(adjustment_type='allowance').aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            hr_adj_applied_penalties = applied_adj.filter(adjustment_type='penalty').aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            hr_adj_applied_net = (hr_adj_applied_rewards + hr_adj_applied_allowances) - hr_adj_applied_penalties
+
+            hr_adj_pending_count = adj_qs.filter(status='pending').count()
+
+            adj_slice = _slice_with_truncation(
+                adj_qs.filter(status__in=('approved', 'applied')).order_by('-effective_date', '-id'),
+                200,
+                'hr_adjustments',
+            )
+            for adj in adj_slice:
+                is_pos = adj.is_positive
+                type_lbl = adj.get_adjustment_type_display()
+                status_lbl = (
+                    'معتمد (التزام مرتب قادم)'
+                    if adj.status == 'approved'
+                    else 'مدرج بالمرتبات — غير مضاف للإجمالي لتجنب التكرار'
+                )
+                unified_rows.append({
+                    'tx_date': adj.effective_date,
+                    'source': 'hr_adjustments',
+                    'source_label': f"تعديل وظيفي ({type_lbl})",
+                    'category': 'non_cash',
+                    'category_label': 'تعديل مرتب غير نقدي',
+                    'reference': adj.adjustment_number,
+                    'counterparty': f"{adj.employee.full_name} — {(adj.reason or '')[:55]}",
+                    'location': adj.employee.region.name if adj.employee.region else '-',
+                    'responsible': (adj.created_by.name or adj.created_by.username) if adj.created_by else '-',
+                    'vault_or_method': 'مؤثر على الراتب (+)' if is_pos else 'خصم من الراتب (-)',
+                    'status_label': status_lbl,
+                    'amount': adj.amount if is_pos else -adj.amount,
+                    'signed_amount': ZERO,
+                })
+
         # Sort unified stream newest-first
         unified_rows.sort(key=lambda r: (r['tx_date'] or date.min, str(r['reference'])), reverse=True)
 
@@ -964,8 +1061,20 @@ class FinancialDashboardService:
             'total_paid_expenses': cash_out_expenses,
             'total_accrued_expenses': non_cash_accrued_expenses,
             'total_operating_expenses': cash_out_expenses + non_cash_accrued_expenses,
+            'expenses_posted_supplier': expenses_posted_supplier,
+            'expenses_posted_customer': expenses_posted_customer,
+            'expenses_posted_general': expenses_posted_general,
             'total_vendor_bills': total_vendor_bills,
             'pending_expenses_total': pending_expenses_total,
+            'hr_adj_approved_rewards': hr_adj_approved_rewards,
+            'hr_adj_approved_allowances': hr_adj_approved_allowances,
+            'hr_adj_approved_penalties': hr_adj_approved_penalties,
+            'hr_adj_approved_net': hr_adj_approved_net,
+            'hr_adj_applied_rewards': hr_adj_applied_rewards,
+            'hr_adj_applied_allowances': hr_adj_applied_allowances,
+            'hr_adj_applied_penalties': hr_adj_applied_penalties,
+            'hr_adj_applied_net': hr_adj_applied_net,
+            'hr_adj_pending_count': hr_adj_pending_count,
             'net_cash_movement': net_cash_flow,
         }
 

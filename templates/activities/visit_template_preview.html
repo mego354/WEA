@@ -3,13 +3,6 @@
 
 {% block title %}معاينة: {{ template.display_name_ar }}{% endblock %}
 
-{% block breadcrumb %}
-    <a href="{% url 'home' %}" class="text-slate-400 hover:text-slate-600 transition-colors">الرئيسية</a>
-    <span class="material-symbols-outlined text-sm text-slate-300">chevron_left</span>
-    <a href="{% url 'visit_templates_list' %}" class="text-slate-400 hover:text-slate-600 transition-colors">قوالب الزيارات</a>
-    <span class="material-symbols-outlined text-sm text-slate-300">chevron_left</span>
-    <span class="font-bold text-slate-800">معاينة الاستبيان</span>
-{% endblock %}
 
 {% block content %}
 <div class="space-y-6 max-w-4xl mx-auto">

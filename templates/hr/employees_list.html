@@ -1,6 +1,5 @@
 {% extends 'layouts/base.html' %}
 {% block title %}الموظفون{% endblock %}
-{% block breadcrumb %}<span class="font-bold text-slate-800">الموظفون</span>{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <div class="erp-page-hero">
@@ -32,13 +31,13 @@
     <div class="flex flex-wrap items-center justify-between gap-2.5">
       <form method="GET" action="{% url 'hr_employees_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
         {% if selected_dept %}<input type="hidden" name="department" value="{{ selected_dept }}">{% endif %}
-        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        {% if selected_status and selected_status != 'active' %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
         <input type="text" name="search" value="{{ search }}" data-smart-search="hr_employees" placeholder="بحث بكود الموظف أو الاسم أو الموبايل..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>
       <div class="flex items-center gap-1.5 shrink-0">
-        {% if selected_dept or selected_status or search %}
+        {% if selected_dept or search or selected_status != 'active' %}
         <a href="{% url 'hr_employees_list' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100">مسح الفلاتر</a>
         {% endif %}
         {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
@@ -73,7 +72,7 @@
         <div>
           <label class="mat-like-label">الحالة الوظيفية</label>
           <select name="status" class="mat-like-control">
-            <option value="">الكل</option>
+            <option value="all" {% if selected_status == 'all' %}selected{% endif %}>الكل</option>
             {% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
           </select>
         </div>
@@ -145,7 +144,14 @@
           <td class="p-3">{% if emp.user %}<span class="text-emerald-700 font-bold">{{ emp.user.username }}</span>{% else %}<span class="text-slate-400">بدون حساب</span>{% endif %}</td>
           <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if emp.employment_status == 'active' %}bg-emerald-50 text-emerald-700{% elif emp.employment_status == 'on_leave' %}bg-sky-50 text-sky-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ emp.get_employment_status_display }}</span></td>
           {% if can_view_salary %}<td class="p-3 font-mono font-bold" dir="ltr">{{ emp.basic_salary|floatformat:2 }}</td>{% endif %}
-          <td class="p-3"><a href="{% url 'hr_employee_detail' emp.pk %}" class="text-brand-600 font-bold hover:underline">عرض</a></td>
+          <td class="p-3 whitespace-nowrap">
+            <div class="inline-flex items-center gap-2">
+              <a href="{% url 'hr_employee_detail' emp.pk %}" class="text-brand-600 font-bold hover:underline">عرض</a>
+              {% if emp.can_edit_row %}
+              <a href="{% url 'hr_employee_edit' emp.pk %}" class="text-slate-600 font-bold hover:text-brand-600 hover:underline">تعديل</a>
+              {% endif %}
+            </div>
+          </td>
         </tr>
         {% empty %}
         <tr><td colspan="9" class="p-6 text-center text-slate-400">لا يوجد موظفون مطابقون</td></tr>
@@ -167,7 +173,10 @@
       </div>
       <div class="flex items-center justify-between text-xs text-slate-600 pt-1 border-t border-slate-100">
         <span>الفرع: {{ emp.assigned_branch.name|default:'-' }}</span>
-        <a href="{% url 'hr_employee_detail' emp.pk %}" class="text-brand-600 font-bold">فتح الملف ←</a>
+        <div class="inline-flex items-center gap-2.5">
+          {% if emp.can_edit_row %}<a href="{% url 'hr_employee_edit' emp.pk %}" class="text-slate-600 font-bold hover:text-brand-600">تعديل</a>{% endif %}
+          <a href="{% url 'hr_employee_detail' emp.pk %}" class="text-brand-600 font-bold">فتح الملف ←</a>
+        </div>
       </div>
     </div>
     {% empty %}

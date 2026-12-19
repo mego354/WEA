@@ -959,3 +959,192 @@ class EmployeeService:
             request=request,
         )
         return doc
+
+    @classmethod
+    def get_employee_delete_blockers(cls, emp: Employee) -> list:
+        """Returns list of Arabic labels for any operational/financial records preventing hard deletion."""
+        from django.db.models import Q
+        from accounting.models import ExpenseVoucher
+        from hr.models import EndOfServiceSettlement, MeetingAttendance
+
+        blockers = []
+        if emp.attendance_records.exists():
+            blockers.append("سجلات حضور وانصراف")
+        if emp.attendance_exceptions.exists():
+            blockers.append("طلبات استثناء حضور")
+        if emp.leave_requests.exists():
+            blockers.append("طلبات إجازات")
+        if emp.leave_balances.filter(Q(used_days__gt=Decimal('0')) | Q(pending_days__gt=Decimal('0'))).exists():
+            blockers.append("أرصدة إجازات مستخدمة أو معلقة")
+        if emp.advances.exists():
+            blockers.append("سلف وقروض")
+        if emp.adjustments.exists():
+            blockers.append("جزاءات أو مكافآت أو بدلات")
+        if emp.payroll_entries.exists():
+            blockers.append("كشوف مرتبات")
+        if emp.incentive_awards.exists():
+            blockers.append("حوافز مبيعات")
+        if EndOfServiceSettlement.objects.filter(employee=emp).exists():
+            blockers.append("تسويات نهاية خدمة")
+        if ExpenseVoucher.objects.filter(employee=emp).exists():
+            blockers.append("سندات مصروفات")
+        if MeetingAttendance.objects.filter(employee=emp).exists():
+            blockers.append("سجلات حضور اجتماعات")
+        if Employee.objects.filter(direct_manager=emp).exists():
+            blockers.append("موظفون تابعون له كمدير مباشر")
+        return blockers
+
+    @classmethod
+    def can_safely_delete_employee(cls, emp: Employee) -> bool:
+        return len(cls.get_employee_delete_blockers(emp)) == 0
+
+    @classmethod
+    @transaction.atomic
+    def delete_employee_if_unused(cls, emp: Employee, *, actor, reason: str = '', request=None) -> dict:
+        from accounts.permissions import can_user_access_object, has_perm_or_admin
+
+        if not has_perm_or_admin(actor, 'hr:employees/delete'):
+            raise ValidationError("ليس لديك صلاحية حذف ملفات الموظفين.")
+        emp = Employee.objects.select_for_update().get(pk=emp.pk)
+        if not can_user_access_object(actor, emp, 'manage'):
+            raise ValidationError("الموظف خارج نطاق الصلاحيات الخاص بك.")
+        blockers = cls.get_employee_delete_blockers(emp)
+        if blockers:
+            raise ValidationError(
+                f"لا يمكن حذف الموظف ({emp.full_name}) لوجود سجلات مرتبطة به: {'، '.join(blockers)}. "
+                "يرجى استخدام تغيير الحالة الوظيفية (فصل / استقالة) بدلاً من الحذف."
+            )
+
+        snapshot = {
+            'id': emp.pk,
+            'employee_code': emp.employee_code,
+            'full_name': emp.full_name,
+            'employment_status': emp.employment_status,
+            'user_id': emp.user_id,
+            'assigned_branch_id': emp.assigned_branch_id,
+        }
+        emp_pk, emp_code, emp_name = emp.pk, emp.employee_code, emp.full_name
+        # Never delete linked accounts.User — only delete the Employee profile
+        emp.delete()
+        AuditLogService.log(
+            action_type='EMPLOYEE_DELETED',
+            module='hr',
+            actor=actor,
+            record_id=emp_pk,
+            record_name=f"{emp_code} - {emp_name}",
+            previous_values=snapshot,
+            reason=(reason or '').strip(),
+            description=f"حذف ملف الموظف ({emp_code} - {emp_name}) لعدم وجود أي حركات مرتبطة به",
+            request=request,
+        )
+        return snapshot
+
+    @classmethod
+    @transaction.atomic
+    def delete_latest_branch_history(cls, emp: Employee, history_id: int, *, actor, reason: str = '', request=None) -> dict:
+        from accounts.permissions import can_user_access_object, has_perm_or_admin
+
+        if not has_perm_or_admin(actor, 'hr:employees/change_branch'):
+            raise ValidationError("ليس لديك صلاحية حذف سجل تنقلات الفروع.")
+        emp = Employee.objects.select_for_update().get(pk=emp.pk)
+        if not can_user_access_object(actor, emp, 'manage'):
+            raise ValidationError("الموظف خارج نطاق الصلاحيات الخاص بك.")
+        latest = (
+            EmployeeBranchHistory.objects.select_for_update()
+            .filter(employee=emp)
+            .order_by('-effective_date', '-id')
+            .first()
+        )
+        if not latest or latest.pk != int(history_id):
+            raise ValidationError("يمكن حذف أحدث سجل تنقل فرع فقط للحفاظ على تسلسل التواريخ وسلامة السجل.")
+
+        snapshot = {
+            'history_id': latest.pk,
+            'effective_date': str(latest.effective_date),
+            'previous_branch_id': latest.previous_branch_id,
+            'new_branch_id': latest.new_branch_id,
+            'reason': latest.reason,
+        }
+        fallback_branch = latest.previous_branch
+        latest.delete()
+        remaining_latest = (
+            EmployeeBranchHistory.objects.select_for_update()
+            .filter(employee=emp)
+            .order_by('-effective_date', '-id')
+            .first()
+        )
+        restored_branch = remaining_latest.new_branch if remaining_latest else fallback_branch
+        emp.assigned_branch = restored_branch
+        emp.save(update_fields=['assigned_branch', 'updated_at'])
+
+        AuditLogService.log(
+            action_type='EMPLOYEE_BRANCH_HISTORY_DELETED',
+            module='hr',
+            actor=actor,
+            record_id=emp.pk,
+            record_name=emp.employee_code,
+            previous_values=snapshot,
+            new_values={'assigned_branch_id': emp.assigned_branch_id},
+            reason=(reason or '').strip(),
+            description=f"حذف أحدث سجل تنقل فرع للموظف {emp.employee_code} وإعادة احتساب الفرع الحالي",
+            request=request,
+        )
+        return snapshot
+
+    @classmethod
+    @transaction.atomic
+    def delete_latest_status_history(cls, emp: Employee, history_id: int, *, actor, reason: str = '', request=None) -> dict:
+        from accounts.permissions import can_user_access_object, has_perm_or_admin
+
+        if not has_perm_or_admin(actor, 'hr:employees/change_status'):
+            raise ValidationError("ليس لديك صلاحية حذف سجل تغييرات الحالة الوظيفية.")
+        emp = Employee.objects.select_for_update().get(pk=emp.pk)
+        if not can_user_access_object(actor, emp, 'manage'):
+            raise ValidationError("الموظف خارج نطاق الصلاحيات الخاص بك.")
+        latest = (
+            EmployeeStatusHistory.objects.select_for_update()
+            .filter(employee=emp)
+            .order_by('-effective_date', '-id')
+            .first()
+        )
+        if not latest or latest.pk != int(history_id):
+            raise ValidationError("يمكن حذف أحدث سجل تغيير حالة وظيفية فقط للحفاظ على تسلسل التواريخ وسلامة السجل.")
+
+        snapshot = {
+            'history_id': latest.pk,
+            'effective_date': str(latest.effective_date),
+            'previous_status': latest.previous_status,
+            'new_status': latest.new_status,
+            'reason': latest.reason,
+        }
+        fallback_status = latest.previous_status or 'active'
+        latest.delete()
+        remaining_latest = (
+            EmployeeStatusHistory.objects.select_for_update()
+            .filter(employee=emp)
+            .order_by('-effective_date', '-id')
+            .first()
+        )
+        restored_status = remaining_latest.new_status if remaining_latest else fallback_status
+        emp.employment_status = restored_status
+        if restored_status in ('dismissed', 'resigned'):
+            emp.leaving_date = remaining_latest.effective_date if remaining_latest else emp.leaving_date
+            emp.leaving_reason = remaining_latest.reason if remaining_latest else emp.leaving_reason
+        else:
+            emp.leaving_date = None
+            emp.leaving_reason = ''
+        emp.save(update_fields=['employment_status', 'leaving_date', 'leaving_reason', 'updated_at'])
+
+        AuditLogService.log(
+            action_type='EMPLOYEE_STATUS_HISTORY_DELETED',
+            module='hr',
+            actor=actor,
+            record_id=emp.pk,
+            record_name=emp.employee_code,
+            previous_values=snapshot,
+            new_values={'employment_status': emp.employment_status},
+            reason=(reason or '').strip(),
+            description=f"حذف أحدث سجل تغيير حالة وظيفية للموظف {emp.employee_code} وإعادة احتساب الحالة ({emp.get_employment_status_display()})",
+            request=request,
+        )
+        return snapshot

@@ -581,3 +581,8 @@ All 8 standalone operational/financial reports (`reports/services.py`, `reports/
 - Stored as a single nullable FK `CompanyProfile.default_branch -> hr.CompanyBranch` (`SET_NULL`, `master_data.0020`) — zero duplicate coordinate/address columns on `CompanyProfile` and no `google_maps_url` DB column.
 - Managed inline on `/home/settings/branding/` & `/settings/branding/` via `SettingsService.update_company_profile`, validating active branch status, GPS coordinates (`validate_gps_coordinates`, rejecting Null Island), and tolerance (`10..50000`m), with an optional URL coordinate extraction helper (`master_data.gps_utils.extract_coords_from_google_maps_url`, rejecting shortened URLs with an explicit Arabic message).
 - **Preselection Only & Strict Isolation**: Preselects the default branch in `employee_create`, `meeting_create` (`location_mode='branch'`), and `hr_bootstrap_employees`. **Never** acts as an Attendance GPS fallback for employees with `assigned_branch=None`, and **never** alters existing employee branch assignments, `EmployeeBranchHistory`, attendance snapshots, `CompanyProfile.address` (invoices), or Visit `LocationSettings`. The currently selected active default branch cannot be deleted or deactivated in HR Settings or Django Admin until cleared/changed.
+
+
+### Repairing posted sales orders missing a customer-ledger row
+
+`python manage.py repair_missing_sales_ledger [--customer-id N] [--apply]` (dry-run by default) finds posted, non-cancelled sales orders with no `CustomerTransaction(reason='sales')` (FK or legacy `sales #NNNN` token, via `find_existing_sales_order_transaction`) and creates the missing debit row, recalculates the account ledger/balance, and logs `CUSTOMER_LEDGER_BACKFILLED`. No vault/stock/GL impact. Idempotent.

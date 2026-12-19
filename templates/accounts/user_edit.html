@@ -2,17 +2,6 @@
 
 {% block title %}تعديل بيانات المستخدم: {{ target_user.name|default:target_user.username }}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-[#27bebe] transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="text-slate-500">الإعدادات</span>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'users_list' %}" class="hover:text-[#27bebe] transition-colors">المستخدمون</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'user_detail' target_user.pk %}" class="hover:text-[#27bebe] transition-colors">{{ target_user.name|default:target_user.username }}</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-[#27bebe]">تعديل</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-4xl mx-auto space-y-6">

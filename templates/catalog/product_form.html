@@ -5,13 +5,6 @@
 {% if is_create %}إنشاء منتج{% else %}تعديل منتج: {{ product.name }}{% endif %}
 {% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-[#27bebe] transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'products_list' %}" class="hover:text-[#27bebe] transition-colors">المنتجات</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">{% if is_create %}إنشاء منتج{% else %}{{ product.name }}{% endif %}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-5xl mx-auto pb-16">

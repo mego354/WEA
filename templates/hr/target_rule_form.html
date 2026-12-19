@@ -3,13 +3,6 @@
 
 {% block title %}{% if is_edit %}تعديل قاعدة هدف: {{ rule.name }}{% else %}إضافة قاعدة هدف مبيعات{% endif %}{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'hr_targets_list' %}" class="hover:text-brand-600 transition-colors">الأهداف والحوافز</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">{% if is_edit %}تعديل القاعدة{% else %}قاعدة هدف جديدة{% endif %}</span>
-{% endblock %}
 
 {% block content %}
 <div class="max-w-2xl mx-auto space-y-5">

@@ -1,7 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% load l10n %}
 {% block title %}إدارة الإجازات{% endblock %}
-{% block breadcrumb %}<span class="font-bold text-slate-800">إدارة الإجازات</span>{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <div class="erp-page-hero">
@@ -125,14 +124,14 @@
           <td class="p-3 font-bold">{{ lr.days_count }}</td>
           <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if lr.status == 'approved' %}bg-emerald-50 text-emerald-700{% elif lr.status == 'rejected' %}bg-rose-50 text-rose-700{% elif lr.status == 'cancelled' %}bg-slate-100 text-slate-500{% else %}bg-amber-50 text-amber-700{% endif %}">{{ lr.get_status_display }}</span></td>
           <td class="p-3 flex flex-wrap gap-1">
-            {% if lr.status == 'pending' and can_edit %}
+            {% if lr.can_edit_row %}
             <a href="{% url 'hr_leave_edit' lr.pk %}" class="px-2 py-1 bg-slate-100 text-slate-700 hover:bg-slate-200 rounded text-[11px] font-bold">تعديل</a>
             {% endif %}
-            {% if lr.status == 'pending' and can_approve %}
+            {% if lr.can_approve_row %}
             <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}">{% csrf_token %}<button class="px-2 py-1 bg-emerald-600 text-white rounded text-[11px] font-bold">اعتماد</button></form>
             <form method="post" action="{% url 'hr_leave_action' lr.pk 'reject' %}">{% csrf_token %}<button class="px-2 py-1 bg-rose-600 text-white rounded text-[11px] font-bold">رفض</button></form>
             {% endif %}
-            {% if lr.status == 'pending' or lr.status == 'approved' and can_approve %}
+            {% if lr.can_cancel_row %}
             <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_leave_action' lr.pk 'cancel' %}', title: 'إلغاء طلب الإجازة', itemName: '{{ lr.request_number|escapejs }}', message: 'هل أنت متأكد من إلغاء طلب الإجازة ({{ lr.request_number|escapejs }})؟ سيتم استرداد الرصيد تلقائياً.', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 bg-slate-200 hover:bg-rose-100 hover:text-rose-700 text-slate-700 rounded text-[11px] font-bold">إلغاء</button>
             {% endif %}
           </td>
@@ -158,14 +157,14 @@
         <span class="font-bold">{{ lr.days_count }} يوم</span>
       </div>
       <div class="flex flex-wrap gap-1.5 pt-1.5 border-t border-slate-100">
-        {% if lr.status == 'pending' and can_edit %}
+        {% if lr.can_edit_row %}
         <a href="{% url 'hr_leave_edit' lr.pk %}" class="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg font-bold">تعديل</a>
         {% endif %}
-        {% if lr.status == 'pending' and can_approve %}
+        {% if lr.can_approve_row %}
         <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}">{% csrf_token %}<button class="px-2.5 py-1 bg-emerald-600 text-white rounded-lg font-bold">اعتماد</button></form>
         <form method="post" action="{% url 'hr_leave_action' lr.pk 'reject' %}">{% csrf_token %}<button class="px-2.5 py-1 bg-rose-600 text-white rounded-lg font-bold">رفض</button></form>
         {% endif %}
-        {% if lr.status == 'pending' or lr.status == 'approved' and can_approve %}
+        {% if lr.can_cancel_row %}
         <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_leave_action' lr.pk 'cancel' %}', title: 'إلغاء طلب الإجازة', itemName: '{{ lr.request_number|escapejs }}', message: 'هل أنت متأكد من إلغاء طلب الإجازة ({{ lr.request_number|escapejs }})؟ سيتم استرداد الرصيد تلقائياً.', submitText: 'تأكيد الإلغاء'})" class="px-2.5 py-1 border border-slate-200 text-slate-600 rounded-lg font-bold">إلغاء</button>
         {% endif %}
       </div>
@@ -192,24 +191,6 @@
   </div>
 </div>
 
-{% if can_manage_balances %}
-<div id="leaveAdjBalModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
-  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
-    <div class="flex justify-between items-center border-b pb-2"><h3 class="font-extrabold text-sm">تعديل رصيد إجازة موظف</h3><button type="button" onclick="document.getElementById('leaveAdjBalModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
-    <form method="post" action="{% url 'hr_leave_balance_adjust' %}" class="space-y-3">
-      {% csrf_token %}
-      <div><label class="mat-like-label">الموظف</label><select name="employee" required class="mat-like-control">{% for e in employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}</select></div>
-      <div class="grid grid-cols-2 gap-2">
-        <div><label class="mat-like-label">نوع الإجازة</label><select name="leave_type" required class="mat-like-control">{% for lt in leave_types %}<option value="{{ lt.id }}">{{ lt.name }}</option>{% endfor %}</select></div>
-        <div><label class="mat-like-label">السنة</label><input type="number" name="year" value="{{ cur_year|unlocalize }}" required class="mat-like-control"></div>
-      </div>
-      <div><label class="mat-like-label">التعديل (+ إضافة / - خصم)</label><input type="number" step="0.5" name="delta_days" required class="mat-like-control" dir="ltr"></div>
-      <div><label class="mat-like-label">السبب *</label><input type="text" name="reason" required class="mat-like-control"></div>
-      <div class="flex justify-end gap-2 pt-2"><button type="button" onclick="document.getElementById('leaveAdjBalModal').classList.add('hidden')" class="px-3 py-1.5 rounded-lg border">إلغاء</button><button type="submit" class="px-4 py-1.5 rounded-lg bg-brand-600 text-white font-bold">اعتماد</button></div>
-    </form>
-  </div>
-</div>
-{% endif %}
 <script>
 (function(){
   const form = document.getElementById('leave-bulk-form');

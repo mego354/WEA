@@ -3,13 +3,6 @@
 
 {% block title %}#{{ return_order.serial_num }} - مرتجعات المشتريات{% endblock %}
 
-{% block breadcrumb %}
-<a href="{% url 'home' %}" class="hover:text-[#27bebe] transition-colors">الرئيسية</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<a href="{% url 'purchase_return_orders_list' %}" class="hover:text-[#27bebe] transition-colors">مرتجعات المشتريات</a>
-<span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">{{ return_order.order_number }}</span>
-{% endblock %}
 
 {% block content %}
 <div class="space-y-6 pb-16">

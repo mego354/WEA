@@ -59,6 +59,9 @@ def _next_doc_number(model_cls, field_name: str, prefix: str) -> str:
     return candidate
 
 
+_UNSET = object()
+
+
 class ExpenseService:
     VAULT_BALANCE_EXCEEDING_PERM = 'treasury:payments/allow_vault_balance_exceeding'
 
@@ -98,6 +101,7 @@ class ExpenseService:
         vault: Vault = None,
         gl_account: Account = None,
         supplier=None,
+        customer=None,
         area=None,
         brick=None,
         responsible_user=None,
@@ -148,6 +152,7 @@ class ExpenseService:
             'payment_method': payment_method,
             'vault': vault if payment_mode == 'paid_vault' else None,
             'supplier': supplier,
+            'customer': customer,
             'area': resolved_area,
             'brick': brick,
             'responsible_user': responsible_user or user,
@@ -192,7 +197,13 @@ class ExpenseService:
                 actor=user,
                 record_id=voucher.pk,
                 record_name=voucher.voucher_number,
-                new_values={'amount': str(amount), 'expense_type': expense_type.name, 'status': 'pending_approval'},
+                new_values={
+                    'amount': str(amount),
+                    'expense_type': expense_type.name,
+                    'status': 'pending_approval',
+                    'supplier': supplier.name if supplier else '',
+                    'customer': customer.name if customer else '',
+                },
                 description=f"تسجيل مصروف {voucher.voucher_number} بانتظار الاعتماد بقيمة {amount:,.2f} ج.م",
                 request=request,
             )
@@ -263,7 +274,7 @@ class ExpenseService:
                     'credit': Decimal('0.00'),
                     'description': voucher.description[:200],
                     'area': voucher.area,
-                    'contact': voucher.supplier,
+                    'contact': voucher.supplier or voucher.customer,
                     'employee': getattr(voucher, 'employee', None),
                     'department': getattr(voucher, 'department', None),
                 },
@@ -343,7 +354,8 @@ class ExpenseService:
         payment_mode: str = None,
         payment_method: str = None,
         vault: Vault = None,
-        supplier=None,
+        supplier=_UNSET,
+        customer=_UNSET,
         area=None,
         brick=None,
         responsible_user=None,
@@ -376,6 +388,7 @@ class ExpenseService:
         old_exp_type_id = voucher.expense_type_id
         old_area_id = voucher.area_id
         old_supplier_id = voucher.supplier_id
+        old_customer_id = voucher.customer_id
         old_desc = voucher.description
         old_ref = voucher.reference_number
         old_je = voucher.journal_entry if voucher.journal_entry_id else None
@@ -387,6 +400,8 @@ class ExpenseService:
             'expense_type': voucher.expense_type.name,
             'gl_account': voucher.gl_account.code if voucher.gl_account_id else '',
             'vault': old_vault_name,
+            'supplier': voucher.supplier.name if voucher.supplier_id else '',
+            'customer': voucher.customer.name if voucher.customer_id else '',
             'description': old_desc,
             'reference_number': old_ref,
         }
@@ -429,8 +444,10 @@ class ExpenseService:
         if not target_vault:
             raise ValidationError("يجب اختيار الخزنة أو الحساب البنكي للمصروف المدفوع.")
 
-        if supplier is not None or 'supplier' in (request.POST if request else {}):
+        if supplier is not _UNSET:
             voucher.supplier = supplier
+        if customer is not _UNSET:
+            voucher.customer = customer
         if brick is not None or 'brick' in (request.POST if request else {}):
             voucher.brick = brick
             if brick and getattr(brick, 'parent', None) and not area:
@@ -463,7 +480,13 @@ class ExpenseService:
                 record_id=voucher.pk,
                 record_name=voucher.voucher_number,
                 previous_values=prev_vals,
-                new_values={'amount': str(voucher.amount), 'expense_type': voucher.expense_type.name, 'vault': vault_locked.name},
+                new_values={
+                    'amount': str(voucher.amount),
+                    'expense_type': voucher.expense_type.name,
+                    'vault': vault_locked.name,
+                    'supplier': voucher.supplier.name if voucher.supplier_id else '',
+                    'customer': voucher.customer.name if voucher.customer_id else '',
+                },
                 description=f"تعديل مسودة/طلب مصروف {voucher.voucher_number}",
                 request=request,
             )
@@ -571,6 +594,7 @@ class ExpenseService:
             or voucher.expense_type_id != old_exp_type_id
             or voucher.area_id != old_area_id
             or voucher.supplier_id != old_supplier_id
+            or voucher.customer_id != old_customer_id
             or voucher.description != old_desc
             or voucher.reference_number != old_ref
         )
@@ -594,7 +618,7 @@ class ExpenseService:
                         'credit': Decimal('0.00'),
                         'description': voucher.description[:200],
                         'area': voucher.area,
-                        'contact': voucher.supplier,
+                        'contact': voucher.supplier or voucher.customer,
                         'employee': getattr(voucher, 'employee', None),
                         'department': getattr(voucher, 'department', None),
                     },
