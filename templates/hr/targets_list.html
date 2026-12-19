@@ -224,6 +224,40 @@
     </div>
   </form>
 
+  <!-- Active Rules Management (for hr:targets/manage) -->
+  {% if can_manage_rules and all_rules %}
+  <div class="bg-white rounded-2xl border border-slate-200 p-4">
+    <div class="flex items-center justify-between gap-2 mb-3">
+      <h2 class="text-sm font-extrabold text-slate-900">قواعد الأهداف والحوافز المسجلة</h2>
+      <a href="{% url 'hr_target_rule_create' %}" class="text-xs font-bold text-brand-600 hover:underline">+ قاعدة جديدة</a>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 text-slate-600">
+          <tr><th class="p-2.5">القاعدة</th><th class="p-2.5">الدور</th><th class="p-2.5">الهدف</th><th class="p-2.5">الحافز</th><th class="p-2.5">الحالة</th><th class="p-2.5 text-center">إجراءات</th></tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for rl in all_rules %}
+          <tr>
+            <td class="p-2.5 font-bold text-slate-800">{{ rl.name }}</td>
+            <td class="p-2.5">{{ rl.role.display_name }}</td>
+            <td class="p-2.5 font-mono">{{ rl.target_orders_count }} / {{ rl.target_orders_value|floatformat:0 }}</td>
+            <td class="p-2.5 text-indigo-700 font-bold">{{ rl.get_incentive_calc_type_display }} ({{ rl.incentive_value }})</td>
+            <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if rl.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if rl.is_active %}نشط{% else %}معطل{% endif %}</span></td>
+            <td class="p-2.5 text-center whitespace-nowrap">
+              <div class="inline-flex items-center gap-2">
+                <a href="{% url 'hr_target_rule_edit' rl.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_target_rule_delete' rl.pk %}', title: 'حذف / تعطيل قاعدة هدف', itemName: '{{ rl.name|escapejs }}', message: 'حذف قاعدة الهدف ({{ rl.name|escapejs }})؟ سيتم تعطيلها تلقائياً إذا كانت مرتبطة بحوافز معتمدة.', submitText: 'تأكيد'})" class="text-rose-600 font-bold hover:underline">حذف</button>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endif %}
+
   <!-- Recent Awards -->
   {% if recent_awards %}
   <div class="bg-white rounded-2xl border border-slate-200 p-4">
@@ -237,6 +271,7 @@
             <th class="p-2.5 font-bold">شهر الراتب</th>
             <th class="p-2.5 font-bold">المبلغ</th>
             <th class="p-2.5 font-bold">الحالة</th>
+            {% if can_apply_payroll %}<th class="p-2.5 font-bold text-center">إجراء</th>{% endif %}
           </tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
@@ -247,6 +282,15 @@
             <td class="p-2.5 font-mono">{{ aw.payroll_year }}-{{ aw.payroll_month|stringformat:"02d" }}</td>
             <td class="p-2.5 font-mono font-extrabold text-emerald-700" dir="ltr">{{ aw.incentive_amount|floatformat:2 }} ج.م</td>
             <td class="p-2.5">{{ aw.get_status_display }}</td>
+            {% if can_apply_payroll %}
+            <td class="p-2.5 text-center">
+              {% if aw.status == 'confirmed' %}
+                {% if not aw.payroll_entry_id or aw.payroll_entry.payroll_run.status == 'draft' %}
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_incentive_award_cancel' aw.pk %}', title: 'إلغاء حافز هدف', itemName: '{{ aw.award_number|escapejs }}', message: 'تأكيد إلغاء حافز الهدف ({{ aw.award_number|escapejs }}) للموظف {{ aw.employee.full_name|escapejs }}؟{% if aw.payroll_entry_id %} سيتم تحديث مسودة كشف المرتبات تلقائياً.{% endif %}', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 rounded-lg border border-slate-200 text-slate-600 hover:text-rose-600 text-[11px] font-bold">إلغاء</button>
+                {% endif %}
+              {% endif %}
+            </td>
+            {% endif %}
           </tr>
           {% endfor %}
         </tbody>

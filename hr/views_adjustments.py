@@ -1,5 +1,5 @@
 """
-Views for Penalties & Rewards (`/hr/adjustments/*`).
+Views for Penalties, Rewards & Allowances (`/hr/adjustments/*`).
 """
 
 from datetime import date
@@ -36,7 +36,7 @@ def adjustments_list(request):
     search = request.GET.get('search', '').strip()
     month_str = request.GET.get('month', '').strip()  # YYYY-MM
 
-    if adj_type in ('penalty', 'reward'):
+    if adj_type in ('penalty', 'reward', 'allowance'):
         qs = qs.filter(adjustment_type=adj_type)
     if status:
         qs = qs.filter(status=status)
@@ -58,6 +58,7 @@ def adjustments_list(request):
 
     totals = qs.aggregate(
         rewards=Sum('amount', filter=Q(adjustment_type='reward', status__in=('approved', 'applied'))),
+        allowances=Sum('amount', filter=Q(adjustment_type='allowance', status__in=('approved', 'applied'))),
         penalties=Sum('amount', filter=Q(adjustment_type='penalty', status__in=('approved', 'applied'))),
         pending=Sum('amount', filter=Q(status='pending')),
     )
@@ -90,6 +91,7 @@ def adjustments_list(request):
         'selected_employee': emp_id,
         'selected_month': month_str,
         'search': search,
+        'type_choices': EmployeeAdjustment.TYPE_CHOICES,
         'status_choices': EmployeeAdjustment.STATUS_CHOICES,
         'can_create': has_perm_or_admin(request.user, 'hr:adjustments/create'),
         'can_approve': has_perm_or_admin(request.user, 'hr:adjustments/approve'),
@@ -202,7 +204,7 @@ def adjustment_action(request, pk, action):
     try:
         notes = request.POST.get('notes', '')
         if action in ('approve', 'reject') and not has_perm_or_admin(request.user, 'hr:adjustments/approve'):
-            raise ValidationError("ليس لديك صلاحية اعتماد أو رفض حركات الجزاءات والمكافآت.")
+            raise ValidationError("ليس لديك صلاحية اعتماد أو رفض حركات الجزاءات والمكافآت والبدلات.")
         if action == 'approve':
             AdjustmentService.approve_adjustment(adj, actor=request.user, decision_notes=notes, request=request)
             messages.success(request, f"تم اعتماد الحركة ({adj.adjustment_number}).")

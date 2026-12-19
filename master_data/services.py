@@ -84,7 +84,9 @@ class SettingsService:
         cache = cls._get_cache(request=request)
         if cache is not None and not force_refresh and 'company_profile' in cache:
             return cache['company_profile']
-        profile, _ = CompanyProfile.objects.get_or_create(id=1)
+        profile = CompanyProfile.objects.select_related('default_branch').filter(id=1).first()
+        if profile is None:
+            profile, _ = CompanyProfile.objects.get_or_create(id=1)
         if cache is not None:
             cache['company_profile'] = profile
         return profile
@@ -136,11 +138,14 @@ class SettingsService:
     @classmethod
     @transaction.atomic
     def update_company_profile(cls, user, data, files=None, request=None) -> CompanyProfile:
-        """Updates company branding and legal details with server-side validation and audit logging."""
+        """Updates company branding, legal details, and optional Default Branch Location atomically."""
         from django.core.exceptions import ValidationError
         from django.core.validators import validate_email
+        from hr.models import CompanyBranch
+        from master_data.gps_utils import extract_coords_from_google_maps_url, validate_gps_coordinates
 
         profile = cls.get_company_profile(force_refresh=True)
+        prev_branch = profile.default_branch
         old_values = {
             'company_name': profile.company_name,
             'commercial_registry': profile.commercial_registry,
@@ -149,6 +154,8 @@ class SettingsService:
             'address': profile.address,
             'email': profile.email,
             'currency': profile.currency,
+            'default_branch_id': profile.default_branch_id,
+            'default_branch_name': prev_branch.name if prev_branch else None,
         }
 
         company_name = data.get('company_name', profile.company_name).strip()
@@ -161,6 +168,78 @@ class SettingsService:
                 validate_email(email_val)
             except ValidationError:
                 raise ValidationError("صيغة البريد الإلكتروني غير صحيحة. يرجى إدخال بريد إلكتروني صالح.")
+
+        # Handle Default Branch selection & inline location editing (Decision C & D)
+        branch_changed_fields = False
+        branch_old_vals = {}
+        branch_new_vals = {}
+        selected_branch = profile.default_branch
+
+        if 'default_branch_id' in data:
+            raw_branch_id = (data.get('default_branch_id') or '').strip()
+            if not raw_branch_id:
+                selected_branch = None
+                profile.default_branch = None
+            else:
+                if not raw_branch_id.isdigit():
+                    raise ValidationError("الفرع الافتراضي المحدد غير صالح.")
+                selected_branch = CompanyBranch.objects.select_for_update().filter(pk=int(raw_branch_id)).first()
+                if not selected_branch:
+                    raise ValidationError("الفرع الافتراضي المحدد غير موجود.")
+                if not selected_branch.is_active:
+                    raise ValidationError("لا يمكن تعيين فرع غير نشط كفرع افتراضي للشركة.")
+                profile.default_branch = selected_branch
+
+            if selected_branch is not None:
+                branch_old_vals = {
+                    'address': selected_branch.address,
+                    'latitude': str(selected_branch.latitude),
+                    'longitude': str(selected_branch.longitude),
+                    'gps_tolerance_meters': selected_branch.gps_tolerance_meters,
+                }
+                new_br_addr = (
+                    data.get('default_branch_address', selected_branch.address) or ''
+                ).strip()
+
+                raw_maps_url = (data.get('default_branch_maps_url') or '').strip()
+                raw_lat = (data.get('default_branch_lat') or '').strip()
+                raw_lng = (data.get('default_branch_lng') or '').strip()
+                if raw_maps_url and not (raw_lat and raw_lng):
+                    lat_d, lng_d = extract_coords_from_google_maps_url(raw_maps_url)
+                elif raw_lat or raw_lng:
+                    lat_d, lng_d = validate_gps_coordinates(raw_lat, raw_lng)
+                elif raw_maps_url:
+                    lat_d, lng_d = extract_coords_from_google_maps_url(raw_maps_url)
+                else:
+                    lat_d, lng_d = selected_branch.latitude, selected_branch.longitude
+
+                tol_raw = (data.get('default_branch_tolerance_m') or '').strip()
+                if 'default_branch_tolerance_m' in data:
+                    if tol_raw == '':
+                        new_tol = None
+                    else:
+                        try:
+                            new_tol = int(tol_raw)
+                        except (ValueError, TypeError):
+                            raise ValidationError("نطاق السماح الجغرافي (GPS) يجب أن يكون رقماً صحيحاً بالمتر.")
+                        if new_tol < 10 or new_tol > 50000:
+                            raise ValidationError("نطاق السماح الجغرافي للفرع يجب أن يكون بين 10 و 50000 متر.")
+                else:
+                    new_tol = selected_branch.gps_tolerance_meters
+
+                branch_new_vals = {
+                    'address': new_br_addr,
+                    'latitude': str(lat_d),
+                    'longitude': str(lng_d),
+                    'gps_tolerance_meters': new_tol,
+                }
+                if branch_new_vals != branch_old_vals:
+                    selected_branch.address = new_br_addr
+                    selected_branch.latitude = lat_d
+                    selected_branch.longitude = lng_d
+                    selected_branch.gps_tolerance_meters = new_tol
+                    selected_branch.save(update_fields=['address', 'latitude', 'longitude', 'gps_tolerance_meters', 'updated_at'])
+                    branch_changed_fields = True
 
         profile.company_name = company_name
         profile.commercial_registry = data.get('commercial_registry', profile.commercial_registry).strip()
@@ -185,6 +264,8 @@ class SettingsService:
             'address': profile.address,
             'email': profile.email,
             'currency': profile.currency,
+            'default_branch_id': profile.default_branch_id,
+            'default_branch_name': selected_branch.name if selected_branch else None,
         }
 
         AuditLogService.log(
@@ -193,12 +274,25 @@ class SettingsService:
             actor=user,
             record_id=profile.id,
             record_name="بيانات وهوية الشركة",
-            description="تحديث بيانات وهوية الشركة ومعلومات الفاتورة الرسمية",
+            description="تحديث بيانات وهوية الشركة وإعدادات الفرع الافتراضي",
             previous_values=old_values,
             new_values=new_values,
             status='SUCCESS',
             request=request,
         )
+        if branch_changed_fields and selected_branch is not None:
+            AuditLogService.log(
+                action_type='BRANCH_UPDATED',
+                module='hr',
+                actor=user,
+                record_id=selected_branch.pk,
+                record_name=selected_branch.code,
+                previous_values=branch_old_vals,
+                new_values=branch_new_vals,
+                description=f"تحديث موقع وإحداثيات الفرع الافتراضي ({selected_branch.name}) من إعدادات بيانات الشركة",
+                status='SUCCESS',
+                request=request,
+            )
         return profile
 
     @classmethod

@@ -19,6 +19,12 @@
         {% endif %}
       </button>
       {% endif %}
+      {% if can_correct %}
+      <button type="button" onclick="document.getElementById('markAbsentModal').classList.remove('hidden')" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100">
+        <span class="material-symbols-outlined text-base">person_off</span>
+        <span>تسجيل غياب</span>
+      </button>
+      {% endif %}
       {% if can_export %}
       <a href="{% url 'hr_attendance_export' %}?{{ request.GET.urlencode }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
         <span class="material-symbols-outlined text-base text-emerald-600">download</span>
@@ -221,6 +227,14 @@
         <span>حضور: {{ a.check_in_at|date:'H:i'|default:'-' }} | انصراف: {{ a.check_out_at|date:'H:i'|default:'-' }}</span>
       </div>
       <div class="text-[11px] text-slate-400">GPS: {{ a.get_gps_verification_status_display }} {% if a.check_in_branch %}({{ a.check_in_branch.name }}){% endif %}</div>
+      {% if can_correct %}
+      <div class="flex flex-wrap gap-1.5 pt-1.5 border-t border-slate-100">
+        <button type="button" onclick="openAttendanceCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.employee.full_name|escapejs }}', '{{ a.work_date }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 font-bold text-[11px]">تصحيح</button>
+        {% if not a.check_in_at and not a.check_out_at and a.status != 'on_leave' %}
+        <button type="button" onclick="openAttendanceDeleteModal('{% url 'hr_attendance_delete' a.pk %}', '{{ a.employee.full_name|escapejs }}', '{{ a.work_date }}')" class="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 font-bold text-[11px]">حذف يدوي</button>
+        {% endif %}
+      </div>
+      {% endif %}
     </div>
     {% empty %}
     <div class="bg-white p-6 rounded-xl border text-center text-xs text-slate-400">لا توجد سجلات حضور</div>
@@ -244,7 +258,12 @@
           <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if a.status == 'present' %}bg-emerald-50 text-emerald-700{% elif a.status == 'absent' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">{{ a.get_status_display }}</span></td>
           {% if can_correct %}
           <td class="p-3">
-            <button type="button" onclick="openAttendanceCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.employee.full_name|escapejs }}', '{{ a.work_date }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2 py-1 rounded border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-bold">تصحيح</button>
+            <div class="inline-flex items-center gap-1">
+              <button type="button" onclick="openAttendanceCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.employee.full_name|escapejs }}', '{{ a.work_date }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2 py-1 rounded border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-bold">تصحيح</button>
+              {% if not a.check_in_at and not a.check_out_at and a.status != 'on_leave' %}
+              <button type="button" onclick="openAttendanceDeleteModal('{% url 'hr_attendance_delete' a.pk %}', '{{ a.employee.full_name|escapejs }}', '{{ a.work_date }}')" class="px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] font-bold">حذف</button>
+              {% endif %}
+            </div>
           </td>
           {% endif %}
         </tr>
@@ -420,5 +439,64 @@ async function performGpsPunch(action) {
     if (btnWrap.childNodes.length) fb.appendChild(btnWrap);
   }
 }
+function openAttendanceDeleteModal(actionUrl, empName, workDate) {
+  document.getElementById('attDeleteForm').action = actionUrl;
+  document.getElementById('attDeleteSummary').textContent = 'سيتم حذف سجل الحضور اليدوي للموظف (' + empName + ') بتاريخ ' + workDate + ' مع حفظ نسخة كاملة في سجل التدقيق.';
+  document.getElementById('attDeleteModal').classList.remove('hidden');
+}
 </script>
+
+{% if can_correct %}
+<div id="markAbsentModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-rose-700">تسجيل غياب لموظف</h3>
+      <button type="button" onclick="document.getElementById('markAbsentModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button>
+    </div>
+    <form method="post" action="{% url 'hr_attendance_mark_absent' %}" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="mat-like-label">الموظف <span class="text-rose-500">*</span></label>
+        <select name="employee" required data-smart-select="true" class="mat-like-control">
+          <option value="">-- اختر الموظف --</option>
+          {% for e in manage_employees %}<option value="{{ e.id }}">{{ e.full_name }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">التاريخ <span class="text-rose-500">*</span></label>
+        <input type="date" name="work_date" value="{{ today|date:'Y-m-d' }}" required dir="ltr" class="mat-like-control">
+      </div>
+      <div>
+        <label class="mat-like-label">ملاحظات / سبب</label>
+        <input type="text" name="notes" placeholder="مثال: غياب بدون إذن" class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('markAbsentModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تسجيل غياب</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div id="attDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-rose-700">حذف سجل حضور يدوي</h3>
+      <button type="button" onclick="document.getElementById('attDeleteModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button>
+    </div>
+    <p id="attDeleteSummary" class="text-slate-600 leading-relaxed"></p>
+    <form method="post" id="attDeleteForm" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="mat-like-label">سبب الحذف <span class="text-rose-500">*</span></label>
+        <input type="text" name="reason" required placeholder="اذكر سبب حذف السجل اليدوي..." class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('attDeleteModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تأكيد الحذف</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
 {% endblock %}

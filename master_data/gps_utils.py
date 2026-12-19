@@ -8,6 +8,7 @@ are never trusted as authoritative.
 """
 
 import math
+import re
 from decimal import Decimal, InvalidOperation
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
@@ -80,6 +81,35 @@ def validate_gps_coordinates(lat, lng) -> Tuple[Decimal, Decimal]:
     if lat_d == Decimal('0') and lng_d == Decimal('0'):
         raise ValidationError('إحداثيات الموقع GPS غير صالحة (0, 0).')
     return lat_d, lng_d
+
+
+_GMAPS_SHORT_RE = re.compile(r'https?://(?:maps\.app\.goo\.gl|goo\.gl/maps|g\.co/maps)/', re.IGNORECASE)
+_GMAPS_COORD_PATTERNS = [
+    re.compile(r'@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)'),
+    re.compile(r'[?&](?:q|ll|query|destination)=(-?\d+(?:\.\d+)?)(?:,|%2C)(-?\d+(?:\.\d+)?)', re.IGNORECASE),
+    re.compile(r'!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)'),
+]
+
+
+def extract_coords_from_google_maps_url(raw_url: str) -> Tuple[Decimal, Decimal]:
+    """
+    Extract and validate (latitude, longitude) from a standard Google Maps URL without making external network requests.
+    Shortened redirect links (e.g. maps.app.goo.gl) are rejected with a clear Arabic explanation.
+    """
+    url = (raw_url or '').strip()
+    if not url:
+        raise ValidationError('يرجى إدخال رابط خرائط جوجل صالح.')
+    if _GMAPS_SHORT_RE.search(url):
+        raise ValidationError(
+            'الروابط المختصرة (مثل maps.app.goo.gl) تتطلب إعادة توجيه خارجية ولا يمكن قراءتها تلقائياً؛ يرجى فتح الرابط في المتصفح ونسخ الرابط الكامل الذي يحتوي على الإحداثيات أو تحديد الموقع مباشرة على الخريطة.'
+        )
+    for pat in _GMAPS_COORD_PATTERNS:
+        m = pat.search(url)
+        if m:
+            return validate_gps_coordinates(m.group(1), m.group(2))
+    raise ValidationError(
+        'تعذر استخراج الإحداثيات من رابط خرائط جوجل المدخل. يرجى لصق رابط يحتوي على الإحداثيات (مثل @30.0444,31.2357 أو ?q=30.0444,31.2357) أو التحديد على الخريطة.'
+    )
 
 
 def parse_optional_accuracy(value) -> Optional[float]:

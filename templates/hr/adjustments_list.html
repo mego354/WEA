@@ -1,49 +1,56 @@
 {% extends 'layouts/base.html' %}
 {% load erp_tags %}
 
-{% block title %}الجزاءات والمكافآت{% endblock %}
-{% block breadcrumb %}<span class="font-bold text-slate-800">الجزاءات والمكافآت</span>{% endblock %}
+{% block title %}الجزاءات والمكافآت والبدلات{% endblock %}
+{% block breadcrumb %}<span class="font-bold text-slate-800">الجزاءات والمكافآت والبدلات</span>{% endblock %}
 
 {% block content %}
 <div class="space-y-4">
   <!-- Header -->
   <div class="erp-page-hero">
     <div>
-      <h1 class="text-xl font-extrabold text-slate-900">الجزاءات والمكافآت</h1>
-      <p class="text-xs text-slate-500 mt-0.5">تسجيل واعتماد المكافآت والخصومات وربطها تلقائياً بكشوف المرتبات</p>
+      <h1 class="text-xl font-extrabold text-slate-900">الجزاءات والمكافآت والبدلات</h1>
+      <p class="text-xs text-slate-500 mt-0.5">تسجيل واعتماد المكافآت والبدلات والخصومات وربطها تلقائياً بكشوف المرتبات</p>
     </div>
     <div class="erp-hero-actions">
       {% if can_create %}
       <a href="{% url 'hr_adjustment_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs min-h-[40px]">
         <span class="material-symbols-outlined text-base">add</span>
-        <span>تسجيل جزاء / مكافأة</span>
+        <span>تسجيل جزاء / مكافأة / بدل</span>
       </a>
       {% endif %}
     </div>
   </div>
 
   <!-- Compact KPIs -->
-  <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
     <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
       <div>
         <div class="text-xs text-slate-500">المكافآت المعتمدة</div>
         <div class="text-lg font-extrabold text-emerald-700 mt-0.5 font-mono" dir="ltr">{{ totals.rewards|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
       </div>
-      <span class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center material-symbols-outlined">emoji_events</span>
+      <span class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center material-symbols-outlined shrink-0">emoji_events</span>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
+      <div>
+        <div class="text-xs text-slate-500">البدلات المعتمدة</div>
+        <div class="text-lg font-extrabold text-sky-700 mt-0.5 font-mono" dir="ltr">{{ totals.allowances|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+      </div>
+      <span class="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center material-symbols-outlined shrink-0">card_giftcard</span>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
       <div>
         <div class="text-xs text-slate-500">الجزاءات المعتمدة</div>
         <div class="text-lg font-extrabold text-rose-700 mt-0.5 font-mono" dir="ltr">{{ totals.penalties|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
       </div>
-      <span class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center material-symbols-outlined">gavel</span>
+      <span class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center material-symbols-outlined shrink-0">gavel</span>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
       <div>
         <div class="text-xs text-slate-500">بانتظار الاعتماد</div>
         <div class="text-lg font-extrabold text-amber-700 mt-0.5 font-mono" dir="ltr">{{ totals.pending|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
       </div>
-      <span class="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center material-symbols-outlined">pending_actions</span>
+      <span class="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center material-symbols-outlined shrink-0">pending_actions</span>
     </div>
   </div>
 
@@ -76,7 +83,7 @@
     <div class="h-14 border-b border-slate-100 px-5 flex items-center justify-between bg-white shrink-0">
       <div class="flex items-center gap-2">
         <span class="material-symbols-outlined text-brand-600 text-xl">filter_list</span>
-        <h2 class="text-sm font-bold text-slate-900">تصفية الجزاءات والمكافآت</h2>
+        <h2 class="text-sm font-bold text-slate-900">تصفية الجزاءات والمكافآت والبدلات</h2>
       </div>
       <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100" aria-label="إغلاق">
         <span class="material-symbols-outlined text-xl">close</span>
@@ -90,6 +97,7 @@
           <select name="type" class="mat-like-control">
             <option value="">الكل</option>
             <option value="reward" {% if selected_type == 'reward' %}selected{% endif %}>مكافأة</option>
+            <option value="allowance" {% if selected_type == 'allowance' %}selected{% endif %}>بدل</option>
             <option value="penalty" {% if selected_type == 'penalty' %}selected{% endif %}>جزاء / خصم</option>
           </select>
         </div>
@@ -166,12 +174,14 @@
           <td class="p-3">
             {% if adj.adjustment_type == 'reward' %}
             <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700">مكافأة</span>
+            {% elif adj.adjustment_type == 'allowance' %}
+            <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-sky-50 text-sky-700">بدل</span>
             {% else %}
             <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700">جزاء / خصم</span>
             {% endif %}
           </td>
-          <td class="p-3 font-mono font-extrabold {% if adj.adjustment_type == 'reward' %}text-emerald-700{% else %}text-rose-700{% endif %}" dir="ltr">
-            {{ adj.amount|floatformat:2 }} ج.م
+          <td class="p-3 font-mono font-extrabold {% if adj.adjustment_type == 'reward' %}text-emerald-700{% elif adj.adjustment_type == 'allowance' %}text-sky-700{% else %}text-rose-700{% endif %}" dir="ltr">
+            {% if adj.is_positive %}+{% else %}-{% endif %}{{ adj.amount|floatformat:2 }} ج.م
           </td>
           <td class="p-3 font-mono text-slate-600">{{ adj.effective_date|date:"Y-m-d" }}</td>
           <td class="p-3 text-slate-600 max-w-xs truncate" title="{{ adj.reason }}">{{ adj.reason }}</td>
@@ -198,14 +208,18 @@
                 <button type="submit" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-[11px] font-bold">رفض</button>
               </form>
               {% endif %}
-              {% if adj.status in 'pending,approved' and not adj.payroll_entry_id and can_approve %}
-              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 text-[11px]">إلغاء</button>
+              {% if adj.status == 'pending' or adj.status == 'approved' %}
+                {% if not adj.payroll_entry_id or adj.payroll_entry.payroll_run.status == 'draft' %}
+                  {% if can_approve or adj.status == 'pending' and adj.created_by_id == request.user.pk %}
+                  <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟{% if adj.payroll_entry_id %} سيتم فك ربطها وتحديث مسودة كشف المرتبات تلقائياً.{% endif %}', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 text-[11px]">إلغاء</button>
+                  {% endif %}
+                {% endif %}
               {% endif %}
             </div>
           </td>
         </tr>
         {% empty %}
-        <tr><td colspan="9" class="p-8 text-center text-slate-400">لا توجد جزاءات أو مكافآت مطابقة للبحث.</td></tr>
+        <tr><td colspan="9" class="p-8 text-center text-slate-400">لا توجد جزاءات أو مكافآت أو بدلات مطابقة للبحث.</td></tr>
         {% endfor %}
       </tbody>
     </table>
@@ -218,16 +232,28 @@
       <div class="flex items-center justify-between gap-2">
         <div>
           <a href="{% url 'hr_employee_detail' adj.employee_id %}?tab=financials" class="font-bold text-sm text-slate-900">{{ adj.employee.full_name }}</a>
-          <div class="text-[11px] text-slate-400 font-mono">{{ adj.adjustment_number }} • {{ adj.effective_date|date:"Y-m-d" }}</div>
+          <div class="text-[11px] text-slate-400 font-mono flex items-center gap-1.5 mt-0.5">
+            <span>{{ adj.adjustment_number }} • {{ adj.effective_date|date:"Y-m-d" }}</span>
+            {% if adj.adjustment_type == 'reward' %}
+            <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 font-sans">مكافأة</span>
+            {% elif adj.adjustment_type == 'allowance' %}
+            <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700 font-sans">بدل</span>
+            {% else %}
+            <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 font-sans">جزاء / خصم</span>
+            {% endif %}
+          </div>
         </div>
-        <span class="font-mono font-extrabold text-sm {% if adj.adjustment_type == 'reward' %}text-emerald-700{% else %}text-rose-700{% endif %}" dir="ltr">
-          {% if adj.adjustment_type == 'reward' %}+{% else %}-{% endif %}{{ adj.amount|floatformat:2 }} ج.م
+        <span class="font-mono font-extrabold text-sm {% if adj.adjustment_type == 'reward' %}text-emerald-700{% elif adj.adjustment_type == 'allowance' %}text-sky-700{% else %}text-rose-700{% endif %}" dir="ltr">
+          {% if adj.is_positive %}+{% else %}-{% endif %}{{ adj.amount|floatformat:2 }} ج.م
         </span>
       </div>
       <p class="text-xs text-slate-600">{{ adj.reason }}</p>
-      <div class="flex items-center justify-between pt-1 border-t border-slate-100">
-        <span class="text-[11px] font-bold text-slate-500">{{ adj.get_status_display }}</span>
-        <div class="flex items-center gap-1.5">
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
+        <span class="text-[11px] font-bold text-slate-500">{{ adj.get_status_display }}{% if adj.payroll_entry %} ({{ adj.payroll_entry.payroll_run.year }}-{{ adj.payroll_entry.payroll_run.month|stringformat:"02d" }}){% endif %}</span>
+        <div class="flex flex-wrap items-center gap-1.5">
+          {% if adj.status == 'pending' and can_create %}
+          <a href="{% url 'hr_adjustment_edit' adj.pk %}" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold">تعديل</a>
+          {% endif %}
           {% if adj.status == 'pending' and can_approve %}
           <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'approve' %}" class="inline">{% csrf_token %}
             <button type="submit" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button>
@@ -235,6 +261,13 @@
           <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'reject' %}" class="inline">{% csrf_token %}
             <button type="submit" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">رفض</button>
           </form>
+          {% endif %}
+          {% if adj.status == 'pending' or adj.status == 'approved' %}
+            {% if not adj.payroll_entry_id or adj.payroll_entry.payroll_run.status == 'draft' %}
+              {% if can_approve or adj.status == 'pending' and adj.created_by_id == request.user.pk %}
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟{% if adj.payroll_entry_id %} سيتم فك ربطها وتحديث مسودة كشف المرتبات تلقائياً.{% endif %}', submitText: 'تأكيد الإلغاء'})" class="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-bold">إلغاء</button>
+              {% endif %}
+            {% endif %}
           {% endif %}
         </div>
       </div>

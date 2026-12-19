@@ -314,6 +314,202 @@ class EmployeeAdvanceService:
 
     @classmethod
     @transaction.atomic
+    def update_pending_advance(
+        cls,
+        advance: EmployeeAdvance,
+        *,
+        amount=None,
+        installments_count: int = None,
+        start_year: int = None,
+        start_month: int = None,
+        payout_mode: str = None,
+        reason: str = None,
+        allow_limit_override: bool = False,
+        actor,
+        request=None,
+    ) -> EmployeeAdvance:
+        adv = EmployeeAdvance.objects.select_for_update().select_related('employee').get(pk=advance.pk)
+        if adv.status != 'pending':
+            raise ValidationError("يمكن تعديل طلبات السلف قيد المراجعة فقط.")
+        is_owner = bool(actor and (adv.created_by_id == actor.pk or adv.employee.user_id == actor.pk) and has_perm_or_admin(actor, 'hr:advances/create'))
+        can_mgr = bool(actor and has_perm_or_admin(actor, 'hr:advances/approve') and can_user_access_object(actor, adv, 'manage'))
+        if not can_mgr and not is_owner:
+            raise ValidationError("غير مصرح لك بتعديل طلب السلفة هذا.")
+
+        prev_vals = {
+            'amount': str(adv.amount),
+            'installments_count': adv.installments_count,
+            'start_year': adv.start_year,
+            'start_month': adv.start_month,
+            'payout_mode': adv.payout_mode,
+            'reason': adv.reason,
+        }
+
+        new_amt = _q2(amount) if amount is not None else adv.amount
+        if new_amt <= Decimal('0.00'):
+            raise ValidationError("قيمة السلفة يجب أن تكون أكبر من صفر.")
+        new_inst = int(installments_count) if installments_count is not None else adv.installments_count
+        if new_inst < 1 or new_inst > 60:
+            raise ValidationError("عدد الأقساط يجب أن يكون بين 1 و 60 شهراً.")
+        new_mode = payout_mode if payout_mode in ('vault_disbursement', 'payroll_only') else adv.payout_mode
+        new_year = int(start_year) if start_year is not None else adv.start_year
+        new_month = int(start_month) if start_month is not None else adv.start_month
+        if new_month < 1 or new_month > 12:
+            raise ValidationError("شهر بدء الاستقطاع يجب أن يكون بين 1 و 12.")
+
+        hr_cfg = HRSettings.get_settings()
+        max_pct = _q2(getattr(hr_cfg, 'max_advance_percentage_of_salary', Decimal('100.00')))
+        monthly_pkg = _q2((adv.employee.basic_salary or Decimal('0.00')) + (adv.employee.default_allowances or Decimal('0.00')))
+        if max_pct > Decimal('0.00') and monthly_pkg > Decimal('0.00'):
+            max_allowed = _q2(monthly_pkg * (max_pct / Decimal('100.00')))
+            if new_amt > max_allowed and not (allow_limit_override and can_mgr):
+                raise ValidationError(
+                    f"قيمة السلفة ({new_amt:,.2f} ج.م) تتجاوز الحد المسموح ({max_pct:.0f}% من الراتب الشهري = {max_allowed:,.2f} ج.م)."
+                )
+
+        adv.amount = new_amt
+        adv.installments_count = new_inst
+        adv.monthly_installment = _q2(new_amt / Decimal(new_inst))
+        adv.remaining_amount = new_amt
+        adv.start_year = new_year
+        adv.start_month = new_month
+        adv.payout_mode = new_mode
+        if reason is not None:
+            adv.reason = (reason or '').strip()
+        adv.save(update_fields=[
+            'amount', 'installments_count', 'monthly_installment', 'remaining_amount',
+            'start_year', 'start_month', 'payout_mode', 'reason',
+        ])
+        if adv.installments.exists():
+            cls._build_installments(adv)
+
+        AuditLogService.log(
+            action_type='ADVANCE_UPDATED',
+            module='hr',
+            actor=actor,
+            record_id=adv.pk,
+            record_name=adv.advance_number,
+            previous_values=prev_vals,
+            new_values={
+                'amount': str(adv.amount),
+                'installments_count': adv.installments_count,
+                'start_year': adv.start_year,
+                'start_month': adv.start_month,
+                'payout_mode': adv.payout_mode,
+                'reason': adv.reason,
+            },
+            description=f"تعديل طلب السلفة المعلق {adv.advance_number} للموظف {adv.employee.full_name}",
+            request=request,
+        )
+        return adv
+
+    @classmethod
+    @transaction.atomic
+    def reverse_advance_disbursement(
+        cls,
+        advance: EmployeeAdvance,
+        *,
+        actor,
+        reason: str = '',
+        reversal_date: date = None,
+        request=None,
+    ) -> EmployeeAdvance:
+        """
+        Decision E: Audited reversal of a disbursed vault advance ONLY when:
+        - actor holds BOTH hr:advances/disburse AND hr:payroll/reverse within manage DataScope
+        - repaid_amount == 0 and no installment has been deducted or paid
+        - vault and GL transactions can be safely reversed atomically
+        """
+        if not (has_perm_or_admin(actor, 'hr:advances/disburse') and has_perm_or_admin(actor, 'hr:payroll/reverse')):
+            raise ValidationError("عكس السلفة المصروفة يتطلب صلاحية صرف السلف وصلاحية عكس المرتبات.")
+        clean_reason = (reason or '').strip()
+        if not clean_reason:
+            raise ValidationError("يجب كتابة سبب عكس صرف السلفة.")
+
+        adv = EmployeeAdvance.objects.select_for_update().select_related(
+            'employee', 'vault', 'vault_transaction', 'journal_entry'
+        ).get(pk=advance.pk)
+        if not can_user_access_object(actor, adv, 'manage'):
+            raise ValidationError("السلفة خارج نطاق الصلاحيات الخاص بك.")
+        if adv.status != 'disbursed' or adv.payout_mode != 'vault_disbursement':
+            raise ValidationError("يمكن عكس السلف المصروفة من الخزنة فقط قبل بدء أي سداد أو استقطاع.")
+        if adv.repaid_amount > Decimal('0.00'):
+            raise ValidationError("لا يمكن عكس سلفة تم سداد أو استقطاع جزء منها.")
+        if adv.installments.filter(
+            ~Q(status='pending') | Q(paid_amount__gt=Decimal('0.00')) | Q(payroll_entry__isnull=False)
+        ).exists():
+            raise ValidationError("لا يمكن عكس سلفة بها أقساط مستقطعة أو مرتبطة بكشف مرتبات.")
+        if not adv.vault_id:
+            raise ValidationError("لا توجد خزنة مرتبطة بهذه السلفة لعكس الحركة.")
+        if adv.vault_transaction_id and adv.vault_transaction.is_reversed:
+            raise ValidationError("تم عكس حركة الخزنة الخاصة بهذه السلفة بالفعل.")
+
+        rev_date = reversal_date or timezone.localdate()
+        FiscalPeriodService.assert_period_open(rev_date)
+
+        vault = Vault.objects.select_for_update().get(pk=adv.vault_id)
+        if not vault.is_active:
+            raise ValidationError("الخزنة المرتبطة بالسلفة غير مفعلة.")
+
+        prev_bal = vault.current_balance
+        vault.current_balance = _q2(prev_bal + adv.amount)
+        vault.save(update_fields=['current_balance'])
+        rev_vtx = VaultTransaction.objects.create(
+            vault=vault,
+            transaction_type='inflow',
+            previous_balance=prev_bal,
+            amount=adv.amount,
+            running_balance=vault.current_balance,
+            reference_type='employee_advance_reversal',
+            reference_id=adv.pk,
+            description=f"عكس صرف سلفة {adv.advance_number} - {adv.employee.full_name}: {clean_reason}",
+            created_by=actor,
+        )
+        if adv.vault_transaction_id:
+            orig_vtx = adv.vault_transaction
+            orig_vtx.is_reversed = True
+            orig_vtx.reversed_by = actor
+            orig_vtx.reversal_transaction = rev_vtx
+            orig_vtx.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
+
+        rev_je = None
+        if adv.journal_entry_id and adv.journal_entry.status == 'posted':
+            rev_je = AccountingPostingService.reverse_journal_entry(
+                adv.journal_entry,
+                user=actor,
+                reason=clean_reason,
+                reversal_date=rev_date,
+                request=request,
+            )
+
+        adv.installments.all().delete()
+        adv.status = 'cancelled'
+        adv.remaining_amount = Decimal('0.00')
+        adv.cancelled_by = actor
+        adv.cancelled_at = timezone.now()
+        adv.decision_notes = f"عكس صرف السلفة: {clean_reason}"
+        adv.save(update_fields=['status', 'remaining_amount', 'cancelled_by', 'cancelled_at', 'decision_notes'])
+
+        AuditLogService.log(
+            action_type='ADVANCE_REVERSED',
+            module='hr',
+            actor=actor,
+            record_id=adv.pk,
+            record_name=adv.advance_number,
+            previous_values={'status': 'disbursed', 'amount': str(adv.amount), 'vault': vault.name},
+            new_values={
+                'status': 'cancelled',
+                'reversal_vault_tx_id': rev_vtx.pk,
+                'reversal_journal': rev_je.entry_number if rev_je else None,
+            },
+            reason=clean_reason,
+            description=f"عكس صرف سلفة {adv.advance_number} للموظف {adv.employee.full_name} بمبلغ {adv.amount:,.2f} ج.م",
+            request=request,
+        )
+        return adv
+
+    @classmethod
+    @transaction.atomic
     def approve_and_disburse(
         cls,
         advance: EmployeeAdvance,
@@ -324,6 +520,8 @@ class EmployeeAdvanceService:
         request=None,
     ) -> EmployeeAdvance:
         adv = EmployeeAdvance.objects.select_for_update().select_related('employee').get(pk=advance.pk)
+        if actor and not can_user_access_object(actor, adv, 'manage'):
+            raise ValidationError("السلفة خارج نطاق الصلاحيات الخاص بك.")
         if adv.status not in ('pending', 'approved'):
             raise ValidationError("لا يمكن صرف هذه السلفة في حالتها الحالية.")
         if adv.payout_mode == 'payroll_only':
@@ -425,6 +623,8 @@ class EmployeeAdvanceService:
         request=None,
     ) -> EmployeeAdvance:
         adv = EmployeeAdvance.objects.select_for_update().select_related('employee').get(pk=advance.pk)
+        if actor and not can_user_access_object(actor, adv, 'manage'):
+            raise ValidationError("السلفة خارج نطاق الصلاحيات الخاص بك.")
         if adv.status not in ('disbursed', 'partially_repaid'):
             raise ValidationError("لا يمكن سداد سلفة غير مصروفة أو مسددة بالكامل.")
         amount = _q2(amount)
@@ -582,7 +782,7 @@ class PayrollService:
                 or Decimal('0.00')
             )
 
-            # Approved Penalties & Rewards for this payroll month (unlinked)
+            # Approved Penalties, Rewards & Allowances for this payroll month (unlinked)
             period_adjs = list(
                 EmployeeAdjustment.objects.select_for_update().filter(
                     employee=emp,
@@ -593,6 +793,7 @@ class PayrollService:
                 )
             )
             rewards_amt = sum((a.amount for a in period_adjs if a.adjustment_type == 'reward'), Decimal('0.00'))
+            allowances_adj_amt = sum((a.amount for a in period_adjs if a.adjustment_type == 'allowance'), Decimal('0.00'))
             penalties_amt = sum((a.amount for a in period_adjs if a.adjustment_type == 'penalty'), Decimal('0.00'))
 
             # Confirmed Sales Target Incentives for this payroll month (unlinked)
@@ -640,7 +841,9 @@ class PayrollService:
                 payroll_run=run,
                 employee=emp,
                 basic_salary=emp.basic_salary,
-                allowances=emp.default_allowances,
+                fixed_allowances_amount=_q2(emp.default_allowances),
+                allowance_adjustments_amount=_q2(allowances_adj_amt),
+                allowances=_q2(emp.default_allowances + allowances_adj_amt),
                 overtime=Decimal('0.00'),
                 rewards_amount=_q2(rewards_amt),
                 target_incentives_amount=_q2(incentives_amt),
@@ -672,12 +875,28 @@ class PayrollService:
                 EmployeeIncentiveAward.objects.filter(pk__in=[aw.pk for aw in period_awards]).update(payroll_entry=entry)
 
         cls._refresh_run_totals(run)
+        AuditLogService.log(
+            action_type='PAYROLL_DRAFT_GENERATED',
+            module='hr',
+            actor=actor,
+            record_id=run.pk,
+            record_name=run.run_code,
+            new_values={
+                'year': run.year,
+                'month': run.month,
+                'total_gross': str(run.total_gross),
+                'total_deductions': str(run.total_deductions),
+                'total_net': str(run.total_net),
+            },
+            description=f"إنشاء مسودة كشف مرتبات {run.run_code} ({run.year}-{run.month:02d})",
+            request=request,
+        )
         return run
 
     @classmethod
     @transaction.atomic
-    def sync_draft_run(cls, run: PayrollRun, *, actor) -> PayrollRun:
-        """Re-syncs newly approved Adjustments, confirmed Target Incentives, and due Advance Installments into a DRAFT run."""
+    def sync_draft_run(cls, run: PayrollRun, *, actor, request=None) -> PayrollRun:
+        """Re-syncs newly approved Adjustments (rewards, allowances, penalties), confirmed Target Incentives, and due Advance Installments into a DRAFT run."""
         run = PayrollRun.objects.select_for_update().get(pk=run.pk)
         if run.status != 'draft':
             raise ValidationError("يمكن تحديث المسودة فقط قبل اعتماد كشف المرتبات.")
@@ -699,6 +918,7 @@ class PayrollService:
 
             all_adjs = list(entry.adjustments.filter(status='approved'))
             entry.rewards_amount = _q2(sum((a.amount for a in all_adjs if a.adjustment_type == 'reward'), Decimal('0.00')))
+            entry.allowance_adjustments_amount = _q2(sum((a.amount for a in all_adjs if a.adjustment_type == 'allowance'), Decimal('0.00')))
             entry.penalties_amount = _q2(sum((a.amount for a in all_adjs if a.adjustment_type == 'penalty'), Decimal('0.00')))
 
             # Attach any newly confirmed unlinked incentive awards for this month
@@ -733,20 +953,40 @@ class PayrollService:
                 or Decimal('0.00')
             )
             entry.advance_deduction = _q2(due_adv)
+            entry.allowances = _q2((entry.fixed_allowances_amount or Decimal('0.00')) + entry.allowance_adjustments_amount)
             entry.incentives_bonuses = _q2(entry.rewards_amount + entry.target_incentives_amount + entry.manual_bonuses_amount)
             entry.other_deductions = _q2(entry.penalties_amount + entry.absence_unpaid_deduction_amount + entry.manual_deductions_amount)
             entry.recalculate_totals()
             entry.save()
 
         cls._refresh_run_totals(run)
+        AuditLogService.log(
+            action_type='PAYROLL_DRAFT_SYNCED',
+            module='hr',
+            actor=actor,
+            record_id=run.pk,
+            record_name=run.run_code,
+            new_values={'total_gross': str(run.total_gross), 'total_net': str(run.total_net)},
+            description=f"مزامنة مسودة كشف المرتبات {run.run_code} مع أحدث البدلات والجزاءات والمكافآت والحوافز والسلف",
+            request=request,
+        )
         return run
 
     @classmethod
     @transaction.atomic
-    def update_payroll_entry(cls, entry: PayrollEntry, *, actor, **updates) -> PayrollEntry:
-        entry = PayrollEntry.objects.select_for_update().select_related('payroll_run').get(pk=entry.pk)
+    def update_payroll_entry(cls, entry: PayrollEntry, *, actor, request=None, **updates) -> PayrollEntry:
+        entry = PayrollEntry.objects.select_for_update().select_related('payroll_run', 'employee').get(pk=entry.pk)
         if entry.payroll_run.status != 'draft':
             raise ValidationError("لا يمكن تعديل قسيمة راتب بعد اعتماد كشف المرتبات.")
+
+        prev_snapshot = {
+            'basic_salary': str(entry.basic_salary),
+            'allowances': str(entry.allowances),
+            'overtime': str(entry.overtime),
+            'incentives_bonuses': str(entry.incentives_bonuses),
+            'other_deductions': str(entry.other_deductions),
+            'net_salary': str(entry.net_salary),
+        }
 
         editable_decimal_fields = {
             'basic_salary', 'allowances', 'overtime', 'incentives_bonuses',
@@ -762,7 +1002,10 @@ class PayrollService:
             elif k in ('payout_method', 'payout_reference', 'notes'):
                 setattr(entry, k, v)
 
-        # Keep manual breakdown fields in sync so sync_draft_run() never overwrites manual edits
+        # Keep manual/fixed breakdown fields in sync so sync_draft_run() never overwrites manual edits
+        if 'allowances' in updates:
+            auto_allowances = _q2(entry.allowance_adjustments_amount or Decimal('0.00'))
+            entry.fixed_allowances_amount = max(Decimal('0.00'), _q2(entry.allowances - auto_allowances))
         if 'incentives_bonuses' in updates:
             auto_bonuses = _q2((entry.rewards_amount or Decimal('0.00')) + (entry.target_incentives_amount or Decimal('0.00')))
             entry.manual_bonuses_amount = max(Decimal('0.00'), _q2(entry.incentives_bonuses - auto_bonuses))
@@ -775,6 +1018,24 @@ class PayrollService:
             raise ValidationError(f"صافي راتب الموظف ({entry.employee.full_name}) لا يمكن أن يكون سالباً.")
         entry.save()
         cls._refresh_run_totals(entry.payroll_run)
+        AuditLogService.log(
+            action_type='PAYROLL_ENTRY_UPDATED',
+            module='hr',
+            actor=actor,
+            record_id=entry.pk,
+            record_name=f"{entry.payroll_run.run_code}-{entry.employee.employee_code}",
+            previous_values=prev_snapshot,
+            new_values={
+                'basic_salary': str(entry.basic_salary),
+                'allowances': str(entry.allowances),
+                'overtime': str(entry.overtime),
+                'incentives_bonuses': str(entry.incentives_bonuses),
+                'other_deductions': str(entry.other_deductions),
+                'net_salary': str(entry.net_salary),
+            },
+            description=f"تعديل مسودة قسيمة راتب {entry.employee.full_name} في الكشف {entry.payroll_run.run_code}",
+            request=request,
+        )
         return entry
 
     @classmethod
@@ -791,6 +1052,8 @@ class PayrollService:
         Guarantees exact double-entry balance and zero double-counting.
         """
         run = PayrollRun.objects.select_for_update().get(pk=run.pk)
+        if actor and not can_user_access_object(actor, run, 'manage'):
+            raise ValidationError("كشف المرتبات خارج نطاق الصلاحيات الخاص بك.")
         if run.status not in ('draft', 'submitted'):
             raise ValidationError("يمكن اعتماد كشوف المرتبات في حالة المسودة أو المقدمة للاعتماد فقط.")
 
@@ -1017,6 +1280,8 @@ class PayrollService:
     ) -> PayrollDisbursement:
         entry = PayrollEntry.objects.select_for_update().select_related('payroll_run', 'employee').get(pk=entry.pk)
         run = PayrollRun.objects.select_for_update().get(pk=entry.payroll_run_id)
+        if actor and not (can_user_access_object(actor, run, 'manage') and can_user_access_object(actor, entry, 'manage')):
+            raise ValidationError("قسيمة الراتب خارج نطاق الصلاحيات الخاص بك.")
         if run.status not in ('approved', 'partially_paid'):
             raise ValidationError("يجب اعتماد كشف المرتبات قبل الصرف.")
 
@@ -1125,6 +1390,8 @@ class PayrollService:
     @transaction.atomic
     def reverse_disbursement(cls, disb: PayrollDisbursement, *, actor, reason: str = '', reversal_date: date = None, request=None) -> PayrollDisbursement:
         disb = PayrollDisbursement.objects.select_for_update().select_related('payroll_entry', 'payroll_entry__payroll_run', 'vault').get(pk=disb.pk)
+        if actor and not (can_user_access_object(actor, disb.payroll_entry.payroll_run, 'manage') and can_user_access_object(actor, disb, 'manage')):
+            raise ValidationError("سند صرف الراتب خارج نطاق الصلاحيات الخاص بك.")
         if disb.is_reversed:
             raise ValidationError("سند صرف الراتب معكوس بالفعل.")
         rev_date = reversal_date or max(timezone.localdate(), disb.payment_date)
@@ -1190,6 +1457,8 @@ class PayrollService:
     @transaction.atomic
     def reverse_payroll_run(cls, run: PayrollRun, *, actor, reason: str = '', reversal_date: date = None, request=None) -> PayrollRun:
         run = PayrollRun.objects.select_for_update().get(pk=run.pk)
+        if actor and not can_user_access_object(actor, run, 'manage'):
+            raise ValidationError("كشف المرتبات خارج نطاق الصلاحيات الخاص بك.")
         if run.status == 'reversed':
             raise ValidationError("كشف المرتبات معكوس بالفعل.")
         if PayrollDisbursement.objects.filter(payroll_entry__payroll_run=run, is_reversed=False).exists():
@@ -1267,6 +1536,112 @@ class PayrollService:
             reason=reason,
             new_values={'status': 'reversed'},
             description=f"عكس كشف المرتبات {run.run_code}",
+            request=request,
+        )
+        return run
+
+    @classmethod
+    @transaction.atomic
+    def delete_draft_run(cls, run: PayrollRun, *, actor, reason: str = '', request=None) -> dict:
+        if not has_perm_or_admin(actor, 'hr:payroll/prepare'):
+            raise ValidationError("ليس لديك صلاحية حذف مسودة كشف المرتبات.")
+        run = PayrollRun.objects.select_for_update().get(pk=run.pk)
+        if not can_user_access_object(actor, run, 'manage'):
+            raise ValidationError("كشف المرتبات خارج نطاق الصلاحيات الخاص بك.")
+        if run.status != 'draft':
+            raise ValidationError("يمكن حذف كشوف المرتبات في حالة المسودة فقط؛ استخدم خيار عكس الكشف للكشوف المعتمدة.")
+        if run.accrual_journal_entry_id is not None:
+            raise ValidationError("لا يمكن حذف كشف مرتبات مرتبط بقيد محاسبي.")
+        if PayrollDisbursement.objects.filter(payroll_entry__payroll_run=run).exists():
+            raise ValidationError("لا يمكن حذف كشف مرتبات يحتوي على سندات صرف.")
+
+        entry_ids = list(run.entries.values_list('pk', flat=True))
+        if entry_ids:
+            EmployeeAdjustment.objects.filter(payroll_entry_id__in=entry_ids).update(payroll_entry=None)
+            EmployeeIncentiveAward.objects.filter(payroll_entry_id__in=entry_ids).update(payroll_entry=None)
+
+        snapshot = {
+            'id': run.pk,
+            'run_code': run.run_code,
+            'year': run.year,
+            'month': run.month,
+            'entries_count': len(entry_ids),
+            'total_gross': str(run.total_gross),
+            'total_net': str(run.total_net),
+        }
+        run_pk = run.pk
+        run_code = run.run_code
+        run.delete()
+
+        AuditLogService.log(
+            action_type='PAYROLL_DRAFT_DELETED',
+            module='hr',
+            actor=actor,
+            record_id=run_pk,
+            record_name=run_code,
+            previous_values=snapshot,
+            reason=(reason or '').strip(),
+            description=f"حذف مسودة كشف المرتبات {run_code} وفك ربط الحركات المرتبطة بها",
+            request=request,
+        )
+        return snapshot
+
+    @classmethod
+    @transaction.atomic
+    def update_draft_run_notes(cls, run: PayrollRun, *, notes: str, actor, request=None) -> PayrollRun:
+        if not has_perm_or_admin(actor, 'hr:payroll/prepare'):
+            raise ValidationError("ليس لديك صلاحية تعديل مسودة كشف المرتبات.")
+        run = PayrollRun.objects.select_for_update().get(pk=run.pk)
+        if not can_user_access_object(actor, run, 'manage'):
+            raise ValidationError("كشف المرتبات خارج نطاق الصلاحيات الخاص بك.")
+        if run.status != 'draft':
+            raise ValidationError("يمكن تعديل ملاحظات الكشف في حالة المسودة فقط.")
+        prev_notes = run.notes
+        run.notes = (notes or '').strip()
+        run.save(update_fields=['notes', 'updated_at'])
+        AuditLogService.log(
+            action_type='PAYROLL_DRAFT_SYNCED',
+            module='hr',
+            actor=actor,
+            record_id=run.pk,
+            record_name=run.run_code,
+            previous_values={'notes': prev_notes},
+            new_values={'notes': run.notes},
+            description=f"تحديث ملاحظات مسودة كشف المرتبات {run.run_code}",
+            request=request,
+        )
+        return run
+
+    @classmethod
+    @transaction.atomic
+    def remove_draft_entry(cls, entry: PayrollEntry, *, actor, request=None) -> PayrollRun:
+        if not has_perm_or_admin(actor, 'hr:payroll/prepare'):
+            raise ValidationError("ليس لديك صلاحية تعديل مسودة كشف المرتبات.")
+        entry = PayrollEntry.objects.select_for_update().select_related('payroll_run', 'employee').get(pk=entry.pk)
+        run = PayrollRun.objects.select_for_update().get(pk=entry.payroll_run_id)
+        if not (can_user_access_object(actor, run, 'manage') and can_user_access_object(actor, entry, 'manage')):
+            raise ValidationError("قسيمة الراتب خارج نطاق الصلاحيات الخاص بك.")
+        if run.status != 'draft':
+            raise ValidationError("يمكن استبعاد موظف من كشف المرتبات في حالة المسودة فقط.")
+        if entry.disbursements.exists():
+            raise ValidationError("لا يمكن استبعاد قسيمة مرتبطة بسندات صرف.")
+
+        emp_name = entry.employee.full_name
+        emp_code = entry.employee.employee_code
+        entry_pk = entry.pk
+        entry.adjustments.update(payroll_entry=None)
+        entry.incentive_awards.update(payroll_entry=None)
+        entry.delete()
+        cls._refresh_run_totals(run)
+
+        AuditLogService.log(
+            action_type='PAYROLL_ENTRY_UPDATED',
+            module='hr',
+            actor=actor,
+            record_id=entry_pk,
+            record_name=f"{run.run_code}-{emp_code}",
+            previous_values={'employee': emp_code, 'removed_from_draft': True},
+            description=f"استبعاد الموظف {emp_name} من مسودة كشف المرتبات {run.run_code}",
             request=request,
         )
         return run

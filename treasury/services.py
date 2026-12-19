@@ -1500,6 +1500,7 @@ class TreasuryService:
             'revenue_voucher_reversal',
             'payroll_payment_reversal',
             'payroll_custody_offset_reversal',
+            'employee_advance_reversal',
         ):
             raise ValidationError("لا يمكن عكس حركة تسوية / عكس سابقة.")
 

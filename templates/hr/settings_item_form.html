@@ -122,14 +122,15 @@
 
       {% elif entity == 'holidays' %}
       <input type="hidden" name="section" value="holiday_save">
+      {% if obj %}<input type="hidden" name="holiday_id" value="{{ obj.pk }}">{% endif %}
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم العطلة الرسمية <span class="text-rose-500">*</span></label>
-          <input type="text" name="name" value="{{ obj.name|default:'' }}" required placeholder="مثال: عيد الفطر المبارك" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+          <input type="text" name="name" value="{% if form_data %}{{ form_data.name|default:'' }}{% else %}{{ obj.name|default:'' }}{% endif %}" required placeholder="مثال: عيد الفطر المبارك" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">التاريخ <span class="text-rose-500">*</span></label>
-          <input type="date" name="date" value="{% if obj %}{{ obj.date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+          <input type="date" name="date" value="{% if form_data %}{{ form_data.date|default:'' }}{% elif obj %}{{ obj.date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
         </div>
       </div>
 
@@ -155,7 +156,11 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">ساعات العمل القياسية</label>
-          <input type="number" step="0.25" min="1" max="24" name="standard_work_hours" value="{{ obj.standard_work_hours|unlocalize|default:'8.00' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" step="0.25" min="1" max="24" name="standard_work_hours" value="{% if form_data %}{{ form_data.standard_work_hours|default:'8.00' }}{% else %}{{ obj.standard_work_hours|unlocalize|default:'8.00' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأدنى لنصف يوم (ساعات)</label>
+          <input type="number" step="0.25" min="0.5" max="24" name="min_half_day_hours" value="{% if form_data %}{{ form_data.min_half_day_hours|default:'4.00' }}{% else %}{{ obj.min_half_day_hours|unlocalize|default:'4.00' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">سماح التأخير (دقائق)</label>
@@ -191,11 +196,11 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">كود الفرع <span class="text-rose-500">*</span></label>
-          <input type="text" name="code" value="{{ obj.code|default:'' }}" required placeholder="HQ-CAIRO" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="text" name="code" value="{% if form_data %}{{ form_data.code|default:'' }}{% else %}{{ obj.code|default:'' }}{% endif %}" required placeholder="HQ-CAIRO" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الفرع <span class="text-rose-500">*</span></label>
-          <input type="text" name="name" value="{{ obj.name|default:'' }}" required placeholder="المقر الرئيسي" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+          <input type="text" name="name" value="{% if form_data %}{{ form_data.name|default:'' }}{% else %}{{ obj.name|default:'' }}{% endif %}" required placeholder="المقر الرئيسي" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">المحافظة</label>
@@ -213,11 +218,11 @@
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">العنوان</label>
-          <input type="text" name="address" id="br-address" value="{{ obj.address|default:'' }}" placeholder="ابحث على الخريطة أو أدخل العنوان" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+          <input type="text" name="address" id="br-address" value="{% if form_data %}{{ form_data.address|default:'' }}{% else %}{{ obj.address|default:'' }}{% endif %}" placeholder="ابحث على الخريطة أو أدخل العنوان" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">نطاق GPS (متر)</label>
-          <input type="number" min="10" name="gps_tolerance_meters" value="{{ obj.gps_tolerance_meters|unlocalize|default:'' }}" placeholder="افتراضي: {{ hr_cfg.default_attendance_gps_tolerance_m }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" min="10" name="gps_tolerance_meters" value="{% if form_data %}{{ form_data.gps_tolerance_meters|default:'' }}{% else %}{{ obj.gps_tolerance_meters|unlocalize|default:'' }}{% endif %}" placeholder="افتراضي: {{ hr_cfg.default_attendance_gps_tolerance_m }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
       </div>
       <div>
@@ -263,6 +268,68 @@
         <input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600">
         <span>نشط</span>
       </label>
+      {% elif entity == 'administrations' %}
+      <input type="hidden" name="section" value="administration_save">
+      {% if obj %}<input type="hidden" name="adm_id" value="{{ obj.pk }}">{% endif %}
+      <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">كود الإدارة <span class="text-rose-500">*</span></label>
+          <input type="text" name="code" value="{% if form_data %}{{ form_data.code|default:'' }}{% else %}{{ obj.code|default:'' }}{% endif %}" required dir="ltr" placeholder="ADM-SALES" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الإدارة <span class="text-rose-500">*</span></label>
+          <input type="text" name="name" value="{% if form_data %}{{ form_data.name|default:'' }}{% else %}{{ obj.name|default:'' }}{% endif %}" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الترتيب</label>
+          <input type="number" min="0" name="display_order" value="{% if form_data %}{{ form_data.display_order|default:'0' }}{% else %}{{ obj.display_order|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+      </div>
+      <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer"><input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مفعلة</label>
+
+      {% elif entity == 'departments' %}
+      <input type="hidden" name="section" value="department_save">
+      {% if obj %}<input type="hidden" name="dept_id" value="{{ obj.pk }}">{% endif %}
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الإدارة <span class="text-rose-500">*</span></label>
+          <select name="administration" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium">
+            {% for a in administrations %}<option value="{{ a.pk }}" {% if form_data and form_data.administration == a.pk|stringformat:'s' %}selected{% elif obj and obj.administration_id == a.pk %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">كود القسم <span class="text-rose-500">*</span></label>
+          <input type="text" name="code" value="{% if form_data %}{{ form_data.code|default:'' }}{% else %}{{ obj.code|default:'' }}{% endif %}" required dir="ltr" placeholder="DEPT-FIELD" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم القسم <span class="text-rose-500">*</span></label>
+          <input type="text" name="name" value="{% if form_data %}{{ form_data.name|default:'' }}{% else %}{{ obj.name|default:'' }}{% endif %}" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الترتيب</label>
+          <input type="number" min="0" name="display_order" value="{% if form_data %}{{ form_data.display_order|default:'0' }}{% else %}{{ obj.display_order|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+      </div>
+      <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer"><input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مفعل</label>
+
+      {% elif entity == 'job_titles' %}
+      <input type="hidden" name="section" value="job_title_save">
+      {% if obj %}<input type="hidden" name="jt_id" value="{{ obj.pk }}">{% endif %}
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">المسمى الوظيفي <span class="text-rose-500">*</span></label>
+          <input type="text" name="title" value="{% if form_data %}{{ form_data.title|default:'' }}{% else %}{{ obj.title|default:'' }}{% endif %}" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">المسمى بالإنجليزية</label>
+          <input type="text" name="title_en" value="{% if form_data %}{{ form_data.title_en|default:'' }}{% else %}{{ obj.title_en|default:'' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">التخصص الوظيفي</label>
+          <input type="text" name="job_family" value="{% if form_data %}{{ form_data.job_family|default:'' }}{% else %}{{ obj.job_family|default:'' }}{% endif %}" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium">
+        </div>
+      </div>
+      <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer"><input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مفعل</label>
       {% endif %}
 
       <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">

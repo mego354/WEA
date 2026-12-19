@@ -95,6 +95,11 @@
           <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if adv.status == 'repaid' %}bg-emerald-50 text-emerald-700{% elif adv.status == 'pending' %}bg-amber-50 text-amber-700{% elif adv.status == 'approved' %}bg-indigo-50 text-indigo-700{% elif adv.status in 'rejected,cancelled' %}bg-rose-50 text-rose-700{% else %}bg-sky-50 text-sky-700{% endif %}">{{ adv.get_status_display }}</span></td>
           <td class="p-3">
             <div class="flex flex-wrap items-center gap-1">
+              {% if adv.status == 'pending' %}
+                {% if can_approve or can_create and adv.created_by_id == request.user.pk or can_create and adv.employee.user_id == request.user.pk %}
+                <a href="{% url 'hr_advance_edit' adv.pk %}" class="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded text-[11px] font-bold">تعديل</a>
+                {% endif %}
+              {% endif %}
               {% if adv.status == 'pending' and can_approve %}
               <form method="post" action="{% url 'hr_advance_action' adv.pk 'approve' %}" class="inline">{% csrf_token %}<button class="px-2.5 py-1 bg-emerald-600 text-white rounded text-[11px] font-bold">اعتماد</button></form>
               <form method="post" action="{% url 'hr_advance_action' adv.pk 'reject' %}" class="inline">{% csrf_token %}<button class="px-2.5 py-1 bg-rose-50 text-rose-700 rounded text-[11px] font-bold">رفض</button></form>
@@ -113,8 +118,13 @@
                 <button class="px-2.5 py-1 bg-sky-600 text-white rounded text-[11px] font-bold">سداد نقدي</button>
               </form>
               {% endif %}
-              {% if adv.status in 'pending,approved' and can_approve %}
-              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 border border-slate-200 text-slate-500 rounded text-[11px] hover:text-rose-600">إلغاء</button>
+              {% if adv.status == 'disbursed' and adv.payout_mode == 'vault_disbursement' and adv.repaid_amount == 0 and can_reverse %}
+              <button type="button" onclick="openAdvanceReverseModal('{% url 'hr_advance_reverse' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}')" class="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-[11px] font-bold">عكس الصرف</button>
+              {% endif %}
+              {% if adv.status == 'pending' or adv.status == 'approved' %}
+                {% if can_approve or adv.status == 'pending' and adv.created_by_id == request.user.pk %}
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 border border-slate-200 text-slate-500 rounded text-[11px] hover:text-rose-600">إلغاء</button>
+                {% endif %}
               {% endif %}
             </div>
           </td>
@@ -139,15 +149,72 @@
         <span>المبلغ: <strong dir="ltr">{{ adv.amount|floatformat:2 }}</strong></span>
         <span class="text-rose-600 font-bold">المتبقي: <span dir="ltr">{{ adv.remaining_amount|floatformat:2 }}</span></span>
       </div>
-      {% if adv.status == 'pending' and can_approve %}
-      <div class="flex gap-1.5 pt-1 border-t border-slate-100">
+      <div class="flex flex-wrap gap-1.5 pt-1.5 border-t border-slate-100">
+        {% if adv.status == 'pending' %}
+          {% if can_approve or can_create and adv.created_by_id == request.user.pk or can_create and adv.employee.user_id == request.user.pk %}
+          <a href="{% url 'hr_advance_edit' adv.pk %}" class="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg font-bold">تعديل</a>
+          {% endif %}
+        {% endif %}
+        {% if adv.status == 'pending' and can_approve %}
         <form method="post" action="{% url 'hr_advance_action' adv.pk 'approve' %}">{% csrf_token %}<button class="px-2.5 py-1 bg-emerald-600 text-white rounded-lg font-bold">اعتماد</button></form>
         <form method="post" action="{% url 'hr_advance_action' adv.pk 'reject' %}">{% csrf_token %}<button class="px-2.5 py-1 bg-rose-50 text-rose-700 rounded-lg font-bold">رفض</button></form>
+        {% endif %}
+        {% if adv.status == 'approved' and adv.payout_mode == 'vault_disbursement' and can_disburse %}
+        <form method="post" action="{% url 'hr_advance_disburse' adv.pk %}" class="w-full flex flex-wrap items-center gap-1.5 pt-1">
+          {% csrf_token %}
+          <select name="vault" required class="flex-1 h-8 border rounded-lg px-2 text-[11px]">{% for v in vaults %}<option value="{{ v.id }}">{{ v.name }}</option>{% endfor %}</select>
+          <button class="px-2.5 py-1 bg-brand-600 text-white rounded-lg font-bold">صرف من الخزينة</button>
+        </form>
+        {% elif adv.status in 'disbursed,partially_repaid' and can_disburse and adv.remaining_amount > 0 %}
+        <form method="post" action="{% url 'hr_advance_repay' adv.pk %}" class="w-full flex flex-wrap items-center gap-1.5 pt-1">
+          {% csrf_token %}
+          <select name="vault" required class="flex-1 h-8 border rounded-lg px-2 text-[11px]">{% for v in vaults %}<option value="{{ v.id }}">{{ v.name }}</option>{% endfor %}</select>
+          <input type="number" step="0.01" min="0.01" max="{{ adv.remaining_amount|unlocalize }}" name="amount" value="{{ adv.remaining_amount|unlocalize }}" required class="h-8 w-24 border rounded-lg px-2 text-[11px] font-mono" dir="ltr">
+          <button class="px-2.5 py-1 bg-sky-600 text-white rounded-lg font-bold">سداد</button>
+        </form>
+        {% endif %}
+        {% if adv.status == 'disbursed' and adv.payout_mode == 'vault_disbursement' and adv.repaid_amount == 0 and can_reverse %}
+        <button type="button" onclick="openAdvanceReverseModal('{% url 'hr_advance_reverse' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}')" class="px-2.5 py-1 bg-rose-600 text-white rounded-lg font-bold">عكس الصرف</button>
+        {% endif %}
+        {% if adv.status == 'pending' or adv.status == 'approved' %}
+          {% if can_approve or adv.status == 'pending' and adv.created_by_id == request.user.pk %}
+          <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-2.5 py-1 border border-slate-200 text-slate-600 rounded-lg font-bold">إلغاء</button>
+          {% endif %}
+        {% endif %}
       </div>
-      {% endif %}
     </div>
     {% endfor %}
   </div>
   {% include 'components/pagination.html' %}
 </div>
+
+{% if can_reverse %}
+<div id="advanceReverseModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-rose-700">تأكيد عكس صرف سلفة موظف</h3>
+      <button type="button" onclick="document.getElementById('advanceReverseModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+    </div>
+    <p id="advRevSummary" class="text-slate-600 leading-relaxed"></p>
+    <form method="post" id="advRevForm" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="mat-like-label">سبب العكس <span class="text-rose-500">*</span></label>
+        <input type="text" name="reason" required placeholder="اذكر سبب عكس صرف السلفة..." class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('advanceReverseModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تأكيد العكس</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function openAdvanceReverseModal(actionUrl, advNumber, amount) {
+  document.getElementById('advRevForm').action = actionUrl;
+  document.getElementById('advRevSummary').textContent = 'سيتم عكس صرف السلفة (' + advNumber + ') بقيمة ' + amount + ' ج.م وإعادة المبلغ إلى الخزنة وعكس القيد المحاسبي المرتبط (متاح فقط لعدم وجود سداد أو استقطاع).';
+  document.getElementById('advanceReverseModal').classList.remove('hidden');
+}
+</script>
+{% endif %}
 {% endblock %}

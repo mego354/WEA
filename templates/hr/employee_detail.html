@@ -152,9 +152,12 @@
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <div class="p-3 font-bold text-xs border-b bg-slate-50/70 flex items-center justify-between gap-2">
         <span>جدول العمل الحالي وسجل التعيينات</span>
-        {% if can_edit_emp %}
-        <button type="button" onclick="document.getElementById('assignScheduleModal').classList.remove('hidden')" class="px-2.5 py-1 rounded-lg bg-brand-600 text-white text-[11px] font-bold hover:bg-brand-700">تعيين / تغيير الجدول</button>
-        {% endif %}
+        <div class="flex items-center gap-1.5">
+          {% if can_edit_emp %}
+          <button type="button" onclick="document.getElementById('assignBranchesGpsModal').classList.remove('hidden')" class="px-2.5 py-1 rounded-lg border border-slate-200 bg-white text-slate-700 text-[11px] font-bold hover:bg-slate-50">فروع الحضور وGPS</button>
+          <button type="button" onclick="document.getElementById('assignScheduleModal').classList.remove('hidden')" class="px-2.5 py-1 rounded-lg bg-brand-600 text-white text-[11px] font-bold hover:bg-brand-700">تعيين / تغيير الجدول</button>
+          {% endif %}
+        </div>
       </div>
       <div class="p-3 border-b border-slate-100 text-xs flex flex-wrap items-center gap-2">
         <span class="text-slate-500">الجدول الحالي:</span>
@@ -166,7 +169,7 @@
         {% endif %}
       </div>
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5 whitespace-nowrap">الجدول</th><th class="p-2.5 whitespace-nowrap">من تاريخ</th><th class="p-2.5 whitespace-nowrap">إلى تاريخ</th><th class="p-2.5 min-w-[200px]">السبب</th></tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5 whitespace-nowrap">الجدول</th><th class="p-2.5 whitespace-nowrap">من تاريخ</th><th class="p-2.5 whitespace-nowrap">إلى تاريخ</th><th class="p-2.5 min-w-[200px]">السبب</th>{% if can_edit_emp %}<th class="p-2.5 text-center whitespace-nowrap">إجراء</th>{% endif %}</tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for sh in schedule_history %}
           <tr>
@@ -174,8 +177,17 @@
             <td class="p-2.5 font-mono whitespace-nowrap align-top" dir="ltr">{{ sh.effective_from|date:'Y-m-d' }}</td>
             <td class="p-2.5 font-mono whitespace-nowrap align-top" dir="ltr">{% if sh.effective_to %}{{ sh.effective_to|date:'Y-m-d' }}{% else %}<span class="text-emerald-600 font-sans font-bold">مستمر</span>{% endif %}</td>
             <td class="p-2.5 text-slate-600 min-w-[200px] whitespace-normal break-words leading-relaxed align-top">{{ sh.reason|default:'-' }}</td>
+            {% if can_edit_emp %}
+            <td class="p-2.5 text-center whitespace-nowrap">
+              {% if sh.effective_from > today %}
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_employee_schedule_history_delete' emp.pk sh.pk %}', title: 'إلغاء تعيين جدول مستقبلي', itemName: '{{ sh.schedule.name|escapejs }}', message: 'هل أنت متأكد من إلغاء تعيين جدول العمل المستقبلي ({{ sh.schedule.name|escapejs }})؟', submitText: 'إلغاء التعيين'})" class="px-2 py-1 rounded-lg border border-rose-200 text-rose-600 text-[11px] font-bold hover:bg-rose-50">حذف</button>
+              {% else %}
+              <span class="text-[10px] text-slate-400">—</span>
+              {% endif %}
+            </td>
+            {% endif %}
           </tr>
-          {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تعيينات جداول عمل مسجلة</td></tr>{% endfor %}
+          {% empty %}<tr><td colspan="{% if can_edit_emp %}5{% else %}4{% endif %}" class="p-4 text-center text-slate-400">لا توجد تعيينات جداول عمل مسجلة</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
@@ -228,7 +240,7 @@
     </div>
     <div class="overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">النوع</th><th class="p-2.5">العنوان / الملف</th><th class="p-2.5">الإصدار</th><th class="p-2.5">الانتهاء</th><th class="p-2.5">ملاحظات</th><th class="p-2.5">تحميل</th></tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">النوع</th><th class="p-2.5">العنوان / الملف</th><th class="p-2.5">الإصدار</th><th class="p-2.5">الانتهاء</th><th class="p-2.5">ملاحظات</th><th class="p-2.5">إجراءات</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for doc in documents %}
           <tr>
@@ -237,7 +249,25 @@
             <td class="p-2.5 font-mono whitespace-nowrap" dir="ltr">{% if doc.issue_date %}{{ doc.issue_date|date:'Y-m-d' }}{% else %}-{% endif %}</td>
             <td class="p-2.5 font-mono whitespace-nowrap" dir="ltr">{% if doc.expiry_date %}{{ doc.expiry_date|date:'Y-m-d' }}{% else %}-{% endif %}</td>
             <td class="p-2.5 text-slate-600 max-w-xs truncate" title="{{ doc.notes|default:'' }}">{{ doc.notes|default:'-' }}</td>
-            <td class="p-2.5 whitespace-nowrap"><a href="{% url 'hr_employee_document_download' doc.id %}" class="text-brand-600 font-bold hover:underline">تحميل</a></td>
+            <td class="p-2.5 whitespace-nowrap">
+              <div class="inline-flex items-center gap-2">
+                <a href="{% url 'hr_employee_document_download' doc.id %}" class="text-brand-600 font-bold hover:underline">تحميل</a>
+                {% if can_manage_docs %}
+                <button type="button"
+                        onclick="openEditEmployeeDocumentModal(this)"
+                        data-action="{% url 'hr_employee_document_edit' emp.pk doc.pk %}"
+                        data-type="{{ doc.document_type }}"
+                        data-title="{{ doc.title|default:'' }}"
+                        data-issue-date="{% if doc.issue_date %}{{ doc.issue_date|date:'Y-m-d' }}{% endif %}"
+                        data-expiry-date="{% if doc.expiry_date %}{{ doc.expiry_date|date:'Y-m-d' }}{% endif %}"
+                        data-notes="{{ doc.notes|default:'' }}"
+                        class="text-slate-600 font-bold hover:text-brand-600">تعديل</button>
+                <button type="button"
+                        onclick="showConfirmDeleteModal({action: '{% url 'hr_employee_document_archive' emp.pk doc.pk %}', title: 'أرشفة مستند موظف', itemName: '{{ doc.title|default:doc.original_filename|default:"مستند"|escapejs }}', message: 'تأكيد أرشفة المستند؟ سيُخفى من القائمة الحالية مع الاحتفاظ به في سجل التدقيق.', submitText: 'أرشفة'})"
+                        class="text-rose-600 font-bold hover:underline">أرشفة</button>
+                {% endif %}
+              </div>
+            </td>
           </tr>
           {% empty %}<tr><td colspan="6" class="p-4 text-center text-slate-400">لا توجد مستندات</td></tr>{% endfor %}
         </tbody>
@@ -252,7 +282,7 @@
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل الحضور والانصراف (مع لقطة الفرع وحالة GPS)</div>
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">الحضور</th><th class="p-2.5">الانصراف</th><th class="p-2.5">فرع الحضور / GPS</th><th class="p-2.5">GPS الانصراف</th><th class="p-2.5">تأخير</th><th class="p-2.5">الحالة</th></tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">الحضور</th><th class="p-2.5">الانصراف</th><th class="p-2.5">فرع الحضور / GPS</th><th class="p-2.5">GPS الانصراف</th><th class="p-2.5">تأخير</th><th class="p-2.5">الحالة</th>{% if can_correct_attendance %}<th class="p-2.5 text-center">إجراء</th>{% endif %}</tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for a in attendance_records %}
           <tr>
@@ -263,8 +293,13 @@
             <td class="p-2.5 text-[11px]">{{ a.get_check_out_gps_verification_status_display|default:'-' }}</td>
             <td class="p-2.5">{{ a.late_minutes }} د</td>
             <td class="p-2.5">{{ a.get_status_display }}</td>
+            {% if can_correct_attendance %}
+            <td class="p-2.5 text-center whitespace-nowrap">
+              <button type="button" onclick="openEmpAttCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.work_date|date:'Y-m-d' }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2 py-1 rounded border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-bold">تصحيح</button>
+            </td>
+            {% endif %}
           </tr>
-          {% empty %}<tr><td colspan="7" class="p-4 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
+          {% empty %}<tr><td colspan="{% if can_correct_attendance %}8{% else %}7{% endif %}" class="p-4 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
@@ -320,12 +355,15 @@
             <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if lr.status == 'approved' %}bg-emerald-50 text-emerald-700{% elif lr.status == 'pending' %}bg-amber-50 text-amber-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ lr.get_status_display }}</span></td>
             <td class="p-2.5">
               <div class="flex flex-wrap gap-1">
+                {% if lr.status == 'pending' and can_edit_leave %}
+                <a href="{% url 'hr_leave_edit' lr.pk %}?next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dleaves" class="px-2 py-1 rounded bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold">تعديل</a>
+                {% endif %}
                 {% if lr.status == 'pending' and can_approve_leave %}
                 <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}" class="inline">{% csrf_token %}<button class="px-2 py-1 rounded bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button></form>
                 <form method="post" action="{% url 'hr_leave_action' lr.pk 'reject' %}" class="inline">{% csrf_token %}<button class="px-2 py-1 rounded bg-rose-600 text-white text-[11px] font-bold">رفض</button></form>
                 {% endif %}
                 {% if lr.status == 'pending' or lr.status == 'approved' and can_approve_leave %}
-                <form method="post" action="{% url 'hr_leave_action' lr.pk 'cancel' %}" class="inline">{% csrf_token %}<button class="px-2 py-1 rounded border border-rose-200 text-rose-700 text-[11px]">إلغاء</button></form>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_leave_action' lr.pk 'cancel' %}', title: 'إلغاء طلب الإجازة', itemName: '{{ lr.request_number|escapejs }}', message: 'تأكيد إلغاء طلب الإجازة ({{ lr.request_number|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 rounded border border-rose-200 text-rose-700 text-[11px] font-bold">إلغاء</button>
                 {% endif %}
               </div>
             </td>
@@ -355,7 +393,7 @@
           {% if can_create_advance %}<a href="{% url 'hr_advance_create' %}?employee={{ emp.pk }}&next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="text-brand-600 hover:underline">+ طلب سلفة</a>{% endif %}
         </div>
         <table class="w-full text-right text-xs">
-          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الرقم</th><th class="p-2.5">المبلغ</th><th class="p-2.5">النوع</th><th class="p-2.5">المتبقي</th><th class="p-2.5">الحالة</th></tr></thead>
+          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الرقم</th><th class="p-2.5">المبلغ</th><th class="p-2.5">النوع</th><th class="p-2.5">المتبقي</th><th class="p-2.5">الحالة</th><th class="p-2.5">إجراء</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
             {% for adv in advances %}
             <tr>
@@ -364,30 +402,49 @@
               <td class="p-2.5 text-[10px]">{{ adv.get_payout_mode_display }}</td>
               <td class="p-2.5 font-mono font-bold text-rose-600" dir="ltr">{{ adv.remaining_amount|floatformat:2 }}</td>
               <td class="p-2.5">{{ adv.get_status_display }}</td>
+              <td class="p-2.5 whitespace-nowrap">
+                {% if adv.status == 'pending' %}
+                  {% if can_approve_advance or can_create_advance and adv.created_by_id == request.user.pk %}
+                  <a href="{% url 'hr_advance_edit' adv.pk %}?next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                  {% endif %}
+                {% endif %}
+              </td>
             </tr>
-            {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد سلف</td></tr>{% endfor %}
+            {% empty %}<tr><td colspan="6" class="p-4 text-center text-slate-400">لا توجد سلف</td></tr>{% endfor %}
           </tbody>
         </table>
       </div>
 
-      <!-- Penalties & Rewards -->
+      <!-- Penalties, Rewards & Allowances -->
       <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <div class="p-3 font-bold text-xs border-b bg-slate-50/70 flex justify-between items-center">
-          <span>الجزاءات والمكافآت</span>
+          <span>الجزاءات والمكافآت والبدلات</span>
           {% if can_create_adjustment %}<a href="{% url 'hr_adjustment_create' %}?employee={{ emp.pk }}&next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="text-brand-600 hover:underline">+ تسجيل حركة</a>{% endif %}
         </div>
         <table class="w-full text-right text-xs">
-          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5 whitespace-nowrap">التاريخ</th><th class="p-2.5 whitespace-nowrap">النوع</th><th class="p-2.5 whitespace-nowrap">المبلغ</th><th class="p-2.5 min-w-[200px]">السبب</th><th class="p-2.5 whitespace-nowrap">الحالة</th></tr></thead>
+          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5 whitespace-nowrap">التاريخ</th><th class="p-2.5 whitespace-nowrap">النوع</th><th class="p-2.5 whitespace-nowrap">المبلغ</th><th class="p-2.5 min-w-[200px]">السبب</th><th class="p-2.5 whitespace-nowrap">الحالة</th><th class="p-2.5 whitespace-nowrap">إجراء</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
             {% for adj in adjustments %}
             <tr>
               <td class="p-2.5 font-mono whitespace-nowrap align-top">{{ adj.effective_date }}</td>
-              <td class="p-2.5 font-bold whitespace-nowrap align-top {% if adj.adjustment_type == 'reward' %}text-emerald-700{% else %}text-rose-700{% endif %}">{{ adj.get_adjustment_type_display }}</td>
-              <td class="p-2.5 font-mono font-bold whitespace-nowrap align-top" dir="ltr">{{ adj.amount|floatformat:2 }}</td>
+              <td class="p-2.5 font-bold whitespace-nowrap align-top {% if adj.adjustment_type == 'reward' %}text-emerald-700{% elif adj.adjustment_type == 'allowance' %}text-sky-700{% else %}text-rose-700{% endif %}">{{ adj.get_adjustment_type_display }}</td>
+              <td class="p-2.5 font-mono font-bold whitespace-nowrap align-top {% if adj.adjustment_type == 'reward' %}text-emerald-700{% elif adj.adjustment_type == 'allowance' %}text-sky-700{% else %}text-rose-700{% endif %}" dir="ltr">{% if adj.is_positive %}+{% else %}-{% endif %}{{ adj.amount|floatformat:2 }}</td>
               <td class="p-2.5 min-w-[200px] whitespace-normal break-words leading-relaxed align-top">{{ adj.reason }}</td>
               <td class="p-2.5 whitespace-nowrap align-top">{{ adj.get_status_display }}</td>
+              <td class="p-2.5 whitespace-nowrap align-top">
+                {% if adj.status == 'pending' and can_create_adjustment %}
+                <a href="{% url 'hr_adjustment_edit' adj.pk %}?next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                {% endif %}
+                {% if adj.status == 'pending' or adj.status == 'approved' %}
+                  {% if not adj.payroll_entry_id or adj.payroll_entry.payroll_run.status == 'draft' %}
+                    {% if can_approve_adjustment or adj.status == 'pending' and adj.created_by_id == request.user.pk %}
+                    <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="mr-1.5 text-rose-600 font-bold hover:underline">إلغاء</button>
+                    {% endif %}
+                  {% endif %}
+                {% endif %}
+              </td>
             </tr>
-            {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد جزاءات أو مكافآت</td></tr>{% endfor %}
+            {% empty %}<tr><td colspan="6" class="p-4 text-center text-slate-400">لا توجد جزاءات أو مكافآت أو بدلات</td></tr>{% endfor %}
           </tbody>
         </table>
       </div>
@@ -438,11 +495,26 @@
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل الحوافز المعتمدة</div>
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">القاعدة</th><th class="p-2.5">الفترة</th><th class="p-2.5">شهر الراتب</th><th class="p-2.5">المبلغ</th><th class="p-2.5">الحالة</th></tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">القاعدة</th><th class="p-2.5">الفترة</th><th class="p-2.5">شهر الراتب</th><th class="p-2.5">المبلغ</th><th class="p-2.5">الحالة</th>{% if can_apply_targets %}<th class="p-2.5">إجراء</th>{% endif %}</tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for aw in incentive_awards %}
-          <tr><td class="p-2.5 font-bold">{{ aw.target_rule.name }}</td><td class="p-2.5 font-mono">{{ aw.period_start }} ← {{ aw.period_end }}</td><td class="p-2.5 font-mono">{{ aw.payroll_year }}-{{ aw.payroll_month|stringformat:"02d" }}</td><td class="p-2.5 font-mono font-bold text-emerald-700">{{ aw.incentive_amount|floatformat:2 }}</td><td class="p-2.5">{{ aw.get_status_display }}</td></tr>
-          {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد حوافز معتمدة بعد</td></tr>{% endfor %}
+          <tr>
+            <td class="p-2.5 font-bold">{{ aw.target_rule.name }}</td>
+            <td class="p-2.5 font-mono">{{ aw.period_start }} ← {{ aw.period_end }}</td>
+            <td class="p-2.5 font-mono">{{ aw.payroll_year }}-{{ aw.payroll_month|stringformat:"02d" }}</td>
+            <td class="p-2.5 font-mono font-bold text-emerald-700">{{ aw.incentive_amount|floatformat:2 }}</td>
+            <td class="p-2.5">{{ aw.get_status_display }}</td>
+            {% if can_apply_targets %}
+            <td class="p-2.5">
+              {% if aw.status == 'confirmed' %}
+                {% if not aw.payroll_entry_id or aw.payroll_entry.payroll_run.status == 'draft' %}
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_incentive_award_cancel' aw.pk %}', title: 'إلغاء حافز هدف', itemName: '{{ aw.award_number|escapejs }}', message: 'تأكيد إلغاء حافز الهدف ({{ aw.award_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=targets'}})" class="text-rose-600 font-bold hover:underline">إلغاء</button>
+                {% endif %}
+              {% endif %}
+            </td>
+            {% endif %}
+          </tr>
+          {% empty %}<tr><td colspan="{% if can_apply_targets %}6{% else %}5{% endif %}" class="p-4 text-center text-slate-400">لا توجد حوافز معتمدة بعد</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
@@ -749,5 +821,142 @@ function openEditStatusHistoryModal(btn) {
   if (rsInp) rsInp.value = btn.dataset.reason || '';
   modal.classList.remove('hidden');
 }
+function openEditEmployeeDocumentModal(btn) {
+  const modal = document.getElementById('editEmployeeDocumentModal');
+  const form = document.getElementById('editEmployeeDocumentForm');
+  if (!modal || !form || !btn) return;
+  form.action = btn.dataset.action || '';
+  document.getElementById('editDocType').value = btn.dataset.type || 'other';
+  document.getElementById('editDocTitle').value = btn.dataset.title || '';
+  document.getElementById('editDocIssueDate').value = btn.dataset.issueDate || '';
+  document.getElementById('editDocExpiryDate').value = btn.dataset.expiryDate || '';
+  document.getElementById('editDocNotes').value = btn.dataset.notes || '';
+  const fInp = document.getElementById('editDocFile');
+  if (fInp) fInp.value = '';
+  modal.classList.remove('hidden');
+}
+function openEmpAttCorrectModal(actionUrl, workDate, ci, co, statusVal) {
+  const modal = document.getElementById('empAttCorrectModal');
+  const form = document.getElementById('empAttCorrectForm');
+  if (!modal || !form) return;
+  form.action = actionUrl;
+  document.getElementById('empAttCorrectTitle').textContent = 'تصحيح سجل حضور بتاريخ ' + workDate;
+  document.getElementById('empAttCi').value = ci || '';
+  document.getElementById('empAttCo').value = co || '';
+  document.getElementById('empAttSt').value = statusVal || 'present';
+  modal.classList.remove('hidden');
+}
 </script>
+
+{% if can_edit_emp %}
+<div id="assignBranchesGpsModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-slate-900">الفروع المصرح بها وإعدادات الحضور (GPS)</h3>
+      <button type="button" onclick="document.getElementById('assignBranchesGpsModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button>
+    </div>
+    <form method="post" action="{% url 'hr_employee_assign_branches' emp.pk %}" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="mat-like-label">وضع تحقق GPS للحضور والانصراف</label>
+        <select name="attendance_gps_mode" class="mat-like-control">
+          {% for v, l in gps_modes %}<option value="{{ v }}" {% if emp.attendance_gps_mode == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">الفروع المصرح بالحضور فيها</label>
+        <div class="max-h-40 overflow-y-auto space-y-1.5 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+          {% for br in all_branches %}
+          <label class="flex items-center gap-2 cursor-pointer">
+            <input type="checkbox" name="branches" value="{{ br.pk }}" {% if br.pk in assigned_branch_ids or emp.assigned_branch_id == br.pk %}checked{% endif %} class="rounded border-slate-300 text-brand-600">
+            <span class="font-medium">{{ br.name }} ({{ br.code }}){% if emp.assigned_branch_id == br.pk %} <span class="text-brand-600 font-bold">(رئيسي)</span>{% endif %}</span>
+          </label>
+          {% endfor %}
+        </div>
+      </div>
+      <label class="flex items-center gap-2 cursor-pointer font-bold text-slate-700">
+        <input type="checkbox" name="is_person_with_disability" {% if emp.is_person_with_disability %}checked{% endif %} class="rounded border-slate-300 text-brand-600">
+        <span>من ذوي الإعاقة (لأغراض شريحة استحقاق الإجازات القانونية)</span>
+      </label>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('assignBranchesGpsModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold">حفظ الإعدادات</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_manage_docs %}
+<div id="editEmployeeDocumentModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-slate-900">تعديل / استبدال مستند موظف</h3>
+      <button type="button" onclick="document.getElementById('editEmployeeDocumentModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button>
+    </div>
+    <form method="post" id="editEmployeeDocumentForm" enctype="multipart/form-data" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="mat-like-label">نوع المستند</label>
+        <select name="document_type" id="editDocType" class="mat-like-control">
+          {% for v, l in document_types %}<option value="{{ v }}">{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">عنوان المستند</label>
+        <input type="text" name="title" id="editDocTitle" class="mat-like-control">
+      </div>
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="mat-like-label">تاريخ الإصدار</label><input type="date" name="issue_date" id="editDocIssueDate" dir="ltr" class="mat-like-control"></div>
+        <div><label class="mat-like-label">تاريخ الانتهاء</label><input type="date" name="expiry_date" id="editDocExpiryDate" dir="ltr" class="mat-like-control"></div>
+      </div>
+      <div>
+        <label class="mat-like-label">ملاحظات</label>
+        <textarea name="notes" id="editDocNotes" rows="2" class="mat-like-control"></textarea>
+      </div>
+      <div>
+        <label class="mat-like-label">استبدال بملف جديد (اختياري — يُنشئ إصداراً جديداً)</label>
+        <input type="file" name="file" id="editDocFile" class="w-full text-xs">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('editEmployeeDocumentModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold">حفظ التعديلات</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
+{% if can_correct_attendance %}
+<div id="empAttCorrectModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-slate-900" id="empAttCorrectTitle">تصحيح سجل حضور</h3>
+      <button type="button" onclick="document.getElementById('empAttCorrectModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button>
+    </div>
+    <form method="post" id="empAttCorrectForm" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=attendance">
+      <div class="grid grid-cols-2 gap-2">
+        <div><label class="mat-like-label">وقت الحضور</label><input type="time" name="check_in_time" id="empAttCi" dir="ltr" class="mat-like-control"></div>
+        <div><label class="mat-like-label">وقت الانصراف</label><input type="time" name="check_out_time" id="empAttCo" dir="ltr" class="mat-like-control"></div>
+      </div>
+      <div>
+        <label class="mat-like-label">الحالة</label>
+        <select name="status" id="empAttSt" class="mat-like-control">
+          {% for v, l in attendance_status_choices %}<option value="{{ v }}">{{ l }}</option>{% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">سبب التصحيح <span class="text-rose-500">*</span></label>
+        <input type="text" name="reason" required placeholder="اذكر سبب التصحيح..." class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('empAttCorrectModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold">حفظ التصحيح</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
 {% endblock %}

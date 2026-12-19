@@ -133,7 +133,7 @@
             <form method="post" action="{% url 'hr_leave_action' lr.pk 'reject' %}">{% csrf_token %}<button class="px-2 py-1 bg-rose-600 text-white rounded text-[11px] font-bold">رفض</button></form>
             {% endif %}
             {% if lr.status == 'pending' or lr.status == 'approved' and can_approve %}
-            <form method="post" action="{% url 'hr_leave_action' lr.pk 'cancel' %}">{% csrf_token %}<button class="px-2 py-1 bg-slate-200 text-slate-700 rounded text-[11px]">إلغاء</button></form>
+            <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_leave_action' lr.pk 'cancel' %}', title: 'إلغاء طلب الإجازة', itemName: '{{ lr.request_number|escapejs }}', message: 'هل أنت متأكد من إلغاء طلب الإجازة ({{ lr.request_number|escapejs }})؟ سيتم استرداد الرصيد تلقائياً.', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 bg-slate-200 hover:bg-rose-100 hover:text-rose-700 text-slate-700 rounded text-[11px] font-bold">إلغاء</button>
             {% endif %}
           </td>
         </tr>
@@ -151,18 +151,24 @@
           <a href="{% url 'hr_employee_detail' lr.employee_id %}?tab=leaves" class="font-bold text-slate-900">{{ lr.employee.full_name }}</a>
           <div class="text-[11px] text-slate-400 font-mono">{{ lr.request_number }} • {{ lr.leave_type.name }}</div>
         </div>
-        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100">{{ lr.get_status_display }}</span>
+        <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if lr.status == 'approved' %}bg-emerald-50 text-emerald-700{% elif lr.status == 'rejected' %}bg-rose-50 text-rose-700{% elif lr.status == 'cancelled' %}bg-slate-100 text-slate-500{% else %}bg-amber-50 text-amber-700{% endif %}">{{ lr.get_status_display }}</span>
       </div>
       <div class="flex items-center justify-between text-slate-600">
         <span class="font-mono">{{ lr.start_date }} — {{ lr.end_date }}</span>
         <span class="font-bold">{{ lr.days_count }} يوم</span>
       </div>
-      {% if lr.status == 'pending' and can_approve %}
-      <div class="flex gap-1.5 pt-1 border-t border-slate-100">
+      <div class="flex flex-wrap gap-1.5 pt-1.5 border-t border-slate-100">
+        {% if lr.status == 'pending' and can_edit %}
+        <a href="{% url 'hr_leave_edit' lr.pk %}" class="px-2.5 py-1 bg-slate-100 text-slate-700 rounded-lg font-bold">تعديل</a>
+        {% endif %}
+        {% if lr.status == 'pending' and can_approve %}
         <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}">{% csrf_token %}<button class="px-2.5 py-1 bg-emerald-600 text-white rounded-lg font-bold">اعتماد</button></form>
         <form method="post" action="{% url 'hr_leave_action' lr.pk 'reject' %}">{% csrf_token %}<button class="px-2.5 py-1 bg-rose-600 text-white rounded-lg font-bold">رفض</button></form>
+        {% endif %}
+        {% if lr.status == 'pending' or lr.status == 'approved' and can_approve %}
+        <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_leave_action' lr.pk 'cancel' %}', title: 'إلغاء طلب الإجازة', itemName: '{{ lr.request_number|escapejs }}', message: 'هل أنت متأكد من إلغاء طلب الإجازة ({{ lr.request_number|escapejs }})؟ سيتم استرداد الرصيد تلقائياً.', submitText: 'تأكيد الإلغاء'})" class="px-2.5 py-1 border border-slate-200 text-slate-600 rounded-lg font-bold">إلغاء</button>
+        {% endif %}
       </div>
-      {% endif %}
     </div>
     {% endfor %}
   </div>

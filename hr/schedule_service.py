@@ -332,7 +332,7 @@ class WorkScheduleService:
         pk = schedule.pk
         schedule.delete()
         AuditLogService.log(
-            action_type='SETTINGS_UPDATED',
+            action_type='HR_SETTINGS_UPDATED',
             module='hr',
             actor=actor,
             record_id=pk,
@@ -340,3 +340,60 @@ class WorkScheduleService:
             description=f"حذف جدول عمل غير مستخدم ({name})",
             request=request,
         )
+
+    @classmethod
+    @transaction.atomic
+    def delete_future_assignment(
+        cls,
+        *,
+        employee: Employee,
+        history_id: int,
+        actor,
+        request=None,
+    ) -> dict:
+        if not has_perm_or_admin(actor, 'hr:employees/edit'):
+            raise ValidationError("ليس لديك صلاحية حذف تعيين جدول عمل.")
+        if not can_user_access_object(actor, employee, 'manage'):
+            raise ValidationError("الموظف خارج نطاق الصلاحيات الخاص بك.")
+        row = EmployeeWorkScheduleHistory.objects.select_for_update().select_related('schedule').filter(
+            pk=history_id, employee=employee
+        ).first()
+        if not row:
+            raise ValidationError("سجل جدول العمل غير موجود أو لا يتبع هذا الموظف.")
+        today = timezone.localdate()
+        if row.effective_from <= today:
+            raise ValidationError("لا يمكن حذف سجل جدول عمل سارٍ أو تاريخي حفاظاً على دقة سجلات الحضور.")
+
+        prev_row = (
+            EmployeeWorkScheduleHistory.objects.select_for_update()
+            .filter(employee=employee, effective_from__lt=row.effective_from)
+            .order_by('-effective_from', '-id')
+            .first()
+        )
+        next_row = (
+            EmployeeWorkScheduleHistory.objects.select_for_update()
+            .filter(employee=employee, effective_from__gt=row.effective_from)
+            .order_by('effective_from', 'id')
+            .first()
+        )
+        snapshot = {
+            'history_id': row.pk,
+            'schedule_name': row.schedule.name,
+            'effective_from': row.effective_from.isoformat(),
+        }
+        row.delete()
+        if prev_row is not None:
+            prev_row.effective_to = (next_row.effective_from - timedelta(days=1)) if next_row else None
+            prev_row.save(update_fields=['effective_to'])
+
+        AuditLogService.log(
+            action_type='EMPLOYEE_SCHEDULE_ASSIGNED',
+            module='hr',
+            actor=actor,
+            record_id=employee.pk,
+            record_name=employee.employee_code,
+            previous_values=snapshot,
+            description=f"إلغاء تعيين جدول العمل المستقبلي ({snapshot['schedule_name']}) للموظف {employee.full_name}",
+            request=request,
+        )
+        return snapshot

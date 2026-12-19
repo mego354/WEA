@@ -841,3 +841,121 @@ class EmployeeService:
             request=request,
         )
         return doc
+
+    @classmethod
+    @transaction.atomic
+    def update_document(
+        cls,
+        doc: EmployeeDocument,
+        *,
+        actor,
+        document_type: str = None,
+        title: str = None,
+        issue_date=...,
+        expiry_date=...,
+        notes: str = None,
+        uploaded_file=None,
+        request=None,
+    ) -> EmployeeDocument:
+        from accounts.permissions import can_user_access_object, has_perm_or_admin
+
+        if not has_perm_or_admin(actor, 'hr:documents/manage'):
+            raise ValidationError("ليس لديك صلاحية إدارة مستندات الموظفين.")
+        doc = EmployeeDocument.objects.select_for_update().select_related('employee').get(pk=doc.pk)
+        if not can_user_access_object(actor, doc.employee, 'manage'):
+            raise ValidationError("المستند خارج نطاق الصلاحيات الخاص بك.")
+        if doc.is_archived:
+            raise ValidationError("لا يمكن تعديل مستند مؤرشف.")
+
+        valid_types = {k for k, _ in EmployeeDocument.DOCUMENT_TYPES}
+        final_type = document_type if document_type is not None else doc.document_type
+        if final_type not in valid_types:
+            raise ValidationError("نوع المستند غير صالح.")
+
+        final_title = doc.title if title is None else (title or '').strip()[:200]
+        final_issue = doc.issue_date if issue_date is ... else issue_date
+        final_expiry = doc.expiry_date if expiry_date is ... else expiry_date
+        final_notes = doc.notes if notes is None else (notes or '').strip()
+
+        if final_issue and final_expiry and final_expiry < final_issue:
+            raise ValidationError("تاريخ انتهاء المستند يجب أن يكون بعد أو يساوي تاريخ الإصدار.")
+
+        if uploaded_file is not None:
+            return cls.upload_document(
+                doc.employee,
+                uploaded_file=uploaded_file,
+                document_type=final_type,
+                title=final_title,
+                actor=actor,
+                issue_date=final_issue,
+                expiry_date=final_expiry,
+                notes=final_notes,
+                replace_document=doc,
+                request=request,
+            )
+
+        prev_vals = {
+            'document_type': doc.document_type,
+            'title': doc.title,
+            'issue_date': str(doc.issue_date) if doc.issue_date else None,
+            'expiry_date': str(doc.expiry_date) if doc.expiry_date else None,
+            'notes': doc.notes,
+        }
+        doc.document_type = final_type
+        doc.title = final_title
+        doc.issue_date = final_issue
+        doc.expiry_date = final_expiry
+        doc.notes = final_notes
+        doc.save(update_fields=['document_type', 'title', 'issue_date', 'expiry_date', 'notes'])
+
+        doc_display = doc.title or doc.original_filename or 'مستند'
+        AuditLogService.log(
+            action_type='EMPLOYEE_DOCUMENT_UPDATED',
+            module='hr',
+            actor=actor,
+            record_id=doc.pk,
+            record_name=f"{doc.employee.employee_code} - {doc_display}",
+            previous_values=prev_vals,
+            new_values={
+                'document_type': doc.document_type,
+                'title': doc.title,
+                'issue_date': str(doc.issue_date) if doc.issue_date else None,
+                'expiry_date': str(doc.expiry_date) if doc.expiry_date else None,
+                'notes': doc.notes,
+            },
+            description=f"تحديث بيانات مستند ({doc.get_document_type_display()}) للموظف {doc.employee.employee_code}",
+            request=request,
+        )
+        return doc
+
+    @classmethod
+    @transaction.atomic
+    def archive_document(cls, doc: EmployeeDocument, *, actor, reason: str = '', request=None) -> EmployeeDocument:
+        from accounts.permissions import can_user_access_object, has_perm_or_admin
+
+        if not has_perm_or_admin(actor, 'hr:documents/manage'):
+            raise ValidationError("ليس لديك صلاحية أرشفة مستندات الموظفين.")
+        doc = EmployeeDocument.objects.select_for_update().select_related('employee').get(pk=doc.pk)
+        if not can_user_access_object(actor, doc.employee, 'manage'):
+            raise ValidationError("المستند خارج نطاق الصلاحيات الخاص بك.")
+        if doc.is_archived:
+            raise ValidationError("المستند مؤرشف بالفعل.")
+
+        doc.is_archived = True
+        doc.is_current = False
+        doc.save(update_fields=['is_archived', 'is_current'])
+
+        doc_display = doc.title or doc.original_filename or 'مستند'
+        AuditLogService.log(
+            action_type='EMPLOYEE_DOCUMENT_ARCHIVED',
+            module='hr',
+            actor=actor,
+            record_id=doc.pk,
+            record_name=f"{doc.employee.employee_code} - {doc_display}",
+            previous_values={'is_archived': False, 'is_current': True},
+            new_values={'is_archived': True, 'is_current': False},
+            reason=(reason or '').strip(),
+            description=f"أرشفة مستند ({doc.get_document_type_display()}) للموظف {doc.employee.employee_code}",
+            request=request,
+        )
+        return doc

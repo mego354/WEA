@@ -914,8 +914,26 @@ class AttendanceService:
         return exc_req
 
     @classmethod
+    def _assert_payroll_not_locked(cls, employee: Employee, work_date: date):
+        from hr.models import PayrollEntry
+        if PayrollEntry.objects.filter(
+            employee=employee,
+            payroll_run__status__in=('approved', 'partially_paid', 'paid'),
+            payroll_run__period_start__lte=work_date,
+            payroll_run__period_end__gte=work_date,
+        ).exists():
+            raise ValidationError(
+                f"لا يمكن تعديل أو حذف سجل الحضور بتاريخ {work_date} بعد اعتماد كشف المرتبات الخاص بهذه الفترة."
+            )
+
+    @classmethod
     @transaction.atomic
-    def mark_absent(cls, *, employee: Employee, work_date: date, actor, notes: str = '') -> AttendanceRecord:
+    def mark_absent(cls, *, employee: Employee, work_date: date, actor, notes: str = '', request=None) -> AttendanceRecord:
+        if not has_perm_or_admin(actor, 'hr:attendance/correct'):
+            raise ValidationError("ليس لديك صلاحية تسجيل الغياب للموظفين.")
+        if not can_user_access_object(actor, employee, 'manage'):
+            raise ValidationError("الموظف خارج نطاق الصلاحيات الخاص بك.")
+        cls._assert_payroll_not_locked(employee, work_date)
         if LeaveRequest.objects.filter(
             employee=employee, status='approved', start_date__lte=work_date, end_date__gte=work_date
         ).exists():
@@ -926,16 +944,80 @@ class AttendanceService:
             defaults={
                 'schedule': cls.get_schedule_for_employee(employee),
                 'status': 'absent',
-                'notes': notes,
+                'is_manual_correction': True,
+                'approved_by': actor,
+                'notes': (notes or '').strip(),
             },
         )
         if not created:
             if rec.check_in_at:
                 raise ValidationError("يوجد تسجيل حضور فعلي لهذا اليوم؛ استخدم تصحيح الحضور بدلاً من تسجيل الغياب.")
             rec.status = 'absent'
-            rec.notes = notes or rec.notes
-            rec.save(update_fields=['status', 'notes', 'updated_at'])
+            rec.is_manual_correction = True
+            rec.approved_by = actor
+            rec.notes = (notes or '').strip() or rec.notes
+            rec.save(update_fields=['status', 'is_manual_correction', 'approved_by', 'notes', 'updated_at'])
+        AuditLogService.log(
+            action_type='ATTENDANCE_MARKED_ABSENT',
+            module='hr',
+            actor=actor,
+            record_id=rec.pk,
+            record_name=str(rec),
+            new_values={'employee': employee.employee_code, 'work_date': work_date.isoformat(), 'status': 'absent'},
+            reason=(notes or '').strip(),
+            description=f"تسجيل غياب الموظف {employee.full_name} بتاريخ {work_date}",
+            request=request,
+        )
         return rec
+
+    @classmethod
+    @transaction.atomic
+    def delete_manual_record(cls, record: AttendanceRecord, *, actor, reason: str, request=None) -> dict:
+        if not has_perm_or_admin(actor, 'hr:attendance/correct'):
+            raise ValidationError("ليس لديك صلاحية حذف سجلات الحضور اليدوية.")
+        reason_clean = (reason or '').strip()
+        if not reason_clean:
+            raise ValidationError("يجب كتابة سبب حذف سجل الحضور.")
+        record = AttendanceRecord.objects.select_for_update().select_related('employee').get(pk=record.pk)
+        if not can_user_access_object(actor, record, 'manage'):
+            raise ValidationError("سجل الحضور خارج نطاق الصلاحيات الخاص بك.")
+        cls._assert_payroll_not_locked(record.employee, record.work_date)
+
+        if (
+            record.check_in_at is not None
+            or record.check_out_at is not None
+            or record.gps_verification_status in ('verified', 'capture_only', 'exception_approved')
+        ):
+            raise ValidationError("لا يمكن حذف سجل حضور يحتوي على بصمة حضور/انصراف فعلية أو موثقة بـ GPS؛ استخدم التصحيح اليدوي بدلاً من الحذف.")
+        if record.status == 'on_leave':
+            raise ValidationError("لا يمكن حذف سجل إجازة معتمدة من شاشة الحضور؛ قم بإلغاء طلب الإجازة من شاشة الإجازات.")
+
+        snapshot = {
+            'id': record.pk,
+            'employee': record.employee.employee_code,
+            'work_date': record.work_date.isoformat(),
+            'status': record.status,
+            'is_manual_correction': record.is_manual_correction,
+            'notes': record.notes,
+        }
+        rec_pk = record.pk
+        rec_name = str(record)
+        emp_name = record.employee.full_name
+        w_date = record.work_date
+        record.delete()
+
+        AuditLogService.log(
+            action_type='ATTENDANCE_DELETED',
+            module='hr',
+            actor=actor,
+            record_id=rec_pk,
+            record_name=rec_name,
+            previous_values=snapshot,
+            reason=reason_clean,
+            description=f"حذف سجل حضور يدوي للموظف {emp_name} بتاريخ {w_date}",
+            request=request,
+        )
+        return snapshot
 
     @classmethod
     @transaction.atomic
@@ -953,7 +1035,10 @@ class AttendanceService:
     ) -> AttendanceRecord:
         if not (reason or '').strip():
             raise ValidationError("يجب كتابة سبب تصحيح سجل الحضور.")
-        record = AttendanceRecord.objects.select_for_update().get(pk=record.pk)
+        record = AttendanceRecord.objects.select_for_update().select_related('employee').get(pk=record.pk)
+        if actor and not can_user_access_object(actor, record, 'manage'):
+            raise ValidationError("سجل الحضور خارج نطاق الصلاحيات الخاص بك.")
+        cls._assert_payroll_not_locked(record.employee, record.work_date)
         prev = {
             'check_in_at': str(record.check_in_at) if record.check_in_at else None,
             'check_out_at': str(record.check_out_at) if record.check_out_at else None,

@@ -708,7 +708,49 @@ def home_view(request):
 @require_permission('settings:branding/edit')
 def branding_settings_view(request):
     from django.core.exceptions import ValidationError
+    from django.db.models import Count, Q
+    from hr.models import CompanyBranch, HRSettings
     from master_data.storage import R2StorageError
+
+    def _build_branding_context(prof, f_vals=None):
+        branches = list(
+            CompanyBranch.objects.filter(is_active=True)
+            .annotate(
+                active_employees_count=Count(
+                    'assigned_employees',
+                    filter=Q(assigned_employees__employment_status__in=('active', 'on_leave')),
+                )
+            )
+            .order_by('name')
+        )
+        hr_cfg = HRSettings.get_settings()
+        branches_meta = {
+            str(b.pk): {
+                'id': b.pk,
+                'code': b.code,
+                'name': b.name,
+                'address': b.address or '',
+                'latitude': str(b.latitude) if b.latitude is not None else '',
+                'longitude': str(b.longitude) if b.longitude is not None else '',
+                'tolerance': str(b.gps_tolerance_meters) if b.gps_tolerance_meters is not None else '',
+                'employees_count': b.active_employees_count,
+            }
+            for b in branches
+        }
+        sel_branch = prof.default_branch if (prof.default_branch_id and prof.default_branch and prof.default_branch.is_active) else None
+        sel_emp_count = branches_meta.get(str(sel_branch.pk), {}).get('employees_count', 0) if sel_branch else 0
+        ctx = {
+            'profile': prof,
+            'branches': branches,
+            'branches_meta': branches_meta,
+            'selected_branch': sel_branch,
+            'selected_branch_employees_count': sel_emp_count,
+            'default_attendance_tolerance_m': hr_cfg.default_attendance_gps_tolerance_m or 150,
+        }
+        if f_vals is not None:
+            ctx['form_values'] = f_vals
+        return ctx
+
     profile = SettingsService.get_company_profile()
     if request.method == 'POST':
         try:
@@ -718,7 +760,7 @@ def branding_settings_view(request):
                 files=request.FILES,
                 request=request
             )
-            messages.success(request, "تم حفظ إعدادات بيانات الشركة بنجاح.")
+            messages.success(request, "تم حفظ إعدادات بيانات الشركة وموقع الفرع الافتراضي بنجاح.")
             return redirect('branding_settings')
         except R2StorageError:
             messages.error(request, "خدمة التخزين السحابي (Cloudflare R2) غير متاحة مؤقتاً. لم يتم حفظ الشعار؛ يرجى إعادة المحاولة.")
@@ -733,15 +775,21 @@ def branding_settings_view(request):
                 'phone': request.POST.get('phone', ''),
                 'address': request.POST.get('address', ''),
                 'email': request.POST.get('email', ''),
+                'default_branch_id': request.POST.get('default_branch_id', ''),
+                'default_branch_address': request.POST.get('default_branch_address', ''),
+                'default_branch_lat': request.POST.get('default_branch_lat', ''),
+                'default_branch_lng': request.POST.get('default_branch_lng', ''),
+                'default_branch_tolerance_m': request.POST.get('default_branch_tolerance_m', ''),
+                'default_branch_maps_url': request.POST.get('default_branch_maps_url', ''),
             }
             return render(
                 request,
                 'settings/branding_settings.html',
-                {'profile': profile, 'form_values': form_values},
+                _build_branding_context(profile, f_vals=form_values),
                 status=400,
             )
 
-    return render(request, 'settings/branding_settings.html', {'profile': profile})
+    return render(request, 'settings/branding_settings.html', _build_branding_context(profile))
 
 
 # ==========================================

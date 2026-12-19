@@ -1,5 +1,5 @@
 """
-Unified Penalties & Rewards Service (`hr.EmployeeAdjustment`).
+Unified Penalties, Rewards & Allowances Service (`hr.EmployeeAdjustment`).
 Supports atomic creation (with auto-approval when actor holds `hr:adjustments/approve`),
 pending edits, approve/reject/cancel workflows, bulk approval, and payroll locking.
 """
@@ -69,8 +69,8 @@ class AdjustmentService:
         actor,
         request=None,
     ) -> EmployeeAdjustment:
-        if adjustment_type not in ('penalty', 'reward'):
-            raise ValidationError("نوع الحركة يجب أن يكون جزاء أو مكافأة.")
+        if adjustment_type not in ('penalty', 'reward', 'allowance'):
+            raise ValidationError("نوع الحركة يجب أن يكون جزاء أو مكافأة أو بدل.")
         amt = _q2(amount)
         if amt <= Decimal('0.00'):
             raise ValidationError("المبلغ يجب أن يكون أكبر من صفر.")
@@ -151,12 +151,12 @@ class AdjustmentService:
     ) -> EmployeeAdjustment:
         adj = EmployeeAdjustment.objects.select_for_update().select_related('employee').get(pk=adj.pk)
         if adj.status != 'pending':
-            raise ValidationError("يمكن تعديل الجزاءات والمكافآت قيد المراجعة فقط.")
+            raise ValidationError("يمكن تعديل الجزاءات والمكافآت والبدلات قيد المراجعة فقط.")
         if not can_user_access_object(actor, adj, 'manage'):
             raise ValidationError("غير مصرح لك بتعديل هذه الحركة.")
 
         if adjustment_type is not None:
-            if adjustment_type not in ('penalty', 'reward'):
+            if adjustment_type not in ('penalty', 'reward', 'allowance'):
                 raise ValidationError("نوع الحركة غير صالح.")
             adj.adjustment_type = adjustment_type
         if amount is not None:

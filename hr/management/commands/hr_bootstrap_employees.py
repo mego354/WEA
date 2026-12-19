@@ -378,22 +378,29 @@ class Command(BaseCommand):
                         name=et_name, gl_account__isnull=True
                     ).update(gl_account=coa)
 
-            # 2. Company Branch (idempotent get_or_create by code)
-            profile = CompanyProfile.objects.first()
+            # 2. Company Branch (prefer active CompanyProfile.default_branch; else idempotent get_or_create by code)
+            profile = CompanyProfile.objects.select_related('default_branch').first()
             branch_addr = (getattr(profile, 'address', '') or '').strip() or '173 ز - البوابة الأولى - حدائق الأهرام - الجيزة'
             giza_area = Area.objects.filter(parent__isnull=True, name__icontains='الجيزة').first()
-            hq_branch, branch_created = CompanyBranch.objects.get_or_create(
-                code=options['branch_code'],
-                defaults={
-                    'name': options['branch_name'],
-                    'area': giza_area,
-                    'address': branch_addr,
-                    'latitude': Decimal(str(options['branch_lat'])),
-                    'longitude': Decimal(str(options['branch_lng'])),
-                    'gps_tolerance_meters': int(options['branch_tolerance']),
-                    'is_active': True,
-                },
-            )
+            if profile and profile.default_branch_id and profile.default_branch and profile.default_branch.is_active:
+                hq_branch = profile.default_branch
+                branch_created = False
+            else:
+                hq_branch, branch_created = CompanyBranch.objects.get_or_create(
+                    code=options['branch_code'],
+                    defaults={
+                        'name': options['branch_name'],
+                        'area': giza_area,
+                        'address': branch_addr,
+                        'latitude': Decimal(str(options['branch_lat'])),
+                        'longitude': Decimal(str(options['branch_lng'])),
+                        'gps_tolerance_meters': int(options['branch_tolerance']),
+                        'is_active': True,
+                    },
+                )
+                if profile and profile.default_branch_id is None and hq_branch.is_active:
+                    profile.default_branch = hq_branch
+                    profile.save(update_fields=['default_branch'])
 
             # 3. Work Schedules (idempotent get_or_create by name)
             schedules_by_name = {}

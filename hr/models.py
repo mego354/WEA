@@ -1236,6 +1236,8 @@ class PayrollEntry(models.Model):
     custody_vault_transaction = models.OneToOneField('treasury.VaultTransaction', on_delete=models.SET_NULL, null=True, blank=True, related_name='payroll_custody_entry')
 
     # Transparent attendance/leave/breakdown snapshot metadata
+    fixed_allowances_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="البدلات الثابتة / اليدوية")
+    allowance_adjustments_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="بدلات معتمدة")
     rewards_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="مكافآت معتمدة")
     target_incentives_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="حوافز تحقيق الأهداف")
     manual_bonuses_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="حوافز / مكافآت يدوية")
@@ -1360,11 +1362,13 @@ class EndOfServiceSettlement(models.Model):
 
 
 class EmployeeAdjustment(models.Model):
-    """Unified Penalty & Reward ledger integrated with draft/approved PayrollRun."""
+    """Unified Penalty, Reward & Allowance ledger integrated with draft/approved PayrollRun."""
     TYPE_CHOICES = [
         ('penalty', 'جزاء / خصم'),
         ('reward', 'مكافأة'),
+        ('allowance', 'بدل'),
     ]
+    POSITIVE_TYPES = ('reward', 'allowance')
     STATUS_CHOICES = [
         ('pending', 'قيد المراجعة'),
         ('approved', 'معتمد (جاهز للراتب)'),
@@ -1395,8 +1399,8 @@ class EmployeeAdjustment(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        verbose_name = "جزاء / مكافأة موظف"
-        verbose_name_plural = "الجزاءات والمكافآت"
+        verbose_name = "حركة راتب (جزاء / مكافأة / بدل)"
+        verbose_name_plural = "الجزاءات والمكافآت والبدلات"
         ordering = ['-effective_date', '-id']
         constraints = [
             models.CheckConstraint(check=Q(amount__gt=Decimal('0.00')), name='hr_adj_amount_gt_zero'),
@@ -1405,6 +1409,10 @@ class EmployeeAdjustment(models.Model):
             models.Index(fields=['employee', 'status', 'effective_date'], name='hradj_emp_st_dt_idx'),
             models.Index(fields=['status', 'effective_date'], name='hradj_st_dt_idx'),
         ]
+
+    @property
+    def is_positive(self) -> bool:
+        return self.adjustment_type in self.POSITIVE_TYPES
 
     def __str__(self):
         return f"{self.adjustment_number} - {self.get_adjustment_type_display()} ({self.employee.full_name}: {self.amount:,.2f})"

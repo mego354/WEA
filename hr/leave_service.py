@@ -1045,6 +1045,16 @@ class LeaveService:
         if not can_admin_cancel and not (is_owner and lr.status == 'pending'):
             raise ValidationError("غير مصرح لك بإلغاء طلب الإجازة هذا.")
 
+        if lr.status == 'approved' and not lr.leave_type.is_paid:
+            from hr.models import PayrollEntry
+            if PayrollEntry.objects.filter(
+                employee=lr.employee,
+                payroll_run__status__in=('approved', 'partially_paid', 'paid'),
+                payroll_run__period_start__lte=lr.end_date,
+                payroll_run__period_end__gte=lr.start_date,
+            ).exists():
+                raise ValidationError("لا يمكن إلغاء إجازة بدون أجر معتمدة بعد اعتماد كشف مرتبات الفترة المرتبطة بها.")
+
         pool_lt = cls._get_balance_leave_type(lr.leave_type)
         bal = LeaveBalance.objects.select_for_update().filter(
             employee=lr.employee, leave_type=pool_lt, year=lr.start_date.year
@@ -1069,6 +1079,17 @@ class LeaveService:
         lr.status = 'cancelled'
         lr.decision_notes = (reason or '').strip()
         lr.save(update_fields=['status', 'decision_notes', 'updated_at'])
+
+        if prev == 'approved':
+            from hr.models import AttendanceRecord
+            AttendanceRecord.objects.filter(
+                employee=lr.employee,
+                status='on_leave',
+                check_in_at__isnull=True,
+                check_out_at__isnull=True,
+                work_date__gte=lr.start_date,
+                work_date__lte=lr.end_date,
+            ).delete()
 
         LeaveApprovalLog.objects.create(
             leave_request=lr,

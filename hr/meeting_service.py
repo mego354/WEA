@@ -15,7 +15,7 @@ from typing import Dict, Iterable, Optional, Tuple
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from accounts.permissions import can_user_access_object, get_scoped_queryset, has_perm_or_admin
@@ -357,6 +357,50 @@ class MeetingService:
             dedupe_key=f"hr.meeting_cancelled:{mtg.pk}",
         )
         return mtg
+
+    @classmethod
+    @transaction.atomic
+    def delete_unused_meeting(cls, meeting: Meeting, *, actor, reason: str = '', request=None) -> dict:
+        if not has_perm_or_admin(actor, 'hr:meetings/manage'):
+            raise ValidationError("ليس لديك صلاحية حذف الاجتماعات.")
+        if not can_user_access_object(actor, meeting, 'manage'):
+            raise ValidationError("الاجتماع خارج نطاق الصلاحيات الخاص بك.")
+        mtg = Meeting.objects.select_for_update().get(pk=meeting.pk)
+        if mtg.status == 'completed':
+            raise ValidationError("لا يمكن حذف اجتماع مكتمل؛ يمكن فقط الاحتفاظ به في السجل التاريخي.")
+        has_recorded_attendance = mtg.attendances.filter(
+            Q(checked_in_at__isnull=False)
+            | Q(status__in=('present', 'late', 'absent'))
+            | Q(is_manual_override=True)
+        ).exists()
+        if has_recorded_attendance:
+            raise ValidationError("لا يمكن حذف اجتماع تم تسجيل حضور أو تقييم مشاركين به؛ استخدم خيار إلغاء الاجتماع بدلاً من الحذف.")
+
+        snapshot = {
+            'id': mtg.pk,
+            'meeting_number': mtg.meeting_number,
+            'title': mtg.title,
+            'meeting_date': mtg.meeting_date.isoformat(),
+            'status': mtg.status,
+            'participants_count': mtg.attendances.count(),
+        }
+        mtg_pk = mtg.pk
+        mtg_num = mtg.meeting_number
+        mtg_title = mtg.title
+        mtg.delete()
+
+        AuditLogService.log(
+            action_type='MEETING_DELETED',
+            module='hr',
+            actor=actor,
+            record_id=mtg_pk,
+            record_name=mtg_num,
+            previous_values=snapshot,
+            reason=(reason or '').strip(),
+            description=f"حذف اجتماع غير مستخدم {mtg_num}: {mtg_title}",
+            request=request,
+        )
+        return snapshot
 
     @classmethod
     @transaction.atomic

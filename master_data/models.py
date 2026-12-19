@@ -53,6 +53,14 @@ class CompanyProfile(models.Model):
     address = models.TextField(default="173 ز - البوابة الأولى- حدائق الأهرام", verbose_name="العنوان الرئيسي")
     email = models.EmailField(default="wea.pharm2020@gmail.com", verbose_name="البريد الإلكتروني الرسمي")
     currency = models.CharField(max_length=10, default="EGP", verbose_name="العملة الرسمية")
+    default_branch = models.ForeignKey(
+        'hr.CompanyBranch',
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='+',
+        verbose_name="الفرع الافتراضي للشركة",
+    )
     
     # Global Inventory & Purchasing Policies
     use_batch_number = models.BooleanField(default=True, verbose_name="تفعيل أرقام التشغيل (Batches)")

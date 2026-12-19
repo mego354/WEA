@@ -389,3 +389,52 @@ class TargetIncentiveService:
                 PayrollService.sync_draft_run(draft_run, actor=actor)
 
         return created_awards, skipped_msgs
+
+    @classmethod
+    @transaction.atomic
+    def cancel_award(
+        cls,
+        award: EmployeeIncentiveAward,
+        *,
+        actor,
+        reason: str = '',
+        request=None,
+    ) -> EmployeeIncentiveAward:
+        if not has_perm_or_admin(actor, 'hr:targets/apply_payroll'):
+            raise ValidationError("ليس لديك صلاحية إلغاء حوافز الأهداف.")
+        aw = EmployeeIncentiveAward.objects.select_for_update().select_related(
+            'employee', 'target_rule', 'payroll_entry__payroll_run'
+        ).get(pk=award.pk)
+        if not can_user_access_object(actor, aw, 'manage'):
+            raise ValidationError("حافز الهدف خارج نطاق الصلاحيات الخاص بك.")
+        if aw.status == 'cancelled':
+            raise ValidationError("حافز الهدف ملغى بالفعل.")
+        if aw.status == 'applied' or (aw.payroll_entry_id and aw.payroll_entry.payroll_run.status != 'draft'):
+            raise ValidationError("لا يمكن إلغاء حافز هدف مدرج بالفعل في كشف مرتبات معتمد.")
+
+        draft_run = aw.payroll_entry.payroll_run if (aw.payroll_entry_id and aw.payroll_entry.payroll_run.status == 'draft') else None
+        clean_reason = (reason or '').strip()
+        prev_status = aw.status
+        aw.status = 'cancelled'
+        aw.payroll_entry = None
+        if clean_reason:
+            aw.notes = f"{aw.notes}\nإلغاء: {clean_reason}".strip() if aw.notes else f"إلغاء: {clean_reason}"
+        aw.save(update_fields=['status', 'payroll_entry', 'notes'])
+
+        if draft_run is not None:
+            from hr.payroll_service import PayrollService
+            PayrollService.sync_draft_run(draft_run, actor=actor, request=request)
+
+        AuditLogService.log(
+            action_type='HR_INCENTIVE_CANCELLED',
+            module='hr',
+            actor=actor,
+            record_id=aw.pk,
+            record_name=aw.award_number,
+            previous_values={'status': prev_status, 'amount': str(aw.incentive_amount)},
+            new_values={'status': 'cancelled'},
+            reason=clean_reason,
+            description=f"إلغاء حافز هدف مبيعات ({aw.award_number}) للموظف {aw.employee.full_name} بقيمة {aw.incentive_amount:,.2f} ج.م",
+            request=request,
+        )
+        return aw

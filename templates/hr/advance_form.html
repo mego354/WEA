@@ -1,13 +1,14 @@
 {% extends 'layouts/base.html' %}
+{% load l10n %}
 
-{% block title %}طلب سلفة جديد{% endblock %}
+{% block title %}{% if is_edit %}تعديل طلب سلفة {{ adv.advance_number }}{% else %}طلب سلفة جديد{% endif %}{% endblock %}
 
 {% block breadcrumb %}
 <a href="{% url 'home' %}" class="hover:text-brand-600 transition-colors">الرئيسية</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
 <a href="{% url 'hr_advances_list' %}" class="hover:text-brand-600 transition-colors">السلف والقروض</a>
 <span class="material-symbols-outlined text-xs">chevron_left</span>
-<span class="font-bold text-slate-900">طلب سلفة جديد</span>
+<span class="font-bold text-slate-900">{% if is_edit %}تعديل {{ adv.advance_number }}{% else %}طلب سلفة جديد{% endif %}</span>
 {% endblock %}
 
 {% block content %}
@@ -17,16 +18,22 @@
       <span class="material-symbols-outlined text-lg">arrow_forward</span>
     </a>
     <div>
-      <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">تقديم طلب سلفة / قرض</h1>
+      <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">{% if is_edit %}تعديل طلب السلفة {{ adv.advance_number }}{% else %}تقديم طلب سلفة / قرض{% endif %}</h1>
       <p class="text-xs sm:text-sm text-slate-500 mt-0.5">دعم الصرف من الخزينة أو التسوية عبر كشف المرتب بحد أقصى قابل للضبط من الإعدادات</p>
     </div>
   </div>
 
   <div class="bg-white rounded-2xl border border-slate-200/80 p-5 sm:p-7 shadow-sm">
-    <form method="POST" action="{% url 'hr_advance_create' %}" class="space-y-5">
+    <form method="POST" action="{% if is_edit %}{% url 'hr_advance_edit' adv.pk %}{% else %}{% url 'hr_advance_create' %}{% endif %}" class="space-y-5">
       {% csrf_token %}
       {% if next_url %}<input type="hidden" name="next" value="{{ next_url }}">{% endif %}
 
+      {% if is_edit %}
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">الموظف</label>
+        <input type="text" value="{{ adv.employee.full_name }} ({{ adv.employee.employee_code }})" disabled class="w-full px-3.5 py-2.5 bg-slate-100 border border-slate-200 rounded-xl text-sm text-slate-600 font-medium">
+      </div>
+      {% else %}
       <div>
         <label class="block text-xs font-bold text-slate-700 mb-1.5">الموظف</label>
         <select name="employee" data-smart-select="true" data-search-placeholder="ابحث عن الموظف..." class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
@@ -36,30 +43,44 @@
           {% endfor %}
         </select>
       </div>
+      {% endif %}
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">مبلغ السلفة (ج.م) <span class="text-rose-500">*</span></label>
-          <input type="number" step="0.01" min="1" name="amount" required placeholder="0.00" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
+          <input type="number" step="0.01" min="1" name="amount" value="{% if adv %}{{ adv.amount|unlocalize }}{% endif %}" required placeholder="0.00" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">عدد الأقساط الشهرية <span class="text-rose-500">*</span></label>
-          <input type="number" min="1" max="36" name="installments_count" value="1" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
+          <input type="number" min="1" max="60" name="installments_count" value="{% if adv %}{{ adv.installments_count|unlocalize }}{% else %}1{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
         </div>
       </div>
+
+      {% if is_edit %}
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">سنة بدء الاستقطاع</label>
+          <input type="number" min="2024" max="2040" name="start_year" value="{{ adv.start_year|unlocalize }}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">شهر بدء الاستقطاع</label>
+          <input type="number" min="1" max="12" name="start_month" value="{{ adv.start_month|unlocalize }}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+      </div>
+      {% endif %}
 
       <div>
         <label class="block text-xs font-bold text-slate-700 mb-1.5">طريقة الصرف <span class="text-rose-500">*</span></label>
         <select name="payout_mode" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
           {% for v, l in payout_modes %}
-          <option value="{{ v }}">{{ l }}</option>
+          <option value="{{ v }}" {% if adv and adv.payout_mode == v %}selected{% endif %}>{{ l }}</option>
           {% endfor %}
         </select>
       </div>
 
       <div>
         <label class="block text-xs font-bold text-slate-700 mb-1.5">السبب / الملاحظات</label>
-        <textarea name="reason" rows="3" placeholder="اكتب سبب السلفة..." class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium"></textarea>
+        <textarea name="reason" rows="3" placeholder="اكتب سبب السلفة..." class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">{{ adv.reason|default:'' }}</textarea>
       </div>
 
       {% if can_override_limit %}
@@ -71,7 +92,7 @@
 
       <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
         <a href="{% if next_url %}{{ next_url }}{% else %}{% url 'hr_advances_list' %}{% endif %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors">إلغاء</a>
-        <button type="submit" class="px-6 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors">تقديم طلب السلفة</button>
+        <button type="submit" class="px-6 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors">{% if is_edit %}حفظ التعديلات{% else %}تقديم طلب السلفة{% endif %}</button>
       </div>
     </form>
   </div>

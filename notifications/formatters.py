@@ -836,12 +836,12 @@ def build_arabic_notification(
             title = fallback_title or f"صرف سلفة موظف ({emp_name})"
             body = fallback_body or f"قام {actor_name} بصرف سلفة بقيمة {amt} للموظف {emp_name}."
         elif event_code == 'hr.adjustment_created':
-            adj_lbl = target_obj.get_adjustment_type_display() if hasattr(target_obj, 'get_adjustment_type_display') else 'جزاء/مكافأة'
+            adj_lbl = target_obj.get_adjustment_type_display() if hasattr(target_obj, 'get_adjustment_type_display') else 'جزاء/مكافأة/بدل'
             amt = format_egp(getattr(target_obj, 'amount', 0))
             title = fallback_title or f"تسجيل {adj_lbl} بانتظار الاعتماد"
             body = fallback_body or f"سجّل {actor_name} {adj_lbl} بقيمة {amt} للموظف {emp_name}."
         elif event_code == 'hr.adjustment_approved':
-            adj_lbl = target_obj.get_adjustment_type_display() if hasattr(target_obj, 'get_adjustment_type_display') else 'جزاء/مكافأة'
+            adj_lbl = target_obj.get_adjustment_type_display() if hasattr(target_obj, 'get_adjustment_type_display') else 'جزاء/مكافأة/بدل'
             amt = format_egp(getattr(target_obj, 'amount', 0))
             title = fallback_title or f"تم اعتماد {adj_lbl}"
             body = fallback_body or f"تم اعتماد {adj_lbl} بقيمة {amt} للموظف {emp_name} لإدراجه في كشف المرتبات."

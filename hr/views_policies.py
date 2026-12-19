@@ -71,6 +71,9 @@ def company_list_item_create(request):
 def company_list_item_edit(request, pk):
     item = get_object_or_404(CompanyPolicyItem.objects.prefetch_related('visible_to_roles'), pk=pk)
     if request.method == 'POST':
+        post_copy = request.POST.copy()
+        post_copy['item_id'] = str(item.pk)
+        request.POST = post_copy
         return company_list_item_save(request)
     return render(request, 'hr/policy_item_form.html', {
         'is_edit': True,
@@ -104,6 +107,9 @@ def company_list_category_create(request):
 def company_list_category_edit(request, pk):
     cat = get_object_or_404(CompanyPolicyCategory, pk=pk)
     if request.method == 'POST':
+        post_copy = request.POST.copy()
+        post_copy['cat_id'] = str(cat.pk)
+        request.POST = post_copy
         return company_list_category_save(request)
     return render(request, 'hr/policy_category_form.html', {'is_edit': True, 'cat': cat})
 
@@ -174,7 +180,7 @@ def company_list_category_save(request):
     cat_id = (request.POST.get('cat_id') or '').strip()
     title = (request.POST.get('title') or '').strip()
     icon = (request.POST.get('icon') or 'policy').strip()
-    is_active = request.POST.get('is_active', 'on') == 'on'
+    is_active = request.POST.get('is_active') == 'on'
     try:
         order = int(request.POST.get('display_order') or 0)
         if cat_id.isdigit():

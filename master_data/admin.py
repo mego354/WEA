@@ -39,8 +39,14 @@ class AreaAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 @admin.register(CompanyProfile)
 class CompanyProfileAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
-    list_display = ('company_name', 'phone', 'email', 'commercial_registry', 'tax_id', 'currency', 'use_batch_number', 'use_expiry_date')
+    list_display = ('company_name', 'default_branch', 'phone', 'email', 'commercial_registry', 'tax_id', 'currency', 'use_batch_number', 'use_expiry_date')
     exclude = ('roles_can_stock_in', 'roles_can_stock_out', 'roles_can_transfer')
+
+    def formfield_for_foreignkey(self, db_field, request, **kwargs):
+        if db_field.name == 'default_branch':
+            from hr.models import CompanyBranch
+            kwargs['queryset'] = CompanyBranch.objects.filter(is_active=True).order_by('name')
+        return super().formfield_for_foreignkey(db_field, request, **kwargs)
 
     def has_add_permission(self, request):
         return not CompanyProfile.objects.exists()

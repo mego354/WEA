@@ -660,11 +660,11 @@ ERP_PERMISSIONS_CATALOG = {
                 ]
             },
             'adjustments': {
-                'name_ar': 'الجزاءات والمكافآت',
+                'name_ar': 'الجزاءات والمكافآت والبدلات',
                 'actions': [
-                    ('hr:adjustments/list', 'عرض الجزاءات والمكافآت', 'read'),
-                    ('hr:adjustments/create', 'إضافة وتعديل الجزاءات والمكافآت المعلقة', 'write'),
-                    ('hr:adjustments/approve', 'اعتماد وإلغاء الجزاءات والمكافآت', 'workflow'),
+                    ('hr:adjustments/list', 'عرض الجزاءات والمكافآت والبدلات', 'read'),
+                    ('hr:adjustments/create', 'إضافة وتعديل الجزاءات والمكافآت والبدلات المعلقة', 'write'),
+                    ('hr:adjustments/approve', 'اعتماد وإلغاء الجزاءات والمكافآت والبدلات', 'workflow'),
                 ]
             },
             'targets': {

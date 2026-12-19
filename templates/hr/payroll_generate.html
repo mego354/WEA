@@ -49,7 +49,7 @@
       <div class="text-lg font-extrabold text-brand-700 mt-1 font-mono" dir="ltr">{{ estimated_gross|floatformat:2 }}</div>
     </div>
     <div class="bg-white rounded-2xl border {% if pending_adjustments_count %}border-amber-300 bg-amber-50/40{% else %}border-slate-200{% endif %} p-3.5">
-      <div class="text-[11px] text-slate-500 font-bold">جزاءات/مكافآت معلقة</div>
+      <div class="text-[11px] text-slate-500 font-bold">جزاءات/مكافآت/بدلات معلقة</div>
       <div class="text-xl font-extrabold {% if pending_adjustments_count %}text-amber-700{% else %}text-emerald-700{% endif %} mt-1 font-mono">{{ pending_adjustments_count }}</div>
     </div>
     <div class="bg-white rounded-2xl border {% if pending_leaves_count %}border-amber-300 bg-amber-50/40{% else %}border-slate-200{% endif %} p-3.5">
@@ -67,7 +67,7 @@
   {% if pending_adjustments_count or pending_leaves_count or pending_advances_count %}
   <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-xs text-amber-800 space-y-1">
     <div class="font-bold">تنبيهات جاهزية ما قبل الإنشاء (لا تمنع إنشاء المسودة):</div>
-    {% if pending_adjustments_count %}<div>• يوجد {{ pending_adjustments_count }} جزاء/مكافأة معلقة لم تُعتمد بعد ولن تُدرج في الكشف حتى اعتمادها.</div>{% endif %}
+    {% if pending_adjustments_count %}<div>• يوجد {{ pending_adjustments_count }} حركة جزاء/مكافأة/بدل معلقة لم تُعتمد بعد ولن تُدرج في الكشف حتى اعتمادها.</div>{% endif %}
     {% if pending_leaves_count %}<div>• يوجد {{ pending_leaves_count }} طلب إجازة معلق خلال الفترة ({{ period_start }} ← {{ period_end }}).</div>{% endif %}
     {% if pending_advances_count %}<div>• يوجد {{ pending_advances_count }} طلب سلفة معلق بانتظار الاعتماد.</div>{% endif %}
   </div>

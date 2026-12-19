@@ -45,6 +45,7 @@ from accounts.permissions import (
     require_permission,
 )
 from accounts.scope_service import ScopeResolutionService
+from accounts.services import AuditLogService
 from hr.attendance_service import AttendanceGPSValidationError, AttendanceService
 from hr.leave_service import LeaveService
 from hr.meeting_service import MeetingService
@@ -305,6 +306,10 @@ def employee_detail(request, pk):
         'can_create_leave': can_create_leave,
         'can_edit_leave': can_edit_leave,
         'can_approve_leave': can_approve_leave,
+        'can_correct_attendance': has_perm_or_admin(request.user, 'hr:attendance/correct') and can_user_access_object(request.user, emp, 'manage'),
+        'can_apply_targets': has_perm_or_admin(request.user, 'hr:targets/apply_payroll') and can_user_access_object(request.user, emp, 'manage'),
+        'assigned_branch_ids': set(emp.branch_assignments.values_list('branch_id', flat=True)),
+        'attendance_status_choices': AttendanceRecord.STATUS_CHOICES,
         'service_years': LeaveService.get_service_years(emp, today),
         'leave_types': LeaveType.objects.filter(is_active=True).select_related('deducts_from_parent_type'),
         'documents': emp.documents.filter(is_archived=False).select_related('uploaded_by') if can_view_docs else [],
@@ -358,6 +363,26 @@ def employee_assign_schedule(request, pk):
             request=request,
         )
         messages.success(request, f"تم تعيين جدول العمل ({ws.name}) للموظف {emp.full_name} اعتباراً من {eff_date}.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return _safe_redirect(request, next_url, 'hr_employee_detail', pk=emp.pk)
+
+
+@require_POST
+@require_permission('hr:employees/edit')
+def employee_schedule_history_delete(request, pk, hist_id):
+    from hr.schedule_service import WorkScheduleService
+    scoped = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
+    emp = get_object_or_404(scoped, pk=pk)
+    next_url = request.POST.get('next') or f"{reverse('hr_employee_detail', args=[emp.pk])}?tab=profile"
+    try:
+        WorkScheduleService.delete_future_assignment(
+            employee=emp,
+            history_id=hist_id,
+            actor=request.user,
+            request=request,
+        )
+        messages.success(request, "تم إلغاء تعيين جدول العمل المستقبلي بنجاح.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return _safe_redirect(request, next_url, 'hr_employee_detail', pk=emp.pk)
@@ -584,10 +609,19 @@ def employee_assign_branches(request, pk):
     gps_mode = request.POST.get('attendance_gps_mode')
     is_disabled = request.POST.get('is_person_with_disability') == 'on'
 
+    prev_state = {
+        'attendance_gps_mode': emp.attendance_gps_mode,
+        'is_person_with_disability': emp.is_person_with_disability,
+        'branch_ids': list(emp.branch_assignments.values_list('branch_id', flat=True)),
+    }
     if gps_mode in {k for k, _ in Employee.ATTENDANCE_GPS_MODES}:
         emp.attendance_gps_mode = gps_mode
     emp.is_person_with_disability = is_disabled
     emp.save(update_fields=['attendance_gps_mode', 'is_person_with_disability', 'updated_at'])
+
+    if emp.assigned_branch_id and emp.assigned_branch_id not in branch_ids:
+        branch_ids.append(emp.assigned_branch_id)
+    effective_primary_id = str(primary_id) if primary_id else (str(emp.assigned_branch_id) if emp.assigned_branch_id else '')
 
     EmployeeBranchAssignment.objects.filter(employee=emp).exclude(branch_id__in=branch_ids).delete()
     for bid in branch_ids:
@@ -597,10 +631,25 @@ def employee_assign_branches(request, pk):
                 employee=emp,
                 branch=br,
                 defaults={
-                    'is_primary': str(bid) == str(primary_id),
+                    'is_primary': str(bid) == effective_primary_id,
                     'assigned_by': request.user,
                 },
             )
+    AuditLogService.log(
+        action_type='EMPLOYEE_UPDATED',
+        module='hr',
+        actor=request.user,
+        record_id=emp.pk,
+        record_name=str(emp),
+        previous_values=prev_state,
+        new_values={
+            'attendance_gps_mode': emp.attendance_gps_mode,
+            'is_person_with_disability': emp.is_person_with_disability,
+            'branch_ids': branch_ids,
+        },
+        description=f"تحديث الفروع المصرح بها وإعدادات الحضور للموظف {emp.full_name}",
+        request=request,
+    )
     messages.success(request, f"تم تحديث فروع وإعدادات حضور الموظف {emp.full_name} بنجاح.")
     return redirect(f"{reverse('hr_employee_detail', args=[emp.pk])}?tab=profile")
 
@@ -715,6 +764,13 @@ def employee_create(request):
         }
         for rsd in RoleSalaryDefault.objects.all()
     } if can_edit_salary else {}
+    from master_data.services import SettingsService
+    company_profile = SettingsService.get_company_profile()
+    default_branch_id = (
+        company_profile.default_branch_id
+        if company_profile and company_profile.default_branch_id and company_profile.default_branch and company_profile.default_branch.is_active
+        else None
+    )
     return render(request, 'hr/employee_form.html', {
         'emp': None,
         'is_edit': False,
@@ -726,6 +782,7 @@ def employee_create(request):
         'job_titles': JobTitle.objects.filter(is_active=True),
         'areas': areas,
         'branches': CompanyBranch.objects.filter(is_active=True).order_by('name'),
+        'default_branch_id': default_branch_id,
         'work_schedules': WorkSchedule.objects.filter(is_active=True).order_by('-is_default', 'name'),
         'roles': Role.objects.filter(is_active=True).order_by('display_name'),
         'role_defaults_data': role_defaults_map,
@@ -780,15 +837,16 @@ def employee_edit(request, pk):
                 'direct_manager_id': int(mgr_raw) if mgr_raw else None,
                 'hiring_date': date.fromisoformat(request.POST['hiring_date']) if request.POST.get('hiring_date') else emp.hiring_date,
                 'prior_experience_years': parse_decimal_input(request.POST.get('prior_experience_years') or str(emp.prior_experience_years), required=False, default=emp.prior_experience_years),
-                'payout_method': request.POST.get('payout_method', emp.payout_method),
             }
             if can_view_sensitive:
                 updates['national_id'] = (request.POST.get('national_id') or '').strip()
                 updates['address'] = (request.POST.get('address') or '').strip()
                 updates['date_of_birth'] = date.fromisoformat(request.POST['date_of_birth']) if request.POST.get('date_of_birth') else None
-                updates['payout_bank_name'] = (request.POST.get('payout_bank_name') or '').strip()
-                updates['payout_account_ref'] = (request.POST.get('payout_account_ref') or '').strip()
             if can_edit_salary:
+                updates['payout_method'] = request.POST.get('payout_method', emp.payout_method)
+                if can_view_sensitive:
+                    updates['payout_bank_name'] = (request.POST.get('payout_bank_name') or '').strip()
+                    updates['payout_account_ref'] = (request.POST.get('payout_account_ref') or '').strip()
                 updates['basic_salary'] = parse_decimal_input(request.POST.get('basic_salary') or str(emp.basic_salary), required=False, default=emp.basic_salary)
                 updates['default_allowances'] = parse_decimal_input(request.POST.get('default_allowances') or str(emp.default_allowances), required=False, default=emp.default_allowances)
                 updates['default_mobile_deduction'] = parse_decimal_input(request.POST.get('default_mobile_deduction') or str(emp.default_mobile_deduction), required=False, default=emp.default_mobile_deduction)
@@ -937,6 +995,54 @@ def employee_document_upload(request, pk):
     except R2StorageError:
         messages.error(request, "تعذر رفع المستند إلى التخزين السحابي حالياً. يرجى المحاولة لاحقاً.")
     except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect(f"{reverse('hr_employee_detail', args=[emp.pk])}?tab=documents")
+
+
+@require_POST
+@require_permission('hr:documents/manage')
+def employee_document_edit(request, pk, doc_id):
+    scoped = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
+    emp = get_object_or_404(scoped, pk=pk)
+    doc = get_object_or_404(EmployeeDocument, pk=doc_id, employee=emp)
+    try:
+        from master_data.storage import R2StorageError
+        issue_raw = (request.POST.get('issue_date') or '').strip()
+        expiry_raw = (request.POST.get('expiry_date') or '').strip()
+        EmployeeService.update_document(
+            doc,
+            actor=request.user,
+            document_type=(request.POST.get('document_type') or doc.document_type).strip(),
+            title=(request.POST.get('title') or '').strip(),
+            issue_date=date.fromisoformat(issue_raw) if issue_raw else None,
+            expiry_date=date.fromisoformat(expiry_raw) if expiry_raw else None,
+            notes=(request.POST.get('notes') or '').strip(),
+            uploaded_file=request.FILES.get('file'),
+            request=request,
+        )
+        messages.success(request, "تم تحديث بيانات المستند بنجاح.")
+    except R2StorageError:
+        messages.error(request, "تعذر رفع النسخة الجديدة إلى التخزين السحابي حالياً. يرجى المحاولة لاحقاً.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect(f"{reverse('hr_employee_detail', args=[emp.pk])}?tab=documents")
+
+
+@require_POST
+@require_permission('hr:documents/manage')
+def employee_document_archive(request, pk, doc_id):
+    scoped = get_scoped_queryset(Employee.objects.all(), request.user, 'employee', 'manage')
+    emp = get_object_or_404(scoped, pk=pk)
+    doc = get_object_or_404(EmployeeDocument, pk=doc_id, employee=emp)
+    try:
+        EmployeeService.archive_document(
+            doc,
+            actor=request.user,
+            reason=(request.POST.get('reason') or '').strip(),
+            request=request,
+        )
+        messages.success(request, "تم أرشفة المستند بنجاح مع الاحتفاظ بسجل التدقيق.")
+    except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return redirect(f"{reverse('hr_employee_detail', args=[emp.pk])}?tab=documents")
 
@@ -1418,9 +1524,14 @@ def attendance_list(request):
     exc_page_obj = exc_paginator.get_page(request.GET.get('exc_page') or 1)
 
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
+    manage_emps = get_scoped_queryset(
+        Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'),
+        request.user, 'employee', 'manage',
+    ) if has_perm_or_admin(request.user, 'hr:attendance/correct') else Employee.objects.none()
     return render(request, 'hr/attendance_list.html', {
         'page_obj': page_obj,
         'employees': scoped_emps,
+        'manage_employees': manage_emps,
         'status_choices': AttendanceRecord.STATUS_CHOICES,
         'selected_emp': emp_id,
         'selected_status': status,
@@ -1509,11 +1620,17 @@ def attendance_mark_absent(request):
     try:
         emp = get_object_or_404(scoped_emps, pk=request.POST.get('employee'))
         w_date = date.fromisoformat(request.POST.get('work_date') or str(timezone.localdate()))
-        AttendanceService.mark_absent(employee=emp, work_date=w_date, actor=request.user, notes=request.POST.get('notes', ''))
+        AttendanceService.mark_absent(
+            employee=emp,
+            work_date=w_date,
+            actor=request.user,
+            notes=request.POST.get('notes', ''),
+            request=request,
+        )
         messages.success(request, f"تم تسجيل غياب {emp.full_name} بتاريخ {w_date}.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect('hr_attendance_list')
+    return _safe_redirect(request, request.POST.get('next', ''), 'hr_attendance_list')
 
 
 @require_POST
@@ -1677,7 +1794,25 @@ def attendance_correct(request, pk):
         messages.success(request, f"تم تصحيح سجل حضور {rec.employee.full_name} بتاريخ {rec.work_date}.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect('hr_attendance_list')
+    return _safe_redirect(request, request.POST.get('next', ''), 'hr_attendance_list')
+
+
+@require_POST
+@require_permission('hr:attendance/correct')
+def attendance_delete(request, pk):
+    scoped = get_scoped_queryset(AttendanceRecord.objects.select_related('employee'), request.user, 'attendancerecord', 'manage')
+    rec = get_object_or_404(scoped, pk=pk)
+    try:
+        AttendanceService.delete_manual_record(
+            rec,
+            actor=request.user,
+            reason=(request.POST.get('reason') or '').strip(),
+            request=request,
+        )
+        messages.success(request, f"تم حذف سجل الحضور اليدوي بتاريخ {rec.work_date} بنجاح.")
+    except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return _safe_redirect(request, request.POST.get('next', ''), 'hr_attendance_list')
 
 
 @require_permission('hr:advances/list')
@@ -1718,7 +1853,8 @@ def advances_list(request):
         'search': search,
         'can_create': has_perm_or_admin(request.user, 'hr:advances/create'),
         'can_approve': has_perm_or_admin(request.user, 'hr:advances/approve'),
-        'can_disburse': has_perm_or_admin(request.user, 'hr:advances/disburse') or has_perm_or_admin(request.user, 'hr:advances/approve'),
+        'can_disburse': has_perm_or_admin(request.user, 'hr:advances/disburse'),
+        'can_reverse': has_perm_or_admin(request.user, 'hr:advances/disburse') and has_perm_or_admin(request.user, 'hr:payroll/reverse'),
         'payout_modes': EmployeeAdvance.PAYOUT_MODE_CHOICES,
         'today': timezone.localdate(),
     })
@@ -1771,6 +1907,74 @@ def advance_create(request):
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return _safe_redirect(request, next_url, 'hr_advances_list')
+
+
+@require_permission(['hr:advances/create', 'hr:advances/approve'])
+def advance_edit(request, pk):
+    scoped = get_scoped_queryset(EmployeeAdvance.objects.select_related('employee'), request.user, 'employeeadvance', 'view')
+    adv = get_object_or_404(scoped, pk=pk)
+    is_owner = bool(adv.created_by_id == request.user.pk or adv.employee.user_id == request.user.pk)
+    can_mgr = bool(has_perm_or_admin(request.user, 'hr:advances/approve') and can_user_access_object(request.user, adv, 'manage'))
+    if not can_mgr and not (is_owner and has_perm_or_admin(request.user, 'hr:advances/create')):
+        raise PermissionDenied("غير مصرح لك بتعديل طلب السلفة هذا.")
+    if adv.status != 'pending':
+        messages.error(request, "يمكن تعديل طلبات السلف قيد المراجعة فقط.")
+        return redirect('hr_advances_list')
+    if request.method == 'GET':
+        return render(request, 'hr/advance_form.html', {
+            'is_edit': True,
+            'adv': adv,
+            'employees': [adv.employee],
+            'payout_modes': EmployeeAdvance.PAYOUT_MODE_CHOICES,
+            'preselected_employee': str(adv.employee_id),
+            'next_url': _sanitize_next_url(request, request.GET.get('next', '')),
+            'can_override_limit': can_mgr,
+            'today': timezone.localdate(),
+        })
+    next_url = (request.POST.get('next') or '').strip()
+    try:
+        amount = parse_decimal_input(request.POST.get('amount'), required=True)
+        installments = int(request.POST.get('installments_count') or adv.installments_count)
+        payout_mode = request.POST.get('payout_mode', adv.payout_mode)
+        start_year = int(request.POST.get('start_year') or adv.start_year)
+        start_month = int(request.POST.get('start_month') or adv.start_month)
+        allow_override = request.POST.get('allow_limit_override') == 'on'
+        EmployeeAdvanceService.update_pending_advance(
+            adv,
+            amount=amount,
+            installments_count=installments,
+            start_year=start_year,
+            start_month=start_month,
+            payout_mode=payout_mode,
+            reason=request.POST.get('reason', ''),
+            allow_limit_override=allow_override,
+            actor=request.user,
+            request=request,
+        )
+        messages.success(request, f"تم تحديث طلب السلفة {adv.advance_number} بنجاح.")
+    except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return _safe_redirect(request, next_url, 'hr_advances_list')
+
+
+@require_POST
+@require_permission('hr:advances/disburse')
+def advance_reverse(request, pk):
+    if not has_perm_or_admin(request.user, 'hr:payroll/reverse'):
+        raise PermissionDenied("عكس السلفة المصروفة يتطلب صلاحية عكس المرتبات بالإضافة إلى صرف السلف.")
+    scoped = get_scoped_queryset(EmployeeAdvance.objects.select_related('employee', 'vault'), request.user, 'employeeadvance', 'manage')
+    adv = get_object_or_404(scoped, pk=pk)
+    try:
+        EmployeeAdvanceService.reverse_advance_disbursement(
+            adv,
+            actor=request.user,
+            reason=(request.POST.get('reason') or '').strip(),
+            request=request,
+        )
+        messages.success(request, f"تم عكس صرف السلفة {adv.advance_number} وإعادة المبلغ للخزنة وعكس القيد المحاسبي بنجاح.")
+    except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return _safe_redirect(request, request.POST.get('next', ''), 'hr_advances_list')
 
 
 @require_POST
@@ -2031,6 +2235,7 @@ def payroll_detail(request, pk):
         'entries': entries,
         'vaults': vaults,
         'can_prepare': run.status == 'draft' and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/prepare'),
+        'can_delete_draft': run.status == 'draft' and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/prepare'),
         'can_approve': run.status in ('draft', 'submitted') and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/approve'),
         'can_pay': run.status in ('approved', 'partially_paid') and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/pay'),
         'can_reverse': run.status in ('approved', 'partially_paid', 'paid') and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/reverse'),
@@ -2044,11 +2249,62 @@ def payroll_sync_draft(request, pk):
     scoped = get_scoped_queryset(PayrollRun.objects.all(), request.user, 'payrollrun', 'manage')
     run = get_object_or_404(scoped, pk=pk)
     try:
-        PayrollService.sync_draft_run(run, actor=request.user)
-        messages.success(request, f"تم تحديث مسودة كشف المرتبات {run.run_code} بأحدث الجزاءات والمكافآت وحوافز الأهداف والسلف.")
+        PayrollService.sync_draft_run(run, actor=request.user, request=request)
+        messages.success(request, f"تم تحديث مسودة كشف المرتبات {run.run_code} بأحدث البدلات والجزاءات والمكافآت وحوافز الأهداف والسلف.")
     except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return redirect('hr_payroll_detail', pk=run.pk)
+
+
+@require_POST
+@require_permission('hr:payroll/prepare')
+def payroll_update_notes(request, pk):
+    scoped = get_scoped_queryset(PayrollRun.objects.all(), request.user, 'payrollrun', 'manage')
+    run = get_object_or_404(scoped, pk=pk)
+    try:
+        PayrollService.update_draft_run_notes(run, notes=request.POST.get('notes', ''), actor=request.user, request=request)
+        messages.success(request, f"تم حفظ ملاحظات مسودة كشف المرتبات {run.run_code}.")
+    except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('hr_payroll_detail', pk=run.pk)
+
+
+@require_POST
+@require_permission('hr:payroll/prepare')
+def payroll_delete_draft(request, pk):
+    scoped = get_scoped_queryset(PayrollRun.objects.all(), request.user, 'payrollrun', 'manage')
+    run = get_object_or_404(scoped, pk=pk)
+    try:
+        snap = PayrollService.delete_draft_run(
+            run,
+            actor=request.user,
+            reason=(request.POST.get('reason') or '').strip(),
+            request=request,
+        )
+        messages.success(request, f"تم حذف مسودة كشف المرتبات ({snap['run_code']}) وفك ربط الحركات المرتبطة بها بنجاح.")
+        return redirect('hr_payroll_list')
+    except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('hr_payroll_detail', pk=run.pk)
+
+
+@require_POST
+@require_permission('hr:payroll/prepare')
+def payroll_entry_remove(request, entry_id):
+    scoped_runs = get_scoped_queryset(PayrollRun.objects.all(), request.user, 'payrollrun', 'manage')
+    scoped_entries = get_scoped_queryset(
+        PayrollEntry.objects.select_related('payroll_run', 'employee').filter(payroll_run__in=scoped_runs),
+        request.user, 'payrollentry', 'manage',
+    )
+    entry = get_object_or_404(scoped_entries, pk=entry_id)
+    run_id = entry.payroll_run_id
+    emp_name = entry.employee.full_name
+    try:
+        PayrollService.remove_draft_entry(entry, actor=request.user, request=request)
+        messages.success(request, f"تم استبعاد ({emp_name}) من مسودة كشف المرتبات وتحديث الإجماليات.")
+    except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('hr_payroll_detail', pk=run_id)
 
 
 @require_POST
@@ -2102,11 +2358,11 @@ def payroll_approve(request, pk):
 @require_permission('hr:payroll/prepare')
 def payroll_entry_update(request, entry_id):
     scoped_runs = get_scoped_queryset(PayrollRun.objects.all(), request.user, 'payrollrun', 'manage')
-    entry = get_object_or_404(
-        PayrollEntry.objects.select_related('payroll_run', 'employee'),
-        pk=entry_id,
-        payroll_run__in=scoped_runs,
+    scoped_entries = get_scoped_queryset(
+        PayrollEntry.objects.select_related('payroll_run', 'employee').filter(payroll_run__in=scoped_runs),
+        request.user, 'payrollentry', 'manage',
     )
+    entry = get_object_or_404(scoped_entries, pk=entry_id)
     try:
         updates = {}
         for field in (
@@ -2118,7 +2374,7 @@ def payroll_entry_update(request, entry_id):
                 updates[field] = parse_decimal_input(request.POST.get(field), required=True)
         if 'notes' in request.POST:
             updates['notes'] = request.POST.get('notes', '')
-        PayrollService.update_payroll_entry(entry, actor=request.user, **updates)
+        PayrollService.update_payroll_entry(entry, actor=request.user, request=request, **updates)
         messages.success(request, f"تم تحديث قسيمة راتب {entry.employee.full_name} بنجاح.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
@@ -2129,11 +2385,11 @@ def payroll_entry_update(request, entry_id):
 @require_permission('hr:payroll/pay')
 def payroll_disburse_entry(request, entry_id):
     scoped_runs = get_scoped_queryset(PayrollRun.objects.all(), request.user, 'payrollrun', 'manage')
-    entry = get_object_or_404(
-        PayrollEntry.objects.select_related('payroll_run', 'employee'),
-        pk=entry_id,
-        payroll_run__in=scoped_runs,
+    scoped_entries = get_scoped_queryset(
+        PayrollEntry.objects.select_related('payroll_run', 'employee').filter(payroll_run__in=scoped_runs),
+        request.user, 'payrollentry', 'manage',
     )
+    entry = get_object_or_404(scoped_entries, pk=entry_id)
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
     try:
         vault = get_object_or_404(vaults, pk=request.POST.get('vault'))
@@ -2173,6 +2429,7 @@ def payroll_entry_payslip(request, entry_id):
     return render(request, 'hr/payroll_payslip.html', {
         'entry': entry,
         'run': entry.payroll_run,
+        'entry_adjustments': entry.adjustments.exclude(status__in=('rejected', 'cancelled')).order_by('effective_date', 'id'),
         'disbursements': entry.disbursements.select_related('vault', 'created_by').all(),
         'can_reverse_disb': has_perm_or_admin(request.user, 'hr:payroll/reverse') and can_user_access_object(request.user, entry, 'manage'),
     })
@@ -2182,11 +2439,13 @@ def payroll_entry_payslip(request, entry_id):
 @require_permission('hr:payroll/reverse')
 def payroll_disbursement_reverse(request, disb_id):
     scoped_runs = get_scoped_queryset(PayrollRun.objects.all(), request.user, 'payrollrun', 'manage')
-    disb = get_object_or_404(
-        PayrollDisbursement.objects.select_related('payroll_entry', 'payroll_entry__payroll_run'),
-        pk=disb_id,
-        payroll_entry__payroll_run__in=scoped_runs,
+    scoped_disbs = get_scoped_queryset(
+        PayrollDisbursement.objects.select_related('payroll_entry', 'payroll_entry__payroll_run').filter(
+            payroll_entry__payroll_run__in=scoped_runs
+        ),
+        request.user, 'payrolldisbursement', 'manage',
     )
+    disb = get_object_or_404(scoped_disbs, pk=disb_id)
     try:
         PayrollService.reverse_disbursement(disb, actor=request.user, reason=request.POST.get('reason', ''), request=request)
         messages.success(request, f"تم عكس سند الصرف بقيمة {disb.amount:,.2f} ج.م بنجاح.")

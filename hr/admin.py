@@ -1,3 +1,4 @@
+from django import forms
 from django.contrib import admin
 from master_data.admin_mixins import (
     ControlledServiceDeleteAdminMixin,
@@ -109,9 +110,8 @@ class EmployeeDocumentAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin)
         return obj.title or obj.original_filename or '-'
 
     def perform_service_delete(self, request, obj):
-        obj.is_archived = True
-        obj.is_current = False
-        obj.save(update_fields=['is_archived', 'is_current'])
+        from hr.services import EmployeeService
+        EmployeeService.archive_document(obj, actor=request.user, reason='أرشفة من لوحة الإدارة', request=request)
 
 
 @admin.register(EmployeeStatusHistory)
@@ -195,15 +195,17 @@ class PayrollRunAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
     )
 
     def perform_service_delete(self, request, obj):
-        if obj.status != 'draft':
-            from django.core.exceptions import ValidationError
-            raise ValidationError("يمكن حذف كشوف المرتبات في حالة المسودة فقط.")
-        obj.delete()
+        from hr.payroll_service import PayrollService
+        PayrollService.delete_draft_run(obj, actor=request.user, reason='حذف مسودة من لوحة الإدارة', request=request)
 
 
 @admin.register(PayrollEntry)
 class PayrollEntryAdmin(ImmutableAdminMixin, admin.ModelAdmin):
-    list_display = ('payroll_run', 'employee', 'basic_salary', 'gross_earnings', 'total_deductions', 'net_salary', 'paid_amount', 'payment_status')
+    list_display = (
+        'payroll_run', 'employee', 'basic_salary', 'allowances',
+        'allowance_adjustments_amount', 'rewards_amount', 'penalties_amount',
+        'gross_earnings', 'total_deductions', 'net_salary', 'paid_amount', 'payment_status',
+    )
     list_filter = ('payment_status',)
 
 
@@ -217,11 +219,44 @@ class EndOfServiceSettlementAdmin(ImmutableAdminMixin, admin.ModelAdmin):
     list_display = ('settlement_number', 'employee', 'settlement_date', 'net_settlement', 'status')
 
 
+class CompanyBranchAdminForm(forms.ModelForm):
+    class Meta:
+        model = CompanyBranch
+        fields = '__all__'
+
+    def clean_is_active(self):
+        is_active = self.cleaned_data.get('is_active')
+        if self.instance and self.instance.pk and not is_active:
+            from master_data.services import SettingsService
+            prof = SettingsService.get_company_profile(force_refresh=True)
+            if prof and prof.default_branch_id == self.instance.pk:
+                raise forms.ValidationError(
+                    "لا يمكن تعطيل الفرع الافتراضي للشركة قبل تغييره من إعدادات بيانات الشركة."
+                )
+        return is_active
+
+
 @admin.register(CompanyBranch)
 class CompanyBranchAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
-    list_display = ('code', 'name', 'area', 'latitude', 'longitude', 'gps_tolerance_meters', 'is_active')
+    form = CompanyBranchAdminForm
+    list_display = ('code', 'name', 'area', 'latitude', 'longitude', 'gps_tolerance_meters', 'is_company_default', 'is_active')
     list_filter = ('area', 'is_active')
     search_fields = ('code', 'name', 'address')
+
+    @admin.display(boolean=True, description="الفرع الافتراضي")
+    def is_company_default(self, obj):
+        from master_data.services import SettingsService
+        prof = SettingsService.get_company_profile()
+        return bool(prof and prof.default_branch_id == obj.pk)
+
+    def delete_model(self, request, obj):
+        from django.contrib import messages as dj_messages
+        from master_data.services import SettingsService
+        prof = SettingsService.get_company_profile(force_refresh=True)
+        if prof and prof.default_branch_id == obj.pk:
+            dj_messages.error(request, f"لا يمكن حذف الفرع ({obj.name}) لأنه محدد حالياً كفرع افتراضي للشركة.")
+            return
+        super().delete_model(request, obj)
 
 
 @admin.register(EmployeeBranchAssignment)
@@ -290,9 +325,17 @@ class EmployeeAdjustmentAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmi
     search_fields = ('adjustment_number', 'employee__employee_code', 'employee__full_name', 'reason')
     readonly_fields = ('adjustment_number', 'status', 'payroll_entry', 'approved_by', 'approved_at')
 
+    def get_readonly_fields(self, request, obj=None):
+        base = list(super().get_readonly_fields(request, obj))
+        if obj and obj.status != 'pending':
+            for f in ('employee', 'adjustment_type', 'amount', 'effective_date', 'reason'):
+                if f not in base:
+                    base.append(f)
+        return tuple(base)
+
     def perform_service_delete(self, request, obj):
         from hr.adjustment_service import AdjustmentService
-        AdjustmentService.cancel_adjustment(obj, actor=request.user, reason='إلغاء من لوحة الإدارة')
+        AdjustmentService.cancel_adjustment(obj, actor=request.user, reason='إلغاء من لوحة الإدارة', request=request)
 
 
 @admin.register(RoleSalesTargetRule)
@@ -302,10 +345,22 @@ class RoleSalesTargetRuleAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(EmployeeIncentiveAward)
-class EmployeeIncentiveAwardAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+class EmployeeIncentiveAwardAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
     list_display = ('award_number', 'employee', 'target_rule', 'payroll_year', 'payroll_month', 'achievement_pct', 'incentive_amount', 'status')
     list_filter = ('status', 'payroll_year', 'payroll_month')
     search_fields = ('award_number', 'employee__employee_code', 'employee__full_name')
+    readonly_fields = (
+        'award_number', 'employee', 'target_rule', 'period_start', 'period_end',
+        'payroll_year', 'payroll_month', 'incentive_amount', 'status', 'payroll_entry',
+        'confirmed_by', 'confirmed_at',
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def perform_service_delete(self, request, obj):
+        from hr.target_service import TargetIncentiveService
+        TargetIncentiveService.cancel_award(obj, actor=request.user, reason='إلغاء من لوحة الإدارة', request=request)
 
 
 @admin.register(CompanyPolicyCategory)

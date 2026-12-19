@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n %}
 
 {% block title %}إعدادات بيانات الشركة{% endblock %}
 
@@ -72,6 +73,100 @@
                 </div>
             </div>
 
+            <!-- Default Branch Location Section -->
+            <div class="pt-5 border-t border-slate-200/80 space-y-4">
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                    <div class="flex items-center gap-2">
+                        <span class="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+                            <span class="material-symbols-outlined text-lg">location_on</span>
+                        </span>
+                        <div>
+                            <h2 class="text-sm font-extrabold text-slate-900">موقع الفرع الافتراضي</h2>
+                            <p class="text-[11px] text-slate-500">يُستخدم كاختيار افتراضي عند إنشاء موظف أو اجتماع جديد فقط، ولا يغيّر تعيينات الموظفين الحاليين أو السجلات التاريخية.</p>
+                        </div>
+                    </div>
+                    <span id="defaultBranchEmpBadge" class="{% if not selected_branch %}hidden {% endif %}inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sky-50 border border-sky-200 text-sky-700 text-[11px] font-bold">
+                        <span class="material-symbols-outlined text-sm">group</span>
+                        <span>الموظفون المعينون على هذا الفرع: <strong id="defaultBranchEmpCount">{{ selected_branch_employees_count }}</strong></span>
+                    </span>
+                </div>
+
+                {% if not branches %}
+                <div class="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 flex flex-wrap items-center justify-between gap-2">
+                    <span>لا توجد فروع نشطة مسجلة بعد. أضف فرعاً من إعدادات الموارد البشرية لتعيينه كفرع افتراضي.</span>
+                    <a href="{% url 'hr_settings_item_create' 'branches' %}" class="px-3 py-1.5 rounded-lg bg-amber-600 text-white font-bold">إضافة فرع</a>
+                </div>
+                {% endif %}
+
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <div>
+                        <label for="id_default_branch" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">الفرع الافتراضي للشركة</label>
+                        <select id="id_default_branch" name="default_branch_id" data-smart-select="true" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe]">
+                            <option value="">-- بدون فرع افتراضي --</option>
+                            {% for br in branches %}
+                            <option value="{{ br.pk }}"
+                                {% if form_values %}{% if form_values.default_branch_id == br.pk|stringformat:'s' %}selected{% endif %}
+                                {% elif selected_branch and selected_branch.pk == br.pk %}selected{% endif %}>
+                                {{ br.code }} — {{ br.name }}
+                            </option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label for="id_default_branch_tolerance_m" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">نطاق السماح الجغرافي GPS للفرع (متر)</label>
+                        <input id="id_default_branch_tolerance_m" type="number" min="10" max="50000" name="default_branch_tolerance_m"
+                               value="{% if form_values %}{{ form_values.default_branch_tolerance_m }}{% elif selected_branch and selected_branch.gps_tolerance_meters != None %}{{ selected_branch.gps_tolerance_meters|unlocalize }}{% endif %}"
+                               placeholder="افتراضي النظام: {{ default_attendance_tolerance_m }} متر" dir="ltr"
+                               class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right font-mono focus:outline-none focus:ring-2 focus:ring-[#27bebe]">
+                    </div>
+                </div>
+
+                <div id="defaultBranchLocationFields" class="{% if not selected_branch and not form_values.default_branch_id %}hidden {% endif %}space-y-4 p-4 rounded-xl bg-slate-50/70 border border-slate-200/80">
+                    <div>
+                        <label for="id_default_branch_address" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">عنوان الفرع الافتراضي</label>
+                        <input id="id_default_branch_address" type="text" name="default_branch_address"
+                               value="{% if form_values %}{{ form_values.default_branch_address }}{% elif selected_branch %}{{ selected_branch.address|default:'' }}{% endif %}"
+                               placeholder="ابحث على الخريطة أو أدخل عنوان الفرع التفصيلي..."
+                               class="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe]">
+                    </div>
+
+                    <div class="space-y-1.5">
+                        <div class="flex flex-wrap items-center justify-between gap-2">
+                            <label for="id_default_branch_maps_url" class="block text-xs font-bold text-slate-600 text-right">استخراج الإحداثيات من رابط خرائط جوجل (اختياري)</label>
+                            <a id="defaultBranchGmapsLink"
+                               href="{% if selected_branch %}https://maps.google.com/?q={{ selected_branch.latitude|unlocalize }},{{ selected_branch.longitude|unlocalize }}{% else %}#{% endif %}"
+                               target="_blank" rel="noopener"
+                               class="{% if not selected_branch %}hidden {% endif %}inline-flex items-center gap-1 text-[11px] font-bold text-brand-600 hover:underline">
+                                <span class="material-symbols-outlined text-sm">open_in_new</span>
+                                <span>فتح الموقع الحالي على خرائط جوجل</span>
+                            </a>
+                        </div>
+                        <div class="flex flex-col sm:flex-row gap-2">
+                            <input id="id_default_branch_maps_url" type="url" name="default_branch_maps_url"
+                                   value="{% if form_values %}{{ form_values.default_branch_maps_url }}{% endif %}"
+                                   dir="ltr" placeholder="https://www.google.com/maps/@30.0444,31.2357,17z"
+                                   class="flex-1 px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 font-mono focus:outline-none focus:ring-2 focus:ring-[#27bebe]">
+                            <button type="button" onclick="extractBrandingGoogleMapsCoords()"
+                                    class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shrink-0">
+                                استخراج وتطبيق على الخريطة
+                            </button>
+                        </div>
+                        <p id="gmapsExtractHint" class="text-[11px] text-slate-500">يدعم الروابط الكاملة التي تحتوي على الإحداثيات (مثل <span dir="ltr" class="font-mono">@lat,lng</span> أو <span dir="ltr" class="font-mono">?q=lat,lng</span>). الروابط المختصرة (<span dir="ltr" class="font-mono">maps.app.goo.gl</span>) لا يمكن حلّها بدون إعادة توجيه خارجية — افتحها أولاً وانسخ الرابط الكامل أو حدد الموقع مباشرة على الخريطة.</p>
+                    </div>
+
+                    <div>
+                        <label class="block text-xs font-bold text-slate-600 mb-1.5 text-right">تحديد موقع الفرع الافتراضي على الخريطة (GPS)</label>
+                        {% if form_values and form_values.default_branch_lat and form_values.default_branch_lng %}
+                            {% include 'components/location_picker.html' with picker_id='branding_default_branch' lat_name='default_branch_lat' lng_name='default_branch_lng' initial_lat=form_values.default_branch_lat initial_lng=form_values.default_branch_lng has_saved_location=True address_input_id='id_default_branch_address' marker_label='موقع الفرع الافتراضي' map_height='h-64' can_edit=True %}
+                        {% elif selected_branch and selected_branch.latitude != None and selected_branch.longitude != None %}
+                            {% include 'components/location_picker.html' with picker_id='branding_default_branch' lat_name='default_branch_lat' lng_name='default_branch_lng' initial_lat=selected_branch.latitude initial_lng=selected_branch.longitude has_saved_location=True address_input_id='id_default_branch_address' marker_label='موقع الفرع الافتراضي' map_height='h-64' can_edit=True %}
+                        {% else %}
+                            {% include 'components/location_picker.html' with picker_id='branding_default_branch' lat_name='default_branch_lat' lng_name='default_branch_lng' initial_lat='' initial_lng='' has_saved_location=False address_input_id='id_default_branch_address' marker_label='موقع الفرع الافتراضي' map_height='h-64' can_edit=True %}
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+
             <!-- Logo Section -->
             <div class="pt-4 flex flex-col items-center justify-center gap-2">
                 <div class="relative w-48 h-36 bg-slate-50 border-2 border-dashed border-slate-300 rounded-2xl flex items-center justify-center overflow-hidden group hover:border-brand-500 transition-all">
@@ -117,7 +212,66 @@
 
 </div>
 
+{{ branches_meta|json_script:"branding-branches-meta" }}
 <script>
+const BRANDING_BRANCHES = JSON.parse(document.getElementById('branding-branches-meta').textContent || '{}');
+
+function updateBrandingGmapsLink(lat, lng) {
+    const linkEl = document.getElementById('defaultBranchGmapsLink');
+    if (!linkEl) return;
+    if (lat && lng) {
+        linkEl.href = 'https://maps.google.com/?q=' + encodeURIComponent(lat + ',' + lng);
+        linkEl.classList.remove('hidden');
+    } else {
+        linkEl.classList.add('hidden');
+    }
+}
+
+function extractBrandingGoogleMapsCoords() {
+    const input = document.getElementById('id_default_branch_maps_url');
+    const hint = document.getElementById('gmapsExtractHint');
+    if (!input) return;
+    const raw = (input.value || '').trim();
+    if (!raw) {
+        if (window.ERPToast) window.ERPToast.warning('يرجى لصق رابط خرائط جوجل أولاً.');
+        return;
+    }
+    if (/https?:\/\/(?:maps\.app\.goo\.gl|goo\.gl\/maps|g\.co\/maps)\//i.test(raw)) {
+        const msg = 'الروابط المختصرة (maps.app.goo.gl) تتطلب إعادة توجيه خارجية؛ يرجى فتح الرابط ونسخ الرابط الكامل الذي يحتوي على الإحداثيات أو تحديد الموقع على الخريطة.';
+        if (hint) { hint.textContent = msg; hint.className = 'text-[11px] text-rose-600 font-bold'; }
+        if (window.ERPToast) window.ERPToast.error(msg);
+        return;
+    }
+    const patterns = [
+        /@(-?\d+(?:\.\d+)?),(-?\d+(?:\.\d+)?)/,
+        /[?&](?:q|ll|query|destination)=(-?\d+(?:\.\d+)?)(?:,|%2C)(-?\d+(?:\.\d+)?)/i,
+        /!3d(-?\d+(?:\.\d+)?)!4d(-?\d+(?:\.\d+)?)/
+    ];
+    let matched = null;
+    for (const p of patterns) {
+        const m = raw.match(p);
+        if (m) { matched = [parseFloat(m[1]), parseFloat(m[2])]; break; }
+    }
+    if (!matched || Number.isNaN(matched[0]) || Number.isNaN(matched[1]) || matched[0] < -90 || matched[0] > 90 || matched[1] < -180 || matched[1] > 180 || (matched[0] === 0 && matched[1] === 0)) {
+        const msg = 'تعذر استخراج إحداثيات صالحة من الرابط المدخل. يرجى التحقق من الرابط أو التحديد على الخريطة.';
+        if (hint) { hint.textContent = msg; hint.className = 'text-[11px] text-rose-600 font-bold'; }
+        if (window.ERPToast) window.ERPToast.error(msg);
+        return;
+    }
+    const latStr = matched[0].toFixed(6);
+    const lngStr = matched[1].toFixed(6);
+    const picker = window.ERPLocationPickers && window.ERPLocationPickers['branding_default_branch'];
+    if (picker && typeof picker.setPosition === 'function') {
+        picker.setPosition(matched[0], matched[1], 'موقع الفرع الافتراضي');
+    }
+    updateBrandingGmapsLink(latStr, lngStr);
+    if (hint) {
+        hint.textContent = 'تم استخراج الإحداثيات (' + latStr + ', ' + lngStr + ') وتحديث الخريطة — اضغط «حفظ» لتأكيد التغييرات.';
+        hint.className = 'text-[11px] text-emerald-700 font-bold';
+    }
+    if (window.ERPToast) window.ERPToast.success('تم استخراج الإحداثيات وتحديث الخريطة.');
+}
+
 function previewCompanyLogo(input) {
     const file = input.files && input.files[0];
     const nameEl = document.getElementById('logoSelectedName');
@@ -143,6 +297,46 @@ document.addEventListener('DOMContentLoaded', function() {
     if (window.ERPAttachmentUploader) {
         window.ERPAttachmentUploader.bindSingleImageCamera('logo_camera_input', 'logo_input', { maxMb: 10 });
     }
+    const branchSel = document.getElementById('id_default_branch');
+    const fieldsBox = document.getElementById('defaultBranchLocationFields');
+    const addrInput = document.getElementById('id_default_branch_address');
+    const tolInput = document.getElementById('id_default_branch_tolerance_m');
+    const empBadge = document.getElementById('defaultBranchEmpBadge');
+    const empCount = document.getElementById('defaultBranchEmpCount');
+    if (branchSel) {
+        branchSel.addEventListener('change', function() {
+            const bid = branchSel.value;
+            const info = BRANDING_BRANCHES[bid];
+            if (!bid || !info) {
+                if (fieldsBox) fieldsBox.classList.add('hidden');
+                if (empBadge) empBadge.classList.add('hidden');
+                updateBrandingGmapsLink('', '');
+                return;
+            }
+            if (fieldsBox) fieldsBox.classList.remove('hidden');
+            if (addrInput) addrInput.value = info.address || '';
+            if (tolInput) tolInput.value = info.tolerance || '';
+            if (empCount) empCount.textContent = info.employees_count || 0;
+            if (empBadge) empBadge.classList.remove('hidden');
+            updateBrandingGmapsLink(info.latitude, info.longitude);
+            const picker = window.ERPLocationPickers && window.ERPLocationPickers['branding_default_branch'];
+            if (picker) {
+                if (info.latitude && info.longitude) {
+                    picker.setPosition(parseFloat(info.latitude), parseFloat(info.longitude), info.name);
+                } else if (typeof picker.reset === 'function') {
+                    picker.reset();
+                }
+                if (typeof picker.invalidateSize === 'function') {
+                    setTimeout(() => picker.invalidateSize(), 150);
+                }
+            }
+        });
+    }
+    document.addEventListener('erp:location-selected', function(ev) {
+        if (ev.detail && ev.detail.pickerId === 'branding_default_branch') {
+            updateBrandingGmapsLink(ev.detail.lat, ev.detail.lng);
+        }
+    });
 });
 </script>
 {% endblock %}

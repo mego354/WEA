@@ -11,14 +11,18 @@
     </div>
     <div class="erp-hero-actions">
       {% if can_prepare %}
-      <form method="post" action="{% url 'hr_payroll_sync_draft' run.pk %}">{% csrf_token %}<button class="px-3.5 py-2 rounded-xl border border-brand-200 bg-brand-50 text-brand-700 text-xs font-bold hover:bg-brand-100">مزامنة الجزاءات والحوافز</button></form>
+      <form method="post" action="{% url 'hr_payroll_sync_draft' run.pk %}">{% csrf_token %}<button class="px-3.5 py-2 rounded-xl border border-brand-200 bg-brand-50 text-brand-700 text-xs font-bold hover:bg-brand-100">مزامنة البدلات والجزاءات والحوافز</button></form>
+      <button type="button" onclick="document.getElementById('payrollNotesModal').classList.remove('hidden')" class="px-3 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">ملاحظات المسودة</button>
+      {% endif %}
+      {% if can_delete_draft %}
+      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_payroll_delete_draft' run.pk %}', title: 'حذف مسودة كشف المرتبات', itemName: '{{ run.run_code|escapejs }}', message: 'سيتم حذف المسودة ({{ run.run_code|escapejs }}) وفك ربط كافة البدلات والجزاءات والمكافآت وحوافز الأهداف المرتبطة بها دون التأثير على أي قيود محاسبية.', submitText: 'حذف المسودة'})" class="px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 text-xs font-bold hover:bg-rose-100">حذف المسودة</button>
       {% endif %}
       {% if can_export %}<a href="{% url 'hr_payroll_export' run.pk %}" class="px-3.5 py-2 rounded-xl border bg-white text-xs font-bold">تصدير Excel</a>{% endif %}
       {% if can_approve %}
-      <form method="post" action="{% url 'hr_payroll_approve' run.pk %}">{% csrf_token %}<button class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">اعتماد وترحيل الكشف</button></form>
+      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_payroll_approve' run.pk %}', title: 'اعتماد وترحيل كشف المرتبات', itemName: '{{ run.run_code|escapejs }}', message: 'تأكيد اعتماد كشف المرتبات ({{ run.run_code|escapejs }})؟ سيؤدي ذلك لقفل البدلات والجزاءات والمكافآت وترحيل قيد الاستحقاق المحاسبي.', submitText: 'تأكيد الاعتماد', submitColor: 'bg-emerald-600 hover:bg-emerald-700', icon: 'check_circle', iconColor: 'text-emerald-600 bg-emerald-50'})" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">اعتماد وترحيل الكشف</button>
       {% endif %}
       {% if can_reverse %}
-      <form method="post" action="{% url 'hr_payroll_reverse' run.pk %}" class="flex items-center gap-1">{% csrf_token %}<input name="reason" required placeholder="سبب العكس..." class="h-9 px-2 border rounded-lg text-xs"><button class="px-3 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">عكس الكشف</button></form>
+      <button type="button" onclick="document.getElementById('payrollReverseModal').classList.remove('hidden')" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">عكس الكشف</button>
       {% endif %}
     </div>
   </div>
@@ -70,7 +74,12 @@
             {% if e.branch_snapshot %}<div class="text-[9px] text-slate-400 font-normal">{{ e.branch_snapshot.name }}</div>{% endif %}
           </td>
           <td class="p-2 font-mono" dir="ltr">{{ e.basic_salary|floatformat:2 }}</td>
-          <td class="p-2 font-mono" dir="ltr">{{ e.allowances|floatformat:2 }}</td>
+          <td class="p-2 font-mono" dir="ltr" title="بدلات ثابتة/يدوية: {{ e.fixed_allowances_amount }} | بدلات معتمدة: {{ e.allowance_adjustments_amount }}">
+            {{ e.allowances|floatformat:2 }}
+            {% if e.allowance_adjustments_amount > 0 %}
+            <div class="text-[9px] text-sky-600">ثابت:{{ e.fixed_allowances_amount|floatformat:0 }} بدل:{{ e.allowance_adjustments_amount|floatformat:0 }}</div>
+            {% endif %}
+          </td>
           <td class="p-2 font-mono" dir="ltr">{{ e.overtime|floatformat:2 }}</td>
           <td class="p-2 font-mono" dir="ltr" title="مكافآت: {{ e.rewards_amount }} | حوافز أهداف: {{ e.target_incentives_amount }} | يدوي: {{ e.manual_bonuses_amount }}">
             {{ e.incentives_bonuses|floatformat:2 }}
@@ -96,6 +105,7 @@
               <a href="{% url 'hr_payroll_entry_payslip' e.id %}" class="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[10px] font-bold">قسيمة</a>
               {% if can_prepare %}
               <button type="button" onclick="openPayrollEditModal({{ e.id }}, '{{ e.employee.full_name|escapejs }}', '{{ e.basic_salary|unlocalize }}', '{{ e.allowances|unlocalize }}', '{{ e.overtime|unlocalize }}', '{{ e.incentives_bonuses|unlocalize }}', '{{ e.mobile_deduction|unlocalize }}', '{{ e.insurance_deduction|unlocalize }}', '{{ e.other_deductions|unlocalize }}', '{{ e.collection_custody_deduction|unlocalize }}', '{{ e.advance_deduction|unlocalize }}', '{{ e.notes|escapejs }}')" class="px-2 py-1 bg-amber-100 text-amber-800 rounded text-[10px] font-bold">تعديل</button>
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_payroll_entry_remove' e.id %}', title: 'استبعاد موظف من المسودة', itemName: '{{ e.employee.full_name|escapejs }}', message: 'استبعاد ({{ e.employee.full_name|escapejs }}) من مسودة كشف المرتبات؟ سيتم فك ربط البدلات والجزاءات المرتبطة بهذه القسيمة.', submitText: 'استبعاد'})" class="px-2 py-1 bg-rose-50 text-rose-700 rounded text-[10px] font-bold">استبعاد</button>
               {% endif %}
               {% if can_pay and e.remaining_to_pay > 0 %}
               <form method="post" action="{% url 'hr_payroll_disburse_entry' e.id %}" class="flex items-center gap-1">
@@ -173,5 +183,30 @@ function openPayrollEditModal(id, name, b, al, ot, inc, mob, ins, oth, cust, adv
   document.querySelectorAll('.pr-cb').forEach(c => c.addEventListener('change', refresh));
 })();
 </script>
+{% endif %}
+{% if can_prepare %}
+<div id="payrollNotesModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2"><h3 class="font-extrabold text-sm text-slate-900">ملاحظات مسودة الكشف</h3><button type="button" onclick="document.getElementById('payrollNotesModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button></div>
+    <form method="post" action="{% url 'hr_payroll_update_notes' run.pk %}" class="space-y-3">
+      {% csrf_token %}
+      <div><label class="mat-like-label">الملاحظات</label><textarea name="notes" rows="3" class="mat-like-control">{{ run.notes|default:'' }}</textarea></div>
+      <div class="flex justify-end gap-2"><button type="button" onclick="document.getElementById('payrollNotesModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button><button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 text-white font-bold">حفظ</button></div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% if can_reverse %}
+<div id="payrollReverseModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2"><h3 class="font-extrabold text-sm text-rose-700">تأكيد عكس كشف المرتبات ({{ run.run_code }})</h3><button type="button" onclick="document.getElementById('payrollReverseModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button></div>
+    <p class="text-slate-600 leading-relaxed">سيتم عكس قيد الاستحقاق المحاسبي واستعادة أقساط السلف وفك ربط البدلات والجزاءات والمكافآت وحوافز الأهداف (يتطلب عدم وجود سندات صرف نشطة).</p>
+    <form method="post" action="{% url 'hr_payroll_reverse' run.pk %}" class="space-y-3">
+      {% csrf_token %}
+      <div><label class="mat-like-label">سبب العكس <span class="text-rose-500">*</span></label><input type="text" name="reason" required placeholder="اذكر سبب عكس كشف المرتبات..." class="mat-like-control"></div>
+      <div class="flex justify-end gap-2"><button type="button" onclick="document.getElementById('payrollReverseModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button><button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تأكيد عكس الكشف</button></div>
+    </form>
+  </div>
+</div>
 {% endif %}
 {% endblock %}

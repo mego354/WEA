@@ -195,12 +195,20 @@ def meeting_create(request):
         except (ValidationError, ValueError, KeyError) as exc:
             messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
 
+    from master_data.services import SettingsService
+    company_prof = SettingsService.get_company_profile()
+    default_branch_id = (
+        company_prof.default_branch_id
+        if company_prof and company_prof.default_branch_id and company_prof.default_branch and company_prof.default_branch.is_active
+        else None
+    )
     return render(request, 'hr/meeting_form.html', {
         'meeting': None,
         'is_edit': False,
         'hr_cfg': hr_cfg,
         'employees': scoped_emps,
         'branches': branches,
+        'default_branch_id': default_branch_id,
         'location_modes': Meeting.LOCATION_MODES,
         'selected_participant_ids': set(),
         'today': timezone.localdate(),
@@ -326,6 +334,25 @@ def meeting_cancel(request, pk):
     try:
         MeetingService.cancel_meeting(mtg, actor=request.user, reason=request.POST.get('reason', ''), request=request)
         messages.success(request, f"تم إلغاء الاجتماع {mtg.meeting_number}.")
+    except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('hr_meeting_detail', pk=mtg.pk)
+
+
+@require_POST
+@require_permission('hr:meetings/manage')
+def meeting_delete(request, pk):
+    scoped = get_scoped_queryset(Meeting.objects.all(), request.user, 'meeting', 'manage')
+    mtg = get_object_or_404(scoped, pk=pk)
+    try:
+        snap = MeetingService.delete_unused_meeting(
+            mtg,
+            actor=request.user,
+            reason=(request.POST.get('reason') or '').strip(),
+            request=request,
+        )
+        messages.success(request, f"تم حذف الاجتماع ({snap['meeting_number']}) بنجاح.")
+        return redirect('hr_meetings_list')
     except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return redirect('hr_meeting_detail', pk=mtg.pk)

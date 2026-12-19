@@ -24,10 +24,13 @@ from accounts.models import Role
 from accounts.permissions import require_permission
 from accounts.services import AuditLogService
 from hr.models import (
+    Administration,
     AttendanceRecord,
     CompanyBranch,
+    Department,
     Employee,
     HRSettings,
+    JobTitle,
     LeaveEntitlementRule,
     LeaveType,
     PublicHoliday,
@@ -38,6 +41,7 @@ from hr.models import (
 from hr.services import HRSeedService
 from master_data.gps_utils import validate_gps_coordinates
 from master_data.models import Area
+from master_data.services import SettingsService
 from master_data.validation_utils import parse_decimal_input
 
 
@@ -75,7 +79,7 @@ def hr_settings_view(request):
                 hr_cfg.default_meeting_reminder_minutes = max(1, int(request.POST.get('default_meeting_reminder_minutes') or 15))
                 hr_cfg.save()
                 AuditLogService.log(
-                    action_type='SETTINGS_UPDATED',
+                    action_type='HR_SETTINGS_UPDATED',
                     module='hr',
                     actor=request.user,
                     record_id=hr_cfg.pk,
@@ -251,22 +255,57 @@ def hr_settings_view(request):
                 return redirect(f"{reverse('hr_settings')}?tab=rules")
 
             elif section == 'holiday_save':
+                h_id = (request.POST.get('holiday_id') or '').strip()
                 h_name = (request.POST.get('name') or '').strip()
                 h_date = date.fromisoformat(request.POST['date'])
                 if not h_name:
                     raise ValidationError("اسم العطلة الرسمية مطلوب.")
-                PublicHoliday.objects.update_or_create(date=h_date, defaults={'name': h_name})
-                messages.success(request, f"تم حفظ العطلة الرسمية ({h_name} - {h_date}).")
+                if h_id.isdigit():
+                    hol = get_object_or_404(PublicHoliday, pk=int(h_id))
+                    if PublicHoliday.objects.filter(date=h_date).exclude(pk=hol.pk).exists():
+                        raise ValidationError(f"توجد عطلة رسمية أخرى مسجلة بتاريخ {h_date}.")
+                    prev_vals = {'name': hol.name, 'date': hol.date.isoformat()}
+                    hol.name = h_name
+                    hol.date = h_date
+                    hol.save()
+                    AuditLogService.log(
+                        action_type='HR_SETTINGS_UPDATED', module='hr', actor=request.user,
+                        record_id=hol.pk, record_name=hol.name,
+                        previous_values=prev_vals,
+                        new_values={'name': hol.name, 'date': hol.date.isoformat()},
+                        description=f"تحديث العطلة الرسمية ({hol.name} - {hol.date})", request=request,
+                    )
+                    messages.success(request, f"تم تحديث العطلة الرسمية ({hol.name} - {hol.date}).")
+                else:
+                    if PublicHoliday.objects.filter(date=h_date).exists():
+                        raise ValidationError(f"توجد عطلة رسمية مسجلة بالفعل بتاريخ {h_date}.")
+                    hol = PublicHoliday.objects.create(date=h_date, name=h_name)
+                    AuditLogService.log(
+                        action_type='HR_SETTINGS_UPDATED', module='hr', actor=request.user,
+                        record_id=hol.pk, record_name=hol.name,
+                        new_values={'name': hol.name, 'date': hol.date.isoformat()},
+                        description=f"إضافة عطلة رسمية ({hol.name} - {hol.date})", request=request,
+                    )
+                    messages.success(request, f"تم حفظ العطلة الرسمية ({hol.name} - {hol.date}).")
                 return redirect(f"{reverse('hr_settings')}?tab=holidays")
 
             elif section == 'holiday_delete':
-                PublicHoliday.objects.filter(pk=request.POST.get('holiday_id')).delete()
-                messages.success(request, "تم حذف العطلة الرسمية.")
+                hol = get_object_or_404(PublicHoliday, pk=request.POST.get('holiday_id'))
+                h_pk, h_name, h_date = hol.pk, hol.name, hol.date.isoformat()
+                hol.delete()
+                AuditLogService.log(
+                    action_type='HR_SETTINGS_UPDATED', module='hr', actor=request.user,
+                    record_id=h_pk, record_name=h_name,
+                    previous_values={'name': h_name, 'date': h_date},
+                    description=f"حذف العطلة الرسمية ({h_name} - {h_date})", request=request,
+                )
+                messages.success(request, f"تم حذف العطلة الرسمية ({h_name}).")
                 return redirect(f"{reverse('hr_settings')}?tab=holidays")
 
             elif section == 'schedule_save':
                 from hr.schedule_service import WorkScheduleService
                 ws_id = request.POST.get('ws_id')
+                existing_ws = get_object_or_404(WorkSchedule, pk=ws_id) if ws_id else None
                 s_name = (request.POST.get('name') or '').strip()
                 s_start = time.fromisoformat(request.POST['start_time'])
                 s_end = time.fromisoformat(request.POST['end_time'])
@@ -281,6 +320,11 @@ def hr_settings_view(request):
                     break_minutes=break_min,
                     is_overnight=is_overnight,
                 )
+                default_half = existing_ws.min_half_day_hours if existing_ws else Decimal('4.00')
+                raw_half = (request.POST.get('min_half_day_hours') or '').strip()
+                min_half_val = parse_decimal_input(raw_half, required=False, default=default_half) if raw_half else default_half
+                if min_half_val < Decimal('0.50') or min_half_val > Decimal('24.00'):
+                    raise ValidationError("الحد الأدنى لنصف اليوم يجب أن يكون بين 0.5 و 24 ساعة.")
                 ws_data = {
                     'name': s_name,
                     'start_time': s_start,
@@ -290,14 +334,14 @@ def hr_settings_view(request):
                     'is_overnight': is_overnight,
                     'grace_minutes': int(request.POST.get('grace_minutes') or 15),
                     'early_departure_grace_minutes': int(request.POST.get('early_departure_grace_minutes') or 15),
-                    'min_half_day_hours': parse_decimal_input(request.POST.get('min_half_day_hours') or '4.00', required=False, default=Decimal('4.00')),
+                    'min_half_day_hours': min_half_val,
                     'standard_work_hours': parse_decimal_input(request.POST.get('standard_work_hours') or '8.00', required=False, default=Decimal('8.00')),
                     'require_gps': request.POST.get('require_gps') == 'on',
                     'is_default': request.POST.get('is_default') == 'on',
                     'is_active': request.POST.get('is_active') == 'on',
                 }
-                if ws_id:
-                    ws = get_object_or_404(WorkSchedule, pk=ws_id)
+                if existing_ws:
+                    ws = existing_ws
                     for k, v in ws_data.items():
                         setattr(ws, k, v)
                     ws.save()
@@ -306,12 +350,12 @@ def hr_settings_view(request):
                 if ws.is_default:
                     WorkSchedule.objects.exclude(pk=ws.pk).update(is_default=False)
                 AuditLogService.log(
-                    action_type='SETTINGS_UPDATED',
+                    action_type='HR_SETTINGS_UPDATED',
                     module='hr',
                     actor=request.user,
                     record_id=ws.pk,
                     record_name=ws.name,
-                    new_values={'working_days': clean_days, 'break_minutes': break_min, 'is_overnight': is_overnight, 'is_active': ws.is_active},
+                    new_values={'working_days': clean_days, 'break_minutes': break_min, 'min_half_day_hours': str(min_half_val), 'is_overnight': is_overnight, 'is_active': ws.is_active},
                     description=f"حفظ جدول العمل ({ws.name})",
                     request=request,
                 )
@@ -320,10 +364,22 @@ def hr_settings_view(request):
 
             elif section == 'schedule_toggle':
                 ws = get_object_or_404(WorkSchedule, pk=request.POST.get('ws_id'))
+                prev_active = ws.is_active
                 ws.is_active = not ws.is_active
                 if not ws.is_active and ws.is_default:
                     ws.is_default = False
                 ws.save(update_fields=['is_active', 'is_default'])
+                AuditLogService.log(
+                    action_type='HR_SETTINGS_UPDATED',
+                    module='hr',
+                    actor=request.user,
+                    record_id=ws.pk,
+                    record_name=ws.name,
+                    previous_values={'is_active': prev_active},
+                    new_values={'is_active': ws.is_active, 'is_default': ws.is_default},
+                    description=f"{'تفعيل' if ws.is_active else 'تعطيل'} جدول العمل ({ws.name})",
+                    request=request,
+                )
                 messages.success(request, f"تم {'تفعيل' if ws.is_active else 'تعطيل'} جدول العمل ({ws.name}).")
                 return redirect(f"{reverse('hr_settings')}?tab=schedules")
 
@@ -355,6 +411,11 @@ def hr_settings_view(request):
                 }
                 if br_id:
                     br = get_object_or_404(CompanyBranch, pk=br_id)
+                    company_prof = SettingsService.get_company_profile(force_refresh=True)
+                    if not br_data['is_active'] and company_prof.default_branch_id == br.pk:
+                        raise ValidationError(
+                            f"لا يمكن تعطيل الفرع ({br.name}) لأنه محدد حالياً كفرع افتراضي للشركة. يرجى تغيير أو إزالة الفرع الافتراضي من إعدادات بيانات الشركة أولاً."
+                        )
                     for k, v in br_data.items():
                         setattr(br, k, v)
                     br.save()
@@ -376,6 +437,11 @@ def hr_settings_view(request):
                 from django.db.models.deletion import ProtectedError
                 from hr.models import EmployeeBranchHistory
                 br = get_object_or_404(CompanyBranch, pk=request.POST.get('branch_id'))
+                company_prof = SettingsService.get_company_profile(force_refresh=True)
+                if company_prof.default_branch_id == br.pk:
+                    raise ValidationError(
+                        f"لا يمكن حذف أو تعطيل الفرع ({br.name}) لأنه محدد حالياً كفرع افتراضي للشركة. يرجى تغيير أو إزالة الفرع الافتراضي من إعدادات بيانات الشركة أولاً."
+                    )
                 has_refs = (
                     Employee.objects.filter(assigned_branch=br).exists()
                     or EmployeeBranchHistory.objects.filter(Q(previous_branch=br) | Q(new_branch=br)).exists()
@@ -453,7 +519,7 @@ def hr_settings_view(request):
                     lt.is_active = False
                     lt.save(update_fields=['is_active'])
                     AuditLogService.log(
-                        action_type='SETTINGS_UPDATED', module='hr', actor=request.user,
+                        action_type='HR_SETTINGS_UPDATED', module='hr', actor=request.user,
                         record_id=lt.pk, record_name=lt.code,
                         description=f"تعطيل نوع الإجازة ({lt.name}) بدلاً من حذفه لوجود أرصدة أو طلبات مرتبطة به",
                         request=request,
@@ -464,7 +530,7 @@ def hr_settings_view(request):
                         lt_name, lt_code, lt_pk = lt.name, lt.code, lt.pk
                         lt.delete()
                         AuditLogService.log(
-                            action_type='SETTINGS_UPDATED', module='hr', actor=request.user,
+                            action_type='HR_SETTINGS_UPDATED', module='hr', actor=request.user,
                             record_id=lt_pk, record_name=lt_code,
                             description=f"حذف نوع الإجازة غير المستخدم ({lt_name})",
                             request=request,
@@ -483,7 +549,7 @@ def hr_settings_view(request):
                     rl_name, rl_pk = rl.name, rl.pk
                     rl.delete()
                     AuditLogService.log(
-                        action_type='SETTINGS_UPDATED', module='hr', actor=request.user,
+                        action_type='HR_SETTINGS_UPDATED', module='hr', actor=request.user,
                         record_id=rl_pk, record_name=rl_name,
                         description=f"حذف قاعدة استحقاق الإجازة ({rl_name})",
                         request=request,
@@ -516,7 +582,7 @@ def hr_settings_view(request):
                     tr.is_active = False
                     tr.save(update_fields=['is_active'])
                     AuditLogService.log(
-                        action_type='SETTINGS_UPDATED', module='hr', actor=request.user,
+                        action_type='HR_SETTINGS_UPDATED', module='hr', actor=request.user,
                         record_id=tr.pk, record_name=tr.name,
                         description=f"تعطيل قاعدة الهدف ({tr.name}) بدلاً من حذفها لوجود حوافز تاريخية مرتبطة بها",
                         request=request,
@@ -527,7 +593,7 @@ def hr_settings_view(request):
                         tr_name, tr_pk = tr.name, tr.pk
                         tr.delete()
                         AuditLogService.log(
-                            action_type='SETTINGS_UPDATED', module='hr', actor=request.user,
+                            action_type='HR_SETTINGS_UPDATED', module='hr', actor=request.user,
                             record_id=tr_pk, record_name=tr_name,
                             description=f"حذف قاعدة هدف مبيعات غير مستخدمة ({tr_name})",
                             request=request,
@@ -539,13 +605,190 @@ def hr_settings_view(request):
                         messages.warning(request, f"تم تعطيل قاعدة الهدف ({tr.name}) لوجود سجلات مرتبطة بها.")
                 return redirect(f"{reverse('hr_settings')}?tab=targets")
 
+            elif section == 'administration_save':
+                adm_id = (request.POST.get('adm_id') or '').strip()
+                code = (request.POST.get('code') or '').strip().upper()
+                name = (request.POST.get('name') or '').strip()
+                order = int(request.POST.get('display_order') or 0)
+                is_active = request.POST.get('is_active') == 'on'
+                if not code or not name:
+                    raise ValidationError("كود واسم الإدارة مطلوبان.")
+                if adm_id.isdigit():
+                    adm = get_object_or_404(Administration, pk=int(adm_id))
+                    if Administration.objects.filter(Q(code=code) | Q(name=name)).exclude(pk=adm.pk).exists():
+                        raise ValidationError("كود أو اسم الإدارة مستخدم بالفعل.")
+                    adm.code, adm.name, adm.display_order, adm.is_active = code, name, order, is_active
+                    adm.save()
+                    messages.success(request, f"تم تحديث الإدارة ({adm.name}).")
+                else:
+                    if Administration.objects.filter(Q(code=code) | Q(name=name)).exists():
+                        raise ValidationError("كود أو اسم الإدارة مستخدم بالفعل.")
+                    adm = Administration.objects.create(code=code, name=name, display_order=order, is_active=is_active)
+                    messages.success(request, f"تم إضافة الإدارة ({adm.name}).")
+                AuditLogService.log(
+                    action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                    record_id=adm.pk, record_name=adm.code,
+                    new_values={'entity': 'Administration', 'name': adm.name, 'is_active': adm.is_active},
+                    description=f"حفظ الإدارة ({adm.name})", request=request,
+                )
+                return redirect(f"{reverse('hr_settings')}?tab=org")
+
+            elif section == 'administration_delete':
+                from django.db.models.deletion import ProtectedError
+                adm = get_object_or_404(Administration, pk=request.POST.get('adm_id'))
+                if adm.departments.exists() or Employee.objects.filter(administration=adm).exists():
+                    adm.is_active = False
+                    adm.save(update_fields=['is_active'])
+                    AuditLogService.log(
+                        action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                        record_id=adm.pk, record_name=adm.code,
+                        description=f"تعطيل الإدارة ({adm.name}) لارتباطها بأقسام أو موظفين", request=request,
+                    )
+                    messages.warning(request, f"تم تعطيل الإدارة ({adm.name}) بدلاً من حذفها لارتباطها بأقسام أو موظفين.")
+                else:
+                    try:
+                        adm_pk, adm_code, adm_name = adm.pk, adm.code, adm.name
+                        adm.delete()
+                        AuditLogService.log(
+                            action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                            record_id=adm_pk, record_name=adm_code,
+                            description=f"حذف الإدارة غير المستخدمة ({adm_name})", request=request,
+                        )
+                        messages.success(request, f"تم حذف الإدارة ({adm_name}) نهائياً.")
+                    except ProtectedError:
+                        adm.is_active = False
+                        adm.save(update_fields=['is_active'])
+                        messages.warning(request, f"تم تعطيل الإدارة ({adm.name}) لوجود سجلات مرتبطة بها.")
+                return redirect(f"{reverse('hr_settings')}?tab=org")
+
+            elif section == 'department_save':
+                dept_id = (request.POST.get('dept_id') or '').strip()
+                code = (request.POST.get('code') or '').strip().upper()
+                name = (request.POST.get('name') or '').strip()
+                adm = get_object_or_404(Administration, pk=request.POST.get('administration'))
+                order = int(request.POST.get('display_order') or 0)
+                is_active = request.POST.get('is_active') == 'on'
+                if not code or not name:
+                    raise ValidationError("كود واسم القسم مطلوبان.")
+                if dept_id.isdigit():
+                    dept = get_object_or_404(Department, pk=int(dept_id))
+                    if Department.objects.filter(code=code).exclude(pk=dept.pk).exists():
+                        raise ValidationError("كود القسم مستخدم بالفعل.")
+                    if Department.objects.filter(administration=adm, name=name).exclude(pk=dept.pk).exists():
+                        raise ValidationError("يوجد قسم بنفس الاسم داخل نفس الإدارة.")
+                    dept.code, dept.name, dept.administration, dept.display_order, dept.is_active = code, name, adm, order, is_active
+                    dept.save()
+                    messages.success(request, f"تم تحديث القسم ({dept.name}).")
+                else:
+                    if Department.objects.filter(code=code).exists():
+                        raise ValidationError("كود القسم مستخدم بالفعل.")
+                    if Department.objects.filter(administration=adm, name=name).exists():
+                        raise ValidationError("يوجد قسم بنفس الاسم داخل نفس الإدارة.")
+                    dept = Department.objects.create(code=code, name=name, administration=adm, display_order=order, is_active=is_active)
+                    messages.success(request, f"تم إضافة القسم ({dept.name}).")
+                AuditLogService.log(
+                    action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                    record_id=dept.pk, record_name=dept.code,
+                    new_values={'entity': 'Department', 'name': dept.name, 'administration': adm.name, 'is_active': dept.is_active},
+                    description=f"حفظ القسم ({dept.name})", request=request,
+                )
+                return redirect(f"{reverse('hr_settings')}?tab=org")
+
+            elif section == 'department_delete':
+                from django.db.models.deletion import ProtectedError
+                dept = get_object_or_404(Department, pk=request.POST.get('dept_id'))
+                if Employee.objects.filter(department=dept).exists():
+                    dept.is_active = False
+                    dept.save(update_fields=['is_active'])
+                    AuditLogService.log(
+                        action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                        record_id=dept.pk, record_name=dept.code,
+                        description=f"تعطيل القسم ({dept.name}) لارتباطه بموظفين", request=request,
+                    )
+                    messages.warning(request, f"تم تعطيل القسم ({dept.name}) بدلاً من حذفه لارتباطه بموظفين.")
+                else:
+                    try:
+                        d_pk, d_code, d_name = dept.pk, dept.code, dept.name
+                        dept.delete()
+                        AuditLogService.log(
+                            action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                            record_id=d_pk, record_name=d_code,
+                            description=f"حذف القسم غير المستخدم ({d_name})", request=request,
+                        )
+                        messages.success(request, f"تم حذف القسم ({d_name}) نهائياً.")
+                    except ProtectedError:
+                        dept.is_active = False
+                        dept.save(update_fields=['is_active'])
+                        messages.warning(request, f"تم تعطيل القسم ({dept.name}) لوجود سجلات مرتبطة بها.")
+                return redirect(f"{reverse('hr_settings')}?tab=org")
+
+            elif section == 'job_title_save':
+                jt_id = (request.POST.get('jt_id') or '').strip()
+                title = (request.POST.get('title') or '').strip()
+                title_en = (request.POST.get('title_en') or '').strip()
+                job_family = (request.POST.get('job_family') or '').strip()
+                is_active = request.POST.get('is_active') == 'on'
+                if not title:
+                    raise ValidationError("المسمى الوظيفي مطلوب.")
+                if jt_id.isdigit():
+                    jt = get_object_or_404(JobTitle, pk=int(jt_id))
+                    if JobTitle.objects.filter(title=title).exclude(pk=jt.pk).exists():
+                        raise ValidationError("المسمى الوظيفي مسجل بالفعل.")
+                    jt.title, jt.title_en, jt.job_family, jt.is_active = title, title_en, job_family, is_active
+                    jt.save()
+                    messages.success(request, f"تم تحديث المسمى الوظيفي ({jt.title}).")
+                else:
+                    if JobTitle.objects.filter(title=title).exists():
+                        raise ValidationError("المسمى الوظيفي مسجل بالفعل.")
+                    jt = JobTitle.objects.create(title=title, title_en=title_en, job_family=job_family, is_active=is_active)
+                    messages.success(request, f"تم إضافة المسمى الوظيفي ({jt.title}).")
+                AuditLogService.log(
+                    action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                    record_id=jt.pk, record_name=jt.title,
+                    new_values={'entity': 'JobTitle', 'title': jt.title, 'is_active': jt.is_active},
+                    description=f"حفظ المسمى الوظيفي ({jt.title})", request=request,
+                )
+                return redirect(f"{reverse('hr_settings')}?tab=org")
+
+            elif section == 'job_title_delete':
+                from django.db.models.deletion import ProtectedError
+                jt = get_object_or_404(JobTitle, pk=request.POST.get('jt_id'))
+                if Employee.objects.filter(job_title=jt).exists():
+                    jt.is_active = False
+                    jt.save(update_fields=['is_active'])
+                    AuditLogService.log(
+                        action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                        record_id=jt.pk, record_name=jt.title,
+                        description=f"تعطيل المسمى الوظيفي ({jt.title}) لارتباطه بموظفين", request=request,
+                    )
+                    messages.warning(request, f"تم تعطيل المسمى الوظيفي ({jt.title}) بدلاً من حذفه لارتباطه بموظفين.")
+                else:
+                    try:
+                        j_pk, j_title = jt.pk, jt.title
+                        jt.delete()
+                        AuditLogService.log(
+                            action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                            record_id=j_pk, record_name=j_title,
+                            description=f"حذف المسمى الوظيفي غير المستخدم ({j_title})", request=request,
+                        )
+                        messages.success(request, f"تم حذف المسمى الوظيفي ({j_title}) نهائياً.")
+                    except ProtectedError:
+                        jt.is_active = False
+                        jt.save(update_fields=['is_active'])
+                        messages.warning(request, f"تم تعطيل المسمى الوظيفي ({jt.title}) لوجود سجلات مرتبطة به.")
+                return redirect(f"{reverse('hr_settings')}?tab=org")
+
         except (ValidationError, ValueError, KeyError) as exc:
-            messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+            err_msg = ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+            if request.POST.get('_from_item_form') == '1':
+                raise ValidationError(err_msg)
+            messages.error(request, err_msg)
 
     weekday_choices = [
         (0, 'الإثنين'), (1, 'الثلاثاء'), (2, 'الأربعاء'),
         (3, 'الخميس'), (4, 'الجمعة'), (5, 'السبت'), (6, 'الأحد'),
     ]
+    company_prof = SettingsService.get_company_profile()
     return render(request, 'hr/settings_hr.html', {
         'tab': tab,
         'hr_cfg': hr_cfg,
@@ -555,6 +798,10 @@ def hr_settings_view(request):
         'holidays': PublicHoliday.objects.order_by('-date')[:100],
         'schedules': WorkSchedule.objects.order_by('-is_default', 'name'),
         'branches': CompanyBranch.objects.select_related('area', 'brick').order_by('name'),
+        'default_branch_id': company_prof.default_branch_id if company_prof else None,
+        'administrations': Administration.objects.order_by('display_order', 'name'),
+        'departments': Department.objects.select_related('administration').order_by('administration__display_order', 'display_order', 'name'),
+        'job_titles': JobTitle.objects.order_by('title'),
         'governorates': Area.objects.filter(parent__isnull=True).order_by('name'),
         'bricks': Area.objects.filter(parent__isnull=False).select_related('parent').order_by('parent__name', 'name'),
         'roles': Role.objects.filter(is_active=True).order_by('display_name'),
@@ -569,7 +816,7 @@ def hr_settings_view(request):
 
 @require_permission('settings:hr/manage')
 def hr_settings_item_form(request, entity, pk=None):
-    """Dedicated Create/Edit page for HR Settings entities (leave_types, rules, holidays, schedules, branches, salaries)."""
+    """Dedicated Create/Edit page for HR Settings entities (leave_types, rules, holidays, schedules, branches, salaries, org)."""
     HRSeedService.ensure_defaults()
     hr_cfg = HRSettings.get_settings()
     valid_entities = {
@@ -579,16 +826,44 @@ def hr_settings_item_form(request, entity, pk=None):
         'schedules': ('جدول عمل', WorkSchedule, 'schedules'),
         'branches': ('فرع شركة', CompanyBranch, 'branches'),
         'salaries': ('راتب افتراضي للدور', RoleSalaryDefault, 'salaries'),
+        'administrations': ('إدارة', Administration, 'org'),
+        'departments': ('قسم', Department, 'org'),
+        'job_titles': ('مسمى وظيفي', JobTitle, 'org'),
     }
     if entity not in valid_entities:
         return redirect('hr_settings')
 
     entity_label, model_cls, back_tab = valid_entities[entity]
     obj = get_object_or_404(model_cls, pk=pk) if pk else None
+    form_data = None
+    status_code = 200
 
     if request.method == 'POST':
-        # Delegate to existing validated save logic in hr_settings_view by forwarding POST
-        return hr_settings_view(request)
+        entity_save_map = {
+            'leave_types': ('leave_type_save', 'lt_id'),
+            'rules': ('rule_save', 'rule_id'),
+            'holidays': ('holiday_save', 'holiday_id'),
+            'schedules': ('schedule_save', 'ws_id'),
+            'branches': ('branch_save', 'branch_id'),
+            'salaries': ('role_salary_save', None),
+            'administrations': ('administration_save', 'adm_id'),
+            'departments': ('department_save', 'dept_id'),
+            'job_titles': ('job_title_save', 'jt_id'),
+        }
+        post_copy = request.POST.copy()
+        post_copy['_from_item_form'] = '1'
+        default_sec, pk_field = entity_save_map[entity]
+        if not post_copy.get('section'):
+            post_copy['section'] = default_sec
+        if obj is not None and pk_field and not post_copy.get(pk_field):
+            post_copy[pk_field] = str(obj.pk)
+        request.POST = post_copy
+        try:
+            return hr_settings_view(request)
+        except (ValidationError, ValueError, KeyError) as exc:
+            messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+            form_data = request.POST
+            status_code = 400
 
     weekday_choices = [
         (6, 'الأحد'), (0, 'الإثنين'), (1, 'الثلاثاء'), (2, 'الأربعاء'),
@@ -600,11 +875,13 @@ def hr_settings_item_form(request, entity, pk=None):
         'back_tab': back_tab,
         'is_edit': obj is not None,
         'obj': obj,
+        'form_data': form_data,
         'hr_cfg': hr_cfg,
         'weekday_choices': weekday_choices,
         'leave_types': LeaveType.objects.order_by('id'),
+        'administrations': Administration.objects.order_by('display_order', 'name'),
         'governorates': Area.objects.filter(parent__isnull=True).order_by('name'),
         'bricks': Area.objects.filter(parent__isnull=False).select_related('parent').order_by('parent__name', 'name'),
         'roles': Role.objects.filter(is_active=True).order_by('display_name'),
         'today': timezone.localdate(),
-    })
+    }, status=status_code)

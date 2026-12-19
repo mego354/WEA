@@ -30,9 +30,22 @@
       <div class="p-3 rounded-xl bg-emerald-50/40 border border-emerald-100 space-y-1.5">
         <h2 class="font-bold text-emerald-800 border-b border-emerald-200 pb-1">المستحقات</h2>
         <div class="flex justify-between"><span>الراتب الأساسي (D)</span><span class="font-mono font-bold" dir="ltr">{{ entry.basic_salary|floatformat:2 }} ج.م</span></div>
-        <div class="flex justify-between"><span>البدلات (E)</span><span class="font-mono" dir="ltr">{{ entry.allowances|floatformat:2 }} ج.م</span></div>
+        <div class="flex justify-between">
+          <span>البدلات (E)</span>
+          <span class="font-mono" dir="ltr">{{ entry.allowances|floatformat:2 }} ج.م</span>
+        </div>
+        {% if entry.allowance_adjustments_amount > 0 %}
+        <div class="flex justify-between text-[11px] text-sky-700 pr-2">
+          <span>— بدلات ثابتة: {{ entry.fixed_allowances_amount|floatformat:2 }} | بدلات إضافية معتمدة: {{ entry.allowance_adjustments_amount|floatformat:2 }}</span>
+        </div>
+        {% endif %}
         <div class="flex justify-between"><span>إضافي (F)</span><span class="font-mono" dir="ltr">{{ entry.overtime|floatformat:2 }} ج.م</span></div>
         <div class="flex justify-between"><span>حوافز / مكافآت (G)</span><span class="font-mono" dir="ltr">{{ entry.incentives_bonuses|floatformat:2 }} ج.م</span></div>
+        {% if entry.rewards_amount > 0 or entry.target_incentives_amount > 0 %}
+        <div class="flex justify-between text-[11px] text-emerald-700 pr-2">
+          <span>— مكافآت: {{ entry.rewards_amount|floatformat:2 }} | حوافز أهداف: {{ entry.target_incentives_amount|floatformat:2 }}</span>
+        </div>
+        {% endif %}
         <div class="flex justify-between pt-2 border-t border-emerald-200 font-extrabold text-emerald-900"><span>إجمالي المستحقات (H)</span><span class="font-mono" dir="ltr">{{ entry.gross_earnings|floatformat:2 }} ج.م</span></div>
       </div>
 
@@ -55,6 +68,34 @@
     {% if entry.notes %}<div class="p-3 rounded-lg bg-slate-50 text-xs text-slate-700"><strong>ملاحظات:</strong> {{ entry.notes }}</div>{% endif %}
   </div>
 
+  {% if entry_adjustments %}
+  <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
+    <div class="p-3 border-b font-bold text-xs text-slate-800">تفاصيل الجزاءات والمكافآت والبدلات المدرجة بهذه القسيمة</div>
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الرقم</th><th class="p-2.5">التاريخ</th><th class="p-2.5">التصنيف</th><th class="p-2.5">المبلغ</th><th class="p-2.5">السبب</th></tr></thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for adj in entry_adjustments %}
+        <tr>
+          <td class="p-2.5 font-mono font-bold">{{ adj.adjustment_number }}</td>
+          <td class="p-2.5 font-mono">{{ adj.effective_date|date:'Y-m-d' }}</td>
+          <td class="p-2.5">
+            {% if adj.adjustment_type == 'reward' %}
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700">مكافأة</span>
+            {% elif adj.adjustment_type == 'allowance' %}
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-50 text-sky-700">بدل</span>
+            {% else %}
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700">جزاء / خصم</span>
+            {% endif %}
+          </td>
+          <td class="p-2.5 font-mono font-bold {% if adj.adjustment_type == 'reward' %}text-emerald-700{% elif adj.adjustment_type == 'allowance' %}text-sky-700{% else %}text-rose-700{% endif %}" dir="ltr">{% if adj.is_positive %}+{% else %}-{% endif %}{{ adj.amount|floatformat:2 }} ج.م</td>
+          <td class="p-2.5 text-slate-600">{{ adj.reason }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
   <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto print:hidden">
     <div class="p-3 border-b font-bold text-xs text-slate-800">سندات صرف هذا الراتب</div>
     <table class="w-full text-right text-xs">
@@ -70,11 +111,7 @@
           <td class="p-2.5">{% if d.is_reversed %}<span class="text-rose-600 font-bold">معكوس</span>{% else %}<span class="text-emerald-700 font-bold">مصروف</span>{% endif %}</td>
           <td class="p-2.5">
             {% if not d.is_reversed and can_reverse_disb %}
-            <form method="post" action="{% url 'hr_payroll_disbursement_reverse' d.pk %}" class="flex items-center gap-1">
-              {% csrf_token %}
-              <input name="reason" required placeholder="سبب العكس" class="h-7 px-1.5 border rounded text-[10px] w-28">
-              <button class="px-2 py-1 bg-rose-600 text-white rounded text-[10px] font-bold">عكس</button>
-            </form>
+            <button type="button" onclick="openReverseDisbModal('{% url 'hr_payroll_disbursement_reverse' d.pk %}', '{{ d.amount|floatformat:2 }}', '{{ d.vault.name|escapejs }}')" class="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[10px] font-bold">عكس السند</button>
             {% endif %}
           </td>
         </tr>
@@ -85,4 +122,34 @@
     </table>
   </div>
 </div>
+
+{% if can_reverse_disb %}
+<div id="reverseDisbModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-rose-700">تأكيد عكس سند صرف راتب</h3>
+      <button type="button" onclick="document.getElementById('reverseDisbModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+    </div>
+    <p id="reverseDisbSummary" class="text-slate-600 leading-relaxed"></p>
+    <form method="post" id="reverseDisbForm" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="mat-like-label">سبب العكس <span class="text-rose-500">*</span></label>
+        <input type="text" name="reason" required placeholder="اذكر سبب عكس سند الصرف..." class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('reverseDisbModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تأكيد العكس</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function openReverseDisbModal(actionUrl, amount, vaultName) {
+  document.getElementById('reverseDisbForm').action = actionUrl;
+  document.getElementById('reverseDisbSummary').textContent = 'سيتم عكس سند الصرف بقيمة ' + amount + ' ج.م وإعادة المبلغ إلى خزنة (' + vaultName + ') وعكس القيد المحاسبي المرتبط.';
+  document.getElementById('reverseDisbModal').classList.remove('hidden');
+}
+</script>
+{% endif %}
 {% endblock %}

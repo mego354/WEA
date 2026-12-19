@@ -16,6 +16,7 @@
       <a href="?tab=branches" class="px-3.5 py-2 rounded-xl {% if tab == 'branches' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">6. الفروع وGPS</a>
       <a href="?tab=salaries" class="px-3.5 py-2 rounded-xl {% if tab == 'salaries' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">7. الرواتب الافتراضية</a>
       <a href="?tab=targets" class="px-3.5 py-2 rounded-xl {% if tab == 'targets' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">8. قواعد الأهداف</a>
+      <a href="?tab=org" class="px-3.5 py-2 rounded-xl {% if tab == 'org' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">9. الهيكل التنظيمي</a>
     </div>
   </div>
 
@@ -142,7 +143,10 @@
             <td class="p-3 font-mono">{{ h.date }}</td>
             <td class="p-3">{{ h.year }}</td>
             <td class="p-3">
-              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=holidays', title: 'حذف عطلة رسمية', itemName: '{{ h.name|escapejs }}', message: 'هل أنت متأكد من حذف العطلة الرسمية ({{ h.name|escapejs }})؟', submitText: 'حذف', extraInputs: {section: 'holiday_delete', holiday_id: '{{ h.id }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+              <div class="inline-flex items-center gap-2.5">
+                <a href="{% url 'hr_settings_item_edit' 'holidays' h.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=holidays', title: 'حذف عطلة رسمية', itemName: '{{ h.name|escapejs }}', message: 'هل أنت متأكد من حذف العطلة الرسمية ({{ h.name|escapejs }})؟', submitText: 'حذف', extraInputs: {section: 'holiday_delete', holiday_id: '{{ h.id }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+              </div>
             </td>
           </tr>
           {% empty %}<tr><td colspan="4" class="p-5 text-center text-slate-400">لا توجد عطلات رسمية مسجلة</td></tr>{% endfor %}
@@ -218,7 +222,13 @@
           {% for br in branches %}
           <tr class="hover:bg-slate-50">
             <td class="p-3 font-mono font-bold">{{ br.code }}</td>
-            <td class="p-3 font-bold text-slate-900">{{ br.name }}<div class="text-[10px] text-slate-400 font-normal">{{ br.address }}</div></td>
+            <td class="p-3 font-bold text-slate-900">
+              <div class="flex items-center gap-1.5 flex-wrap">
+                <span>{{ br.name }}</span>
+                {% if default_branch_id == br.pk %}<span class="px-1.5 py-0.5 rounded bg-brand-50 text-brand-700 text-[10px] font-bold">الفرع الافتراضي</span>{% endif %}
+              </div>
+              <div class="text-[10px] text-slate-400 font-normal">{{ br.address }}</div>
+            </td>
             <td class="p-3">{{ br.area.name|default:'-' }}{% if br.brick %} / {{ br.brick.name }}{% endif %}</td>
             <td class="p-3 font-mono text-[11px]" dir="ltr"><a href="https://maps.google.com/?q={{ br.latitude }},{{ br.longitude }}" target="_blank" rel="noopener" class="text-brand-600 hover:underline">{{ br.latitude }}, {{ br.longitude }}</a></td>
             <td class="p-3">{{ br.get_effective_tolerance }} متر</td>
@@ -306,6 +316,81 @@
           {% empty %}<tr><td colspan="7" class="p-5 text-center text-slate-400">لا توجد قواعد أهداف مبيعات مسجلة بعد</td></tr>{% endfor %}
         </tbody>
       </table>
+    </div>
+  </div>
+
+  {% elif tab == 'org' %}
+  <div class="space-y-6">
+    <!-- Administrations -->
+    <div class="space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">الإدارات</h2>
+        <a href="{% url 'hr_settings_item_create' 'administrations' %}" class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold"><span class="material-symbols-outlined text-base">add</span> إضافة إدارة</a>
+      </div>
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">الكود</th><th class="p-3">الإدارة</th><th class="p-3">الترتيب</th><th class="p-3">الحالة</th><th class="p-3">إجراء</th></tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for adm in administrations %}
+            <tr class="hover:bg-slate-50">
+              <td class="p-3 font-mono font-bold">{{ adm.code }}</td>
+              <td class="p-3 font-bold text-slate-900">{{ adm.name }}</td>
+              <td class="p-3 font-mono">{{ adm.display_order }}</td>
+              <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if adm.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if adm.is_active %}مفعلة{% else %}معطلة{% endif %}</span></td>
+              <td class="p-3"><div class="inline-flex items-center gap-2.5"><a href="{% url 'hr_settings_item_edit' 'administrations' adm.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a><button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=org', title: 'حذف / تعطيل إدارة', itemName: '{{ adm.name|escapejs }}', message: 'حذف أو تعطيل الإدارة ({{ adm.name|escapejs }})؟ سيتم تعطيلها تلقائياً إذا كانت مرتبطة بأقسام أو موظفين.', submitText: 'تأكيد', extraInputs: {section: 'administration_delete', adm_id: '{{ adm.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف/تعطيل</button></div></td>
+            </tr>
+            {% empty %}<tr><td colspan="5" class="p-5 text-center text-slate-400">لا توجد إدارات مسجلة</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Departments -->
+    <div class="space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">الأقسام</h2>
+        <a href="{% url 'hr_settings_item_create' 'departments' %}" class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold"><span class="material-symbols-outlined text-base">add</span> إضافة قسم</a>
+      </div>
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">الكود</th><th class="p-3">القسم</th><th class="p-3">الإدارة</th><th class="p-3">الحالة</th><th class="p-3">إجراء</th></tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for d in departments %}
+            <tr class="hover:bg-slate-50">
+              <td class="p-3 font-mono font-bold">{{ d.code }}</td>
+              <td class="p-3 font-bold text-slate-900">{{ d.name }}</td>
+              <td class="p-3">{{ d.administration.name }}</td>
+              <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if d.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if d.is_active %}مفعل{% else %}معطل{% endif %}</span></td>
+              <td class="p-3"><div class="inline-flex items-center gap-2.5"><a href="{% url 'hr_settings_item_edit' 'departments' d.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a><button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=org', title: 'حذف / تعطيل قسم', itemName: '{{ d.name|escapejs }}', message: 'حذف أو تعطيل القسم ({{ d.name|escapejs }})؟ سيتم تعطيله تلقائياً إذا كان مرتبطاً بموظفين.', submitText: 'تأكيد', extraInputs: {section: 'department_delete', dept_id: '{{ d.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف/تعطيل</button></div></td>
+            </tr>
+            {% empty %}<tr><td colspan="5" class="p-5 text-center text-slate-400">لا توجد أقسام مسجلة</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <!-- Job Titles -->
+    <div class="space-y-2.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-extrabold text-slate-900">المسميات الوظيفية</h2>
+        <a href="{% url 'hr_settings_item_create' 'job_titles' %}" class="inline-flex items-center gap-1 px-3.5 py-1.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold"><span class="material-symbols-outlined text-base">add</span> إضافة مسمى وظيفي</a>
+      </div>
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+        <table class="w-full text-right text-xs">
+          <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">المسمى الوظيفي</th><th class="p-3">المسمى بالإنجليزية</th><th class="p-3">التخصص</th><th class="p-3">الحالة</th><th class="p-3">إجراء</th></tr></thead>
+          <tbody class="divide-y divide-slate-100">
+            {% for jt in job_titles %}
+            <tr class="hover:bg-slate-50">
+              <td class="p-3 font-bold text-slate-900">{{ jt.title }}</td>
+              <td class="p-3 font-mono text-slate-600" dir="ltr">{{ jt.title_en|default:'-' }}</td>
+              <td class="p-3">{{ jt.job_family|default:'-' }}</td>
+              <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if jt.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if jt.is_active %}مفعل{% else %}معطل{% endif %}</span></td>
+              <td class="p-3"><div class="inline-flex items-center gap-2.5"><a href="{% url 'hr_settings_item_edit' 'job_titles' jt.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a><button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=org', title: 'حذف / تعطيل مسمى وظيفي', itemName: '{{ jt.title|escapejs }}', message: 'حذف أو تعطيل المسمى الوظيفي ({{ jt.title|escapejs }})؟ سيتم تعطيله تلقائياً إذا كان مرتبطاً بموظفين.', submitText: 'تأكيد', extraInputs: {section: 'job_title_delete', jt_id: '{{ jt.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف/تعطيل</button></div></td>
+            </tr>
+            {% empty %}<tr><td colspan="5" class="p-5 text-center text-slate-400">لا توجد مسميات وظيفية مسجلة</td></tr>{% endfor %}
+          </tbody>
+        </table>
+      </div>
     </div>
   </div>
   {% endif %}

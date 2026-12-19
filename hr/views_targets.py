@@ -117,6 +117,9 @@ def target_rule_create(request):
 def target_rule_edit(request, pk):
     rule = get_object_or_404(RoleSalesTargetRule, pk=pk)
     if request.method == 'POST':
+        post_copy = request.POST.copy()
+        post_copy['rule_id'] = str(rule.pk)
+        request.POST = post_copy
         return target_rule_save(request)
     return render(request, 'hr/target_rule_form.html', {
         'is_edit': True,
@@ -150,7 +153,7 @@ def target_rule_save(request):
         if metric_mode not in dict(RoleSalesTargetRule.METRIC_MODES):
             raise ValidationError("معيار احتساب الهدف غير صالح.")
         incentive_calc_type = request.POST.get('incentive_calc_type', 'fixed_amount')
-        if incentive_calc_type not in dict(RoleSalesTargetRule.INCENTIVE_TYPES):
+        if incentive_calc_type not in dict(RoleSalesTargetRule.INCENTIVE_CALC_TYPES):
             raise ValidationError("نوع احتساب الحافز غير صالح.")
         period_type = request.POST.get('period_type', 'monthly')
         if period_type not in dict(RoleSalesTargetRule.PERIOD_TYPES):
@@ -240,5 +243,66 @@ def targets_apply_to_payroll(request):
         if not created and not skipped:
             messages.warning(request, "لم يتم تحديد موظفين مؤهلين لإدراج الحوافز.")
     except (ValidationError, ValueError, KeyError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return _safe_redirect(request, raw_next, 'hr_targets_list')
+
+
+@require_POST
+@require_permission('hr:targets/manage')
+def target_rule_delete(request, pk):
+    from django.db.models.deletion import ProtectedError
+    from hr.views import _safe_redirect
+    rule = get_object_or_404(RoleSalesTargetRule, pk=pk)
+    raw_next = request.POST.get('next', '')
+    if EmployeeIncentiveAward.objects.filter(target_rule=rule).exists():
+        rule.is_active = False
+        rule.save(update_fields=['is_active', 'updated_at'])
+        AuditLogService.log(
+            action_type='HR_SETTINGS_UPDATED',
+            module='hr',
+            actor=request.user,
+            record_id=rule.pk,
+            record_name=rule.name,
+            description=f"تعطيل قاعدة الهدف ({rule.name}) بدلاً من حذفها لوجود حوافز تاريخية مرتبطة بها",
+            request=request,
+        )
+        messages.warning(request, f"تم تعطيل قاعدة الهدف ({rule.name}) بدلاً من حذفها حفاظاً على سجل الحوافز المصروفة.")
+    else:
+        try:
+            r_name, r_pk = rule.name, rule.pk
+            rule.delete()
+            AuditLogService.log(
+                action_type='HR_SETTINGS_UPDATED',
+                module='hr',
+                actor=request.user,
+                record_id=r_pk,
+                record_name=r_name,
+                description=f"حذف قاعدة هدف مبيعات غير مستخدمة ({r_name})",
+                request=request,
+            )
+            messages.success(request, f"تم حذف قاعدة الهدف ({r_name}) بنجاح.")
+        except ProtectedError:
+            rule.is_active = False
+            rule.save(update_fields=['is_active', 'updated_at'])
+            messages.warning(request, f"تم تعطيل قاعدة الهدف ({rule.name}) لوجود سجلات مرتبطة بها.")
+    return _safe_redirect(request, raw_next, 'hr_targets_list')
+
+
+@require_POST
+@require_permission('hr:targets/apply_payroll')
+def incentive_award_cancel(request, pk):
+    from hr.views import _safe_redirect
+    scoped = get_scoped_queryset(EmployeeIncentiveAward.objects.select_related('employee'), request.user, 'employeeincentiveaward', 'manage')
+    award = get_object_or_404(scoped, pk=pk)
+    raw_next = request.POST.get('next', '')
+    try:
+        TargetIncentiveService.cancel_award(
+            award,
+            actor=request.user,
+            reason=(request.POST.get('reason') or '').strip(),
+            request=request,
+        )
+        messages.success(request, f"تم إلغاء حافز الهدف ({award.award_number}) بنجاح.")
+    except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return _safe_redirect(request, raw_next, 'hr_targets_list')

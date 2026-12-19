@@ -19,10 +19,15 @@
       {% if meeting.description %}<p class="text-xs text-slate-600 pt-1">{{ meeting.description }}</p>{% endif %}
       {% if meeting.cancelled_reason %}<div class="p-2 rounded bg-rose-50 text-rose-700 text-xs">سبب الإلغاء: {{ meeting.cancelled_reason }}</div>{% endif %}
     </div>
-    {% if can_manage and meeting.status != 'cancelled' %}
+    {% if can_manage %}
     <div class="flex flex-wrap gap-2">
+      {% if meeting.status != 'cancelled' %}
       <a href="{% url 'hr_meeting_edit' meeting.pk %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">تعديل</a>
-      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_meeting_cancel' meeting.pk %}', title: 'إلغاء الاجتماع', itemName: '{{ meeting.title|escapejs }}', message: 'هل أنت متأكد من إلغاء الاجتماع ({{ meeting.title|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-3.5 py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">إلغاء الاجتماع</button>
+      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_meeting_cancel' meeting.pk %}', title: 'إلغاء الاجتماع', itemName: '{{ meeting.title|escapejs }}', message: 'هل أنت متأكد من إلغاء الاجتماع ({{ meeting.title|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">إلغاء الاجتماع</button>
+      {% endif %}
+      {% if meeting.status != 'completed' and summary.present == 0 and summary.late == 0 and summary.absent == 0 %}
+      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_meeting_delete' meeting.pk %}', title: 'حذف الاجتماع', itemName: '{{ meeting.title|escapejs }}', message: 'حذف الاجتماع ({{ meeting.title|escapejs }}) نهائياً؟ (مسموح فقط لعدم تسجيل أي حضور للمشاركين)', submitText: 'حذف نهائي'})" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">حذف</button>
+      {% endif %}
     </div>
     {% endif %}
   </div>

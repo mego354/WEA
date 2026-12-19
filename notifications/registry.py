@@ -1027,7 +1027,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
     {
         'code': 'hr.adjustment_created',
         'module': 'hr',
-        'name_ar': 'تسجيل جزاء أو مكافأة بانتظار الاعتماد',
+        'name_ar': 'تسجيل جزاء أو مكافأة أو بدل بانتظار الاعتماد',
         'target_model': 'employeeadjustment',
         'required_permission': 'hr:adjustments/approve',
         'approval_permission': 'hr:adjustments/approve',
@@ -1038,7 +1038,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
     {
         'code': 'hr.adjustment_approved',
         'module': 'hr',
-        'name_ar': 'اعتماد جزاء أو مكافأة لموظف',
+        'name_ar': 'اعتماد جزاء أو مكافأة أو بدل لموظف',
         'target_model': 'employeeadjustment',
         'required_permission': 'hr:self_service/view',
         'default_severity': 'info',
