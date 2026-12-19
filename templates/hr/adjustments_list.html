@@ -196,23 +196,19 @@
           </td>
           <td class="p-3 text-center">
             <div class="inline-flex items-center gap-1">
-              {% if adj.status == 'pending' and can_create %}
-              <a href="{% url 'hr_adjustment_edit' adj.pk %}" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold">تعديل</a>
+              {% if adj.can_edit_row %}
+              <a href="{% url 'hr_adjustment_edit' adj.pk %}?next={{ request.get_full_path|urlencode }}" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 hover:bg-slate-200 text-[11px] font-bold">تعديل</a>
               {% endif %}
-              {% if adj.status == 'pending' and can_approve %}
-              <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'approve' %}" class="inline">{% csrf_token %}
+              {% if adj.can_approve_row %}
+              <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'approve' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
                 <button type="submit" class="px-2 py-1 rounded-lg bg-emerald-600 text-white hover:bg-emerald-700 text-[11px] font-bold">اعتماد</button>
               </form>
-              <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'reject' %}" class="inline">{% csrf_token %}
+              <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'reject' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
                 <button type="submit" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 hover:bg-rose-100 text-[11px] font-bold">رفض</button>
               </form>
               {% endif %}
-              {% if adj.status == 'pending' or adj.status == 'approved' %}
-                {% if not adj.payroll_entry_id or adj.payroll_entry.payroll_run.status == 'draft' %}
-                  {% if can_approve or adj.status == 'pending' and adj.created_by_id == request.user.pk %}
-                  <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟{% if adj.payroll_entry_id %} سيتم فك ربطها وتحديث مسودة كشف المرتبات تلقائياً.{% endif %}', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 text-[11px]">إلغاء</button>
-                  {% endif %}
-                {% endif %}
+              {% if adj.can_cancel_row %}
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟{% if adj.payroll_entry_id %} سيتم فك ربطها وتحديث مسودة كشف المرتبات تلقائياً.{% endif %}', submitText: 'تأكيد الإلغاء', next: '{{ request.get_full_path|escapejs }}'})" class="px-2 py-1 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 text-[11px]">إلغاء</button>
               {% endif %}
             </div>
           </td>
@@ -250,23 +246,19 @@
       <div class="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t border-slate-100">
         <span class="text-[11px] font-bold text-slate-500">{{ adj.get_status_display }}{% if adj.payroll_entry %} ({{ adj.payroll_entry.payroll_run.year }}-{{ adj.payroll_entry.payroll_run.month|stringformat:"02d" }}){% endif %}</span>
         <div class="flex flex-wrap items-center gap-1.5">
-          {% if adj.status == 'pending' and can_create %}
-          <a href="{% url 'hr_adjustment_edit' adj.pk %}" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold">تعديل</a>
+          {% if adj.can_edit_row %}
+          <a href="{% url 'hr_adjustment_edit' adj.pk %}?next={{ request.get_full_path|urlencode }}" class="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold">تعديل</a>
           {% endif %}
-          {% if adj.status == 'pending' and can_approve %}
-          <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'approve' %}" class="inline">{% csrf_token %}
+          {% if adj.can_approve_row %}
+          <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'approve' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
             <button type="submit" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button>
           </form>
-          <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'reject' %}" class="inline">{% csrf_token %}
+          <form method="post" action="{% url 'hr_adjustment_action' adj.pk 'reject' %}" class="inline">{% csrf_token %}<input type="hidden" name="next" value="{{ request.get_full_path }}">
             <button type="submit" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">رفض</button>
           </form>
           {% endif %}
-          {% if adj.status == 'pending' or adj.status == 'approved' %}
-            {% if not adj.payroll_entry_id or adj.payroll_entry.payroll_run.status == 'draft' %}
-              {% if can_approve or adj.status == 'pending' and adj.created_by_id == request.user.pk %}
-              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟{% if adj.payroll_entry_id %} سيتم فك ربطها وتحديث مسودة كشف المرتبات تلقائياً.{% endif %}', submitText: 'تأكيد الإلغاء'})" class="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-bold">إلغاء</button>
-              {% endif %}
-            {% endif %}
+          {% if adj.can_cancel_row %}
+          <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟{% if adj.payroll_entry_id %} سيتم فك ربطها وتحديث مسودة كشف المرتبات تلقائياً.{% endif %}', submitText: 'تأكيد الإلغاء', next: '{{ request.get_full_path|escapejs }}'})" class="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-bold">إلغاء</button>
           {% endif %}
         </div>
       </div>

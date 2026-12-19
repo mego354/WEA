@@ -137,6 +137,36 @@ class AdjustmentService:
         return adj
 
     @classmethod
+    @classmethod
+    def can_edit_adjustment(cls, adj: EmployeeAdjustment, actor) -> bool:
+        """
+        Determines whether `actor` may safely edit `adj`.
+        - `pending`: editable by creator (with `hr:adjustments/create`) or approver within manage scope.
+        - `approved`: editable ONLY by an authorized approver within manage scope, and ONLY when
+          not linked to a non-draft PayrollRun.
+        - `applied`, `rejected`, `cancelled` are immutable.
+        """
+        if not actor or not adj:
+            return False
+        if adj.status == 'applied' or adj.status in ('rejected', 'cancelled'):
+            return False
+        if adj.payroll_entry_id and adj.payroll_entry.payroll_run.status != 'draft':
+            return False
+        can_mgr = bool(
+            has_perm_or_admin(actor, 'hr:adjustments/approve')
+            and can_user_access_object(actor, adj, 'manage')
+        )
+        if adj.status == 'pending':
+            can_creator = bool(
+                has_perm_or_admin(actor, 'hr:adjustments/create')
+                and can_user_access_object(actor, adj, 'manage')
+            )
+            return can_mgr or can_creator
+        if adj.status == 'approved':
+            return can_mgr
+        return False
+
+    @classmethod
     @transaction.atomic
     def update_adjustment(
         cls,
@@ -149,11 +179,45 @@ class AdjustmentService:
         actor,
         request=None,
     ) -> EmployeeAdjustment:
-        adj = EmployeeAdjustment.objects.select_for_update().select_related('employee').get(pk=adj.pk)
-        if adj.status != 'pending':
-            raise ValidationError("يمكن تعديل الجزاءات والمكافآت والبدلات قيد المراجعة فقط.")
-        if not can_user_access_object(actor, adj, 'manage'):
-            raise ValidationError("غير مصرح لك بتعديل هذه الحركة.")
+        adj = (
+            EmployeeAdjustment.objects.select_for_update()
+            .select_related('employee', 'payroll_entry__payroll_run')
+            .get(pk=adj.pk)
+        )
+        if adj.status == 'applied' or (adj.payroll_entry_id and adj.payroll_entry.payroll_run.status != 'draft'):
+            raise ValidationError("لا يمكن تعديل حركة مدرجة بالفعل في كشف مرتبات معتمد.")
+        if adj.status not in ('pending', 'approved'):
+            raise ValidationError("لا يمكن تعديل حركة ملغاة أو مرفوضة.")
+
+        can_mgr = bool(
+            actor
+            and has_perm_or_admin(actor, 'hr:adjustments/approve')
+            and can_user_access_object(actor, adj, 'manage')
+        )
+        if adj.status == 'pending':
+            can_creator = bool(
+                actor
+                and has_perm_or_admin(actor, 'hr:adjustments/create')
+                and can_user_access_object(actor, adj, 'manage')
+            )
+            if not can_mgr and not can_creator:
+                raise ValidationError("غير مصرح لك بتعديل هذه الحركة.")
+        else:  # approved
+            if not can_mgr:
+                raise ValidationError("تعديل الحركة المعتمدة يتطلب صلاحية اعتماد الجزاءات والمكافآت ضمن نطاق إدارتك.")
+
+        prev_vals = {
+            'type': adj.adjustment_type,
+            'amount': str(adj.amount),
+            'effective_date': adj.effective_date.isoformat(),
+            'reason': adj.reason,
+            'status': adj.status,
+        }
+        old_draft_run = (
+            adj.payroll_entry.payroll_run
+            if (adj.payroll_entry_id and adj.payroll_entry.payroll_run.status == 'draft')
+            else None
+        )
 
         if adjustment_type is not None:
             if adjustment_type not in ('penalty', 'reward', 'allowance'):
@@ -171,7 +235,39 @@ class AdjustmentService:
             if not r_clean:
                 raise ValidationError("السبب مطلوب.")
             adj.reason = r_clean
+
+        # If effective_date moved outside the currently linked draft payroll run, unlink so old & new runs sync cleanly
+        if (
+            old_draft_run is not None
+            and not (old_draft_run.period_start <= adj.effective_date <= old_draft_run.period_end)
+        ):
+            adj.payroll_entry = None
+
         adj.save()
+
+        synced_runs = []
+        if adj.status == 'approved':
+            from hr.models import PayrollRun
+            from hr.payroll_service import PayrollService
+
+            draft_runs_map = {}
+            if old_draft_run is not None:
+                draft_runs_map[old_draft_run.pk] = old_draft_run
+            new_matching_runs = list(
+                PayrollRun.objects.select_for_update()
+                .filter(
+                    status='draft',
+                    entries__employee=adj.employee,
+                    period_start__lte=adj.effective_date,
+                    period_end__gte=adj.effective_date,
+                )
+                .distinct()
+            )
+            for dr in new_matching_runs:
+                draft_runs_map[dr.pk] = dr
+            for dr in draft_runs_map.values():
+                PayrollService.sync_draft_run(dr, actor=actor, request=request)
+                synced_runs.append(dr.run_code)
 
         AuditLogService.log(
             action_type='HR_ADJUSTMENT_UPDATED',
@@ -179,7 +275,15 @@ class AdjustmentService:
             actor=actor,
             record_id=adj.pk,
             record_name=adj.adjustment_number,
-            new_values={'type': adj.adjustment_type, 'amount': str(adj.amount), 'effective_date': adj.effective_date.isoformat()},
+            previous_values=prev_vals,
+            new_values={
+                'type': adj.adjustment_type,
+                'amount': str(adj.amount),
+                'effective_date': adj.effective_date.isoformat(),
+                'reason': adj.reason,
+                'status': adj.status,
+                'synced_draft_runs': synced_runs,
+            },
             description=f"تعديل {adj.get_adjustment_type_display()} ({adj.adjustment_number})",
             request=request,
         )

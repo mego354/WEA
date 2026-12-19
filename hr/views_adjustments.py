@@ -63,9 +63,37 @@ def adjustments_list(request):
         pending=Sum('amount', filter=Q(status='pending')),
     )
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
+    can_create = has_perm_or_admin(request.user, 'hr:adjustments/create')
+    can_approve = has_perm_or_admin(request.user, 'hr:adjustments/approve')
+    page_adj_ids = [a.pk for a in page_obj]
+    manage_adj_ids = set(
+        get_scoped_queryset(
+            EmployeeAdjustment.objects.filter(pk__in=page_adj_ids),
+            request.user, 'employeeadjustment', 'manage',
+        ).values_list('pk', flat=True)
+    ) if page_adj_ids and (can_create or can_approve) else set()
+    for adj in page_obj:
+        in_manage = adj.pk in manage_adj_ids
+        is_unfinalized = not adj.payroll_entry_id or adj.payroll_entry.payroll_run.status == 'draft'
+        adj.can_edit_row = bool(
+            in_manage
+            and is_unfinalized
+            and (
+                (adj.status == 'pending' and (can_create or can_approve))
+                or (adj.status == 'approved' and can_approve)
+            )
+        )
+        adj.can_approve_row = bool(adj.status == 'pending' and can_approve and in_manage)
+        adj.can_cancel_row = bool(
+            is_unfinalized
+            and (
+                (adj.status in ('pending', 'approved') and can_approve and in_manage)
+                or (adj.status == 'pending' and adj.created_by_id == request.user.pk)
+            )
+        )
     employees = get_scoped_queryset(
         Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'),
-        request.user, 'employee', 'manage'
+        request.user, 'employee', 'view'
     )
     from master_data.filter_utils import build_active_filters
     adj_extra_chips = []
@@ -93,8 +121,8 @@ def adjustments_list(request):
         'search': search,
         'type_choices': EmployeeAdjustment.TYPE_CHOICES,
         'status_choices': EmployeeAdjustment.STATUS_CHOICES,
-        'can_create': has_perm_or_admin(request.user, 'hr:adjustments/create'),
-        'can_approve': has_perm_or_admin(request.user, 'hr:adjustments/approve'),
+        'can_create': can_create,
+        'can_approve': can_approve,
         'today': timezone.localdate(),
     })
 
@@ -144,16 +172,33 @@ def adjustment_create(request):
     return _safe_redirect(request, raw_next, 'hr_adjustments_list')
 
 
-@require_permission('hr:adjustments/create')
+@require_permission(['hr:adjustments/create', 'hr:adjustments/approve'])
 def adjustment_edit(request, pk):
-    from django.utils.http import url_has_allowed_host_and_scheme
-    scoped = get_scoped_queryset(EmployeeAdjustment.objects.select_related('employee'), request.user, 'employeeadjustment', 'manage')
+    from django.core.exceptions import PermissionDenied
+    from hr.views import _safe_redirect, _sanitize_next_url
+    scoped = get_scoped_queryset(
+        EmployeeAdjustment.objects.select_related('employee', 'payroll_entry__payroll_run'),
+        request.user, 'employeeadjustment', 'view',
+    )
     adj = get_object_or_404(scoped, pk=pk)
+    in_manage = can_user_access_object(request.user, adj, 'manage')
+    can_approve = has_perm_or_admin(request.user, 'hr:adjustments/approve')
+    can_create = has_perm_or_admin(request.user, 'hr:adjustments/create')
+    if adj.status == 'pending':
+        if not in_manage or not (can_create or can_approve):
+            raise PermissionDenied("غير مصرح لك بتعديل هذه الحركة.")
+    elif adj.status == 'approved':
+        if not (in_manage and can_approve):
+            raise PermissionDenied("تعديل الحركة المعتمدة يتطلب صلاحية اعتماد الجزاءات والمكافآت ضمن نطاق إدارتك.")
+    else:
+        messages.error(request, "لا يمكن تعديل هذه الحركة في حالتها الحالية.")
+        return _safe_redirect(request, request.GET.get('next', '') or request.POST.get('next', ''), 'hr_adjustments_list')
+
+    if not AdjustmentService.can_edit_adjustment(adj, request.user):
+        messages.error(request, "لا يمكن تعديل حركة مدرجة بالفعل في كشف مرتبات معتمد.")
+        return _safe_redirect(request, request.GET.get('next', '') or request.POST.get('next', ''), 'hr_adjustments_list')
+
     if request.method == 'GET':
-        if adj.status != 'pending':
-            messages.error(request, "لا يمكن تعديل حركة غير معلقة.")
-            return redirect('hr_adjustments_list')
-        from hr.views import _sanitize_next_url
         return render(request, 'hr/adjustment_form.html', {
             'is_edit': True,
             'adj': adj,
@@ -163,11 +208,6 @@ def adjustment_edit(request, pk):
             'today': timezone.localdate(),
         })
     raw_next = (request.POST.get('next') or '').strip()
-    next_url = (
-        raw_next
-        if raw_next and url_has_allowed_host_and_scheme(raw_next, allowed_hosts={request.get_host()}, require_https=request.is_secure())
-        else reverse('hr_adjustments_list')
-    )
     try:
         adj_type = request.POST.get('adjustment_type', adj.adjustment_type)
         amt = parse_decimal_input(request.POST.get('amount') or str(adj.amount), required=True)
@@ -186,7 +226,7 @@ def adjustment_edit(request, pk):
         messages.success(request, f"تم تعديل الحركة ({adj.adjustment_number}) بنجاح.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect(next_url)
+    return _safe_redirect(request, raw_next, 'hr_adjustments_list')
 
 
 @require_POST

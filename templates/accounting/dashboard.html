@@ -54,7 +54,7 @@
           <span class="material-symbols-outlined text-base">arrow_upward</span>
         </div>
         <div class="text-xl font-extrabold text-rose-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_outflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
-        <div class="text-[10px] text-slate-500 mt-1">موردين: <span class="font-mono" dir="ltr">{{ kpis.cash_out_vendor_payments|floatformat:2 }}</span> | <a href="{% url 'accounting_expenses_list' %}?{{ expenses_drilldown_base }}&status=posted&payment_mode=paid_vault" class="hover:text-brand-600 underline decoration-dotted">مصروفات نقدية</a>: <span class="font-mono" dir="ltr">{{ kpis.cash_out_expenses|floatformat:2 }}</span> | مرتبات/سلف: <span class="font-mono" dir="ltr">{{ kpis.cash_out_payroll_and_advances|floatformat:2 }}</span></div>
+        <div class="text-[10px] text-slate-500 mt-1">موردين: <span class="font-mono" dir="ltr">{{ kpis.cash_out_vendor_payments|floatformat:2 }}</span> | <a href="{% url 'accounting_expenses_list' %}?{{ expenses_drilldown_base }}&status=posted&payment_mode=paid_vault" class="hover:text-brand-600 underline decoration-dotted">مصروفات نقدية</a>: <span class="font-mono" dir="ltr">{{ kpis.cash_out_expenses|floatformat:2 }}</span>{% if 'payrolls' in effective_sources and kpis.has_payroll_perm %} | مرتبات: <span class="font-mono" dir="ltr">{{ kpis.cash_out_payroll|floatformat:2 }}</span>{% endif %}{% if 'payrolls' in effective_sources and kpis.has_advances_perm %} | <a href="{% url 'hr_advances_list' %}" class="hover:text-brand-600 underline decoration-dotted">سلف</a>: <span class="font-mono" dir="ltr">{{ kpis.cash_out_advances|floatformat:2 }}</span>{% endif %}</div>
       </div>
 
       <div class="bg-white rounded-2xl border border-brand-200/80 p-3.5">
@@ -79,24 +79,44 @@
       </div>
     </div>
 
-    <!-- Row 2: Outstanding Balances & Liabilities -->
-    <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+    <!-- Row 2: Outstanding Balances & Liabilities (Live Point-in-Time) -->
+    <div class="flex items-center justify-between text-[11px] text-slate-500 pt-1">
+      <span class="font-bold text-slate-600">الأرصدة والالتزامات القائمة حالياً <span class="font-normal text-slate-400">(لقطة حية غير مقيدة بنطاق التاريخ)</span></span>
+    </div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs">
+      {% if 'customer_accounts' in effective_sources %}
       <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
         <span class="text-slate-500 font-bold">ذمم العملاء القائمة</span>
         <span class="font-mono font-extrabold text-indigo-700" dir="ltr">{{ kpis.outstanding_receivables|floatformat:2 }}</span>
       </div>
+      {% endif %}
+      {% if 'vendor_accounts' in effective_sources %}
       <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
         <span class="text-slate-500 font-bold">مستحقات الموردين</span>
         <span class="font-mono font-extrabold text-rose-700" dir="ltr">{{ kpis.outstanding_payables|floatformat:2 }}</span>
       </div>
+      {% endif %}
+      {% if 'payrolls' in effective_sources and kpis.has_payroll_perm %}
       <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
         <span class="text-slate-500 font-bold">مرتبات معتمدة غير منصرفة</span>
         <span class="font-mono font-extrabold text-amber-700" dir="ltr">{{ kpis.unpaid_payroll_liabilities|floatformat:2 }}</span>
       </div>
-      <div class="bg-white rounded-2xl border border-slate-200 p-3 flex items-center justify-between">
-        <span class="text-slate-500 font-bold">سلف موظفين قائمة</span>
-        <span class="font-mono font-extrabold text-slate-800" dir="ltr">{{ kpis.outstanding_advances|floatformat:2 }}</span>
+      {% endif %}
+      {% if 'payrolls' in effective_sources and kpis.has_advances_perm %}
+      <div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-1">
+        <div class="flex items-center justify-between">
+          <a href="{% url 'hr_advances_list' %}" class="text-slate-600 hover:text-brand-600 font-bold inline-flex items-center gap-1">
+            <span>سلف موظفين قائمة</span>
+            <span class="material-symbols-outlined text-xs text-brand-600">open_in_new</span>
+          </a>
+          <span class="font-mono font-extrabold text-slate-800" dir="ltr">{{ kpis.outstanding_advances|floatformat:2 }}</span>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-1 text-[10px] text-slate-500">
+          <span>منصرفة من الخزنة: <strong class="font-mono text-slate-700" dir="ltr">{{ kpis.outstanding_vault_advances|floatformat:2 }}</strong></span>
+          <span>خصم من المرتب: <strong class="font-mono text-slate-700" dir="ltr">{{ kpis.outstanding_payroll_only_advances|floatformat:2 }}</strong></span>
+        </div>
       </div>
+      {% endif %}
     </div>
 
     <!-- Row 3: Operating Expenses Reconciliation & HR Adjustments (Non-Cash) -->

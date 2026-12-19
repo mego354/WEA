@@ -313,6 +313,46 @@ class EmployeeAdvanceService:
         return adv
 
     @classmethod
+    def can_edit_advance(cls, adv: EmployeeAdvance, actor) -> bool:
+        """
+        Determines whether `actor` may safely edit `adv`.
+        - `pending`: editable by creator/employee (with `hr:advances/create`) or approver within manage scope.
+        - `approved`: editable ONLY by an authorized approver within manage scope, and ONLY when:
+          * `vault_disbursement`: not disbursed yet (no vault_transaction, no journal_entry, repaid_amount == 0).
+          * `payroll_only`: repaid_amount == 0 and no installment is paid or linked to a non-draft PayrollRun.
+        - All other statuses (`disbursed`, `partially_repaid`, `repaid`, `rejected`, `cancelled`) are immutable.
+        """
+        if not actor or not adv:
+            return False
+        can_mgr = bool(
+            has_perm_or_admin(actor, 'hr:advances/approve')
+            and can_user_access_object(actor, adv, 'manage')
+        )
+        if adv.status == 'pending':
+            is_owner = bool(
+                (adv.created_by_id == actor.pk or adv.employee.user_id == actor.pk)
+                and has_perm_or_admin(actor, 'hr:advances/create')
+            )
+            return can_mgr or is_owner
+        if adv.status == 'approved':
+            if not can_mgr:
+                return False
+            if (adv.repaid_amount or Decimal('0.00')) > Decimal('0.00'):
+                return False
+            if adv.payout_mode == 'vault_disbursement':
+                if adv.vault_transaction_id or adv.journal_entry_id or adv.disbursed_at:
+                    return False
+                return True
+            if adv.payout_mode == 'payroll_only':
+                has_locked = adv.installments.filter(
+                    Q(status__in=('deducted', 'paid_cash'))
+                    | Q(paid_amount__gt=Decimal('0.00'))
+                    | (Q(payroll_entry__isnull=False) & ~Q(payroll_entry__payroll_run__status='draft'))
+                ).exists()
+                return not has_locked
+        return False
+
+    @classmethod
     @transaction.atomic
     def update_pending_advance(
         cls,
@@ -329,12 +369,31 @@ class EmployeeAdvanceService:
         request=None,
     ) -> EmployeeAdvance:
         adv = EmployeeAdvance.objects.select_for_update().select_related('employee').get(pk=advance.pk)
-        if adv.status != 'pending':
-            raise ValidationError("يمكن تعديل طلبات السلف قيد المراجعة فقط.")
+        if adv.status not in ('pending', 'approved'):
+            raise ValidationError("لا يمكن تعديل السلفة بعد صرفها أو سدادها أو إغلاقها.")
+
         is_owner = bool(actor and (adv.created_by_id == actor.pk or adv.employee.user_id == actor.pk) and has_perm_or_admin(actor, 'hr:advances/create'))
         can_mgr = bool(actor and has_perm_or_admin(actor, 'hr:advances/approve') and can_user_access_object(actor, adv, 'manage'))
-        if not can_mgr and not is_owner:
-            raise ValidationError("غير مصرح لك بتعديل طلب السلفة هذا.")
+
+        if adv.status == 'pending':
+            if not can_mgr and not is_owner:
+                raise ValidationError("غير مصرح لك بتعديل طلب السلفة هذا.")
+        else:  # adv.status == 'approved'
+            if not can_mgr:
+                raise ValidationError("تعديل السلفة المعتمدة يتطلب صلاحية اعتماد السلف ضمن نطاق إدارتك.")
+            if (adv.repaid_amount or Decimal('0.00')) > Decimal('0.00'):
+                raise ValidationError("لا يمكن تعديل سلفة تم سداد جزء منها أو كاملها.")
+            if adv.payout_mode == 'vault_disbursement':
+                if adv.vault_transaction_id or adv.journal_entry_id or adv.disbursed_at:
+                    raise ValidationError("لا يمكن تعديل السلفة بعد صرفها من الخزنة.")
+            else:
+                has_locked = adv.installments.filter(
+                    Q(status__in=('deducted', 'paid_cash'))
+                    | Q(paid_amount__gt=Decimal('0.00'))
+                    | (Q(payroll_entry__isnull=False) & ~Q(payroll_entry__payroll_run__status='draft'))
+                ).exists()
+                if has_locked:
+                    raise ValidationError("لا يمكن تعديل السلفة لارتباط أقساطها بكشف مرتبات معتمد أو مدفوع.")
 
         prev_vals = {
             'amount': str(adv.amount),
@@ -343,7 +402,9 @@ class EmployeeAdvanceService:
             'start_month': adv.start_month,
             'payout_mode': adv.payout_mode,
             'reason': adv.reason,
+            'status': adv.status,
         }
+        old_periods = set(adv.installments.values_list('year', 'month'))
 
         new_amt = _q2(amount) if amount is not None else adv.amount
         if new_amt <= Decimal('0.00'):
@@ -380,8 +441,32 @@ class EmployeeAdvanceService:
             'amount', 'installments_count', 'monthly_installment', 'remaining_amount',
             'start_year', 'start_month', 'payout_mode', 'reason',
         ])
-        if adv.installments.exists():
+
+        if adv.status == 'approved' and adv.payout_mode == 'payroll_only':
             cls._build_installments(adv)
+        elif adv.installments.exists():
+            if adv.status == 'approved' and adv.payout_mode == 'vault_disbursement':
+                # Switched from payroll_only to undisbursed vault_disbursement: clear pre-built installments until disbursement
+                adv.installments.all().delete()
+            else:
+                cls._build_installments(adv)
+
+        new_periods = set(adv.installments.values_list('year', 'month'))
+        affected_periods = old_periods | new_periods
+        synced_runs = []
+        if adv.status == 'approved' and affected_periods:
+            period_q = Q()
+            for yr, mo in affected_periods:
+                period_q |= Q(year=yr, month=mo)
+            draft_runs = list(
+                PayrollRun.objects.select_for_update()
+                .filter(status='draft', entries__employee=adv.employee)
+                .filter(period_q)
+                .distinct()
+            )
+            for dr in draft_runs:
+                PayrollService.sync_draft_run(dr, actor=actor, request=request)
+                synced_runs.append(dr.run_code)
 
         AuditLogService.log(
             action_type='ADVANCE_UPDATED',
@@ -397,11 +482,15 @@ class EmployeeAdvanceService:
                 'start_month': adv.start_month,
                 'payout_mode': adv.payout_mode,
                 'reason': adv.reason,
+                'status': adv.status,
+                'synced_draft_runs': synced_runs,
             },
-            description=f"تعديل طلب السلفة المعلق {adv.advance_number} للموظف {adv.employee.full_name}",
+            description=f"تعديل السلفة {adv.advance_number} ({adv.get_status_display()}) للموظف {adv.employee.full_name}",
             request=request,
         )
         return adv
+
+    update_advance = update_pending_advance
 
     @classmethod
     @transaction.atomic
@@ -586,7 +675,12 @@ class EmployeeAdvanceService:
         if not adv.approved_by_id:
             adv.approved_by = actor
             adv.approved_at = timezone.now()
-        adv.disbursed_at = timezone.now()
+        now_ts = timezone.now()
+        if disburse_date and disburse_date != timezone.localdate():
+            from datetime import datetime as _dt, time as _time
+            adv.disbursed_at = timezone.make_aware(_dt.combine(disburse_date, _time(12, 0)), timezone.get_current_timezone())
+        else:
+            adv.disbursed_at = now_ts
         adv.status = 'disbursed'
         adv.save(update_fields=['payout_mode', 'vault', 'vault_transaction', 'journal_entry', 'approved_by', 'approved_at', 'disbursed_at', 'status'])
 
@@ -650,6 +744,11 @@ class EmployeeAdvanceService:
             description=f"سداد نقدي لسلفة {adv.advance_number} - {adv.employee.full_name}",
             created_by=actor,
         )
+        if payment_date and payment_date != timezone.localdate():
+            from datetime import datetime as _dt, time as _time
+            anchored_dt = timezone.make_aware(_dt.combine(payment_date, _time(12, 0)), timezone.get_current_timezone())
+            VaultTransaction.objects.filter(pk=repay_vtx.pk).update(created_at=anchored_dt)
+            repay_vtx.created_at = anchored_dt
 
         settings_obj = AccountingPostingService.get_settings()
         if AccountingPostingService.should_auto_post_operational(p_date):

@@ -534,7 +534,8 @@ def home_view(request):
         kpi_cards.append({'id': 'net_sales_stats', 'title': 'صافي المبيعات', 'amount': _format_metric_amount(net_sales), 'subtitle': ''})
 
     if can_view_collections:
-        colls = col_qs.aggregate(total=Sum('amount'), count=Count('id'))
+        flat_col_qs = Collection.objects.filter(id__in=col_qs.values('id'))
+        colls = flat_col_qs.aggregate(total=Sum('amount'), count=Count('id'))
         kpi_cards.append({'id': 'collections_collected_stats', 'title': 'التحصيلات', 'amount': _format_metric_amount(colls['total']), 'subtitle': f"{colls['count']} تحصيل"})
 
     if can_view_purchases:
@@ -542,7 +543,8 @@ def home_view(request):
         po_created = po_active.aggregate(total=Sum('grand_total'), count=Count('id'))
         kpi_cards.append({'id': 'po_total_stats', 'title': 'إجمالي المشتريات', 'amount': _format_metric_amount(po_created['total']), 'subtitle': f"{po_created['count']} أمر شراء"})
         if can_view_treasury_payments:
-            vendor_paid_agg = vendor_payments_qs.aggregate(total=Sum('amount'), count=Count('id'))
+            flat_vp_qs = VendorPayment.objects.filter(id__in=vendor_payments_qs.values('id'))
+            vendor_paid_agg = flat_vp_qs.aggregate(total=Sum('amount'), count=Count('id'))
             total_vendor_paid = vendor_paid_agg['total'] or Decimal('0.00')
             kpi_cards.append({'id': 'po_paid_stats', 'title': 'المدفوع للموردين', 'amount': _format_metric_amount(total_vendor_paid), 'subtitle': f"{vendor_paid_agg['count']} دفعة"})
 
@@ -564,10 +566,16 @@ def home_view(request):
     cust_due_metrics_map = None
     if can_view_customer_acc:
         from sales.services import CustomerAccountService
-        cust_acc_objs = list(cust_acc_qs.only('id', 'customer_id', 'current_balance', 'overdue_balance', 'due_this_month_balance'))
+        cust_acc_objs = list(
+            CustomerAccount.objects.filter(id__in=cust_acc_qs.values('id'))
+            .only('id', 'customer_id', 'current_balance', 'overdue_balance', 'due_this_month_balance')
+        )
         cust_due_metrics_map = CustomerAccountService.compute_accounts_due_metrics(cust_acc_objs)
-        total_balance = sum((m['effective_balance'] for m in cust_due_metrics_map.values()), Decimal('0.00'))
-        accounts_count = sum(1 for m in cust_due_metrics_map.values() if m['effective_balance'] != Decimal('0.00'))
+        total_balance = sum(
+            (m['effective_balance'] for m in cust_due_metrics_map.values() if m['effective_balance'] > Decimal('0.00')),
+            Decimal('0.00'),
+        )
+        accounts_count = sum(1 for m in cust_due_metrics_map.values() if m['effective_balance'] > Decimal('0.00'))
         total_overdue = sum(
             (m['overdue_balance'] for m in cust_due_metrics_map.values() if m['overdue_balance'] > Decimal('0.00')),
             Decimal('0.00'),
@@ -588,19 +596,27 @@ def home_view(request):
             scoped_vaults = scoped_vaults.filter(Q(area_id__in=main_area_ids) | Q(area__parent_id__in=main_area_ids))
         if brick_ids:
             scoped_vaults = scoped_vaults.filter(area_id__in=brick_ids)
-        v_agg = scoped_vaults.aggregate(total=Sum('current_balance'), cnt=Count('id', distinct=True))
+        if selected_rep:
+            scoped_vaults = scoped_vaults.filter(assigned_user=selected_rep)
+        v_agg = Vault.objects.filter(id__in=scoped_vaults.values('id')).aggregate(total=Sum('current_balance'), cnt=Count('id'))
         vaults_total = v_agg['total'] or Decimal('0.00')
         kpi_cards.append({'id': 'vaults_total_stats', 'title': 'إجمالي أرصدة الخزن', 'amount': _format_metric_amount(vaults_total), 'subtitle': f"{v_agg['cnt'] or 0} خزنة وحساب"})
 
     if can_view_treasury_vendors:
+        from treasury.services import TreasuryService
         scoped_vendors = get_scoped_queryset(VendorAccount.objects.all(), user, 'vendoraccount')
         if main_area_ids:
             scoped_vendors = scoped_vendors.filter(build_contact_area_q(main_area_ids, prefix='supplier'))
         if brick_ids:
             scoped_vendors = scoped_vendors.filter(build_contact_brick_q(brick_ids, prefix='supplier'))
-        vend_agg = scoped_vendors.aggregate(total=Sum('current_balance'), cnt=Count('id', distinct=True))
-        vendors_total = vend_agg['total'] or Decimal('0.00')
-        kpi_cards.append({'id': 'vendors_total_stats', 'title': 'إجمالي مستحقات الموردين', 'amount': _format_metric_amount(vendors_total), 'subtitle': f"{vend_agg['cnt'] or 0} مورد"})
+        v_acc_objs = list(
+            VendorAccount.objects.filter(id__in=scoped_vendors.values('id'))
+            .only('id', 'supplier_id', 'current_balance', 'overdue_balance')
+        )
+        vendor_due_map = TreasuryService.compute_vendor_due_metrics(v_acc_objs)
+        vendors_total = sum((m['effective_balance'] for m in vendor_due_map.values()), Decimal('0.00'))
+        vendors_cnt = len(v_acc_objs)
+        kpi_cards.append({'id': 'vendors_total_stats', 'title': 'إجمالي مستحقات الموردين', 'amount': _format_metric_amount(vendors_total), 'subtitle': f"{vendors_cnt} مورد"})
 
     if can_view_inventory:
         scoped_whs = get_scoped_queryset(Warehouse.objects.filter(is_active=True), user, 'warehouse')

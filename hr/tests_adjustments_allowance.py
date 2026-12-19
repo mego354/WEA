@@ -169,9 +169,11 @@ class AllowanceAdjustmentTests(TestCase):
         adj = AdjustmentService.approve_adjustment(adj, actor=self.admin)
         self.assertEqual(adj.status, 'approved')
 
-        # Approved cannot be edited
+        # Non-approver cannot edit approved allowance, while approver can edit before payroll finalization
         with self.assertRaises(ValidationError):
-            AdjustmentService.update_adjustment(adj, amount=Decimal('800.00'), actor=self.admin)
+            AdjustmentService.update_adjustment(adj, amount=Decimal('800.00'), actor=self.creator_only)
+        adj = AdjustmentService.update_adjustment(adj, amount=Decimal('800.00'), actor=self.admin)
+        self.assertEqual(adj.amount, Decimal('800.00'))
 
         # Cancel approved unlinked allowance succeeds
         adj = AdjustmentService.cancel_adjustment(adj, actor=self.admin, reason='إلغاء قبل الكشف')

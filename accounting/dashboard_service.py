@@ -376,6 +376,10 @@ class FinancialDashboardService:
         outstanding_payables = ZERO
         unpaid_payroll_liabilities = ZERO
         outstanding_advances = ZERO
+        outstanding_vault_advances = ZERO
+        outstanding_payroll_only_advances = ZERO
+        has_payroll_perm = has_perm_or_admin(user, 'hr:payroll/view')
+        has_advances_perm = has_perm_or_admin(user, 'hr:advances/list')
 
         unified_rows = []
         trend_in = {}
@@ -404,13 +408,16 @@ class FinancialDashboardService:
                 col_qs = col_qs.filter(
                     Q(customer__name__icontains=search) | Q(serial_num__icontains=search) | Q(notes__icontains=search)
                 )
-            cash_in_collections = col_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            flat_col_qs = Collection.objects.filter(id__in=col_qs.values('id')).select_related(
+                'customer', 'customer__area', 'customer__area__parent', 'vault', 'created_by'
+            )
+            cash_in_collections = flat_col_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
-            for row in col_qs.values('collection_date').annotate(t=Sum('amount')):
+            for row in flat_col_qs.values('collection_date').annotate(t=Sum('amount')):
                 d_key = row['collection_date'].isoformat()
                 trend_in[d_key] = trend_in.get(d_key, ZERO) + (row['t'] or ZERO)
 
-            col_slice = _slice_with_truncation(col_qs.order_by('-collection_date', '-id'), 300, 'collections')
+            col_slice = _slice_with_truncation(flat_col_qs.order_by('-collection_date', '-id'), 300, 'collections')
             for c in col_slice:
                 loc = c.customer.area.name if (c.customer and c.customer.area) else '-'
                 unified_rows.append({
@@ -451,13 +458,16 @@ class FinancialDashboardService:
                 vp_qs = vp_qs.filter(
                     Q(supplier__name__icontains=search) | Q(notes__icontains=search)
                 )
-            cash_out_vendor_payments = vp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            flat_vp_qs = VendorPayment.objects.filter(id__in=vp_qs.values('id')).select_related(
+                'supplier', 'supplier__area', 'vault', 'created_by'
+            )
+            cash_out_vendor_payments = flat_vp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
-            for row in vp_qs.values('payment_date').annotate(t=Sum('amount')):
+            for row in flat_vp_qs.values('payment_date').annotate(t=Sum('amount')):
                 d_key = row['payment_date'].isoformat()
                 trend_out[d_key] = trend_out.get(d_key, ZERO) + (row['t'] or ZERO)
 
-            vp_slice = _slice_with_truncation(vp_qs.order_by('-payment_date', '-id'), 300, 'vendor_payments')
+            vp_slice = _slice_with_truncation(flat_vp_qs.order_by('-payment_date', '-id'), 300, 'vendor_payments')
             for vp in vp_slice:
                 unified_rows.append({
                     'tx_date': vp.payment_date,
@@ -676,10 +686,11 @@ class FinancialDashboardService:
                     scoped_entries = scoped_entries.filter(emp_area_q)
                 if brick_ids:
                     scoped_entries = scoped_entries.filter(employee__brick_id__in=brick_ids)
-                non_cash_payroll_accruals = scoped_entries.filter(
+                accrual_entries = scoped_entries.filter(
                     payroll_run__approved_at__gte=sd_dt,
                     payroll_run__approved_at__lt=ed_dt_excl,
-                ).aggregate(
+                )
+                raw_payroll_accruals = accrual_entries.aggregate(
                     t=Coalesce(
                         Sum(
                             ExpressionWrapper(
@@ -690,6 +701,13 @@ class FinancialDashboardService:
                         ZERO,
                     )
                 )['t']
+                from hr.models import EmployeeAdvanceInstallment
+                payroll_only_adv_ded = EmployeeAdvanceInstallment.objects.filter(
+                    payroll_entry_id__in=accrual_entries.values('pk'),
+                    status='deducted',
+                    advance__payout_mode='payroll_only',
+                ).aggregate(t=Coalesce(Sum('paid_amount'), ZERO))['t']
+                non_cash_payroll_accruals = max(ZERO, raw_payroll_accruals - payroll_only_adv_ded)
 
                 unpaid_payroll_liabilities = scoped_entries.filter(
                     payroll_run__status__in=('approved', 'partially_paid'),
@@ -715,15 +733,20 @@ class FinancialDashboardService:
 
                 adv_qs = adv_base_scoped.filter(
                     payout_mode='vault_disbursement',
+                    status__in=('disbursed', 'partially_repaid', 'repaid'),
                     disbursed_at__gte=sd_dt,
                     disbursed_at__lt=ed_dt_excl,
-                ).exclude(status__in=('pending', 'rejected', 'cancelled'))
+                )
                 if resp_ids:
                     adv_qs = adv_qs.filter(Q(created_by_id__in=resp_ids) | Q(employee__user_id__in=resp_ids))
                 if vault_ids:
                     adv_qs = adv_qs.filter(vault_id__in=vault_ids)
                 if search:
-                    adv_qs = adv_qs.filter(Q(advance_number__icontains=search) | Q(employee__full_name__icontains=search))
+                    adv_qs = adv_qs.filter(
+                        Q(advance_number__icontains=search)
+                        | Q(employee__full_name__icontains=search)
+                        | Q(reason__icontains=search)
+                    )
                 cash_out_advances = adv_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
                 # Aggregate trend_out across full queryset (not truncated)
@@ -751,25 +774,30 @@ class FinancialDashboardService:
                         'signed_amount': -adv.amount,
                     })
 
-                # Cash advance repayments (Actual Cash Inflow — strictly scoped via EmployeeAdvance + area/brick filters)
-                rep_tx_qs = get_scoped_queryset(
-                    VaultTransaction.objects.filter(
-                        reference_type='employee_advance_repayment',
-                        transaction_type='inflow',
-                        is_reversed=False,
-                        created_at__gte=sd_dt,
-                        created_at__lt=ed_dt_excl,
-                        reference_id__in=adv_base_scoped.values('pk'),
-                    ).select_related('vault', 'created_by'),
-                    user, 'vaulttransaction', 'view',
-                )
+                # Cash advance repayments (Actual Cash Inflow — consistently scoped via EmployeeAdvance HR scope;
+                # explicit vault filter still enforces authorized vaults from parse_filters)
+                rep_tx_qs = VaultTransaction.objects.filter(
+                    reference_type='employee_advance_repayment',
+                    transaction_type='inflow',
+                    is_reversed=False,
+                    created_at__gte=sd_dt,
+                    created_at__lt=ed_dt_excl,
+                    reference_id__in=adv_base_scoped.values('pk'),
+                ).select_related('vault', 'created_by')
                 if vault_ids:
                     rep_tx_qs = rep_tx_qs.filter(vault_id__in=vault_ids)
                 if resp_ids:
-                    rep_adv_user_ids = adv_base_scoped.filter(employee__user_id__in=resp_ids).values('pk')
+                    rep_adv_user_ids = adv_base_scoped.filter(
+                        Q(created_by_id__in=resp_ids) | Q(employee__user_id__in=resp_ids)
+                    ).values('pk')
                     rep_tx_qs = rep_tx_qs.filter(Q(created_by_id__in=resp_ids) | Q(reference_id__in=rep_adv_user_ids))
                 if search:
-                    rep_tx_qs = rep_tx_qs.filter(description__icontains=search)
+                    rep_search_adv_ids = adv_base_scoped.filter(
+                        Q(advance_number__icontains=search)
+                        | Q(employee__full_name__icontains=search)
+                        | Q(reason__icontains=search)
+                    ).values('pk')
+                    rep_tx_qs = rep_tx_qs.filter(Q(description__icontains=search) | Q(reference_id__in=rep_search_adv_ids))
                 cash_in_advance_repayments = rep_tx_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
                 for dt_val, amt_val in rep_tx_qs.values_list('created_at', 'amount'):
                     if dt_val and amt_val:
@@ -802,8 +830,29 @@ class FinancialDashboardService:
                             'signed_amount': tx.amount,
                         })
 
-                outstanding_adv_qs = adv_base_scoped.filter(status__in=('disbursed', 'partially_repaid'))
-                outstanding_advances = outstanding_adv_qs.aggregate(t=Coalesce(Sum('remaining_amount'), ZERO))['t']
+                # Live point-in-time outstanding advances: BOTH vault_disbursement (disbursed|partially_repaid)
+                # AND payroll_only (approved|partially_repaid), respecting non-date filters consistently.
+                outstanding_adv_qs = adv_base_scoped.filter(
+                    Q(payout_mode='vault_disbursement', status__in=('disbursed', 'partially_repaid'))
+                    | Q(payout_mode='payroll_only', status__in=('approved', 'partially_repaid'))
+                )
+                if resp_ids:
+                    outstanding_adv_qs = outstanding_adv_qs.filter(Q(created_by_id__in=resp_ids) | Q(employee__user_id__in=resp_ids))
+                if vault_ids:
+                    outstanding_adv_qs = outstanding_adv_qs.filter(vault_id__in=vault_ids)
+                if search:
+                    outstanding_adv_qs = outstanding_adv_qs.filter(
+                        Q(advance_number__icontains=search)
+                        | Q(employee__full_name__icontains=search)
+                        | Q(reason__icontains=search)
+                    )
+                outstanding_vault_advances = outstanding_adv_qs.filter(payout_mode='vault_disbursement').aggregate(
+                    t=Coalesce(Sum('remaining_amount'), ZERO)
+                )['t']
+                outstanding_payroll_only_advances = outstanding_adv_qs.filter(payout_mode='payroll_only').aggregate(
+                    t=Coalesce(Sum('remaining_amount'), ZERO)
+                )['t']
+                outstanding_advances = outstanding_vault_advances + outstanding_payroll_only_advances
 
         # ── 6. CUSTOMER ACCOUNTS (Non-Cash Subledger Movements + Authoritative Receivables) ────
         if 'customer_accounts' in effective_active:
@@ -1052,6 +1101,10 @@ class FinancialDashboardService:
             'outstanding_payables': outstanding_payables,
             'unpaid_payroll_liabilities': unpaid_payroll_liabilities,
             'outstanding_advances': outstanding_advances,
+            'outstanding_vault_advances': outstanding_vault_advances,
+            'outstanding_payroll_only_advances': outstanding_payroll_only_advances,
+            'has_payroll_perm': has_payroll_perm,
+            'has_advances_perm': has_advances_perm,
             'vault_total_liquidity': vault_total_liquidity,
             'transactions_count': len(unified_rows),
             'is_truncated': is_truncated,
@@ -1129,7 +1182,7 @@ class FinancialDashboardService:
                 'value': k['actual_cash_outflows'],
                 'format': 'money',
                 'tone': 'rose',
-                'sub': f"موردين: {k['cash_out_vendor_payments']:,.2f} | مصروفات: {k['cash_out_expenses']:,.2f} | مرتبات/سلف: {(k['cash_out_payroll'] + k['cash_out_advances']):,.2f}",
+                'sub': f"موردين: {k['cash_out_vendor_payments']:,.2f} | مصروفات: {k['cash_out_expenses']:,.2f} | مرتبات: {k['cash_out_payroll']:,.2f} | سلف: {k['cash_out_advances']:,.2f}",
             },
             {
                 'label': 'صافي التدفق النقدي الفعلي',
@@ -1170,18 +1223,21 @@ class FinancialDashboardService:
                 'tone': 'rose',
             })
         if 'payrolls' in active_set:
-            balance_cards.append({
-                'label': 'مرتبات معتمدة غير منصرفة',
-                'value': k['unpaid_payroll_liabilities'],
-                'format': 'money',
-                'tone': 'amber',
-            })
-            balance_cards.append({
-                'label': 'سلف موظفين قائمة',
-                'value': k['outstanding_advances'],
-                'format': 'money',
-                'tone': 'slate',
-            })
+            if k.get('has_payroll_perm'):
+                balance_cards.append({
+                    'label': 'مرتبات معتمدة غير منصرفة',
+                    'value': k['unpaid_payroll_liabilities'],
+                    'format': 'money',
+                    'tone': 'amber',
+                })
+            if k.get('has_advances_perm'):
+                balance_cards.append({
+                    'label': 'سلف موظفين قائمة',
+                    'value': k['outstanding_advances'],
+                    'format': 'money',
+                    'tone': 'slate',
+                    'sub': f"خزنة: {k.get('outstanding_vault_advances', ZERO):,.2f} | خصم مرتب: {k.get('outstanding_payroll_only_advances', ZERO):,.2f}",
+                })
 
         summary_row = {
             'tx_date': 'صافي النقدية',

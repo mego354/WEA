@@ -156,4 +156,6 @@ python manage.py test activities.tests.AgreementWorkflowTests.test_agreement_ant
   `python manage.py test hr accounting accounts.tests_integration_security accounts.tests_user_employee_link master_data.tests_r2_hr_accounting master_data.tests_form_consistency --verbosity=1`
 - HR Lifecycle CRUD, `بدل` (Allowance) Payroll Integration & Branding Default Branch suites (30 tests):
   `$env:DB_ENGINE="sqlite"; python manage.py test hr.tests_hr_crud_and_safety hr.tests_adjustments_allowance master_data.tests_branding_default_branch --verbosity=2`
+- HR Approved-Record Editing, Employee Detail, Finance Dashboard Advances & Operational Cash-Basis Statements suites (44 tests):
+  `$env:DB_ENGINE="sqlite"; python manage.py test hr.tests_lifecycle_and_detail_fixes hr.tests_hr_crud_and_safety hr.tests_adjustments_allowance accounting.tests_dashboard_and_operational_statements accounting.tests_dashboard accounting.tests_financial_reports accounting.tests_audit_remediation --verbosity=1`
 - JavaScript WebRTC camera & attachment uploader unit tests (`node --test static/js/tests/attachment_uploader.test.mjs`).

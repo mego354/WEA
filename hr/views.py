@@ -303,38 +303,89 @@ def employee_detail(request, pk):
     can_disburse_advance = has_perm_or_admin(request.user, 'hr:advances/disburse') and can_user_access_object(request.user, emp, 'manage')
     can_reverse_advance = bool(can_disburse_advance and has_perm_or_admin(request.user, 'hr:payroll/reverse'))
     can_view_payroll = has_perm_or_admin(request.user, 'hr:payroll/view')
+    can_view_advances = bool(is_self or has_perm_or_admin(request.user, 'hr:advances/list') or can_create_advance or can_approve_advance or can_disburse_advance)
+    can_view_adjustments = bool(is_self or has_perm_or_admin(request.user, 'hr:adjustments/list') or can_create_adjustment or can_approve_adjustment)
+    can_view_payroll_entries = bool(is_self or can_view_salary or can_view_payroll)
+    can_view_financials_tab = bool(can_view_salary or is_self or can_view_advances or can_view_adjustments or can_view_payroll_entries)
 
     leave_requests_list = list(emp.leave_requests.select_related('leave_type', 'approved_by')[:30]) if tab == 'leaves' else []
     can_cancel_self_leave = has_perm_or_admin(request.user, 'hr:leaves/create') or has_perm_or_admin(request.user, 'hr:self_service/view')
     for lr in leave_requests_list:
         lr_owner = bool(is_self or lr.created_by_id == request.user.pk)
-        lr.can_edit_row = bool(lr.status == 'pending' and has_perm_or_admin(request.user, 'hr:leaves/edit') and (lr_owner or can_user_access_object(request.user, lr, 'manage')))
+        lr.can_edit_row = bool(
+            (lr.status == 'pending' and has_perm_or_admin(request.user, 'hr:leaves/edit') and (lr_owner or can_user_access_object(request.user, lr, 'manage')))
+            or (lr.status == 'approved' and can_approve_leave and not LeaveService.is_leave_locked_by_payroll(lr))
+        )
         lr.can_approve_row = bool(lr.status == 'pending' and can_approve_leave)
         lr.can_cancel_row = bool(
             (lr.status in ('pending', 'approved') and can_approve_leave)
             or (lr.status == 'pending' and lr_owner and (can_cancel_self_leave or can_approve_leave))
         )
 
-    advances_list_ctx = list(emp.advances.select_related('vault').all()[:15]) if ((can_view_salary or is_self) and tab in ('financials', 'finance')) else []
+    advances_list_ctx = list(emp.advances.select_related('vault').all()[:15]) if (can_view_advances and tab in ('financials', 'finance')) else []
     advance_vaults = []
     if advances_list_ctx and can_disburse_advance:
-        from treasury.models import Vault
         advance_vaults = list(ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage'))
+    if advances_list_ctx:
+        from hr.models import EmployeeAdvanceInstallment
+        adv_ids_ctx = [a.pk for a in advances_list_ctx]
+        locked_adv_ids_ctx = set(
+            EmployeeAdvanceInstallment.objects.filter(advance_id__in=adv_ids_ctx).filter(
+                Q(status__in=('deducted', 'paid_cash'))
+                | Q(paid_amount__gt=Decimal('0.00'))
+                | (Q(payroll_entry__isnull=False) & ~Q(payroll_entry__payroll_run__status='draft'))
+            ).values_list('advance_id', flat=True)
+        )
+    else:
+        locked_adv_ids_ctx = set()
     for adv in advances_list_ctx:
         adv_owner = bool(is_self or adv.created_by_id == request.user.pk)
-        adv.can_edit_row = bool(adv.status == 'pending' and (can_approve_advance or (can_create_advance and adv_owner)))
+        can_edit_pending_adv = bool(adv.status == 'pending' and (can_approve_advance or (can_create_advance and adv_owner)))
+        can_edit_approved_adv = bool(
+            adv.status == 'approved'
+            and can_approve_advance
+            and (adv.repaid_amount or Decimal('0.00')) == Decimal('0.00')
+            and (
+                (adv.payout_mode == 'vault_disbursement' and not adv.vault_transaction_id and not adv.journal_entry_id and not adv.disbursed_at)
+                or (adv.payout_mode == 'payroll_only' and adv.pk not in locked_adv_ids_ctx)
+            )
+        )
+        adv.can_edit_row = can_edit_pending_adv or can_edit_approved_adv
         adv.can_approve_row = bool(adv.status == 'pending' and can_approve_advance)
         adv.can_cancel_row = bool(
             (adv.status == 'pending' and (can_approve_advance or (can_create_advance and adv_owner)))
             or (adv.status == 'approved' and adv.repaid_amount == Decimal('0.00') and can_approve_advance)
         )
         adv.can_disburse_row = bool(adv.status in ('pending', 'approved') and adv.payout_mode == 'vault_disbursement' and can_disburse_advance)
-        adv.can_repay_row = bool(adv.status in ('disbursed', 'repaying') and adv.remaining_amount > Decimal('0.00') and can_disburse_advance)
+        adv.can_repay_row = bool(adv.status in ('disbursed', 'partially_repaid') and adv.remaining_amount > Decimal('0.00') and can_disburse_advance)
         adv.can_reverse_row = bool(
             adv.status == 'disbursed'
             and adv.payout_mode == 'vault_disbursement'
             and adv.repaid_amount == Decimal('0.00')
             and can_reverse_advance
+        )
+
+    adjustments_list_ctx = (
+        list(emp.adjustments.select_related('created_by', 'approved_by', 'payroll_entry__payroll_run')[:20])
+        if (can_view_adjustments and tab in ('financials', 'finance'))
+        else []
+    )
+    for adj in adjustments_list_ctx:
+        is_unfinalized_adj = not adj.payroll_entry_id or adj.payroll_entry.payroll_run.status == 'draft'
+        adj.can_edit_row = bool(
+            is_unfinalized_adj
+            and (
+                (adj.status == 'pending' and (can_create_adjustment or can_approve_adjustment))
+                or (adj.status == 'approved' and can_approve_adjustment)
+            )
+        )
+        adj.can_approve_row = bool(adj.status == 'pending' and can_approve_adjustment)
+        adj.can_cancel_row = bool(
+            is_unfinalized_adj
+            and (
+                (adj.status in ('pending', 'approved') and can_approve_adjustment)
+                or (adj.status == 'pending' and adj.created_by_id == request.user.pk)
+            )
         )
 
     attendance_exceptions_list = list(emp.attendance_exceptions.select_related('nearest_branch', 'reviewed_by')[:15]) if tab in ('attendance', 'meetings') else []
@@ -389,6 +440,10 @@ def employee_detail(request, pk):
         'can_disburse_advance': can_disburse_advance,
         'can_reverse_advance': can_reverse_advance,
         'can_view_payroll': can_view_payroll,
+        'can_view_advances': can_view_advances,
+        'can_view_adjustments': can_view_adjustments,
+        'can_view_payroll_entries': can_view_payroll_entries,
+        'can_view_financials_tab': can_view_financials_tab,
         'advance_vaults': advance_vaults,
         'can_correct_attendance': has_perm_or_admin(request.user, 'hr:attendance/correct') and can_user_access_object(request.user, emp, 'manage'),
         'can_apply_targets': has_perm_or_admin(request.user, 'hr:targets/apply_payroll') and can_user_access_object(request.user, emp, 'manage'),
@@ -407,9 +462,9 @@ def employee_detail(request, pk):
         'history_branches': history_branches_list,
         'meeting_attendances': MeetingAttendance.objects.filter(employee=emp).select_related('meeting', 'meeting__branch').order_by('-meeting__meeting_date', '-meeting__start_time')[:20] if tab in ('attendance', 'meetings') else [],
         'salary_history': emp.salary_history.select_related('changed_by')[:20] if (can_view_salary and tab in ('financials', 'finance')) else [],
-        'payroll_entries': emp.payroll_entries.select_related('payroll_run')[:12] if (can_view_salary and tab in ('financials', 'finance')) else [],
+        'payroll_entries': emp.payroll_entries.select_related('payroll_run')[:12] if (can_view_payroll_entries and tab in ('financials', 'finance')) else [],
         'advances': advances_list_ctx,
-        'adjustments': emp.adjustments.select_related('created_by', 'approved_by', 'payroll_entry__payroll_run')[:20] if ((can_view_salary or is_self or can_create_adjustment) and tab in ('financials', 'finance')) else [],
+        'adjustments': adjustments_list_ctx,
         'incentive_awards': emp.incentive_awards.select_related('target_rule', 'payroll_entry__payroll_run')[:15] if (can_view_targets and tab == 'targets') else [],
         'target_row': target_row,
         'status_history': emp.status_history.select_related('changed_by')[:20],
@@ -1292,7 +1347,10 @@ def leaves_list(request):
     for lr in page_obj:
         is_owner = bool((lr.employee.user_id and lr.employee.user_id == request.user.pk) or lr.created_by_id == request.user.pk)
         in_manage = lr.pk in manage_lr_ids
-        lr.can_edit_row = bool(lr.status == 'pending' and can_edit_perm and (is_owner or in_manage))
+        lr.can_edit_row = bool(
+            (lr.status == 'pending' and can_edit_perm and (is_owner or in_manage))
+            or (lr.status == 'approved' and can_approve_perm and in_manage and not LeaveService.is_leave_locked_by_payroll(lr))
+        )
         lr.can_approve_row = bool(lr.status == 'pending' and can_approve_perm and in_manage)
         lr.can_cancel_row = bool(
             (lr.status in ('pending', 'approved') and can_approve_perm and in_manage)
@@ -1535,7 +1593,9 @@ def leave_request_create(request):
             messages.error(request, "يرجى اختيار الموظف.")
             return _safe_redirect(request, next_url, 'hr_leaves_list')
     try:
-        lt = get_object_or_404(LeaveType, pk=request.POST.get('leave_type'))
+        lt = LeaveType.objects.filter(pk=request.POST.get('leave_type'), is_active=True).first()
+        if not lt:
+            raise ValidationError("نوع الإجازة المختار غير صالح أو غير نشط.")
         s_date = date.fromisoformat(request.POST['start_date'])
         e_date = date.fromisoformat(request.POST['end_date'])
         lr = LeaveService.submit_request(
@@ -1554,29 +1614,42 @@ def leave_request_create(request):
     return _safe_redirect(request, next_url, 'hr_leaves_list')
 
 
-@require_permission('hr:leaves/edit')
+@require_permission(['hr:leaves/edit', 'hr:leaves/approve'])
 def leave_request_edit(request, pk):
     scoped = get_scoped_queryset(LeaveRequest.objects.select_related('employee', 'leave_type'), request.user, 'leaverequest', 'view')
     lr = get_object_or_404(scoped, pk=pk)
     is_owner = bool((lr.employee.user_id and lr.employee.user_id == request.user.pk) or lr.created_by_id == request.user.pk)
-    if not is_owner and not can_user_access_object(request.user, lr, 'manage'):
-        raise PermissionDenied("غير مصرح لك بتعديل طلب الإجازة هذا.")
+    can_manage = bool(has_perm_or_admin(request.user, 'hr:leaves/edit') and can_user_access_object(request.user, lr, 'manage'))
+    can_approve = bool(has_perm_or_admin(request.user, 'hr:leaves/approve') and can_user_access_object(request.user, lr, 'approve'))
+    if lr.status == 'pending':
+        if not can_manage and not (is_owner and has_perm_or_admin(request.user, 'hr:leaves/edit')):
+            raise PermissionDenied("غير مصرح لك بتعديل طلب الإجازة هذا.")
+    elif lr.status == 'approved':
+        if not can_approve:
+            raise PermissionDenied("تعديل الإجازة المعتمدة يتطلب صلاحية اعتماد الإجازات ضمن نطاق صلاحياتك.")
+    else:
+        messages.error(request, "يمكن تعديل طلبات الإجازات قيد المراجعة أو المعتمدة فقط.")
+        return _safe_redirect(request, request.GET.get('next', '') or request.POST.get('next', ''), 'hr_leaves_list')
+
     if request.method == 'GET':
-        if lr.status != 'pending':
-            messages.error(request, "يمكن تعديل طلبات الإجازات قيد المراجعة فقط.")
-            return redirect('hr_leaves_list')
+        if lr.status == 'approved' and LeaveService.is_leave_locked_by_payroll(lr):
+            messages.error(request, "لا يمكن تعديل إجازة بدون أجر مرتبطة بفترة كشف مرتبات معتمد.")
+            return _safe_redirect(request, request.GET.get('next', ''), 'hr_leaves_list')
+        leave_types_qs = LeaveType.objects.filter(Q(is_active=True) | Q(pk=lr.leave_type_id)).select_related('deducts_from_parent_type')
         return render(request, 'hr/leave_form.html', {
             'is_edit': True,
             'lr': lr,
             'employees': [lr.employee],
-            'leave_types': LeaveType.objects.filter(is_active=True).select_related('deducts_from_parent_type'),
+            'leave_types': leave_types_qs,
             'preselected_employee': str(lr.employee_id),
             'next_url': _sanitize_next_url(request, request.GET.get('next', '')),
             'today': timezone.localdate(),
         })
     next_url = (request.POST.get('next') or '').strip()
     try:
-        lt = get_object_or_404(LeaveType, pk=request.POST.get('leave_type'))
+        lt = LeaveType.objects.filter(Q(is_active=True) | Q(pk=lr.leave_type_id), pk=request.POST.get('leave_type')).first()
+        if not lt:
+            raise ValidationError("نوع الإجازة المختار غير صالح أو غير نشط.")
         s_date = date.fromisoformat(request.POST['start_date'])
         e_date = date.fromisoformat(request.POST['end_date'])
         LeaveService.update_request(
@@ -2008,8 +2081,68 @@ def advances_list(request):
     if search:
         qs = qs.filter(Q(advance_number__icontains=search) | Q(employee__full_name__icontains=search) | Q(reason__icontains=search))
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
+    can_create = has_perm_or_admin(request.user, 'hr:advances/create')
+    can_approve = has_perm_or_admin(request.user, 'hr:advances/approve')
+    can_disburse = has_perm_or_admin(request.user, 'hr:advances/disburse')
+    can_reverse = can_disburse and has_perm_or_admin(request.user, 'hr:payroll/reverse')
+    page_adv_ids = [a.pk for a in page_obj]
+    manage_adv_ids = set(
+        get_scoped_queryset(
+            EmployeeAdvance.objects.filter(pk__in=page_adv_ids),
+            request.user, 'employeeadvance', 'manage',
+        ).values_list('pk', flat=True)
+    ) if page_adv_ids and (can_approve or can_disburse or can_reverse) else set()
+    from hr.models import EmployeeAdvanceInstallment
+    locked_adv_ids = set(
+        EmployeeAdvanceInstallment.objects.filter(
+            advance_id__in=page_adv_ids,
+        ).filter(
+            Q(status__in=('deducted', 'paid_cash'))
+            | Q(paid_amount__gt=Decimal('0.00'))
+            | (Q(payroll_entry__isnull=False) & ~Q(payroll_entry__payroll_run__status='draft'))
+        ).values_list('advance_id', flat=True)
+    ) if page_adv_ids else set()
+    for adv in page_obj:
+        in_manage = adv.pk in manage_adv_ids
+        is_owner = bool(adv.created_by_id == request.user.pk or adv.employee.user_id == request.user.pk)
+        can_edit_pending = bool(adv.status == 'pending' and ((can_approve and in_manage) or (can_create and is_owner)))
+        can_edit_approved = bool(
+            adv.status == 'approved'
+            and can_approve
+            and in_manage
+            and (adv.repaid_amount or Decimal('0.00')) == Decimal('0.00')
+            and (
+                (adv.payout_mode == 'vault_disbursement' and not adv.vault_transaction_id and not adv.journal_entry_id and not adv.disbursed_at)
+                or (adv.payout_mode == 'payroll_only' and adv.pk not in locked_adv_ids)
+            )
+        )
+        adv.can_edit_row = can_edit_pending or can_edit_approved
+        adv.can_approve_row = bool(adv.status == 'pending' and can_approve and in_manage)
+        adv.can_disburse_row = bool(
+            adv.status in ('pending', 'approved')
+            and adv.payout_mode == 'vault_disbursement'
+            and can_disburse
+            and in_manage
+        )
+        adv.can_repay_row = bool(
+            adv.status in ('disbursed', 'partially_repaid')
+            and (adv.remaining_amount or Decimal('0.00')) > Decimal('0.00')
+            and can_disburse
+            and in_manage
+        )
+        adv.can_reverse_row = bool(
+            adv.status == 'disbursed'
+            and adv.payout_mode == 'vault_disbursement'
+            and (adv.repaid_amount or Decimal('0.00')) == Decimal('0.00')
+            and can_reverse
+            and in_manage
+        )
+        adv.can_cancel_row = bool(
+            (adv.status in ('pending', 'approved') and (adv.repaid_amount or Decimal('0.00')) == Decimal('0.00') and can_approve and in_manage)
+            or (adv.status == 'pending' and is_owner and can_create)
+        )
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
-    employees = get_scoped_queryset(Employee.objects.filter(employment_status='active'), request.user, 'employee', 'view')
+    employees = get_scoped_queryset(Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'), request.user, 'employee', 'view')
     from master_data.filter_utils import build_active_filters
     adv_extra_chips = []
     if status:
@@ -2028,10 +2161,10 @@ def advances_list(request):
         'selected_emp': emp_id,
         'selected_status': status,
         'search': search,
-        'can_create': has_perm_or_admin(request.user, 'hr:advances/create'),
-        'can_approve': has_perm_or_admin(request.user, 'hr:advances/approve'),
-        'can_disburse': has_perm_or_admin(request.user, 'hr:advances/disburse'),
-        'can_reverse': has_perm_or_admin(request.user, 'hr:advances/disburse') and has_perm_or_admin(request.user, 'hr:payroll/reverse'),
+        'can_create': can_create,
+        'can_approve': can_approve,
+        'can_disburse': can_disburse,
+        'can_reverse': can_reverse,
         'payout_modes': EmployeeAdvance.PAYOUT_MODE_CHOICES,
         'today': timezone.localdate(),
     })
@@ -2065,12 +2198,18 @@ def advance_create(request):
                 raise ValidationError("يرجى اختيار الموظف.")
         amount = parse_decimal_input(request.POST.get('amount'), required=True)
         installments = int(request.POST.get('installments_count') or 1)
+        start_year_raw = (request.POST.get('start_year') or '').strip()
+        start_month_raw = (request.POST.get('start_month') or '').strip()
+        start_year = int(start_year_raw) if start_year_raw.isdigit() else None
+        start_month = int(start_month_raw) if start_month_raw.isdigit() else None
         payout_mode = request.POST.get('payout_mode', 'vault_disbursement')
         allow_override = request.POST.get('allow_limit_override') == 'on'
         adv = EmployeeAdvanceService.create_advance(
             employee=emp,
             amount=amount,
             installments_count=installments,
+            start_year=start_year,
+            start_month=start_month,
             payout_mode=payout_mode,
             allow_limit_override=allow_override,
             reason=request.POST.get('reason', ''),
@@ -2092,11 +2231,18 @@ def advance_edit(request, pk):
     adv = get_object_or_404(scoped, pk=pk)
     is_owner = bool(adv.created_by_id == request.user.pk or adv.employee.user_id == request.user.pk)
     can_mgr = bool(has_perm_or_admin(request.user, 'hr:advances/approve') and can_user_access_object(request.user, adv, 'manage'))
-    if not can_mgr and not (is_owner and has_perm_or_admin(request.user, 'hr:advances/create')):
-        raise PermissionDenied("غير مصرح لك بتعديل طلب السلفة هذا.")
-    if adv.status != 'pending':
-        messages.error(request, "يمكن تعديل طلبات السلف قيد المراجعة فقط.")
-        return redirect('hr_advances_list')
+    if adv.status == 'pending':
+        if not can_mgr and not (is_owner and has_perm_or_admin(request.user, 'hr:advances/create')):
+            raise PermissionDenied("غير مصرح لك بتعديل طلب السلفة هذا.")
+    elif adv.status == 'approved':
+        if not can_mgr:
+            raise PermissionDenied("تعديل السلفة المعتمدة يتطلب صلاحية اعتماد السلف ضمن نطاق إدارتك.")
+    else:
+        messages.error(request, "لا يمكن تعديل السلفة بعد صرفها أو سدادها أو إغلاقها.")
+        return _safe_redirect(request, request.GET.get('next', '') or request.POST.get('next', ''), 'hr_advances_list')
+    if not EmployeeAdvanceService.can_edit_advance(adv, request.user):
+        messages.error(request, "لا يمكن تعديل هذه السلفة في حالتها الحالية.")
+        return _safe_redirect(request, request.GET.get('next', '') or request.POST.get('next', ''), 'hr_advances_list')
     if request.method == 'GET':
         return render(request, 'hr/advance_form.html', {
             'is_edit': True,
@@ -2116,7 +2262,7 @@ def advance_edit(request, pk):
         start_year = int(request.POST.get('start_year') or adv.start_year)
         start_month = int(request.POST.get('start_month') or adv.start_month)
         allow_override = request.POST.get('allow_limit_override') == 'on'
-        EmployeeAdvanceService.update_pending_advance(
+        EmployeeAdvanceService.update_advance(
             adv,
             amount=amount,
             installments_count=installments,
@@ -2128,7 +2274,7 @@ def advance_edit(request, pk):
             actor=request.user,
             request=request,
         )
-        messages.success(request, f"تم تحديث طلب السلفة {adv.advance_number} بنجاح.")
+        messages.success(request, f"تم تحديث السلفة {adv.advance_number} بنجاح.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return _safe_redirect(request, next_url, 'hr_advances_list')

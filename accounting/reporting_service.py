@@ -639,7 +639,10 @@ class FinancialReportingService:
             InventoryStock.objects.aggregate(t=Sum(F('qty_on_hand') * F('product_cost')))['t']
         )
         sub_adv = _q2(
-            EmployeeAdvance.objects.filter(status__in=('disbursed', 'partially_repaid')).aggregate(t=Sum('remaining_amount'))['t']
+            EmployeeAdvance.objects.filter(
+                payout_mode='vault_disbursement',
+                status__in=('disbursed', 'partially_repaid'),
+            ).aggregate(t=Sum('remaining_amount'))['t']
         )
         sub_sal_pay = _q2(
             PayrollEntry.objects.filter(
@@ -834,4 +837,449 @@ class FinancialReportingService:
             'closing_balance': running,
             'current_balance': _q2(account.current_balance),
             'rows': rows,
+        }
+
+    @classmethod
+    def get_operational_profit_statement(
+        cls,
+        user,
+        *,
+        start_date: date,
+        end_date: date,
+        category_ids: list = None,
+        responsible_user_ids: list = None,
+        area_ids: list = None,
+        brick_ids: list = None,
+        vault_ids: list = None,
+        search: str = '',
+    ) -> dict:
+        """
+        Live Operational Cash-Basis Management Statement (`قائمة الدخل التشغيلية (النقدية)`).
+
+        Strictly separate from double-entry GL Accrual P&L (`get_monthly_pnl`).
+        Computes:
+            Operational Cash Surplus = Customer Collections (+)
+                                     - Vendor Payments (-)
+                                     - Paid Operating Expenses (-)
+                                     - Cash Payroll Disbursements (-)
+
+        Safeguards:
+        - Live SQL aggregations (zero caching); reflects edits, approvals, cancellations & reversals immediately.
+        - Collections are strictly cash inflows (`sales.Collection`, `is_reversed=False`).
+        - Vendor payments are strictly cash outflows (`treasury.VendorPayment`, `is_reversed=False`).
+        - Expenses are strictly posted `paid_vault` `ExpenseVoucher` rows, dynamically broken down by active `ExpenseType`.
+        - HR Rewards (`hr.EmployeeAdjustment(adjustment_type='reward')`) & Target Incentives (`hr.EmployeeIncentiveAward`)
+          are NEVER treated as collection income and NEVER double-subtracted on top of `PayrollDisbursement` or
+          `ExpenseVoucher(مرتبات وحوافز)`. Unapplied approved rewards appear strictly as a visible informational memo.
+        - If both `PayrollDisbursement` and salary-categorized `ExpenseVoucher` (GL 6100 / 'مرتب') are non-zero in the
+          same period, an explicit overlap warning is raised in `reconciliation.warnings`.
+        """
+        from django.db.models import Count
+        from django.db.models.functions import TruncMonth
+        from accounts.permissions import get_scoped_queryset, has_perm_or_admin
+        from accounting.models import ExpenseVoucher
+        from hr.models import EmployeeAdjustment, EmployeeIncentiveAward, PayrollDisbursement
+        from master_data.filter_utils import build_contact_area_q
+        from sales.models import Collection
+        from treasury.models import VendorPayment
+
+        if end_date < start_date:
+            start_date, end_date = end_date, start_date
+
+        ZERO = Decimal('0.00')
+        cat_ids = [int(c) for c in (category_ids or []) if str(c).isdigit()]
+        resp_ids = [int(u) for u in (responsible_user_ids or []) if str(u).isdigit()]
+        a_ids = [int(a) for a in (area_ids or []) if str(a).isdigit()]
+        b_ids = [int(b) for b in (brick_ids or []) if str(b).isdigit()]
+        v_ids = [int(v) for v in (vault_ids or []) if str(v).isdigit()]
+        q_search = (search or '').strip()
+
+        # Build ordered month keys covering [start_date, end_date]
+        month_keys = []
+        cur_y, cur_m = start_date.year, start_date.month
+        while (cur_y, cur_m) <= (end_date.year, end_date.month):
+            month_keys.append((cur_y, cur_m))
+            cur_m += 1
+            if cur_m > 12:
+                cur_m = 1
+                cur_y += 1
+
+        # ── 1. Customer Collections (+) ─────────────────────────────────────────
+        coll_base = get_scoped_queryset(
+            Collection.objects.filter(collection_date__gte=start_date, collection_date__lte=end_date),
+            user, 'collection', 'view',
+        )
+        if v_ids:
+            coll_base = coll_base.filter(vault_id__in=v_ids)
+        if resp_ids:
+            coll_base = coll_base.filter(created_by_id__in=resp_ids)
+        if a_ids:
+            coll_base = coll_base.filter(build_contact_area_q(a_ids, prefix='customer'))
+        if b_ids:
+            coll_base = coll_base.filter(Q(customer__brick_id__in=b_ids) | Q(customer__area_id__in=b_ids))
+        if q_search:
+            coll_base = coll_base.filter(
+                Q(customer__name__icontains=q_search)
+                | Q(notes__icontains=q_search)
+                | Q(serial_num__icontains=q_search)
+            )
+        # Deduplicate IDs to guard against M2M/reverse-FK scope join multiplication
+        coll_active_qs = Collection.objects.filter(id__in=coll_base.filter(is_reversed=False).values('id'))
+        coll_rev_qs = Collection.objects.filter(id__in=coll_base.filter(is_reversed=True).values('id'))
+
+        coll_by_month = {}
+        for row in (
+            coll_active_qs.annotate(m=TruncMonth('collection_date'))
+            .values('m')
+            .annotate(t=Sum('amount'), c=Count('id'))
+        ):
+            if row['m']:
+                coll_by_month[(row['m'].year, row['m'].month)] = (_q2(row['t']), row['c'] or 0)
+
+        coll_src_agg = coll_active_qs.aggregate(t=Sum('amount'), c=Count('id'))
+        collections_total = _q2(coll_src_agg['t'])
+        collections_count = coll_src_agg['c'] or 0
+        coll_rev_agg = coll_rev_qs.aggregate(t=Sum('amount'), c=Count('id'))
+
+        # ── 2. Vendor Payments (-) ──────────────────────────────────────────────
+        vp_base = get_scoped_queryset(
+            VendorPayment.objects.filter(payment_date__gte=start_date, payment_date__lte=end_date),
+            user, 'vendorpayment', 'view',
+        )
+        if v_ids:
+            vp_base = vp_base.filter(vault_id__in=v_ids)
+        if resp_ids:
+            vp_base = vp_base.filter(created_by_id__in=resp_ids)
+        if a_ids:
+            vp_base = vp_base.filter(build_contact_area_q(a_ids, prefix='supplier'))
+        if b_ids:
+            vp_base = vp_base.filter(Q(supplier__brick_id__in=b_ids) | Q(supplier__area_id__in=b_ids))
+        if q_search:
+            vp_base = vp_base.filter(
+                Q(supplier__name__icontains=q_search)
+                | Q(notes__icontains=q_search)
+                | Q(serial_num__icontains=q_search)
+            )
+        vp_active_qs = VendorPayment.objects.filter(id__in=vp_base.filter(is_reversed=False).values('id'))
+        vp_rev_qs = VendorPayment.objects.filter(id__in=vp_base.filter(is_reversed=True).values('id'))
+
+        vp_by_month = {}
+        for row in (
+            vp_active_qs.annotate(m=TruncMonth('payment_date'))
+            .values('m')
+            .annotate(t=Sum('amount'), c=Count('id'))
+        ):
+            if row['m']:
+                vp_by_month[(row['m'].year, row['m'].month)] = (_q2(row['t']), row['c'] or 0)
+
+        vp_src_agg = vp_active_qs.aggregate(t=Sum('amount'), c=Count('id'))
+        vendor_payments_total = _q2(vp_src_agg['t'])
+        vendor_payments_count = vp_src_agg['c'] or 0
+        vp_rev_agg = vp_rev_qs.aggregate(t=Sum('amount'), c=Count('id'))
+
+        # ── 3. Paid Operating Expenses (-) ──────────────────────────────────────
+        exp_base = get_scoped_queryset(
+            ExpenseVoucher.objects.filter(expense_date__gte=start_date, expense_date__lte=end_date),
+            user, 'expensevoucher', 'view',
+        )
+        if v_ids:
+            exp_base = exp_base.filter(vault_id__in=v_ids)
+        if resp_ids:
+            exp_base = exp_base.filter(Q(created_by_id__in=resp_ids) | Q(approved_by_id__in=resp_ids))
+        if a_ids:
+            exp_base = exp_base.filter(Q(area_id__in=a_ids) | Q(area__parent_id__in=a_ids))
+        if b_ids:
+            exp_base = exp_base.filter(area_id__in=b_ids)
+        if q_search:
+            exp_base = exp_base.filter(
+                Q(voucher_number__icontains=q_search)
+                | Q(description__icontains=q_search)
+                | Q(expense_type__name__icontains=q_search)
+            )
+        if cat_ids:
+            exp_filtered_base = exp_base.filter(expense_type_id__in=cat_ids)
+        else:
+            exp_filtered_base = exp_base
+
+        exp_paid_qs = ExpenseVoucher.objects.filter(
+            id__in=exp_filtered_base.filter(status='posted', payment_mode='paid_vault').values('id')
+        )
+        exp_pending_agg = ExpenseVoucher.objects.filter(
+            id__in=exp_filtered_base.filter(status__in=('draft', 'pending_approval')).values('id')
+        ).aggregate(t=Sum('amount'), c=Count('id'))
+        exp_rev_agg = ExpenseVoucher.objects.filter(
+            id__in=exp_filtered_base.filter(status='reversed').values('id')
+        ).aggregate(t=Sum('amount'), c=Count('id'))
+        exp_accrued_agg = ExpenseVoucher.objects.filter(
+            id__in=exp_filtered_base.filter(status='posted', payment_mode='accrued').values('id')
+        ).aggregate(t=Sum('amount'), c=Count('id'))
+
+        exp_by_month = {}
+        for row in (
+            exp_paid_qs.annotate(m=TruncMonth('expense_date'))
+            .values('m')
+            .annotate(t=Sum('amount'), c=Count('id'))
+        ):
+            if row['m']:
+                exp_by_month[(row['m'].year, row['m'].month)] = (_q2(row['t']), row['c'] or 0)
+
+        exp_src_agg = exp_paid_qs.aggregate(t=Sum('amount'), c=Count('id'))
+        expenses_total = _q2(exp_src_agg['t'])
+        expenses_count = exp_src_agg['c'] or 0
+
+        # Dynamic breakdown by ExpenseType
+        exp_by_cat_raw = list(
+            exp_paid_qs.values('expense_type_id', 'expense_type__name', 'expense_type__gl_account__code')
+            .annotate(t=Sum('amount'), c=Count('id'))
+            .order_by('-t')
+        )
+        category_breakdown = []
+        salary_voucher_expenses_total = ZERO
+        for row in exp_by_cat_raw:
+            amt = _q2(row['t'])
+            et_name = row['expense_type__name'] or 'غير مصنف'
+            gl_code = row['expense_type__gl_account__code'] or ''
+            if gl_code == '6100' or 'مرتب' in et_name:
+                salary_voucher_expenses_total += amt
+            pct = _q2((amt / expenses_total) * Decimal('100')) if expenses_total > ZERO else ZERO
+            category_breakdown.append({
+                'expense_type_id': row['expense_type_id'],
+                'label': et_name,
+                'amount': amt,
+                'count': row['c'] or 0,
+                'pct': pct,
+            })
+
+        # ── 4. Cash Payroll Disbursements (-) & HR Rewards Memo (Non-Double-Counting) ──
+        payroll_by_month = {}
+        payroll_disbursements_total = ZERO
+        payroll_disbursements_count = 0
+        payroll_rev_agg = {'t': ZERO, 'c': 0}
+
+        if has_perm_or_admin(user, 'hr:payroll/view'):
+            pd_base = get_scoped_queryset(
+                PayrollDisbursement.objects.filter(payment_date__gte=start_date, payment_date__lte=end_date),
+                user, 'payrolldisbursement', 'view',
+            )
+            if v_ids:
+                pd_base = pd_base.filter(vault_id__in=v_ids)
+            if resp_ids:
+                pd_base = pd_base.filter(
+                    Q(created_by_id__in=resp_ids) | Q(payroll_entry__employee__user_id__in=resp_ids)
+                )
+            if a_ids:
+                pd_base = pd_base.filter(
+                    Q(payroll_entry__employee__region_id__in=a_ids)
+                    | Q(payroll_entry__employee__brick__parent_id__in=a_ids)
+                )
+            if b_ids:
+                pd_base = pd_base.filter(payroll_entry__employee__brick_id__in=b_ids)
+            if q_search:
+                pd_base = pd_base.filter(
+                    Q(payroll_entry__employee__full_name__icontains=q_search)
+                    | Q(payroll_entry__payroll_run__run_code__icontains=q_search)
+                )
+            pd_active_qs = PayrollDisbursement.objects.filter(id__in=pd_base.filter(is_reversed=False).values('id'))
+            pd_rev_qs = PayrollDisbursement.objects.filter(id__in=pd_base.filter(is_reversed=True).values('id'))
+            for row in (
+                pd_active_qs.annotate(m=TruncMonth('payment_date'))
+                .values('m')
+                .annotate(t=Sum('amount'), c=Count('id'))
+            ):
+                if row['m']:
+                    payroll_by_month[(row['m'].year, row['m'].month)] = (_q2(row['t']), row['c'] or 0)
+            pd_src_agg = pd_active_qs.aggregate(t=Sum('amount'), c=Count('id'))
+            payroll_disbursements_total = _q2(pd_src_agg['t'])
+            payroll_disbursements_count = pd_src_agg['c'] or 0
+            payroll_rev_agg = pd_rev_qs.aggregate(t=Sum('amount'), c=Count('id'))
+
+        # HR Rewards & Target Incentives (strictly informational / accrual memo — NEVER added to Collections,
+        # NEVER double-subtracted on top of PayrollDisbursement or ExpenseVoucher)
+        hr_rewards_unapplied = ZERO
+        hr_rewards_applied = ZERO
+        hr_rewards_unapplied_count = 0
+        hr_incentives_unapplied = ZERO
+        if has_perm_or_admin(user, 'hr:adjustments/list'):
+            adj_base = get_scoped_queryset(
+                EmployeeAdjustment.objects.filter(
+                    adjustment_type='reward',
+                    effective_date__gte=start_date,
+                    effective_date__lte=end_date,
+                ),
+                user, 'employeeadjustment', 'view',
+            )
+            if resp_ids:
+                adj_base = adj_base.filter(Q(created_by_id__in=resp_ids) | Q(employee__user_id__in=resp_ids))
+            if a_ids:
+                adj_base = adj_base.filter(Q(employee__region_id__in=a_ids) | Q(employee__brick__parent_id__in=a_ids))
+            if b_ids:
+                adj_base = adj_base.filter(employee__brick_id__in=b_ids)
+            if q_search:
+                adj_base = adj_base.filter(
+                    Q(employee__full_name__icontains=q_search)
+                    | Q(adjustment_number__icontains=q_search)
+                    | Q(reason__icontains=q_search)
+                )
+            unapp_agg = adj_base.filter(status='approved').aggregate(t=Sum('amount'), c=Count('id'))
+            app_agg = adj_base.filter(status='applied').aggregate(t=Sum('amount'), c=Count('id'))
+            hr_rewards_unapplied = _q2(unapp_agg['t'])
+            hr_rewards_unapplied_count = unapp_agg['c'] or 0
+            hr_rewards_applied = _q2(app_agg['t'])
+
+        if has_perm_or_admin(user, 'hr:targets/view'):
+            inc_base = get_scoped_queryset(
+                EmployeeIncentiveAward.objects.filter(
+                    status='confirmed',
+                    period_end__gte=start_date,
+                    period_start__lte=end_date,
+                ),
+                user, 'employeeincentiveaward', 'view',
+            )
+            if resp_ids:
+                inc_base = inc_base.filter(employee__user_id__in=resp_ids)
+            if a_ids:
+                inc_base = inc_base.filter(Q(employee__region_id__in=a_ids) | Q(employee__brick__parent_id__in=a_ids))
+            if b_ids:
+                inc_base = inc_base.filter(employee__brick_id__in=b_ids)
+            hr_incentives_unapplied = _q2(inc_base.aggregate(t=Sum('incentive_amount'))['t'])
+
+        # ── 5. Monthly Rows & Final Operational Cash Surplus ────────────────────
+        months = []
+        sum_m_coll = ZERO
+        sum_m_vp = ZERO
+        sum_m_exp = ZERO
+        sum_m_pd = ZERO
+
+        for yr, mo in month_keys:
+            m_coll, m_coll_cnt = coll_by_month.get((yr, mo), (ZERO, 0))
+            m_vp, m_vp_cnt = vp_by_month.get((yr, mo), (ZERO, 0))
+            m_exp, m_exp_cnt = exp_by_month.get((yr, mo), (ZERO, 0))
+            m_pd, m_pd_cnt = payroll_by_month.get((yr, mo), (ZERO, 0))
+            m_outflows = _q2(m_vp + m_exp + m_pd)
+            m_surplus = _q2(m_coll - m_outflows)
+            m_margin = _q2((m_surplus / m_coll) * Decimal('100')) if m_coll > ZERO else ZERO
+
+            sum_m_coll += m_coll
+            sum_m_vp += m_vp
+            sum_m_exp += m_exp
+            sum_m_pd += m_pd
+
+            months.append({
+                'year': yr,
+                'month': mo,
+                'month_label': f"{MONTH_NAMES_AR.get(mo, str(mo))} {yr}",
+                'collections': m_coll,
+                'collections_count': m_coll_cnt,
+                'vendor_payments': m_vp,
+                'vendor_payments_count': m_vp_cnt,
+                'expenses': m_exp,
+                'expenses_count': m_exp_cnt,
+                'payroll_disbursements': m_pd,
+                'payroll_disbursements_count': m_pd_cnt,
+                'total_outflows': m_outflows,
+                'cash_surplus': m_surplus,
+                'margin_pct': m_margin,
+            })
+
+        total_outflows = _q2(vendor_payments_total + expenses_total + payroll_disbursements_total)
+        cash_surplus = _q2(collections_total - total_outflows)
+        margin_pct = _q2((cash_surplus / collections_total) * Decimal('100')) if collections_total > ZERO else ZERO
+
+        # ── 6. Reconciliation Checks & Overlap Warnings ─────────────────────────
+        cat_sum = _q2(sum((c['amount'] for c in category_breakdown), ZERO))
+        recon_rows = [
+            {
+                'key': 'collections',
+                'label': 'تحصيلات العملاء (تدفق داخل +)',
+                'statement_total': _q2(sum_m_coll),
+                'source_total': collections_total,
+                'diff': _q2(sum_m_coll - collections_total),
+                'count': collections_count,
+                'ok': _q2(sum_m_coll - collections_total) == ZERO,
+            },
+            {
+                'key': 'vendor_payments',
+                'label': 'مدفوعات الموردين (تدفق خارج −)',
+                'statement_total': _q2(sum_m_vp),
+                'source_total': vendor_payments_total,
+                'diff': _q2(sum_m_vp - vendor_payments_total),
+                'count': vendor_payments_count,
+                'ok': _q2(sum_m_vp - vendor_payments_total) == ZERO,
+            },
+            {
+                'key': 'expenses',
+                'label': 'المصروفات التشغيلية المدفوعة من الخزن (تدفق خارج −)',
+                'statement_total': cat_sum,
+                'source_total': expenses_total,
+                'diff': _q2(cat_sum - expenses_total),
+                'count': expenses_count,
+                'ok': _q2(cat_sum - expenses_total) == ZERO,
+            },
+            {
+                'key': 'payroll_disbursements',
+                'label': 'صرف كشوف المرتبات النقدية (تدفق خارج −)',
+                'statement_total': _q2(sum_m_pd),
+                'source_total': payroll_disbursements_total,
+                'diff': _q2(sum_m_pd - payroll_disbursements_total),
+                'count': payroll_disbursements_count,
+                'ok': _q2(sum_m_pd - payroll_disbursements_total) == ZERO,
+            },
+        ]
+
+        warnings = []
+        if payroll_disbursements_total > ZERO and salary_voucher_expenses_total > ZERO:
+            warnings.append(
+                f"تنبيه عدم ازدواجية: يوجد صرف مرتبات نقدي عبر كشوف المرتبات ({payroll_disbursements_total:,.2f} ج.م) "
+                f"وكذلك سندات مصروفات تحت بند المرتبات/الحوافز ({salary_voucher_expenses_total:,.2f} ج.م) في نفس الفترة. "
+                f"يرجى مراجعة البنود للتأكد من عدم تكرار صرف نفس المرتب أو المكافأة."
+            )
+        if hr_rewards_unapplied > ZERO:
+            warnings.append(
+                f"ملاحظة مكافآت HR: يوجد مكافآت معتمدة غير مدرجة في كشف مرتبات بقيمة ({hr_rewards_unapplied:,.2f} ج.م / "
+                f"{hr_rewards_unapplied_count} حركة). تظهر كمؤشر استحقاق منفصل فقط ولم تُخصم نقدياً لتجنب الازدواجية مع "
+                f"سندات المرتبات والحوافز ({salary_voucher_expenses_total:,.2f} ج.م)."
+            )
+
+        return {
+            'start_date': start_date,
+            'end_date': end_date,
+            'months': months,
+            'category_breakdown': category_breakdown,
+            'totals': {
+                'collections': collections_total,
+                'collections_count': collections_count,
+                'vendor_payments': vendor_payments_total,
+                'vendor_payments_count': vendor_payments_count,
+                'expenses': expenses_total,
+                'expenses_count': expenses_count,
+                'payroll_disbursements': payroll_disbursements_total,
+                'payroll_disbursements_count': payroll_disbursements_count,
+                'total_outflows': total_outflows,
+                'cash_surplus': cash_surplus,
+                'margin_pct': margin_pct,
+                'salary_voucher_expenses': salary_voucher_expenses_total,
+                'hr_rewards_unapplied': hr_rewards_unapplied,
+                'hr_rewards_unapplied_count': hr_rewards_unapplied_count,
+                'hr_rewards_applied': hr_rewards_applied,
+                'hr_incentives_unapplied': hr_incentives_unapplied,
+            },
+            'excluded': {
+                'reversed_collections': _q2(coll_rev_agg['t']),
+                'reversed_collections_count': coll_rev_agg['c'] or 0,
+                'reversed_vendor_payments': _q2(vp_rev_agg['t']),
+                'reversed_vendor_payments_count': vp_rev_agg['c'] or 0,
+                'pending_expenses': _q2(exp_pending_agg['t']),
+                'pending_expenses_count': exp_pending_agg['c'] or 0,
+                'reversed_expenses': _q2(exp_rev_agg['t']),
+                'reversed_expenses_count': exp_rev_agg['c'] or 0,
+                'accrued_expenses': _q2(exp_accrued_agg['t']),
+                'accrued_expenses_count': exp_accrued_agg['c'] or 0,
+                'reversed_payroll_disbursements': _q2(payroll_rev_agg['t']),
+                'reversed_payroll_disbursements_count': payroll_rev_agg['c'] or 0,
+            },
+            'reconciliation': {
+                'rows': recon_rows,
+                'all_reconciled': all(r['ok'] for r in recon_rows),
+                'warnings': warnings,
+            },
         }

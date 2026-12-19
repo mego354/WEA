@@ -611,7 +611,10 @@ class LeaveService:
         end_date: date,
         attachment,
         exclude_request_id: Optional[int] = None,
+        allow_inactive_leave_type_id: Optional[int] = None,
     ) -> Tuple[Decimal, LeaveBalance]:
+        if not leave_type.is_active and leave_type.pk != allow_inactive_leave_type_id:
+            raise ValidationError(f"نوع الإجازة ({leave_type.name}) غير نشط حالياً ولا يمكن استخدامه.")
         if employee.employment_status in ('dismissed', 'resigned'):
             raise ValidationError("لا يمكن تقديم طلب إجازة لموظف منتهي خدمته.")
         if end_date < start_date:
@@ -808,6 +811,48 @@ class LeaveService:
         return lr
 
     @classmethod
+    def is_leave_locked_by_payroll(
+        cls,
+        lr: LeaveRequest,
+        *,
+        new_start: date = None,
+        new_end: date = None,
+        new_leave_type: LeaveType = None,
+    ) -> bool:
+        """Returns True if an approved/partially_paid/paid PayrollRun locks this leave's old or new period."""
+        from hr.models import PayrollEntry
+        check_unpaid = (not lr.leave_type.is_paid) or (new_leave_type is not None and not new_leave_type.is_paid)
+        if not check_unpaid:
+            return False
+        ranges = [(lr.start_date, lr.end_date)]
+        if new_start is not None and new_end is not None:
+            ranges.append((new_start, new_end))
+        for s_d, e_d in ranges:
+            if PayrollEntry.objects.filter(
+                employee=lr.employee,
+                payroll_run__status__in=('approved', 'partially_paid', 'paid'),
+                payroll_run__period_start__lte=e_d,
+                payroll_run__period_end__gte=s_d,
+            ).exists():
+                return True
+        return False
+
+    @classmethod
+    def can_edit_request(cls, lr: LeaveRequest, actor) -> bool:
+        if not actor or not lr:
+            return False
+        if lr.status == 'pending':
+            is_owner = bool((lr.employee.user_id and lr.employee.user_id == actor.pk) or lr.created_by_id == actor.pk)
+            can_manage = bool(has_perm_or_admin(actor, 'hr:leaves/edit') and can_user_access_object(actor, lr, 'manage'))
+            return can_manage or (is_owner and has_perm_or_admin(actor, 'hr:leaves/edit'))
+        if lr.status == 'approved':
+            can_approve = bool(has_perm_or_admin(actor, 'hr:leaves/approve') and can_user_access_object(actor, lr, 'approve'))
+            if not can_approve:
+                return False
+            return not cls.is_leave_locked_by_payroll(lr)
+        return False
+
+    @classmethod
     @transaction.atomic
     def update_request(
         cls,
@@ -822,36 +867,77 @@ class LeaveService:
         request=None,
     ) -> LeaveRequest:
         """
-        Atomically edits a PENDING leave request:
-        - Enforces ownership / DataScope + hr:leaves/edit permission
-        - Blocks editing approved/rejected/cancelled requests
-        - Releases previous pending_days reservation, re-validates overlaps & balances, reserves new pending_days
+        Atomically edits a PENDING or APPROVED leave request:
+        - `pending`: enforces ownership / DataScope + hr:leaves/edit; releases old pending_days, validates, reserves new pending_days.
+        - `approved`: requires hr:leaves/approve within approve DataScope; blocks if locked by a finalized payroll run;
+          atomically refunds old used_days (+ ledger), clears unpunched auto-created on_leave AttendanceRecords,
+          re-validates overlaps/balances, deducts new used_days (+ ledger), and preserves audit history.
+        - Any ValidationError rolls back the entire transaction cleanly.
         """
         lr = LeaveRequest.objects.select_for_update().select_related('employee', 'leave_type').get(pk=lr.pk)
-        if lr.status != 'pending':
-            raise ValidationError("يمكن تعديل طلبات الإجازات قيد المراجعة فقط.")
+        if lr.status not in ('pending', 'approved'):
+            raise ValidationError("يمكن تعديل طلبات الإجازات قيد المراجعة أو المعتمدة فقط.")
 
         is_owner = bool(actor and ((lr.employee.user_id and lr.employee.user_id == actor.pk) or lr.created_by_id == actor.pk))
         can_manage = bool(actor and has_perm_or_admin(actor, 'hr:leaves/edit') and can_user_access_object(actor, lr, 'manage'))
-        if not can_manage and not (is_owner and has_perm_or_admin(actor, 'hr:leaves/edit')):
-            raise ValidationError("غير مصرح لك بتعديل طلب الإجازة هذا.")
+        can_approve = bool(actor and has_perm_or_admin(actor, 'hr:leaves/approve') and can_user_access_object(actor, lr, 'approve'))
 
+        if lr.status == 'pending':
+            if not can_manage and not (is_owner and has_perm_or_admin(actor, 'hr:leaves/edit')):
+                raise ValidationError("غير مصرح لك بتعديل طلب الإجازة هذا.")
+        else:  # approved
+            if not can_approve:
+                raise ValidationError("تعديل الإجازة المعتمدة يتطلب صلاحية اعتماد الإجازات ضمن نطاق صلاحياتك.")
+            if cls.is_leave_locked_by_payroll(lr, new_start=start_date, new_end=end_date, new_leave_type=leave_type):
+                raise ValidationError("لا يمكن تعديل إجازة بدون أجر مرتبطة بفترة كشف مرتبات معتمد.")
+
+        old_status = lr.status
+        old_start = lr.start_date
+        old_end = lr.end_date
+        old_days = lr.days_count
+        old_leave_type = lr.leave_type
         old_values = {
-            'leave_type': lr.leave_type.code,
-            'start_date': lr.start_date.isoformat(),
-            'end_date': lr.end_date.isoformat(),
-            'days_count': str(lr.days_count),
+            'leave_type': old_leave_type.code,
+            'start_date': old_start.isoformat(),
+            'end_date': old_end.isoformat(),
+            'days_count': str(old_days),
+            'status': old_status,
         }
 
-        # Release old pending reservation first
-        old_pool_lt = cls._get_balance_leave_type(lr.leave_type)
+        # Step 1: Release old balance reservation / refund old used_days
+        old_pool_lt = cls._get_balance_leave_type(old_leave_type)
         old_bal = LeaveBalance.objects.select_for_update().filter(
-            employee=lr.employee, leave_type=old_pool_lt, year=lr.start_date.year
+            employee=lr.employee, leave_type=old_pool_lt, year=old_start.year
         ).first()
         if old_bal:
-            old_bal.pending_days = max(Decimal('0.0'), old_bal.pending_days - lr.days_count)
-            old_bal.save(update_fields=['pending_days', 'updated_at'])
+            if old_status == 'pending':
+                old_bal.pending_days = max(Decimal('0.0'), old_bal.pending_days - old_days)
+                old_bal.save(update_fields=['pending_days', 'updated_at'])
+            else:
+                old_bal.used_days = max(Decimal('0.0'), old_bal.used_days - old_days)
+                old_bal.save(update_fields=['used_days', 'updated_at'])
+                cls._record_ledger(
+                    balance=old_bal,
+                    entry_type='leave_cancelled',
+                    delta_days=old_days,
+                    reason=f"استرداد رصيد لتعديل إجازة معتمدة {lr.request_number}",
+                    actor=actor,
+                    leave_request=lr,
+                )
 
+        # Step 2: If approved, clear unpunched on_leave AttendanceRecords for old date range
+        if old_status == 'approved':
+            from hr.models import AttendanceRecord
+            AttendanceRecord.objects.filter(
+                employee=lr.employee,
+                status='on_leave',
+                check_in_at__isnull=True,
+                check_out_at__isnull=True,
+                work_date__gte=old_start,
+                work_date__lte=old_end,
+            ).delete()
+
+        # Step 3: Validate new dates, type, overlaps & balance (rolls back Steps 1-2 on failure)
         effective_attachment = attachment if attachment is not None else lr.attachment
         days_count, new_bal = cls._validate_request_rules(
             employee=lr.employee,
@@ -860,8 +946,10 @@ class LeaveService:
             end_date=end_date,
             attachment=effective_attachment,
             exclude_request_id=lr.pk,
+            allow_inactive_leave_type_id=old_leave_type.pk,
         )
 
+        # Step 4: Persist updated leave request
         lr.leave_type = leave_type
         lr.start_date = start_date
         lr.end_date = end_date
@@ -878,15 +966,28 @@ class LeaveService:
         if attachment is not None and old_attachment_key and old_attachment_key != (lr.attachment.name if lr.attachment else ''):
             schedule_storage_deletion(old_attachment_key)
 
-        new_bal.pending_days += days_count
-        new_bal.save(update_fields=['pending_days', 'updated_at'])
+        # Step 5: Apply new balance reservation or deduction
+        if old_status == 'pending':
+            new_bal.pending_days += days_count
+            new_bal.save(update_fields=['pending_days', 'updated_at'])
+        else:
+            new_bal.used_days += days_count
+            new_bal.save(update_fields=['used_days', 'updated_at'])
+            cls._record_ledger(
+                balance=new_bal,
+                entry_type='leave_approved',
+                delta_days=-days_count,
+                reason=f"إعادة خصم رصيد بعد تعديل إجازة معتمدة {lr.request_number} ({leave_type.name})",
+                actor=actor,
+                leave_request=lr,
+            )
 
         LeaveApprovalLog.objects.create(
             leave_request=lr,
             action='edited',
             actor=actor,
-            status_before='pending',
-            status_after='pending',
+            status_before=old_status,
+            status_after=old_status,
             notes=lr.reason,
         )
         AuditLogService.log(
@@ -901,8 +1002,9 @@ class LeaveService:
                 'start_date': start_date.isoformat(),
                 'end_date': end_date.isoformat(),
                 'days_count': str(days_count),
+                'status': old_status,
             },
-            description=f"تعديل طلب الإجازة المعلق {lr.request_number}",
+            description=f"تعديل طلب الإجازة ({lr.get_status_display()}) {lr.request_number}",
             request=request,
         )
         return lr

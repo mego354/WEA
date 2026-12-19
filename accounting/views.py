@@ -602,47 +602,184 @@ def supplier_statement(request, supplier_id):
     })
 
 
-@require_permission('accounting:reports/view')
-def accounting_statements(request):
-    from django.core.exceptions import PermissionDenied
-    if ScopeResolutionService.get_user_scope(request.user, 'accounting', 'view') != 'all':
-        raise PermissionDenied("عرض القوائم المالية يتطلب نطاق عرض شامل (ALL) لموديول الحسابات.")
-    today = timezone.localdate()
-    tab = request.GET.get('tab', 'pnl').strip()
-    if tab not in ('pnl', 'annual_summary', 'trial_balance', 'balance_sheet', 'cash_flow', 'reconciliation'):
-        tab = 'pnl'
+def _parse_operational_statement_filters(request):
+    """Shared filter parser for operational cash-basis statement HTML, PDF, and Excel (DRY)."""
+    from master_data.date_filter_utils import resolve_date_range
+    from master_data.filter_utils import get_visible_user_filter_data, resolve_scoped_area_brick_filters
 
+    today = timezone.localdate()
     try:
         year = int(request.GET.get('year') or today.year)
     except (TypeError, ValueError):
         year = today.year
 
-    try:
-        start_date = date.fromisoformat(request.GET.get('start_date') or f'{year}-01-01')
-    except ValueError:
+    # Support explicit start_date/end_date, presets, or year shortcut
+    raw_start = (request.GET.get('start_date') or '').strip()
+    raw_end = (request.GET.get('end_date') or '').strip()
+    raw_preset = (request.GET.get('preset') or '').strip()
+    if raw_preset and raw_preset != 'custom':
+        parsed_from, parsed_to, active_preset, _, _ = resolve_date_range(request, default_preset='this_year')
+        start_date = parsed_from or date(year, 1, 1)
+        end_date = parsed_to or today
+    elif raw_start or raw_end:
+        try:
+            start_date = date.fromisoformat(raw_start) if raw_start else date(year, 1, 1)
+        except ValueError:
+            start_date = date(year, 1, 1)
+        try:
+            end_date = date.fromisoformat(raw_end) if raw_end else today
+        except ValueError:
+            end_date = today
+        active_preset = 'custom'
+    elif request.GET.get('year'):
         start_date = date(year, 1, 1)
-    try:
-        end_date = date.fromisoformat(request.GET.get('end_date') or str(today))
-    except ValueError:
+        end_date = date(year, 12, 31)
+        active_preset = 'custom'
+    else:
+        start_date = date(year, 1, 1)
         end_date = today
+        active_preset = 'this_year'
+
+    pnl_categories = FinancialReportingService.get_pnl_expense_categories()
+    valid_cat_ids = {et.id for et in pnl_categories}
+    selected_category_ids = [
+        int(c) for c in request.GET.getlist('categories')
+        if str(c).strip().isdigit() and int(c) in valid_cat_ids
+    ]
+
+    scoped_vaults = list(ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'view'))
+    valid_vault_ids = {v.id for v in scoped_vaults}
+    selected_vault_ids = [
+        int(v) for v in request.GET.getlist('vault')
+        if str(v).strip().isdigit() and int(v) in valid_vault_ids
+    ]
+
+    _, visible_users_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'accounting', include_role_label=True
+    )
+    selected_resp_ids = [
+        int(u) for u in request.GET.getlist('responsible_user')
+        if str(u).strip().isdigit() and int(u) in visible_users_map
+    ]
+
+    area_ids, brick_ids, area_chips, brick_chips = resolve_scoped_area_brick_filters(
+        request, 'accounting',
+        area_params=('main_area', 'area_id'),
+        brick_params=('brick', 'brick_id'),
+    )
+    search = (request.GET.get('search') or '').strip()
+
+    return {
+        'year': year,
+        'start_date': start_date,
+        'end_date': end_date,
+        'active_preset': active_preset,
+        'pnl_categories': pnl_categories,
+        'selected_category_ids': selected_category_ids,
+        'scoped_vaults': scoped_vaults,
+        'selected_vault_ids': selected_vault_ids,
+        'user_options': user_options,
+        'can_filter_users': can_filter_users,
+        'selected_resp_ids': selected_resp_ids,
+        'area_ids': area_ids,
+        'brick_ids': brick_ids,
+        'area_chips': area_chips,
+        'brick_chips': brick_chips,
+        'search': search,
+    }
+
+
+@require_permission('accounting:reports/view')
+def accounting_statements(request):
+    from urllib.parse import urlencode
+    from django.core.exceptions import PermissionDenied
+    if ScopeResolutionService.get_user_scope(request.user, 'accounting', 'view') != 'all':
+        raise PermissionDenied("عرض القوائم المالية يتطلب نطاق عرض شامل (ALL) لموديول الحسابات.")
+    today = timezone.localdate()
+    tab = request.GET.get('tab', 'operational').strip()
+    if tab not in ('operational', 'pnl', 'annual_summary', 'trial_balance', 'balance_sheet', 'cash_flow', 'reconciliation'):
+        tab = 'operational'
+
+    f = _parse_operational_statement_filters(request)
+    year = f['year']
+    start_date = f['start_date']
+    end_date = f['end_date']
+    selected_category_ids = f['selected_category_ids']
+
+    # Build export query string preserving all active filters
+    export_params = [
+        ('tab', tab),
+        ('year', str(year)),
+        ('start_date', start_date.isoformat()),
+        ('end_date', end_date.isoformat()),
+    ]
+    if f['active_preset']:
+        export_params.append(('preset', f['active_preset']))
+    for cid in selected_category_ids:
+        export_params.append(('categories', str(cid)))
+    for vid in f['selected_vault_ids']:
+        export_params.append(('vault', str(vid)))
+    for uid in f['selected_resp_ids']:
+        export_params.append(('responsible_user', str(uid)))
+    for aid in f['area_ids']:
+        export_params.append(('main_area', str(aid)))
+    for bid in f['brick_ids']:
+        export_params.append(('brick', str(bid)))
+    if f['search']:
+        export_params.append(('search', f['search']))
+    export_qs = urlencode(export_params)
+
+    # Drill-down base URLs preserving date/vault/user/area/search filters
+    common_drill = [('date_from', start_date.isoformat()), ('date_to', end_date.isoformat())]
+    exp_drill = [('start_date', start_date.isoformat()), ('end_date', end_date.isoformat()), ('status', 'posted'), ('payment_mode', 'paid_vault')]
+    if len(f['selected_vault_ids']) == 1:
+        common_drill.append(('vault', str(f['selected_vault_ids'][0])))
+        exp_drill.append(('vault', str(f['selected_vault_ids'][0])))
+    if len(f['selected_resp_ids']) == 1:
+        common_drill.append(('responsible_user', str(f['selected_resp_ids'][0])))
+        exp_drill.append(('responsible_user', str(f['selected_resp_ids'][0])))
+    if len(selected_category_ids) == 1:
+        exp_drill.append(('expense_type', str(selected_category_ids[0])))
+    if f['search']:
+        common_drill.append(('search', f['search']))
+        exp_drill.append(('search', f['search']))
 
     context = {
         'tab': tab,
         'year': year,
         'start_date': start_date,
         'end_date': end_date,
+        'active_preset': f['active_preset'],
+        'pnl_categories': f['pnl_categories'],
+        'selected_category_ids': selected_category_ids,
+        'selected_category_ids_str': [str(cid) for cid in selected_category_ids],
+        'scoped_vaults': f['scoped_vaults'],
+        'selected_vault_ids': f['selected_vault_ids'],
+        'user_options': f['user_options'],
+        'can_filter_users': f['can_filter_users'],
+        'selected_resp_ids': f['selected_resp_ids'],
+        'selected_main_areas_chips': f['area_chips'],
+        'selected_bricks_chips': f['brick_chips'],
+        'search_query': f['search'],
+        'export_qs': export_qs,
+        'collections_drill_qs': urlencode(common_drill),
+        'vendor_payments_drill_qs': urlencode(common_drill),
+        'expenses_drill_qs': urlencode(exp_drill),
         'can_export': has_perm_or_admin(request.user, 'accounting:reports/export'),
     }
-    if tab in ('pnl', 'annual_summary'):
-        pnl_categories = FinancialReportingService.get_pnl_expense_categories()
-        valid_cat_ids = {et.id for et in pnl_categories}
-        selected_category_ids = [
-            int(c) for c in request.GET.getlist('categories')
-            if str(c).strip().isdigit() and int(c) in valid_cat_ids
-        ]
-        context['pnl_categories'] = pnl_categories
-        context['selected_category_ids'] = selected_category_ids
-        context['selected_category_ids_str'] = [str(cid) for cid in selected_category_ids]
+    if tab == 'operational':
+        context['operational'] = FinancialReportingService.get_operational_profit_statement(
+            request.user,
+            start_date=start_date,
+            end_date=end_date,
+            category_ids=selected_category_ids or None,
+            responsible_user_ids=f['selected_resp_ids'] or None,
+            area_ids=f['area_ids'] or None,
+            brick_ids=f['brick_ids'] or None,
+            vault_ids=f['selected_vault_ids'] or None,
+            search=f['search'],
+        )
+    elif tab in ('pnl', 'annual_summary'):
         context['pnl'] = FinancialReportingService.get_monthly_pnl(
             year, category_ids=selected_category_ids or None
         )
@@ -668,21 +805,12 @@ def accounting_statements_export(request):
     from accounts.services import AuditLogService
     from master_data.pdf_builder import pdf_http_response, render_report_payload_to_pdf
 
-    today = timezone.localdate()
-    tab = request.GET.get('tab', 'pnl').strip()
+    tab = request.GET.get('tab', 'operational').strip()
     fmt = request.GET.get('format', 'excel').strip().lower()
-    try:
-        year = int(request.GET.get('year') or today.year)
-    except (TypeError, ValueError):
-        year = today.year
-    try:
-        start_date = date.fromisoformat(request.GET.get('start_date') or f'{year}-01-01')
-    except ValueError:
-        start_date = date(year, 1, 1)
-    try:
-        end_date = date.fromisoformat(request.GET.get('end_date') or str(today))
-    except ValueError:
-        end_date = today
+    f = _parse_operational_statement_filters(request)
+    year = f['year']
+    start_date = f['start_date']
+    end_date = f['end_date']
 
     AuditLogService.log(
         action_type='REPORT_EXPORTED',
@@ -693,6 +821,128 @@ def accounting_statements_export(request):
         description=f"تصدير القائمة المالية ({tab}) بصيغة {fmt.upper()}",
         request=request,
     )
+
+    if tab == 'operational':
+        op = FinancialReportingService.get_operational_profit_statement(
+            request.user,
+            start_date=start_date,
+            end_date=end_date,
+            category_ids=f['selected_category_ids'] or None,
+            responsible_user_ids=f['selected_resp_ids'] or None,
+            area_ids=f['area_ids'] or None,
+            brick_ids=f['brick_ids'] or None,
+            vault_ids=f['selected_vault_ids'] or None,
+            search=f['search'],
+        )
+        t = op['totals']
+        if fmt == 'pdf':
+            m_cols = [
+                {'header': 'الشهر', 'key': 'month', 'pdf_weight': 1.4, 'align': 'right'},
+                {'header': 'التحصيلات (+)', 'key': 'coll', 'pdf_weight': 1.2, 'align': 'center', 'format': 'money'},
+                {'header': 'مدفوعات الموردين (−)', 'key': 'vp', 'pdf_weight': 1.2, 'align': 'center', 'format': 'money'},
+                {'header': 'المصروفات النقدية (−)', 'key': 'exp', 'pdf_weight': 1.2, 'align': 'center', 'format': 'money'},
+                {'header': 'صرف المرتبات (−)', 'key': 'pd', 'pdf_weight': 1.1, 'align': 'center', 'format': 'money'},
+                {'header': 'صافي الفائض النقدي', 'key': 'net', 'pdf_weight': 1.3, 'align': 'center', 'format': 'money'},
+                {'header': 'الهامش %', 'key': 'margin', 'pdf_weight': 0.8, 'align': 'center'},
+            ]
+            m_rows = [
+                {
+                    'month': m['month_label'],
+                    'coll': m['collections'],
+                    'vp': m['vendor_payments'],
+                    'exp': m['expenses'],
+                    'pd': m['payroll_disbursements'],
+                    'net': m['cash_surplus'],
+                    'margin': f"{m['margin_pct']}%",
+                }
+                for m in op['months']
+            ]
+            m_summary = {
+                'month': 'الإجمالي',
+                'coll': t['collections'],
+                'vp': t['vendor_payments'],
+                'exp': t['expenses'],
+                'pd': t['payroll_disbursements'],
+                'net': t['cash_surplus'],
+                'margin': f"{t['margin_pct']}%",
+            }
+            sections = [
+                {
+                    'kind': 'kpi_grid',
+                    'title': 'ملخص قائمة الدخل التشغيلية (الأساس النقدي)',
+                    'cols': 4,
+                    'cards': [
+                        {'label': 'تحصيلات العملاء (+)', 'value': t['collections'], 'format': 'money', 'tone': 'emerald'},
+                        {'label': 'مدفوعات الموردين (−)', 'value': t['vendor_payments'], 'format': 'money', 'tone': 'amber'},
+                        {'label': 'المصروفات التشغيلية المدفوعة (−)', 'value': t['expenses'], 'format': 'money', 'tone': 'rose'},
+                        {'label': 'صافي الفائض النقدي التشغيلي', 'value': t['cash_surplus'], 'format': 'money', 'tone': 'emerald' if t['cash_surplus'] >= Decimal('0.00') else 'rose'},
+                    ],
+                },
+                {
+                    'kind': 'table',
+                    'title': 'التفصيل الشهري للتدفقات التشغيلية',
+                    'columns': m_cols,
+                    'rows': m_rows,
+                    'summary_row': m_summary,
+                },
+            ]
+            if op['category_breakdown']:
+                cat_cols = [
+                    {'header': 'بند المصروف', 'key': 'label', 'pdf_weight': 2.5, 'align': 'right'},
+                    {'header': 'العدد', 'key': 'count', 'pdf_weight': 0.8, 'align': 'center'},
+                    {'header': 'المبلغ (ج.م)', 'key': 'amount', 'pdf_weight': 1.4, 'align': 'center', 'format': 'money'},
+                    {'header': 'النسبة %', 'key': 'pct', 'pdf_weight': 1.0, 'align': 'center'},
+                ]
+                cat_rows = [
+                    {'label': c['label'], 'count': c['count'], 'amount': c['amount'], 'pct': f"{c['pct']}%"}
+                    for c in op['category_breakdown']
+                ]
+                sections.append({
+                    'kind': 'table',
+                    'title': 'توزيع المصروفات التشغيلية المدفوعة حسب البنود',
+                    'columns': cat_cols,
+                    'rows': cat_rows,
+                    'summary_row': {
+                        'label': 'إجمالي المصروفات المحددة',
+                        'count': t['expenses_count'],
+                        'amount': t['expenses'],
+                        'pct': '100.0%' if t['expenses'] > Decimal('0.00') else '0.0%',
+                    },
+                })
+            payload = {
+                'title': 'قائمة الدخل التشغيلية (الأساس النقدي الفعلي)',
+                'subtitle': 'التحصيلات − مدفوعات الموردين − المصروفات المدفوعة − صرف المرتبات (منفصلة عن قائمة الأستاذ العام GL / WAC)',
+                'period_label': f"{start_date} إلى {end_date}",
+                'filter_summary': ' | '.join(op['reconciliation']['warnings']) if op['reconciliation']['warnings'] else '',
+                'sections': sections,
+            }
+            pdf_bytes, _ = render_report_payload_to_pdf(payload, user=request.user)
+            return pdf_http_response(request, pdf_bytes, filename=f"WEA_Operational_Cash_Statement_{start_date}_{end_date}.pdf")
+
+        headers = [
+            'الشهر', 'تحصيلات العملاء (+)', 'مدفوعات الموردين (−)',
+            'المصروفات التشغيلية المدفوعة (−)', 'صرف المرتبات النقدية (−)',
+            'إجمالي التدفقات الخارجة', 'صافي الفائض النقدي التشغيلي', 'الهامش %',
+        ]
+        rows = [
+            [
+                m['month_label'], float(m['collections']), float(m['vendor_payments']),
+                float(m['expenses']), float(m['payroll_disbursements']),
+                float(m['total_outflows']), float(m['cash_surplus']), float(m['margin_pct']),
+            ]
+            for m in op['months']
+        ] + [[
+            'الإجمالي', float(t['collections']), float(t['vendor_payments']),
+            float(t['expenses']), float(t['payroll_disbursements']),
+            float(t['total_outflows']), float(t['cash_surplus']), float(t['margin_pct']),
+        ]]
+        return _export_excel_rows(
+            filename=f"WEA_Operational_Cash_Statement_{start_date}_{end_date}",
+            headers=headers,
+            rows=rows,
+            title=f"قائمة الدخل التشغيلية النقدية ({start_date} إلى {end_date})",
+            user=request.user,
+        )
 
     if tab == 'trial_balance':
         tb = FinancialReportingService.get_trial_balance(start_date, end_date)
@@ -950,10 +1200,17 @@ def accounting_statements_export(request):
                     {'label': cell['label'], 'amount': cell['amount'], 'pct': f"{cell['pct']}%"}
                     for cell in pnl['ytd']['category_cells']
                 ]
+                is_filtered_cats = bool(selected_category_ids)
+                cat_total_val = pnl['ytd']['selected_categories_total'] if is_filtered_cats else pnl['ytd']['total_expenses']
+                cat_pct_val = (
+                    f"{(cat_total_val / pnl['ytd']['total_expenses'] * Decimal('100')):.1f}%"
+                    if (is_filtered_cats and pnl['ytd']['total_expenses'] > Decimal('0.00'))
+                    else ('100.0%' if cat_total_val > Decimal('0.00') else '0.0%')
+                )
                 cat_summary = {
-                    'label': 'إجمالي المصروفات',
-                    'amount': pnl['ytd']['total_expenses'],
-                    'pct': '100.0%' if pnl['ytd']['total_expenses'] > Decimal('0.00') else '0.0%',
+                    'label': 'إجمالي الفئات المحددة' if is_filtered_cats else 'إجمالي المصروفات',
+                    'amount': cat_total_val,
+                    'pct': cat_pct_val,
                 }
                 sections.append({
                     'kind': 'table',
