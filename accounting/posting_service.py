@@ -3,7 +3,7 @@ from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Max
 from django.utils import timezone
 
@@ -323,6 +323,49 @@ class AccountingPostingService:
         return settings_obj
 
     @classmethod
+    def should_auto_post_operational(cls, entry_date=None) -> bool:
+        """
+        Authoritative gate for operational-to-GL auto-posting:
+        1. Requires `AccountingSettings.auto_post_operational_entries = True`.
+        2. Once an active Opening Balance JE has been posted at/after `cutover_date`,
+           strictly blocks auto-posting operational entries dated BEFORE `cutover_date`
+           so pre-cutover historical edits/backdates can never double-count balances
+           already captured in the opening balance cutover.
+        """
+        cfg = cls.get_settings()
+        if not cfg.auto_post_operational_entries:
+            return False
+        if cfg.cutover_date and JournalEntry.objects.filter(
+            source_type='opening_balance',
+            status='posted',
+            entry_date__gte=cfg.cutover_date,
+        ).exists():
+            target_date = _normalize_date(entry_date)
+            if target_date < cfg.cutover_date:
+                return False
+        return True
+
+    @classmethod
+    def resolve_open_posting_date(cls, preferred_date=None) -> date:
+        """
+        Returns `preferred_date` when its fiscal period is open; if its period is closed
+        (e.g., editing an order from a closed prior month), falls back to `timezone.localdate()`
+        (which is then strictly validated by `assert_period_open`).
+        """
+        pref = _normalize_date(preferred_date)
+        period = FiscalPeriodService.get_period_for_date(pref)
+        if period.status == 'open' and not period.fiscal_year.is_closed:
+            return pref
+        return timezone.localdate()
+
+    @staticmethod
+    def _build_released_event_key(source_event_key: str, entry_pk: int) -> str:
+        """Releases a reversed entry's unique source_event_key without truncating the unique suffix."""
+        suffix = f":rev:{entry_pk}"
+        max_prefix = 150 - len(suffix)
+        return f"{source_event_key[:max_prefix]}{suffix}"
+
+    @classmethod
     def get_account_by_code(cls, code: str) -> Account:
         acc = Account.objects.filter(code=code).first()
         if not acc:
@@ -390,10 +433,14 @@ class AccountingPostingService:
 
         # Idempotency guard for active automated source events (reversed entries release their key)
         if source_event_key:
-            existing = JournalEntry.objects.filter(
-                source_event_key=source_event_key,
-                status__in=('draft', 'posted'),
-            ).first()
+            existing = (
+                JournalEntry.objects.select_for_update()
+                .filter(
+                    source_event_key=source_event_key,
+                    status__in=('draft', 'posted'),
+                )
+                .first()
+            )
             if existing:
                 return existing
 
@@ -448,23 +495,34 @@ class AccountingPostingService:
 
         entry_number = cls._next_entry_number(entry_date)
         now = timezone.now()
-        je = JournalEntry.objects.create(
-            entry_number=entry_number,
-            entry_date=entry_date,
-            fiscal_period=period,
-            source_type=source_type,
-            source_model=source_model,
-            source_id=source_id,
-            source_event_key=source_event_key or None,
-            description=description,
-            reference=reference[:100],
-            status='draft' if as_draft else 'posted',
-            total_debit=total_debit,
-            total_credit=total_credit,
-            posted_by=None if as_draft else user,
-            posted_at=None if as_draft else now,
-            created_by=user,
-        )
+        try:
+            with transaction.atomic():
+                je = JournalEntry.objects.create(
+                    entry_number=entry_number,
+                    entry_date=entry_date,
+                    fiscal_period=period,
+                    source_type=source_type,
+                    source_model=source_model,
+                    source_id=source_id,
+                    source_event_key=source_event_key or None,
+                    description=description,
+                    reference=reference[:100],
+                    status='draft' if as_draft else 'posted',
+                    total_debit=total_debit,
+                    total_credit=total_credit,
+                    posted_by=None if as_draft else user,
+                    posted_at=None if as_draft else now,
+                    created_by=user,
+                )
+        except IntegrityError:
+            if source_event_key:
+                existing = JournalEntry.objects.filter(
+                    source_event_key=source_event_key,
+                    status__in=('draft', 'posted'),
+                ).first()
+                if existing:
+                    return existing
+            raise
 
         # Support optional HR fields if migrated
         line_field_names = {f.name for f in JournalEntryLine._meta.get_fields()}
@@ -553,7 +611,13 @@ class AccountingPostingService:
         if entry.status != 'posted':
             raise ValidationError("يمكن عكس القيود المرحّلة فقط.")
 
-        rev_date = _normalize_date(reversal_date) if reversal_date else timezone.localdate()
+        if reversal_date is not None:
+            rev_date = _normalize_date(reversal_date)
+        else:
+            # Never post an automatic reversal BEFORE the original entry's date (critical for
+            # future-dated/cutover periods); if today is later (e.g. cross-period reversal after
+            # original month is closed), posting on today keeps closed periods untouched.
+            rev_date = max(timezone.localdate(), entry.entry_date)
         FiscalPeriodService.assert_period_open(rev_date)
 
         orig_lines = list(entry.lines.select_related('account', 'area', 'contact', 'vault').all())
@@ -596,7 +660,7 @@ class AccountingPostingService:
         entry.reversal_reason = reason
         update_fields = ['status', 'reversed_by', 'reversed_at', 'reversal_reason', 'updated_at']
         if entry.source_event_key:
-            entry.source_event_key = f"{entry.source_event_key}:rev:{entry.pk}"[:150]
+            entry.source_event_key = cls._build_released_event_key(entry.source_event_key, entry.pk)
             update_fields.append('source_event_key')
         entry.save(update_fields=update_fields)
 

@@ -358,7 +358,7 @@ class EmployeeAdvanceService:
 
         settings_obj = AccountingPostingService.get_settings()
         je = None
-        if settings_obj.auto_post_operational_entries:
+        if AccountingPostingService.should_auto_post_operational(d_date):
             adv_gl = settings_obj.employee_advances_account or AccountingPostingService.get_account_by_code('1400')
             vault_gl = AccountingPostingService.get_vault_gl_account(vault)
             je = AccountingPostingService.post_journal_entry(
@@ -452,7 +452,7 @@ class EmployeeAdvanceService:
         )
 
         settings_obj = AccountingPostingService.get_settings()
-        if settings_obj.auto_post_operational_entries:
+        if AccountingPostingService.should_auto_post_operational(p_date):
             adv_gl = settings_obj.employee_advances_account or AccountingPostingService.get_account_by_code('1400')
             vault_gl = AccountingPostingService.get_vault_gl_account(vault)
             AccountingPostingService.post_journal_entry(
@@ -810,6 +810,7 @@ class PayrollService:
             entry.recalculate_totals()
             if entry.net_salary < 0:
                 raise ValidationError(f"صافي راتب {entry.employee.full_name} سالب ولا يمكن الاعتماد.")
+            entry.save(update_fields=['gross_earnings', 'total_deductions', 'net_salary'])
 
             # 1. Rep Collection Custody Offset (Col L) -> atomic VaultTransaction on rep custody vault
             if entry.collection_custody_deduction > Decimal('0.00'):
@@ -953,7 +954,7 @@ class PayrollService:
             })
 
         je = None
-        if acc_cfg.auto_post_operational_entries:
+        if AccountingPostingService.should_auto_post_operational(run.period_end):
             je = AccountingPostingService.post_journal_entry(
                 entry_date=run.period_end,
                 description=f"استحقاق كشف المرتبات الشهري {run.run_code}",
@@ -1068,7 +1069,7 @@ class PayrollService:
             created_by=actor,
         )
         je = None
-        if acc_cfg.auto_post_operational_entries:
+        if AccountingPostingService.should_auto_post_operational(p_date):
             je = AccountingPostingService.post_journal_entry(
                 entry_date=p_date,
                 description=f"صرف راتب {run.run_code} - {entry.employee.full_name}",
@@ -1122,11 +1123,12 @@ class PayrollService:
 
     @classmethod
     @transaction.atomic
-    def reverse_disbursement(cls, disb: PayrollDisbursement, *, actor, reason: str = '', request=None) -> PayrollDisbursement:
+    def reverse_disbursement(cls, disb: PayrollDisbursement, *, actor, reason: str = '', reversal_date: date = None, request=None) -> PayrollDisbursement:
         disb = PayrollDisbursement.objects.select_for_update().select_related('payroll_entry', 'payroll_entry__payroll_run', 'vault').get(pk=disb.pk)
         if disb.is_reversed:
             raise ValidationError("سند صرف الراتب معكوس بالفعل.")
-        FiscalPeriodService.assert_period_open(timezone.localdate())
+        rev_date = reversal_date or max(timezone.localdate(), disb.payment_date)
+        FiscalPeriodService.assert_period_open(rev_date)
 
         vault = Vault.objects.select_for_update().get(pk=disb.vault_id)
         prev_bal = vault.current_balance
@@ -1151,7 +1153,9 @@ class PayrollService:
             orig.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
 
         if disb.journal_entry_id and disb.journal_entry.status == 'posted':
-            AccountingPostingService.reverse_journal_entry(disb.journal_entry, user=actor, reason=reason, request=request)
+            AccountingPostingService.reverse_journal_entry(
+                disb.journal_entry, user=actor, reason=reason, reversal_date=rev_date, request=request
+            )
 
         disb.is_reversed = True
         disb.reversed_by = actor
@@ -1184,13 +1188,14 @@ class PayrollService:
 
     @classmethod
     @transaction.atomic
-    def reverse_payroll_run(cls, run: PayrollRun, *, actor, reason: str = '', request=None) -> PayrollRun:
+    def reverse_payroll_run(cls, run: PayrollRun, *, actor, reason: str = '', reversal_date: date = None, request=None) -> PayrollRun:
         run = PayrollRun.objects.select_for_update().get(pk=run.pk)
         if run.status == 'reversed':
             raise ValidationError("كشف المرتبات معكوس بالفعل.")
         if PayrollDisbursement.objects.filter(payroll_entry__payroll_run=run, is_reversed=False).exists():
             raise ValidationError("لا يمكن عكس كشف مرتبات به سندات صرف نشطة. يرجى عكس سندات الصرف أولاً.")
-        FiscalPeriodService.assert_period_open(timezone.localdate())
+        rev_date = reversal_date or max(timezone.localdate(), run.period_end)
+        FiscalPeriodService.assert_period_open(rev_date)
 
         for entry in run.entries.select_for_update().select_related('custody_vault', 'custody_vault_transaction', 'employee'):
             # Restore custody vault offset
@@ -1243,7 +1248,9 @@ class PayrollService:
             entry.incentive_awards.filter(status__in=('confirmed', 'applied')).update(status='confirmed', payroll_entry=None)
 
         if run.accrual_journal_entry_id and run.accrual_journal_entry.status == 'posted':
-            AccountingPostingService.reverse_journal_entry(run.accrual_journal_entry, user=actor, reason=reason, request=request)
+            AccountingPostingService.reverse_journal_entry(
+                run.accrual_journal_entry, user=actor, reason=reason, reversal_date=rev_date, request=request
+            )
 
         run.status = 'reversed'
         run.reversed_by = actor
@@ -1407,7 +1414,7 @@ class EndOfServiceService:
             else:
                 lines_data.append({'account': acc_cfg.salaries_payable_account or '2200', 'debit': Decimal('0.00'), 'credit': eos.net_settlement, 'employee': employee})
 
-        if acc_cfg.auto_post_operational_entries and len(lines_data) >= 2:
+        if AccountingPostingService.should_auto_post_operational(s_date) and len(lines_data) >= 2:
             je = AccountingPostingService.post_journal_entry(
                 entry_date=s_date,
                 description=f"تسوية نهاية خدمة {eos.settlement_number} - {employee.full_name}",

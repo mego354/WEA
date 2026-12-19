@@ -12,6 +12,7 @@ The test suite spans all 13 Django apps (`*/tests.py`, `activities/tests_phase2.
 ERP/
 ├── accounting/tests.py            # COA, Fiscal Years/Periods, GL Posting, Trial Balance, P&L, Balance Sheet, Cash Flow, Subledger Reconciliation, Financial Dashboard, Expenses
 ├── accounting/tests_integration_gl.py # ERP-to-GL bridge, auto_post_operational_entries=False guard, SO/PO delta & contact reclassification JEs, Opening Balance Cutover safety
+├── accounting/tests_cutover_2027.py # Jan 1, 2027 accounting cutover, pre-cutover date guard, full 2027 Sales/Purchases/Treasury/HR GL cycle, P&L/BS/CF/Reconciliation 0.00 variance, concurrency & cross-period reversals
 ├── accounting/tests_phase2_finance.py # Phase 2 v6.4 Finance Dashboard accuracy/scope/toggle, Settings-driven GL P&L, Cash Flow & Supplier Statement reversal fixes, GL picker & export auth
 ├── accounts/tests.py              # RBAC, Scopes, Security Hardening, Audit, Provisioning, Safe Deletion
 ├── accounts/tests_integration_security.py # HR/Accounting RBAC, Accountant Financial-HR scopes, RoleSalaryDefault guard, IDOR & Settings Hub 8 tests

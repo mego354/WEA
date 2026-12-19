@@ -1737,7 +1737,7 @@ class TreasuryService:
         )
 
         from accounting.erp_integration import ERPAccountingBridge
-        ERPAccountingBridge.on_vault_manual_tx(tx, user)
+        ERPAccountingBridge.on_vault_manual_tx(tx, user, entry_date=transaction_date)
 
         AuditLogService.log(
             action_type='VAULT_DEPOSIT',
@@ -1803,7 +1803,7 @@ class TreasuryService:
         )
 
         from accounting.erp_integration import ERPAccountingBridge
-        ERPAccountingBridge.on_vault_manual_tx(tx, user)
+        ERPAccountingBridge.on_vault_manual_tx(tx, user, entry_date=transaction_date)
 
         AuditLogService.log(
             action_type='VAULT_WITHDRAWAL',

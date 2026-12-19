@@ -80,6 +80,49 @@ def find_existing_purchase_return_transaction(return_order: PurchaseReturnOrder,
 class PurchaseOrderService:
 
     @staticmethod
+    def _effective_item_unit_costs(order: PurchaseOrder, items) -> dict:
+        """
+        Returns {item.id: effective_landed_unit_cost} per IAS 2 / EAS 2:
+        - When no item discounts, custom discounts, or shipping fees exist, returns exact `item.unit_price`.
+        - When discounts or shipping exist, allocates `(order.grand_total - order.tax_amount)` proportionally
+          across items so `InventoryStock` subledger valuation reconciles 100% with GL 1300 Inventory.
+        """
+        items_list = list(items)
+        if not items_list:
+            return {}
+        has_adjustments = bool(
+            (order.items_discount_total or Decimal('0.00')) != Decimal('0.00')
+            or (order.custom_discount_amount or Decimal('0.00')) != Decimal('0.00')
+            or (order.shipping_fees or Decimal('0.00')) != Decimal('0.00')
+        )
+        if not has_adjustments:
+            return {item.id: Decimal(str(item.unit_price)) for item in items_list}
+
+        target_inv_total = max(
+            Decimal('0.00'),
+            Decimal(str(order.grand_total or '0')) - Decimal(str(order.tax_amount or '0')),
+        )
+        line_nets = []
+        total_line_net = Decimal('0.00')
+        for item in items_list:
+            sub = (Decimal(str(item.quantity)) * Decimal(str(item.unit_price))).quantize(Decimal('0.01'))
+            net = max(Decimal('0.00'), sub - Decimal(str(item.discount_amount or '0')))
+            line_nets.append((item, net))
+            total_line_net += net
+
+        result = {}
+        for item, net in line_nets:
+            qty = Decimal(str(item.quantity))
+            if qty <= Decimal('0.00'):
+                result[item.id] = Decimal('0.00')
+            elif total_line_net > Decimal('0.00'):
+                line_landed = target_inv_total * (net / total_line_net)
+                result[item.id] = (line_landed / qty).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+            else:
+                result[item.id] = Decimal('0.00')
+        return result
+
+    @staticmethod
     @transaction.atomic
     def create_order(supplier, target_warehouse, order_date, items_data, user, 
                      delivery_address=None, expected_delivery_date=None, due_date=None,
@@ -512,15 +555,23 @@ class PurchaseOrderService:
                 )
 
         # 2. Apply net-delta stock & lot updates ONLY if previously stocked
+        subledger_inv_delta = None
         if was_stocked and old_wh:
+            subledger_val_before = sum(
+                (Decimal(str(st.qty_on_hand or '0')) * Decimal(str(st.product_cost or '0')) for st in stocks_map.values()),
+                Decimal('0.00'),
+            )
+            eff_cost_by_item = PurchaseOrderService._effective_item_unit_costs(order, order.items.all())
+            eff_cost_by_prod = {}
+            for cur_it in order.items.all():
+                eff_cost_by_prod[cur_it.product_id] = eff_cost_by_item.get(cur_it.id, cur_it.unit_price)
+
             for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
-                if delta == Decimal('0.00'):
-                    continue
                 st = stocks_map[(wh_id, pid)]
+                old_q = Decimal(str(st.qty_on_hand or '0'))
+                old_c = Decimal(str(st.product_cost or '0'))
+                unit_p = eff_cost_by_prod.get(pid, new_cost_by_prod.get(pid, Decimal('0.00')))
                 if delta > Decimal('0.00'):
-                    old_q = Decimal(str(st.qty_on_hand or '0'))
-                    old_c = Decimal(str(st.product_cost or '0'))
-                    unit_p = new_cost_by_prod.get(pid, Decimal('0.00'))
                     new_q = old_q + delta
                     if new_q > Decimal('0.00') and unit_p > Decimal('0.00'):
                         st.product_cost = (((old_q * old_c) + (delta * unit_p)) / new_q).quantize(
@@ -528,9 +579,27 @@ class PurchaseOrderService:
                         )
                     st.qty_on_hand = new_q
                     st.save(update_fields=['qty_on_hand', 'product_cost', 'updated_at'])
-                else:
+                elif delta < Decimal('0.00'):
                     st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand + delta)
                     st.save(update_fields=['qty_on_hand', 'updated_at'])
+                elif wh_id == target_warehouse.id and old_q > Decimal('0.00'):
+                    # Pure unit-price / discount edit (qty unchanged) on same warehouse: re-value on-hand portion
+                    old_p = old_price_by_prod.get(pid)
+                    po_q = new_qty_by_prod.get(pid, Decimal('0.00'))
+                    if old_p is not None and unit_p != old_p and po_q > Decimal('0.00'):
+                        adj_qty = min(old_q, po_q)
+                        new_val = (old_q * old_c) + (adj_qty * (unit_p - old_p))
+                        if new_val >= Decimal('0.00'):
+                            st.product_cost = (new_val / old_q).quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+                            st.save(update_fields=['product_cost', 'updated_at'])
+
+            subledger_val_after = sum(
+                (Decimal(str(st.qty_on_hand or '0')) * Decimal(str(st.product_cost or '0')) for st in stocks_map.values()),
+                Decimal('0.00'),
+            )
+            subledger_inv_delta = (subledger_val_after - subledger_val_before).quantize(
+                Decimal('0.01'), rounding=ROUND_HALF_UP
+            )
 
             # Net lot deltas
             lot_deltas = {}
@@ -694,6 +763,7 @@ class PurchaseOrderService:
                     order.grand_total - old_grand_total,
                     order.tax_amount - old_tax_amount,
                     user,
+                    inventory_delta=subledger_inv_delta,
                 )
         return order
 
@@ -891,12 +961,14 @@ class PurchaseOrderService:
             created_by=user,
         )
 
+        eff_costs = PurchaseOrderService._effective_item_unit_costs(order, items)
         for item in items:
+            eff_unit_cost = eff_costs.get(item.id, Decimal(str(item.unit_price)))
             InventoryMemoItem.objects.create(
                 memo=memo,
                 product=item.product,
                 quantity=item.quantity,
-                unit_cost=item.unit_price,
+                unit_cost=eff_unit_cost,
                 batch_number=item.product_batch_number,
                 expiry_date=item.product_expiry_date,
             )
@@ -904,7 +976,7 @@ class PurchaseOrderService:
             stock_qty = Decimal(str(stock.qty_on_hand or '0'))
             stock_cost = Decimal(str(stock.product_cost or '0'))
             item_qty = Decimal(str(item.quantity))
-            item_price = Decimal(str(item.unit_price))
+            item_price = eff_unit_cost
             new_total_qty = stock_qty + item_qty
             if new_total_qty > 0:
                 weighted_avg_cost = (stock_qty * stock_cost + item_qty * item_price) / new_total_qty
@@ -1692,15 +1764,16 @@ class PurchaseReturnOrderService:
         )
 
         for item in items:
+            st = stocks_map[(return_order.warehouse_id, item.product_id)]
+            wac = (st.product_cost if (st.product_cost and st.product_cost > 0) else item.unit_price) or Decimal('0.00')
             InventoryMemoItem.objects.create(
                 memo=memo,
                 product=item.product,
                 quantity=item.quantity,
-                unit_cost=item.unit_price,
+                unit_cost=wac,
                 batch_number=item.product_batch_number,
                 expiry_date=item.product_expiry_date,
             )
-            st = stocks_map[(return_order.warehouse_id, item.product_id)]
             st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand - item.quantity)
             st.save(update_fields=['qty_on_hand', 'updated_at'])
             if item.product_batch_number:
@@ -1776,8 +1849,14 @@ class PurchaseReturnOrderService:
         return_order.financial_posted = True
         return_order.financial_posted_at = return_order.financial_posted_at or now_dt
         return_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        stock_cost_val = None
+        if return_order.memo_id:
+            stock_cost_val = sum(
+                (Decimal(str(mi.quantity)) * Decimal(str(mi.unit_cost or '0')) for mi in return_order.memo.items.all()),
+                Decimal('0.00'),
+            )
         from accounting.erp_integration import ERPAccountingBridge
-        ERPAccountingBridge.on_purchase_return_financial_posted(return_order, user)
+        ERPAccountingBridge.on_purchase_return_financial_posted(return_order, user, stock_cost_value=stock_cost_val)
         from treasury.services import TreasuryService
         TreasuryService.sync_vendor_due_balances(
             account,
@@ -2251,11 +2330,13 @@ class PurchaseReturnOrderService:
                 return_order.memo.save(update_fields=['warehouse'])
                 return_order.memo.items.all().delete()
                 for itm in return_order.items.select_related('product'):
+                    st = stocks_map.get((new_wh.id, itm.product_id))
+                    wac = (st.product_cost if (st and st.product_cost and st.product_cost > 0) else itm.unit_price) or Decimal('0.00')
                     InventoryMemoItem.objects.create(
                         memo=return_order.memo,
                         product=itm.product,
                         quantity=itm.quantity,
-                        unit_cost=itm.unit_price,
+                        unit_cost=wac,
                         batch_number=itm.product_batch_number,
                         expiry_date=itm.product_expiry_date,
                     )
@@ -2315,7 +2396,13 @@ class PurchaseReturnOrderService:
             ERPAccountingBridge.reverse_source_journals(
                 'purchasereturnorder', return_order.pk, user, reason=f"تعديل مرتجع مشتريات {return_order.order_number}"
             )
-            ERPAccountingBridge.on_purchase_return_financial_posted(return_order, user)
+            stock_cost_val = None
+            if return_order.memo_id:
+                stock_cost_val = sum(
+                    (Decimal(str(mi.quantity)) * Decimal(str(mi.unit_cost or '0')) for mi in return_order.memo.items.all()),
+                    Decimal('0.00'),
+                )
+            ERPAccountingBridge.on_purchase_return_financial_posted(return_order, user, stock_cost_value=stock_cost_val)
 
         changes = []
         if old_wh and old_wh.id != new_wh.id:
