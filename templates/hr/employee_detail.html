@@ -122,14 +122,14 @@
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل تنقلات الفروع</div>
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">من فرع</th><th class="p-2.5">إلى فرع</th><th class="p-2.5">السبب</th>{% if can_change_branch %}<th class="p-2.5 text-center">إجراء</th>{% endif %}</tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5 whitespace-nowrap">التاريخ</th><th class="p-2.5 whitespace-nowrap">من فرع</th><th class="p-2.5 whitespace-nowrap">إلى فرع</th><th class="p-2.5 min-w-[200px]">السبب</th>{% if can_change_branch %}<th class="p-2.5 text-center whitespace-nowrap">إجراء</th>{% endif %}</tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for bh in branch_history %}
           <tr>
-            <td class="p-2.5 font-mono whitespace-nowrap" dir="ltr">{{ bh.effective_date|date:'Y-m-d' }}</td>
-            <td class="p-2.5">{{ bh.previous_branch.name|default:'-' }}</td>
-            <td class="p-2.5 font-bold text-brand-700">{{ bh.new_branch.name|default:'-' }}</td>
-            <td class="p-2.5">{{ bh.reason|default:'-' }}</td>
+            <td class="p-2.5 font-mono whitespace-nowrap align-top" dir="ltr">{{ bh.effective_date|date:'Y-m-d' }}</td>
+            <td class="p-2.5 whitespace-nowrap align-top">{{ bh.previous_branch.name|default:'-' }}</td>
+            <td class="p-2.5 font-bold text-brand-700 whitespace-nowrap align-top">{{ bh.new_branch.name|default:'-' }}</td>
+            <td class="p-2.5 min-w-[200px] whitespace-normal break-words leading-relaxed align-top">{{ bh.reason|default:'-' }}</td>
             {% if can_change_branch %}
             <td class="p-2.5 text-center whitespace-nowrap">
               <button type="button"
@@ -166,14 +166,14 @@
         {% endif %}
       </div>
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الجدول</th><th class="p-2.5">من تاريخ</th><th class="p-2.5">إلى تاريخ</th><th class="p-2.5">السبب</th></tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5 whitespace-nowrap">الجدول</th><th class="p-2.5 whitespace-nowrap">من تاريخ</th><th class="p-2.5 whitespace-nowrap">إلى تاريخ</th><th class="p-2.5 min-w-[200px]">السبب</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for sh in schedule_history %}
           <tr>
-            <td class="p-2.5 font-bold text-slate-800">{{ sh.schedule.name }}</td>
-            <td class="p-2.5 font-mono" dir="ltr">{{ sh.effective_from|date:'Y-m-d' }}</td>
-            <td class="p-2.5 font-mono" dir="ltr">{% if sh.effective_to %}{{ sh.effective_to|date:'Y-m-d' }}{% else %}<span class="text-emerald-600 font-sans font-bold">مستمر</span>{% endif %}</td>
-            <td class="p-2.5 text-slate-600">{{ sh.reason|default:'-' }}</td>
+            <td class="p-2.5 font-bold text-slate-800 whitespace-nowrap align-top">{{ sh.schedule.name }}</td>
+            <td class="p-2.5 font-mono whitespace-nowrap align-top" dir="ltr">{{ sh.effective_from|date:'Y-m-d' }}</td>
+            <td class="p-2.5 font-mono whitespace-nowrap align-top" dir="ltr">{% if sh.effective_to %}{{ sh.effective_to|date:'Y-m-d' }}{% else %}<span class="text-emerald-600 font-sans font-bold">مستمر</span>{% endif %}</td>
+            <td class="p-2.5 text-slate-600 min-w-[200px] whitespace-normal break-words leading-relaxed align-top">{{ sh.reason|default:'-' }}</td>
           </tr>
           {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تعيينات جداول عمل مسجلة</td></tr>{% endfor %}
         </tbody>
@@ -182,14 +182,14 @@
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل تغييرات الحالة الوظيفية</div>
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">من</th><th class="p-2.5">إلى</th><th class="p-2.5">السبب</th>{% if can_change_status %}<th class="p-2.5 text-center">إجراء</th>{% endif %}</tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5 whitespace-nowrap">التاريخ</th><th class="p-2.5 whitespace-nowrap">من</th><th class="p-2.5 whitespace-nowrap">إلى</th><th class="p-2.5 min-w-[200px]">السبب</th>{% if can_change_status %}<th class="p-2.5 text-center whitespace-nowrap">إجراء</th>{% endif %}</tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for h in status_history %}
           <tr>
-            <td class="p-2.5 font-mono whitespace-nowrap" dir="ltr">{{ h.effective_date|date:'Y-m-d' }}</td>
-            <td class="p-2.5">{{ h.get_previous_status_display }}</td>
-            <td class="p-2.5 font-bold">{{ h.get_new_status_display }}</td>
-            <td class="p-2.5">{{ h.reason|default:'-' }}</td>
+            <td class="p-2.5 font-mono whitespace-nowrap align-top" dir="ltr">{{ h.effective_date|date:'Y-m-d' }}</td>
+            <td class="p-2.5 whitespace-nowrap align-top">{{ h.get_previous_status_display }}</td>
+            <td class="p-2.5 font-bold whitespace-nowrap align-top">{{ h.get_new_status_display }}</td>
+            <td class="p-2.5 min-w-[200px] whitespace-normal break-words leading-relaxed align-top">{{ h.reason|default:'-' }}</td>
             {% if can_change_status %}
             <td class="p-2.5 text-center whitespace-nowrap">
               <button type="button"
@@ -377,15 +377,15 @@
           {% if can_create_adjustment %}<a href="{% url 'hr_adjustment_create' %}?employee={{ emp.pk }}&next={% url 'hr_employee_detail' emp.pk %}%3Ftab%3Dfinancials" class="text-brand-600 hover:underline">+ تسجيل حركة</a>{% endif %}
         </div>
         <table class="w-full text-right text-xs">
-          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">النوع</th><th class="p-2.5">المبلغ</th><th class="p-2.5">السبب</th><th class="p-2.5">الحالة</th></tr></thead>
+          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5 whitespace-nowrap">التاريخ</th><th class="p-2.5 whitespace-nowrap">النوع</th><th class="p-2.5 whitespace-nowrap">المبلغ</th><th class="p-2.5 min-w-[200px]">السبب</th><th class="p-2.5 whitespace-nowrap">الحالة</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
             {% for adj in adjustments %}
             <tr>
-              <td class="p-2.5 font-mono">{{ adj.effective_date }}</td>
-              <td class="p-2.5 font-bold {% if adj.adjustment_type == 'reward' %}text-emerald-700{% else %}text-rose-700{% endif %}">{{ adj.get_adjustment_type_display }}</td>
-              <td class="p-2.5 font-mono font-bold" dir="ltr">{{ adj.amount|floatformat:2 }}</td>
-              <td class="p-2.5 truncate max-w-[140px]">{{ adj.reason }}</td>
-              <td class="p-2.5">{{ adj.get_status_display }}</td>
+              <td class="p-2.5 font-mono whitespace-nowrap align-top">{{ adj.effective_date }}</td>
+              <td class="p-2.5 font-bold whitespace-nowrap align-top {% if adj.adjustment_type == 'reward' %}text-emerald-700{% else %}text-rose-700{% endif %}">{{ adj.get_adjustment_type_display }}</td>
+              <td class="p-2.5 font-mono font-bold whitespace-nowrap align-top" dir="ltr">{{ adj.amount|floatformat:2 }}</td>
+              <td class="p-2.5 min-w-[200px] whitespace-normal break-words leading-relaxed align-top">{{ adj.reason }}</td>
+              <td class="p-2.5 whitespace-nowrap align-top">{{ adj.get_status_display }}</td>
             </tr>
             {% empty %}<tr><td colspan="5" class="p-4 text-center text-slate-400">لا توجد جزاءات أو مكافآت</td></tr>{% endfor %}
           </tbody>
@@ -409,10 +409,10 @@
       <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
         <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل تعديلات الراتب</div>
         <table class="w-full text-right text-xs">
-          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">السابق</th><th class="p-2.5">الجديد</th><th class="p-2.5">السبب</th></tr></thead>
+          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5 whitespace-nowrap">التاريخ</th><th class="p-2.5 whitespace-nowrap">السابق</th><th class="p-2.5 whitespace-nowrap">الجديد</th><th class="p-2.5 min-w-[200px]">السبب</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
             {% for sh in salary_history %}
-            <tr><td class="p-2.5 font-mono">{{ sh.effective_date }}</td><td class="p-2.5 font-mono" dir="ltr">{{ sh.previous_basic_salary|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold text-emerald-700" dir="ltr">{{ sh.new_basic_salary|floatformat:2 }}</td><td class="p-2.5">{{ sh.reason|default:'-' }}</td></tr>
+            <tr><td class="p-2.5 font-mono whitespace-nowrap align-top">{{ sh.effective_date }}</td><td class="p-2.5 font-mono whitespace-nowrap align-top" dir="ltr">{{ sh.previous_basic_salary|floatformat:2 }}</td><td class="p-2.5 font-mono font-bold text-emerald-700 whitespace-nowrap align-top" dir="ltr">{{ sh.new_basic_salary|floatformat:2 }}</td><td class="p-2.5 min-w-[200px] whitespace-normal break-words leading-relaxed align-top">{{ sh.reason|default:'-' }}</td></tr>
             {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد تعديلات سابقة</td></tr>{% endfor %}
           </tbody>
         </table>
