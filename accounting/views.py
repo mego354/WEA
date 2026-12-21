@@ -805,6 +805,7 @@ def accounting_statements_export(request):
     from accounts.services import AuditLogService
     from master_data.pdf_builder import pdf_http_response, render_report_payload_to_pdf
 
+    today = timezone.localdate()
     tab = request.GET.get('tab', 'operational').strip()
     fmt = request.GET.get('format', 'excel').strip().lower()
     f = _parse_operational_statement_filters(request)

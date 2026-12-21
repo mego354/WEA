@@ -384,10 +384,32 @@ def hr_settings_view(request):
                 return redirect(f"{reverse('hr_settings')}?tab=schedules")
 
             elif section == 'schedule_delete':
+                from django.db import transaction
+                from hr.models import EmployeeWorkScheduleHistory
                 from hr.schedule_service import WorkScheduleService
                 ws = get_object_or_404(WorkSchedule, pk=request.POST.get('ws_id'))
-                WorkScheduleService.delete_schedule(ws, actor=request.user, request=request)
-                messages.success(request, f"تم حذف جدول العمل ({ws.name}).")
+                reassign_raw = (request.POST.get('reassign_to') or '').strip()
+                if reassign_raw.isdigit():
+                    target_ws = WorkSchedule.objects.filter(pk=int(reassign_raw)).exclude(pk=ws.pk).first()
+                    if not target_ws:
+                        raise ValidationError("جدول العمل البديل المختار غير صالح.")
+                    with transaction.atomic():
+                        ws_pk, ws_name = ws.pk, ws.name
+                        Employee.objects.filter(work_schedule=ws).update(work_schedule=target_ws)
+                        EmployeeWorkScheduleHistory.objects.filter(schedule=ws).update(schedule=target_ws)
+                        AttendanceRecord.objects.filter(schedule=ws).update(schedule=target_ws)
+                        ws.delete()
+                        AuditLogService.log(
+                            action_type='HR_SETTINGS_UPDATED', module='hr', actor=request.user,
+                            record_id=ws_pk, record_name=ws_name,
+                            new_values={'deleted': True, 'reassigned_to': target_ws.name},
+                            description=f"نقل السجلات إلى ({target_ws.name}) وحذف جدول العمل ({ws_name}) نهائياً",
+                            request=request,
+                        )
+                    messages.success(request, f"تم نقل السجلات إلى ({target_ws.name}) وحذف جدول العمل ({ws_name}) نهائياً.")
+                else:
+                    WorkScheduleService.delete_schedule(ws, actor=request.user, request=request)
+                    messages.success(request, f"تم حذف جدول العمل ({ws.name}).")
                 return redirect(f"{reverse('hr_settings')}?tab=schedules")
 
             elif section == 'branch_save':
@@ -434,14 +456,16 @@ def hr_settings_view(request):
                 return redirect(f"{reverse('hr_settings')}?tab=branches")
 
             elif section == 'branch_delete':
+                from django.db import transaction
                 from django.db.models.deletion import ProtectedError
-                from hr.models import EmployeeBranchHistory
+                from hr.models import AttendanceExceptionRequest, EmployeeBranchAssignment, EmployeeBranchHistory, EmployeeIncentiveAward, PayrollEntry
                 br = get_object_or_404(CompanyBranch, pk=request.POST.get('branch_id'))
                 company_prof = SettingsService.get_company_profile(force_refresh=True)
                 if company_prof.default_branch_id == br.pk:
                     raise ValidationError(
                         f"لا يمكن حذف أو تعطيل الفرع ({br.name}) لأنه محدد حالياً كفرع افتراضي للشركة. يرجى تغيير أو إزالة الفرع الافتراضي من إعدادات بيانات الشركة أولاً."
                     )
+                reassign_raw = (request.POST.get('reassign_to') or '').strip()
                 has_refs = (
                     Employee.objects.filter(assigned_branch=br).exists()
                     or EmployeeBranchHistory.objects.filter(Q(previous_branch=br) | Q(new_branch=br)).exists()
@@ -451,7 +475,37 @@ def hr_settings_view(request):
                     or br.employee_assignments.exists()
                     or br.meetings.exists()
                 )
-                if has_refs:
+                if has_refs and reassign_raw.isdigit():
+                    target_br = CompanyBranch.objects.filter(pk=int(reassign_raw)).exclude(pk=br.pk).first()
+                    if not target_br:
+                        raise ValidationError("الفرع البديل المختار غير صالح.")
+                    with transaction.atomic():
+                        br_pk, br_name, br_code = br.pk, br.name, br.code
+                        Employee.objects.filter(assigned_branch=br).update(assigned_branch=target_br)
+                        # Deduplicate EmployeeBranchAssignment unique_together(employee, branch)
+                        existing_emp_ids = set(
+                            EmployeeBranchAssignment.objects.filter(branch=target_br).values_list('employee_id', flat=True)
+                        )
+                        EmployeeBranchAssignment.objects.filter(branch=br, employee_id__in=existing_emp_ids).delete()
+                        EmployeeBranchAssignment.objects.filter(branch=br).update(branch=target_br)
+                        EmployeeBranchHistory.objects.filter(previous_branch=br).update(previous_branch=target_br)
+                        EmployeeBranchHistory.objects.filter(new_branch=br).update(new_branch=target_br)
+                        AttendanceRecord.objects.filter(check_in_branch=br).update(check_in_branch=target_br)
+                        AttendanceRecord.objects.filter(check_out_branch=br).update(check_out_branch=target_br)
+                        AttendanceRecord.objects.filter(assigned_branch_snapshot=br).update(assigned_branch_snapshot=target_br)
+                        AttendanceExceptionRequest.objects.filter(nearest_branch=br).update(nearest_branch=target_br)
+                        br.meetings.update(branch=target_br)
+                        PayrollEntry.objects.filter(branch_snapshot=br).update(branch_snapshot=target_br)
+                        EmployeeIncentiveAward.objects.filter(branch_snapshot=br).update(branch_snapshot=target_br)
+                        br.delete()
+                        AuditLogService.log(
+                            action_type='BRANCH_DELETED', module='hr', actor=request.user,
+                            record_id=br_pk, record_name=br_code,
+                            new_values={'deleted': True, 'reassigned_to': target_br.name},
+                            description=f"نقل سجلات الفرع ({br_name}) إلى ({target_br.name}) وحذفه نهائياً", request=request,
+                        )
+                    messages.success(request, f"تم نقل السجلات إلى ({target_br.name}) وحذف الفرع ({br_name}) نهائياً.")
+                elif has_refs:
                     br.is_active = False
                     br.save(update_fields=['is_active', 'updated_at'])
                     AuditLogService.log(
@@ -506,16 +560,48 @@ def hr_settings_view(request):
                 return redirect(f"{reverse('hr_settings')}?tab=salaries")
 
             elif section == 'leave_type_delete':
+                from django.db import transaction
                 from django.db.models.deletion import ProtectedError
-                from hr.models import LeaveBalance, LeaveRequest
+                from hr.models import LeaveBalance, LeaveBalanceLedger, LeaveRequest
                 lt = get_object_or_404(LeaveType, pk=request.POST.get('lt_id'))
+                reassign_raw = (request.POST.get('reassign_to') or '').strip()
                 has_refs = (
                     LeaveBalance.objects.filter(leave_type=lt).exists()
                     or LeaveRequest.objects.filter(leave_type=lt).exists()
                     or LeaveEntitlementRule.objects.filter(leave_type=lt).exists()
                     or LeaveType.objects.filter(deducts_from_parent_type=lt).exists()
                 )
-                if has_refs:
+                if has_refs and reassign_raw.isdigit():
+                    target_lt = LeaveType.objects.filter(pk=int(reassign_raw)).exclude(pk=lt.pk).first()
+                    if not target_lt:
+                        raise ValidationError("نوع الإجازة البديل المختار غير صالح.")
+                    with transaction.atomic():
+                        lt_name, lt_code, lt_pk = lt.name, lt.code, lt.pk
+                        LeaveRequest.objects.filter(leave_type=lt).update(leave_type=target_lt)
+                        LeaveEntitlementRule.objects.filter(leave_type=lt).update(leave_type=target_lt)
+                        LeaveType.objects.filter(deducts_from_parent_type=lt).update(deducts_from_parent_type=target_lt)
+                        for bal in list(LeaveBalance.objects.filter(leave_type=lt)):
+                            existing_target = LeaveBalance.objects.filter(
+                                employee=bal.employee, leave_type=target_lt, year=bal.year
+                            ).first()
+                            if existing_target:
+                                LeaveBalanceLedger.objects.filter(balance=bal).update(balance=existing_target, leave_type=target_lt)
+                                bal.delete()
+                            else:
+                                LeaveBalanceLedger.objects.filter(balance=bal).update(leave_type=target_lt)
+                                bal.leave_type = target_lt
+                                bal.save(update_fields=['leave_type'])
+                        LeaveBalanceLedger.objects.filter(leave_type=lt).update(leave_type=target_lt)
+                        lt.delete()
+                        AuditLogService.log(
+                            action_type='HR_SETTINGS_UPDATED', module='hr', actor=request.user,
+                            record_id=lt_pk, record_name=lt_code,
+                            new_values={'deleted': True, 'reassigned_to': target_lt.name},
+                            description=f"نقل سجلات نوع الإجازة ({lt_name}) إلى ({target_lt.name}) وحذفه نهائياً",
+                            request=request,
+                        )
+                    messages.success(request, f"تم نقل السجلات إلى ({target_lt.name}) وحذف نوع الإجازة ({lt_name}) نهائياً.")
+                elif has_refs:
                     lt.is_active = False
                     lt.save(update_fields=['is_active'])
                     AuditLogService.log(
@@ -535,7 +621,7 @@ def hr_settings_view(request):
                             description=f"حذف نوع الإجازة غير المستخدم ({lt_name})",
                             request=request,
                         )
-                        messages.success(request, f"تم حذف نوع الإجازة ({lt_name}) بنجاح.")
+                        messages.success(request, f"تم حذف نوع الإجازة ({lt_name}) نهائياً.")
                     except ProtectedError:
                         lt.is_active = False
                         lt.save(update_fields=['is_active'])
@@ -575,10 +661,29 @@ def hr_settings_view(request):
                 return redirect(f"{reverse('hr_settings')}?tab=salaries")
 
             elif section == 'target_rule_delete':
+                from django.db import transaction
                 from django.db.models.deletion import ProtectedError
                 from hr.models import EmployeeIncentiveAward
                 tr = get_object_or_404(RoleSalesTargetRule, pk=request.POST.get('tr_id'))
-                if EmployeeIncentiveAward.objects.filter(target_rule=tr).exists():
+                reassign_raw = (request.POST.get('reassign_to') or '').strip()
+                has_refs = EmployeeIncentiveAward.objects.filter(target_rule=tr).exists()
+                if has_refs and reassign_raw.isdigit():
+                    target_tr = RoleSalesTargetRule.objects.filter(pk=int(reassign_raw)).exclude(pk=tr.pk).first()
+                    if not target_tr:
+                        raise ValidationError("قاعدة الهدف البديلة المختارة غير صالحة.")
+                    with transaction.atomic():
+                        tr_name, tr_pk = tr.name, tr.pk
+                        EmployeeIncentiveAward.objects.filter(target_rule=tr).update(target_rule=target_tr)
+                        tr.delete()
+                        AuditLogService.log(
+                            action_type='HR_SETTINGS_UPDATED', module='hr', actor=request.user,
+                            record_id=tr_pk, record_name=tr_name,
+                            new_values={'deleted': True, 'reassigned_to': target_tr.name},
+                            description=f"نقل الحوافز إلى ({target_tr.name}) وحذف قاعدة الهدف ({tr_name}) نهائياً",
+                            request=request,
+                        )
+                    messages.success(request, f"تم نقل الحوافز إلى ({target_tr.name}) وحذف قاعدة الهدف ({tr_name}) نهائياً.")
+                elif has_refs:
                     tr.is_active = False
                     tr.save(update_fields=['is_active'])
                     AuditLogService.log(
@@ -598,7 +703,7 @@ def hr_settings_view(request):
                             description=f"حذف قاعدة هدف مبيعات غير مستخدمة ({tr_name})",
                             request=request,
                         )
-                        messages.success(request, f"تم حذف قاعدة الهدف ({tr_name}) بنجاح.")
+                        messages.success(request, f"تم حذف قاعدة الهدف ({tr_name}) نهائياً.")
                     except ProtectedError:
                         tr.is_active = False
                         tr.save(update_fields=['is_active'])
@@ -634,9 +739,33 @@ def hr_settings_view(request):
                 return redirect(f"{reverse('hr_settings')}?tab=org")
 
             elif section == 'administration_delete':
+                from django.db import transaction
                 from django.db.models.deletion import ProtectedError
                 adm = get_object_or_404(Administration, pk=request.POST.get('adm_id'))
-                if adm.departments.exists() or Employee.objects.filter(administration=adm).exists():
+                reassign_raw = (request.POST.get('reassign_to') or '').strip()
+                force_del = request.POST.get('force_delete') == '1'
+                has_depts = adm.departments.exists()
+                has_emps = Employee.objects.filter(administration=adm).exists()
+                if (has_depts or has_emps) and (reassign_raw.isdigit() or force_del):
+                    target_adm = Administration.objects.filter(pk=int(reassign_raw)).exclude(pk=adm.pk).first() if reassign_raw.isdigit() else None
+                    if has_depts and not target_adm:
+                        raise ValidationError("توجد أقسام تابعة لهذه الإدارة؛ يرجى اختيار إدارة بديلة لنقل الأقسام إليها قبل الحذف.")
+                    with transaction.atomic():
+                        adm_pk, adm_code, adm_name = adm.pk, adm.code, adm.name
+                        if target_adm:
+                            adm.departments.update(administration=target_adm)
+                            Employee.objects.filter(administration=adm).update(administration=target_adm)
+                        else:
+                            Employee.objects.filter(administration=adm).update(administration=None)
+                        adm.delete()
+                        AuditLogService.log(
+                            action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                            record_id=adm_pk, record_name=adm_code,
+                            new_values={'deleted': True, 'reassigned_to': target_adm.name if target_adm else None},
+                            description=f"حذف الإدارة ({adm_name}) نهائياً", request=request,
+                        )
+                    messages.success(request, f"تم حذف الإدارة ({adm_name}) نهائياً.")
+                elif has_depts or has_emps:
                     adm.is_active = False
                     adm.save(update_fields=['is_active'])
                     AuditLogService.log(
@@ -695,9 +824,26 @@ def hr_settings_view(request):
                 return redirect(f"{reverse('hr_settings')}?tab=org")
 
             elif section == 'department_delete':
+                from django.db import transaction
                 from django.db.models.deletion import ProtectedError
                 dept = get_object_or_404(Department, pk=request.POST.get('dept_id'))
-                if Employee.objects.filter(department=dept).exists():
+                reassign_raw = (request.POST.get('reassign_to') or '').strip()
+                force_del = request.POST.get('force_delete') == '1'
+                has_emps = Employee.objects.filter(department=dept).exists()
+                if has_emps and (reassign_raw.isdigit() or force_del):
+                    target_dept = Department.objects.filter(pk=int(reassign_raw)).exclude(pk=dept.pk).first() if reassign_raw.isdigit() else None
+                    with transaction.atomic():
+                        d_pk, d_code, d_name = dept.pk, dept.code, dept.name
+                        Employee.objects.filter(department=dept).update(department=target_dept)
+                        dept.delete()
+                        AuditLogService.log(
+                            action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                            record_id=d_pk, record_name=d_code,
+                            new_values={'deleted': True, 'reassigned_to': target_dept.name if target_dept else None},
+                            description=f"حذف القسم ({d_name}) نهائياً", request=request,
+                        )
+                    messages.success(request, f"تم حذف القسم ({d_name}) نهائياً.")
+                elif has_emps:
                     dept.is_active = False
                     dept.save(update_fields=['is_active'])
                     AuditLogService.log(
@@ -751,9 +897,26 @@ def hr_settings_view(request):
                 return redirect(f"{reverse('hr_settings')}?tab=org")
 
             elif section == 'job_title_delete':
+                from django.db import transaction
                 from django.db.models.deletion import ProtectedError
                 jt = get_object_or_404(JobTitle, pk=request.POST.get('jt_id'))
-                if Employee.objects.filter(job_title=jt).exists():
+                reassign_raw = (request.POST.get('reassign_to') or '').strip()
+                force_del = request.POST.get('force_delete') == '1'
+                has_emps = Employee.objects.filter(job_title=jt).exists()
+                if has_emps and (reassign_raw.isdigit() or force_del):
+                    target_jt = JobTitle.objects.filter(pk=int(reassign_raw)).exclude(pk=jt.pk).first() if reassign_raw.isdigit() else None
+                    with transaction.atomic():
+                        j_pk, j_title = jt.pk, jt.title
+                        Employee.objects.filter(job_title=jt).update(job_title=target_jt)
+                        jt.delete()
+                        AuditLogService.log(
+                            action_type='ORG_STRUCTURE_UPDATED', module='hr', actor=request.user,
+                            record_id=j_pk, record_name=j_title,
+                            new_values={'deleted': True, 'reassigned_to': target_jt.title if target_jt else None},
+                            description=f"حذف المسمى الوظيفي ({j_title}) نهائياً", request=request,
+                        )
+                    messages.success(request, f"تم حذف المسمى الوظيفي ({j_title}) نهائياً.")
+                elif has_emps:
                     jt.is_active = False
                     jt.save(update_fields=['is_active'])
                     AuditLogService.log(

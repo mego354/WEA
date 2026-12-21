@@ -238,3 +238,44 @@ class FinanceDashboardAndOperationalStatementsTests(TestCase):
         self.assertEqual(cards['po_paid_stats'], _format_metric_amount(Decimal('1500.00')))
         self.assertEqual(cards['acc_stats_balance'], _format_metric_amount(Decimal('4500.00')))
         self.assertEqual(cards['vendors_total_stats'], _format_metric_amount(Decimal('2200.00')))
+
+    def test_settings_reassign_and_hard_delete_for_accounting_category_and_hr_items(self):
+        from hr.models import CompanyBranch, JobTitle
+
+        et_old = ExpenseType.objects.create(name='بند قديم للحذف', is_active=True)
+        et_new = ExpenseType.objects.create(name='بند بديل نشط', is_active=True)
+        voucher = ExpenseService.create_expense(
+            expense_type=et_old, amount=Decimal('250.00'), expense_date=date(2026, 7, 15),
+            payment_mode='paid_vault', vault=self.vault, description='سند مرتبط', user=self.admin,
+        )
+        self.client.force_login(self.admin)
+        # Reassign & hard-delete referenced ExpenseType
+        self.client.post(reverse('accounting_settings') + '?tab=categories', {
+            'section': 'expense_type_delete',
+            'et_id': str(et_old.pk),
+            'reassign_to': str(et_new.pk),
+        })
+        self.assertFalse(ExpenseType.objects.filter(pk=et_old.pk).exists())
+        voucher.refresh_from_db()
+        self.assertEqual(voucher.expense_type_id, et_new.pk)
+
+        # HR JobTitle force_delete (clear nullable FK) & CompanyBranch reassign_to hard-delete
+        jt = JobTitle.objects.create(title='مسمى قديم')
+        br_old = CompanyBranch.objects.create(code='BR-OLD', name='فرع قديم', latitude=Decimal('30.05'), longitude=Decimal('31.23'))
+        br_new = CompanyBranch.objects.create(code='BR-NEW', name='فرع جديد', latitude=Decimal('30.06'), longitude=Decimal('31.24'))
+        self.emp.job_title = jt
+        self.emp.assigned_branch = br_old
+        self.emp.save(update_fields=['job_title', 'assigned_branch'])
+
+        self.client.post(reverse('hr_settings') + '?tab=org', {
+            'section': 'job_title_delete', 'jt_id': str(jt.pk), 'force_delete': '1',
+        })
+        self.assertFalse(JobTitle.objects.filter(pk=jt.pk).exists())
+
+        self.client.post(reverse('hr_settings') + '?tab=branches', {
+            'section': 'branch_delete', 'branch_id': str(br_old.pk), 'reassign_to': str(br_new.pk),
+        })
+        self.assertFalse(CompanyBranch.objects.filter(pk=br_old.pk).exists())
+        self.emp.refresh_from_db()
+        self.assertIsNone(self.emp.job_title)
+        self.assertEqual(self.emp.assigned_branch_id, br_new.pk)

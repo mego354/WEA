@@ -268,14 +268,38 @@ def accounting_settings_view(request):
                 return redirect(f"{reverse('accounting_settings')}?tab=categories")
 
             elif section == 'expense_type_delete':
+                from django.db import transaction
                 from django.db.models.deletion import ProtectedError
                 from accounting.models import ExpenseVoucher, VendorBill
                 et = get_object_or_404(ExpenseType, pk=request.POST.get('et_id'))
-                has_refs = (
-                    ExpenseVoucher.objects.filter(expense_type=et).exists()
-                    or VendorBill.objects.filter(expense_type=et).exists()
-                )
-                if has_refs:
+                reassign_raw = (request.POST.get('reassign_to') or '').strip()
+                vouchers_cnt = ExpenseVoucher.objects.filter(expense_type=et).count()
+                bills_cnt = VendorBill.objects.filter(expense_type=et).count()
+                has_refs = (vouchers_cnt + bills_cnt) > 0
+
+                if has_refs and reassign_raw.isdigit():
+                    target_et = ExpenseType.objects.filter(pk=int(reassign_raw)).exclude(pk=et.pk).first()
+                    if not target_et:
+                        raise ValidationError("بند المصروف البديل المختار غير صالح.")
+                    with transaction.atomic():
+                        et_name, et_pk = et.name, et.pk
+                        ExpenseVoucher.objects.filter(expense_type=et).update(expense_type=target_et)
+                        VendorBill.objects.filter(expense_type=et).update(expense_type=target_et)
+                        et.delete()
+                        AuditLogService.log(
+                            action_type='SETTINGS_UPDATED', module='accounting', actor=request.user,
+                            record_id=et_pk, record_name=et_name,
+                            new_values={
+                                'deleted': True,
+                                'reassigned_to': target_et.name,
+                                'vouchers_moved': vouchers_cnt,
+                                'bills_moved': bills_cnt,
+                            },
+                            description=f"نقل {vouchers_cnt + bills_cnt} سجل إلى ({target_et.name}) وحذف بند المصروف ({et_name}) نهائياً",
+                            request=request,
+                        )
+                    messages.success(request, f"تم نقل السجلات المرتبطة إلى ({target_et.name}) وحذف بند المصروف ({et_name}) نهائياً.")
+                elif has_refs:
                     et.is_active = False
                     et.save(update_fields=['is_active'])
                     AuditLogService.log(
@@ -284,7 +308,7 @@ def accounting_settings_view(request):
                         description=f"تعطيل بند المصروف ({et.name}) بدلاً من حذفه لوجود سندات مصروفات تاريخية مرتبطة به",
                         request=request,
                     )
-                    messages.warning(request, f"تم تعطيل بند المصروف ({et.name}) بدلاً من حذفه حفاظاً على السندات والقيود التاريخية.")
+                    messages.warning(request, f"تم تعطيل بند المصروف ({et.name}) بدلاً من حذفه لوجود {vouchers_cnt + bills_cnt} سجل مرتبط. للحذف النهائي اختر بنداً بديلاً لنقل السندات.")
                 else:
                     try:
                         et_name, et_pk = et.name, et.pk
@@ -295,7 +319,7 @@ def accounting_settings_view(request):
                             description=f"حذف بند مصروف غير مستخدم ({et_name})",
                             request=request,
                         )
-                        messages.success(request, f"تم حذف بند المصروف ({et_name}) بنجاح.")
+                        messages.success(request, f"تم حذف بند المصروف ({et_name}) نهائياً.")
                     except ProtectedError:
                         et.is_active = False
                         et.save(update_fields=['is_active'])
@@ -304,10 +328,22 @@ def accounting_settings_view(request):
         except (ValidationError, ValueError) as exc:
             messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
 
+    from django.db.models import Count
+    expense_types_qs = list(
+        ExpenseType.objects.select_related('gl_account')
+        .annotate(
+            vouchers_cnt=Count('expense_vouchers', distinct=True),
+            bills_cnt=Count('vendor_bills', distinct=True),
+        )
+        .order_by('display_order', 'id')
+    )
+    for et_row in expense_types_qs:
+        et_row.refs_count = (et_row.vouchers_cnt or 0) + (et_row.bills_cnt or 0)
+
     return render(request, 'accounting/settings_accounting.html', {
         'tab': tab,
         'cfg': cfg,
-        'expense_types': ExpenseType.objects.select_related('gl_account').order_by('display_order', 'id'),
+        'expense_types': expense_types_qs,
         'expense_accounts': _get_allowed_expense_type_accounts(),
     })
 

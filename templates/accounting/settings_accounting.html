@@ -48,27 +48,77 @@
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">البند</th><th class="p-3">الحساب المحاسبي</th><th class="p-3">التصنيف</th><th class="p-3">الترتيب</th><th class="p-3">الحالة</th><th class="p-3">إجراء</th></tr></thead>
+        <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">البند</th><th class="p-3">الحساب المحاسبي</th><th class="p-3">التصنيف</th><th class="p-3">السجلات المرتبطة</th><th class="p-3">الترتيب</th><th class="p-3">الحالة</th><th class="p-3">إجراء</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for et in expense_types %}
           <tr class="hover:bg-slate-50">
             <td class="p-3 font-bold text-slate-900">{{ et.name }}</td>
             <td class="p-3 font-mono">{% if et.gl_account %}{{ et.gl_account.code }} - {{ et.gl_account.name }}{% else %}-{% endif %}</td>
             <td class="p-3">{{ et.get_category_display }}</td>
+            <td class="p-3 font-mono">{% if et.refs_count %}<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-bold">{{ et.refs_count }} سند</span>{% else %}<span class="text-slate-400">0</span>{% endif %}</td>
             <td class="p-3 font-mono">{{ et.display_order }}</td>
             <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if et.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if et.is_active %}مفعل{% else %}معطل{% endif %}</span></td>
             <td class="p-3">
               <div class="flex items-center gap-2.5">
                 <a href="{% url 'accounting_expense_type_edit' et.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
-                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_settings' %}?tab=categories', title: 'حذف / تعطيل بند مصروف', itemName: '{{ et.name|escapejs }}', message: 'حذف بند المصروف ({{ et.name|escapejs }})؟ سيتم تعطيله تلقائياً إذا كان مرتبطاً بسندات مصروفات تاريخية.', submitText: 'تأكيد', extraInputs: {section: 'expense_type_delete', et_id: '{{ et.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+                {% if et.refs_count > 0 %}
+                <button type="button" onclick="openExpenseTypeDeleteModal('{{ et.pk }}', '{{ et.name|escapejs }}', {{ et.refs_count }})" class="text-rose-600 font-bold hover:underline">حذف نهائي</button>
+                {% else %}
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_settings' %}?tab=categories', title: 'حذف بند مصروف نهائياً', itemName: '{{ et.name|escapejs }}', message: 'هل أنت متأكد من حذف بند المصروف ({{ et.name|escapejs }}) نهائياً؟ لا توجد سندات مرتبطة به.', submitText: 'تأكيد الحذف النهائي', extraInputs: {section: 'expense_type_delete', et_id: '{{ et.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+                {% endif %}
               </div>
             </td>
           </tr>
-          {% empty %}<tr><td colspan="6" class="p-6 text-center text-slate-400">لا توجد بنود مصروفات مسجلة.</td></tr>{% endfor %}
+          {% empty %}<tr><td colspan="7" class="p-6 text-center text-slate-400">لا توجد بنود مصروفات مسجلة.</td></tr>{% endfor %}
         </tbody>
       </table>
     </div>
   </div>
+
+  <!-- Reassign & Permanent Delete Modal for Referenced Expense Categories -->
+  <div id="expenseTypeDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+      <div class="flex items-center justify-between border-b pb-2.5">
+        <h3 class="font-extrabold text-sm text-rose-700">حذف بند مصروف مرتبط بسندات</h3>
+        <button type="button" onclick="document.getElementById('expenseTypeDeleteModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+      </div>
+      <form method="post" action="{% url 'accounting_settings' %}?tab=categories" id="expenseTypeDeleteForm" class="space-y-3">
+        {% csrf_token %}
+        <input type="hidden" name="section" value="expense_type_delete">
+        <input type="hidden" name="et_id" id="delEtId">
+        <p class="text-slate-600 leading-relaxed" id="delEtMsg"></p>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">نقل السندات المرتبطة إلى البند البديل <span class="text-rose-500">*</span></label>
+          <select name="reassign_to" id="delEtReassignSelect" required class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+            <option value="">-- اختر البند البديل --</option>
+            {% for opt in expense_types %}
+            <option value="{{ opt.pk }}" data-et-opt="{{ opt.pk }}">{{ opt.name }}{% if not opt.is_active %} (معطل){% endif %}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+          <button type="submit" formnovalidate onclick="document.getElementById('delEtReassignSelect').value=''" class="px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 font-bold">تعطيل فقط</button>
+          <div class="flex items-center gap-2">
+            <button type="button" onclick="document.getElementById('expenseTypeDeleteModal').classList.add('hidden')" class="px-3 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">نقل وحذف نهائي</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+  <script>
+  function openExpenseTypeDeleteModal(etId, etName, refsCount) {
+    document.getElementById('delEtId').value = etId;
+    document.getElementById('delEtMsg').textContent = 'البند (' + etName + ') مرتبط بعدد (' + refsCount + ') سند مصروف/فاتورة. اختر البند البديل لنقل السندات إليه ثم حذف (' + etName + ') نهائياً، أو اختر "تعطيل فقط".';
+    var sel = document.getElementById('delEtReassignSelect');
+    sel.value = '';
+    Array.from(sel.options).forEach(function(opt) {
+      opt.hidden = (opt.value && opt.value === String(etId));
+      opt.disabled = opt.hidden;
+    });
+    document.getElementById('expenseTypeDeleteModal').classList.remove('hidden');
+  }
+  </script>
   {% endif %}
 </div>
 {% endblock %}

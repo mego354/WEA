@@ -76,7 +76,7 @@
             <td class="p-3">
               <div class="flex items-center gap-2.5">
                 <a href="{% url 'hr_settings_item_edit' 'leave_types' lt.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
-                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=leave_types', title: 'حذف / تعطيل نوع إجازة', itemName: '{{ lt.name|escapejs }}', message: 'حذف نوع الإجازة ({{ lt.name|escapejs }})؟ سيتم تعطيله تلقائياً إذا كان مرتبطاً بأرصدة أو طلبات تاريخية.', submitText: 'تأكيد الحذف', extraInputs: {section: 'leave_type_delete', lt_id: '{{ lt.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+                <button type="button" onclick="openHrSettingsDeleteModal({tab: 'leave_types', section: 'leave_type_delete', idField: 'lt_id', idVal: '{{ lt.pk }}', title: 'حذف نوع إجازة', itemName: '{{ lt.name|escapejs }}', selectId: 'hrOptLeaveTypes', allowClear: false})" class="text-rose-600 font-bold hover:underline">حذف</button>
               </div>
             </td>
           </tr>
@@ -193,7 +193,7 @@
               <div class="flex items-center gap-2.5">
                 <a href="{% url 'hr_settings_item_edit' 'schedules' s.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
                 <form method="post" class="inline">{% csrf_token %}<input type="hidden" name="section" value="schedule_toggle"><input type="hidden" name="ws_id" value="{{ s.id }}"><button class="text-slate-600 font-bold hover:underline">{% if s.is_active %}تعطيل{% else %}تفعيل{% endif %}</button></form>
-                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=schedules', title: 'حذف جدول عمل', itemName: '{{ s.name|escapejs }}', message: 'حذف جدول العمل ({{ s.name|escapejs }})؟ (مسموح فقط إذا لم يكن مرتبطاً بأي موظف أو سجل حضور)', submitText: 'حذف', extraInputs: {section: 'schedule_delete', ws_id: '{{ s.id }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+                <button type="button" onclick="openHrSettingsDeleteModal({tab: 'schedules', section: 'schedule_delete', idField: 'ws_id', idVal: '{{ s.id }}', title: 'حذف جدول عمل', itemName: '{{ s.name|escapejs }}', selectId: 'hrOptSchedules', allowClear: false})" class="text-rose-600 font-bold hover:underline">حذف</button>
               </div>
             </td>
           </tr>
@@ -235,7 +235,7 @@
             <td class="p-3 text-center">
               <div class="inline-flex items-center gap-2">
                 <a href="{% url 'hr_settings_item_edit' 'branches' br.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
-                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=branches', title: 'حذف / تعطيل فرع', itemName: '{{ br.name|escapejs }}', message: 'حذف أو تعطيل فرع ({{ br.name|escapejs }})؟ لن تُفقد السجلات التاريخية.', submitText: 'تأكيد', extraInputs: {section: 'branch_delete', branch_id: '{{ br.id }}'}})" class="text-rose-600 font-bold hover:underline">حذف/تعطيل</button>
+                <button type="button" onclick="openHrSettingsDeleteModal({tab: 'branches', section: 'branch_delete', idField: 'branch_id', idVal: '{{ br.id }}', title: 'حذف فرع', itemName: '{{ br.name|escapejs }}', selectId: 'hrOptBranches', allowClear: false})" class="text-rose-600 font-bold hover:underline">حذف</button>
               </div>
             </td>
           </tr>
@@ -308,7 +308,7 @@
             <td class="p-3">
               <div class="flex items-center gap-2.5">
                 <a href="{% url 'hr_target_rule_edit' tr.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
-                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=targets', title: 'حذف / تعطيل قاعدة هدف', itemName: '{{ tr.name|escapejs }}', message: 'حذف قاعدة الهدف ({{ tr.name|escapejs }})؟ سيتم تعطيلها تلقائياً إذا كانت مرتبطة بحوافز مصروفة.', submitText: 'تأكيد', extraInputs: {section: 'target_rule_delete', tr_id: '{{ tr.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+                <button type="button" onclick="openHrSettingsDeleteModal({tab: 'targets', section: 'target_rule_delete', idField: 'tr_id', idVal: '{{ tr.pk }}', title: 'حذف قاعدة هدف', itemName: '{{ tr.name|escapejs }}', selectId: 'hrOptTargetRules', allowClear: false})" class="text-rose-600 font-bold hover:underline">حذف</button>
               </div>
             </td>
           </tr>
@@ -336,7 +336,7 @@
               <td class="p-3 font-bold text-slate-900">{{ adm.name }}</td>
               <td class="p-3 font-mono">{{ adm.display_order }}</td>
               <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if adm.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if adm.is_active %}مفعلة{% else %}معطلة{% endif %}</span></td>
-              <td class="p-3"><div class="inline-flex items-center gap-2.5"><a href="{% url 'hr_settings_item_edit' 'administrations' adm.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a><button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=org', title: 'حذف / تعطيل إدارة', itemName: '{{ adm.name|escapejs }}', message: 'حذف أو تعطيل الإدارة ({{ adm.name|escapejs }})؟ سيتم تعطيلها تلقائياً إذا كانت مرتبطة بأقسام أو موظفين.', submitText: 'تأكيد', extraInputs: {section: 'administration_delete', adm_id: '{{ adm.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف/تعطيل</button></div></td>
+              <td class="p-3"><div class="inline-flex items-center gap-2.5"><a href="{% url 'hr_settings_item_edit' 'administrations' adm.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a><button type="button" onclick="openHrSettingsDeleteModal({tab: 'org', section: 'administration_delete', idField: 'adm_id', idVal: '{{ adm.pk }}', title: 'حذف إدارة', itemName: '{{ adm.name|escapejs }}', selectId: 'hrOptAdmins', allowClear: true})" class="text-rose-600 font-bold hover:underline">حذف</button></div></td>
             </tr>
             {% empty %}<tr><td colspan="5" class="p-5 text-center text-slate-400">لا توجد إدارات مسجلة</td></tr>{% endfor %}
           </tbody>
@@ -360,7 +360,7 @@
               <td class="p-3 font-bold text-slate-900">{{ d.name }}</td>
               <td class="p-3">{{ d.administration.name }}</td>
               <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if d.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if d.is_active %}مفعل{% else %}معطل{% endif %}</span></td>
-              <td class="p-3"><div class="inline-flex items-center gap-2.5"><a href="{% url 'hr_settings_item_edit' 'departments' d.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a><button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=org', title: 'حذف / تعطيل قسم', itemName: '{{ d.name|escapejs }}', message: 'حذف أو تعطيل القسم ({{ d.name|escapejs }})؟ سيتم تعطيله تلقائياً إذا كان مرتبطاً بموظفين.', submitText: 'تأكيد', extraInputs: {section: 'department_delete', dept_id: '{{ d.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف/تعطيل</button></div></td>
+              <td class="p-3"><div class="inline-flex items-center gap-2.5"><a href="{% url 'hr_settings_item_edit' 'departments' d.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a><button type="button" onclick="openHrSettingsDeleteModal({tab: 'org', section: 'department_delete', idField: 'dept_id', idVal: '{{ d.pk }}', title: 'حذف قسم', itemName: '{{ d.name|escapejs }}', selectId: 'hrOptDepts', allowClear: true})" class="text-rose-600 font-bold hover:underline">حذف</button></div></td>
             </tr>
             {% empty %}<tr><td colspan="5" class="p-5 text-center text-slate-400">لا توجد أقسام مسجلة</td></tr>{% endfor %}
           </tbody>
@@ -384,7 +384,7 @@
               <td class="p-3 font-mono text-slate-600" dir="ltr">{{ jt.title_en|default:'-' }}</td>
               <td class="p-3">{{ jt.job_family|default:'-' }}</td>
               <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if jt.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if jt.is_active %}مفعل{% else %}معطل{% endif %}</span></td>
-              <td class="p-3"><div class="inline-flex items-center gap-2.5"><a href="{% url 'hr_settings_item_edit' 'job_titles' jt.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a><button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=org', title: 'حذف / تعطيل مسمى وظيفي', itemName: '{{ jt.title|escapejs }}', message: 'حذف أو تعطيل المسمى الوظيفي ({{ jt.title|escapejs }})؟ سيتم تعطيله تلقائياً إذا كان مرتبطاً بموظفين.', submitText: 'تأكيد', extraInputs: {section: 'job_title_delete', jt_id: '{{ jt.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف/تعطيل</button></div></td>
+              <td class="p-3"><div class="inline-flex items-center gap-2.5"><a href="{% url 'hr_settings_item_edit' 'job_titles' jt.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a><button type="button" onclick="openHrSettingsDeleteModal({tab: 'org', section: 'job_title_delete', idField: 'jt_id', idVal: '{{ jt.pk }}', title: 'حذف مسمى وظيفي', itemName: '{{ jt.title|escapejs }}', selectId: 'hrOptJobTitles', allowClear: true})" class="text-rose-600 font-bold hover:underline">حذف</button></div></td>
             </tr>
             {% empty %}<tr><td colspan="5" class="p-5 text-center text-slate-400">لا توجد مسميات وظيفية مسجلة</td></tr>{% endfor %}
           </tbody>
@@ -394,4 +394,71 @@
   </div>
   {% endif %}
 </div>
+
+<!-- Hidden replacement option pools for HR Settings Reassign & Hard-Delete Modal -->
+<div class="hidden">
+  <select id="hrOptLeaveTypes">{% for x in leave_types %}<option value="{{ x.pk }}">{{ x.name }}</option>{% endfor %}</select>
+  <select id="hrOptSchedules">{% for x in schedules %}<option value="{{ x.pk }}">{{ x.name }}</option>{% endfor %}</select>
+  <select id="hrOptBranches">{% for x in branches %}<option value="{{ x.pk }}">{{ x.name }}</option>{% endfor %}</select>
+  <select id="hrOptTargetRules">{% for x in target_rules %}<option value="{{ x.pk }}">{{ x.name }}</option>{% endfor %}</select>
+  <select id="hrOptAdmins">{% for x in administrations %}<option value="{{ x.pk }}">{{ x.name }}</option>{% endfor %}</select>
+  <select id="hrOptDepts">{% for x in departments %}<option value="{{ x.pk }}">{{ x.name }} ({{ x.administration.name }})</option>{% endfor %}</select>
+  <select id="hrOptJobTitles">{% for x in job_titles %}<option value="{{ x.pk }}">{{ x.title }}</option>{% endfor %}</select>
+</div>
+
+<div id="hrSettingsDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-rose-700" id="hrDelTitle">حذف عنصر</h3>
+      <button type="button" onclick="document.getElementById('hrSettingsDeleteModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+    </div>
+    <form method="post" id="hrSettingsDeleteForm" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="section" id="hrDelSection">
+      <input type="hidden" id="hrDelIdInput">
+      <input type="hidden" name="force_delete" id="hrDelForceInput" value="">
+      <p class="text-slate-600 leading-relaxed" id="hrDelMsg"></p>
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">بديل لنقل السجلات المرتبطة (اختياري للحذف المباشر، ومطلوب عند وجود سجلات مرتبطة)</label>
+        <select name="reassign_to" id="hrDelReassignSelect" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs"></select>
+      </div>
+      <div class="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100">
+        <button type="button" onclick="document.getElementById('hrSettingsDeleteModal').classList.add('hidden')" class="px-3 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <div class="flex items-center gap-2">
+          <button type="submit" id="hrDelDeactivateBtn" onclick="document.getElementById('hrDelReassignSelect').value=''; document.getElementById('hrDelForceInput').value='';" class="px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 font-bold">حذف / تعطيل</button>
+          <button type="submit" onclick="document.getElementById('hrDelForceInput').value='1';" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">نقل وحذف نهائي</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<script>
+function openHrSettingsDeleteModal(cfg) {
+  var form = document.getElementById('hrSettingsDeleteForm');
+  form.action = "{% url 'hr_settings' %}?tab=" + encodeURIComponent(cfg.tab);
+  document.getElementById('hrDelTitle').textContent = cfg.title + ' — ' + cfg.itemName;
+  document.getElementById('hrDelSection').value = cfg.section;
+  var idInput = document.getElementById('hrDelIdInput');
+  idInput.name = cfg.idField;
+  idInput.value = cfg.idVal;
+  document.getElementById('hrDelForceInput').value = '';
+  document.getElementById('hrDelMsg').textContent = 'لحذف (' + cfg.itemName + ') نهائياً: إذا لم يكن مرتبطاً بسجلات سيتم حذفه مباشرة، وإذا كان مرتبطاً بسجلات اختر البديل لنقلها ثم اضغط "نقل وحذف نهائي".';
+  var targetSel = document.getElementById('hrDelReassignSelect');
+  targetSel.innerHTML = '';
+  var blankOpt = document.createElement('option');
+  blankOpt.value = '';
+  blankOpt.textContent = cfg.allowClear ? '-- بدون بديل (تفريغ الحقل عند الحذف النهائي) --' : '-- بدون بديل (حذف مباشر إن لم توجد سجلات) --';
+  targetSel.appendChild(blankOpt);
+  var pool = document.getElementById(cfg.selectId);
+  if (pool) {
+    Array.from(pool.options).forEach(function(o) {
+      if (String(o.value) !== String(cfg.idVal)) {
+        targetSel.appendChild(o.cloneNode(true));
+      }
+    });
+  }
+  document.getElementById('hrSettingsDeleteModal').classList.remove('hidden');
+}
+</script>
 {% endblock %}
