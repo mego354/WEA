@@ -531,6 +531,19 @@ def expense_reverse(request, pk):
     return redirect('accounting_expenses_list')
 
 
+@require_POST
+@require_permission('accounting:expenses/reverse')
+def expense_delete(request, pk):
+    scoped = get_scoped_queryset(ExpenseVoucher.objects.all(), request.user, 'expensevoucher', 'manage')
+    voucher = get_object_or_404(scoped, pk=pk)
+    try:
+        v_num = ExpenseService.delete_reversed_expense(voucher, request.user, request=request)
+        messages.success(request, f"تم حذف السند المعكوس {v_num} بنجاح.")
+    except ValidationError as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return redirect('accounting_expenses_list')
+
+
 @require_permission(['accounting:reports/view', 'treasury:vendors/accounting'])
 def supplier_statement(request, supplier_id):
     suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')

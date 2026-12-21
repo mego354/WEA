@@ -793,6 +793,36 @@ class ExpenseService:
         )
         return voucher
 
+    @classmethod
+    @transaction.atomic
+    def delete_reversed_expense(cls, voucher: ExpenseVoucher, user, request=None) -> str:
+        """Permanently deletes an already-reversed ExpenseVoucher without touching vault or GL balances."""
+        voucher = ExpenseVoucher.objects.select_for_update().select_related('expense_type').get(pk=voucher.pk)
+        if voucher.status != 'reversed':
+            raise ValidationError("يمكن حذف سندات المصروفات المعكوسة (معكوس) فقط.")
+        v_num = voucher.voucher_number
+        v_pk = voucher.pk
+        v_amt = voucher.amount
+        et_name = voucher.expense_type.name if voucher.expense_type_id else ''
+
+        from django.contrib.contenttypes.models import ContentType
+        from master_data.models import ERPAttachment
+        ct = ContentType.objects.get_for_model(ExpenseVoucher)
+        ERPAttachment.objects.filter(content_type=ct, object_id=voucher.pk).delete()
+
+        voucher.delete()
+        AuditLogService.log(
+            action_type='EXPENSE_DELETED',
+            module='accounting',
+            actor=user,
+            record_id=v_pk,
+            record_name=v_num,
+            previous_values={'status': 'reversed', 'amount': str(v_amt), 'expense_type': et_name},
+            description=f"حذف سند مصروف معكوس ({v_num}) بقيمة {v_amt:,.2f} ج.م",
+            request=request,
+        )
+        return v_num
+
 
 class RevenueService:
     @classmethod

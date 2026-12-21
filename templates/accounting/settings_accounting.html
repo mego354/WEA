@@ -62,9 +62,9 @@
               <div class="flex items-center gap-2.5">
                 <a href="{% url 'accounting_expense_type_edit' et.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
                 {% if et.refs_count > 0 %}
-                <button type="button" onclick="openExpenseTypeDeleteModal('{{ et.pk }}', '{{ et.name|escapejs }}', {{ et.refs_count }})" class="text-rose-600 font-bold hover:underline">حذف نهائي</button>
+                <button type="button" onclick="openExpenseTypeDeleteModal('{{ et.pk }}', '{{ et.name|escapejs }}', {{ et.refs_count }})" class="text-rose-600 font-bold hover:underline">حذف</button>
                 {% else %}
-                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_settings' %}?tab=categories', title: 'حذف بند مصروف نهائياً', itemName: '{{ et.name|escapejs }}', message: 'هل أنت متأكد من حذف بند المصروف ({{ et.name|escapejs }}) نهائياً؟ لا توجد سندات مرتبطة به.', submitText: 'تأكيد الحذف النهائي', extraInputs: {section: 'expense_type_delete', et_id: '{{ et.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_settings' %}?tab=categories', title: 'حذف بند مصروف', itemName: '{{ et.name|escapejs }}', message: 'هل أنت متأكد من حذف بند المصروف ({{ et.name|escapejs }})؟ سيتم حذف أي سندات معكوسة مرتبطة به تلقائياً.', submitText: 'حذف', extraInputs: {section: 'expense_type_delete', et_id: '{{ et.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
                 {% endif %}
               </div>
             </td>
@@ -100,7 +100,7 @@
           <button type="submit" formnovalidate onclick="document.getElementById('delEtReassignSelect').value=''" class="px-3 py-2 rounded-xl border border-amber-200 bg-amber-50 text-amber-800 font-bold">تعطيل فقط</button>
           <div class="flex items-center gap-2">
             <button type="button" onclick="document.getElementById('expenseTypeDeleteModal').classList.add('hidden')" class="px-3 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
-            <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">نقل وحذف نهائي</button>
+            <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">حذف</button>
           </div>
         </div>
       </form>

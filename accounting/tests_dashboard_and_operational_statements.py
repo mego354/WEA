@@ -279,3 +279,36 @@ class FinanceDashboardAndOperationalStatementsTests(TestCase):
         self.emp.refresh_from_db()
         self.assertIsNone(self.emp.job_title)
         self.assertEqual(self.emp.assigned_branch_id, br_new.pk)
+
+    def test_delete_reversed_expense_and_category_with_only_reversed_expenses(self):
+        et_rev_only = ExpenseType.objects.create(name='بند بسندات معكوسة فقط', is_active=True)
+        v1 = ExpenseService.create_expense(
+            expense_type=et_rev_only, amount=Decimal('300.00'), expense_date=date(2026, 7, 16),
+            payment_mode='paid_vault', vault=self.vault, description='سند 1', user=self.admin,
+        )
+        v2 = ExpenseService.create_expense(
+            expense_type=et_rev_only, amount=Decimal('150.00'), expense_date=date(2026, 7, 17),
+            payment_mode='paid_vault', vault=self.vault, description='سند 2', user=self.admin,
+        )
+        self.client.force_login(self.admin)
+
+        # Posted expense CANNOT be deleted
+        self.client.post(reverse('accounting_expense_delete', args=[v1.pk]))
+        self.assertTrue(ExpenseVoucher.objects.filter(pk=v1.pk).exists())
+
+        # Reverse v1 -> now CAN be deleted individually
+        ExpenseService.reverse_expense(v1, self.admin, reason='خطأ')
+        self.client.post(reverse('accounting_expense_delete', args=[v1.pk]))
+        self.assertFalse(ExpenseVoucher.objects.filter(pk=v1.pk).exists())
+
+        # Reverse v2 -> category now has 0 active refs; deleting category deletes BOTH v2 and category directly
+        ExpenseService.reverse_expense(v2, self.admin, reason='خطأ 2')
+        r_page = self.client.get(reverse('accounting_settings') + '?tab=categories')
+        et_row = next(e for e in r_page.context['expense_types'] if e.pk == et_rev_only.pk)
+        self.assertEqual(et_row.refs_count, 0)
+
+        self.client.post(reverse('accounting_settings') + '?tab=categories', {
+            'section': 'expense_type_delete', 'et_id': str(et_rev_only.pk),
+        })
+        self.assertFalse(ExpenseType.objects.filter(pk=et_rev_only.pk).exists())
+        self.assertFalse(ExpenseVoucher.objects.filter(pk=v2.pk).exists())

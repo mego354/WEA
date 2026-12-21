@@ -250,6 +250,8 @@
               {% endif %}
               {% if v.status == 'posted' and can_reverse %}
               <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_reverse' v.pk %}', title: 'عكس سند مصروف', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من عكس السند ({{ v.voucher_number|escapejs }})؟ سيتم إنشاء قيد عكسي ورد مبلغ الخزنة.', submitText: 'عكس السند'})" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold hover:bg-rose-100">عكس</button>
+              {% elif v.status == 'reversed' and can_reverse %}
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_delete' v.pk %}', title: 'حذف سند مصروف معكوس', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من حذف السند المعكوس ({{ v.voucher_number|escapejs }})؟ لن يتأثر رصيد الخزنة أو القيود.', submitText: 'حذف'})" class="px-2 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold hover:bg-rose-700">حذف</button>
               {% endif %}
             </div>
           </td>
@@ -302,6 +304,8 @@
         {% endif %}
         {% if v.status == 'posted' and can_reverse %}
         <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_reverse' v.pk %}', title: 'عكس سند مصروف', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من عكس السند ({{ v.voucher_number|escapejs }})؟ سيتم إنشاء قيد عكسي ورد مبلغ الخزنة.', submitText: 'عكس السند'})" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">عكس</button>
+        {% elif v.status == 'reversed' and can_reverse %}
+        <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_delete' v.pk %}', title: 'حذف سند مصروف معكوس', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من حذف السند المعكوس ({{ v.voucher_number|escapejs }})؟ لن يتأثر رصيد الخزنة أو القيود.', submitText: 'حذف'})" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold">حذف</button>
         {% endif %}
       </div>
     </div>

@@ -14,6 +14,7 @@ urlpatterns = [
     path('expenses/export/', views.expenses_export, name='accounting_expenses_export'),
     path('expenses/<int:pk>/approve/', views.expense_approve, name='accounting_expense_approve'),
     path('expenses/<int:pk>/reverse/', views.expense_reverse, name='accounting_expense_reverse'),
+    path('expenses/<int:pk>/delete/', views.expense_delete, name='accounting_expense_delete'),
     path('suppliers/<int:supplier_id>/statement/', views.supplier_statement, name='accounting_supplier_statement'),
     path('statements/', views.accounting_statements, name='accounting_statements'),
     path('statements/export/', views.accounting_statements_export, name='accounting_statements_export'),

@@ -273,18 +273,22 @@ def accounting_settings_view(request):
                 from accounting.models import ExpenseVoucher, VendorBill
                 et = get_object_or_404(ExpenseType, pk=request.POST.get('et_id'))
                 reassign_raw = (request.POST.get('reassign_to') or '').strip()
-                vouchers_cnt = ExpenseVoucher.objects.filter(expense_type=et).count()
-                bills_cnt = VendorBill.objects.filter(expense_type=et).count()
-                has_refs = (vouchers_cnt + bills_cnt) > 0
+                active_vouchers_qs = ExpenseVoucher.objects.filter(expense_type=et).exclude(status='reversed')
+                active_bills_qs = VendorBill.objects.filter(expense_type=et).exclude(status='reversed')
+                vouchers_cnt = active_vouchers_qs.count()
+                bills_cnt = active_bills_qs.count()
+                has_active_refs = (vouchers_cnt + bills_cnt) > 0
 
-                if has_refs and reassign_raw.isdigit():
+                if has_active_refs and reassign_raw.isdigit():
                     target_et = ExpenseType.objects.filter(pk=int(reassign_raw)).exclude(pk=et.pk).first()
                     if not target_et:
                         raise ValidationError("بند المصروف البديل المختار غير صالح.")
                     with transaction.atomic():
                         et_name, et_pk = et.name, et.pk
-                        ExpenseVoucher.objects.filter(expense_type=et).update(expense_type=target_et)
-                        VendorBill.objects.filter(expense_type=et).update(expense_type=target_et)
+                        active_vouchers_qs.update(expense_type=target_et)
+                        active_bills_qs.update(expense_type=target_et)
+                        rev_v_del = ExpenseVoucher.objects.filter(expense_type=et, status='reversed').delete()[0]
+                        rev_b_del = VendorBill.objects.filter(expense_type=et, status='reversed').delete()[0]
                         et.delete()
                         AuditLogService.log(
                             action_type='SETTINGS_UPDATED', module='accounting', actor=request.user,
@@ -294,32 +298,42 @@ def accounting_settings_view(request):
                                 'reassigned_to': target_et.name,
                                 'vouchers_moved': vouchers_cnt,
                                 'bills_moved': bills_cnt,
+                                'reversed_vouchers_deleted': rev_v_del,
+                                'reversed_bills_deleted': rev_b_del,
                             },
-                            description=f"نقل {vouchers_cnt + bills_cnt} سجل إلى ({target_et.name}) وحذف بند المصروف ({et_name}) نهائياً",
+                            description=f"نقل {vouchers_cnt + bills_cnt} سجل نشط إلى ({target_et.name}) وحذف بند المصروف ({et_name}) مع السندات المعكوسة",
                             request=request,
                         )
-                    messages.success(request, f"تم نقل السجلات المرتبطة إلى ({target_et.name}) وحذف بند المصروف ({et_name}) نهائياً.")
-                elif has_refs:
+                    messages.success(request, f"تم نقل السجلات المرتبطة إلى ({target_et.name}) وحذف بند المصروف ({et_name}) بنجاح.")
+                elif has_active_refs:
                     et.is_active = False
                     et.save(update_fields=['is_active'])
                     AuditLogService.log(
                         action_type='SETTINGS_UPDATED', module='accounting', actor=request.user,
                         record_id=et.pk, record_name=et.name,
-                        description=f"تعطيل بند المصروف ({et.name}) بدلاً من حذفه لوجود سندات مصروفات تاريخية مرتبطة به",
+                        description=f"تعطيل بند المصروف ({et.name}) بدلاً من حذفه لوجود سندات مصروفات نشطة مرتبطة به",
                         request=request,
                     )
-                    messages.warning(request, f"تم تعطيل بند المصروف ({et.name}) بدلاً من حذفه لوجود {vouchers_cnt + bills_cnt} سجل مرتبط. للحذف النهائي اختر بنداً بديلاً لنقل السندات.")
+                    messages.warning(request, f"تم تعطيل بند المصروف ({et.name}) بدلاً من حذفه لوجود {vouchers_cnt + bills_cnt} سجل نشط مرتبط. للحذف اختر بنداً بديلاً لنقل السندات.")
                 else:
                     try:
-                        et_name, et_pk = et.name, et.pk
-                        et.delete()
-                        AuditLogService.log(
-                            action_type='SETTINGS_UPDATED', module='accounting', actor=request.user,
-                            record_id=et_pk, record_name=et_name,
-                            description=f"حذف بند مصروف غير مستخدم ({et_name})",
-                            request=request,
-                        )
-                        messages.success(request, f"تم حذف بند المصروف ({et_name}) نهائياً.")
+                        with transaction.atomic():
+                            et_name, et_pk = et.name, et.pk
+                            rev_v_del = ExpenseVoucher.objects.filter(expense_type=et, status='reversed').delete()[0]
+                            rev_b_del = VendorBill.objects.filter(expense_type=et, status='reversed').delete()[0]
+                            et.delete()
+                            AuditLogService.log(
+                                action_type='SETTINGS_UPDATED', module='accounting', actor=request.user,
+                                record_id=et_pk, record_name=et_name,
+                                new_values={
+                                    'deleted': True,
+                                    'reversed_vouchers_deleted': rev_v_del,
+                                    'reversed_bills_deleted': rev_b_del,
+                                },
+                                description=f"حذف بند المصروف ({et_name}) مع {rev_v_del} سند معكوس",
+                                request=request,
+                            )
+                        messages.success(request, f"تم حذف بند المصروف ({et_name}) بنجاح.")
                     except ProtectedError:
                         et.is_active = False
                         et.save(update_fields=['is_active'])
@@ -328,12 +342,12 @@ def accounting_settings_view(request):
         except (ValidationError, ValueError) as exc:
             messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
 
-    from django.db.models import Count
+    from django.db.models import Count, Q
     expense_types_qs = list(
         ExpenseType.objects.select_related('gl_account')
         .annotate(
-            vouchers_cnt=Count('expense_vouchers', distinct=True),
-            bills_cnt=Count('vendor_bills', distinct=True),
+            vouchers_cnt=Count('expense_vouchers', filter=~Q(expense_vouchers__status='reversed'), distinct=True),
+            bills_cnt=Count('vendor_bills', filter=~Q(vendor_bills__status='reversed'), distinct=True),
         )
         .order_by('display_order', 'id')
     )
