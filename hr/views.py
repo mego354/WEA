@@ -1359,9 +1359,9 @@ def leaves_list(request):
     scoped_emps = get_scoped_queryset(Employee.objects.filter(employment_status='active'), request.user, 'employee', 'view')
     today = timezone.localdate()
     team_calendar = get_scoped_queryset(
-        LeaveRequest.objects.filter(status='approved', end_date__gte=today).select_related('employee', 'leave_type').order_by('start_date')[:20],
+        LeaveRequest.objects.filter(status='approved', end_date__gte=today).select_related('employee', 'leave_type').order_by('start_date'),
         request.user, 'leaverequest', 'view'
-    ) if has_perm_or_admin(request.user, 'hr:leaves/calendar') else []
+    )[:20] if has_perm_or_admin(request.user, 'hr:leaves/calendar') else []
     from master_data.filter_utils import build_active_filters
     lv_extra_chips = []
     if status:

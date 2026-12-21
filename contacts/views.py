@@ -778,12 +778,14 @@ def contact_create(request):
             return render_create_form(request, errors={'name': 'هذا الحقل مطلوب'})
 
         # Conditional customer fields (strictly validated against central lookup registry)
-        customer_category = request.POST.get('customer_category', '').strip() if is_customer else ''
+        customer_category = request.POST.get('customer_category', '').strip().upper() if is_customer else ''
         raw_specialty = request.POST.get('specialty', '').strip() if is_customer else ''
         raw_account_type = request.POST.get('account_type', '').strip() if is_customer else ''
 
         from django.core.exceptions import ValidationError as DjangoValidationError
         cls_errors = {}
+        if customer_category and customer_category not in CUSTOMER_CATEGORIES:
+            cls_errors['customer_category'] = f"تصنيف العميل ({customer_category}) غير صالح. القيم المسموحة: {', '.join(CUSTOMER_CATEGORIES)}."
         try:
             specialty = validate_specialty(raw_specialty, allow_blank=True, request=request)
         except DjangoValidationError as ve:
@@ -1118,6 +1120,9 @@ def contact_edit(request, pk):
             msg = next(iter(ve.message_dict.values()))[0] if hasattr(ve, 'message_dict') else str(ve)
             cls_errors['account_type'] = msg
             validated_account_type = contact.account_type
+        raw_customer_category = request.POST.get('customer_category', '').strip().upper() if is_customer else ''
+        if raw_customer_category and raw_customer_category not in CUSTOMER_CATEGORIES:
+            cls_errors['customer_category'] = f"تصنيف العميل ({raw_customer_category}) غير صالح. القيم المسموحة: {', '.join(CUSTOMER_CATEGORIES)}."
         if cls_errors:
             for err_msg in cls_errors.values():
                 messages.error(request, err_msg)
@@ -1129,7 +1134,7 @@ def contact_edit(request, pk):
         contact.is_supplier = is_supplier
         contact.is_other = is_other
 
-        contact.customer_category = request.POST.get('customer_category', '').strip() if is_customer else ''
+        contact.customer_category = raw_customer_category
         contact.specialty = validated_specialty
         contact.account_type = validated_account_type
 
@@ -3043,7 +3048,7 @@ def customers_search_api(request):
             'initials': c.initials,
             'contact_type': c.contact_type,
             'contact_type_display': 'شخص' if c.contact_type == 'person' else 'منظمة',
-            'category': c.customer_category or 'A',
+            'category': c.customer_category or '',
             'is_gold': bool(c.is_gold),
             'specialty': c.specialty or '',
             'account_type': c.account_type or '',

@@ -27,7 +27,16 @@ class Contact(models.Model):
     is_other = models.BooleanField(default=False, verbose_name="أخرى")
 
     # Customer Specific Fields (when is_customer=True)
-    customer_category = models.CharField(max_length=10, blank=True, verbose_name="تصنيف العميل")
+    customer_category = models.CharField(
+        max_length=10,
+        blank=True,
+        choices=[
+            ('HH', 'HH'), ('HM', 'HM'), ('HL', 'HL'),
+            ('MH', 'MH'), ('MM', 'MM'), ('ML', 'ML'),
+            ('LH', 'LH'), ('LM', 'LM'), ('LL', 'LL'),
+        ],
+        verbose_name="تصنيف العميل",
+    )
     specialty = models.CharField(max_length=150, blank=True, db_index=True, verbose_name="التخصص")
     account_type = models.CharField(max_length=100, blank=True, verbose_name="نوع الاكونت")
 

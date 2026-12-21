@@ -378,7 +378,7 @@
                 <div>
                     <label class="block text-[10px] font-bold text-slate-500 mb-0.5">تصنيف العميل</label>
                     <select name="customer_category" id="filter_customer_category" onchange="applyDrawerFilterAjax(event)" class="w-full rounded-xl border border-slate-200 px-2 py-1 text-xs font-medium">
-                        <option value="">الكل (A+, A, B, C)</option>
+                        <option value="">الكل</option>
                         {% for cat in customer_categories %}
                         <option value="{{ cat }}" {% if selected_customer_category == cat %}selected{% endif %}>{{ cat }}</option>
                         {% endfor %}

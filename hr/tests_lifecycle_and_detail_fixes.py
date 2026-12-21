@@ -243,3 +243,38 @@ class HRLifecycleAndEmployeeDetailFixesTests(TestCase):
         self.assertEqual(resp_mgr.status_code, 200)
         self.assertContains(resp_mgr, 'الجزاءات والمكافآت والبدلات')
         self.assertNotContains(resp_mgr, 'الراتب الأساسي')
+
+    def test_non_superadmin_area_scoped_user_can_load_all_hr_and_finance_pages_without_slice_error(self):
+        """Regression test for TypeError: Cannot filter a query once a slice has been taken on /hr/leaves/ and all HR/Finance pages."""
+        role = Role.objects.create(name='area_mgr_smoke', is_super=False, is_active=True)
+        role.permissions.set(Permission.objects.filter(codename__in=[
+            'module:hr', 'hr:dashboard/view', 'hr:employees/list', 'hr:employees/view',
+            'hr:leaves/list', 'hr:leaves/calendar', 'hr:attendance/list', 'hr:meetings/list',
+            'hr:advances/list', 'hr:adjustments/list', 'hr:targets/view', 'hr:payroll/view',
+            'module:accounting', 'accounting:dashboard/view', 'accounting:expenses/list',
+            'accounting:reports/view',
+        ]))
+        RoleModuleScope.objects.update_or_create(role=role, module='hr', defaults={'view_scope': 'area', 'manage_scope': 'area'})
+        RoleModuleScope.objects.update_or_create(role=role, module='accounting', defaults={'view_scope': 'all', 'manage_scope': 'own'})
+        scoped_user = User.objects.create_user(username='area_mgr_smoke', password='Password123!', role=role)
+        scoped_user.assigned_areas.add(self.area)
+
+        self.client.force_login(scoped_user)
+        urls = [
+            reverse('hr_dashboard'),
+            reverse('hr_employees_list'),
+            reverse('hr_leaves_list'),
+            reverse('hr_attendance_list'),
+            reverse('hr_meetings_list'),
+            reverse('hr_advances_list'),
+            reverse('hr_adjustments_list'),
+            reverse('hr_targets_list'),
+            reverse('hr_payroll_list'),
+            reverse('accounting_dashboard'),
+            reverse('accounting_expenses_list'),
+            reverse('accounting_statements'),
+            reverse('accounting_statements') + '?tab=pnl',
+        ]
+        for url in urls:
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 200, f"Expected 200 for area-scoped user on {url}, got {resp.status_code}")

@@ -8,8 +8,12 @@
 from master_data.classification_service import APPROVED_ACCOUNT_TYPES, APPROVED_SPECIALTIES
 
 CUSTOMER_CATEGORIES = [
-    'A', 'B', 'C', 'D', 'E'
+    'HH', 'HM', 'HL',
+    'MH', 'MM', 'ML',
+    'LH', 'LM', 'LL',
 ]
+
+CUSTOMER_CATEGORY_CHOICES = [(cat, cat) for cat in CUSTOMER_CATEGORIES]
 
 SPECIALTIES = [name for name, _ in APPROVED_SPECIALTIES]
 

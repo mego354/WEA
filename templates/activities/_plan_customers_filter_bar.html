@@ -51,7 +51,7 @@
                 <label for="plan_filter_category" class="block text-[11px] font-bold text-slate-600 mb-1">تصنيف العميل</label>
                 <select id="plan_filter_category" name="customer_category" onchange="submitPlanScopedFilterForm()"
                         class="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#27bebe] min-h-[38px]">
-                    <option value="">الكل (A+, A, B, C)</option>
+                    <option value="">الكل</option>
                     {% for cat in available_options.customer_categories %}
                     <option value="{{ cat }}" {% if filter_state.customer_category == cat %}selected{% endif %}>{{ cat }}</option>
                     {% endfor %}

@@ -353,11 +353,13 @@ def filter_plan_items_queryset(
                 'parent_name': c.brick.parent.name if c.brick.parent else '',
             }
 
+    from contacts.constants import CUSTOMER_CATEGORIES as _CANON_CATS
+    ordered_cats = [c for c in _CANON_CATS if c in categories_set] + sorted(categories_set - set(_CANON_CATS))
     available_options = {
         'areas': sorted(area_map.values(), key=lambda x: x['name']),
         'bricks': sorted(brick_map.values(), key=lambda x: x['name']),
         'account_types': sorted(account_types_set),
-        'customer_categories': sorted(categories_set),
+        'customer_categories': ordered_cats,
     }
 
     # Parse filter params (restricted strictly to valid IDs present in this plan)
