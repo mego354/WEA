@@ -8,9 +8,11 @@
   <div class="flex flex-wrap items-center justify-between gap-3">
     <div>
       <h1 class="text-xl font-extrabold text-slate-900">إنشاء مسودة كشف المرتبات الشهري</h1>
-      <p class="text-xs text-slate-500 mt-0.5">يتم إنشاء الكشف دائماً بحالة «مسودة» للمراجعة أولاً، ولا يتم ترحيل أي قيد محاسبي إلا بعد الاعتماد اليدوي الصريح</p>
+      <p class="text-xs text-slate-500 mt-0.5">يتم إنشاء الكشف دائماً بحالة «مسودة» للمراجعة أولاً، ولا يتم ترحيل أي قيد
+        محاسبي إلا بعد الاعتماد اليدوي الصريح</p>
     </div>
-    <a href="{% url 'hr_payroll_list' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
+    <a href="{% url 'hr_payroll_list' %}"
+      class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
       <span class="material-symbols-outlined text-base">arrow_forward</span>
       <span>عودة للكشوف</span>
     </a>
@@ -30,8 +32,24 @@
         {% for m in months_choices %}<option value="{{ m }}" {% if m == month %}selected{% endif %}>{{ m }}</option>{% endfor %}
       </select>
     </div>
-    <button type="submit" class="h-10 px-4 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800">فحص الجاهزية للفترة</button>
+    <button type="submit" class="h-10 px-4 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800">فحص الجاهزية
+      للفترة</button>
+    <div class="mr-auto text-left">
+      <div class="text-[11px] text-slate-500">نطاق فترة العمل المحتسبة:</div>
+      <div class="font-mono font-extrabold text-brand-700 text-xs" dir="ltr">{{ period_start|date:'Y-m-d' }} → {{ period_end|date:'Y-m-d' }}</div>
+    </div>
   </form>
+
+  {% if period_error %}
+  <div class="bg-rose-50 border border-rose-200 rounded-2xl p-4 text-xs text-rose-800 font-bold">
+    {{ period_error }}
+  </div>
+  {% elif is_transition_period and transition_warning %}
+  <div class="bg-indigo-50 border border-indigo-200 rounded-2xl p-4 text-xs text-indigo-900 space-y-1">
+    <div class="font-extrabold">فترة انتقالية تلقائية (Transition Period)</div>
+    <div>{{ transition_warning }}</div>
+  </div>
+  {% endif %}
 
   <!-- Pre-Flight Readiness Summary -->
   <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
@@ -41,28 +59,38 @@
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-3.5">
       <div class="text-[11px] text-slate-500 font-bold">تقدير الأساسي والبدلات</div>
-      <div class="text-lg font-extrabold text-brand-700 mt-1 font-mono" dir="ltr">{{ estimated_gross|floatformat:2 }}</div>
+      <div class="text-lg font-extrabold text-brand-700 mt-1 font-mono" dir="ltr">{{ estimated_gross|floatformat:2 }}
+      </div>
     </div>
-    <div class="bg-white rounded-2xl border {% if pending_adjustments_count %}border-amber-300 bg-amber-50/40{% else %}border-slate-200{% endif %} p-3.5">
+    <div
+      class="bg-white rounded-2xl border {% if pending_adjustments_count %}border-amber-300 bg-amber-50/40{% else %}border-slate-200{% endif %} p-3.5">
       <div class="text-[11px] text-slate-500 font-bold">جزاءات/مكافآت/بدلات معلقة</div>
-      <div class="text-xl font-extrabold {% if pending_adjustments_count %}text-amber-700{% else %}text-emerald-700{% endif %} mt-1 font-mono">{{ pending_adjustments_count }}</div>
+      <div
+        class="text-xl font-extrabold {% if pending_adjustments_count %}text-amber-700{% else %}text-emerald-700{% endif %} mt-1 font-mono">
+        {{ pending_adjustments_count }}</div>
     </div>
-    <div class="bg-white rounded-2xl border {% if pending_leaves_count %}border-amber-300 bg-amber-50/40{% else %}border-slate-200{% endif %} p-3.5">
+    <div
+      class="bg-white rounded-2xl border {% if pending_leaves_count %}border-amber-300 bg-amber-50/40{% else %}border-slate-200{% endif %} p-3.5">
       <div class="text-[11px] text-slate-500 font-bold">طلبات إجازات معلقة</div>
-      <div class="text-xl font-extrabold {% if pending_leaves_count %}text-amber-700{% else %}text-emerald-700{% endif %} mt-1 font-mono">{{ pending_leaves_count }}</div>
+      <div
+        class="text-xl font-extrabold {% if pending_leaves_count %}text-amber-700{% else %}text-emerald-700{% endif %} mt-1 font-mono">
+        {{ pending_leaves_count }}</div>
     </div>
   </div>
 
   {% if existing_run %}
-  <div class="bg-rose-50 border border-rose-200 rounded-2xl p-4 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-2">
+  <div
+    class="bg-rose-50 border border-rose-200 rounded-2xl p-4 text-xs text-rose-800 flex flex-wrap items-center justify-between gap-2">
     <div class="font-bold">يوجد بالفعل كشف مرتبات لفترة {{ year }}/{{ month }} ({{ existing_run.run_code }} — {{ existing_run.get_status_display }}).</div>
-    <a href="{% url 'hr_payroll_detail' existing_run.pk %}" class="px-3 py-1.5 rounded-xl bg-rose-700 text-white font-bold">فتح الكشف الحالي</a>
+    <a href="{% url 'hr_payroll_detail' existing_run.pk %}"
+      class="px-3 py-1.5 rounded-xl bg-rose-700 text-white font-bold">فتح الكشف الحالي</a>
   </div>
   {% else %}
   {% if pending_adjustments_count or pending_leaves_count or pending_advances_count %}
   <div class="bg-amber-50 border border-amber-200 rounded-2xl p-3.5 text-xs text-amber-800 space-y-1">
     <div class="font-bold">تنبيهات جاهزية ما قبل الإنشاء (لا تمنع إنشاء المسودة):</div>
-    {% if pending_adjustments_count %}<div>• يوجد {{ pending_adjustments_count }} حركة جزاء/مكافأة/بدل معلقة لم تُعتمد بعد ولن تُدرج في الكشف حتى اعتمادها.</div>{% endif %}
+    {% if pending_adjustments_count %}<div>• يوجد {{ pending_adjustments_count }} حركة جزاء/مكافأة/بدل معلقة لم تُعتمد
+      بعد ولن تُدرج في الكشف حتى اعتمادها.</div>{% endif %}
     {% if pending_leaves_count %}<div>• يوجد {{ pending_leaves_count }} طلب إجازة معلق خلال الفترة ({{ period_start }} ← {{ period_end }}).</div>{% endif %}
     {% if pending_advances_count %}<div>• يوجد {{ pending_advances_count }} طلب سلفة معلق بانتظار الاعتماد.</div>{% endif %}
   </div>
@@ -74,11 +102,13 @@
     <input type="hidden" name="month" value="{{ month }}">
     <div>
       <label class="mat-like-label">ملاحظات الكشف (اختياري)</label>
-      <textarea name="notes" rows="2" placeholder="ملاحظات حول كشف شهر {{ year }}/{{ month }}..." class="mat-like-control"></textarea>
+      <textarea name="notes" rows="2" placeholder="ملاحظات حول كشف شهر {{ year }}/{{ month }}..."
+        class="mat-like-control"></textarea>
     </div>
     <div class="flex items-center justify-between pt-2 border-t border-slate-100">
       <span class="text-slate-500">سيتم إنشاء مسودة قابلة للمراجعة والتحديث قبل الاعتماد النهائي.</span>
-      <button type="submit" class="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold shadow-sm">
+      <button type="submit" {% if period_error %}disabled{% endif %}
+        class="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 disabled:opacity-50 text-white font-bold shadow-sm">
         إنشاء مسودة كشف {{ year }}/{{ month }}
       </button>
     </div>

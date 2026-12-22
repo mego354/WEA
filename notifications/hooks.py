@@ -116,7 +116,7 @@ def dispatch_from_audit_log(log_entry) -> None:
         action_type = (getattr(log_entry, 'action_type', '') or '').strip().upper()
         if not action_type or action_type not in AUDIT_ACTION_MAP:
             return
-        if getattr(log_entry, 'status', 'success') == 'failed':
+        if (getattr(log_entry, 'status', 'success') or '').strip().lower() in ('failed', 'failure'):
             return
 
         event_code, model_path, detail_url_name, list_url_name = AUDIT_ACTION_MAP[action_type]
@@ -165,8 +165,6 @@ def dispatch_from_audit_log(log_entry) -> None:
         if action_type in (
             'VISIT_PLAN_APPROVED',
             'VISIT_PLAN_DISAPPROVED',
-            'VISIT_PLAN_EDIT_FINISHED',
-            'VISIT_PLAN_COPIED',
         ):
             dedupe_key = f"audit:{action_type}:{log_entry.record_id or log_entry.pk}:log{log_entry.pk}"
         else:

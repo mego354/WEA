@@ -25,7 +25,7 @@ from master_data.pdf_builder import pdf_http_response, render_report_payload_to_
 from master_data.validation_utils import parse_decimal_input
 
 
-@require_permission('accounting:dashboard/view')
+@require_permission(['accounting:dashboard/view', 'accounting:reports/view'])
 def accounting_dashboard(request):
     AccountingSeedService.ensure_chart_of_accounts()
     data = FinancialDashboardService.get_dashboard_data(request)
@@ -42,10 +42,6 @@ def accounting_dashboard(request):
     )
 
     kpis = dict(data['kpis'])
-    kpis['cash_out_payroll_and_advances'] = (
-        Decimal(str(kpis.get('cash_out_payroll') or 0))
-        + Decimal(str(kpis.get('cash_out_advances') or 0))
-    )
 
     from urllib.parse import urlencode
     drill_params = [
@@ -53,23 +49,49 @@ def accounting_dashboard(request):
         ('start_date', f['date_ctx']['start_str']),
         ('end_date', f['date_ctx']['end_str']),
     ]
+    date_from_to_params = [
+        ('preset', f['date_ctx']['preset']),
+        ('date_from', f['date_ctx']['start_str']),
+        ('date_to', f['date_ctx']['end_str']),
+    ]
+    geo_params = []
     for aid in f['area_ids']:
         drill_params.append(('main_area', str(aid)))
+        geo_params.append(('main_area', str(aid)))
     for bid in f['brick_ids']:
         drill_params.append(('brick', str(bid)))
+        geo_params.append(('brick', str(bid)))
     if len(f['vault_ids']) == 1:
         drill_params.append(('vault', str(f['vault_ids'][0])))
+        date_from_to_params.append(('vault', str(f['vault_ids'][0])))
     if len(f['responsible_user_ids']) == 1:
         drill_params.append(('responsible_user', str(f['responsible_user_ids'][0])))
+        date_from_to_params.append(('responsible_user', str(f['responsible_user_ids'][0])))
+        geo_params.append(('responsible_user', str(f['responsible_user_ids'][0])))
     if len(f['expense_type_ids']) == 1:
         drill_params.append(('expense_type', str(f['expense_type_ids'][0])))
     if f['search']:
         drill_params.append(('search', f['search']))
+        date_from_to_params.append(('search', f['search']))
+        geo_params.append(('search', f['search']))
+
     expenses_drilldown_base = urlencode(drill_params)
+    collections_drilldown_qs = urlencode(date_from_to_params + [(k, v) for k, v in geo_params if k in ('main_area', 'brick')])
+    vendor_payments_drilldown_qs = urlencode(date_from_to_params)
+    advances_drilldown_qs = urlencode([('preset', f['date_ctx']['preset']), ('date_from', f['date_ctx']['start_str']), ('date_to', f['date_ctx']['end_str'])] + ([('search', f['search'])] if f['search'] else []))
+    adjustments_drilldown_qs = urlencode([('preset', f['date_ctx']['preset']), ('date_from', f['date_ctx']['start_str']), ('date_to', f['date_ctx']['end_str'])] + ([('search', f['search'])] if f['search'] else []))
+    ar_drilldown_qs = urlencode(geo_params)
+    ap_drilldown_qs = urlencode([(k, v) for k, v in geo_params if k in ('main_area', 'brick', 'search')])
 
     return render(request, 'accounting/dashboard.html', {
         'kpis': kpis,
         'expenses_drilldown_base': expenses_drilldown_base,
+        'collections_drilldown_qs': collections_drilldown_qs,
+        'vendor_payments_drilldown_qs': vendor_payments_drilldown_qs,
+        'advances_drilldown_qs': advances_drilldown_qs,
+        'adjustments_drilldown_qs': adjustments_drilldown_qs,
+        'ar_drilldown_qs': ar_drilldown_qs,
+        'ap_drilldown_qs': ap_drilldown_qs,
         'source_definitions': data['source_definitions'],
         'effective_sources': data['effective_sources'],
         'has_active_sources': bool(f['active_sources']),
@@ -78,6 +100,9 @@ def accounting_dashboard(request):
         'page_obj': data['page_obj'],
         'trend_series_data': data['trend_series'],
         'expense_categories_data': data['expense_categories'],
+        'expense_category_rows': data['expense_category_rows'],
+        'monthly_breakdown': data['monthly_breakdown'],
+        'warnings': data['warnings'],
         'export_columns': EXPORT_TABLE_COLUMNS,
         'date_ctx': f['date_ctx'],
         'geo': f['geo'],
@@ -93,7 +118,6 @@ def accounting_dashboard(request):
         'selected_responsible_users': [str(v) for v in f['responsible_user_ids']],
         'search': f['search'],
         'can_export': can_export,
-        'can_view_cashflow': has_perm_or_admin(request.user, 'accounting:cashflow/view') or has_perm_or_admin(request.user, 'accounting:dashboard/view'),
     })
 
 
@@ -143,7 +167,10 @@ def accounting_search_bricks_api(request):
 
 @require_permission(['accounting:dashboard/export', 'accounting:reports/export'])
 def accounting_dashboard_export(request):
-    if not has_perm_or_admin(request.user, 'accounting:dashboard/view'):
+    if not (
+        has_perm_or_admin(request.user, 'accounting:dashboard/view')
+        or has_perm_or_admin(request.user, 'accounting:reports/view')
+    ):
         raise PermissionDenied("ليس لديك صلاحية عرض لوحة المعلومات المالية.")
 
     fmt = request.GET.get('format', 'excel').strip().lower()

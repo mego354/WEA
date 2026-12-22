@@ -27,7 +27,7 @@
         {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year }}">{% endif %}
         {% if selected_month %}<input type="hidden" name="month" value="{{ selected_month }}">{% endif %}
         {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
-        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_payroll" placeholder="بحث بكود الكشف أو الملاحظات..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_payroll" placeholder="بحث بكود الكشف أو الملاحظات..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>

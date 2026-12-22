@@ -11,6 +11,7 @@ from hr.models import (
     Administration,
     AttendanceCorrectionLog,
     AttendanceExceptionRequest,
+    AttendancePenaltyRule,
     AttendanceRecord,
     CompanyBranch,
     CompanyPolicyCategory,
@@ -85,7 +86,22 @@ class EmployeeWorkScheduleHistoryAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 @admin.register(HRSettings)
 class HRSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
-    list_display = ('id', 'employee_code_prefix', 'quotas_confirmed', 'attendance_policy_confirmed', 'allow_self_leave_approval')
+    list_display = (
+        'id', 'employee_code_prefix', 'use_custom_working_period',
+        'working_period_start_day', 'auto_absence_detection_enabled',
+        'auto_penalties_enabled', 'quotas_confirmed', 'attendance_policy_confirmed',
+    )
+    readonly_fields = ('employee_code_seq', 'updated_at')
+
+
+@admin.register(AttendancePenaltyRule)
+class AttendancePenaltyRuleAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = (
+        'name', 'category', 'min_late_minutes', 'max_late_minutes',
+        'occurrence_from', 'occurrence_to', 'calc_type', 'value', 'priority', 'is_active',
+    )
+    list_filter = ('category', 'calc_type', 'is_active')
+    search_fields = ('name', 'notes')
 
 
 @admin.register(Employee)
@@ -95,7 +111,8 @@ class EmployeeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     search_fields = ('employee_code', 'full_name', 'full_name_en', 'mobile')
     readonly_fields = (
         'basic_salary', 'default_allowances', 'default_mobile_deduction',
-        'default_insurance_deduction', 'employment_status', 'created_at', 'updated_at',
+        'default_insurance_deduction', 'employment_status', 'assigned_branch',
+        'created_at', 'updated_at',
     )
 
 
@@ -136,17 +153,26 @@ class LeaveTypeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(LeaveBalance)
-class LeaveBalanceAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
-    list_display = ('employee', 'leave_type', 'year', 'entitled_days', 'carried_over_days', 'used_days', 'pending_days')
+class LeaveBalanceAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+    list_display = ('employee', 'leave_type', 'year', 'entitled_days', 'carried_over_days', 'adjustment_days', 'used_days', 'pending_days')
     list_filter = ('year', 'leave_type')
-    readonly_fields = ('entitled_days', 'carried_over_days', 'adjustment_days', 'used_days', 'pending_days')
+    search_fields = ('employee__employee_code', 'employee__full_name')
 
 
 @admin.register(LeaveRequest)
 class LeaveRequestAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
-    list_display = ('request_number', 'employee', 'leave_type', 'start_date', 'end_date', 'days_count', 'status')
-    list_filter = ('status', 'leave_type')
+    list_display = ('request_number', 'employee', 'leave_type', 'start_date', 'end_date', 'is_half_day', 'days_count', 'status')
+    list_filter = ('status', 'leave_type', 'is_half_day')
+    search_fields = ('request_number', 'employee__employee_code', 'employee__full_name', 'reason')
     readonly_fields = ('request_number', 'status', 'days_count', 'approved_by', 'approved_at', 'created_at')
+
+    def get_readonly_fields(self, request, obj=None):
+        base = list(super().get_readonly_fields(request, obj))
+        if obj and obj.status != 'pending':
+            for f in ('employee', 'leave_type', 'start_date', 'end_date', 'is_half_day', 'half_day_period'):
+                if f not in base:
+                    base.append(f)
+        return tuple(base)
 
     def perform_service_delete(self, request, obj):
         from hr.leave_service import LeaveService
@@ -159,13 +185,36 @@ class LeaveApprovalLogAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(AttendanceRecord)
-class AttendanceRecordAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
-    list_display = ('employee', 'work_date', 'check_in_at', 'check_out_at', 'status', 'late_minutes', 'overtime_minutes', 'is_manual_correction')
-    list_filter = ('status', 'work_date', 'is_manual_correction')
+class AttendanceRecordAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
+    list_display = (
+        'employee', 'work_date', 'check_in_at', 'check_out_at', 'status',
+        'late_minutes', 'overtime_minutes', 'gps_verification_status', 'gps_integrity_status',
+        'is_manual_correction', 'is_auto_detected',
+    )
+    list_filter = ('status', 'work_date', 'is_manual_correction', 'is_auto_detected', 'gps_verification_status', 'gps_integrity_status')
+    search_fields = ('employee__employee_code', 'employee__full_name')
     readonly_fields = (
         'check_in_at', 'check_out_at', 'check_in_lat', 'check_in_lng',
-        'check_out_lat', 'check_out_lng', 'status', 'late_minutes', 'overtime_minutes',
+        'check_out_lat', 'check_out_lng', 'check_in_branch', 'check_out_branch',
+        'assigned_branch_snapshot', 'check_in_distance_m', 'check_out_distance_m',
+        'check_in_branch_name_snapshot', 'check_in_branch_lat_snapshot',
+        'check_in_branch_lng_snapshot', 'check_in_tolerance_m_snapshot',
+        'check_out_branch_name_snapshot', 'check_out_branch_lat_snapshot',
+        'check_out_branch_lng_snapshot', 'check_out_tolerance_m_snapshot',
+        'check_in_accuracy_m', 'check_out_accuracy_m', 'gps_verification_status',
+        'check_out_gps_verification_status', 'gps_integrity_status', 'gps_suspicion_signals',
+        'status', 'worked_minutes', 'late_minutes', 'early_departure_minutes', 'overtime_minutes',
+        'is_manual_correction', 'is_auto_detected', 'is_approved', 'approved_by',
+        'schedule_name_snapshot', 'schedule_start_time_snapshot', 'schedule_end_time_snapshot',
+        'schedule_break_minutes_snapshot', 'schedule_standard_hours_snapshot',
+        'schedule_grace_minutes_snapshot', 'schedule_early_grace_minutes_snapshot',
+        'schedule_min_half_day_hours_snapshot', 'schedule_is_overnight_snapshot',
+        'schedule_working_days_snapshot',
     )
+
+    def perform_service_delete(self, request, obj):
+        from hr.attendance_service import AttendanceService
+        AttendanceService.delete_manual_record(obj, actor=request.user, reason='حذف سجل يدوي من لوحة الإدارة', request=request)
 
 
 @admin.register(AttendanceCorrectionLog)
@@ -187,12 +236,16 @@ class EmployeeAdvanceInstallmentAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 @admin.register(PayrollRun)
 class PayrollRunAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
-    list_display = ('run_code', 'year', 'month', 'total_gross', 'total_deductions', 'total_net', 'total_paid', 'status')
+    list_display = ('run_code', 'year', 'month', 'period_start', 'period_end', 'total_gross', 'total_deductions', 'total_net', 'total_paid', 'status')
     list_filter = ('status', 'year')
+    search_fields = ('run_code',)
     readonly_fields = (
-        'run_code', 'status', 'total_gross', 'total_deductions', 'total_net',
+        'run_code', 'period_start', 'period_end', 'status', 'total_gross', 'total_deductions', 'total_net',
         'total_paid', 'accrual_journal_entry', 'approved_by', 'approved_at',
     )
+
+    def has_add_permission(self, request):
+        return False
 
     def perform_service_delete(self, request, obj):
         from hr.payroll_service import PayrollService
@@ -207,6 +260,7 @@ class PayrollEntryAdmin(ImmutableAdminMixin, admin.ModelAdmin):
         'gross_earnings', 'total_deductions', 'net_salary', 'paid_amount', 'payment_status',
     )
     list_filter = ('payment_status',)
+    search_fields = ('payroll_run__run_code', 'employee__employee_code', 'employee__full_name')
 
 
 @admin.register(PayrollDisbursement)
@@ -288,10 +342,15 @@ class AttendanceExceptionRequestAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(Meeting)
-class MeetingAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+class MeetingAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
     list_display = ('meeting_number', 'title', 'meeting_date', 'start_time', 'end_time', 'location_mode', 'status', 'organizer')
     list_filter = ('status', 'location_mode', 'meeting_date')
     search_fields = ('meeting_number', 'title', 'location_name')
+    readonly_fields = ('meeting_number', 'status', 'reminder_sent_at', 'absences_finalized_at')
+
+    def perform_service_delete(self, request, obj):
+        from hr.meeting_service import MeetingService
+        MeetingService.delete_unused_meeting(obj, actor=request.user, reason='حذف من لوحة الإدارة', request=request)
 
 
 @admin.register(MeetingAttendance)
@@ -320,15 +379,15 @@ class RoleSalaryDefaultAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 @admin.register(EmployeeAdjustment)
 class EmployeeAdjustmentAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
-    list_display = ('adjustment_number', 'employee', 'adjustment_type', 'amount', 'effective_date', 'status', 'payroll_entry')
-    list_filter = ('adjustment_type', 'status', 'effective_date')
+    list_display = ('adjustment_number', 'employee', 'adjustment_type', 'amount', 'effective_date', 'target_payroll_year', 'target_payroll_month', 'status', 'payroll_entry')
+    list_filter = ('adjustment_type', 'status', 'effective_date', 'target_payroll_year', 'target_payroll_month')
     search_fields = ('adjustment_number', 'employee__employee_code', 'employee__full_name', 'reason')
     readonly_fields = ('adjustment_number', 'status', 'payroll_entry', 'approved_by', 'approved_at')
 
     def get_readonly_fields(self, request, obj=None):
         base = list(super().get_readonly_fields(request, obj))
         if obj and obj.status != 'pending':
-            for f in ('employee', 'adjustment_type', 'amount', 'effective_date', 'reason'):
+            for f in ('employee', 'adjustment_type', 'amount', 'effective_date', 'target_payroll_year', 'target_payroll_month', 'reason'):
                 if f not in base:
                     base.append(f)
         return tuple(base)

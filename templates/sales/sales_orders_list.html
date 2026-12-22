@@ -90,6 +90,7 @@
                 {% for rid in selected_responsible_ids %}<input type="hidden" name="responsible_user" value="{{ rid }}">{% endfor %}
                 {% for ps in selected_payment_statuses %}<input type="hidden" name="payment_status" value="{{ ps }}">{% endfor %}
                 {% for st in selected_statuses %}<input type="hidden" name="status" value="{{ st }}">{% endfor %}
+                {% for ast in selected_approval_statuses %}<input type="hidden" name="approval_status" value="{{ ast }}">{% endfor %}
                 {% for ma in selected_main_areas_chips %}<input type="hidden" name="main_area" value="{{ ma.id }}">{% endfor %}
                 {% for br in selected_bricks_chips %}<input type="hidden" name="brick" value="{{ br.id }}">{% endfor %}
                 {% for at in selected_account_types %}<input type="hidden" name="account_type" value="{{ at }}">{% endfor %}
@@ -136,6 +137,7 @@
                         <th data-col="created_by" data-col-label="المنشئ" class="py-3.5 px-4 whitespace-nowrap">المنشئ</th>
                         <th data-col="total" data-col-label="إجمالي القيمة" class="py-3.5 px-4 text-left whitespace-nowrap">إجمالي القيمة</th>
                         <th data-col="remaining" data-col-label="المتبقي" class="py-3.5 px-4 text-left whitespace-nowrap">المتبقي</th>
+                        <th data-col="approval_status" data-col-label="حالة الاعتماد" class="py-3.5 px-4 text-center whitespace-nowrap">حالة الاعتماد</th>
                         <th data-col="payment_status" data-col-label="حالة السداد" class="py-3.5 px-4 text-center whitespace-nowrap">حالة السداد</th>
                         <th data-col="actions" data-col-label="إجراءات" data-required="true" class="py-3.5 px-4 text-center whitespace-nowrap">إجراءات</th>
                     </tr>
@@ -181,6 +183,17 @@
                             <span class="block text-[10px] text-slate-400" title="لا توجد دفعات مرتبطة مباشرة بهذا الطلب">بدون دفعات مرتبطة</span>
                             {% endif %}
                         </td>
+                        <td data-col="approval_status" class="py-3.5 px-4 text-center whitespace-nowrap">
+                            {% if order.status == 'pending' %}
+                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-50 text-amber-700 border border-amber-200">قيد الاعتماد</span>
+                            {% elif order.status == 'rejected' %}
+                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700 border border-rose-200">مرفوض</span>
+                            {% elif order.status == 'cancelled' %}
+                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600 border border-slate-200">ملغي</span>
+                            {% else %}
+                            <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">معتمد</span>
+                            {% endif %}
+                        </td>
                         <td data-col="payment_status" class="py-3.5 px-4 text-center">
                             <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold {{ order.payment_status_badge_class }}">
                                 {{ order.payment_status_display_ar }}
@@ -217,7 +230,7 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="10" class="py-12 text-center text-slate-400">
+                        <td colspan="11" class="py-12 text-center text-slate-400">
                             <span class="material-symbols-outlined text-4xl block mb-2 text-slate-300">receipt_long</span>
                             <p class="font-medium text-slate-600">لا توجد أوامر بيع مطابقة</p>
                         </td>
@@ -283,6 +296,9 @@
                     }
                 };
             </script>
+
+            <!-- Approval Status (Multi-select) -->
+            {% include 'components/choice_multiselect.html' with component_id='sales_approval_status' field_name='approval_status' label='حالة الاعتماد (اختيار متعدد)' options=approval_status_options selected_items=selected_approval_status_items selected_values=selected_approval_statuses placeholder='اختر حالة الاعتماد...' %}
 
             <!-- Payment Status (Multi-select) -->
             {% include 'components/choice_multiselect.html' with component_id='sales_payment_status' field_name='payment_status' label='حالة السداد التجارية (اختيار متعدد)' options=payment_status_options selected_items=selected_payment_status_items selected_values=selected_payment_statuses placeholder='اختر حالة السداد...' %}

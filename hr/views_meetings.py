@@ -61,12 +61,26 @@ def hr_dashboard(request):
         request.user, 'meeting', 'view'
     ).order_by('meeting_date', 'start_time')
 
+    pending_leaves_top = list(pending_leaves[:10])
+    can_approve_leaves = has_perm_or_admin(request.user, 'hr:leaves/approve')
+    if can_approve_leaves and pending_leaves_top:
+        manage_lr_ids = set(
+            get_scoped_queryset(
+                LeaveRequest.objects.filter(pk__in=[lr.pk for lr in pending_leaves_top]),
+                request.user, 'leaverequest', 'manage',
+            ).values_list('pk', flat=True)
+        )
+    else:
+        manage_lr_ids = set()
+    for lr in pending_leaves_top:
+        lr.can_approve_row = bool(can_approve_leaves and lr.pk in manage_lr_ids)
+
     return render(request, 'hr/dashboard.html', {
         'today': today,
         'active_emps_count': active_emps_count,
         'on_leave_today': on_leave_today[:10],
         'on_leave_today_count': on_leave_today.count(),
-        'pending_leaves': pending_leaves[:10],
+        'pending_leaves': pending_leaves_top,
         'pending_leaves_count': pending_leaves.count(),
         'att_stats': att_stats,
         'pending_exceptions': scoped_excs[:10],
@@ -74,7 +88,7 @@ def hr_dashboard(request):
         'upcoming_meetings': scoped_meetings[:10],
         'upcoming_meetings_count': scoped_meetings.count(),
         'can_manage_meetings': has_perm_or_admin(request.user, 'hr:meetings/manage'),
-        'can_approve_leaves': has_perm_or_admin(request.user, 'hr:leaves/approve'),
+        'can_approve_leaves': can_approve_leaves,
         'can_approve_exceptions': has_perm_or_admin(request.user, 'hr:attendance/approve_exception'),
     })
 

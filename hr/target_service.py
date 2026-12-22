@@ -168,17 +168,15 @@ class TargetIncentiveService:
             if emp.user_id:
                 user_ids.append(emp.user_id)
 
-        # Two single-pass SQL aggregations (zero N+1)
+        # Two single-pass SQL aggregations scoped strictly by eligible HR employees' user_ids
+        # (HR Managers with hr:targets/view do NOT need sales module view scope to calculate HR incentives)
         orders_map: Dict[int, Dict] = {}
         returns_map: Dict[int, Decimal] = {}
         if user_ids:
-            so_qs = get_scoped_queryset(
-                SalesOrder.objects.exclude(status__in=['cancelled', 'rejected']).filter(
-                    order_date__gte=period_start,
-                    order_date__lte=period_end,
-                    created_by_id__in=user_ids,
-                ),
-                user, 'salesorder', 'view'
+            so_qs = SalesOrder.objects.exclude(status__in=['cancelled', 'rejected']).filter(
+                order_date__gte=period_start,
+                order_date__lte=period_end,
+                created_by_id__in=user_ids,
             )
             for row in so_qs.values('created_by_id').annotate(cnt=Count('id'), gross=Sum('grand_total')):
                 orders_map[row['created_by_id']] = {
@@ -186,15 +184,14 @@ class TargetIncentiveService:
                     'gross': _q2(row['gross']),
                 }
 
-            ret_qs = get_scoped_queryset(
+            ret_qs = (
                 SalesReturnOrder.objects.filter(
                     SalesOrder.eligible_return_q(),
                     order_date__gte=period_start,
                     order_date__lte=period_end,
-                ).annotate(attr_user_id=Coalesce('sales_order__created_by_id', 'created_by_id')).filter(
-                    attr_user_id__in=user_ids
-                ),
-                user, 'salesreturnorder', 'view'
+                )
+                .annotate(attr_user_id=Coalesce('sales_order__created_by_id', 'created_by_id'))
+                .filter(attr_user_id__in=user_ids)
             )
             for row in ret_qs.values('attr_user_id').annotate(ret_total=Sum('grand_total')):
                 returns_map[row['attr_user_id']] = _q2(row['ret_total'])
@@ -280,6 +277,17 @@ class TargetIncentiveService:
         if not employee_ids:
             raise ValidationError("يرجى اختيار موظف واحد على الأقل.")
 
+        from hr.models import PayrollRun
+        finalized_run = PayrollRun.objects.filter(
+            year=payroll_year,
+            month=payroll_month,
+            status__in=('approved', 'partially_paid', 'paid'),
+        ).first()
+        if finalized_run:
+            raise ValidationError(
+                f"كشف مرتبات {payroll_year}-{payroll_month:02d} ({finalized_run.run_code}) معتمد/مصروف بالفعل ولا يمكن إضافة حوافز إليه. يرجى اختيار شهر مرتب مفتوح."
+            )
+
         calc = cls.calculate_achievements(
             actor,
             period_start=period_start,
@@ -305,20 +313,20 @@ class TargetIncentiveService:
                 skipped_msgs.append(f"{emp.full_name}: لم يحقق الهدف المطلوب.")
                 continue
 
-            # Row-locked duplicate-payout guard
+            # Row-locked overlapping-period duplicate-payout guard
             dup = (
                 EmployeeIncentiveAward.objects.select_for_update()
                 .filter(
                     employee=emp,
                     target_rule=rule,
-                    period_start=period_start,
-                    period_end=period_end,
+                    period_start__lte=period_end,
+                    period_end__gte=period_start,
                 )
                 .exclude(status='cancelled')
                 .exists()
             )
             if dup:
-                skipped_msgs.append(f"{emp.full_name}: تم صرف/اعتماد حافز هذه الفترة مسبقاً.")
+                skipped_msgs.append(f"{emp.full_name}: تم صرف/اعتماد حافز لفترة متداخلة مسبقاً.")
                 continue
 
             eff_role = emp.role or (emp.user.role if emp.user_id else None)

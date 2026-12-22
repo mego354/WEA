@@ -26,7 +26,7 @@ Domain Mutation (Sales / Purchases / Treasury / Inventory / Activities / Contact
 
 | Layer | Current Status | Where It Lives |
 |---|---|---|
-| Arabic message formatting (106 events across 12 modules) & `route_key` routing | **Implemented & Tested** | `notifications/formatters.py`, `hooks.py`, `signals.py` |
+| Arabic message formatting (114 events across 12 modules) & `route_key` routing | **Implemented & Tested** | `notifications/formatters.py`, `hooks.py`, `signals.py` |
 | Persistent inbox, 4-layer DataScope/RBAC, `/api/v1/notifications/*` | **Implemented & Tested** | `notifications/models.py`, `services.py`, `views.py` |
 | Device registration, `device_uid` token rotation & logout unregister | **Implemented & Tested** | `notifications/views.py`, `accounts/views.py`, `static/js/notifications_client.js` |
 | FCM HTTP v1 backend sender & delivery diagnostics | **Implemented & Tested** (requires live Firebase credentials in server env) | `notifications/fcm_provider.py`, `notifications/channels.py` |
@@ -224,7 +224,7 @@ All keys inside `message.data` are strictly strings (FCM HTTP v1 requirement):
 
 ## 6. How Django Generates Notifications
 
-1. **Event Registry (`notifications/registry.py`):** Catalogs all **106 events across 12 modules** (`sales`, `purchases`, `treasury`, `inventory`, `activities`, `contacts`, `catalog`, `accounts`, `master_data`, `reports`, `notifications`, `hr` — including 29 `hr.*` events and `hr.adjustment_*` covering penalties, rewards, and `بدل` allowances) with `required_permission`, optional `approval_permission`, `default_severity`, and `default_delivery_mode`. All notification views and JSON APIs require `notifications:notifications/view`.
+1. **Event Registry (`notifications/registry.py`):** Catalogs all **111 events across 12 modules** (`sales`, `purchases`, `treasury`, `inventory`, `activities`, `contacts`, `catalog`, `accounts`, `master_data`, `reports`, `notifications`, `hr` — including 34 `hr.*` events and `hr.adjustment_*` covering penalties, rewards, and `بدل` allowances) with `required_permission`, optional `approval_permission`, `default_severity`, and `default_delivery_mode`. All notification views and JSON APIs require `notifications:notifications/view`.
 2. **Arabic Formatter (`notifications/formatters.py`):** `build_arabic_notification()` formats clear, contextual Arabic `title` + `body` (currency `ج.م`, localized statuses, actor name, document number, next action) and assigns a canonical `route_key`.
 3. **Emission Entry Points:**
    - `notifications/hooks.py` (`post_save` on `SecurityAuditLog`) for audited business actions.
@@ -271,7 +271,7 @@ Because the Capacitor app loads `https://projecting.pythonanywhere.com` directly
 
 ## 10. Destination Mapping (`route_key` → Internal Screen)
 
-All **106 events** map via `notifications/formatters.py` (`DESTINATION_ROUTES` & `EVENT_DEFAULT_ROUTE_KEY`):
+All **111 events** map via `notifications/formatters.py` (`DESTINATION_ROUTES` & `EVENT_DEFAULT_ROUTE_KEY`):
 
 - **Sales:** `sales.order_detail` (`/sales/<pk>/`), `sales.orders_list`, `sales.return_detail`, `sales.returns_list`, `sales.collections_list`, `sales.customer_transactions` (`/sales/customer-transactions/?customer_id=<id>`).
 - **Purchases:** `purchases.order_detail` (`/purchases/<pk>/`), `purchases.orders_list`, `purchases.return_detail`, `purchases.returns_list`.

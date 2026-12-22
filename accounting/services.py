@@ -921,7 +921,15 @@ class RevenueService:
 
     @classmethod
     @transaction.atomic
-    def reverse_revenue(cls, voucher: RevenueVoucher, user, reason: str = '', request=None, reversal_date: date = None) -> RevenueVoucher:
+    def reverse_revenue(
+        cls,
+        voucher: RevenueVoucher,
+        user,
+        reason: str = '',
+        request=None,
+        reversal_date: date = None,
+        allow_negative_vault_balance: bool = False,
+    ) -> RevenueVoucher:
         voucher = RevenueVoucher.objects.select_for_update().get(pk=voucher.pk)
         if voucher.status != 'posted':
             raise ValidationError("يمكن عكس سندات الإيرادات المرحّلة فقط.")
@@ -929,8 +937,7 @@ class RevenueService:
         FiscalPeriodService.assert_period_open(rev_date)
 
         vault = Vault.objects.select_for_update().get(pk=voucher.vault_id)
-        if vault.current_balance < voucher.amount:
-            raise ValidationError("رصيد الخزنة لا يكفي لعكس سند الإيراد.")
+        ExpenseService._validate_vault_balance(vault, voucher.amount, user, allow_negative_vault_balance)
         prev_bal = vault.current_balance
         vault.current_balance = _q2(prev_bal - voucher.amount)
         vault.save(update_fields=['current_balance'])

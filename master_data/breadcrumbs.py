@@ -50,22 +50,11 @@ TAB_LABELS = {
     'accounting_settings': {
         'categories': 'فئات المصروفات',
     },
-    'accounting_statements': {
-        'pnl': 'الأرباح والخسائر',
-        'annual_summary': 'الملخص السنوي',
-        'trial_balance': 'ميزان المراجعة',
-        'balance_sheet': 'الميزانية العمومية',
-        'cash_flow': 'التدفقات النقدية',
-        'reconciliation': 'مطابقة الأستاذ المساعد',
-    },
     'agenda': {
         'todos': 'المهام',
     },
     'contact_classifications_settings': {
         'account_type': 'أنواع الحسابات',
-    },
-    'expenses_settings': {
-        'visit': 'مصروفات الزيارات',
     },
 }
 

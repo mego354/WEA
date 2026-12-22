@@ -27,10 +27,48 @@ from hr.models import (
 from treasury.models import Vault, VaultTransaction
 
 TWO_DP = Decimal('0.01')
+VAULT_BALANCE_EXCEEDING_PERM = 'treasury:payments/allow_vault_balance_exceeding'
 
 
 def _q2(val) -> Decimal:
     return Decimal(str(val or '0')).quantize(TWO_DP, rounding=ROUND_HALF_UP)
+
+
+def _validate_hr_vault_balance(
+    vault_locked: Vault,
+    amount: Decimal,
+    actor,
+    allow_negative_vault_balance: bool,
+    error_message: str,
+) -> bool:
+    """
+    Checks vault balance under row lock. Exceeding balance is strictly rejected unless BOTH:
+    - caller explicitly opts in via allow_negative_vault_balance=True, AND
+    - actor holds the explicit Role Settings permission
+      'treasury:payments/allow_vault_balance_exceeding' (no SuperAdmin auto-bypass).
+    Returns True if this operation will exceed the current vault balance.
+    """
+    vault_balance_exceeded = vault_locked.current_balance < amount
+    if vault_balance_exceeded:
+        from accounts.permissions import has_explicit_role_permission
+        if not (
+            allow_negative_vault_balance
+            and has_explicit_role_permission(actor, VAULT_BALANCE_EXCEEDING_PERM)
+        ):
+            raise ValidationError(error_message)
+    return vault_balance_exceeded
+
+
+def _vault_overdraft_audit_meta(prev_bal: Decimal, new_bal: Decimal, exceeded: bool) -> dict:
+    if not exceeded:
+        return {}
+    return {
+        'previous_vault_balance': str(_q2(prev_bal)),
+        'new_vault_balance': str(_q2(new_bal)),
+        'vault_balance_exceeded': True,
+        'overdraft_amount': str(_q2(abs(new_bal))) if new_bal < Decimal('0.00') else '0.00',
+        'override_permission_used': VAULT_BALANCE_EXCEEDING_PERM,
+    }
 
 
 def _next_seq_number(model_cls, field_name: str, prefix: str) -> str:
@@ -299,6 +337,9 @@ class EmployeeAdvanceService:
         adv.cancelled_at = timezone.now()
         adv.decision_notes = (reason or 'إلغاء قبل الصرف').strip()
         adv.save(update_fields=['status', 'cancelled_by', 'cancelled_at', 'decision_notes'])
+        # Auto-sync any draft payroll runs for this employee so stale advance deductions are cleared
+        for dr in PayrollRun.objects.select_for_update().filter(status='draft', entries__employee=adv.employee).distinct():
+            PayrollService.sync_draft_run(dr, actor=actor, request=request)
         AuditLogService.log(
             action_type='ADVANCE_CANCELLED',
             module='hr',
@@ -595,6 +636,13 @@ class EmployeeAdvanceService:
             description=f"عكس صرف سلفة {adv.advance_number} للموظف {adv.employee.full_name} بمبلغ {adv.amount:,.2f} ج.م",
             request=request,
         )
+        cls._emit_advance_notification(
+            'hr.advance_reversed',
+            adv,
+            actor,
+            title=f"تم عكس صرف السلفة ({adv.advance_number})",
+            body=f"تم عكس صرف سلفة بقيمة {adv.amount:,.2f} ج.م للموظف {adv.employee.full_name}.",
+        )
         return adv
 
     @classmethod
@@ -606,6 +654,7 @@ class EmployeeAdvanceService:
         vault: Vault,
         actor,
         disburse_date: date = None,
+        allow_negative_vault_balance: bool = False,
         request=None,
     ) -> EmployeeAdvance:
         adv = EmployeeAdvance.objects.select_for_update().select_related('employee').get(pk=advance.pk)
@@ -623,10 +672,13 @@ class EmployeeAdvanceService:
         vault = Vault.objects.select_for_update().get(pk=vault.pk)
         if not vault.is_active:
             raise ValidationError("الخزنة المختارة غير مفعلة.")
-        if vault.current_balance < adv.amount:
-            raise ValidationError(
-                f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} ج.م) لا يكفي لصرف السلفة ({adv.amount:,.2f} ج.م)."
-            )
+        vault_exceeded = _validate_hr_vault_balance(
+            vault,
+            adv.amount,
+            actor,
+            allow_negative_vault_balance,
+            f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} ج.م) لا يكفي لصرف السلفة ({adv.amount:,.2f} ج.م).",
+        )
 
         prev_bal = vault.current_balance
         vault.current_balance = _q2(prev_bal - adv.amount)
@@ -642,6 +694,11 @@ class EmployeeAdvanceService:
             description=f"صرف سلفة موظف {adv.advance_number} - {adv.employee.full_name}",
             created_by=actor,
         )
+        if disburse_date and disburse_date != timezone.localdate():
+            from datetime import datetime as _dt, time as _time
+            anchored_dt = timezone.make_aware(_dt.combine(disburse_date, _time(12, 0)), timezone.get_current_timezone())
+            VaultTransaction.objects.filter(pk=vtx.pk).update(created_at=anchored_dt)
+            vtx.created_at = anchored_dt
 
         settings_obj = AccountingPostingService.get_settings()
         je = None
@@ -690,8 +747,19 @@ class EmployeeAdvanceService:
             actor=actor,
             record_id=adv.pk,
             record_name=adv.advance_number,
-            new_values={'vault': vault.name, 'amount': str(adv.amount), 'journal': je.entry_number if je else None},
-            description=f"اعتماد وصرف سلفة {adv.advance_number} للموظف {adv.employee.full_name}",
+            new_values={
+                'vault': vault.name,
+                'amount': str(adv.amount),
+                'journal': je.entry_number if je else None,
+                **_vault_overdraft_audit_meta(prev_bal, vault.current_balance, vault_exceeded),
+            },
+            description=(
+                f"اعتماد وصرف سلفة {adv.advance_number} للموظف {adv.employee.full_name}"
+                + (
+                    f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_bal:,.2f} إلى {vault.current_balance:,.2f} ج.م]"
+                    if vault_exceeded else ""
+                )
+            ),
             request=request,
         )
         cls._emit_advance_notification(
@@ -719,6 +787,8 @@ class EmployeeAdvanceService:
         adv = EmployeeAdvance.objects.select_for_update().select_related('employee').get(pk=advance.pk)
         if actor and not can_user_access_object(actor, adv, 'manage'):
             raise ValidationError("السلفة خارج نطاق الصلاحيات الخاص بك.")
+        if adv.payout_mode != 'vault_disbursement':
+            raise ValidationError("سلف الخصم من المرتب فقط لا تقبل السداد النقدي بالخزنة؛ يتم تسويتها عبر كشف المرتبات فقط.")
         if adv.status not in ('disbursed', 'partially_repaid'):
             raise ValidationError("لا يمكن سداد سلفة غير مصروفة أو مسددة بالكامل.")
         amount = _q2(amount)
@@ -800,6 +870,131 @@ class EmployeeAdvanceService:
             description=f"سداد نقدي لسلفة {adv.advance_number} للموظف {adv.employee.full_name} بمبلغ {amount:,.2f} ج.م",
             request=request,
         )
+        cls._emit_advance_notification(
+            'hr.advance_repaid',
+            adv,
+            actor,
+            title=f"تم تسجيل سداد نقدي للسلفة ({adv.advance_number})",
+            body=f"تم تحصيل سداد نقدي بمبلغ {amount:,.2f} ج.م لسلفة {adv.employee.full_name} في ({vault.name}). المتبقي: {adv.remaining_amount:,.2f} ج.م.",
+        )
+        return adv
+
+    @classmethod
+    @transaction.atomic
+    def reverse_cash_repayment(
+        cls,
+        advance: EmployeeAdvance,
+        *,
+        vault_tx_id: int,
+        actor,
+        reason: str = '',
+        reversal_date: date = None,
+        allow_negative_vault_balance: bool = False,
+        request=None,
+    ) -> EmployeeAdvance:
+        """Atomically reverse an erroneous cash repayment on a vault-disbursed advance."""
+        if not (has_perm_or_admin(actor, 'hr:advances/disburse') and has_perm_or_admin(actor, 'hr:payroll/reverse')):
+            raise ValidationError("عكس سداد السلفة يتطلب صلاحية صرف السلف وصلاحية عكس المرتبات.")
+        adv = EmployeeAdvance.objects.select_for_update().select_related('employee').get(pk=advance.pk)
+        if actor and not can_user_access_object(actor, adv, 'manage'):
+            raise ValidationError("السلفة خارج نطاق الصلاحيات الخاص بك.")
+        if adv.payout_mode != 'vault_disbursement':
+            raise ValidationError("لا يوجد سداد نقدي لعكسه على سلف الخصم من المرتب فقط.")
+
+        orig_tx = VaultTransaction.objects.select_for_update().select_related('vault').filter(
+            pk=vault_tx_id,
+            reference_type='employee_advance_repayment',
+            reference_id=adv.pk,
+            transaction_type='inflow',
+            is_reversed=False,
+        ).first()
+        if not orig_tx:
+            raise ValidationError("حركة السداد النقدي غير موجودة أو تم عكسها مسبقاً.")
+
+        rev_date = reversal_date or timezone.localdate()
+        FiscalPeriodService.assert_period_open(rev_date)
+        amt = _q2(orig_tx.amount)
+
+        vault = Vault.objects.select_for_update().get(pk=orig_tx.vault_id)
+        _validate_hr_vault_balance(
+            vault,
+            amt,
+            actor,
+            allow_negative_vault_balance,
+            f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} ج.م) لا يكفي لعكس حركة السداد ({amt:,.2f} ج.م).",
+        )
+
+        prev_bal = vault.current_balance
+        vault.current_balance = _q2(prev_bal - amt)
+        vault.save(update_fields=['current_balance'])
+        rev_vtx = VaultTransaction.objects.create(
+            vault=vault,
+            transaction_type='outflow',
+            previous_balance=prev_bal,
+            amount=amt,
+            running_balance=vault.current_balance,
+            reference_type='employee_advance_repayment_reversal',
+            reference_id=adv.pk,
+            description=f"عكس سداد نقدي لسلفة {adv.advance_number} - {adv.employee.full_name} ({reason or 'تصحيح'})",
+            created_by=actor,
+        )
+        orig_tx.is_reversed = True
+        orig_tx.save(update_fields=['is_reversed'])
+
+        from accounting.models import JournalEntry
+        orig_je = JournalEntry.objects.filter(
+            source_event_key=f"employee_advance:repay:{adv.pk}:{orig_tx.pk}",
+            status='posted',
+        ).first()
+        if orig_je:
+            AccountingPostingService.reverse_journal_entry(
+                orig_je,
+                user=actor,
+                reason=reason or f"عكس سداد نقدي لسلفة {adv.advance_number}",
+                reversal_date=rev_date,
+                source_event_key=f"employee_advance:repay_reverse:{adv.pk}:{orig_tx.pk}",
+                request=request,
+            )
+
+        # Roll back cash-repaid installments LIFO (never touching payroll-deducted installments)
+        rem_rollback = amt
+        for inst in adv.installments.select_for_update().filter(
+            status__in=('paid_cash', 'pending'),
+            paid_amount__gt=Decimal('0.00'),
+            payroll_entry__isnull=True,
+        ).order_by('-year', '-month', '-id'):
+            if rem_rollback <= Decimal('0.00'):
+                break
+            take = min(_q2(inst.paid_amount), rem_rollback)
+            inst.paid_amount = _q2(inst.paid_amount - take)
+            if inst.paid_amount < inst.scheduled_amount:
+                inst.status = 'pending'
+            inst.save(update_fields=['paid_amount', 'status'])
+            rem_rollback = _q2(rem_rollback - take)
+
+        adv.repaid_amount = max(Decimal('0.00'), _q2(adv.repaid_amount - amt))
+        adv.remaining_amount = _q2(adv.amount - adv.repaid_amount)
+        adv.status = 'disbursed' if adv.repaid_amount == Decimal('0.00') else 'partially_repaid'
+        adv.save(update_fields=['repaid_amount', 'remaining_amount', 'status'])
+
+        AuditLogService.log(
+            action_type='ADVANCE_REPAYMENT_REVERSED',
+            module='hr',
+            actor=actor,
+            record_id=adv.pk,
+            record_name=adv.advance_number,
+            new_values={'reversed_tx_id': orig_tx.pk, 'reversal_vtx_id': rev_vtx.pk, 'amount': str(amt), 'remaining_amount': str(adv.remaining_amount)},
+            reason=reason,
+            description=f"عكس سداد نقدي لسلفة {adv.advance_number} بمبلغ {amt:,.2f} ج.م",
+            request=request,
+        )
+        cls._emit_advance_notification(
+            'hr.advance_reversed',
+            adv,
+            actor,
+            title=f"تم عكس سداد نقدي للسلفة ({adv.advance_number})",
+            body=f"تم عكس سداد نقدي بقيمة {amt:,.2f} ج.م لسلفة {adv.employee.full_name}.",
+        )
         return adv
 
 
@@ -834,10 +1029,14 @@ class PayrollService:
         if PayrollRun.objects.select_for_update().filter(year=year, month=month).exclude(status='reversed').exists():
             raise ValidationError(f"يوجد كشف مرتبات مسجل بالفعل لشهر {year}-{month:02d}.")
 
-        last_day = calendar.monthrange(year, month)[1]
-        p_start = date(year, month, 1)
-        p_end = date(year, month, last_day)
+        from hr.period_service import WorkingPeriodService
+        period_info = WorkingPeriodService.get_period_bounds_for_new_run(year, month)
+        p_start = period_info['period_start']
+        p_end = period_info['period_end']
         fiscal_period = FiscalPeriodService.assert_period_open(p_end)
+        combined_notes = (notes or '').strip()
+        if period_info['is_transition'] and period_info['transition_note']:
+            combined_notes = f"{combined_notes}\n{period_info['transition_note']}".strip()
 
         base_code = f"PAY-{year}-{month:02d}"
         run_code = base_code
@@ -854,41 +1053,53 @@ class PayrollService:
             period_end=p_end,
             fiscal_period=fiscal_period,
             status='draft',
-            notes=notes,
+            notes=combined_notes,
             created_by=actor,
         )
 
-        # Eligible employees: active or on_leave hired on or before period_end
-        employees = Employee.objects.filter(
-            employment_status__in=('active', 'on_leave'),
-            hiring_date__lte=p_end,
-        ).select_related('user').order_by('employee_code')
+        # Eligible employees: active/on_leave as of period_end (honoring EmployeeStatusHistory for historical months!)
+        from hr.models import EmployeeSalaryHistory, EmployeeStatusHistory
+        candidate_emps = list(
+            Employee.objects.filter(hiring_date__lte=p_end).select_related('user').order_by('employee_code')
+        )
+        employees = []
+        for emp in candidate_emps:
+            if emp.employment_status in ('active', 'on_leave'):
+                employees.append(emp)
+            else:
+                # Historical check: was this employee active/on_leave during [p_start, p_end] before terminating after p_start?
+                last_hist = (
+                    EmployeeStatusHistory.objects.filter(employee=emp, effective_date__lte=p_end)
+                    .order_by('-effective_date', '-id')
+                    .first()
+                )
+                if last_hist and last_hist.new_status in ('active', 'on_leave'):
+                    employees.append(emp)
+                elif last_hist and last_hist.new_status in ('resigned', 'dismissed') and last_hist.effective_date > p_start and last_hist.previous_status in ('active', 'on_leave'):
+                    employees.append(emp)
 
         for emp in employees:
-            # Due advance installments for this year/month (both vault-disbursed and approved payroll-only advances)
-            due_adv = (
-                EmployeeAdvanceInstallment.objects.filter(
-                    advance__employee=emp,
-                    year=year,
-                    month=month,
-                    status='pending',
-                )
-                .filter(
-                    Q(advance__payout_mode='vault_disbursement', advance__status__in=('disbursed', 'partially_repaid'))
-                    | Q(advance__payout_mode='payroll_only', advance__status__in=('approved', 'partially_repaid'))
-                )
-                .aggregate(t=Sum('scheduled_amount'))['t']
-                or Decimal('0.00')
+            # Resolve historical basic_salary & default_allowances as of period_end (fallback to live values)
+            hist_sal = (
+                EmployeeSalaryHistory.objects.filter(employee=emp, effective_date__lte=p_end)
+                .order_by('-effective_date', '-id')
+                .first()
             )
+            eff_basic = _q2(hist_sal.new_basic_salary) if hist_sal else _q2(emp.basic_salary)
+            eff_fixed_allowances = _q2(hist_sal.new_allowances) if hist_sal else _q2(emp.default_allowances)
 
-            # Approved Penalties, Rewards & Allowances for this payroll month (unlinked)
+            # Due advance installments: remaining (scheduled - paid) for current AND overdue prior months, capped at remaining_amount
+            due_adv = cls._compute_due_advance_for_employee(emp, year, month)
+
+            # Approved Penalties, Rewards & Allowances targeting this payroll month (unlinked)
             period_adjs = list(
                 EmployeeAdjustment.objects.select_for_update().filter(
                     employee=emp,
                     status='approved',
                     payroll_entry__isnull=True,
-                    effective_date__gte=p_start,
-                    effective_date__lte=p_end,
+                ).filter(
+                    Q(target_payroll_year=year, target_payroll_month=month)
+                    | Q(target_payroll_year__isnull=True, effective_date__gte=p_start, effective_date__lte=p_end)
                 )
             )
             rewards_amt = sum((a.amount for a in period_adjs if a.adjustment_type == 'reward'), Decimal('0.00'))
@@ -907,24 +1118,10 @@ class PayrollService:
             )
             incentives_amt = sum((aw.incentive_amount for aw in period_awards), Decimal('0.00'))
 
-            # Attendance & unpaid leave transparent snapshot (strictly clipped to payroll period)
-            att_summary = AttendanceService.get_monthly_summary(emp, year, month)
-            from hr.leave_service import LeaveService
-            unpaid_lrs = LeaveRequest.objects.filter(
-                employee=emp,
-                status='approved',
-                leave_type__is_paid=False,
-                start_date__lte=p_end,
-                end_date__gte=p_start,
+            # Attendance & unpaid leave transparent snapshot (strictly clipped & deduplicated per date)
+            att_summary, unpaid_days, dedup_absent_days, unpaid_ded = cls._compute_attendance_and_unpaid_leave(
+                emp, year, month, p_start, p_end, eff_basic
             )
-            unpaid_days = Decimal('0.0')
-            for ulr in unpaid_lrs:
-                clipped_start = max(ulr.start_date, p_start)
-                clipped_end = min(ulr.end_date, p_end)
-                if clipped_end >= clipped_start:
-                    unpaid_days += LeaveService.calculate_working_days(clipped_start, clipped_end)
-            daily_rate = _q2(emp.basic_salary / Decimal('30')) if emp.basic_salary > 0 else Decimal('0.00')
-            unpaid_ded = _q2(daily_rate * (unpaid_days + Decimal(att_summary['absent_days'])))
 
             # Link rep custody vault if exists (does not auto-deduct without HR/Finance confirmation, shows live balance)
             custody_vault = None
@@ -939,10 +1136,10 @@ class PayrollService:
             entry = PayrollEntry(
                 payroll_run=run,
                 employee=emp,
-                basic_salary=emp.basic_salary,
-                fixed_allowances_amount=_q2(emp.default_allowances),
+                basic_salary=eff_basic,
+                fixed_allowances_amount=eff_fixed_allowances,
                 allowance_adjustments_amount=_q2(allowances_adj_amt),
-                allowances=_q2(emp.default_allowances + allowances_adj_amt),
+                allowances=_q2(eff_fixed_allowances + allowances_adj_amt),
                 overtime=Decimal('0.00'),
                 rewards_amount=_q2(rewards_amt),
                 target_incentives_amount=_q2(incentives_amt),
@@ -962,7 +1159,7 @@ class PayrollService:
                 branch_snapshot_id=emp.assigned_branch_id,
                 role_snapshot_id=eff_role_id,
                 unpaid_leave_days=unpaid_days,
-                absent_days=att_summary['absent_days'],
+                absent_days=dedup_absent_days,
                 overtime_minutes=att_summary['total_overtime_minutes'],
             )
             entry.recalculate_totals()
@@ -993,23 +1190,140 @@ class PayrollService:
         return run
 
     @classmethod
+    def _compute_due_advance_for_employee(cls, emp: Employee, year: int, month: int) -> Decimal:
+        """
+        Compute remaining due advance installments for (year, month) PLUS any overdue
+        unpaid prior-month installments, using (scheduled_amount - paid_amount) and strictly
+        capped at each advance's live remaining_amount so partial cash repayments never over-deduct.
+        """
+        insts = list(
+            EmployeeAdvanceInstallment.objects.select_related('advance').filter(
+                advance__employee=emp,
+                status='pending',
+            )
+            .filter(Q(year__lt=year) | Q(year=year, month__lte=month))
+            .filter(
+                Q(advance__payout_mode='vault_disbursement', advance__status__in=('disbursed', 'partially_repaid'))
+                | Q(advance__payout_mode='payroll_only', advance__status__in=('approved', 'partially_repaid'))
+            )
+        )
+        # Exclude prior-month installments that belong to another currently open DRAFT PayrollRun for this employee
+        # (so two concurrent drafts don't double-count the earlier month's installment), while carrying forward
+        # any truly overdue installments from skipped or already-finalized prior months!
+        other_draft_periods = set(
+            PayrollEntry.objects.filter(
+                employee=emp,
+                payroll_run__status='draft',
+            )
+            .exclude(payroll_run__year=year, payroll_run__month=month)
+            .values_list('payroll_run__year', 'payroll_run__month')
+        )
+        by_adv = {}
+        adv_cap = {}
+        for inst in insts:
+            if (inst.year, inst.month) != (year, month) and (inst.year, inst.month) in other_draft_periods:
+                continue
+            rem = max(Decimal('0.00'), _q2(inst.scheduled_amount - inst.paid_amount))
+            if rem > Decimal('0.00'):
+                by_adv[inst.advance_id] = by_adv.get(inst.advance_id, Decimal('0.00')) + rem
+                adv_cap[inst.advance_id] = max(Decimal('0.00'), _q2(inst.advance.remaining_amount))
+        total = Decimal('0.00')
+        for aid, inst_sum in by_adv.items():
+            total += min(inst_sum, adv_cap.get(aid, Decimal('0.00')))
+        return _q2(total)
+
+    @classmethod
+    def _compute_attendance_and_unpaid_leave(cls, emp: Employee, year: int, month: int, p_start: date, p_end: date, basic_salary: Decimal):
+        """
+        Compute unpaid leave days (passing leave_type + employee so schedule & holiday policy is honored,
+        including half-day leaves) and absent days deduplicated against ALL approved leaves (paid & unpaid)
+        AND against approved automatic absence penalties when `auto_penalty_replace_base_absence_deduction=True`.
+        """
+        from datetime import timedelta as _td
+        from hr.leave_service import LeaveService
+        from hr.models import AttendanceRecord
+
+        att_summary = AttendanceService.get_monthly_summary(emp, year, month, period_start=p_start, period_end=p_end)
+        approved_lrs = list(
+            LeaveRequest.objects.select_related('leave_type').filter(
+                employee=emp,
+                status='approved',
+                start_date__lte=p_end,
+                end_date__gte=p_start,
+            )
+        )
+        unpaid_days = Decimal('0.0')
+        approved_leave_date_set = set()
+        for lr in approved_lrs:
+            clipped_start = max(lr.start_date, p_start)
+            clipped_end = min(lr.end_date, p_end)
+            if clipped_end >= clipped_start:
+                if not lr.leave_type.is_paid:
+                    if getattr(lr, 'is_half_day', False) and lr.start_date == lr.end_date:
+                        unpaid_days += Decimal('0.5')
+                    else:
+                        unpaid_days += LeaveService.calculate_working_days(
+                            clipped_start, clipped_end, leave_type=lr.leave_type, employee=emp
+                        )
+                # Full-day approved leaves (paid OR unpaid) must never double-deduct an absent AttendanceRecord
+                if not getattr(lr, 'is_half_day', False):
+                    cur = clipped_start
+                    while cur <= clipped_end:
+                        approved_leave_date_set.add(cur)
+                        cur += _td(days=1)
+
+        # Deduplicate absent AttendanceRecord dates against approved leaves AND replaced auto-absence penalties
+        hr_cfg = HRSettings.get_settings()
+        replaced_absence_dates = set()
+        if getattr(hr_cfg, 'auto_penalty_replace_base_absence_deduction', True):
+            replaced_absence_dates = set(
+                EmployeeAdjustment.objects.filter(
+                    employee=emp,
+                    is_auto_generated=True,
+                    source_category='attendance_absence',
+                    status__in=('approved', 'applied'),
+                ).filter(
+                    Q(target_payroll_year=year, target_payroll_month=month)
+                    | Q(target_payroll_year__isnull=True, effective_date__gte=p_start, effective_date__lte=p_end)
+                ).values_list('effective_date', flat=True)
+            )
+
+        if (approved_leave_date_set or replaced_absence_dates) and att_summary.get('absent_days', 0) > 0:
+            absent_dates = set(
+                AttendanceRecord.objects.filter(
+                    employee=emp,
+                    work_date__gte=p_start,
+                    work_date__lte=p_end,
+                    status='absent',
+                ).values_list('work_date', flat=True)
+            )
+            dedup_absent_days = len(absent_dates - approved_leave_date_set - replaced_absence_dates)
+        else:
+            dedup_absent_days = int(att_summary.get('absent_days', 0) or 0)
+
+        daily_rate = _q2(basic_salary / Decimal('30')) if basic_salary > 0 else Decimal('0.00')
+        unpaid_ded = _q2(daily_rate * (unpaid_days + Decimal(dedup_absent_days)))
+        return att_summary, unpaid_days, dedup_absent_days, unpaid_ded
+
+    @classmethod
     @transaction.atomic
     def sync_draft_run(cls, run: PayrollRun, *, actor, request=None) -> PayrollRun:
-        """Re-syncs newly approved Adjustments (rewards, allowances, penalties), confirmed Target Incentives, and due Advance Installments into a DRAFT run."""
+        """Re-syncs Adjustments, confirmed Target Incentives, remaining Advance Installments, and Attendance/Unpaid Leaves into a DRAFT run while preserving manual overrides."""
         run = PayrollRun.objects.select_for_update().get(pk=run.pk)
         if run.status != 'draft':
             raise ValidationError("يمكن تحديث المسودة فقط قبل اعتماد كشف المرتبات.")
 
         for entry in run.entries.select_for_update().select_related('employee'):
             emp = entry.employee
-            # Attach any newly approved unlinked adjustments for this month
+            # Attach any newly approved unlinked adjustments targeting this month
             new_adjs = list(
                 EmployeeAdjustment.objects.select_for_update().filter(
                     employee=emp,
                     status='approved',
                     payroll_entry__isnull=True,
-                    effective_date__gte=run.period_start,
-                    effective_date__lte=run.period_end,
+                ).filter(
+                    Q(target_payroll_year=run.year, target_payroll_month=run.month)
+                    | Q(target_payroll_year__isnull=True, effective_date__gte=run.period_start, effective_date__lte=run.period_end)
                 )
             )
             if new_adjs:
@@ -1036,22 +1350,18 @@ class PayrollService:
             all_awards = list(entry.incentive_awards.filter(status='confirmed'))
             entry.target_incentives_amount = _q2(sum((aw.incentive_amount for aw in all_awards), Decimal('0.00')))
 
-            # Refresh due advance installments
-            due_adv = (
-                EmployeeAdvanceInstallment.objects.filter(
-                    advance__employee=emp,
-                    year=run.year,
-                    month=run.month,
-                    status='pending',
-                )
-                .filter(
-                    Q(advance__payout_mode='vault_disbursement', advance__status__in=('disbursed', 'partially_repaid'))
-                    | Q(advance__payout_mode='payroll_only', advance__status__in=('approved', 'partially_repaid'))
-                )
-                .aggregate(t=Sum('scheduled_amount'))['t']
-                or Decimal('0.00')
+            # Refresh attendance & unpaid leave deductions (deduplicated)
+            _att_sum, unpaid_days, dedup_absent_days, unpaid_ded = cls._compute_attendance_and_unpaid_leave(
+                emp, run.year, run.month, run.period_start, run.period_end, entry.basic_salary
             )
-            entry.advance_deduction = _q2(due_adv)
+            entry.unpaid_leave_days = unpaid_days
+            entry.absent_days = dedup_absent_days
+            entry.absence_unpaid_deduction_amount = unpaid_ded
+
+            # Refresh remaining due advance installments ONLY when HR has not manually overridden advance_deduction
+            if not entry.manual_advance_override:
+                entry.advance_deduction = cls._compute_due_advance_for_employee(emp, run.year, run.month)
+
             entry.allowances = _q2((entry.fixed_allowances_amount or Decimal('0.00')) + entry.allowance_adjustments_amount)
             entry.incentives_bonuses = _q2(entry.rewards_amount + entry.target_incentives_amount + entry.manual_bonuses_amount)
             entry.other_deductions = _q2(entry.penalties_amount + entry.absence_unpaid_deduction_amount + entry.manual_deductions_amount)
@@ -1066,10 +1376,63 @@ class PayrollService:
             record_id=run.pk,
             record_name=run.run_code,
             new_values={'total_gross': str(run.total_gross), 'total_net': str(run.total_net)},
-            description=f"مزامنة مسودة كشف المرتبات {run.run_code} مع أحدث البدلات والجزاءات والمكافآت والحوافز والسلف",
+            description=f"مزامنة مسودة كشف المرتبات {run.run_code} مع أحدث البدلات والجزاءات والمكافآت والحوافز والسلف والحضور",
             request=request,
         )
         return run
+
+    @classmethod
+    @transaction.atomic
+    def add_employee_to_draft_run(cls, run: PayrollRun, employee: Employee, *, actor, request=None) -> PayrollEntry:
+        """Add an eligible employee into an existing DRAFT PayrollRun and sync their components."""
+        run = PayrollRun.objects.select_for_update().get(pk=run.pk)
+        if run.status != 'draft':
+            raise ValidationError("لا يمكن إضافة موظف إلا لكشف مرتبات في حالة مسودة.")
+        if PayrollEntry.objects.filter(payroll_run=run, employee=employee).exists():
+            raise ValidationError(f"الموظف ({employee.full_name}) مدرج بالفعل في هذا الكشف.")
+        from hr.models import EmployeeSalaryHistory
+        hist_sal = (
+            EmployeeSalaryHistory.objects.filter(employee=employee, effective_date__lte=run.period_end)
+            .order_by('-effective_date', '-id')
+            .first()
+        )
+        eff_basic = _q2(hist_sal.new_basic_salary) if hist_sal else _q2(employee.basic_salary)
+        eff_fixed_allowances = _q2(hist_sal.new_allowances) if hist_sal else _q2(employee.default_allowances)
+        custody_vault = None
+        if employee.user_id:
+            custody_vault = (
+                Vault.objects.filter(assigned_user_id=employee.user_id, is_rep_vault=True, is_active=True)
+                .order_by('-current_balance', 'id')
+                .first()
+            )
+        eff_role_id = employee.role_id or (employee.user.role_id if employee.user_id else None)
+        entry = PayrollEntry.objects.create(
+            payroll_run=run,
+            employee=employee,
+            basic_salary=eff_basic,
+            fixed_allowances_amount=eff_fixed_allowances,
+            allowances=eff_fixed_allowances,
+            mobile_deduction=employee.default_mobile_deduction,
+            insurance_deduction=employee.default_insurance_deduction,
+            payout_method=employee.payout_method,
+            payout_reference=f"{employee.payout_bank_name} {employee.payout_account_ref}".strip(),
+            custody_vault=custody_vault,
+            branch_snapshot_id=employee.assigned_branch_id,
+            role_snapshot_id=eff_role_id,
+        )
+        cls.sync_draft_run(run, actor=actor, request=request)
+        entry.refresh_from_db()
+        AuditLogService.log(
+            action_type='PAYROLL_ENTRY_ADDED',
+            module='hr',
+            actor=actor,
+            record_id=entry.pk,
+            record_name=f"{run.run_code}-{employee.employee_code}",
+            new_values={'employee': employee.employee_code, 'net_salary': str(entry.net_salary)},
+            description=f"إضافة الموظف {employee.full_name} إلى مسودة كشف المرتبات {run.run_code}",
+            request=request,
+        )
+        return entry
 
     @classmethod
     @transaction.atomic
@@ -1111,6 +1474,8 @@ class PayrollService:
         if 'other_deductions' in updates:
             auto_ded = _q2((entry.penalties_amount or Decimal('0.00')) + (entry.absence_unpaid_deduction_amount or Decimal('0.00')))
             entry.manual_deductions_amount = max(Decimal('0.00'), _q2(entry.other_deductions - auto_ded))
+        if 'advance_deduction' in updates:
+            entry.manual_advance_override = True
 
         entry.recalculate_totals()
         if entry.net_salary < 0:
@@ -1139,7 +1504,14 @@ class PayrollService:
 
     @classmethod
     @transaction.atomic
-    def approve_payroll_run(cls, run: PayrollRun, *, actor, request=None) -> PayrollRun:
+    def approve_payroll_run(
+        cls,
+        run: PayrollRun,
+        *,
+        actor,
+        allow_negative_vault_balance: bool = False,
+        request=None,
+    ) -> PayrollRun:
         """
         Approved Q3 Gross-Accrual Accounting Treatment:
         - DR 6100 Salaries Expense = SUM(Gross H - Other Deductions K)
@@ -1190,10 +1562,13 @@ class PayrollService:
                 vault = Vault.objects.select_for_update().get(pk=vault.pk)
                 if not vault.is_active:
                     raise ValidationError(f"خزنة عهدة المندوب ({vault.name}) غير مفعلة.")
-                if vault.current_balance < entry.collection_custody_deduction:
-                    raise ValidationError(
-                        f"رصيد عهدة المندوب ({vault.name}: {vault.current_balance:,.2f}) أقل من خصم عهدة التحصيلات ({entry.collection_custody_deduction:,.2f})."
-                    )
+                _validate_hr_vault_balance(
+                    vault,
+                    entry.collection_custody_deduction,
+                    actor,
+                    allow_negative_vault_balance,
+                    f"رصيد عهدة المندوب ({vault.name}: {vault.current_balance:,.2f}) أقل من خصم عهدة التحصيلات ({entry.collection_custody_deduction:,.2f}).",
+                )
                 prev_bal = vault.current_balance
                 vault.current_balance = _q2(prev_bal - entry.collection_custody_deduction)
                 vault.save(update_fields=['current_balance'])
@@ -1375,6 +1750,7 @@ class PayrollService:
         reference_number: str = '',
         payment_date: date = None,
         notes: str = '',
+        allow_negative_vault_balance: bool = False,
         request=None,
     ) -> PayrollDisbursement:
         entry = PayrollEntry.objects.select_for_update().select_related('payroll_run', 'employee').get(pk=entry.pk)
@@ -1398,10 +1774,13 @@ class PayrollService:
         vault = Vault.objects.select_for_update().get(pk=vault.pk)
         if not vault.is_active:
             raise ValidationError("الخزنة أو البنك المختار غير مفعل.")
-        if vault.current_balance < amount:
-            raise ValidationError(
-                f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f}) لا يكفي لصرف مبلغ ({amount:,.2f})."
-            )
+        vault_exceeded = _validate_hr_vault_balance(
+            vault,
+            amount,
+            actor,
+            allow_negative_vault_balance,
+            f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f}) لا يكفي لصرف مبلغ ({amount:,.2f}).",
+        )
 
         prev_bal = vault.current_balance
         vault.current_balance = _q2(prev_bal - amount)
@@ -1467,8 +1846,19 @@ class PayrollService:
             actor=actor,
             record_id=disb.pk,
             record_name=f"{run.run_code} - {entry.employee.employee_code}",
-            new_values={'amount': str(amount), 'vault': vault.name, 'journal': je.entry_number if je else None},
-            description=f"صرف راتب {entry.employee.full_name} بمبلغ {amount:,.2f} ج.م من {vault.name}",
+            new_values={
+                'amount': str(amount),
+                'vault': vault.name,
+                'journal': je.entry_number if je else None,
+                **_vault_overdraft_audit_meta(prev_bal, vault.current_balance, vault_exceeded),
+            },
+            description=(
+                f"صرف راتب {entry.employee.full_name} بمبلغ {amount:,.2f} ج.م من {vault.name}"
+                + (
+                    f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_bal:,.2f} إلى {vault.current_balance:,.2f} ج.م]"
+                    if vault_exceeded else ""
+                )
+            ),
             request=request,
         )
         try:
@@ -1550,6 +1940,18 @@ class PayrollService:
             description=f"عكس سند صرف راتب {entry.employee.full_name} بمبلغ {disb.amount:,.2f} ج.م",
             request=request,
         )
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='hr.disbursement_reversed',
+                target_obj=disb,
+                actor=actor,
+                title=f"تم عكس سند صرف راتب ({run.run_code})",
+                body=f"تم عكس سند صرف راتب الموظف {entry.employee.full_name} بمبلغ {disb.amount:,.2f} ج.م ({vault.name}).",
+                dedupe_key=f"hr.disbursement_reversed:payrolldisbursement:{disb.pk}",
+            )
+        except Exception:
+            pass
         return disb
 
     @classmethod
@@ -1637,6 +2039,18 @@ class PayrollService:
             description=f"عكس كشف المرتبات {run.run_code}",
             request=request,
         )
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='hr.payroll_reversed',
+                target_obj=run,
+                actor=actor,
+                title=f"تم عكس كشف المرتبات ({run.run_code})",
+                body=f"تم عكس كشف المرتبات {run.run_code} ({run.year}-{run.month:02d}). السبب: {reason or 'غير محدد'}.",
+                dedupe_key=f"hr.payroll_reversed:payrollrun:{run.pk}",
+            )
+        except Exception:
+            pass
         return run
 
     @classmethod
@@ -1758,6 +2172,7 @@ class EndOfServiceService:
         other_entitlements=Decimal('0.00'),
         advance_recovery=Decimal('0.00'),
         custody_recovery=Decimal('0.00'),
+        allow_negative_vault_balance: bool = False,
         other_deductions=Decimal('0.00'),
         vault: Vault = None,
         settlement_date: date = None,
@@ -1810,6 +2225,7 @@ class EndOfServiceService:
                     f"قيمة استرداد السلف ({eos.advance_recovery:,.2f}) تتجاوز رصيد السلف المفتوحة ({total_open_adv:,.2f})."
                 )
             rem_rec = eos.advance_recovery
+            vault_adv_recovered = Decimal('0.00')
             for adv in open_advs:
                 if rem_rec <= 0:
                     break
@@ -1829,8 +2245,11 @@ class EndOfServiceService:
                 adv.remaining_amount = _q2(adv.amount - adv.repaid_amount)
                 adv.status = 'repaid' if adv.remaining_amount <= Decimal('0.00') else 'partially_repaid'
                 adv.save(update_fields=['repaid_amount', 'remaining_amount', 'status'])
+                if adv.payout_mode == 'vault_disbursement':
+                    vault_adv_recovered = _q2(vault_adv_recovered + apply_amt)
                 rem_rec = _q2(rem_rec - apply_amt)
-            lines_data.append({'account': acc_cfg.employee_advances_account or '1400', 'debit': Decimal('0.00'), 'credit': eos.advance_recovery, 'employee': employee})
+            if vault_adv_recovered > Decimal('0.00'):
+                lines_data.append({'account': acc_cfg.employee_advances_account or '1400', 'debit': Decimal('0.00'), 'credit': vault_adv_recovered, 'employee': employee})
         if eos.custody_recovery > 0:
             rep_vault = None
             if employee.user_id:
@@ -1842,10 +2261,13 @@ class EndOfServiceService:
                 )
             if not rep_vault:
                 raise ValidationError("لا توجد خزنة عهدة مندوب مرتبطة بالموظف لتسوية عهدة التحصيلات في نهاية الخدمة.")
-            if rep_vault.current_balance < eos.custody_recovery:
-                raise ValidationError(
-                    f"رصيد عهدة المندوب ({rep_vault.current_balance:,.2f}) أقل من قيمة تسوية العهدة ({eos.custody_recovery:,.2f})."
-                )
+            _validate_hr_vault_balance(
+                rep_vault,
+                eos.custody_recovery,
+                actor,
+                allow_negative_vault_balance,
+                f"رصيد عهدة المندوب ({rep_vault.current_balance:,.2f}) أقل من قيمة تسوية العهدة ({eos.custody_recovery:,.2f}).",
+            )
             prev_c_bal = rep_vault.current_balance
             rep_vault.current_balance = _q2(prev_c_bal - eos.custody_recovery)
             rep_vault.save(update_fields=['current_balance'])
@@ -1867,8 +2289,13 @@ class EndOfServiceService:
                 vault = Vault.objects.select_for_update().get(pk=vault.pk)
                 if not vault.is_active:
                     raise ValidationError("الخزنة المختارة غير مفعلة.")
-                if vault.current_balance < eos.net_settlement:
-                    raise ValidationError("رصيد الخزنة لا يكفي لصرف تسوية نهاية الخدمة.")
+                _validate_hr_vault_balance(
+                    vault,
+                    eos.net_settlement,
+                    actor,
+                    allow_negative_vault_balance,
+                    "رصيد الخزنة لا يكفي لصرف تسوية نهاية الخدمة.",
+                )
                 prev_bal = vault.current_balance
                 vault.current_balance = _q2(prev_bal - eos.net_settlement)
                 vault.save(update_fields=['current_balance'])

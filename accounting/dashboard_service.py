@@ -30,7 +30,7 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 
 from django.core.paginator import Paginator
-from django.db.models import DecimalField, ExpressionWrapper, F, Q, Sum, Value
+from django.db.models import Count, DecimalField, ExpressionWrapper, F, Q, Sum, Value
 from django.db.models.functions import Coalesce, TruncDate
 from django.utils import timezone
 
@@ -384,7 +384,42 @@ class FinancialDashboardService:
         unified_rows = []
         trend_in = {}
         trend_out = {}
+        monthly_buckets = {}
         expense_categories_chart = []
+        expense_category_rows = []
+        pending_expenses_count = 0
+        salary_voucher_overlap_total = ZERO
+        excluded_reversals_count = 0
+
+        from django.urls import reverse
+        from urllib.parse import quote
+
+        def _add_monthly(dt_obj, field, amt):
+            if not dt_obj or not amt:
+                return
+            m_key = f"{dt_obj.year:04d}-{dt_obj.month:02d}"
+            b = monthly_buckets.get(m_key)
+            if b is None:
+                b = {
+                    'month_key': m_key,
+                    'year': dt_obj.year,
+                    'month': dt_obj.month,
+                    'collections': ZERO,
+                    'advance_repayments': ZERO,
+                    'vendor_payments': ZERO,
+                    'paid_expenses': ZERO,
+                    'payroll_disbursements': ZERO,
+                    'vault_advances': ZERO,
+                }
+                monthly_buckets[m_key] = b
+            b[field] = b[field] + amt
+
+        def _safe_url(name, *args, qs_str=''):
+            try:
+                base = reverse(name, args=args)
+                return f"{base}?{qs_str}" if qs_str else base
+            except Exception:
+                return ''
 
         # ── 1. COLLECTIONS (Actual Cash Inflow) ──────────────────────────────────
         if 'collections' in effective_active:
@@ -414,19 +449,24 @@ class FinancialDashboardService:
             cash_in_collections = flat_col_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
             for row in flat_col_qs.values('collection_date').annotate(t=Sum('amount')):
-                d_key = row['collection_date'].isoformat()
-                trend_in[d_key] = trend_in.get(d_key, ZERO) + (row['t'] or ZERO)
+                d_val = row['collection_date']
+                amt_v = row['t'] or ZERO
+                d_key = d_val.isoformat()
+                trend_in[d_key] = trend_in.get(d_key, ZERO) + amt_v
+                _add_monthly(d_val, 'collections', amt_v)
 
             col_slice = _slice_with_truncation(flat_col_qs.order_by('-collection_date', '-id'), 300, 'collections')
             for c in col_slice:
                 loc = c.customer.area.name if (c.customer and c.customer.area) else '-'
+                ref_str = str(getattr(c, 'serial_num', '') or f"COL-{c.pk}")
                 unified_rows.append({
                     'tx_date': c.collection_date,
                     'source': 'collections',
                     'source_label': 'تحصيل عميل',
                     'category': 'cash_in',
                     'category_label': 'تدفق نقدي داخل',
-                    'reference': str(getattr(c, 'serial_num', '') or f"COL-{c.pk}"),
+                    'reference': ref_str,
+                    'detail_url': _safe_url('sales_order_detail', c.sales_order_id) if getattr(c, 'sales_order_id', None) else _safe_url('collections_list', qs_str=f"search={quote(ref_str)}"),
                     'counterparty': c.customer.name if c.customer else '-',
                     'location': loc,
                     'responsible': (c.created_by.name or c.created_by.username) if c.created_by else '-',
@@ -464,18 +504,23 @@ class FinancialDashboardService:
             cash_out_vendor_payments = flat_vp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
             for row in flat_vp_qs.values('payment_date').annotate(t=Sum('amount')):
-                d_key = row['payment_date'].isoformat()
-                trend_out[d_key] = trend_out.get(d_key, ZERO) + (row['t'] or ZERO)
+                d_val = row['payment_date']
+                amt_v = row['t'] or ZERO
+                d_key = d_val.isoformat()
+                trend_out[d_key] = trend_out.get(d_key, ZERO) + amt_v
+                _add_monthly(d_val, 'vendor_payments', amt_v)
 
             vp_slice = _slice_with_truncation(flat_vp_qs.order_by('-payment_date', '-id'), 300, 'vendor_payments')
             for vp in vp_slice:
+                ref_str = str(getattr(vp, 'serial_num', '') or f"VP-{vp.pk}")
                 unified_rows.append({
                     'tx_date': vp.payment_date,
                     'source': 'vendor_payments',
                     'source_label': 'دفعة مورد',
                     'category': 'cash_out',
                     'category_label': 'تدفق نقدي خارج',
-                    'reference': str(getattr(vp, 'serial_num', '') or f"VP-{vp.pk}"),
+                    'reference': ref_str,
+                    'detail_url': _safe_url('purchase_order_detail', vp.purchase_order_id) if getattr(vp, 'purchase_order_id', None) else _safe_url('vendor_payments_list', qs_str=f"search={quote(vp.supplier.name if vp.supplier else ref_str)}"),
                     'counterparty': vp.supplier.name if vp.supplier else '-',
                     'location': vp.supplier.area.name if (vp.supplier and vp.supplier.area) else '-',
                     'responsible': (vp.created_by.name or vp.created_by.username) if vp.created_by else '-',
@@ -542,16 +587,53 @@ class FinancialDashboardService:
                     user, 'expensevoucher', 'view',
                 )
             )
-            pending_expenses_total = pend_exp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
+            pend_exp_agg = pend_exp_qs.aggregate(t=Coalesce(Sum('amount'), ZERO), c=Count('id'))
+            pending_expenses_total = pend_exp_agg['t']
+            pending_expenses_count = pend_exp_agg['c'] or 0
+
+            excluded_reversals_count += _apply_expense_filters(
+                get_scoped_queryset(
+                    ExpenseVoucher.objects.filter(
+                        status='reversed',
+                        expense_date__gte=sd,
+                        expense_date__lte=ed,
+                    ),
+                    user, 'expensevoucher', 'view',
+                )
+            ).count()
+
+            salary_voucher_overlap_total = paid_exp_qs.filter(
+                Q(gl_account__code='6100')
+                | Q(expense_type__name__icontains='مرتب')
+                | Q(expense_type__name__icontains='راتب')
+            ).aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
             for row in paid_exp_qs.values('expense_date').annotate(t=Sum('amount')):
-                d_key = row['expense_date'].isoformat()
-                trend_out[d_key] = trend_out.get(d_key, ZERO) + (row['t'] or ZERO)
+                d_val = row['expense_date']
+                amt_v = row['t'] or ZERO
+                d_key = d_val.isoformat()
+                trend_out[d_key] = trend_out.get(d_key, ZERO) + amt_v
+                _add_monthly(d_val, 'paid_expenses', amt_v)
 
-            # Pie chart matches the paid-vault cash expenses KPI strictly
+            # Full dynamic expense category table & Donut chart (strictly paid_vault cash expenses)
+            raw_cat_rows = list(
+                paid_exp_qs.values('expense_type_id', 'expense_type__name')
+                .annotate(t=Coalesce(Sum('amount'), ZERO), c=Count('id'))
+                .order_by('-t')
+            )
+            for r in raw_cat_rows:
+                amt_v = r['t'] or ZERO
+                pct_v = ((amt_v / cash_out_expenses) * Decimal('100')).quantize(Decimal('0.1')) if cash_out_expenses > ZERO else Decimal('0.0')
+                expense_category_rows.append({
+                    'id': r['expense_type_id'],
+                    'name': r['expense_type__name'] or 'أخرى',
+                    'count': r['c'] or 0,
+                    'amount': amt_v,
+                    'pct': pct_v,
+                })
             expense_categories_chart = [
-                {'name': r['expense_type__name'] or 'أخرى', 'value': float(r['t'] or 0)}
-                for r in paid_exp_qs.values('expense_type__name').annotate(t=Sum('amount')).order_by('-t')[:10]
+                {'id': r['id'], 'name': r['name'], 'value': float(r['amount'])}
+                for r in expense_category_rows[:12]
             ]
 
             exp_slice = _slice_with_truncation(exp_qs.order_by('-expense_date', '-id'), 300, 'expenses')
@@ -566,6 +648,7 @@ class FinancialDashboardService:
                     'category': 'cash_out' if is_cash else 'non_cash',
                     'category_label': 'تدفق نقدي خارج' if is_cash else 'استحقاق غير نقدي',
                     'reference': ex.voucher_number,
+                    'detail_url': _safe_url('accounting_expenses_list', qs_str=f"search={quote(ex.voucher_number)}"),
                     'counterparty': f"{ex.expense_type.name}: {ex.description[:60]}",
                     'location': ' / '.join(loc_parts) or '-',
                     'responsible': (resp_u.name or resp_u.username) if resp_u else '-',
@@ -576,7 +659,7 @@ class FinancialDashboardService:
                 })
 
         # ── 4. AGREEMENTS (Contractual Indicators — Never Cash!) ────────────────
-        if 'agreements' in effective_active:
+        if 'agreements' in effective_active and not vault_ids:
             ag_qs = get_scoped_queryset(
                 Agreement.objects.filter(
                     date__gte=sd,
@@ -608,6 +691,7 @@ class FinancialDashboardService:
                     'category': 'contractual',
                     'category_label': 'مؤشر تعاقدي',
                     'reference': ag.serial_num or f"AGR-{ag.pk}",
+                    'detail_url': _safe_url('agreement_detail', ag.pk),
                     'counterparty': f"{ag.customer.name if ag.customer else '-'} ({ag.type.name if ag.type else ag.title})",
                     'location': ag.customer.area.name if (ag.customer and ag.customer.area) else '-',
                     'responsible': (ag.created_by.name or ag.created_by.username) if ag.created_by else '-',
@@ -650,8 +734,11 @@ class FinancialDashboardService:
                 cash_out_payroll = disb_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
                 for row in disb_qs.values('payment_date').annotate(t=Sum('amount')):
-                    d_key = row['payment_date'].isoformat()
-                    trend_out[d_key] = trend_out.get(d_key, ZERO) + (row['t'] or ZERO)
+                    d_val = row['payment_date']
+                    amt_v = row['t'] or ZERO
+                    d_key = d_val.isoformat()
+                    trend_out[d_key] = trend_out.get(d_key, ZERO) + amt_v
+                    _add_monthly(d_val, 'payroll_disbursements', amt_v)
 
                 disb_slice = _slice_with_truncation(disb_qs.order_by('-payment_date', '-id'), 200, 'payroll_disbursements')
                 for d in disb_slice:
@@ -662,6 +749,7 @@ class FinancialDashboardService:
                         'category': 'cash_out',
                         'category_label': 'تدفق نقدي خارج',
                         'reference': d.payroll_entry.payroll_run.run_code,
+                        'detail_url': _safe_url('hr_payroll_detail', d.payroll_entry.payroll_run_id),
                         'counterparty': d.payroll_entry.employee.full_name,
                         'location': d.payroll_entry.employee.region.name if d.payroll_entry.employee.region else '-',
                         'responsible': (d.created_by.name or d.created_by.username) if d.created_by else '-',
@@ -671,52 +759,55 @@ class FinancialDashboardService:
                         'signed_amount': -d.amount,
                     })
 
-                tz = timezone.get_current_timezone()
-                sd_dt = timezone.make_aware(datetime.combine(sd, time.min), tz)
-                ed_dt_excl = timezone.make_aware(datetime.combine(ed + timedelta(days=1), time.min), tz)
-
-                # Non-cash payroll accruals in period (approved_at in range — avoids MySQL __date timezone table dependency)
-                scoped_entries = get_scoped_queryset(
-                    PayrollEntry.objects.filter(
-                        payroll_run__status__in=('approved', 'partially_paid', 'paid'),
-                    ),
-                    user, 'payrollentry', 'view',
-                )
-                if area_ids:
-                    scoped_entries = scoped_entries.filter(emp_area_q)
-                if brick_ids:
-                    scoped_entries = scoped_entries.filter(employee__brick_id__in=brick_ids)
-                accrual_entries = scoped_entries.filter(
-                    payroll_run__approved_at__gte=sd_dt,
-                    payroll_run__approved_at__lt=ed_dt_excl,
-                )
-                raw_payroll_accruals = accrual_entries.aggregate(
-                    t=Coalesce(
-                        Sum(
-                            ExpressionWrapper(
-                                F('gross_earnings') - F('other_deductions'),
-                                output_field=DecimalField(max_digits=14, decimal_places=2),
-                            )
+                if not vault_ids:
+                    # Non-cash payroll accruals in period (aligned with PayrollRun.period_end to match GL 6100)
+                    scoped_entries = get_scoped_queryset(
+                        PayrollEntry.objects.filter(
+                            payroll_run__status__in=('approved', 'partially_paid', 'paid'),
                         ),
-                        ZERO,
+                        user, 'payrollentry', 'view',
                     )
-                )['t']
-                from hr.models import EmployeeAdvanceInstallment
-                payroll_only_adv_ded = EmployeeAdvanceInstallment.objects.filter(
-                    payroll_entry_id__in=accrual_entries.values('pk'),
-                    status='deducted',
-                    advance__payout_mode='payroll_only',
-                ).aggregate(t=Coalesce(Sum('paid_amount'), ZERO))['t']
-                non_cash_payroll_accruals = max(ZERO, raw_payroll_accruals - payroll_only_adv_ded)
+                    if area_ids:
+                        scoped_entries = scoped_entries.filter(emp_area_q)
+                    if brick_ids:
+                        scoped_entries = scoped_entries.filter(employee__brick_id__in=brick_ids)
+                    if resp_ids:
+                        scoped_entries = scoped_entries.filter(employee__user_id__in=resp_ids)
+                    if search:
+                        scoped_entries = scoped_entries.filter(
+                            Q(employee__full_name__icontains=search) | Q(payroll_run__run_code__icontains=search)
+                        )
+                    accrual_entries = scoped_entries.filter(
+                        payroll_run__period_end__gte=sd,
+                        payroll_run__period_end__lte=ed,
+                    )
+                    raw_payroll_accruals = accrual_entries.aggregate(
+                        t=Coalesce(
+                            Sum(
+                                ExpressionWrapper(
+                                    F('gross_earnings') - F('other_deductions'),
+                                    output_field=DecimalField(max_digits=14, decimal_places=2),
+                                )
+                            ),
+                            ZERO,
+                        )
+                    )['t']
+                    from hr.models import EmployeeAdvanceInstallment
+                    payroll_only_adv_ded = EmployeeAdvanceInstallment.objects.filter(
+                        payroll_entry_id__in=accrual_entries.values('pk'),
+                        status='deducted',
+                        advance__payout_mode='payroll_only',
+                    ).aggregate(t=Coalesce(Sum('paid_amount'), ZERO))['t']
+                    non_cash_payroll_accruals = max(ZERO, raw_payroll_accruals - payroll_only_adv_ded)
 
-                unpaid_payroll_liabilities = scoped_entries.filter(
-                    payroll_run__status__in=('approved', 'partially_paid'),
-                ).aggregate(
-                    t=Coalesce(
-                        Sum(ExpressionWrapper(F('net_salary') - F('paid_amount'), output_field=DecimalField(max_digits=14, decimal_places=2))),
-                        ZERO,
-                    )
-                )['t']
+                    unpaid_payroll_liabilities = scoped_entries.filter(
+                        payroll_run__status__in=('approved', 'partially_paid'),
+                    ).aggregate(
+                        t=Coalesce(
+                            Sum(ExpressionWrapper(F('net_salary') - F('paid_amount'), output_field=DecimalField(max_digits=14, decimal_places=2))),
+                            ZERO,
+                        )
+                    )['t']
 
             if has_perm_or_admin(user, 'hr:advances/list'):
                 tz = timezone.get_current_timezone()
@@ -749,11 +840,13 @@ class FinancialDashboardService:
                     )
                 cash_out_advances = adv_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
 
-                # Aggregate trend_out across full queryset (not truncated)
+                # Aggregate trend_out & monthly across full queryset (not truncated)
                 for dt_val, amt_val in adv_qs.values_list('disbursed_at', 'amount'):
                     if dt_val and amt_val:
-                        d_key = timezone.localtime(dt_val).date().isoformat()
+                        local_d = timezone.localtime(dt_val).date()
+                        d_key = local_d.isoformat()
                         trend_out[d_key] = trend_out.get(d_key, ZERO) + amt_val
+                        _add_monthly(local_d, 'vault_advances', amt_val)
 
                 adv_slice = _slice_with_truncation(adv_qs.order_by('-disbursed_at'), 150, 'advances')
                 for adv in adv_slice:
@@ -765,6 +858,7 @@ class FinancialDashboardService:
                         'category': 'cash_out',
                         'category_label': 'تدفق نقدي خارج',
                         'reference': adv.advance_number,
+                        'detail_url': _safe_url('hr_advances_list', qs_str=f"search={quote(adv.advance_number)}"),
                         'counterparty': adv.employee.full_name,
                         'location': adv.employee.region.name if adv.employee.region else '-',
                         'responsible': (adv.created_by.name or adv.created_by.username) if adv.created_by else '-',
@@ -801,8 +895,10 @@ class FinancialDashboardService:
                 cash_in_advance_repayments = rep_tx_qs.aggregate(t=Coalesce(Sum('amount'), ZERO))['t']
                 for dt_val, amt_val in rep_tx_qs.values_list('created_at', 'amount'):
                     if dt_val and amt_val:
-                        d_key = timezone.localtime(dt_val).date().isoformat()
+                        local_d = timezone.localtime(dt_val).date()
+                        d_key = local_d.isoformat()
                         trend_in[d_key] = trend_in.get(d_key, ZERO) + amt_val
+                        _add_monthly(local_d, 'advance_repayments', amt_val)
 
                 rep_slice = _slice_with_truncation(rep_tx_qs.order_by('-created_at', '-id'), 150, 'advance_repayments')
                 if rep_slice:
@@ -814,13 +910,15 @@ class FinancialDashboardService:
                     for tx in rep_slice:
                         adv_obj = adv_meta.get(tx.reference_id)
                         rep_dt = timezone.localtime(tx.created_at).date()
+                        ref_adv = adv_obj.advance_number if adv_obj else f"ADV-REP-{tx.pk}"
                         unified_rows.append({
                             'tx_date': rep_dt,
                             'source': 'payrolls',
                             'source_label': 'سداد سلفة موظف',
                             'category': 'cash_in',
                             'category_label': 'تدفق نقدي داخل',
-                            'reference': adv_obj.advance_number if adv_obj else f"ADV-REP-{tx.pk}",
+                            'reference': ref_adv,
+                            'detail_url': _safe_url('hr_advances_list', qs_str=f"search={quote(ref_adv)}"),
                             'counterparty': adv_obj.employee.full_name if adv_obj else (tx.description or '-'),
                             'location': (adv_obj.employee.region.name if (adv_obj and adv_obj.employee.region) else '-'),
                             'responsible': (tx.created_by.name or tx.created_by.username) if tx.created_by else '-',
@@ -855,7 +953,7 @@ class FinancialDashboardService:
                 outstanding_advances = outstanding_vault_advances + outstanding_payroll_only_advances
 
         # ── 6. CUSTOMER ACCOUNTS (Non-Cash Subledger Movements + Authoritative Receivables) ────
-        if 'customer_accounts' in effective_active:
+        if 'customer_accounts' in effective_active and not vault_ids:
             from sales.services import CustomerAccountService
 
             ca_qs = get_scoped_queryset(CustomerAccount.objects.select_related('customer__area'), user, 'customeraccount', 'view')
@@ -903,6 +1001,7 @@ class FinancialDashboardService:
                     'category': 'non_cash',
                     'category_label': 'حركة حساب غير نقدية',
                     'reference': f"CT-{ct.serial or ct.pk}",
+                    'detail_url': _safe_url('contact_detail', cust.pk) if cust else _safe_url('accounting_customers_list'),
                     'counterparty': cust.name if cust else '-',
                     'location': cust.area.name if (cust and cust.area) else '-',
                     'responsible': (ct.created_by.name or ct.created_by.username) if ct.created_by else '-',
@@ -913,7 +1012,7 @@ class FinancialDashboardService:
                 })
 
         # ── 7. VENDOR ACCOUNTS (Non-Cash Subledger Movements + Authoritative Payables) ────────
-        if 'vendor_accounts' in effective_active:
+        if 'vendor_accounts' in effective_active and not vault_ids:
             from treasury.services import TreasuryService
 
             va_qs = get_scoped_queryset(VendorAccount.objects.select_related('supplier__area'), user, 'vendoraccount', 'view')
@@ -961,6 +1060,7 @@ class FinancialDashboardService:
                     'category': 'non_cash',
                     'category_label': 'حركة حساب غير نقدية',
                     'reference': f"VT-{vt.serial or vt.pk}",
+                    'detail_url': _safe_url('accounting_supplier_statement', supp.pk) if supp else _safe_url('accounting_vendors_list'),
                     'counterparty': supp.name if supp else '-',
                     'location': supp.area.name if (supp and supp.area) else '-',
                     'responsible': (vt.created_by.name or vt.created_by.username) if vt.created_by else '-',
@@ -971,7 +1071,7 @@ class FinancialDashboardService:
                 })
 
         # ── 8. HR ADJUSTMENTS (Non-Cash Payroll Modifiers — Zero Double-Counting) ──
-        if 'hr_adjustments' in effective_active and has_perm_or_admin(user, 'hr:adjustments/list'):
+        if 'hr_adjustments' in effective_active and not vault_ids and has_perm_or_admin(user, 'hr:adjustments/list'):
             adj_qs = get_scoped_queryset(
                 EmployeeAdjustment.objects.filter(
                     effective_date__gte=sd,
@@ -1028,6 +1128,7 @@ class FinancialDashboardService:
                     'category': 'non_cash',
                     'category_label': 'تعديل مرتب غير نقدي',
                     'reference': adj.adjustment_number,
+                    'detail_url': _safe_url('hr_adjustments_list', qs_str=f"search={quote(adj.adjustment_number)}"),
                     'counterparty': f"{adj.employee.full_name} — {(adj.reason or '')[:55]}",
                     'location': adj.employee.region.name if adj.employee.region else '-',
                     'responsible': (adj.created_by.name or adj.created_by.username) if adj.created_by else '-',
@@ -1043,15 +1144,104 @@ class FinancialDashboardService:
         actual_cash_inflows = cash_in_collections + cash_in_advance_repayments
         actual_cash_outflows = cash_out_vendor_payments + cash_out_expenses + cash_out_payroll + cash_out_advances
         net_cash_flow = actual_cash_inflows - actual_cash_outflows
+        operating_cash_outflows = cash_out_vendor_payments + cash_out_expenses + cash_out_payroll
+        operating_cash_surplus = cash_in_collections - operating_cash_outflows
+        operating_margin_pct = (
+            ((operating_cash_surplus / cash_in_collections) * Decimal('100')).quantize(Decimal('0.1'))
+            if cash_in_collections > ZERO
+            else Decimal('0.0')
+        )
         total_non_cash_accruals = non_cash_accrued_expenses + non_cash_payroll_accruals
 
-        # Build sorted daily cash-flow trend
-        all_days = sorted(set(trend_in.keys()) | set(trend_out.keys()))
-        trend_series = {
-            'dates': all_days,
-            'inflows': [float(trend_in.get(d, ZERO)) for d in all_days],
-            'outflows': [float(trend_out.get(d, ZERO)) for d in all_days],
-        }
+        # Build Monthly Operational Breakdown (reconciling identically with KPIs)
+        import calendar
+        monthly_breakdown = []
+        for m_key in sorted(monthly_buckets.keys()):
+            b = monthly_buckets[m_key]
+            m_in = b['collections'] + b['advance_repayments']
+            m_out = b['vendor_payments'] + b['paid_expenses'] + b['payroll_disbursements'] + b['vault_advances']
+            m_op_out = b['vendor_payments'] + b['paid_expenses'] + b['payroll_disbursements']
+            m_op_surplus = b['collections'] - m_op_out
+            m_margin = (
+                ((m_op_surplus / b['collections']) * Decimal('100')).quantize(Decimal('0.1'))
+                if b['collections'] > ZERO else Decimal('0.0')
+            )
+            last_d = calendar.monthrange(b['year'], b['month'])[1]
+            monthly_breakdown.append({
+                'month_key': m_key,
+                'month_start': f"{b['year']:04d}-{b['month']:02d}-01",
+                'month_end': f"{b['year']:04d}-{b['month']:02d}-{last_d:02d}",
+                'collections': b['collections'],
+                'advance_repayments': b['advance_repayments'],
+                'vendor_payments': b['vendor_payments'],
+                'paid_expenses': b['paid_expenses'],
+                'payroll_disbursements': b['payroll_disbursements'],
+                'vault_advances': b['vault_advances'],
+                'total_inflows': m_in,
+                'total_outflows': m_out,
+                'net_cash_flow': m_in - m_out,
+                'operating_surplus': m_op_surplus,
+                'margin_pct': m_margin,
+            })
+
+        # Build auto-granularity Cash-Flow Trend (daily <= 45 days, monthly > 45 days) with Net line
+        use_monthly_trend = (ed - sd).days > 45 and len(monthly_breakdown) > 1
+        if use_monthly_trend:
+            trend_series = {
+                'granularity': 'monthly',
+                'dates': [m['month_key'] for m in monthly_breakdown],
+                'inflows': [float(m['total_inflows']) for m in monthly_breakdown],
+                'outflows': [float(m['total_outflows']) for m in monthly_breakdown],
+                'net': [float(m['net_cash_flow']) for m in monthly_breakdown],
+            }
+        else:
+            all_days = sorted(set(trend_in.keys()) | set(trend_out.keys()))
+            trend_series = {
+                'granularity': 'daily',
+                'dates': all_days,
+                'inflows': [float(trend_in.get(d, ZERO)) for d in all_days],
+                'outflows': [float(trend_out.get(d, ZERO)) for d in all_days],
+                'net': [float(trend_in.get(d, ZERO) - trend_out.get(d, ZERO)) for d in all_days],
+            }
+
+        # Data Integrity & Reconciliation Warnings
+        warnings = []
+        if cash_out_payroll > ZERO and salary_voucher_overlap_total > ZERO:
+            warnings.append({
+                'code': 'payroll_salary_overlap',
+                'tone': 'amber',
+                'title': 'تنبيه تداخل محتمل بين صرف المرتبات وسندات مصروفات الرواتب',
+                'detail': f"تم تسجيل صرف مرتبات ({cash_out_payroll:,.2f} ج.م) وسندات مصروفات رواتب ({salary_voucher_overlap_total:,.2f} ج.م) في نفس الفترة — يرجى المراجعة لتجنب الازدواج.",
+                'url': _safe_url('accounting_expenses_list', qs_str=f"start_date={sd.isoformat()}&end_date={ed.isoformat()}&status=posted&payment_mode=paid_vault"),
+                'url_label': 'مراجعة سندات المصروفات',
+            })
+        if pending_expenses_count > 0:
+            warnings.append({
+                'code': 'pending_expenses',
+                'tone': 'sky',
+                'title': f"سندات مصروفات بانتظار الاعتماد ({pending_expenses_count})",
+                'detail': f"إجمالي {pending_expenses_total:,.2f} ج.م غير مدرجة في التدفقات النقدية الخارجة حتى اعتمادها.",
+                'url': _safe_url('accounting_expenses_list', qs_str=f"start_date={sd.isoformat()}&end_date={ed.isoformat()}&status=pending_approval"),
+                'url_label': 'مراجعة واعتماد المصروفات',
+            })
+        if hr_adj_pending_count > 0:
+            warnings.append({
+                'code': 'pending_hr_adjustments',
+                'tone': 'violet',
+                'title': f"تعديلات وظيفية قيد المراجعة ({hr_adj_pending_count})",
+                'detail': "مكافآت أو بدلات أو جزاءات بانتظار الاعتماد قبل إدراجها في كشوف المرتبات.",
+                'url': _safe_url('hr_adjustments_list', qs_str=f"status=pending&date_from={sd.isoformat()}&date_to={ed.isoformat()}"),
+                'url_label': 'مراجعة التعديلات الوظيفية',
+            })
+        if excluded_reversals_count > 0:
+            warnings.append({
+                'code': 'excluded_reversals',
+                'tone': 'slate',
+                'title': f"تم استبعاد {excluded_reversals_count} سند مصروف معكوس تلقائياً",
+                'detail': "جميع الحركات المعكوسة مستبعدة من التدفقات النقدية للحفاظ على دقة الأرقام.",
+                'url': _safe_url('accounting_expenses_list', qs_str=f"start_date={sd.isoformat()}&end_date={ed.isoformat()}&status=reversed"),
+                'url_label': 'عرض السندات المعكوسة',
+            })
 
         # Vault summary (reuses already-fetched scoped_vaults and applies active filters)
         vaults_for_liq = list(f['scoped_vaults'])
@@ -1084,6 +1274,9 @@ class FinancialDashboardService:
             'actual_cash_inflows': actual_cash_inflows,
             'actual_cash_outflows': actual_cash_outflows,
             'net_cash_flow': net_cash_flow,
+            'operating_cash_outflows': operating_cash_outflows,
+            'operating_cash_surplus': operating_cash_surplus,
+            'operating_margin_pct': operating_margin_pct,
             'cash_in_collections': cash_in_collections,
             'cash_in_advance_repayments': cash_in_advance_repayments,
             'cash_out_vendor_payments': cash_out_vendor_payments,
@@ -1145,6 +1338,9 @@ class FinancialDashboardService:
             'page_obj': page_obj,
             'trend_series': trend_series,
             'expense_categories': expense_categories_chart,
+            'expense_category_rows': expense_category_rows,
+            'monthly_breakdown': monthly_breakdown,
+            'warnings': warnings,
             'export_columns': EXPORT_TABLE_COLUMNS,
         }
 
@@ -1189,7 +1385,7 @@ class FinancialDashboardService:
                 'value': k['net_cash_flow'],
                 'format': 'money',
                 'tone': 'teal' if k['net_cash_flow'] >= ZERO else 'rose',
-                'sub': f"السيولة الحالية بالخزن: {k['vault_total_liquidity']:,.2f} ج.م",
+                'sub': f"فائض تشغيلي: {k['operating_cash_surplus']:,.2f} ({k['operating_margin_pct']}%) | سيولة الخزن: {k['vault_total_liquidity']:,.2f}",
             },
             {
                 'label': 'الاستحقاقات غير النقدية',
@@ -1279,6 +1475,50 @@ class FinancialDashboardService:
             'rows': rows,
             'summary_row': summary_row,
         })
+        if data.get('monthly_breakdown'):
+            sections.append({
+                'kind': 'table',
+                'title': 'التحليل الشهري للتدفقات النقدية والتشغيلية',
+                'sheet_title': 'التحليل الشهري',
+                'columns': [
+                    {'key': 'month_key', 'header': 'الشهر', 'align': 'center', 'width': 14},
+                    {'key': 'collections', 'header': 'التحصيلات', 'format': 'money', 'align': 'right', 'width': 16},
+                    {'key': 'vendor_payments', 'header': 'مدفوعات الموردين', 'format': 'money', 'align': 'right', 'width': 16},
+                    {'key': 'paid_expenses', 'header': 'المصروفات النقدية', 'format': 'money', 'align': 'right', 'width': 16},
+                    {'key': 'payroll_disbursements', 'header': 'صرف المرتبات', 'format': 'money', 'align': 'right', 'width': 16},
+                    {'key': 'operating_surplus', 'header': 'الفائض التشغيلي', 'format': 'money', 'align': 'right', 'width': 16},
+                    {'key': 'net_cash_flow', 'header': 'صافي التدفق النقدي', 'format': 'money', 'align': 'right', 'width': 16},
+                ],
+                'rows': data['monthly_breakdown'],
+                'summary_row': {
+                    'month_key': 'الإجمالي',
+                    'collections': k['cash_in_collections'],
+                    'vendor_payments': k['cash_out_vendor_payments'],
+                    'paid_expenses': k['cash_out_expenses'],
+                    'payroll_disbursements': k['cash_out_payroll'],
+                    'operating_surplus': k['operating_cash_surplus'],
+                    'net_cash_flow': k['net_cash_flow'],
+                },
+            })
+        if data.get('expense_category_rows'):
+            sections.append({
+                'kind': 'table',
+                'title': 'تفصيل المصروفات النقدية حسب الفئة',
+                'sheet_title': 'فئات المصروفات',
+                'columns': [
+                    {'key': 'name', 'header': 'فئة المصروف', 'align': 'right', 'width': 26},
+                    {'key': 'count', 'header': 'عدد السندات', 'align': 'center', 'width': 14},
+                    {'key': 'amount', 'header': 'الإجمالي (ج.م)', 'format': 'money', 'align': 'right', 'width': 18},
+                    {'key': 'pct', 'header': 'النسبة %', 'align': 'center', 'width': 12},
+                ],
+                'rows': data['expense_category_rows'],
+                'summary_row': {
+                    'name': 'إجمالي المصروفات النقدية',
+                    'count': sum(r['count'] for r in data['expense_category_rows']),
+                    'amount': k['cash_out_expenses'],
+                    'pct': Decimal('100.0') if k['cash_out_expenses'] > ZERO else Decimal('0.0'),
+                },
+            })
 
         payload = {
             'title': 'تقرير لوحة المعلومات المالية الموحدة',

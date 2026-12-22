@@ -32,11 +32,27 @@ window.TableColumnManager = (function () {
         }
     }
 
+    function resolveStorageKey(tableId, options) {
+        if (options && options.storageKey) return options.storageKey;
+        const table = document.getElementById(tableId);
+        const tblKey = table && table.getAttribute('data-storage-key');
+        if (tblKey) return tblKey;
+        const picker = document.querySelector('[data-table-column-picker="' + tableId + '"]');
+        const pickerKey = picker && picker.getAttribute('data-storage-key');
+        if (pickerKey) return pickerKey;
+        return getStorageKey(tableId);
+    }
+
+    function ensureInit(tableId, options) {
+        if (registry[tableId]) return registry[tableId];
+        return init(tableId, options || {});
+    }
+
     function init(tableId, options = {}) {
         const table = document.getElementById(tableId);
         if (!table) return null;
 
-        const storageKey = getStorageKey(tableId, options.storageKey);
+        const storageKey = resolveStorageKey(tableId, options);
         const thead = table.querySelector('thead');
         if (!thead) return null;
 
@@ -57,13 +73,12 @@ window.TableColumnManager = (function () {
 
             const isDefaultHidden = th.getAttribute('data-default-hidden') === 'true';
 
-            // Extract readable label
+            // Extract readable label (use textContent so hidden/detached tables still resolve Arabic labels)
             let label = th.getAttribute('data-col-label');
             if (!label) {
-                // Clone node and remove icons/inputs to get text
                 const clone = th.cloneNode(true);
                 clone.querySelectorAll('.material-symbols-outlined, input, button').forEach(el => el.remove());
-                label = clone.innerText.trim() || ('عمود ' + (index + 1));
+                label = (clone.textContent || '').replace(/\s+/g, ' ').trim() || ('عمود ' + (index + 1));
             }
 
             columns.push({
@@ -77,15 +92,22 @@ window.TableColumnManager = (function () {
 
         // Load saved preferences or compute defaults
         const saved = safeLoadPreferences(storageKey);
+        const validIds = new Set(columns.map(c => c.id));
         let visibleCols;
 
         if (saved && Array.isArray(saved)) {
-            // Reconcile saved columns with existing columns
-            visibleCols = new Set(saved);
+            // Reconcile saved columns with existing columns (ignore stale IDs)
+            visibleCols = new Set(saved.filter(id => validIds.has(id)));
             // Ensure all required columns are visible
             columns.forEach(c => {
                 if (c.isRequired) visibleCols.add(c.id);
             });
+            // Self-heal if saved preferences no longer match any current column
+            if (visibleCols.size === 0) {
+                columns.forEach(c => {
+                    if (!c.isDefaultHidden || c.isRequired) visibleCols.add(c.id);
+                });
+            }
         } else {
             // Default visibility
             visibleCols = new Set();
@@ -244,7 +266,7 @@ window.TableColumnManager = (function () {
     }
 
     function toggleColumn(tableId, colId, isVisible) {
-        const meta = registry[tableId];
+        const meta = ensureInit(tableId);
         if (!meta) return;
 
         const col = meta.columns.find(c => c.id === colId);
@@ -268,7 +290,7 @@ window.TableColumnManager = (function () {
     }
 
     function showAll(tableId) {
-        const meta = registry[tableId];
+        const meta = ensureInit(tableId);
         if (!meta) return;
 
         meta.columns.forEach(c => meta.visibleCols.add(c.id));
@@ -278,7 +300,7 @@ window.TableColumnManager = (function () {
     }
 
     function resetDefaults(tableId) {
-        const meta = registry[tableId];
+        const meta = ensureInit(tableId);
         if (!meta) return;
 
         try {
@@ -299,6 +321,7 @@ window.TableColumnManager = (function () {
     }
 
     function toggleDropdown(tableId) {
+        ensureInit(tableId);
         const dropdown = document.getElementById('col-picker-dropdown-' + tableId);
         if (!dropdown) return;
 
@@ -324,22 +347,42 @@ window.TableColumnManager = (function () {
         }
     }
 
-    // Global outside click listener to close open column dropdowns
+    // Global outside click and Escape listeners to close open column dropdowns
     document.addEventListener('click', function (e) {
         if (!e.target.closest('[data-table-column-picker]')) {
             document.querySelectorAll('[id^="col-picker-dropdown-"]').forEach(d => d.classList.add('hidden'));
         }
     });
+    document.addEventListener('keydown', function (e) {
+        if (e.key === 'Escape') {
+            document.querySelectorAll('[id^="col-picker-dropdown-"]').forEach(d => d.classList.add('hidden'));
+        }
+    });
 
-    // Auto-init tables on DOMContentLoaded
-    document.addEventListener('DOMContentLoaded', function () {
+    // Auto-init tables (both explicit data-col-table and any rendered table_column_picker) on DOMContentLoaded
+    function autoInitAll() {
+        const initialized = new Set();
         document.querySelectorAll('table[data-col-table]').forEach(tbl => {
             const id = tbl.id || tbl.getAttribute('data-col-table');
-            if (id) {
+            if (id && !initialized.has(id)) {
                 init(id);
+                initialized.add(id);
             }
         });
-    });
+        document.querySelectorAll('[data-table-column-picker]').forEach(picker => {
+            const id = picker.getAttribute('data-table-column-picker');
+            if (id && !initialized.has(id) && document.getElementById(id)) {
+                init(id);
+                initialized.add(id);
+            }
+        });
+    }
+
+    if (document.readyState === 'loading') {
+        document.addEventListener('DOMContentLoaded', autoInitAll);
+    } else {
+        autoInitAll();
+    }
 
     return {
         init: init,

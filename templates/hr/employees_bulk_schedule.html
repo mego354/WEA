@@ -47,51 +47,65 @@
   </div>
   {% endif %}
 
-  <!-- Filter Toolbar -->
-  <div class="bg-white rounded-2xl border border-slate-200 p-3.5">
-    <form method="GET" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs items-end">
-      <div>
-        <label class="mat-like-label">القسم</label>
-        <select name="department" class="mat-like-control">
-          <option value="">كل الأقسام</option>
-          {% for d in departments %}<option value="{{ d.id }}" {% if selected_department == d.id|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
-        </select>
+  <!-- Compact Filter Toolbar + Unified Drawer -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <span class="font-bold text-slate-700">تصفية الموظفين لتطبيق جدول العمل الجماعي ({{ total_filtered_count }} موظف)</span>
+    {% include 'components/filter_drawer_toggle.html' with active_count=0 %}
+  </div>
+
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer" role="dialog" aria-modal="true">
+    <div class="h-16 border-b border-slate-200 px-5 flex items-center justify-between bg-slate-50/70 shrink-0">
+      <h2 class="text-sm font-bold text-brand-600">فلتر الموظفين</h2>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70" aria-label="إغلاق">
+        <span class="material-symbols-outlined text-lg">arrow_forward</span>
+      </button>
+    </div>
+    <form method="GET" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        <div>
+          <label class="mat-like-label">القسم</label>
+          <select name="department" class="mat-like-control">
+            <option value="">كل الأقسام</option>
+            {% for d in departments %}<option value="{{ d.id }}" {% if selected_department == d.id|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الفرع</label>
+          <select name="branch" class="mat-like-control">
+            <option value="">كل الفروع</option>
+            {% for b in branches %}<option value="{{ b.id }}" {% if selected_branch == b.id|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">المحافظة</label>
+          <select name="region" class="mat-like-control">
+            <option value="">كل المحافظات</option>
+            {% for a in areas %}<option value="{{ a.id }}" {% if selected_region == a.id|stringformat:'s' %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الدور</label>
+          <select name="role" class="mat-like-control">
+            <option value="">كل الأدوار</option>
+            {% for r in roles %}<option value="{{ r.id }}" {% if selected_role == r.id|stringformat:'s' %}selected{% endif %}>{{ r.display_name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الجدول الحالي</label>
+          <select name="schedule" class="mat-like-control">
+            <option value="">الكل</option>
+            <option value="none" {% if selected_schedule == 'none' %}selected{% endif %}>بدون جدول عمل</option>
+            {% for ws in all_schedules %}<option value="{{ ws.id }}" {% if selected_schedule == ws.id|stringformat:'s' %}selected{% endif %}>{{ ws.name }}</option>{% endfor %}
+          </select>
+        </div>
       </div>
-      <div>
-        <label class="mat-like-label">الفرع</label>
-        <select name="branch" class="mat-like-control">
-          <option value="">كل الفروع</option>
-          {% for b in branches %}<option value="{{ b.id }}" {% if selected_branch == b.id|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
-        </select>
-      </div>
-      <div>
-        <label class="mat-like-label">المحافظة</label>
-        <select name="region" class="mat-like-control">
-          <option value="">كل المحافظات</option>
-          {% for a in areas %}<option value="{{ a.id }}" {% if selected_region == a.id|stringformat:'s' %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
-        </select>
-      </div>
-      <div>
-        <label class="mat-like-label">الدور</label>
-        <select name="role" class="mat-like-control">
-          <option value="">كل الأدوار</option>
-          {% for r in roles %}<option value="{{ r.id }}" {% if selected_role == r.id|stringformat:'s' %}selected{% endif %}>{{ r.display_name }}</option>{% endfor %}
-        </select>
-      </div>
-      <div>
-        <label class="mat-like-label">الجدول الحالي</label>
-        <select name="schedule" class="mat-like-control">
-          <option value="">الكل</option>
-          <option value="none" {% if selected_schedule == 'none' %}selected{% endif %}>بدون جدول عمل</option>
-          {% for ws in all_schedules %}<option value="{{ ws.id }}" {% if selected_schedule == ws.id|stringformat:'s' %}selected{% endif %}>{{ ws.name }}</option>{% endfor %}
-        </select>
-      </div>
-      <div class="flex items-center gap-1.5">
-        <button type="submit" class="flex-1 h-10 rounded-xl bg-slate-900 text-white font-bold hover:bg-slate-800">تصفية</button>
-        <a href="{% url 'hr_employees_bulk_schedule' %}" class="px-3 h-10 rounded-xl border border-slate-200 bg-white text-slate-600 font-bold flex items-center justify-center hover:bg-slate-50">مسح</a>
+      <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">تطبيق الفلتر</button>
+        <a href="{% url 'hr_employees_bulk_schedule' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl min-h-[40px] inline-flex items-center">إعادة تعيين</a>
       </div>
     </form>
-  </div>
+  </aside>
 
   <!-- Bulk Assignment Form -->
   <form method="POST" id="bulkSchedForm" class="space-y-4">

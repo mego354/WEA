@@ -21,19 +21,25 @@
     </div>
   </div>
 
-  <!-- Compact Period & Filter Drawer Trigger Toolbar -->
+  <!-- Compact Search & Filter Drawer Trigger Toolbar -->
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
     <div class="flex flex-wrap items-center justify-between gap-2.5">
+      <form method="GET" action="{% url 'hr_targets_list' %}" class="flex-1 min-w-[200px] max-w-md relative">
+        {% if preset %}<input type="hidden" name="preset" value="{{ preset }}">{% endif %}
+        <input type="hidden" name="start_date" value="{{ start_date|date:'Y-m-d' }}">
+        <input type="hidden" name="end_date" value="{{ end_date|date:'Y-m-d' }}">
+        {% if selected_role %}<input type="hidden" name="role" value="{{ selected_role }}">{% endif %}
+        {% if selected_branch %}<input type="hidden" name="branch" value="{{ selected_branch }}">{% endif %}
+        {% if selected_rule %}<input type="hidden" name="rule" value="{{ selected_rule }}">{% endif %}
+        <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_targets" placeholder="بحث باسم الموظف أو الكود أو قاعدة الهدف..."
+               class="w-full pr-9 pl-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500">
+        <span class="material-symbols-outlined absolute right-2.5 top-2 text-slate-400 text-lg">search</span>
+      </form>
       <div class="flex flex-wrap items-center gap-2 text-xs">
         <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 font-bold text-slate-700">
           <span class="material-symbols-outlined text-base text-brand-600">date_range</span>
           <span class="font-mono" dir="ltr">{{ start_date|date:'Y-m-d' }} → {{ end_date|date:'Y-m-d' }}</span>
         </span>
-        {% if selected_role or selected_branch or selected_rule %}
-        <a href="{% url 'hr_targets_list' %}" class="px-2.5 py-1.5 rounded-lg text-[11px] font-bold text-slate-500 hover:bg-slate-100">مسح الفلاتر</a>
-        {% endif %}
-      </div>
-      <div class="flex items-center gap-1.5 shrink-0">
         {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
       </div>
     </div>
@@ -54,17 +60,9 @@
       </button>
     </div>
     <form method="GET" action="{% url 'hr_targets_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
+      {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
-        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div class="min-w-0">
-            <label class="mat-like-label">من تاريخ</label>
-            <input type="date" name="start_date" value="{{ start_date|date:'Y-m-d' }}" dir="ltr" class="mat-like-control">
-          </div>
-          <div class="min-w-0">
-            <label class="mat-like-label">إلى تاريخ</label>
-            <input type="date" name="end_date" value="{{ end_date|date:'Y-m-d' }}" dir="ltr" class="mat-like-control">
-          </div>
-        </div>
+        {% include 'components/date_range_filter.html' with active_preset=preset|default:'this_month' date_from=start_date|date:'Y-m-d' date_to=end_date|date:'Y-m-d' from_name='start_date' to_name='end_date' allow_all_time=False include_quarter=True label='فترة الإنجاز' %}
         <div>
           <label class="mat-like-label">الدور الوظيفي</label>
           <select name="role" data-smart-select="true" data-search-placeholder="ابحث عن الدور..." class="mat-like-control">

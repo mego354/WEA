@@ -952,6 +952,25 @@
         updateGeofenceCheck();
     }
 
+    const canAddContactAddress = {{ can_add_contact_address|yesno:"true,false" }};
+
+    function openVisitFormAddAddressModal() {
+        if (!currentCustomer || !currentCustomer.id || !window.ERPVisitAddAddressModal) return;
+        window.ERPVisitAddAddressModal.open({
+            contactId: currentCustomer.id,
+            contactName: currentCustomer.name || '',
+            areaId: currentCustomer.area_id || '',
+            brickId: currentCustomer.brick_id || '',
+            initialLat: (currentDeviceCoords && Number.isFinite(currentDeviceCoords.lat)) ? currentDeviceCoords.lat : null,
+            initialLng: (currentDeviceCoords && Number.isFinite(currentDeviceCoords.lng)) ? currentDeviceCoords.lng : null,
+            onSuccess: function (data) {
+                if (!data || !Array.isArray(data.addresses)) return;
+                currentCustomer.addresses = data.addresses;
+                renderVisitAddressSelector(data.addresses, data.address_id);
+            },
+        });
+    }
+
     function renderVisitAddressSelector(addresses, preselectedId) {
         const section = document.getElementById('visit-address-section');
         const optionsEl = document.getElementById('visit-address-options');
@@ -963,10 +982,20 @@
 
         if (list.length === 0) {
             if (countBadge) countBadge.textContent = 'لا توجد عناوين';
+            const addBtnHtml = canAddContactAddress
+                ? `<button type="button" onclick="openVisitFormAddAddressModal()"
+                           class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-[11px] font-bold shadow-xs transition-colors shrink-0">
+                       <span class="material-symbols-outlined text-sm">add_location_alt</span>
+                       <span>إضافة عنوان بالموقع الحالي</span>
+                   </button>`
+                : '';
             optionsEl.innerHTML = `
-                <div class="flex items-center gap-1.5 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                    <span class="material-symbols-outlined text-sm">info</span>
-                    <span>لا يوجد عنوان مسجل لهذا العميل.</span>
+                <div class="flex flex-wrap items-center justify-between gap-2 text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+                    <div class="flex items-center gap-1.5">
+                        <span class="material-symbols-outlined text-sm">info</span>
+                        <span>لا يوجد عنوان مسجل لهذا العميل.</span>
+                    </div>
+                    ${addBtnHtml}
                 </div>
             `;
             applySelectedAddress(null);
@@ -1430,4 +1459,7 @@
         updateGeofenceCheck();
     }
 </script>
+{% if can_add_contact_address %}
+{% include 'components/contact_add_address_modal.html' %}
+{% endif %}
 {% endblock %}

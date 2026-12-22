@@ -127,7 +127,7 @@ class IntegrationPhase2SecurityTests(TestCase):
         res_draft = self.client.get(reverse('hr_payroll_entry_payslip', args=[entry_giza.pk]))
         self.assertEqual(res_draft.status_code, 403)
 
-    def test_accounting_statements_enforces_all_view_scope(self):
+    def test_accounting_statements_redirects_to_scoped_dashboard(self):
         from django.contrib.auth.models import Permission
         self.mgr_role.permissions.add(
             Permission.objects.get(codename='module:accounting'),
@@ -135,8 +135,12 @@ class IntegrationPhase2SecurityTests(TestCase):
             Permission.objects.get(codename='accounting:reports/export'),
         )
         self.client.force_login(self.cairo_mgr)
-        self.assertEqual(self.client.get(reverse('accounting_statements')).status_code, 403)
-        self.assertEqual(self.client.get(reverse('accounting_statements_export')).status_code, 403)
+        r_stmt = self.client.get(reverse('accounting_statements'))
+        self.assertEqual(r_stmt.status_code, 302)
+        self.assertIn(reverse('accounting_dashboard'), r_stmt['Location'])
+        r_exp = self.client.get(reverse('accounting_statements_export'))
+        self.assertEqual(r_exp.status_code, 302)
+        self.assertIn(reverse('accounting_dashboard_export'), r_exp['Location'])
 
     def test_meeting_invited_user_cannot_manage_hq_meeting(self):
         hq_meeting = Meeting.objects.create(
@@ -233,7 +237,7 @@ class IntegrationPhase2SecurityTests(TestCase):
 
     def test_notifications_catalog_integrity(self):
         self.assertIn('accounting.vendor_bill_posted', NOTIFICATION_EVENTS_BY_CODE)
-        self.assertEqual(len(NOTIFICATION_EVENTS_CATALOG), 106)
+        self.assertEqual(len(NOTIFICATION_EVENTS_CATALOG), 114)
         self.assertNotIn('accountant', NOTIFICATION_EVENTS_BY_CODE['hr.meeting_scheduled']['default_roles'])
         self.assertNotIn('accountant', NOTIFICATION_EVENTS_BY_CODE['hr.leave_cancelled']['default_roles'])
         # Confirm auto_post_operational_entries defaults to False (Decision 2.1)

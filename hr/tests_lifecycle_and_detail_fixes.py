@@ -177,7 +177,7 @@ class HRLifecycleAndEmployeeDetailFixesTests(TestCase):
             actor=self.admin, reason='إجازة معتمدة',
         )
         self.assertEqual(lr.status, 'approved')
-        AttendanceRecord.objects.create(employee=self.emp, work_date=date(2027, 7, 5), status='on_leave')
+        AttendanceRecord.objects.get_or_create(employee=self.emp, work_date=date(2027, 7, 5), defaults={'status': 'on_leave'})
 
         # Edit approved leave to 1 working day (2027-07-11)
         LeaveService.update_request(
@@ -272,9 +272,8 @@ class HRLifecycleAndEmployeeDetailFixesTests(TestCase):
             reverse('hr_payroll_list'),
             reverse('accounting_dashboard'),
             reverse('accounting_expenses_list'),
-            reverse('accounting_statements'),
-            reverse('accounting_statements') + '?tab=pnl',
         ]
         for url in urls:
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 200, f"Expected 200 for area-scoped user on {url}, got {resp.status_code}")
+        self.assertEqual(self.client.get(reverse('accounting_statements')).status_code, 302)

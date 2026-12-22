@@ -214,6 +214,66 @@ class HRSettings(models.Model):
     default_meeting_reminder_minutes = models.PositiveSmallIntegerField(
         default=15, verbose_name="التذكير قبل موعد الاجتماع بـ (دقيقة)"
     )
+
+    # Configurable Working Period / Payroll Cycle (defaults preserve calendar-month behavior)
+    WORKING_PERIOD_LABEL_MODES = [
+        ('end_month', 'تسمية الدورة بشهر النهاية (مثال: 15 ديسمبر ← 14 يناير = مرتب يناير)'),
+        ('start_month', 'تسمية الدورة بشهر البداية (مثال: 15 ديسمبر ← 14 يناير = مرتب ديسمبر)'),
+    ]
+    use_custom_working_period = models.BooleanField(
+        default=False, verbose_name="تفعيل دورة عمل / مرتبات شهرية مخصصة"
+    )
+    working_period_start_day = models.PositiveSmallIntegerField(
+        default=1, verbose_name="يوم بداية دورة العمل الشهرية (1 إلى 28)"
+    )
+    working_period_label_mode = models.CharField(
+        max_length=20, choices=WORKING_PERIOD_LABEL_MODES, default='end_month',
+        verbose_name="نظام تسمية دورة المرتبات"
+    )
+
+    # Automatic Absence Detection Defaults (disabled by default for production safety)
+    auto_absence_detection_enabled = models.BooleanField(
+        default=False, verbose_name="تفعيل رصد الغياب التلقائي اليومي"
+    )
+    auto_absence_skip_pending_leave = models.BooleanField(
+        default=True, verbose_name="تخطي رصد الغياب عند وجود طلب إجازة معلق لنفس اليوم"
+    )
+    auto_absence_grace_hours_after_shift = models.PositiveSmallIntegerField(
+        default=2, verbose_name="ساعات الانتظار بعد نهاية الوردية قبل رصد الغياب"
+    )
+
+    # Configurable Automatic Penalties Engine (disabled by default for production safety)
+    AUTO_PENALTY_DEFAULT_STATUS_CHOICES = [
+        ('pending', 'قيد المراجعة (يتطلب اعتماد الإدارة قبل المرتب — موصى به)'),
+        ('approved', 'معتمد تلقائياً (يدخل في مسودة المرتب مباشرة)'),
+    ]
+    AUTO_PENALTY_SALARY_BASIS_CHOICES = [
+        ('basic_only', 'الراتب الأساسي فقط (الأساسي ÷ 30)'),
+        ('basic_plus_allowances', 'الراتب الأساسي + البدلات الثابتة ((الأساسي + البدلات) ÷ 30)'),
+    ]
+    auto_penalties_enabled = models.BooleanField(
+        default=False, verbose_name="تفعيل محرك الجزاءات التلقائية (الحضور والاجتماعات)"
+    )
+    auto_penalty_default_status = models.CharField(
+        max_length=15, choices=AUTO_PENALTY_DEFAULT_STATUS_CHOICES, default='pending',
+        verbose_name="الحالة الافتراضية للجزاءات التلقائية"
+    )
+    auto_penalty_salary_basis = models.CharField(
+        max_length=25, choices=AUTO_PENALTY_SALARY_BASIS_CHOICES, default='basic_only',
+        verbose_name="وعاء حساب أجر اليوم للجزاءات التلقائية"
+    )
+    auto_penalty_daily_cap_amount = models.DecimalField(
+        max_digits=10, decimal_places=2, null=True, blank=True,
+        verbose_name="الحد الأقصى للجزاء التلقائي في اليوم (ج.م - اختياري)"
+    )
+    auto_penalty_monthly_cap_days = models.DecimalField(
+        max_digits=5, decimal_places=2, null=True, blank=True,
+        verbose_name="الحد الأقصى للجزاءات التلقائية في الدورة (بالأيام - اختياري)"
+    )
+    auto_penalty_replace_base_absence_deduction = models.BooleanField(
+        default=True,
+        verbose_name="استبدال خصم الغياب الأساسي في المرتب عند وجود جزاء غياب تلقائي معتمد (لمنع ازدواج الخصم)"
+    )
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
@@ -738,12 +798,21 @@ class LeaveRequest(models.Model):
         ('rejected', 'مرفوضة'),
         ('cancelled', 'ملغاة'),
     ]
+    HALF_DAY_PERIOD_CHOICES = [
+        ('', 'يوم كامل'),
+        ('first_half', 'النصف الأول من اليوم (صباحي)'),
+        ('second_half', 'النصف الثاني من اليوم (مسائي)'),
+    ]
 
     request_number = models.CharField(max_length=40, unique=True, db_index=True, verbose_name="رقم الطلب")
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='leave_requests', verbose_name="الموظف")
     leave_type = models.ForeignKey(LeaveType, on_delete=models.PROTECT, related_name='requests', verbose_name="نوع الإجازة")
     start_date = models.DateField(verbose_name="من تاريخ")
     end_date = models.DateField(verbose_name="إلى تاريخ")
+    is_half_day = models.BooleanField(default=False, verbose_name="إجازة نصف يوم")
+    half_day_period = models.CharField(
+        max_length=15, choices=HALF_DAY_PERIOD_CHOICES, blank=True, default='', verbose_name="فترة نصف اليوم"
+    )
     days_count = models.DecimalField(max_digits=5, decimal_places=1, verbose_name="عدد أيام العمل")
     reason = models.TextField(blank=True, default='', verbose_name="السبب / الملاحظات")
     attachment = models.FileField(upload_to='hr/documents/leaves/%Y/%m/', null=True, blank=True, verbose_name="مرفق طبي / مستند")
@@ -884,6 +953,15 @@ class AttendanceRecord(models.Model):
     check_out_distance_m = models.FloatField(null=True, blank=True, verbose_name="المسافة عند الانصراف (م)")
     check_in_accuracy_m = models.FloatField(null=True, blank=True, verbose_name="دقة GPS عند الحضور (م)")
     check_out_accuracy_m = models.FloatField(null=True, blank=True, verbose_name="دقة GPS عند الانصراف (م)")
+    # Immutable reference branch snapshots captured at punch time
+    check_in_branch_name_snapshot = models.CharField(max_length=150, blank=True, default='', verbose_name="اسم فرع الحضور وقت التسجيل")
+    check_in_branch_lat_snapshot = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    check_in_branch_lng_snapshot = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    check_in_tolerance_m_snapshot = models.PositiveIntegerField(null=True, blank=True, verbose_name="نطاق السماح وقت الحضور (م)")
+    check_out_branch_name_snapshot = models.CharField(max_length=150, blank=True, default='', verbose_name="اسم فرع الانصراف وقت التسجيل")
+    check_out_branch_lat_snapshot = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    check_out_branch_lng_snapshot = models.DecimalField(max_digits=9, decimal_places=6, null=True, blank=True)
+    check_out_tolerance_m_snapshot = models.PositiveIntegerField(null=True, blank=True, verbose_name="نطاق السماح وقت الانصراف (م)")
     gps_verification_status = models.CharField(
         max_length=25, choices=GPS_VERIFICATION_CHOICES, default='unverified', verbose_name="حالة تحقق GPS (الحضور)"
     )
@@ -903,6 +981,7 @@ class AttendanceRecord(models.Model):
     early_departure_minutes = models.PositiveIntegerField(default=0, verbose_name="دقائق الانصراف المبكر")
     overtime_minutes = models.PositiveIntegerField(default=0, verbose_name="دقائق الإضافي")
     is_manual_correction = models.BooleanField(default=False, verbose_name="تم التصحيح يدوياً")
+    is_auto_detected = models.BooleanField(default=False, verbose_name="تم الرصد تلقائياً (غياب)")
     is_approved = models.BooleanField(default=True, verbose_name="معتمد")
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='+', verbose_name="اعتمد بواسطة")
     notes = models.TextField(blank=True, default='', verbose_name="ملاحظات")
@@ -916,7 +995,57 @@ class AttendanceRecord(models.Model):
         ordering = ['-work_date', 'employee__employee_code']
         indexes = [
             models.Index(fields=['work_date', 'status'], name='att_date_status_idx'),
+            models.Index(fields=['employee', 'work_date', 'status'], name='att_emp_date_status_idx'),
         ]
+
+    @staticmethod
+    def _format_distance(dist_m) -> str:
+        if dist_m is None:
+            return ''
+        val = float(dist_m)
+        if val >= 1000.0:
+            return f"{val / 1000.0:.1f} كم"
+        return f"{val:.0f} م"
+
+    @property
+    def check_in_distance_display(self) -> str:
+        return self._format_distance(self.check_in_distance_m)
+
+    @property
+    def check_out_distance_display(self) -> str:
+        return self._format_distance(self.check_out_distance_m)
+
+    @property
+    def effective_check_in_branch_name(self) -> str:
+        if self.check_in_branch_name_snapshot:
+            return self.check_in_branch_name_snapshot
+        if self.check_in_branch_id and self.check_in_branch:
+            return self.check_in_branch.name
+        return ''
+
+    @property
+    def effective_check_out_branch_name(self) -> str:
+        if self.check_out_branch_name_snapshot:
+            return self.check_out_branch_name_snapshot
+        if self.check_out_branch_id and self.check_out_branch:
+            return self.check_out_branch.name
+        return ''
+
+    @property
+    def effective_check_in_branch_lat(self):
+        if self.check_in_branch_lat_snapshot is not None:
+            return self.check_in_branch_lat_snapshot
+        if self.check_in_branch_id and self.check_in_branch:
+            return self.check_in_branch.latitude
+        return None
+
+    @property
+    def effective_check_in_branch_lng(self):
+        if self.check_in_branch_lng_snapshot is not None:
+            return self.check_in_branch_lng_snapshot
+        if self.check_in_branch_id and self.check_in_branch:
+            return self.check_in_branch.longitude
+        return None
 
     def __str__(self):
         return f"{self.employee.employee_code} - {self.work_date} ({self.get_status_display()})"
@@ -1233,6 +1362,7 @@ class PayrollEntry(models.Model):
 
     # Audit links to custody vault settlement
     custody_vault = models.ForeignKey('treasury.Vault', on_delete=models.SET_NULL, null=True, blank=True, related_name='+')
+    manual_advance_override = models.BooleanField(default=False, verbose_name="تعديل يدوي لخصم السلفة")
     custody_vault_transaction = models.OneToOneField('treasury.VaultTransaction', on_delete=models.SET_NULL, null=True, blank=True, related_name='payroll_custody_entry')
 
     # Transparent attendance/leave/breakdown snapshot metadata
@@ -1361,6 +1491,55 @@ class EndOfServiceSettlement(models.Model):
         )
 
 
+class AttendancePenaltyRule(models.Model):
+    """Configurable automatic penalty rule for daily attendance and meeting attendance violations."""
+    CATEGORY_CHOICES = [
+        ('attendance_absence', 'غياب عن يوم عمل'),
+        ('attendance_late', 'تأخير عن موعد الحضور'),
+        ('meeting_absence', 'غياب عن اجتماع'),
+        ('meeting_late', 'تأخير عن موعد اجتماع'),
+    ]
+    CALC_TYPE_CHOICES = [
+        ('fixed_amount', 'مبلغ ثابت (ج.م)'),
+        ('fraction_of_day', 'نسبة من أجر اليوم (مثال: 0.25 = ربع يوم، 1 = يوم كامل)'),
+        ('per_minute', 'مبلغ لكل دقيقة تأخير (ج.م/دقيقة)'),
+        ('per_hour', 'مبلغ لكل ساعة تأخير (ج.م/ساعة)'),
+        ('warning_only', 'إنذار فقط (بدون خصم مالي)'),
+    ]
+
+    name = models.CharField(max_length=150, verbose_name="اسم القاعدة")
+    category = models.CharField(max_length=25, choices=CATEGORY_CHOICES, db_index=True, verbose_name="التصنيف")
+    is_active = models.BooleanField(default=True, db_index=True, verbose_name="مفعلة")
+    min_late_minutes = models.PositiveIntegerField(default=0, verbose_name="الحد الأدنى لدقائق التأخير")
+    max_late_minutes = models.PositiveIntegerField(null=True, blank=True, verbose_name="الحد الأقصى لدقائق التأخير (فارغ = مفتوح)")
+    occurrence_from = models.PositiveSmallIntegerField(default=1, verbose_name="من المرة رقم (في نفس الدورة)")
+    occurrence_to = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="إلى المرة رقم (فارغ = مفتوح)")
+    calc_type = models.CharField(max_length=20, choices=CALC_TYPE_CHOICES, default='fraction_of_day', verbose_name="طريقة الحساب")
+    value = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), verbose_name="القيمة / المعامل")
+    max_amount = models.DecimalField(max_digits=10, decimal_places=2, null=True, blank=True, verbose_name="الحد الأقصى للخصم في الواقعة (ج.م)")
+    applies_to_roles = models.ManyToManyField(
+        'accounts.Role', blank=True, related_name='attendance_penalty_rules',
+        verbose_name="الأدوار المشمولة (فارغ = جميع الأدوار)"
+    )
+    priority = models.PositiveSmallIntegerField(default=10, verbose_name="الأولوية")
+    effective_from = models.DateField(default=timezone.localdate, verbose_name="ساري من تاريخ")
+    effective_to = models.DateField(null=True, blank=True, verbose_name="ساري حتى تاريخ")
+    notes = models.TextField(blank=True, default='', verbose_name="ملاحظات")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "قاعدة جزاء تلقائي"
+        verbose_name_plural = "قواعد الجزاءات التلقائية"
+        ordering = ['category', '-priority', 'min_late_minutes', 'occurrence_from', 'id']
+        indexes = [
+            models.Index(fields=['category', 'is_active', 'effective_from'], name='attpen_cat_act_eff_idx'),
+        ]
+
+    def __str__(self):
+        return f"{self.get_category_display()} — {self.name}"
+
+
 class EmployeeAdjustment(models.Model):
     """Unified Penalty, Reward & Allowance ledger integrated with draft/approved PayrollRun."""
     TYPE_CHOICES = [
@@ -1382,11 +1561,36 @@ class EmployeeAdjustment(models.Model):
     adjustment_type = models.CharField(max_length=15, choices=TYPE_CHOICES, db_index=True, verbose_name="النوع")
     amount = models.DecimalField(max_digits=12, decimal_places=2, verbose_name="المبلغ (ج.م)")
     effective_date = models.DateField(default=timezone.localdate, db_index=True, verbose_name="التاريخ الفعلي (يحدد شهر الراتب)")
+    target_payroll_year = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="سنة كشف المرتب المستهدف")
+    target_payroll_month = models.PositiveSmallIntegerField(null=True, blank=True, verbose_name="شهر كشف المرتب المستهدف")
     reason = models.TextField(verbose_name="السبب / البيان")
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', db_index=True, verbose_name="الحالة")
     payroll_entry = models.ForeignKey(
         PayrollEntry, on_delete=models.SET_NULL, null=True, blank=True,
         related_name='adjustments', verbose_name="قسيمة الراتب المرتبطة"
+    )
+    # Automatic Penalty Engine traceability & cross-DB idempotency (NULL allowed on cancelled/rejected)
+    is_auto_generated = models.BooleanField(default=False, db_index=True, verbose_name="مولّد تلقائياً")
+    source_category = models.CharField(
+        max_length=25, choices=AttendancePenaltyRule.CATEGORY_CHOICES, blank=True, default='',
+        verbose_name="تصنيف المصدر التلقائي"
+    )
+    source_attendance = models.ForeignKey(
+        AttendanceRecord, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='auto_penalties', verbose_name="سجل الحضور المصدر"
+    )
+    source_meeting_attendance = models.ForeignKey(
+        MeetingAttendance, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='auto_penalties', verbose_name="سجل حضور الاجتماع المصدر"
+    )
+    source_penalty_rule = models.ForeignKey(
+        AttendancePenaltyRule, on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='generated_adjustments', verbose_name="قاعدة الجزاء التلقائي"
+    )
+    rule_snapshot = models.JSONField(default=dict, blank=True, verbose_name="لقطة القاعدة والحساب وقت التوليد")
+    source_event_key = models.CharField(
+        max_length=120, unique=True, null=True, blank=True,
+        verbose_name="مفتاح منع التكرار للمصدر التلقائي"
     )
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_hr_adjustments', verbose_name="أنشئ بواسطة")
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_hr_adjustments', verbose_name="اعتمد بواسطة")
@@ -1408,11 +1612,18 @@ class EmployeeAdjustment(models.Model):
         indexes = [
             models.Index(fields=['employee', 'status', 'effective_date'], name='hradj_emp_st_dt_idx'),
             models.Index(fields=['status', 'effective_date'], name='hradj_st_dt_idx'),
+            models.Index(fields=['employee', 'status', 'target_payroll_year', 'target_payroll_month'], name='hr_adj_target_pr_idx'),
         ]
 
     @property
     def is_positive(self) -> bool:
         return self.adjustment_type in self.POSITIVE_TYPES
+
+    def save(self, *args, **kwargs):
+        # Coerce empty string to NULL so cross-DB UNIQUE(source_event_key) allows multiple manual/cancelled rows
+        if self.source_event_key is not None and not str(self.source_event_key).strip():
+            self.source_event_key = None
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.adjustment_number} - {self.get_adjustment_type_display()} ({self.employee.full_name}: {self.amount:,.2f})"

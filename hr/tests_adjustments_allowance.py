@@ -289,17 +289,32 @@ class AllowanceAdjustmentTests(TestCase):
         self.assertEqual(total_dr, total_cr)
         self.assertGreater(total_dr, Decimal('0.00'))
 
-        # Historical payroll immutability: creating a new allowance for 2027-04 after approval does NOT alter approved entry
+        # Historical payroll immutability: creating a new allowance for 2027-04 after approval is blocked
+        # unless an open target_payroll_year/month is provided (prevents silent orphaning), and never alters approved entry!
         snap_allowances = entry.allowances
         snap_net = entry.net_salary
-        AdjustmentService.create_adjustment(
+        with self.assertRaises(ValidationError):
+            AdjustmentService.create_adjustment(
+                employee=self.emp_cairo,
+                adjustment_type='allowance',
+                amount=Decimal('300.00'),
+                effective_date=date(2027, 4, 20),
+                reason='بدل متأخر بعد اعتماد الكشف',
+                actor=self.admin,
+            )
+        # Providing an open retroactive settlement period (2027-05) succeeds cleanly without mutating 2027-04
+        retro = AdjustmentService.create_adjustment(
             employee=self.emp_cairo,
             adjustment_type='allowance',
             amount=Decimal('300.00'),
             effective_date=date(2027, 4, 20),
-            reason='بدل متأخر بعد اعتماد الكشف',
+            target_payroll_year=2027,
+            target_payroll_month=5,
+            reason='بدل بأثر رجعي يُصرف في مايو',
             actor=self.admin,
         )
+        self.assertEqual(retro.target_payroll_year, 2027)
+        self.assertEqual(retro.target_payroll_month, 5)
         entry.refresh_from_db()
         self.assertEqual(entry.allowances, snap_allowances)
         self.assertEqual(entry.net_salary, snap_net)

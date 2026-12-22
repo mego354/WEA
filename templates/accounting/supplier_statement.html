@@ -9,7 +9,7 @@
     </div>
     <div class="erp-hero-actions">
       {% if can_export %}
-      <a href="?start_date={{ start_date|urlencode }}&end_date={{ end_date|urlencode }}&reason={{ selected_reason|urlencode }}&search={{ search|urlencode }}&export=excel" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">تصدير Excel</a>
+      <a href="?preset={{ date_preset|urlencode }}&start_date={{ start_date|urlencode }}&end_date={{ end_date|urlencode }}&reason={{ selected_reason|urlencode }}&search={{ search|urlencode }}&export=excel" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">تصدير Excel</a>
       {% endif %}
       <a href="{% url 'accounting_dashboard' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">عودة للمالية</a>
     </div>
@@ -22,20 +22,60 @@
     <div class="erp-stat-card"><span class="text-xs text-slate-500">الرصيد الحالي للمورد</span><span class="erp-stat-value font-extrabold text-brand-700" dir="ltr">{{ stmt.current_balance|floatformat:2 }} ج.م</span></div>
   </div>
 
-  <form method="get" class="bg-white p-3 rounded-xl border border-slate-200 flex flex-wrap gap-2 items-end">
-    <div class="w-52">
-      <label class="mat-like-label">تبديل المورد</label>
-      <select onchange="if(this.value) window.location='/finance/suppliers/' + this.value + '/statement/';" class="mat-like-control">
-        {% for s in suppliers %}<option value="{{ s.id }}" {% if s.id == stmt.supplier.id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
-      </select>
+  <!-- Compact Toolbar + Unified Filter Drawer Trigger -->
+  <div class="bg-white p-3 rounded-2xl border border-slate-200/80 shadow-xs flex flex-wrap items-center justify-between gap-2.5 text-xs">
+    <div class="flex flex-wrap items-center gap-2 flex-1 min-w-[220px]">
+      <div class="w-52">
+        <select onchange="if(this.value) window.location='/finance/suppliers/' + this.value + '/statement/';" data-smart-select="true" class="mat-like-control" aria-label="تبديل المورد">
+          {% for s in suppliers %}<option value="{{ s.id }}" {% if s.id == stmt.supplier.id %}selected{% endif %}>{{ s.name }}</option>{% endfor %}
+        </select>
+      </div>
+      <form method="GET" class="flex-1 min-w-[180px] max-w-md relative">
+        {% if date_preset and date_preset != 'all_time' %}<input type="hidden" name="preset" value="{{ date_preset }}">{% endif %}
+        {% if start_date %}<input type="hidden" name="start_date" value="{{ start_date }}">{% endif %}
+        {% if end_date %}<input type="hidden" name="end_date" value="{{ end_date }}">{% endif %}
+        {% if selected_reason %}<input type="hidden" name="reason" value="{{ selected_reason }}">{% endif %}
+        <input name="search" value="{{ search }}" class="w-full h-10 pr-9 pl-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs" placeholder="بحث برقم فاتورة أو بيان...">
+        <span class="material-symbols-outlined absolute right-2.5 top-2 text-slate-400 text-lg">search</span>
+      </form>
     </div>
-    <div class="flex-1 min-w-[160px]"><label class="mat-like-label">بحث في البيان</label><input name="search" value="{{ search }}" class="mat-like-control" placeholder="رقم فاتورة أو بيان..."></div>
-    <div class="w-40"><label class="mat-like-label">نوع المستند</label><select name="reason" class="mat-like-control"><option value="">الكل</option>{% for v, l in reason_choices %}<option value="{{ v }}" {% if selected_reason == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-    <div class="w-full sm:w-44 min-w-0"><label class="mat-like-label">من تاريخ</label><input type="date" name="start_date" value="{{ start_date }}" dir="ltr" class="mat-like-control"></div>
-    <div class="w-full sm:w-44 min-w-0"><label class="mat-like-label">إلى تاريخ</label><input type="date" name="end_date" value="{{ end_date }}" dir="ltr" class="mat-like-control"></div>
-    <button type="submit" class="h-10 px-4 rounded-lg bg-slate-800 text-white text-xs font-bold">تصفية</button>
-    <a href="{% url 'accounting_supplier_statement' stmt.supplier.pk %}" class="h-10 px-3 rounded-lg border border-slate-200 inline-flex items-center text-xs font-bold text-slate-600">إعادة ضبط</a>
-  </form>
+    <div class="shrink-0">
+      {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
+    </div>
+  </div>
+
+  {% include 'components/active_filters.html' %}
+
+  <!-- Unified Slide-out Filter Drawer -->
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer" role="dialog" aria-modal="true">
+    <div class="h-16 border-b border-slate-200 px-5 flex items-center justify-between bg-slate-50/70 shrink-0">
+      <div class="flex items-center gap-2">
+        <h2 class="text-sm font-bold text-brand-600">فلتر كشف حساب المورد</h2>
+        {% if active_filters %}<span class="bg-brand-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">{{ active_filters|length }}</span>{% endif %}
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70" aria-label="إغلاق">
+        <span class="material-symbols-outlined text-lg">arrow_forward</span>
+      </button>
+    </div>
+    <form method="GET" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
+        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_preset|default:'all_time' date_from=start_date date_to=end_date allow_all_time=True include_quarter=True label='الفترة الزمنية' %}
+        <div>
+          <label class="mat-like-label">نوع المستند</label>
+          <select name="reason" class="mat-like-control">
+            <option value="">الكل</option>
+            {% for v, l in reason_choices %}<option value="{{ v }}" {% if selected_reason == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">تطبيق الفلتر</button>
+        <a href="{% url 'accounting_supplier_statement' stmt.supplier.pk %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl min-h-[40px] inline-flex items-center">إعادة تعيين</a>
+      </div>
+    </form>
+  </aside>
 
   <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
     <table class="w-full text-right text-xs">

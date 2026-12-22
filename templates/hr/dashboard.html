@@ -39,7 +39,7 @@
             <a href="{% url 'hr_employee_detail' lr.employee_id %}?tab=leaves" class="font-bold text-slate-900 hover:underline">{{ lr.employee.full_name }}</a>
             <div class="text-[11px] text-slate-500">{{ lr.leave_type.name }} &bull; {{ lr.start_date }} — {{ lr.end_date }} ({{ lr.days_count }} يوم)</div>
           </div>
-          {% if can_approve_leaves %}
+          {% if lr.can_approve_row %}
           <form method="post" action="{% url 'hr_leave_action' lr.pk 'approve' %}">{% csrf_token %}<button type="submit" class="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button></form>
           {% endif %}
         </div>

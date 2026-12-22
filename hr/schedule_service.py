@@ -104,7 +104,15 @@ class WorkScheduleService:
         employee: Employee,
         w_date: date,
         schedule: Optional[WorkSchedule] = None,
+        holidays_set: Optional[set] = None,
     ) -> bool:
+        if holidays_set is not None:
+            if w_date in holidays_set:
+                return False
+        else:
+            from hr.models import PublicHoliday
+            if PublicHoliday.objects.filter(date=w_date).exists():
+                return False
         sched = schedule or cls.get_effective_schedule(employee, w_date, allow_default_fallback=False)
         if sched is not None:
             return sched.is_working_day(w_date)

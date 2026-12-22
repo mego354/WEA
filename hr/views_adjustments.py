@@ -27,14 +27,19 @@ from master_data.validation_utils import parse_decimal_input
 @require_permission('hr:adjustments/list')
 def adjustments_list(request):
     qs = get_scoped_queryset(
-        EmployeeAdjustment.objects.select_related('employee', 'created_by', 'approved_by', 'payroll_entry__payroll_run'),
+        EmployeeAdjustment.objects.select_related(
+            'employee', 'created_by', 'approved_by', 'payroll_entry__payroll_run',
+            'source_penalty_rule', 'source_attendance', 'source_meeting_attendance__meeting',
+        ),
         request.user, 'employeeadjustment', 'view'
     )
+    from master_data.date_filter_utils import resolve_date_range
     adj_type = request.GET.get('type', '').strip()
     status = request.GET.get('status', '').strip()
     emp_id = request.GET.get('employee', '').strip()
     search = request.GET.get('search', '').strip()
-    month_str = request.GET.get('month', '').strip()  # YYYY-MM
+    month_str = request.GET.get('month', '').strip()  # Legacy YYYY-MM fallback
+    start_dt, end_dt, date_preset, start_str, end_str = resolve_date_range(request, default_preset='all_time')
 
     if adj_type in ('penalty', 'reward', 'allowance'):
         qs = qs.filter(adjustment_type=adj_type)
@@ -42,10 +47,17 @@ def adjustments_list(request):
         qs = qs.filter(status=status)
     if emp_id.isdigit():
         qs = qs.filter(employee_id=int(emp_id))
-    if month_str and '-' in month_str:
+    if start_dt or end_dt:
+        if start_dt:
+            qs = qs.filter(effective_date__gte=start_dt)
+        if end_dt:
+            qs = qs.filter(effective_date__lte=end_dt)
+    elif month_str and '-' in month_str:
         try:
+            from hr.period_service import WorkingPeriodService
             y, m = month_str.split('-', 1)
-            qs = qs.filter(effective_date__year=int(y), effective_date__month=int(m))
+            p_start, p_end = WorkingPeriodService.get_period_bounds(int(y), int(m))
+            qs = qs.filter(effective_date__gte=p_start, effective_date__lte=p_end)
         except ValueError:
             pass
     if search:
@@ -91,6 +103,12 @@ def adjustments_list(request):
                 or (adj.status == 'pending' and adj.created_by_id == request.user.pk)
             )
         )
+        adj.can_delete_row = bool(
+            adj.status in ('pending', 'rejected', 'cancelled')
+            and adj.payroll_entry_id is None
+            and can_approve
+            and in_manage
+        )
     employees = get_scoped_queryset(
         Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'),
         request.user, 'employee', 'view'
@@ -105,9 +123,18 @@ def adjustments_list(request):
         e_obj = employees.filter(pk=int(emp_id)).first()
         if e_obj:
             adj_extra_chips.append({'label': 'الموظف', 'value': e_obj.full_name, 'param': 'employee', 'remove_value': ''})
-    if month_str:
+    if month_str and not (start_dt or end_dt):
         adj_extra_chips.append({'label': 'الشهر', 'value': month_str, 'param': 'month', 'remove_value': ''})
-    active_filters = build_active_filters(search=search, extra_chips=adj_extra_chips)
+    active_filters = build_active_filters(
+        search=search,
+        date_preset=date_preset or '',
+        default_date_preset='all_time',
+        start_str=start_str or '',
+        end_str=end_str or '',
+        start_param='date_from',
+        end_param='date_to',
+        extra_chips=adj_extra_chips,
+    )
     return render(request, 'hr/adjustments_list.html', {
         'page_obj': page_obj,
         'active_filters': active_filters,
@@ -118,6 +145,9 @@ def adjustments_list(request):
         'selected_status': status,
         'selected_employee': emp_id,
         'selected_month': month_str,
+        'date_preset': date_preset or 'all_time',
+        'date_from': start_str or '',
+        'date_to': end_str or '',
         'search': search,
         'type_choices': EmployeeAdjustment.TYPE_CHOICES,
         'status_choices': EmployeeAdjustment.STATUS_CHOICES,
@@ -152,6 +182,10 @@ def adjustment_create(request):
         amt = parse_decimal_input(request.POST.get('amount'), required=True)
         eff_date_str = request.POST.get('effective_date')
         eff_date = date.fromisoformat(eff_date_str) if eff_date_str else timezone.localdate()
+        t_year_raw = (request.POST.get('target_payroll_year') or '').strip()
+        t_month_raw = (request.POST.get('target_payroll_month') or '').strip()
+        t_year = int(t_year_raw) if t_year_raw.isdigit() else None
+        t_month = int(t_month_raw) if t_month_raw.isdigit() else None
         reason = request.POST.get('reason', '')
 
         adj = AdjustmentService.create_adjustment(
@@ -159,6 +193,8 @@ def adjustment_create(request):
             adjustment_type=adj_type,
             amount=amt,
             effective_date=eff_date,
+            target_payroll_year=t_year,
+            target_payroll_month=t_month,
             reason=reason,
             actor=request.user,
             request=request,
@@ -225,6 +261,21 @@ def adjustment_edit(request, pk):
         )
         messages.success(request, f"تم تعديل الحركة ({adj.adjustment_number}) بنجاح.")
     except (ValidationError, ValueError) as exc:
+        messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
+    return _safe_redirect(request, raw_next, 'hr_adjustments_list')
+
+
+@require_POST
+@require_permission(['hr:adjustments/approve', 'hr:adjustments/create'])
+def adjustment_delete(request, pk):
+    from hr.views import _safe_redirect
+    scoped = get_scoped_queryset(EmployeeAdjustment.objects.all(), request.user, 'employeeadjustment', 'view')
+    adj = get_object_or_404(scoped, pk=pk)
+    raw_next = (request.POST.get('next') or '').strip()
+    try:
+        num = AdjustmentService.delete_unapplied_adjustment(adj, actor=request.user, request=request)
+        messages.success(request, f"تم حذف الحركة غير المطبقة ({num}) نهائياً.")
+    except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return _safe_redirect(request, raw_next, 'hr_adjustments_list')
 

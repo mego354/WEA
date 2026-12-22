@@ -16,6 +16,7 @@
       <a href="?tab=salaries" class="px-3.5 py-2 rounded-xl {% if tab == 'salaries' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">7. الرواتب الافتراضية</a>
       <a href="?tab=targets" class="px-3.5 py-2 rounded-xl {% if tab == 'targets' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">8. قواعد الأهداف</a>
       <a href="?tab=org" class="px-3.5 py-2 rounded-xl {% if tab == 'org' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">9. الهيكل التنظيمي</a>
+      <a href="?tab=penalties" class="px-3.5 py-2 rounded-xl {% if tab == 'penalties' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">10. الجزاءات التلقائية</a>
     </div>
   </div>
 
@@ -48,6 +49,76 @@
       <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="attendance_gps_bypass_reason_mandatory" {% if hr_cfg.attendance_gps_bypass_reason_mandatory %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> إلزام سبب عند تجاوز GPS للحضور</label>
       <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_multiple_active_advances" {% if hr_cfg.allow_multiple_active_advances %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> السماح بأكثر من سلفة نشطة في نفس الوقت</label>
     </div>
+
+    <!-- Configurable Working Period / Payroll Cycle -->
+    <div class="p-4 rounded-2xl bg-indigo-50/50 border border-indigo-200/80 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="font-extrabold text-sm text-indigo-950">دورة العمل الشهرية وكشوف المرتبات (Working Period)</h3>
+          <p class="text-[11px] text-indigo-800/80">تغيير هذه الإعدادات يطبق على الكشوف الجديدة فقط ولا يعدل أي كشوف مرتبات سابقة أو معتمدة.</p>
+        </div>
+        <label class="inline-flex items-center gap-2 font-bold text-indigo-900 cursor-pointer">
+          <input type="checkbox" name="use_custom_working_period" id="wpCustomCb" {% if hr_cfg.use_custom_working_period %}checked{% endif %} onchange="document.getElementById('wpCustomFields').classList.toggle('opacity-50', !this.checked)" class="rounded border-indigo-300 text-indigo-600">
+          <span>تفعيل دورة عمل مخصصة (غير الشهر الميلادي)</span>
+        </label>
+      </div>
+      <div id="wpCustomFields" class="grid grid-cols-1 sm:grid-cols-3 gap-3 {% if not hr_cfg.use_custom_working_period %}opacity-50{% endif %}">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">يوم بداية الدورة (1 – 28)</label>
+          <input type="number" min="1" max="28" name="working_period_start_day" value="{{ hr_cfg.working_period_start_day|unlocalize }}" dir="ltr" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono font-bold">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">يوم نهاية الدورة (محسوب تلقائياً)</label>
+          <input type="text" readonly value="{% if wp_end_day %}يوم {{ wp_end_day }} من الشهر التالي{% else %}آخر يوم في الشهر الميلادي{% endif %}" class="w-full px-3.5 py-2 bg-slate-100 border border-slate-200 rounded-xl text-xs font-bold text-slate-600">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">تسمية شهر الكشف</label>
+          <select name="working_period_label_mode" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold">
+            {% for v, l in hr_cfg.WORKING_PERIOD_LABEL_MODES %}
+            <option value="{{ v }}" {% if hr_cfg.working_period_label_mode == v %}selected{% endif %}>{{ l }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+      {% if wp_preview %}
+      <div class="pt-2 border-t border-indigo-200/60">
+        <div class="text-[11px] font-bold text-indigo-900 mb-1.5">معاينة الفترات القادمة حسب الإعداد الحالي:</div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {% for p in wp_preview %}
+          <div class="p-2 rounded-xl bg-white border border-indigo-100 text-[11px]">
+            <div class="font-extrabold text-indigo-900">{{ p.label }} <span class="text-[10px] text-slate-400 font-normal">({{ p.days }} يوم)</span></div>
+            <div class="font-mono text-slate-600 mt-0.5" dir="ltr">{{ p.period_start|date:'Y-m-d' }} → {{ p.period_end|date:'Y-m-d' }}</div>
+          </div>
+          {% endfor %}
+        </div>
+      </div>
+      {% endif %}
+    </div>
+
+    <!-- Automatic Absence Detection Settings -->
+    <div class="p-4 rounded-2xl bg-slate-50 border border-slate-200 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="font-extrabold text-sm text-slate-900">رصد الغياب التلقائي</h3>
+          <p class="text-[11px] text-slate-500">يستثني العطلات الأسبوعية والرسمية والإجازات المعتمدة ومواعيد الورديات الجارية.</p>
+        </div>
+        <label class="inline-flex items-center gap-2 font-bold text-slate-900 cursor-pointer">
+          <input type="checkbox" name="auto_absence_detection_enabled" {% if hr_cfg.auto_absence_detection_enabled %}checked{% endif %} class="rounded border-slate-300 text-brand-600">
+          <span>تفعيل رصد الغياب التلقائي</span>
+        </label>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 items-center">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">ساعات السماح بعد انتهاء الوردية قبل اعتبار الموظف غائباً</label>
+          <input type="number" min="0" max="24" name="auto_absence_grace_hours_after_shift" value="{{ hr_cfg.auto_absence_grace_hours_after_shift|unlocalize }}" dir="ltr" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <label class="inline-flex items-center gap-2 font-bold text-slate-700 cursor-pointer pt-4">
+          <input type="checkbox" name="auto_absence_skip_pending_leave" {% if hr_cfg.auto_absence_skip_pending_leave %}checked{% endif %} class="rounded border-slate-300 text-brand-600">
+          <span>تخطي الموظف عند وجود طلب إجازة معلق لنفس اليوم</span>
+        </label>
+      </div>
+    </div>
+
     <div class="flex justify-end pt-2 border-t border-slate-100"><button type="submit" class="px-6 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold shadow-xs">حفظ الإعدادات</button></div>
   </form>
 
@@ -390,6 +461,109 @@
           </tbody>
         </table>
       </div>
+    </div>
+  </div>
+
+  {% elif tab == 'penalties' %}
+  <div class="space-y-4">
+    <!-- Master Automatic Penalties Policy Form -->
+    <form method="post" class="bg-white p-5 rounded-2xl border border-slate-200 shadow-xs space-y-4 text-xs">
+      {% csrf_token %}
+      <input type="hidden" name="section" value="penalties_settings">
+      <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <div>
+          <h2 class="font-extrabold text-sm text-slate-900">إعدادات الجزاءات التلقائية (الحضور والاجتماعات)</h2>
+          <p class="text-[11px] text-slate-500">يتم إنشاء الجزاءات التلقائية كحركات في شاشة الجزاءات والمكافآت مع منع التكرار بالكامل وحماية الكشوف المعتمدة.</p>
+        </div>
+        <label class="inline-flex items-center gap-2 font-bold text-slate-900 cursor-pointer">
+          <input type="checkbox" name="auto_penalties_enabled" {% if hr_cfg.auto_penalties_enabled %}checked{% endif %} class="rounded border-slate-300 text-brand-600">
+          <span>تفعيل الجزاءات التلقائية</span>
+        </label>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحالة الافتراضية للجزاء التلقائي</label>
+          <select name="auto_penalty_default_status" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold">
+            {% for v, l in hr_cfg.AUTO_PENALTY_STATUS_CHOICES %}
+            <option value="{{ v }}" {% if hr_cfg.auto_penalty_default_status == v %}selected{% endif %}>{{ l }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">أساس احتساب أجر اليوم/الساعة</label>
+          <select name="auto_penalty_salary_basis" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold">
+            {% for v, l in hr_cfg.AUTO_PENALTY_SALARY_BASIS_CHOICES %}
+            <option value="{{ v }}" {% if hr_cfg.auto_penalty_salary_basis == v %}selected{% endif %}>{{ l }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى للجزاء اليومي (ج.م)</label>
+          <input type="number" step="0.01" min="0" name="auto_penalty_daily_cap_amount" value="{{ hr_cfg.auto_penalty_daily_cap_amount|unlocalize|default:'' }}" placeholder="بدون حد" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى الشهري للجزاءات (أيام)</label>
+          <input type="number" step="0.5" min="0" name="auto_penalty_monthly_cap_days" value="{{ hr_cfg.auto_penalty_monthly_cap_days|unlocalize|default:'' }}" placeholder="مثال: 5" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+      </div>
+      <div class="p-3 rounded-xl bg-amber-50 border border-amber-200/80 text-amber-950">
+        <label class="flex items-start gap-2 cursor-pointer">
+          <input type="checkbox" name="auto_penalty_replace_base_absence_deduction" {% if hr_cfg.auto_penalty_replace_base_absence_deduction %}checked{% endif %} class="mt-0.5 rounded border-amber-400 text-amber-600">
+          <span>
+            <strong class="block">استبدال خصم يوم الغياب الأساسي في المرتب عند وجود جزاء غياب تلقائي معتمد</strong>
+            <span class="text-[11px] text-amber-800">مفعّل افتراضياً لمنع الازدواجية في الخصم (بحيث لا يخصم المرتب أجر يوم الغياب مرتين).</span>
+          </span>
+        </label>
+      </div>
+      <div class="flex justify-end">
+        <button type="submit" class="px-5 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold shadow-xs">حفظ سياسة الجزاءات</button>
+      </div>
+    </form>
+
+    <!-- Penalty Rules Table -->
+    <div class="flex flex-wrap items-center justify-between gap-2">
+      <p class="text-xs text-slate-500">قواعد وشرائح الجزاءات التلقائية لغياب وتأخير الحضور اليومي والاجتماعات.</p>
+      <a href="{% url 'hr_settings_item_create' 'penalty_rules' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>إضافة قاعدة جزاء</span>
+      </a>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-b text-slate-500">
+          <tr>
+            <th class="p-3">القاعدة</th>
+            <th class="p-3">التصنيف</th>
+            <th class="p-3">شريحة التأخير (د)</th>
+            <th class="p-3">التكرار</th>
+            <th class="p-3">طريقة الحساب</th>
+            <th class="p-3">القيمة</th>
+            <th class="p-3">الحالة</th>
+            <th class="p-3">إجراء</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for pr in penalty_rules %}
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 font-bold text-slate-900">{{ pr.name }}</td>
+            <td class="p-3"><span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold">{{ pr.get_category_display }}</span></td>
+            <td class="p-3 font-mono" dir="ltr">{{ pr.min_late_minutes }} — {{ pr.max_late_minutes|default:'∞' }}</td>
+            <td class="p-3 font-mono" dir="ltr">{{ pr.occurrence_from }} — {{ pr.occurrence_to|default:'∞' }}</td>
+            <td class="p-3">{{ pr.get_calc_type_display }}</td>
+            <td class="p-3 font-mono font-bold text-rose-700" dir="ltr">{{ pr.value }}</td>
+            <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if pr.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if pr.is_active %}مفعلة{% else %}معطلة{% endif %}</span></td>
+            <td class="p-3">
+              <div class="inline-flex items-center gap-2.5">
+                <a href="{% url 'hr_settings_item_edit' 'penalty_rules' pr.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_settings' %}?tab=penalties', title: 'حذف قاعدة جزاء', itemName: '{{ pr.name|escapejs }}', message: 'هل أنت متأكد من حذف قاعدة الجزاء ({{ pr.name|escapejs }})؟ لن تتأثر الجزاءات المنشأة سابقاً.', submitText: 'حذف', extraInputs: {section: 'penalty_rule_delete', pr_id: '{{ pr.pk }}'}})" class="text-rose-600 font-bold hover:underline">حذف</button>
+              </div>
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد قواعد جزاءات تلقائية مسجلة بعد</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
     </div>
   </div>
   {% endif %}

@@ -8,8 +8,8 @@ This document describes the concrete system architecture and technical design of
 
 ```text
 ERP/
-├── accounting/             # Chart of Accounts, fiscal periods, immutable double-entry GL, ERP-to-GL bridge, unified 7-source financial dashboard, expenses, statements
-├── accounts/               # Users, canonical roles, 257 granular permissions, RBAC/ABAC scope resolution, security audit trail
+├── accounting/             # Chart of Accounts, fiscal periods, immutable double-entry GL, ERP-to-GL bridge, consolidated 8-source financial dashboard (with visible charts, monthly operational breakdown, category breakdown, drill-downs), expenses, supplier statement
+├── accounts/               # Users, canonical roles, 261 granular permissions, RBAC/ABAC scope resolution, security audit trail
 ├── activities/             # Field visits, visit templates, GPS verification, agenda, approval workflows
 ├── catalog/                # Pharmaceutical products, categories, volume discounts, packaging units
 ├── contacts/               # Healthcare professionals (doctors), pharmacies, suppliers, UDF, timeline, todos
@@ -19,7 +19,7 @@ ERP/
 ├── purchases/              # Purchase orders, stock receiving, supplier invoice settlement, return orders
 ├── sales/                  # Sales orders, collections, customer ledgers, payment terms, returns
 ├── treasury/               # Cash vaults, deposits, withdrawals, internal transfers, vendor payments
-├── notifications/          # Centralized Capacitor-ready notifications (106 events across 12 modules, RoleNotificationRule, /api/v1/notifications/, device registry)
+├── notifications/          # Centralized Capacitor-ready notifications (111 events across 12 modules, RoleNotificationRule, /api/v1/notifications/, device registry)
 ├── reports/                # Performance dashboards and DB-driven composable Reports Engine (HTML/PDF/Excel parity)
 ├── config/                 # Django settings, root URL routing, WSGI/ASGI handlers
 ├── templates/              # Server-rendered HTML templates (Tailwind RTL, components, layouts)

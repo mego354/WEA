@@ -31,7 +31,7 @@
       <form method="GET" action="{% url 'hr_company_lists' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
         {% if selected_cat %}<input type="hidden" name="category" value="{{ selected_cat }}">{% endif %}
         {% if show_archived %}<input type="hidden" name="show_archived" value="1">{% endif %}
-        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_company_lists" placeholder="بحث في الكود أو العنوان أو نص اللائحة..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_company_lists" placeholder="بحث في الكود أو العنوان أو نص اللائحة..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>

@@ -19,9 +19,12 @@ KNOWN_NON_CUSTOM_PRESETS = {
     "month",
     "last_month",
     "quarter",
+    "this_quarter",
     "this_year",
     "year",
     "last_year",
+    "current_work_period",
+    "previous_work_period",
 }
 
 PRESET_LABELS_AR = {
@@ -33,6 +36,8 @@ PRESET_LABELS_AR = {
     "last_30_days": "آخر 30 يوم",
     "this_month": "الشهر الحالي",
     "last_month": "الشهر الماضي",
+    "current_work_period": "دورة العمل الحالية",
+    "previous_work_period": "دورة العمل السابقة",
     "quarter": "هذا الربع",
     "this_year": "هذه السنة",
     "year": "هذه السنة",
@@ -144,7 +149,7 @@ def resolve_date_range(request, default_preset="all_time"):
         last_prev = first_this - timedelta(days=1)
         s, e = last_prev.replace(day=1), last_prev
         canonical_preset = "last_month"
-    elif preset == "quarter":
+    elif preset in ("quarter", "this_quarter"):
         q_start_month = ((today.month - 1) // 3) * 3 + 1
         q_end_month = q_start_month + 2
         q_end_day = calendar.monthrange(today.year, q_end_month)[1]
@@ -160,6 +165,14 @@ def resolve_date_range(request, default_preset="all_time"):
         s = today.replace(year=prev_year, month=1, day=1)
         e = today.replace(year=prev_year, month=12, day=31)
         canonical_preset = "last_year"
+    elif preset == "current_work_period":
+        from hr.period_service import WorkingPeriodService
+        _, _, s, e = WorkingPeriodService.get_current_working_period(ref_date=today)
+        canonical_preset = "current_work_period"
+    elif preset == "previous_work_period":
+        from hr.period_service import WorkingPeriodService
+        _, _, s, e = WorkingPeriodService.get_previous_working_period(ref_date=today)
+        canonical_preset = "previous_work_period"
     else:
         if default_preset == "this_month":
             s, e = get_month_bounds(today)

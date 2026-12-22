@@ -61,7 +61,7 @@
         {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
         {% if selected_employee %}<input type="hidden" name="employee" value="{{ selected_employee }}">{% endif %}
         {% if selected_month %}<input type="hidden" name="month" value="{{ selected_month }}">{% endif %}
-        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_adjustments" placeholder="بحث برقم الحركة، الموظف، السبب..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_adjustments" placeholder="بحث برقم الحركة، الموظف، السبب..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>
@@ -118,10 +118,7 @@
             {% endfor %}
           </select>
         </div>
-        <div>
-          <label class="mat-like-label">الشهر</label>
-          <input type="month" name="month" value="{{ selected_month }}" dir="ltr" class="mat-like-control">
-        </div>
+        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='date_from' to_name='date_to' active_preset=date_preset|default:'all_time' date_from=date_from date_to=date_to allow_all_time=True include_quarter=True include_work_period=True label='نطاق تاريخ السريان' %}
       </div>
       <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
         <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">تطبيق الفلتر</button>
@@ -178,6 +175,9 @@
             {% else %}
             <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 text-rose-700">جزاء / خصم</span>
             {% endif %}
+            {% if adj.is_auto_generated %}
+            <div class="mt-0.5"><span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">تلقائي{% if adj.source_penalty_rule %}: {{ adj.source_penalty_rule.name }}{% endif %}</span></div>
+            {% endif %}
           </td>
           <td class="p-3 font-mono font-extrabold {% if adj.adjustment_type == 'reward' %}text-emerald-700{% elif adj.adjustment_type == 'allowance' %}text-sky-700{% else %}text-rose-700{% endif %}" dir="ltr">
             {% if adj.is_positive %}+{% else %}-{% endif %}{{ adj.amount|floatformat:2 }} ج.م
@@ -209,6 +209,9 @@
               {% endif %}
               {% if adj.can_cancel_row %}
               <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟{% if adj.payroll_entry_id %} سيتم فك ربطها وتحديث مسودة كشف المرتبات تلقائياً.{% endif %}', submitText: 'تأكيد الإلغاء', next: '{{ request.get_full_path|escapejs }}'})" class="px-2 py-1 rounded-lg border border-slate-200 text-slate-500 hover:text-rose-600 text-[11px]">إلغاء</button>
+              {% endif %}
+              {% if adj.can_delete_row %}
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_delete' adj.pk %}', title: 'حذف الحركة نهائياً', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'هل أنت متأكد من حذف الحركة غير المطبقة ({{ adj.adjustment_number|escapejs }}) نهائياً؟', submitText: 'حذف نهائي', next: '{{ request.get_full_path|escapejs }}'})" class="px-2 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 text-[11px] font-bold">حذف</button>
               {% endif %}
             </div>
           </td>
@@ -259,6 +262,9 @@
           {% endif %}
           {% if adj.can_cancel_row %}
           <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_action' adj.pk 'cancel' %}', title: 'إلغاء الحركة', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'تأكيد إلغاء الحركة ({{ adj.adjustment_number|escapejs }})؟{% if adj.payroll_entry_id %} سيتم فك ربطها وتحديث مسودة كشف المرتبات تلقائياً.{% endif %}', submitText: 'تأكيد الإلغاء', next: '{{ request.get_full_path|escapejs }}'})" class="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-bold">إلغاء</button>
+          {% endif %}
+          {% if adj.can_delete_row %}
+          <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_adjustment_delete' adj.pk %}', title: 'حذف الحركة نهائياً', itemName: '{{ adj.adjustment_number|escapejs }}', message: 'هل أنت متأكد من حذف الحركة غير المطبقة ({{ adj.adjustment_number|escapejs }}) نهائياً؟', submitText: 'حذف نهائي', next: '{{ request.get_full_path|escapejs }}'})" class="px-2.5 py-1 rounded-lg border border-rose-200 bg-rose-50 text-rose-700 text-[11px] font-bold">حذف</button>
           {% endif %}
         </div>
       </div>

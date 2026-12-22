@@ -61,6 +61,16 @@ def vendor_payments_list(request):
         v_obj = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury').filter(id=vault_id).first()
         active_filters.append({'label': 'الخزنة', 'value': v_obj.name if v_obj else vault_id, 'param': 'vault'})
 
+    resp_id_int = parse_single_int(request.GET, 'responsible_user') or parse_single_int(request.GET, 'created_by')
+    if resp_id_int:
+        scoped_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'treasury')
+        u_obj = scoped_users.filter(id=resp_id_int).first()
+        if u_obj:
+            qs = qs.filter(created_by_id=resp_id_int)
+            active_filters.append({'label': 'المسؤول', 'value': u_obj.name or u_obj.username, 'param': 'responsible_user'})
+        else:
+            qs = qs.none()
+
     if payment_method:
         qs = qs.filter(payment_method=payment_method)
         method_labels = dict(VendorPayment.PAYMENT_METHODS)

@@ -387,8 +387,7 @@ class Phase2FinanceAndHRAuditTests(TestCase):
             self.assertEqual(r.status_code, 200, f"Smart search failed for module={mod}")
             self.assertIn('results', r.json())
 
-        for tab in ('trial_balance', 'balance_sheet', 'cash_flow', 'reconciliation', 'pnl', 'annual_summary'):
-            r = c.get(reverse('accounting_statements_export'), {'tab': tab, 'format': 'pdf', 'year': 2026})
-            self.assertEqual(r.status_code, 200, f"Statements PDF failed for tab={tab}")
-            self.assertEqual(r['Content-Type'], 'application/pdf')
-            self.assertTrue(r.content.startswith(b'%PDF-'))
+        r = c.get(reverse('accounting_dashboard_export'), {'format': 'pdf'})
+        self.assertEqual(r.status_code, 200, "Consolidated Finance Dashboard PDF export failed")
+        self.assertEqual(r['Content-Type'], 'application/pdf')
+        self.assertTrue(r.content.startswith(b'%PDF-'))

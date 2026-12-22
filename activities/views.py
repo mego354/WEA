@@ -2932,10 +2932,22 @@ def visit_detail(request, pk):
         and has_perm_or_admin(request.user, 'contacts:contacts/view')
         and can_user_access_object(request.user, visit.contact, 'view')
     )
+    can_add_contact_address = bool(
+        visit.contact_id
+        and getattr(visit, 'contact', None) is not None
+        and has_perm_or_admin(request.user, ['contacts:contacts/add_address', 'contacts:contacts/edit'])
+        and can_user_access_object(request.user, visit.contact, 'edit')
+    )
+    contact_address_governorates = (
+        ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', scope_type='manage')
+        if can_add_contact_address else Area.objects.none()
+    )
 
     return render(request, 'activities/visit_detail.html', {
         'visit': visit,
         'can_view_contact': can_view_contact,
+        'can_add_contact_address': can_add_contact_address,
+        'contact_address_governorates': contact_address_governorates,
         'contact_addresses': contact_addresses,
         'contact_addresses_json': json.dumps(contact_addresses),
         'visit_target_lat': visit_target_lat,
@@ -3409,8 +3421,16 @@ def visit_create(request):
                 qid_str = k[len('question_'):]
                 saved_answers_dict[qid_str] = vals if len(vals) > 1 else (vals[0] if vals else '')
 
+    can_add_contact_address = has_perm_or_admin(request.user, ['contacts:contacts/add_address', 'contacts:contacts/edit'])
+    contact_address_governorates = (
+        ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', scope_type='manage')
+        if can_add_contact_address else Area.objects.none()
+    )
+
     return render(request, 'activities/visit_form.html', {
         'form': form,
+        'can_add_contact_address': can_add_contact_address,
+        'contact_address_governorates': contact_address_governorates,
         'products': products,
         'templates': templates,
         'selected_contact': selected_contact,
@@ -3640,8 +3660,16 @@ def visit_edit(request, pk):
     saved_detailed_products = list(visit.detailed_products.values_list('id', flat=True))
     saved_answers = visit.questionnaire_answers or {}
 
+    can_add_contact_address = has_perm_or_admin(request.user, ['contacts:contacts/add_address', 'contacts:contacts/edit'])
+    contact_address_governorates = (
+        ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', scope_type='manage')
+        if can_add_contact_address else Area.objects.none()
+    )
+
     return render(request, 'activities/visit_form.html', {
         'form': form,
+        'can_add_contact_address': can_add_contact_address,
+        'contact_address_governorates': contact_address_governorates,
         'visit': visit,
         'products': products,
         'templates': templates,
@@ -5924,6 +5952,12 @@ def agenda_view(request):
         'can_bypass_start_gps': can_bypass_start_gps,
         'verify_visits_enabled': loc_settings.verify_visits,
         'agenda_visit_addresses_json': json.dumps(agenda_visit_addresses),
+        'can_add_contact_address': has_perm_or_admin(request.user, ['contacts:contacts/add_address', 'contacts:contacts/edit']),
+        'contact_address_governorates': (
+            ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts', scope_type='manage')
+            if has_perm_or_admin(request.user, ['contacts:contacts/add_address', 'contacts:contacts/edit'])
+            else Area.objects.none()
+        ),
     }
     return render(request, 'activities/agenda.html', context)
 

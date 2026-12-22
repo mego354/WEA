@@ -43,6 +43,8 @@ Parameters:
                     {% elif resolved_preset == 'last_30_days' %}آخر 30 يوم
                     {% elif resolved_preset == 'this_month' %}الشهر الحالي
                     {% elif resolved_preset == 'last_month' %}الشهر الماضي
+                    {% elif resolved_preset == 'current_work_period' %}فترة العمل الحالية
+                    {% elif resolved_preset == 'previous_work_period' %}فترة العمل السابقة
                     {% elif resolved_preset == 'quarter' %}هذا الربع
                     {% elif resolved_preset == 'this_year' or resolved_preset == 'year' %}هذه السنة
                     {% elif resolved_preset == 'last_year' %}السنة الماضية
@@ -78,6 +80,10 @@ Parameters:
             <option value="last_30_days" {% if resolved_preset == 'last_30_days' %}selected{% endif %}>آخر 30 يوم</option>
             <option value="this_month" {% if resolved_preset == 'this_month' or not allow_all_time|default:True and not resolved_preset and not date_from and not date_to %}selected{% endif %}>الشهر الحالي</option>
             <option value="last_month" {% if resolved_preset == 'last_month' %}selected{% endif %}>الشهر الماضي</option>
+            {% if include_work_period %}
+            <option value="current_work_period" {% if resolved_preset == 'current_work_period' %}selected{% endif %}>فترة العمل الحالية</option>
+            <option value="previous_work_period" {% if resolved_preset == 'previous_work_period' %}selected{% endif %}>فترة العمل السابقة</option>
+            {% endif %}
             {% if include_quarter %}
             <option value="quarter" {% if resolved_preset == 'quarter' %}selected{% endif %}>هذا الربع</option>
             {% endif %}
@@ -98,6 +104,10 @@ Parameters:
             <button type="button" data-drf-pill="last_30_days" class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors text-center bg-white text-slate-700 border-slate-200 hover:border-brand-400">آخر 30 يوم</button>
             <button type="button" data-drf-pill="this_month" class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors text-center bg-white text-slate-700 border-slate-200 hover:border-brand-400">الشهر الحالي</button>
             <button type="button" data-drf-pill="last_month" class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors text-center bg-white text-slate-700 border-slate-200 hover:border-brand-400">الشهر الماضي</button>
+            {% if include_work_period %}
+            <button type="button" data-drf-pill="current_work_period" class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors text-center bg-indigo-50 text-indigo-700 border-indigo-200 hover:border-indigo-400">فترة العمل الحالية</button>
+            <button type="button" data-drf-pill="previous_work_period" class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors text-center bg-indigo-50 text-indigo-700 border-indigo-200 hover:border-indigo-400">فترة العمل السابقة</button>
+            {% endif %}
             {% if include_quarter %}
             <button type="button" data-drf-pill="quarter" class="px-2.5 py-1.5 rounded-lg border text-[11px] font-bold transition-colors text-center bg-white text-slate-700 border-slate-200 hover:border-brand-400">هذا الربع</button>
             {% endif %}

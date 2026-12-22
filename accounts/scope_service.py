@@ -60,6 +60,7 @@ class ScopeResolutionService:
         'revenuevoucher': 'accounting',
         'vendorbill': 'accounting',
         # HR
+        'hrsettings': 'hr',
         'administration': 'hr',
         'department': 'hr',
         'jobtitle': 'hr',
@@ -68,6 +69,7 @@ class ScopeResolutionService:
         'leavetype': 'hr',
         'leaveentitlementrule': 'hr',
         'publicholiday': 'hr',
+        'attendancepenaltyrule': 'hr',
         'employee': 'hr',
         'employeebranchassignment': 'hr',
         'employeebranchhistory': 'hr',
@@ -79,12 +81,15 @@ class ScopeResolutionService:
         'leavebalance': 'hr',
         'leavebalanceledger': 'hr',
         'leaverequest': 'hr',
+        'leaveapprovallog': 'hr',
         'attendancerecord': 'hr',
+        'attendancecorrectionlog': 'hr',
         'attendanceexceptionrequest': 'hr',
         'meeting': 'hr',
         'meetingattendance': 'hr',
         'meetingattendancelog': 'hr',
         'employeeadvance': 'hr',
+        'employeeadvanceinstallment': 'hr',
         'employeeadjustment': 'hr',
         'rolesalestargetrule': 'hr',
         'employeeincentiveaward': 'hr',
@@ -141,11 +146,14 @@ class ScopeResolutionService:
         if not scope:
             if role:
                 if getattr(role, 'is_area_manager', False) or getattr(role, 'is_sub_area_manager', False) or getattr(role, 'is_manager_role', False):
-                    scope = 'area'
+                    scope = 'own' if module == 'accounting' else 'area'
                 elif getattr(role, 'is_rep', False):
                     scope = 'brick' if module == 'contacts' else 'own'
                 elif role.name in ['accountant', 'Accountant']:
-                    scope = 'all' if module in ['sales', 'purchases', 'treasury', 'inventory', 'contacts', 'accounting'] else 'own'
+                    if scope_type == 'view':
+                        scope = 'all' if module in ['sales', 'purchases', 'treasury', 'inventory', 'contacts', 'accounting', 'hr'] else 'own'
+                    else:
+                        scope = 'all' if module in ['sales', 'purchases', 'treasury', 'inventory', 'contacts', 'accounting'] else 'own'
                 else:
                     scope = 'own'
             else:
@@ -491,9 +499,9 @@ class ScopeResolutionService:
 
         # HR config & salary default models enforce explicit permission guards even when scope == 'all'
         if m_name in (
-            'administration', 'department', 'jobtitle', 'companybranch',
+            'hrsettings', 'administration', 'department', 'jobtitle', 'companybranch',
             'workschedule', 'leavetype', 'leaveentitlementrule', 'publicholiday',
-            'rolesalarydefault', 'rolesalestargetrule',
+            'attendancepenaltyrule', 'rolesalarydefault', 'rolesalestargetrule',
             'companypolicycategory', 'companypolicyitem', 'companypolicyrevision',
         ):
             if scope_type == 'view':
@@ -1076,7 +1084,7 @@ class ScopeResolutionService:
             return queryset if scope == 'all' else queryset.none()
 
         elif m_name == 'journalentry':
-            if scope == 'own':
+            if scope in ('own', 'brick', 'area'):
                 return queryset.filter(created_by=user)
             return queryset.none()
 
@@ -1093,12 +1101,15 @@ class ScopeResolutionService:
                     Q(created_by=user)
                     | Q(responsible_user=user)
                     | Q(brick__in=user_bricks)
+                    | Q(area__in=user_bricks)
                 ).distinct()
             elif scope == 'area':
                 if not managed_areas.exists():
-                    return queryset.none()
+                    return queryset.filter(Q(created_by=user) | Q(responsible_user=user)).distinct()
                 return queryset.filter(
-                    Q(created_by__in=managed_subordinates)
+                    Q(created_by=user)
+                    | Q(responsible_user=user)
+                    | Q(created_by__in=managed_subordinates)
                     | Q(responsible_user__in=managed_subordinates)
                     | Q(area__in=managed_areas)
                     | Q(brick__in=managed_areas)
@@ -1174,6 +1185,21 @@ class ScopeResolutionService:
             from hr.models import Employee
             scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
             return queryset.filter(employee__in=scoped_emps)
+
+        elif m_name == 'leaveapprovallog':
+            from hr.models import Employee
+            scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
+            return queryset.filter(leave_request__employee__in=scoped_emps)
+
+        elif m_name == 'attendancecorrectionlog':
+            from hr.models import Employee
+            scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
+            return queryset.filter(attendance__employee__in=scoped_emps)
+
+        elif m_name == 'employeeadvanceinstallment':
+            from hr.models import EmployeeAdvance
+            scoped_advs = cls.get_scoped_queryset(EmployeeAdvance.objects.all(), user, 'employeeadvance', scope_type)
+            return queryset.filter(advance__in=scoped_advs)
 
         elif m_name in ('employeeadvance', 'payrollentry', 'endofservicesettlement'):
             # Decision 2.3: Financial HR operations may be managed company-wide by roles holding

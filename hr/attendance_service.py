@@ -85,23 +85,55 @@ class AttendanceService:
         record.schedule_working_days_snapshot = list(schedule.working_days or [])
 
     @classmethod
+    def _snapshot_branch(
+        cls,
+        record: AttendanceRecord,
+        branch: Optional[CompanyBranch],
+        *,
+        is_check_out: bool = False,
+        hr_cfg: Optional[HRSettings] = None,
+    ):
+        """Capture immutable branch name, coordinates, and tolerance at punch time."""
+        if branch is None:
+            return
+        if hr_cfg is None:
+            hr_cfg = HRSettings.get_settings()
+        tol = branch.get_effective_tolerance(hr_cfg)
+        if is_check_out:
+            record.check_out_branch_name_snapshot = branch.name or ''
+            record.check_out_branch_lat_snapshot = branch.latitude
+            record.check_out_branch_lng_snapshot = branch.longitude
+            record.check_out_tolerance_m_snapshot = tol
+        else:
+            record.check_in_branch_name_snapshot = branch.name or ''
+            record.check_in_branch_lat_snapshot = branch.latitude
+            record.check_in_branch_lng_snapshot = branch.longitude
+            record.check_in_tolerance_m_snapshot = tol
+
+    @classmethod
     def get_authorized_branches(cls, employee: Employee, hr_cfg: Optional[HRSettings] = None):
         """
         Resolves candidate branches according to HRSettings.attendance_branch_validation_policy:
         - `any_company_branch`: all active CompanyBranch records.
-        - `assigned_branch_only`: employee.assigned_branch (falling back to legacy EmployeeBranchAssignment).
+        - `assigned_branch_only`: union of employee.assigned_branch and all active
+          secondary EmployeeBranchAssignment branches (deduplicated by PK).
         """
         if hr_cfg is None:
             hr_cfg = HRSettings.get_settings()
         policy = getattr(hr_cfg, 'attendance_branch_validation_policy', 'assigned_branch_only') or 'assigned_branch_only'
         if policy == 'any_company_branch':
             return CompanyBranch.objects.filter(is_active=True).distinct()
+        branch_ids = set(
+            CompanyBranch.objects.filter(
+                employee_assignments__employee=employee,
+                is_active=True,
+            ).values_list('pk', flat=True)
+        )
         if employee.assigned_branch_id:
-            return CompanyBranch.objects.filter(pk=employee.assigned_branch_id, is_active=True)
-        return CompanyBranch.objects.filter(
-            employee_assignments__employee=employee,
-            is_active=True,
-        ).distinct()
+            branch_ids.add(employee.assigned_branch_id)
+        if not branch_ids:
+            return CompanyBranch.objects.none()
+        return CompanyBranch.objects.filter(pk__in=branch_ids, is_active=True).distinct()
 
     @classmethod
     def _find_nearest_branch(cls, branches, lat, lng):
@@ -395,6 +427,26 @@ class AttendanceService:
         end_date = record.work_date + timedelta(days=1) if (is_overnight or sched_end_t <= sched_start_t) else record.work_date
         sched_end = timezone.make_aware(datetime.combine(end_date, sched_end_t), tz)
 
+        # Honor approved half-day leave so first_half shifts expected start to midpoint
+        # and second_half shifts expected end to midpoint (preventing false lateness / partial penalties).
+        half_leave = LeaveRequest.objects.filter(
+            employee=record.employee,
+            status='approved',
+            is_half_day=True,
+            start_date=record.work_date,
+            end_date=record.work_date,
+        ).only('half_day_period').first()
+        eff_break_min = break_min
+        eff_min_half_min = int(float(min_half_hours or 4) * 60)
+        if half_leave:
+            half_span = (sched_end - sched_start) / 2
+            if half_leave.half_day_period == 'first_half':
+                sched_start = sched_start + half_span
+            elif half_leave.half_day_period == 'second_half':
+                sched_end = sched_start + half_span
+            eff_break_min = 0
+            eff_min_half_min = max(60, eff_min_half_min // 2)
+
         late_sec = (ci_local - sched_start).total_seconds()
         late_min = max(0, int(late_sec // 60))
         record.late_minutes = late_min if late_min > (grace_min or 0) else 0
@@ -404,7 +456,10 @@ class AttendanceService:
             if co_local < ci_local:
                 raise ValidationError("وقت الانصراف لا يمكن أن يكون قبل وقت الحضور.")
             raw_worked_min = max(0, int((co_local - ci_local).total_seconds() // 60))
-            worked_min = max(0, raw_worked_min - break_min) if raw_worked_min > break_min else raw_worked_min
+            # Monotonic break deduction: only deduct break minutes above the half-day threshold
+            # so increasing raw duration never decreases worked_minutes.
+            effective_break = min(eff_break_min, max(0, raw_worked_min - eff_min_half_min))
+            worked_min = max(0, raw_worked_min - effective_break)
             record.worked_minutes = worked_min
 
             early_sec = (sched_end - co_local).total_seconds()
@@ -414,8 +469,7 @@ class AttendanceService:
             std_min = int(float(std_hours or 8) * 60)
             record.overtime_minutes = max(0, worked_min - std_min)
 
-            min_half_min = int(float(min_half_hours or 4) * 60)
-            if worked_min < min_half_min:
+            if worked_min < eff_min_half_min:
                 record.status = 'partial'
             elif record.late_minutes > 0:
                 record.status = 'late'
@@ -446,6 +500,20 @@ class AttendanceService:
         if employee.employment_status in ('dismissed', 'resigned'):
             raise ValidationError("لا يمكن تسجيل حضور لموظف منتهي خدمته.")
         w_date = work_date or timezone.localdate()
+        cls._assert_payroll_not_locked(employee, w_date)
+        # Prevent full-day check-in when employee is on an approved full-day leave
+        approved_full_leave = LeaveRequest.objects.filter(
+            employee=employee,
+            status='approved',
+            is_half_day=False,
+            start_date__lte=w_date,
+            end_date__gte=w_date,
+        ).first()
+        if approved_full_leave:
+            raise ValidationError(
+                f"لا يمكن تسجيل الحضور بتاريخ {w_date} لوجود إجازة معتمدة ({approved_full_leave.request_number}). "
+                "يرجى تعديل أو إلغاء الإجازة أولاً."
+            )
         now_ts = timestamp or timezone.now()
         schedule = cls.get_schedule_for_employee(employee, work_date=w_date)
 
@@ -495,6 +563,7 @@ class AttendanceService:
             )
 
         cls._snapshot_schedule(rec, schedule)
+        cls._snapshot_branch(rec, gps_info['branch'], is_check_out=False)
 
         rec.check_in_lat = gps_info['lat']
         rec.check_in_lng = gps_info['lng']
@@ -510,6 +579,12 @@ class AttendanceService:
         cls._compute_metrics(rec)
         rec.save()
 
+        # Void any previously auto-generated absence penalty if employee later punched in
+        from hr.penalty_service import PenaltyEvaluationService
+        PenaltyEvaluationService.void_auto_penalties_for_attendance(
+            rec, actor=actor, reason="تسجيل حضور فعلي للموظف", request=request
+        )
+
         if rec.late_minutes > 0:
             _emit_attendance_notification(
                 'hr.attendance_late',
@@ -519,6 +594,9 @@ class AttendanceService:
                 body=f"سجّل {employee.full_name} حضوره متأخراً بـ {rec.late_minutes} دقيقة بتاريخ {w_date}.",
                 dedupe_key=f"hr.attendance_late:{employee.pk}:{w_date.isoformat()}",
             )
+            PenaltyEvaluationService.evaluate_attendance_lateness(rec, actor=actor, request=request)
+
+        cls._sync_draft_payroll_for_date(employee, w_date, actor=actor, request=request)
         return rec
 
     @classmethod
@@ -540,15 +618,50 @@ class AttendanceService:
         notes: str = '',
         request=None,
     ) -> AttendanceRecord:
-        w_date = work_date or timezone.localdate()
         now_ts = timestamp or timezone.now()
-        rec = AttendanceRecord.objects.select_for_update().filter(employee=employee, work_date=w_date).first()
+        if work_date is not None:
+            w_date = work_date
+            rec = AttendanceRecord.objects.select_for_update().filter(employee=employee, work_date=w_date).first()
+        else:
+            today = timezone.localdate(now_ts)
+            w_date = today
+            rec = AttendanceRecord.objects.select_for_update().filter(employee=employee, work_date=today).first()
+            # Overnight shift resolution: if no open check-in today, check yesterday's open overnight shift
+            if not rec or not rec.check_in_at or rec.check_out_at is not None:
+                yesterday = today - timedelta(days=1)
+                prev_rec = (
+                    AttendanceRecord.objects.select_for_update()
+                    .select_related('schedule')
+                    .filter(
+                        employee=employee,
+                        work_date=yesterday,
+                        check_in_at__isnull=False,
+                        check_out_at__isnull=True,
+                    )
+                    .first()
+                )
+                if prev_rec:
+                    is_overnight = bool(
+                        prev_rec.schedule_is_overnight_snapshot
+                        or (prev_rec.schedule and prev_rec.schedule.is_overnight)
+                        or (
+                            prev_rec.schedule_start_time_snapshot
+                            and prev_rec.schedule_end_time_snapshot
+                            and prev_rec.schedule_end_time_snapshot <= prev_rec.schedule_start_time_snapshot
+                        )
+                    )
+                    elapsed_hours = (now_ts - prev_rec.check_in_at).total_seconds() / 3600.0
+                    if is_overnight and 0 <= elapsed_hours <= 24:
+                        rec = prev_rec
+                        w_date = yesterday
+
+        cls._assert_payroll_not_locked(employee, w_date)
         if not rec or not rec.check_in_at:
             raise ValidationError("لم يتم تسجيل الحضور لهذا اليوم بعد.")
         if rec.check_out_at is not None:
             raise ValidationError("تم تسجيل الانصراف بالفعل لهذا اليوم.")
 
-        schedule = rec.schedule or cls.get_schedule_for_employee(employee)
+        schedule = rec.schedule or cls.get_schedule_for_employee(employee, work_date=w_date)
         if from_exception is not None:
             gps_info = {
                 'lat': from_exception.latitude,
@@ -559,6 +672,7 @@ class AttendanceService:
                 'verification_status': 'exception_approved',
                 'integrity_status': from_exception.gps_integrity_status or rec.gps_integrity_status,
                 'suspicion_signals': from_exception.gps_suspicion_signals or rec.gps_suspicion_signals,
+                'bypass_reason': from_exception.employee_reason,
             }
         else:
             gps_info = cls.validate_gps_for_punch(
@@ -583,6 +697,7 @@ class AttendanceService:
         rec.check_out_distance_m = gps_info['distance_m']
         rec.check_out_gps_verification_status = gps_info['verification_status']
         rec.check_out_gps_bypass_reason = gps_info.get('bypass_reason', '')
+        cls._snapshot_branch(rec, gps_info['branch'], is_check_out=True)
         if gps_info['integrity_status'] in ('suspicious', 'confirmed_manipulation'):
             rec.gps_integrity_status = gps_info['integrity_status']
             rec.gps_suspicion_signals = list(set((rec.gps_suspicion_signals or []) + (gps_info['suspicion_signals'] or [])))
@@ -590,6 +705,7 @@ class AttendanceService:
             rec.notes = f"{rec.notes}\n{notes}".strip()
         cls._compute_metrics(rec)
         rec.save()
+        cls._sync_draft_payroll_for_date(employee, w_date, actor=actor, request=request)
         return rec
 
     @classmethod
@@ -634,6 +750,7 @@ class AttendanceService:
             raise ValidationError("لا يمكن تقديم طلب استثناء لموظف منتهي خدمته.")
 
         w_date = work_date or timezone.localdate()
+        cls._assert_payroll_not_locked(employee, w_date)
         attempt_ts = attempted_at or timezone.now()
 
         # Check if action already completed
@@ -817,6 +934,7 @@ class AttendanceService:
         exc_req = AttendanceExceptionRequest.objects.select_for_update().select_related('employee', 'nearest_branch').get(pk=exc_req.pk)
         if exc_req.status != 'pending':
             raise ValidationError("يمكن اعتماد طلبات الاستثناء قيد المراجعة فقط.")
+        cls._assert_payroll_not_locked(exc_req.employee, exc_req.work_date)
 
         if exc_req.action_type == 'check_in':
             rec = cls.check_in(
@@ -916,65 +1034,120 @@ class AttendanceService:
     @classmethod
     def _assert_payroll_not_locked(cls, employee: Employee, work_date: date):
         from hr.models import PayrollEntry
-        if PayrollEntry.objects.filter(
-            employee=employee,
-            payroll_run__status__in=('approved', 'partially_paid', 'paid'),
-            payroll_run__period_start__lte=work_date,
-            payroll_run__period_end__gte=work_date,
-        ).exists():
+        locked = (
+            PayrollEntry.objects.select_related('payroll_run')
+            .filter(
+                employee=employee,
+                payroll_run__status__in=('approved', 'partially_paid', 'paid'),
+                payroll_run__period_start__lte=work_date,
+                payroll_run__period_end__gte=work_date,
+            )
+            .first()
+        )
+        if locked:
+            pr = locked.payroll_run
             raise ValidationError(
-                f"لا يمكن تعديل أو حذف سجل الحضور بتاريخ {work_date} بعد اعتماد كشف المرتبات الخاص بهذه الفترة."
+                f"لا يمكن تعديل أو حذف سجل الحضور بتاريخ {work_date} بعد اعتماد كشف المرتبات "
+                f"({pr.run_code} — الفترة {pr.period_start} إلى {pr.period_end})."
             )
 
     @classmethod
+    def _sync_draft_payroll_for_date(cls, employee: Employee, target_date: date, actor=None, request=None):
+        """Auto-sync any matching draft PayrollRun covering `target_date` for `employee`."""
+        from hr.models import PayrollRun
+        from hr.payroll_service import PayrollService
+        draft_runs = PayrollRun.objects.select_for_update().filter(
+            status='draft',
+            period_start__lte=target_date,
+            period_end__gte=target_date,
+            entries__employee=employee,
+        ).distinct()
+        for run in draft_runs:
+            PayrollService.sync_draft_run(run, actor=actor, request=request)
+
+    @classmethod
     @transaction.atomic
-    def mark_absent(cls, *, employee: Employee, work_date: date, actor, notes: str = '', request=None) -> AttendanceRecord:
-        if not has_perm_or_admin(actor, 'hr:attendance/correct'):
-            raise ValidationError("ليس لديك صلاحية تسجيل الغياب للموظفين.")
-        if not can_user_access_object(actor, employee, 'manage'):
-            raise ValidationError("الموظف خارج نطاق الصلاحيات الخاص بك.")
+    def mark_absent(
+        cls,
+        *,
+        employee: Employee,
+        work_date: date,
+        actor,
+        notes: str = '',
+        is_auto_detected: bool = False,
+        request=None,
+    ) -> AttendanceRecord:
+        if not is_auto_detected:
+            if not has_perm_or_admin(actor, 'hr:attendance/correct'):
+                raise ValidationError("ليس لديك صلاحية تسجيل الغياب للموظفين.")
+            if not can_user_access_object(actor, employee, 'manage'):
+                raise ValidationError("الموظف خارج نطاق الصلاحيات الخاص بك.")
         cls._assert_payroll_not_locked(employee, work_date)
         if LeaveRequest.objects.filter(
             employee=employee, status='approved', start_date__lte=work_date, end_date__gte=work_date
         ).exists():
             raise ValidationError("الموظف في إجازة معتمدة في هذا التاريخ ولا يمكن تسجيله غائباً.")
+        schedule = cls.get_schedule_for_employee(employee, work_date=work_date)
         rec, created = AttendanceRecord.objects.select_for_update().get_or_create(
             employee=employee,
             work_date=work_date,
             defaults={
-                'schedule': cls.get_schedule_for_employee(employee),
+                'schedule': schedule,
+                'assigned_branch_snapshot': employee.assigned_branch,
                 'status': 'absent',
-                'is_manual_correction': True,
+                'is_manual_correction': not is_auto_detected,
+                'is_auto_detected': is_auto_detected,
                 'approved_by': actor,
                 'notes': (notes or '').strip(),
             },
         )
-        if not created:
+        if created:
+            cls._snapshot_schedule(rec, schedule)
+            rec.save()
+        else:
             if rec.check_in_at:
                 raise ValidationError("يوجد تسجيل حضور فعلي لهذا اليوم؛ استخدم تصحيح الحضور بدلاً من تسجيل الغياب.")
             rec.status = 'absent'
-            rec.is_manual_correction = True
+            rec.is_manual_correction = not is_auto_detected
+            rec.is_auto_detected = is_auto_detected
             rec.approved_by = actor
             rec.notes = (notes or '').strip() or rec.notes
-            rec.save(update_fields=['status', 'is_manual_correction', 'approved_by', 'notes', 'updated_at'])
+            rec.save(update_fields=['status', 'is_manual_correction', 'is_auto_detected', 'approved_by', 'notes', 'updated_at'])
+
         AuditLogService.log(
             action_type='ATTENDANCE_MARKED_ABSENT',
             module='hr',
             actor=actor,
             record_id=rec.pk,
             record_name=str(rec),
-            new_values={'employee': employee.employee_code, 'work_date': work_date.isoformat(), 'status': 'absent'},
+            new_values={
+                'employee': employee.employee_code,
+                'work_date': work_date.isoformat(),
+                'status': 'absent',
+                'is_auto_detected': is_auto_detected,
+            },
             reason=(notes or '').strip(),
-            description=f"تسجيل غياب الموظف {employee.full_name} بتاريخ {work_date}",
+            description=f"تسجيل غياب {'تلقائي ' if is_auto_detected else ''}للموظف {employee.full_name} بتاريخ {work_date}",
             request=request,
         )
+        _emit_attendance_notification(
+            'hr.attendance_absent',
+            rec,
+            actor,
+            title=f"تسجيل غياب ({employee.full_name})",
+            body=f"تم تسجيل غياب الموظف {employee.full_name} بتاريخ {work_date}.",
+            dedupe_key=f"hr.attendance_absent:{employee.pk}:{work_date.isoformat()}",
+        )
+        from hr.penalty_service import PenaltyEvaluationService
+        PenaltyEvaluationService.evaluate_attendance_absence(rec, actor=actor, request=request)
+        cls._sync_draft_payroll_for_date(employee, work_date, actor=actor, request=request)
         return rec
 
     @classmethod
     @transaction.atomic
     def delete_manual_record(cls, record: AttendanceRecord, *, actor, reason: str, request=None) -> dict:
-        if not has_perm_or_admin(actor, 'hr:attendance/correct'):
-            raise ValidationError("ليس لديك صلاحية حذف سجلات الحضور اليدوية.")
+        if not has_perm_or_admin(actor, 'hr:attendance/delete'):
+            raise ValidationError("ليس لديك صلاحية حذف سجلات الحضور.")
         reason_clean = (reason or '').strip()
         if not reason_clean:
             raise ValidationError("يجب كتابة سبب حذف سجل الحضور.")
@@ -992,6 +1165,12 @@ class AttendanceService:
         if record.status == 'on_leave':
             raise ValidationError("لا يمكن حذف سجل إجازة معتمدة من شاشة الحضور؛ قم بإلغاء طلب الإجازة من شاشة الإجازات.")
 
+        # Void any unapplied automatic penalties linked to this record before deleting
+        from hr.penalty_service import PenaltyEvaluationService
+        PenaltyEvaluationService.void_auto_penalties_for_attendance(
+            record, actor=actor, reason=f"حذف سجل الحضور: {reason_clean}", request=request
+        )
+
         snapshot = {
             'id': record.pk,
             'employee': record.employee.employee_code,
@@ -1002,7 +1181,8 @@ class AttendanceService:
         }
         rec_pk = record.pk
         rec_name = str(record)
-        emp_name = record.employee.full_name
+        emp = record.employee
+        emp_name = emp.full_name
         w_date = record.work_date
         record.delete()
 
@@ -1017,6 +1197,7 @@ class AttendanceService:
             description=f"حذف سجل حضور يدوي للموظف {emp_name} بتاريخ {w_date}",
             request=request,
         )
+        cls._sync_draft_payroll_for_date(emp, w_date, actor=actor, request=request)
         return snapshot
 
     @classmethod
@@ -1033,6 +1214,8 @@ class AttendanceService:
         notes: str = None,
         request=None,
     ) -> AttendanceRecord:
+        if actor is not None and not has_perm_or_admin(actor, 'hr:attendance/correct'):
+            raise ValidationError("ليس لديك صلاحية تصحيح سجلات الحضور.")
         if not (reason or '').strip():
             raise ValidationError("يجب كتابة سبب تصحيح سجل الحضور.")
         record = AttendanceRecord.objects.select_for_update().select_related('employee').get(pk=record.pk)
@@ -1100,11 +1283,38 @@ class AttendanceService:
             body=f"تم تعديل حالة الحضور إلى ({record.get_status_display()}). السبب: {reason.strip()}",
             dedupe_key=f"hr.attendance_corrected:attendancerecord:{record.pk}:corr:{corr_log.pk}",
         )
+
+        # Re-evaluate automatic penalties after correction
+        from hr.penalty_service import PenaltyEvaluationService
+        PenaltyEvaluationService.void_auto_penalties_for_attendance(
+            record, actor=actor, reason=f"إعادة تقييم بعد تصحيح الحضور: {reason.strip()}", request=request
+        )
+        if record.status == 'absent':
+            PenaltyEvaluationService.evaluate_attendance_absence(record, actor=actor, request=request)
+        elif record.late_minutes > 0:
+            PenaltyEvaluationService.evaluate_attendance_lateness(record, actor=actor, request=request)
+
+        cls._sync_draft_payroll_for_date(record.employee, record.work_date, actor=actor, request=request)
         return record
 
     @classmethod
-    def get_monthly_summary(cls, employee: Employee, year: int, month: int) -> dict:
-        qs = AttendanceRecord.objects.filter(employee=employee, work_date__year=year, work_date__month=month)
+    def get_monthly_summary(
+        cls,
+        employee: Employee,
+        year: int,
+        month: int,
+        *,
+        period_start: Optional[date] = None,
+        period_end: Optional[date] = None,
+    ) -> dict:
+        if period_start is None or period_end is None:
+            from hr.period_service import WorkingPeriodService
+            period_start, period_end = WorkingPeriodService.get_period_bounds(year, month)
+        qs = AttendanceRecord.objects.filter(
+            employee=employee,
+            work_date__gte=period_start,
+            work_date__lte=period_end,
+        )
         agg = qs.aggregate(
             present_days=Count('id', filter=Q(status='present')),
             late_days=Count('id', filter=Q(status='late')),
@@ -1126,4 +1336,162 @@ class AttendanceService:
             'total_late_minutes': agg['total_late_minutes'] or 0,
             'total_early_minutes': agg['total_early_minutes'] or 0,
             'total_overtime_minutes': agg['total_overtime_minutes'] or 0,
+        }
+
+    @classmethod
+    def detect_absences_for_date(
+        cls,
+        *,
+        target_date: date,
+        actor=None,
+        dry_run: bool = False,
+        employee_qs=None,
+        force: bool = False,
+        request=None,
+    ) -> dict:
+        """
+        Idempotently detects unexcused absences for `target_date` across active employees.
+        Skips:
+          - Non-working days / weekends / public holidays per each employee's effective schedule
+          - Employees not yet hired or terminated on `target_date`
+          - Employees who already have an AttendanceRecord for `target_date`
+          - Employees on approved leave (and pending leave when `auto_absence_skip_pending_leave=True`)
+          - Employees whose shift + grace hours has not yet elapsed (when `target_date == today`)
+          - Dates locked by a finalized PayrollRun
+        """
+        from hr.models import PayrollEntry
+        from hr.schedule_service import WorkScheduleService
+
+        hr_cfg = HRSettings.get_settings()
+        if not force and not hr_cfg.auto_absence_detection_enabled:
+            return {
+                'date': target_date.isoformat(),
+                'enabled': False,
+                'dry_run': dry_run,
+                'created_count': 0,
+                'skipped_count': 0,
+                'created_employees': [],
+                'skipped_reasons': {'disabled': 1},
+                'message': 'ميزة رصد الغياب التلقائي معطّلة حالياً في إعدادات الموارد البشرية.',
+            }
+
+        today = timezone.localdate()
+        if target_date > today:
+            return {
+                'date': target_date.isoformat(),
+                'enabled': True,
+                'dry_run': dry_run,
+                'created_count': 0,
+                'skipped_count': 0,
+                'created_employees': [],
+                'skipped_reasons': {'future_date': 1},
+                'message': 'لا يمكن رصد الغياب لتاريخ مستقبلي.',
+            }
+
+        if employee_qs is None:
+            employee_qs = Employee.objects.filter(employment_status__in=('active', 'probation'))
+        else:
+            employee_qs = employee_qs.filter(employment_status__in=('active', 'probation'))
+
+        employees = list(employee_qs.select_related('assigned_branch', 'work_schedule', 'user'))
+        emp_ids = [e.pk for e in employees]
+
+        existing_att_ids = set(
+            AttendanceRecord.objects.filter(employee_id__in=emp_ids, work_date=target_date).values_list('employee_id', flat=True)
+        )
+        leave_statuses = ['approved', 'pending'] if hr_cfg.auto_absence_skip_pending_leave else ['approved']
+        leave_emp_ids = set(
+            LeaveRequest.objects.filter(
+                employee_id__in=emp_ids,
+                status__in=leave_statuses,
+                start_date__lte=target_date,
+                end_date__gte=target_date,
+            ).values_list('employee_id', flat=True)
+        )
+        locked_emp_ids = set(
+            PayrollEntry.objects.filter(
+                employee_id__in=emp_ids,
+                payroll_run__status__in=('approved', 'partially_paid', 'paid'),
+                payroll_run__period_start__lte=target_date,
+                payroll_run__period_end__gte=target_date,
+            ).values_list('employee_id', flat=True)
+        )
+        pending_exc_emp_ids = set(
+            AttendanceExceptionRequest.objects.filter(
+                employee_id__in=emp_ids,
+                work_date=target_date,
+                action_type='check_in',
+                status='pending',
+            ).values_list('employee_id', flat=True)
+        )
+
+        tz = timezone.get_current_timezone()
+        now_local = timezone.localtime(timezone.now(), tz)
+        grace_hours = int(getattr(hr_cfg, 'auto_absence_grace_hours_after_shift', 2) or 0)
+
+        created_employees = []
+        skipped_reasons = {}
+
+        def _skip(key):
+            skipped_reasons[key] = skipped_reasons.get(key, 0) + 1
+
+        for emp in employees:
+            if emp.hiring_date and emp.hiring_date > target_date:
+                _skip('not_yet_hired')
+                continue
+            term_date = getattr(emp, 'employment_end_date', None) or getattr(emp, 'termination_date', None)
+            if term_date and term_date < target_date:
+                _skip('terminated')
+                continue
+            if emp.pk in existing_att_ids:
+                _skip('has_attendance')
+                continue
+            if emp.pk in leave_emp_ids:
+                _skip('on_leave')
+                continue
+            if emp.pk in locked_emp_ids:
+                _skip('payroll_locked')
+                continue
+            if emp.pk in pending_exc_emp_ids:
+                _skip('pending_exception')
+                continue
+            if not WorkScheduleService.is_working_day_for_employee(emp, target_date):
+                _skip('non_working_day')
+                continue
+
+            # For today, ensure shift end + grace hours has elapsed
+            if target_date == today:
+                sched = cls.get_schedule_for_employee(emp, work_date=target_date)
+                if sched:
+                    end_d = target_date + timedelta(days=1) if (sched.is_overnight or sched.end_time <= sched.start_time) else target_date
+                    cutoff = timezone.make_aware(datetime.combine(end_d, sched.end_time), tz) + timedelta(hours=grace_hours)
+                    if now_local < cutoff:
+                        _skip('shift_not_elapsed')
+                        continue
+
+            if dry_run:
+                created_employees.append({'id': emp.pk, 'code': emp.employee_code, 'name': emp.full_name})
+            else:
+                try:
+                    cls.mark_absent(
+                        employee=emp,
+                        work_date=target_date,
+                        actor=actor,
+                        notes='رصد غياب تلقائي',
+                        is_auto_detected=True,
+                        request=request,
+                    )
+                    created_employees.append({'id': emp.pk, 'code': emp.employee_code, 'name': emp.full_name})
+                except ValidationError:
+                    _skip('validation_skipped')
+
+        return {
+            'date': target_date.isoformat(),
+            'enabled': True,
+            'dry_run': dry_run,
+            'created_count': len(created_employees),
+            'skipped_count': sum(skipped_reasons.values()),
+            'created_employees': created_employees,
+            'skipped_reasons': skipped_reasons,
+            'message': f"تم رصد {len(created_employees)} حالة غياب بتاريخ {target_date}.",
         }

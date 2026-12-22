@@ -10,7 +10,7 @@ from typing import List, Tuple
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from accounts.permissions import can_user_access_object, has_perm_or_admin
@@ -57,6 +57,62 @@ class AdjustmentService:
         return f"{prefix}{seq:04d}"
 
     @classmethod
+    def _resolve_target_payroll_period(cls, eff_date: date, target_payroll_year=None, target_payroll_month=None):
+        """
+        Validate that the target payroll settlement period is NOT already finalized.
+        If `eff_date` falls in a finalized payroll month, require an explicit open
+        `(target_payroll_year, target_payroll_month)` so backdated adjustments are NEVER silently orphaned.
+        """
+        from hr.models import PayrollRun
+        from hr.period_service import WorkingPeriodService
+
+        ty = int(target_payroll_year) if target_payroll_year else None
+        tm = int(target_payroll_month) if target_payroll_month else None
+        if (ty is not None) != (tm is not None):
+            raise ValidationError("يجب تحديد سنة وشهر كشف المرتب المستهدف معاً أو تركهما فارغين.")
+        if tm is not None and not (1 <= tm <= 12):
+            raise ValidationError("شهر كشف المرتب المستهدف غير صالح (1..12).")
+
+        if ty is not None:
+            eff_year, eff_month = ty, tm
+            finalized = PayrollRun.objects.filter(
+                year=eff_year,
+                month=eff_month,
+                status__in=('approved', 'partially_paid', 'paid'),
+            ).first()
+        else:
+            eff_year, eff_month, _, _ = WorkingPeriodService.resolve_period_for_date(eff_date)
+            finalized = PayrollRun.objects.filter(
+                status__in=('approved', 'partially_paid', 'paid'),
+            ).filter(
+                Q(period_start__lte=eff_date, period_end__gte=eff_date)
+                | Q(year=eff_year, month=eff_month)
+            ).first()
+        if finalized:
+            if ty is None:
+                raise ValidationError(
+                    f"كشف مرتبات {eff_year}-{eff_month:02d} ({finalized.run_code}) معتمد/مصروف بالفعل. "
+                    f"لإضافة حركة بأثر رجعي بتاريخ {eff_date}، يرجى تحديد شهر كشف مرتب مفتوح (تسوية بأثر رجعي) "
+                    f"أو عكس كشف المرتب غير المصروف أولاً."
+                )
+            raise ValidationError(
+                f"كشف المرتب المستهدف {eff_year}-{eff_month:02d} ({finalized.run_code}) معتمد/مصروف بالفعل. يرجى اختيار شهر مفتوح."
+            )
+        return ty, tm, eff_year, eff_month
+
+    @classmethod
+    def _sync_matching_draft_runs(cls, emp: Employee, eff_year: int, eff_month: int, actor, request=None):
+        from hr.models import PayrollRun
+        from hr.payroll_service import PayrollService
+        synced = []
+        for dr in PayrollRun.objects.select_for_update().filter(
+            status='draft', year=eff_year, month=eff_month, entries__employee=emp
+        ).distinct():
+            PayrollService.sync_draft_run(dr, actor=actor, request=request)
+            synced.append(dr.run_code)
+        return synced
+
+    @classmethod
     @transaction.atomic
     def create_adjustment(
         cls,
@@ -67,6 +123,8 @@ class AdjustmentService:
         effective_date: date,
         reason: str,
         actor,
+        target_payroll_year=None,
+        target_payroll_month=None,
         request=None,
     ) -> EmployeeAdjustment:
         if adjustment_type not in ('penalty', 'reward', 'allowance'):
@@ -81,6 +139,9 @@ class AdjustmentService:
             raise ValidationError("الموظف خارج نطاق الصلاحيات الخاص بك.")
 
         eff_date = effective_date or timezone.localdate()
+        ty, tm, settle_y, settle_m = cls._resolve_target_payroll_period(
+            eff_date, target_payroll_year, target_payroll_month
+        )
         auto_approve = bool(
             actor
             and has_perm_or_admin(actor, 'hr:adjustments/approve')
@@ -93,6 +154,8 @@ class AdjustmentService:
             adjustment_type=adjustment_type,
             amount=amt,
             effective_date=eff_date,
+            target_payroll_year=ty,
+            target_payroll_month=tm,
             reason=reason_clean,
             status='approved' if auto_approve else 'pending',
             created_by=actor,
@@ -100,6 +163,9 @@ class AdjustmentService:
             approved_at=now if auto_approve else None,
             decision_notes='اعتماد تلقائي لصلاحية المنشئ' if auto_approve else '',
         )
+
+        if auto_approve:
+            cls._sync_matching_draft_runs(employee, settle_y, settle_m, actor=actor, request=request)
 
         AuditLogService.log(
             action_type='HR_ADJUSTMENT_CREATED',
@@ -112,6 +178,8 @@ class AdjustmentService:
                 'type': adjustment_type,
                 'amount': str(amt),
                 'effective_date': eff_date.isoformat(),
+                'target_payroll_year': ty,
+                'target_payroll_month': tm,
                 'status': adj.status,
             },
             description=f"تسجيل {adj.get_adjustment_type_display()} ({adj.adjustment_number}) للموظف {employee.full_name} بقيمة {amt:,.2f} ج.م",
@@ -136,7 +204,6 @@ class AdjustmentService:
             )
         return adj
 
-    @classmethod
     @classmethod
     def can_edit_adjustment(cls, adj: EmployeeAdjustment, actor) -> bool:
         """
@@ -236,12 +303,20 @@ class AdjustmentService:
                 raise ValidationError("السبب مطلوب.")
             adj.reason = r_clean
 
-        # If effective_date moved outside the currently linked draft payroll run, unlink so old & new runs sync cleanly
-        if (
-            old_draft_run is not None
-            and not (old_draft_run.period_start <= adj.effective_date <= old_draft_run.period_end)
-        ):
-            adj.payroll_entry = None
+        # Validate that the updated settlement period is not already finalized
+        _, _, settle_y, settle_m = cls._resolve_target_payroll_period(
+            adj.effective_date, adj.target_payroll_year, adj.target_payroll_month
+        )
+
+        # If target settlement moved away from the currently linked draft payroll run, unlink so old & new runs sync cleanly
+        if old_draft_run is not None:
+            still_same_run = (
+                (adj.target_payroll_year == old_draft_run.year and adj.target_payroll_month == old_draft_run.month)
+                if adj.target_payroll_year is not None
+                else (old_draft_run.period_start <= adj.effective_date <= old_draft_run.period_end)
+            )
+            if not still_same_run:
+                adj.payroll_entry = None
 
         adj.save()
 
@@ -255,12 +330,7 @@ class AdjustmentService:
                 draft_runs_map[old_draft_run.pk] = old_draft_run
             new_matching_runs = list(
                 PayrollRun.objects.select_for_update()
-                .filter(
-                    status='draft',
-                    entries__employee=adj.employee,
-                    period_start__lte=adj.effective_date,
-                    period_end__gte=adj.effective_date,
-                )
+                .filter(status='draft', year=settle_y, month=settle_m, entries__employee=adj.employee)
                 .distinct()
             )
             for dr in new_matching_runs:
@@ -311,7 +381,14 @@ class AdjustmentService:
         adj.approved_by = actor
         adj.approved_at = timezone.now()
         adj.decision_notes = (decision_notes or '').strip()
+        # Verify settlement period is not finalized before approving
+        _, _, settle_y, settle_m = cls._resolve_target_payroll_period(
+            adj.effective_date, adj.target_payroll_year, adj.target_payroll_month
+        )
         adj.save(update_fields=['status', 'approved_by', 'approved_at', 'decision_notes', 'updated_at'])
+
+        # Auto-sync any existing draft PayrollRun for the settlement period
+        cls._sync_matching_draft_runs(adj.employee, settle_y, settle_m, actor=actor, request=request)
 
         AuditLogService.log(
             action_type='HR_ADJUSTMENT_APPROVED',
@@ -354,7 +431,12 @@ class AdjustmentService:
         adj.approved_by = actor
         adj.approved_at = timezone.now()
         adj.decision_notes = (decision_notes or '').strip()
-        adj.save(update_fields=['status', 'approved_by', 'approved_at', 'decision_notes', 'updated_at'])
+        if adj.source_event_key:
+            snap = dict(adj.rule_snapshot or {})
+            snap.setdefault('original_source_event_key', adj.source_event_key)
+            adj.rule_snapshot = snap
+            adj.source_event_key = None
+        adj.save(update_fields=['status', 'approved_by', 'approved_at', 'decision_notes', 'source_event_key', 'rule_snapshot', 'updated_at'])
 
         AuditLogService.log(
             action_type='HR_ADJUSTMENT_REJECTED',
@@ -367,7 +449,43 @@ class AdjustmentService:
             description=f"رفض {adj.get_adjustment_type_display()} ({adj.adjustment_number})",
             request=request,
         )
+        _emit_adj_notification(
+            'hr.adjustment_rejected',
+            adj,
+            actor,
+            title=f"تم رفض {adj.get_adjustment_type_display()} ({adj.adjustment_number})",
+            body=f"تم رفض {adj.get_adjustment_type_display()} بقيمة {adj.amount:,.2f} ج.م. {adj.decision_notes}",
+        )
         return adj
+
+    @classmethod
+    @transaction.atomic
+    def delete_unapplied_adjustment(cls, adj: EmployeeAdjustment, *, actor, request=None) -> str:
+        """Hard-delete an unlinked pending/rejected/cancelled adjustment safely."""
+        adj = EmployeeAdjustment.objects.select_for_update().select_related('employee').get(pk=adj.pk)
+        if adj.status in ('approved', 'applied') or adj.payroll_entry_id:
+            raise ValidationError("لا يمكن حذف حركة معتمدة أو مدرجة في كشف مرتبات؛ يجب إلغاؤها أولاً إذا لم تُعتمد في كشف.")
+        can_mgr = bool(
+            actor
+            and has_perm_or_admin(actor, 'hr:adjustments/approve')
+            and can_user_access_object(actor, adj, 'manage')
+        )
+        is_owner_pending = bool(actor and adj.status == 'pending' and adj.created_by_id == actor.pk and has_perm_or_admin(actor, 'hr:adjustments/create'))
+        if not (can_mgr or is_owner_pending):
+            raise ValidationError("ليس لديك صلاحية حذف هذه الحركة.")
+        num = adj.adjustment_number
+        AuditLogService.log(
+            action_type='HR_ADJUSTMENT_DELETED',
+            module='hr',
+            actor=actor,
+            record_id=adj.pk,
+            record_name=num,
+            previous_values={'employee': adj.employee.employee_code, 'type': adj.adjustment_type, 'amount': str(adj.amount), 'status': adj.status},
+            description=f"حذف حركة راتب غير مطبقة ({num})",
+            request=request,
+        )
+        adj.delete()
+        return num
 
     @classmethod
     @transaction.atomic
@@ -393,10 +511,18 @@ class AdjustmentService:
         draft_run = adj.payroll_entry.payroll_run if (adj.payroll_entry_id and adj.payroll_entry.payroll_run.status == 'draft') else None
         adj.status = 'cancelled'
         adj.payroll_entry = None
+        if adj.source_event_key:
+            snap = dict(adj.rule_snapshot or {})
+            snap.setdefault('original_source_event_key', adj.source_event_key)
+            adj.rule_snapshot = snap
+            adj.source_event_key = None
         adj.cancelled_by = actor
         adj.cancelled_at = timezone.now()
         adj.cancellation_reason = (reason or '').strip()
-        adj.save(update_fields=['status', 'payroll_entry', 'cancelled_by', 'cancelled_at', 'cancellation_reason', 'updated_at'])
+        adj.save(update_fields=[
+            'status', 'payroll_entry', 'source_event_key', 'rule_snapshot',
+            'cancelled_by', 'cancelled_at', 'cancellation_reason', 'updated_at',
+        ])
 
         if draft_run is not None:
             from hr.payroll_service import PayrollService

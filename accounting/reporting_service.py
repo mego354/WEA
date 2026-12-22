@@ -689,69 +689,6 @@ class FinancialReportingService:
         ]
 
     @classmethod
-    def get_account_ledger(cls, account: Account, start_date: date = None, end_date: date = None, search: str = '') -> dict:
-        """Chronological General Ledger statement for a single COA Account with opening & running balances."""
-        base_qs = JournalEntryLine.objects.filter(
-            account=account,
-            journal_entry__status__in=POSTED_STATUSES,
-        ).select_related('journal_entry', 'contact', 'vault', 'area')
-
-        opening_balance = Decimal('0.00')
-        if start_date:
-            open_agg = base_qs.filter(journal_entry__entry_date__lt=start_date).aggregate(
-                dr=Sum('debit'), cr=Sum('credit')
-            )
-            o_dr, o_cr = _q2(open_agg['dr']), _q2(open_agg['cr'])
-            opening_balance = _q2(o_dr - o_cr) if account.normal_balance == 'debit' else _q2(o_cr - o_dr)
-
-        period_qs = base_qs
-        if start_date:
-            period_qs = period_qs.filter(journal_entry__entry_date__gte=start_date)
-        if end_date:
-            period_qs = period_qs.filter(journal_entry__entry_date__lte=end_date)
-        if search:
-            period_qs = period_qs.filter(
-                Q(journal_entry__entry_number__icontains=search)
-                | Q(journal_entry__reference__icontains=search)
-                | Q(description__icontains=search)
-                | Q(journal_entry__description__icontains=search)
-            )
-        period_qs = period_qs.order_by('journal_entry__entry_date', 'journal_entry_id', 'line_order', 'id')
-
-        running = opening_balance
-        total_dr = Decimal('0.00')
-        total_cr = Decimal('0.00')
-        rows = []
-        for line in period_qs:
-            dr = _q2(line.debit)
-            cr = _q2(line.credit)
-            total_dr += dr
-            total_cr += cr
-            if account.normal_balance == 'debit':
-                running = _q2(running + dr - cr)
-            else:
-                running = _q2(running + cr - dr)
-            rows.append({
-                'line': line,
-                'entry': line.journal_entry,
-                'date': line.journal_entry.entry_date,
-                'debit': dr,
-                'credit': cr,
-                'running_balance': running,
-            })
-
-        return {
-            'account': account,
-            'start_date': start_date,
-            'end_date': end_date,
-            'opening_balance': opening_balance,
-            'total_debit': total_dr,
-            'total_credit': total_cr,
-            'closing_balance': running,
-            'rows': rows,
-        }
-
-    @classmethod
     def get_supplier_statement(cls, supplier, start_date: date = None, end_date: date = None, reason: str = '', search: str = '') -> dict:
         """
         Chronological Supplier Account Statement matching workbook 'حسابات موردين',
@@ -985,16 +922,23 @@ class FinancialReportingService:
         if v_ids:
             exp_base = exp_base.filter(vault_id__in=v_ids)
         if resp_ids:
-            exp_base = exp_base.filter(Q(created_by_id__in=resp_ids) | Q(approved_by_id__in=resp_ids))
+            exp_base = exp_base.filter(
+                Q(responsible_user_id__in=resp_ids)
+                | Q(responsible_user__isnull=True, created_by_id__in=resp_ids)
+            )
         if a_ids:
-            exp_base = exp_base.filter(Q(area_id__in=a_ids) | Q(area__parent_id__in=a_ids))
+            exp_base = exp_base.filter(Q(area_id__in=a_ids) | Q(brick__parent_id__in=a_ids))
         if b_ids:
-            exp_base = exp_base.filter(area_id__in=b_ids)
+            exp_base = exp_base.filter(brick_id__in=b_ids)
         if q_search:
             exp_base = exp_base.filter(
                 Q(voucher_number__icontains=q_search)
                 | Q(description__icontains=q_search)
+                | Q(reference_number__icontains=q_search)
                 | Q(expense_type__name__icontains=q_search)
+                | Q(responsible_user__name__icontains=q_search)
+                | Q(supplier__name__icontains=q_search)
+                | Q(customer__name__icontains=q_search)
             )
         if cat_ids:
             exp_filtered_base = exp_base.filter(expense_type_id__in=cat_ids)

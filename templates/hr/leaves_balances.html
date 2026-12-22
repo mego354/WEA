@@ -10,10 +10,23 @@
       <h1 class="text-xl font-extrabold text-slate-900">إدارة أرصدة الإجازات والترحيل السنوي</h1>
       <p class="text-xs text-slate-500 mt-0.5">مراجعة أرصدة الموظفين، تنفيذ الترحيل اليدوي السنوي، وتسجيل تسويات الرصيد بسجل تدقيق كامل</p>
     </div>
-    <a href="{% url 'hr_leaves_list' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
-      <span class="material-symbols-outlined text-base">arrow_forward</span>
-      <span>عودة لطلبات الإجازات</span>
-    </a>
+    <div class="flex flex-wrap items-center gap-2">
+      <form method="post" action="{% url 'hr_leave_balance_recalculate' %}" class="inline">
+        {% csrf_token %}
+        <input type="hidden" name="year" value="{{ year|unlocalize }}">
+        {% if selected_emp %}<input type="hidden" name="employee" value="{{ selected_emp }}">{% endif %}
+        {% if selected_leave_type %}<input type="hidden" name="leave_type" value="{{ selected_leave_type }}">{% endif %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <button type="submit" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-brand-200 bg-brand-50 text-brand-700 text-xs font-bold hover:bg-brand-100">
+          <span class="material-symbols-outlined text-base">refresh</span>
+          <span>إعادة احتساب الأرصدة ({% if selected_emp %}الموظف المحدد{% else %}الكل{% endif %} — {{ year|unlocalize }})</span>
+        </button>
+      </form>
+      <a href="{% url 'hr_leaves_list' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold hover:bg-slate-50">
+        <span class="material-symbols-outlined text-base">arrow_forward</span>
+        <span>عودة لطلبات الإجازات</span>
+      </a>
+    </div>
   </div>
 
   <!-- Management Operations Cards -->
@@ -91,8 +104,19 @@
           <input type="number" name="year" value="{{ year|unlocalize }}" required class="mat-like-control" dir="ltr">
         </div>
         <div>
+          <label class="mat-like-label">طريقة التسوية</label>
+          <select name="adjust_mode" id="balAdjustMode" onchange="const t=this.value==='target'; document.getElementById('balDeltaWrap').classList.toggle('hidden',t); document.getElementById('balTargetWrap').classList.toggle('hidden',!t); document.getElementById('balDeltaInput').required=!t; document.getElementById('balTargetInput').required=t;" class="mat-like-control">
+            <option value="delta">إضافة / خصم أيام (+/-)</option>
+            <option value="target">تعيين الرصيد المتبقي المستهدف</option>
+          </select>
+        </div>
+        <div id="balDeltaWrap" class="sm:col-span-2">
           <label class="mat-like-label">قيمة التسوية (+ إضافة / - خصم) *</label>
-          <input type="number" step="0.5" name="delta_days" required placeholder="مثال: 2 أو -1" class="mat-like-control" dir="ltr">
+          <input type="number" step="0.5" name="delta_days" id="balDeltaInput" required placeholder="مثال: 2 أو -1" class="mat-like-control" dir="ltr">
+        </div>
+        <div id="balTargetWrap" class="sm:col-span-2 hidden">
+          <label class="mat-like-label">الرصيد المتبقي المستهدف (يوم) *</label>
+          <input type="number" step="0.5" min="0" name="target_remaining" id="balTargetInput" placeholder="مثال: 15" class="mat-like-control" dir="ltr">
         </div>
         <div class="sm:col-span-2">
           <label class="mat-like-label">سبب التسوية *</label>
@@ -105,28 +129,51 @@
     </form>
   </div>
 
-  <!-- Filter Balances -->
-  <form method="GET" class="bg-white rounded-2xl border border-slate-200 p-3 flex flex-wrap items-end gap-2.5 text-xs">
-    <div>
-      <label class="mat-like-label">السنة</label>
-      <input type="number" name="year" value="{{ year|unlocalize }}" class="mat-like-control w-28" dir="ltr">
+  <!-- Compact Filter Toolbar + Unified Drawer -->
+  <div class="bg-white rounded-2xl border border-slate-200/80 p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
+    <span class="font-bold text-slate-700">أرصدة الإجازات لعام <span class="font-mono text-brand-700">{{ year|unlocalize }}</span></span>
+    {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
+  </div>
+  {% include 'components/active_filters.html' %}
+
+  <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
+  <aside id="filterDrawer" class="erp-filter-drawer" role="dialog" aria-modal="true">
+    <div class="h-16 border-b border-slate-200 px-5 flex items-center justify-between bg-slate-50/70 shrink-0">
+      <div class="flex items-center gap-2">
+        <h2 class="text-sm font-bold text-brand-600">فلتر أرصدة الإجازات</h2>
+        {% if active_filters %}<span class="bg-brand-500 text-white text-[10px] font-bold px-2 py-0.5 rounded-full">{{ active_filters|length }}</span>{% endif %}
+      </div>
+      <button type="button" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-200/70" aria-label="إغلاق">
+        <span class="material-symbols-outlined text-lg">arrow_forward</span>
+      </button>
     </div>
-    <div class="min-w-[200px]">
-      <label class="mat-like-label">الموظف</label>
-      <select name="employee" data-smart-select="true" class="mat-like-control">
-        <option value="">كل الموظفين</option>
-        {% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}
-      </select>
-    </div>
-    <div class="min-w-[160px]">
-      <label class="mat-like-label">نوع الإجازة</label>
-      <select name="leave_type" class="mat-like-control">
-        <option value="">كل الأنواع</option>
-        {% for lt in leave_types %}<option value="{{ lt.id }}" {% if selected_leave_type == lt.id|stringformat:'s' %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}
-      </select>
-    </div>
-    <button type="submit" class="h-10 px-4 rounded-xl bg-slate-900 text-white font-bold">عرض الأرصدة</button>
-  </form>
+    <form method="GET" class="flex-1 flex flex-col overflow-hidden text-xs">
+      <div class="flex-1 overflow-y-auto p-5 space-y-4">
+        <div>
+          <label class="mat-like-label">السنة</label>
+          <input type="number" name="year" value="{{ year|unlocalize }}" class="mat-like-control" dir="ltr">
+        </div>
+        <div>
+          <label class="mat-like-label">الموظف</label>
+          <select name="employee" data-smart-select="true" class="mat-like-control">
+            <option value="">كل الموظفين</option>
+            {% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">نوع الإجازة</label>
+          <select name="leave_type" class="mat-like-control">
+            <option value="">كل الأنواع</option>
+            {% for lt in leave_types %}<option value="{{ lt.id }}" {% if selected_leave_type == lt.id|stringformat:'s' %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}
+          </select>
+        </div>
+      </div>
+      <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
+        <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">تطبيق الفلتر</button>
+        <a href="{% url 'hr_leaves_balances' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl min-h-[40px] inline-flex items-center">إعادة تعيين</a>
+      </div>
+    </form>
+  </aside>
 
   <!-- Balances Table -->
   <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">

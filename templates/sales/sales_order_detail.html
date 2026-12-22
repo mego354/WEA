@@ -14,17 +14,17 @@
                 {% if order.status == 'pending' %}
                 <span class="px-3 py-1 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200">قيد المراجعة</span>
                 {% elif order.status == 'manager_approval' %}
-                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">معتمد من الإدارة</span>
+                <span class="px-3 py-1 rounded-full text-xs font-bold bg-blue-50 text-blue-700 border border-blue-200">معتمد من الإدارة</span>
                 {% elif order.status == 'preparing' %}
-                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200">جاري التجهيز بالمخزن</span>
+                <span class="px-3 py-1 rounded-full text-xs font-bold bg-purple-50 text-purple-700 border border-purple-200">جاري التجهيز بالمخزن</span>
                 {% elif order.status == 'delivered' %}
-                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">تم التسليم وصرف المخزن</span>
+                <span class="px-3 py-1 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">تم التسليم وصرف المخزن</span>
                 {% elif order.status == 'invoiced' %}
-                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-700 border border-teal-200">تمت الفوترة وترحيل الحسابات</span>
+                <span class="px-3 py-1 rounded-full text-xs font-bold bg-teal-50 text-teal-700 border border-teal-200">معتمد (تمت الفوترة)</span>
                 {% elif order.status == 'rejected' %}
-                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">مرفوض من الإدارة</span>
+                <span class="px-3 py-1 rounded-full text-xs font-bold bg-rose-50 text-rose-700 border border-rose-200">مرفوض من الإدارة</span>
                 {% elif order.status == 'cancelled' %}
-                <span class="hidden px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">ملغي</span>
+                <span class="px-3 py-1 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">ملغي</span>
                 {% endif %}
                 <span class="px-3 py-1 rounded-full text-xs font-bold {{ order.payment_status_badge_class }}">{{ order.payment_status_display_ar }}</span>
             </div>
@@ -211,9 +211,9 @@
                 <span class="font-bold font-mono text-rose-600">- {{ order.items_discount_total|floatformat:2 }} ج.م</span>
             </div>
             {% endif %}
-            {% if order.custom_discount_percentage > 0 %}
+            {% if order.custom_discount_amount > 0 or order.custom_discount_percentage > 0 %}
             <div class="flex justify-between items-center text-xs">
-                <span class="text-slate-500">خصم إضافي ({{ order.custom_discount_percentage|floatformat:2 }}%):</span>
+                <span class="text-slate-500">خصم إضافي{% if order.custom_discount_percentage > 0 %} ({{ order.custom_discount_percentage|floatformat:2 }}%){% endif %}:</span>
                 <span class="font-bold font-mono text-rose-600">- {{ order.custom_discount_amount|floatformat:2 }} ج.م</span>
             </div>
             {% endif %}
@@ -287,6 +287,10 @@
                         <th class="py-3 px-4 text-center">سعر البيع</th>
                         <th class="py-3 px-4 text-center">الخصم %</th>
                         <th class="py-3 px-4 text-left">المجموع بعد الخصم</th>
+                        {% if order.tax_amount > 0 %}
+                        <th class="py-3 px-4 text-center">الضريبة</th>
+                        <th class="py-3 px-4 text-left">الصافي شامل الضريبة</th>
+                        {% endif %}
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100 text-slate-700">
@@ -298,7 +302,11 @@
                         <td class="py-3.5 px-4 text-center font-bold text-slate-900">{{ item.quantity|floatformat:0 }}</td>
                         <td class="py-3.5 px-4 text-center font-mono text-xs">{{ item.unit_price|floatformat:2 }} ج.م</td>
                         <td class="py-3.5 px-4 text-center font-mono text-xs">{% if item.discount_percentage %}{{ item.discount_percentage|floatformat:2 }}%{% else %}0%{% endif %}</td>
-                        <td class="py-3.5 px-4 text-left font-mono font-bold text-slate-900">{{ item.subtotal|floatformat:2 }} ج.م</td>
+                        <td class="py-3.5 px-4 text-left font-mono font-bold text-slate-900">{{ item.subtotal_after_discount|floatformat:2 }} ج.م</td>
+                        {% if order.tax_amount > 0 %}
+                        <td class="py-3.5 px-4 text-center font-mono text-xs">{{ item.tax_amount|floatformat:2 }} ج.م</td>
+                        <td class="py-3.5 px-4 text-left font-mono font-bold text-brand-700">{{ item.net_total|floatformat:2 }} ج.م</td>
+                        {% endif %}
                     </tr>
                     {% endfor %}
                 </tbody>

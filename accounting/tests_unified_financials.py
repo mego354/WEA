@@ -196,9 +196,12 @@ class UnifiedFinancialsDashboardTests(TestCase):
             reverse('accounting_dashboard'),
             reverse('accounting_expenses_list'),
             reverse('accounting_expense_create'),
-            reverse('accounting_statements'),
             reverse('accounting_settings'),
             f"{reverse('accounting_settings')}?tab=categories",
         ]:
             resp = c.get(url)
             self.assertEqual(resp.status_code, 200, f"Expected 200 for {url}, got {resp.status_code}")
+        # Legacy /finance/statements/ cleanly redirects (302) to the consolidated dashboard
+        r_stmt = c.get(reverse('accounting_statements'))
+        self.assertEqual(r_stmt.status_code, 302)
+        self.assertIn(reverse('accounting_dashboard'), r_stmt['Location'])

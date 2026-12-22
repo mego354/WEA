@@ -103,6 +103,10 @@
           <input type="date" name="effective_from" value="{% if obj %}{{ obj.effective_from|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
         </div>
         <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">ساري حتى تاريخ (اختياري)</label>
+          <input type="date" name="effective_to" value="{% if obj and obj.effective_to %}{{ obj.effective_to|date:'Y-m-d' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+        </div>
+        <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">الأولوية</label>
           <input type="number" name="priority" value="{{ obj.priority|unlocalize|default:'10' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
@@ -323,6 +327,84 @@
         </div>
       </div>
       <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer"><input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مفعل</label>
+
+      {% elif entity == 'penalty_rules' %}
+      <input type="hidden" name="section" value="penalty_rule_save">
+      {% if obj %}<input type="hidden" name="pr_id" value="{{ obj.pk }}">{% endif %}
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم قاعدة الجزاء <span class="text-rose-500">*</span></label>
+          <input type="text" name="name" value="{% if form_data %}{{ form_data.name|default:'' }}{% else %}{{ obj.name|default:'' }}{% endif %}" required placeholder="مثال: تأخير من 15 إلى 30 دقيقة" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">تصنيف المخالفة <span class="text-rose-500">*</span></label>
+          <select name="category" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium">
+            {% for v, l in penalty_categories %}
+            <option value="{{ v }}" {% if form_data and form_data.category == v %}selected{% elif obj and obj.category == v %}selected{% endif %}>{{ l }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأدنى للتأخير (دقيقة)</label>
+          <input type="number" min="0" name="min_late_minutes" value="{% if form_data %}{{ form_data.min_late_minutes|default:'0' }}{% else %}{{ obj.min_late_minutes|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى للتأخير (دقيقة — فارغ = مفتوح)</label>
+          <input type="number" min="0" name="max_late_minutes" value="{% if form_data %}{{ form_data.max_late_minutes|default:'' }}{% else %}{{ obj.max_late_minutes|unlocalize|default:'' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">التكرار من (رقم المخالفة في الفترة)</label>
+          <input type="number" min="1" name="occurrence_from" value="{% if form_data %}{{ form_data.occurrence_from|default:'1' }}{% else %}{{ obj.occurrence_from|unlocalize|default:'1' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">التكرار حتى (فارغ = مفتوح)</label>
+          <input type="number" min="1" name="occurrence_to" value="{% if form_data %}{{ form_data.occurrence_to|default:'' }}{% else %}{{ obj.occurrence_to|unlocalize|default:'' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">طريقة حساب الجزاء <span class="text-rose-500">*</span></label>
+          <select name="calc_type" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium">
+            {% for v, l in penalty_calc_types %}
+            <option value="{{ v }}" {% if form_data and form_data.calc_type == v %}selected{% elif obj and obj.calc_type == v %}selected{% endif %}>{{ l }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">القيمة (مبلغ / نسبة يوم / ج.م لكل دقيقة أو ساعة)</label>
+          <input type="number" step="0.01" min="0" name="value" value="{% if form_data %}{{ form_data.value|default:'0' }}{% else %}{{ obj.value|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى لمبلغ القاعدة (ج.م — اختياري)</label>
+          <input type="number" step="0.01" min="0" name="max_amount" value="{% if form_data %}{{ form_data.max_amount|default:'' }}{% else %}{{ obj.max_amount|unlocalize|default:'' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الأولوية</label>
+          <input type="number" name="priority" value="{% if form_data %}{{ form_data.priority|default:'10' }}{% else %}{{ obj.priority|unlocalize|default:'10' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">ساري من تاريخ <span class="text-rose-500">*</span></label>
+          <input type="date" name="effective_from" value="{% if obj %}{{ obj.effective_from|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">ساري حتى تاريخ (اختياري)</label>
+          <input type="date" name="effective_to" value="{% if obj and obj.effective_to %}{{ obj.effective_to|date:'Y-m-d' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-medium">
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الأدوار المشمولة (اتركه فارغاً للتطبيق على جميع الأدوار)</label>
+          <div class="flex flex-wrap gap-3 p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+            {% for r in roles %}
+            <label class="inline-flex items-center gap-1.5 cursor-pointer font-medium">
+              <input type="checkbox" name="applies_to_roles" value="{{ r.pk }}" {% if r.pk in selected_role_ids %}checked{% endif %} class="rounded border-slate-300 text-brand-600">
+              <span>{{ r.display_name }}</span>
+            </label>
+            {% endfor %}
+          </div>
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">ملاحظات</label>
+          <input type="text" name="notes" value="{% if form_data %}{{ form_data.notes|default:'' }}{% else %}{{ obj.notes|default:'' }}{% endif %}" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm">
+        </div>
+      </div>
+      <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-700 cursor-pointer"><input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> قاعدة مفعلة</label>
       {% endif %}
 
       <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">

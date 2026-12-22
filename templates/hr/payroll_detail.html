@@ -32,6 +32,18 @@
     <div class="erp-stat-card"><span class="text-xs text-slate-500">صافي المستحق للصرف (O)</span><span class="erp-stat-value font-extrabold text-brand-700" dir="ltr">{{ run.total_net|floatformat:2 }}</span></div>
   </div>
 
+  {% if can_prepare and unadded_employees %}
+  <form method="post" action="{% url 'hr_payroll_add_employee' run.pk %}" class="bg-white border border-slate-200 rounded-2xl p-3 flex flex-wrap items-center gap-2 text-xs">
+    {% csrf_token %}
+    <span class="font-bold text-slate-700 flex items-center gap-1"><span class="material-symbols-outlined text-base text-brand-600">person_add</span> إضافة موظف للمسودة:</span>
+    <select name="employee" required data-smart-select="true" class="mat-like-control max-w-xs">
+      <option value="">-- اختر الموظف --</option>
+      {% for emp_opt in unadded_employees %}<option value="{{ emp_opt.pk }}">{{ emp_opt.full_name }} ({{ emp_opt.employee_code }})</option>{% endfor %}
+    </select>
+    <button type="submit" class="px-3.5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold">إضافة للكشف</button>
+  </form>
+  {% endif %}
+
   {% if can_pay %}
   <form id="payroll-bulk-pay-form" method="post" action="{% url 'hr_payroll_bulk_disburse' run.pk %}" class="hidden bg-emerald-50 border border-emerald-200 rounded-2xl p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
     {% csrf_token %}

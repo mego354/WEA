@@ -184,17 +184,19 @@ class AccountingAuditRemediationTests(TestCase):
         self.assertTrue(bs['is_balanced'])
 
         self.client.force_login(self.admin)
-        resp = self.client.get(reverse('accounting_statements_export') + '?tab=cash_flow&start_date=2026-01-01&end_date=2026-12-31')
+        resp = self.client.get(reverse('accounting_statements_export') + '?tab=cash_flow&start_date=2026-01-01&end_date=2026-12-31', follow=True)
         self.assertEqual(resp.status_code, 200)
-        self.assertIn('WEA_CashFlow_', resp['Content-Disposition'])
+        self.assertIn('.xlsx', resp['Content-Disposition'])
 
     def test_finance_routes_rbac_and_filtered_export(self):
-        """Verify active GET /finance/* routes return 200 for superadmin and 403 for unauthorized rep."""
+        """Verify active GET /finance/* routes return 200 (or 302 redirect for legacy statements) for superadmin and 403 for unauthorized rep."""
         get_urls = [
             reverse('accounting_dashboard'),
             reverse('accounting_expenses_list'),
             reverse('accounting_expense_create'),
             reverse('accounting_expenses_export'),
+        ]
+        redirect_urls = [
             reverse('accounting_statements'),
             reverse('accounting_statements_export'),
         ]
@@ -202,9 +204,12 @@ class AccountingAuditRemediationTests(TestCase):
         for url in get_urls:
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 200, f"Admin failed on {url}")
+        for url in redirect_urls:
+            resp = self.client.get(url)
+            self.assertEqual(resp.status_code, 302, f"Admin expected 302 redirect on {url}")
 
         self.client.force_login(self.rep)
-        for url in get_urls:
+        for url in get_urls + redirect_urls:
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 403, f"Rep should be 403 on {url}")
 
@@ -257,8 +262,8 @@ class AccountingAuditRemediationTests(TestCase):
         self.client.force_login(self.admin)
         for tab in ('pnl', 'annual_summary'):
             r_html = self.client.get(reverse('accounting_statements') + f'?tab={tab}&year=2027')
-            self.assertEqual(r_html.status_code, 200)
-            r_xlsx = self.client.get(reverse('accounting_statements_export') + f'?tab={tab}&year=2027')
+            self.assertEqual(r_html.status_code, 302)
+            r_xlsx = self.client.get(reverse('accounting_statements_export') + f'?tab={tab}&year=2027', follow=True)
             self.assertEqual(r_xlsx.status_code, 200)
             self.assertIn('.xlsx', r_xlsx['Content-Disposition'])
 

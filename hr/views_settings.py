@@ -25,6 +25,7 @@ from accounts.permissions import require_permission
 from accounts.services import AuditLogService
 from hr.models import (
     Administration,
+    AttendancePenaltyRule,
     AttendanceRecord,
     CompanyBranch,
     Department,
@@ -77,6 +78,23 @@ def hr_settings_view(request):
                 )
                 hr_cfg.default_meeting_location_mode = request.POST.get('default_meeting_location_mode', 'branch')
                 hr_cfg.default_meeting_reminder_minutes = max(1, int(request.POST.get('default_meeting_reminder_minutes') or 15))
+                # Configurable HR Working Period / Payroll Cycle
+                use_custom_wp = request.POST.get('use_custom_working_period') == 'on'
+                wp_start = int(request.POST.get('working_period_start_day') or 1)
+                if wp_start < 1 or wp_start > 28:
+                    raise ValidationError("يوم بداية فترة العمل الشهرية يجب أن يكون بين 1 و 28.")
+                wp_label_mode = request.POST.get('working_period_label_mode', 'end_month')
+                if wp_label_mode not in ('end_month', 'start_month'):
+                    wp_label_mode = 'end_month'
+                hr_cfg.use_custom_working_period = use_custom_wp
+                hr_cfg.working_period_start_day = wp_start if use_custom_wp else 1
+                hr_cfg.working_period_label_mode = wp_label_mode
+                # Automatic Absence Detection settings
+                hr_cfg.auto_absence_detection_enabled = request.POST.get('auto_absence_detection_enabled') == 'on'
+                hr_cfg.auto_absence_skip_pending_leave = request.POST.get('auto_absence_skip_pending_leave') == 'on'
+                hr_cfg.auto_absence_grace_hours_after_shift = max(
+                    0, min(24, int(request.POST.get('auto_absence_grace_hours_after_shift') or 2))
+                )
                 hr_cfg.save()
                 AuditLogService.log(
                     action_type='HR_SETTINGS_UPDATED',
@@ -84,11 +102,147 @@ def hr_settings_view(request):
                     actor=request.user,
                     record_id=hr_cfg.pk,
                     record_name='HRSettings',
-                    description='تحديث إعدادات الموارد البشرية العامة وسياسات الإجازات والحضور والاجتماعات',
+                    new_values={
+                        'use_custom_working_period': hr_cfg.use_custom_working_period,
+                        'working_period_start_day': hr_cfg.working_period_start_day,
+                        'working_period_label_mode': hr_cfg.working_period_label_mode,
+                        'auto_absence_detection_enabled': hr_cfg.auto_absence_detection_enabled,
+                    },
+                    description='تحديث إعدادات الموارد البشرية العامة وسياسات الإجازات والحضور وفترة العمل',
                     request=request,
                 )
                 messages.success(request, "تم حفظ إعدادات الموارد البشرية بنجاح.")
                 return redirect(f"{reverse('hr_settings')}?tab=general")
+
+            elif section == 'penalties_settings':
+                hr_cfg.auto_penalties_enabled = request.POST.get('auto_penalties_enabled') == 'on'
+                def_st = request.POST.get('auto_penalty_default_status', 'pending')
+                if def_st in ('pending', 'approved'):
+                    hr_cfg.auto_penalty_default_status = def_st
+                sal_basis = request.POST.get('auto_penalty_salary_basis', 'basic_only')
+                if sal_basis in ('basic_only', 'basic_plus_allowances'):
+                    hr_cfg.auto_penalty_salary_basis = sal_basis
+                daily_cap_raw = (request.POST.get('auto_penalty_daily_cap_amount') or '').strip()
+                hr_cfg.auto_penalty_daily_cap_amount = (
+                    max(Decimal('0.00'), parse_decimal_input(daily_cap_raw, required=False))
+                    if daily_cap_raw else None
+                )
+                monthly_cap_raw = (request.POST.get('auto_penalty_monthly_cap_days') or '').strip()
+                hr_cfg.auto_penalty_monthly_cap_days = (
+                    max(Decimal('0.00'), parse_decimal_input(monthly_cap_raw, required=False))
+                    if monthly_cap_raw else None
+                )
+                hr_cfg.auto_penalty_replace_base_absence_deduction = (
+                    request.POST.get('auto_penalty_replace_base_absence_deduction') == 'on'
+                )
+                hr_cfg.save()
+                AuditLogService.log(
+                    action_type='HR_SETTINGS_UPDATED',
+                    module='hr',
+                    actor=request.user,
+                    record_id=hr_cfg.pk,
+                    record_name='HRSettings.penalties',
+                    new_values={
+                        'auto_penalties_enabled': hr_cfg.auto_penalties_enabled,
+                        'auto_penalty_default_status': hr_cfg.auto_penalty_default_status,
+                        'auto_penalty_salary_basis': hr_cfg.auto_penalty_salary_basis,
+                        'auto_penalty_replace_base_absence_deduction': hr_cfg.auto_penalty_replace_base_absence_deduction,
+                    },
+                    description='تحديث إعدادات الجزاءات التلقائية للحضور والاجتماعات',
+                    request=request,
+                )
+                messages.success(request, "تم حفظ إعدادات الجزاءات التلقائية بنجاح.")
+                return redirect(f"{reverse('hr_settings')}?tab=penalties")
+
+            elif section == 'penalty_rule_save':
+                pr_id = (request.POST.get('pr_id') or '').strip()
+                name = (request.POST.get('name') or '').strip()
+                category = (request.POST.get('category') or '').strip()
+                calc_type = (request.POST.get('calc_type') or '').strip()
+                if not name:
+                    raise ValidationError("اسم قاعدة الجزاء مطلوب.")
+                if category not in dict(AttendancePenaltyRule.CATEGORY_CHOICES):
+                    raise ValidationError("تصنيف قاعدة الجزاء غير صالح.")
+                if calc_type not in dict(AttendancePenaltyRule.CALC_TYPE_CHOICES):
+                    raise ValidationError("طريقة حساب الجزاء غير صالحة.")
+                min_late = max(0, int(request.POST.get('min_late_minutes') or 0))
+                max_late_raw = (request.POST.get('max_late_minutes') or '').strip()
+                max_late = int(max_late_raw) if max_late_raw.isdigit() else None
+                if max_late is not None and max_late < min_late:
+                    raise ValidationError("الحد الأقصى لدقائق التأخير يجب أن يكون أكبر من أو يساوي الحد الأدنى.")
+                occ_from = max(1, int(request.POST.get('occurrence_from') or 1))
+                occ_to_raw = (request.POST.get('occurrence_to') or '').strip()
+                occ_to = int(occ_to_raw) if occ_to_raw.isdigit() else None
+                if occ_to is not None and occ_to < occ_from:
+                    raise ValidationError("الحد الأقصى لعدد مرات التكرار يجب أن يكون أكبر من أو يساوي البداية.")
+                val = parse_decimal_input(request.POST.get('value') or '0', required=False, default=Decimal('0.00'))
+                if val < 0:
+                    raise ValidationError("قيمة الجزاء لا يمكن أن تكون سالبة.")
+                max_amt_raw = (request.POST.get('max_amount') or '').strip()
+                max_amt = parse_decimal_input(max_amt_raw, required=False) if max_amt_raw else None
+                if max_amt is not None and max_amt < 0:
+                    raise ValidationError("الحد الأقصى لمبلغ الجزاء لا يمكن أن يكون سالباً.")
+                eff_from = date.fromisoformat(request.POST.get('effective_from') or str(timezone.localdate()))
+                eff_to_raw = (request.POST.get('effective_to') or '').strip()
+                eff_to = date.fromisoformat(eff_to_raw) if eff_to_raw else None
+                if eff_to and eff_to < eff_from:
+                    raise ValidationError("تاريخ انتهاء السريان يجب أن يكون بعد أو يساوي تاريخ البداية.")
+                priority = int(request.POST.get('priority') or 10)
+                is_active = request.POST.get('is_active') == 'on'
+                role_ids = [int(r) for r in request.POST.getlist('applies_to_roles') if str(r).isdigit()]
+
+                pr_data = {
+                    'name': name,
+                    'category': category,
+                    'is_active': is_active,
+                    'min_late_minutes': min_late,
+                    'max_late_minutes': max_late,
+                    'occurrence_from': occ_from,
+                    'occurrence_to': occ_to,
+                    'calc_type': calc_type,
+                    'value': val,
+                    'max_amount': max_amt,
+                    'priority': priority,
+                    'effective_from': eff_from,
+                    'effective_to': eff_to,
+                    'notes': (request.POST.get('notes') or '').strip(),
+                }
+                if pr_id.isdigit():
+                    pr = get_object_or_404(AttendancePenaltyRule, pk=int(pr_id))
+                    for k, v in pr_data.items():
+                        setattr(pr, k, v)
+                    pr.save()
+                else:
+                    pr = AttendancePenaltyRule.objects.create(**pr_data)
+                pr.applies_to_roles.set(role_ids)
+                AuditLogService.log(
+                    action_type='HR_SETTINGS_UPDATED',
+                    module='hr',
+                    actor=request.user,
+                    record_id=pr.pk,
+                    record_name=pr.name,
+                    new_values={'category': category, 'calc_type': calc_type, 'value': str(val), 'is_active': is_active},
+                    description=f"حفظ قاعدة الجزاء التلقائي ({pr.name})",
+                    request=request,
+                )
+                messages.success(request, f"تم حفظ قاعدة الجزاء ({pr.name}) بنجاح.")
+                return redirect(f"{reverse('hr_settings')}?tab=penalties")
+
+            elif section == 'penalty_rule_delete':
+                pr = get_object_or_404(AttendancePenaltyRule, pk=request.POST.get('pr_id'))
+                pr_pk, pr_name = pr.pk, pr.name
+                pr.delete()
+                AuditLogService.log(
+                    action_type='HR_SETTINGS_UPDATED',
+                    module='hr',
+                    actor=request.user,
+                    record_id=pr_pk,
+                    record_name=pr_name,
+                    description=f"حذف قاعدة الجزاء التلقائي ({pr_name})",
+                    request=request,
+                )
+                messages.success(request, f"تم حذف قاعدة الجزاء ({pr_name}) بنجاح.")
+                return redirect(f"{reverse('hr_settings')}?tab=penalties")
 
             elif section == 'leave_type_save':
                 lt_id = request.POST.get('lt_id')
@@ -585,6 +739,11 @@ def hr_settings_view(request):
                                 employee=bal.employee, leave_type=target_lt, year=bal.year
                             ).first()
                             if existing_target:
+                                existing_target.used_days += bal.used_days
+                                existing_target.pending_days += bal.pending_days
+                                existing_target.carried_over_days += bal.carried_over_days
+                                existing_target.adjustment_days += bal.adjustment_days
+                                existing_target.save(update_fields=['used_days', 'pending_days', 'carried_over_days', 'adjustment_days', 'updated_at'])
                                 LeaveBalanceLedger.objects.filter(balance=bal).update(balance=existing_target, leave_type=target_lt)
                                 bal.delete()
                             else:
@@ -952,9 +1111,14 @@ def hr_settings_view(request):
         (3, 'الخميس'), (4, 'الجمعة'), (5, 'السبت'), (6, 'الأحد'),
     ]
     company_prof = SettingsService.get_company_profile()
+    from hr.period_service import WorkingPeriodService
+    wp_preview = WorkingPeriodService.preview_upcoming_periods(count=4)
+    wp_end_day = WorkingPeriodService.get_derived_end_day(hr_cfg.working_period_start_day)
     return render(request, 'hr/settings_hr.html', {
         'tab': tab,
         'hr_cfg': hr_cfg,
+        'wp_preview': wp_preview,
+        'wp_end_day': wp_end_day,
         'weekday_choices': weekday_choices,
         'leave_types': LeaveType.objects.select_related('deducts_from_parent_type').order_by('id'),
         'entitlement_rules': LeaveEntitlementRule.objects.select_related('leave_type').order_by('leave_type_id', '-priority', 'min_service_years'),
@@ -970,6 +1134,9 @@ def hr_settings_view(request):
         'roles': Role.objects.filter(is_active=True).order_by('display_name'),
         'role_salaries': RoleSalaryDefault.objects.select_related('role').order_by('role__display_name'),
         'target_rules': RoleSalesTargetRule.objects.select_related('role').order_by('role__display_name', '-effective_from'),
+        'penalty_rules': AttendancePenaltyRule.objects.prefetch_related('applies_to_roles').order_by('category', '-priority', 'min_late_minutes'),
+        'penalty_categories': AttendancePenaltyRule.CATEGORY_CHOICES,
+        'penalty_calc_types': AttendancePenaltyRule.CALC_TYPE_CHOICES,
         'metric_modes': RoleSalesTargetRule.METRIC_MODES,
         'calc_types': RoleSalesTargetRule.INCENTIVE_CALC_TYPES,
         'period_types': RoleSalesTargetRule.PERIOD_TYPES,
@@ -979,7 +1146,7 @@ def hr_settings_view(request):
 
 @require_permission('settings:hr/manage')
 def hr_settings_item_form(request, entity, pk=None):
-    """Dedicated Create/Edit page for HR Settings entities (leave_types, rules, holidays, schedules, branches, salaries, org)."""
+    """Dedicated Create/Edit page for HR Settings entities (leave_types, rules, holidays, schedules, branches, salaries, org, penalty_rules)."""
     HRSeedService.ensure_defaults()
     hr_cfg = HRSettings.get_settings()
     valid_entities = {
@@ -992,6 +1159,7 @@ def hr_settings_item_form(request, entity, pk=None):
         'administrations': ('إدارة', Administration, 'org'),
         'departments': ('قسم', Department, 'org'),
         'job_titles': ('مسمى وظيفي', JobTitle, 'org'),
+        'penalty_rules': ('قاعدة جزاء تلقائي', AttendancePenaltyRule, 'penalties'),
     }
     if entity not in valid_entities:
         return redirect('hr_settings')
@@ -1012,6 +1180,7 @@ def hr_settings_item_form(request, entity, pk=None):
             'administrations': ('administration_save', 'adm_id'),
             'departments': ('department_save', 'dept_id'),
             'job_titles': ('job_title_save', 'jt_id'),
+            'penalty_rules': ('penalty_rule_save', 'pr_id'),
         }
         post_copy = request.POST.copy()
         post_copy['_from_item_form'] = '1'
@@ -1046,5 +1215,8 @@ def hr_settings_item_form(request, entity, pk=None):
         'governorates': Area.objects.filter(parent__isnull=True).order_by('name'),
         'bricks': Area.objects.filter(parent__isnull=False).select_related('parent').order_by('parent__name', 'name'),
         'roles': Role.objects.filter(is_active=True).order_by('display_name'),
+        'penalty_categories': AttendancePenaltyRule.CATEGORY_CHOICES,
+        'penalty_calc_types': AttendancePenaltyRule.CALC_TYPE_CHOICES,
+        'selected_role_ids': set(obj.applies_to_roles.values_list('pk', flat=True)) if (entity == 'penalty_rules' and obj) else set(),
         'today': timezone.localdate(),
     }, status=status_code)

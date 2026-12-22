@@ -32,7 +32,7 @@
       <form method="GET" action="{% url 'hr_employees_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
         {% if selected_dept %}<input type="hidden" name="department" value="{{ selected_dept }}">{% endif %}
         {% if selected_status and selected_status != 'active' %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
-        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_employees" placeholder="بحث بكود الموظف أو الاسم أو الموبايل..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_employees" placeholder="بحث بكود الموظف أو الاسم أو الموبايل..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>

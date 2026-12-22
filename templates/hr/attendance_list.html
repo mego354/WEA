@@ -1,5 +1,5 @@
 {% extends 'layouts/base.html' %}
-{% load static erp_tags %}
+{% load static erp_tags l10n %}
 {% block title %}الحضور والانصراف{% endblock %}
 {% block content %}
 <div class="space-y-4">
@@ -16,6 +16,12 @@
         {% if pending_exceptions_count %}
         <span class="px-1.5 py-0.5 rounded-full bg-amber-600 text-white text-[10px] font-mono font-bold">{{ pending_exceptions_count }}</span>
         {% endif %}
+      </button>
+      {% endif %}
+      {% if can_run_absence_detection %}
+      <button type="button" onclick="document.getElementById('autoAbsenceModal').classList.remove('hidden')" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 text-indigo-700 text-xs font-bold hover:bg-indigo-100">
+        <span class="material-symbols-outlined text-base">event_busy</span>
+        <span>رصد الغياب التلقائي</span>
       </button>
       {% endif %}
       {% if can_correct %}
@@ -155,6 +161,88 @@
   </script>
   {% endif %}
 
+  <!-- KPI Statistics Strip (Clickable Drill-Downs over Full Filtered Queryset) -->
+  <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-8 gap-2.5 text-xs">
+    <a href="?{% if selected_emp %}employee={{ selected_emp }}&{% endif %}{% if selected_branch %}branch={{ selected_branch }}&{% endif %}{% if selected_department %}department={{ selected_department }}&{% endif %}{% if date_preset %}preset={{ date_preset }}&{% endif %}{% if start_date %}start_date={{ start_date }}&{% endif %}{% if end_date %}end_date={{ end_date }}&{% endif %}status=present" class="bg-white p-3 rounded-2xl border {% if selected_status == 'present' %}border-emerald-400 ring-2 ring-emerald-100{% else %}border-slate-200 hover:border-emerald-300{% endif %} transition-colors">
+      <div class="text-[11px] text-slate-500">حضور منتظم</div>
+      <div class="text-xl font-extrabold text-emerald-700 mt-0.5 font-mono">{{ att_stats.present_count|default:0 }}</div>
+    </a>
+    <a href="?{% if selected_emp %}employee={{ selected_emp }}&{% endif %}{% if selected_branch %}branch={{ selected_branch }}&{% endif %}{% if selected_department %}department={{ selected_department }}&{% endif %}{% if date_preset %}preset={{ date_preset }}&{% endif %}{% if start_date %}start_date={{ start_date }}&{% endif %}{% if end_date %}end_date={{ end_date }}&{% endif %}status=late_effective" class="bg-white p-3 rounded-2xl border {% if selected_status == 'late' or selected_status == 'late_effective' %}border-amber-400 ring-2 ring-amber-100{% else %}border-slate-200 hover:border-amber-300{% endif %} transition-colors">
+      <div class="text-[11px] text-slate-500">تأخير</div>
+      <div class="text-xl font-extrabold text-amber-600 mt-0.5 font-mono">{{ att_stats.late_count|default:0 }}</div>
+    </a>
+    <a href="?{% if selected_emp %}employee={{ selected_emp }}&{% endif %}{% if selected_branch %}branch={{ selected_branch }}&{% endif %}{% if selected_department %}department={{ selected_department }}&{% endif %}{% if date_preset %}preset={{ date_preset }}&{% endif %}{% if start_date %}start_date={{ start_date }}&{% endif %}{% if end_date %}end_date={{ end_date }}&{% endif %}status=absent" class="bg-white p-3 rounded-2xl border {% if selected_status == 'absent' %}border-rose-400 ring-2 ring-rose-100{% else %}border-slate-200 hover:border-rose-300{% endif %} transition-colors">
+      <div class="text-[11px] text-slate-500">غياب</div>
+      <div class="text-xl font-extrabold text-rose-600 mt-0.5 font-mono">{{ att_stats.absent_count|default:0 }}</div>
+    </a>
+    <div class="bg-white p-3 rounded-2xl border border-slate-200">
+      <div class="text-[11px] text-slate-500">نسبة الالتزام</div>
+      <div class="text-xl font-extrabold text-brand-700 mt-0.5 font-mono" dir="ltr">{% if att_stats.attendance_rate != None %}{{ att_stats.attendance_rate }}%{% else %}—{% endif %}</div>
+    </div>
+    <div class="bg-white p-3 rounded-2xl border border-slate-200">
+      <div class="text-[11px] text-slate-500">ساعات مكتملة</div>
+      <div class="text-xl font-extrabold text-slate-900 mt-0.5 font-mono" dir="ltr">{{ att_stats.total_worked_hours_fmt|default:'0:00' }}</div>
+    </div>
+    <div class="bg-white p-3 rounded-2xl border border-slate-200">
+      <div class="text-[11px] text-slate-500">تأخير / انصراف مبكر (د)</div>
+      <div class="text-lg font-extrabold text-slate-800 mt-0.5 font-mono" dir="ltr"><span class="text-amber-600">{{ att_stats.total_late_minutes|default:0 }}</span> / <span class="text-rose-600">{{ att_stats.total_early_minutes|default:0 }}</span></div>
+    </div>
+    <a href="?{% if selected_emp %}employee={{ selected_emp }}&{% endif %}{% if selected_branch %}branch={{ selected_branch }}&{% endif %}{% if selected_department %}department={{ selected_department }}&{% endif %}{% if date_preset %}preset={{ date_preset }}&{% endif %}{% if start_date %}start_date={{ start_date }}&{% endif %}{% if end_date %}end_date={{ end_date }}&{% endif %}missing_checkout=1" class="bg-white p-3 rounded-2xl border {% if selected_missing_checkout == '1' %}border-orange-400 ring-2 ring-orange-100{% else %}border-slate-200 hover:border-orange-300{% endif %} transition-colors">
+      <div class="text-[11px] text-slate-500">بدون انصراف</div>
+      <div class="text-xl font-extrabold text-orange-600 mt-0.5 font-mono">{{ att_stats.missing_checkout_count|default:0 }}</div>
+    </a>
+    {% if can_view_gps_details or can_approve_exception %}
+    <a href="?{% if selected_emp %}employee={{ selected_emp }}&{% endif %}{% if selected_branch %}branch={{ selected_branch }}&{% endif %}{% if selected_department %}department={{ selected_department }}&{% endif %}{% if date_preset %}preset={{ date_preset }}&{% endif %}{% if start_date %}start_date={{ start_date }}&{% endif %}{% if end_date %}end_date={{ end_date }}&{% endif %}gps_status=alerts" class="bg-white p-3 rounded-2xl border {% if selected_gps_status == 'alerts' or selected_gps_status == 'bypassed' %}border-indigo-400 ring-2 ring-indigo-100{% else %}border-slate-200 hover:border-indigo-300{% endif %} transition-colors">
+      <div class="text-[11px] text-slate-500">تنبيهات GPS</div>
+      <div class="text-xl font-extrabold text-indigo-700 mt-0.5 font-mono">{{ att_stats.gps_alerts_count|default:0 }}</div>
+    </a>
+    {% else %}
+    <a href="?{% if selected_emp %}employee={{ selected_emp }}&{% endif %}{% if date_preset %}preset={{ date_preset }}&{% endif %}{% if start_date %}start_date={{ start_date }}&{% endif %}{% if end_date %}end_date={{ end_date }}&{% endif %}status=on_leave" class="bg-white p-3 rounded-2xl border {% if selected_status == 'on_leave' %}border-sky-400 ring-2 ring-sky-100{% else %}border-slate-200 hover:border-sky-300{% endif %} transition-colors">
+      <div class="text-[11px] text-slate-500">إجازة</div>
+      <div class="text-xl font-extrabold text-sky-700 mt-0.5 font-mono">{{ att_stats.on_leave_count|default:0 }}</div>
+    </a>
+    {% endif %}
+  </div>
+
+  {% if employee_summary_rows %}
+  <details class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden text-xs">
+    <summary class="px-4 py-2.5 cursor-pointer font-bold text-slate-800 bg-slate-50/70 hover:bg-slate-100/70 flex items-center justify-between">
+      <span class="inline-flex items-center gap-1.5"><span class="material-symbols-outlined text-base text-brand-600">analytics</span> ملخص الحضور لكل موظف ({{ employee_summary_rows|length }} موظف)</span>
+      <span class="text-[11px] text-slate-400">اضغط للعرض / الإخفاء</span>
+    </summary>
+    <div class="overflow-x-auto">
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50 border-y text-slate-500">
+          <tr>
+            <th class="p-2.5">الموظف</th>
+            <th class="p-2.5">حضور</th>
+            <th class="p-2.5">تأخير</th>
+            <th class="p-2.5">جزئي</th>
+            <th class="p-2.5">غياب</th>
+            <th class="p-2.5">إجازة</th>
+            <th class="p-2.5">ساعات العمل</th>
+            <th class="p-2.5">دقائق تأخير</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for row in employee_summary_rows %}
+          <tr class="hover:bg-slate-50">
+            <td class="p-2.5 font-bold"><a href="?employee={{ row.employee_id }}{% if date_preset %}&preset={{ date_preset }}{% endif %}{% if start_date %}&start_date={{ start_date }}{% endif %}{% if end_date %}&end_date={{ end_date }}{% endif %}" class="text-brand-700 hover:underline">{{ row.employee__full_name }}</a> <span class="text-[10px] font-mono text-slate-400">({{ row.employee__employee_code }})</span></td>
+            <td class="p-2.5 font-mono text-emerald-700 font-bold">{{ row.present_days }}</td>
+            <td class="p-2.5 font-mono text-amber-600 font-bold">{{ row.late_days }}</td>
+            <td class="p-2.5 font-mono text-slate-600">{{ row.partial_days }}</td>
+            <td class="p-2.5 font-mono text-rose-600 font-bold">{{ row.absent_days }}</td>
+            <td class="p-2.5 font-mono text-sky-700">{{ row.leave_days }}</td>
+            <td class="p-2.5 font-mono" dir="ltr">{{ row.worked_fmt }}</td>
+            <td class="p-2.5 font-mono text-amber-700">{{ row.late_min|default:0 }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </details>
+  {% endif %}
+
   <!-- Compact Search & Unified Filter Drawer Trigger Toolbar -->
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
     <div class="flex flex-wrap items-center justify-between gap-2.5">
@@ -164,7 +252,7 @@
         {% if date_preset %}<input type="hidden" name="preset" value="{{ date_preset }}">{% endif %}
         {% if start_date %}<input type="hidden" name="start_date" value="{{ start_date }}">{% endif %}
         {% if end_date %}<input type="hidden" name="end_date" value="{{ end_date }}">{% endif %}
-        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_attendance" placeholder="بحث باسم أو كود الموظف..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_attendance" placeholder="بحث باسم أو كود الموظف..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>
@@ -191,12 +279,26 @@
     <form method="GET" action="{% url 'hr_attendance_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
-        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_preset date_from=start_date date_to=end_date allow_all_time=True %}
+        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_preset date_from=start_date date_to=end_date allow_all_time=True include_work_period=True %}
         <div>
           <label class="mat-like-label">الموظف</label>
           <select name="employee" data-smart-select="true" data-search-placeholder="ابحث عن الموظف..." class="mat-like-control">
             <option value="">كل الموظفين</option>
             {% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">الفرع</label>
+          <select name="branch" class="mat-like-control">
+            <option value="">كل الفروع</option>
+            {% for b in branches %}<option value="{{ b.id }}" {% if selected_branch == b.id|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="mat-like-label">القسم</label>
+          <select name="department" class="mat-like-control">
+            <option value="">كل الأقسام</option>
+            {% for d in departments %}<option value="{{ d.id }}" {% if selected_department == d.id|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
           </select>
         </div>
         <div>
@@ -226,11 +328,22 @@
         <span>{{ a.work_date }}</span>
         <span>حضور: {{ a.check_in_at|date:'H:i'|default:'-' }} | انصراف: {{ a.check_out_at|date:'H:i'|default:'-' }}</span>
       </div>
-      <div class="text-[11px] text-slate-400">GPS: {{ a.get_gps_verification_status_display }} {% if a.check_in_branch %}({{ a.check_in_branch.name }}){% endif %}</div>
-      {% if can_correct %}
+      <div class="text-[11px] text-slate-500 flex flex-wrap items-center justify-between gap-1">
+        <span>
+          {{ a.effective_check_in_branch_name|default:'-' }}
+          {% if a.check_in_distance_m != None %} &bull; <strong class="font-mono">{{ a.check_in_distance_display }}</strong>{% endif %}
+          ({{ a.get_gps_verification_status_display }})
+        </span>
+        {% if a.check_in_lat != None or a.check_out_lat != None or a.check_in_distance_m != None %}
+        <button type="button" onclick="openAttendanceLocationModal('att-loc-{{ a.pk }}')" class="text-brand-600 hover:underline font-bold">تفاصيل الموقع</button>
+        {% endif %}
+      </div>
+      {% if can_correct or can_delete_attendance %}
       <div class="flex flex-wrap gap-1.5 pt-1.5 border-t border-slate-100">
+        {% if can_correct %}
         <button type="button" onclick="openAttendanceCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.employee.full_name|escapejs }}', '{{ a.work_date }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 font-bold text-[11px]">تصحيح</button>
-        {% if not a.check_in_at and not a.check_out_at and a.status != 'on_leave' %}
+        {% endif %}
+        {% if can_delete_attendance and not a.check_in_at and not a.check_out_at and a.status != 'on_leave' %}
         <button type="button" onclick="openAttendanceDeleteModal('{% url 'hr_attendance_delete' a.pk %}', '{{ a.employee.full_name|escapejs }}', '{{ a.work_date }}')" class="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 font-bold text-[11px]">حذف يدوي</button>
         {% endif %}
       </div>
@@ -244,7 +357,7 @@
   <!-- Desktop Table -->
   <div class="hidden lg:block bg-white rounded-xl border border-slate-200 overflow-x-auto">
     <table class="w-full text-right text-xs">
-      <thead class="bg-slate-50 border-b"><tr><th class="p-3">الموظف</th><th class="p-3">التاريخ</th><th class="p-3">الحضور</th><th class="p-3">الانصراف</th><th class="p-3">الفرع / GPS</th><th class="p-3">تأخير (د)</th><th class="p-3">إضافي (د)</th><th class="p-3">الحالة</th>{% if can_correct %}<th class="p-3">تصحيح</th>{% endif %}</tr></thead>
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">الموظف</th><th class="p-3">التاريخ</th><th class="p-3">الحضور</th><th class="p-3">الانصراف</th><th class="p-3">الموقع والمسافة</th><th class="p-3">تأخير (د)</th><th class="p-3">إضافي (د)</th><th class="p-3">الحالة</th>{% if can_correct or can_delete_attendance %}<th class="p-3">إجراءات</th>{% endif %}</tr></thead>
       <tbody class="divide-y divide-slate-100">
         {% for a in page_obj %}
         <tr class="hover:bg-slate-50">
@@ -252,27 +365,137 @@
           <td class="p-3 font-mono">{{ a.work_date }}</td>
           <td class="p-3 font-mono">{{ a.check_in_at|date:'H:i'|default:'-' }}</td>
           <td class="p-3 font-mono">{{ a.check_out_at|date:'H:i'|default:'-' }}</td>
-          <td class="p-3 text-[11px]">{{ a.check_in_branch.name|default:'-' }} <span class="text-slate-400">({{ a.get_gps_verification_status_display }})</span></td>
+          <td class="p-3 text-[11px]">
+            <div class="flex items-center gap-1.5 flex-wrap">
+              <span class="font-bold text-slate-700">{{ a.effective_check_in_branch_name|default:'-' }}</span>
+              {% if a.check_in_distance_m != None %}
+              <span class="px-1.5 py-0.5 rounded font-mono text-[10px] font-bold {% if a.gps_verification_status == 'verified' %}bg-emerald-50 text-emerald-700{% elif a.gps_verification_status == 'bypassed' or a.gps_verification_status == 'exception_approved' %}bg-amber-50 text-amber-700{% else %}bg-slate-100 text-slate-600{% endif %}">{{ a.check_in_distance_display }}</span>
+              {% endif %}
+              <span class="text-slate-400">({{ a.get_gps_verification_status_display }})</span>
+              {% if a.check_in_lat != None or a.check_out_lat != None or a.check_in_distance_m != None %}
+              <button type="button" onclick="openAttendanceLocationModal('att-loc-{{ a.pk }}')" class="text-brand-600 hover:underline font-bold">تفاصيل</button>
+              {% endif %}
+            </div>
+          </td>
           <td class="p-3">{{ a.late_minutes }}</td>
           <td class="p-3">{{ a.overtime_minutes }}</td>
-          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if a.status == 'present' %}bg-emerald-50 text-emerald-700{% elif a.status == 'absent' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">{{ a.get_status_display }}</span></td>
-          {% if can_correct %}
+          <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if a.status == 'present' %}bg-emerald-50 text-emerald-700{% elif a.status == 'absent' %}bg-rose-50 text-rose-700{% else %}bg-amber-50 text-amber-700{% endif %}">{{ a.get_status_display }}</span>{% if a.is_auto_detected %} <span class="text-[10px] text-indigo-600 font-bold">(تلقائي)</span>{% endif %}</td>
+          {% if can_correct or can_delete_attendance %}
           <td class="p-3">
             <div class="inline-flex items-center gap-1">
+              {% if can_correct %}
               <button type="button" onclick="openAttendanceCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.employee.full_name|escapejs }}', '{{ a.work_date }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2 py-1 rounded border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-bold">تصحيح</button>
-              {% if not a.check_in_at and not a.check_out_at and a.status != 'on_leave' %}
+              {% endif %}
+              {% if can_delete_attendance and not a.check_in_at and not a.check_out_at and a.status != 'on_leave' %}
               <button type="button" onclick="openAttendanceDeleteModal('{% url 'hr_attendance_delete' a.pk %}', '{{ a.employee.full_name|escapejs }}', '{{ a.work_date }}')" class="px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] font-bold">حذف</button>
               {% endif %}
             </div>
           </td>
           {% endif %}
         </tr>
-        {% empty %}<tr><td colspan="{% if can_correct %}9{% else %}8{% endif %}" class="p-6 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
+        {% empty %}<tr><td colspan="{% if can_correct or can_delete_attendance %}9{% else %}8{% endif %}" class="p-6 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
       </tbody>
     </table>
   </div>
   {% include 'components/pagination.html' %}
 </div>
+
+<!-- Hidden Location Detail Templates per Attendance Row -->
+{% for a in page_obj %}
+<template id="att-loc-{{ a.pk }}"
+  data-ci-lat="{% if can_view_gps_details and a.check_in_lat != None %}{{ a.check_in_lat|unlocalize }}{% endif %}"
+  data-ci-lng="{% if can_view_gps_details and a.check_in_lng != None %}{{ a.check_in_lng|unlocalize }}{% endif %}"
+  data-co-lat="{% if can_view_gps_details and a.check_out_lat != None %}{{ a.check_out_lat|unlocalize }}{% endif %}"
+  data-co-lng="{% if can_view_gps_details and a.check_out_lng != None %}{{ a.check_out_lng|unlocalize }}{% endif %}"
+  data-br-lat="{% if can_view_gps_details and a.effective_check_in_branch_lat != None %}{{ a.effective_check_in_branch_lat|unlocalize }}{% endif %}"
+  data-br-lng="{% if can_view_gps_details and a.effective_check_in_branch_lng != None %}{{ a.effective_check_in_branch_lng|unlocalize }}{% endif %}"
+  data-br-tol="{% if a.check_in_tolerance_m_snapshot != None %}{{ a.check_in_tolerance_m_snapshot|unlocalize }}{% endif %}"
+  data-br-name="{{ a.effective_check_in_branch_name }}">
+  <div class="space-y-3 text-xs">
+    <div class="font-bold text-slate-900">{{ a.employee.full_name }} — <span class="font-mono">{{ a.work_date }}</span></div>
+    <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div class="p-3 rounded-xl bg-emerald-50/60 border border-emerald-200/70 space-y-1">
+        <div class="font-extrabold text-emerald-900">تفاصيل موقع الحضور</div>
+        <div>الوقت: <strong class="font-mono">{{ a.check_in_at|date:'H:i'|default:'-' }}</strong></div>
+        <div>الفرع المرجعي: <strong>{{ a.effective_check_in_branch_name|default:'-' }}</strong></div>
+        <div>المسافة عن الفرع: <strong class="font-mono">{% if a.check_in_distance_m != None %}{{ a.check_in_distance_display }}{% else %}-{% endif %}</strong></div>
+        {% if a.check_in_tolerance_m_snapshot %}<div>النطاق المسموح: <strong class="font-mono">{{ a.check_in_tolerance_m_snapshot }} متر</strong></div>{% endif %}
+        <div>حالة التحقق: <strong>{{ a.get_gps_verification_status_display }}</strong></div>
+        {% if a.check_in_accuracy_m != None %}<div>دقة GPS: <strong class="font-mono">{{ a.check_in_accuracy_m|floatformat:0 }} م</strong></div>{% endif %}
+        {% if a.gps_bypass_reason %}<div class="text-amber-800">سبب التجاوز/الاستثناء: {{ a.gps_bypass_reason }}</div>{% endif %}
+        {% if can_view_gps_details and a.check_in_lat != None %}
+        <div class="font-mono text-[11px] text-slate-600" dir="ltr">{{ a.check_in_lat|unlocalize }}, {{ a.check_in_lng|unlocalize }}</div>
+        {% endif %}
+      </div>
+      <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1">
+        <div class="font-extrabold text-slate-900">تفاصيل موقع الانصراف</div>
+        <div>الوقت: <strong class="font-mono">{{ a.check_out_at|date:'H:i'|default:'-' }}</strong></div>
+        <div>الفرع المرجعي: <strong>{{ a.effective_check_out_branch_name|default:'-' }}</strong></div>
+        <div>المسافة عن الفرع: <strong class="font-mono">{% if a.check_out_distance_m != None %}{{ a.check_out_distance_display }}{% else %}-{% endif %}</strong></div>
+        {% if a.check_out_tolerance_m_snapshot %}<div>النطاق المسموح: <strong class="font-mono">{{ a.check_out_tolerance_m_snapshot }} متر</strong></div>{% endif %}
+        <div>حالة التحقق: <strong>{{ a.get_check_out_gps_verification_status_display|default:'-' }}</strong></div>
+        {% if a.check_out_accuracy_m != None %}<div>دقة GPS: <strong class="font-mono">{{ a.check_out_accuracy_m|floatformat:0 }} م</strong></div>{% endif %}
+        {% if a.check_out_gps_bypass_reason %}<div class="text-amber-800">سبب التجاوز/الاستثناء: {{ a.check_out_gps_bypass_reason }}</div>{% endif %}
+        {% if can_view_gps_details and a.check_out_lat != None %}
+        <div class="font-mono text-[11px] text-slate-600" dir="ltr">{{ a.check_out_lat|unlocalize }}, {{ a.check_out_lng|unlocalize }}</div>
+        {% endif %}
+      </div>
+    </div>
+    {% if can_view_gps_details %}
+    <div class="text-[11px] text-slate-500">نزاهة GPS: <strong>{{ a.get_gps_integrity_status_display }}</strong></div>
+    {% else %}
+    <div class="p-2.5 rounded-lg bg-slate-100 text-slate-500 text-[11px]">عرض الإحداثيات الدقيقة والخريطة يتطلب صلاحية (عرض تفاصيل الموقع الجغرافي للحضور).</div>
+    {% endif %}
+  </div>
+</template>
+{% endfor %}
+
+<!-- Location Details & Map Modal -->
+<div id="attLocationModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" onclick="if(event.target===this)this.classList.add('hidden')">
+  <div class="bg-white rounded-2xl border border-slate-200 max-w-2xl w-full shadow-xl overflow-hidden">
+    <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+      <h3 class="text-sm font-extrabold text-slate-900 flex items-center gap-1.5"><span class="material-symbols-outlined text-brand-600 text-lg">location_on</span> تفاصيل موقع الحضور والانصراف</h3>
+      <button type="button" onclick="document.getElementById('attLocationModal').classList.add('hidden')" class="p-1 rounded-lg text-slate-400 hover:bg-slate-100"><span class="material-symbols-outlined text-lg">close</span></button>
+    </div>
+    <div class="p-5 space-y-3 max-h-[80vh] overflow-y-auto">
+      <div id="attLocationBody"></div>
+      <div id="attLocationMapWrap" class="hidden">
+        <div id="attLocationMap" class="w-full h-56 rounded-xl border border-slate-200"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% if can_run_absence_detection %}
+<div id="autoAbsenceModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true" onclick="if(event.target===this)this.classList.add('hidden')">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-indigo-800">رصد الغياب التلقائي</h3>
+      <button type="button" onclick="document.getElementById('autoAbsenceModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button>
+    </div>
+    {% if not auto_absence_enabled %}
+    <div class="p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
+      تنبيه: ميزة رصد الغياب التلقائي معطّلة حالياً في <a href="{% url 'hr_settings' %}?tab=general" class="underline font-bold">إعدادات الموارد البشرية</a>. قم بتفعيلها أولاً قبل التشغيل.
+    </div>
+    {% endif %}
+    <form method="post" action="{% url 'hr_attendance_detect_absences' %}" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="mat-like-label">تاريخ الرصد <span class="text-rose-500">*</span></label>
+        <input type="date" name="target_date" value="{{ today|date:'Y-m-d' }}" required dir="ltr" class="mat-like-control">
+      </div>
+      <label class="inline-flex items-center gap-2 font-bold text-slate-700 cursor-pointer">
+        <input type="checkbox" name="dry_run" value="1" checked class="rounded border-slate-300 text-indigo-600">
+        <span>معاينة فقط بدون حفظ (Dry Run)</span>
+      </label>
+      <div class="flex justify-end gap-2 pt-2 border-t">
+        <button type="button" onclick="document.getElementById('autoAbsenceModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold">تنفيذ الرصد</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
 
 <!-- Attendance Exception Request Modal -->
 <div id="attExceptionModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4">
@@ -316,6 +539,10 @@
         <div class="min-w-0"><label class="mat-like-label">وقت الحضور</label><input type="time" name="check_in_time" id="attModalIn" dir="ltr" class="mat-like-control"></div>
         <div class="min-w-0"><label class="mat-like-label">وقت الانصراف</label><input type="time" name="check_out_time" id="attModalOut" dir="ltr" class="mat-like-control"></div>
       </div>
+      <label class="inline-flex items-center gap-2 text-[11px] font-bold text-slate-600 cursor-pointer">
+        <input type="checkbox" name="is_next_day_checkout" id="attModalNextDay" value="1" class="rounded border-slate-300 text-brand-600">
+        <span>الانصراف في اليوم التالي (وردية ليلية)</span>
+      </label>
       <div><label class="mat-like-label">الحالة</label><select name="status" id="attModalStatus" class="mat-like-control">{% for v, l in status_choices %}<option value="{{ v }}">{{ l }}</option>{% endfor %}</select></div>
       <div><label class="mat-like-label">سبب التصحيح *</label><input type="text" name="reason" required placeholder="إلزامي لسجل المراجعة..." class="mat-like-control"></div>
       <div class="flex justify-end gap-2 pt-2 border-t">
@@ -330,12 +557,57 @@
 <script src="{% static 'js/gps_capture.js' %}"></script>
 <script>
 const CSRF_TOKEN = '{{ csrf_token }}';
+let _attLocMap = null;
+function openAttendanceLocationModal(tplId) {
+  const tpl = document.getElementById(tplId);
+  const body = document.getElementById('attLocationBody');
+  const modal = document.getElementById('attLocationModal');
+  const mapWrap = document.getElementById('attLocationMapWrap');
+  if (!tpl || !body || !modal) return;
+  body.replaceChildren(tpl.content.cloneNode(true));
+  modal.classList.remove('hidden');
+  const ciLat = parseFloat(tpl.dataset.ciLat), ciLng = parseFloat(tpl.dataset.ciLng);
+  const coLat = parseFloat(tpl.dataset.coLat), coLng = parseFloat(tpl.dataset.coLng);
+  const brLat = parseFloat(tpl.dataset.brLat), brLng = parseFloat(tpl.dataset.brLng);
+  const brTol = parseFloat(tpl.dataset.brTol) || 0;
+  const pts = [];
+  if (!isNaN(ciLat) && !isNaN(ciLng)) pts.push([ciLat, ciLng, 'الحضور']);
+  if (!isNaN(coLat) && !isNaN(coLng)) pts.push([coLat, coLng, 'الانصراف']);
+  if (!isNaN(brLat) && !isNaN(brLng)) pts.push([brLat, brLng, tpl.dataset.brName || 'الفرع']);
+  if (pts.length && typeof L !== 'undefined') {
+    mapWrap.classList.remove('hidden');
+    if (_attLocMap) { _attLocMap.remove(); _attLocMap = null; }
+    setTimeout(() => {
+      _attLocMap = L.map('attLocationMap').setView([pts[0][0], pts[0][1]], 15);
+      L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19 }).addTo(_attLocMap);
+      const bounds = [];
+      if (!isNaN(brLat) && !isNaN(brLng)) {
+        L.marker([brLat, brLng]).addTo(_attLocMap).bindPopup('الفرع: ' + (tpl.dataset.brName || ''));
+        if (brTol > 0) L.circle([brLat, brLng], { radius: brTol, color: '#0ea5e9', fillOpacity: 0.12 }).addTo(_attLocMap);
+        bounds.push([brLat, brLng]);
+      }
+      if (!isNaN(ciLat) && !isNaN(ciLng)) {
+        L.circleMarker([ciLat, ciLng], { radius: 8, color: '#059669', fillColor: '#10b981', fillOpacity: 0.9 }).addTo(_attLocMap).bindPopup('نقطة الحضور');
+        bounds.push([ciLat, ciLng]);
+      }
+      if (!isNaN(coLat) && !isNaN(coLng)) {
+        L.circleMarker([coLat, coLng], { radius: 8, color: '#e11d48', fillColor: '#f43f5e', fillOpacity: 0.9 }).addTo(_attLocMap).bindPopup('نقطة الانصراف');
+        bounds.push([coLat, coLng]);
+      }
+      if (bounds.length > 1) _attLocMap.fitBounds(bounds, { padding: [30, 30] });
+    }, 60);
+  } else {
+    mapWrap.classList.add('hidden');
+  }
+}
 function openAttendanceCorrectModal(actionUrl, name, wdate, ci, co, status) {
   document.getElementById('attCorrectForm').action = actionUrl;
   document.getElementById('attModalTitle').textContent = name + ' (' + wdate + ')';
   document.getElementById('attModalIn').value = ci || '';
   document.getElementById('attModalOut').value = co || '';
   document.getElementById('attModalStatus').value = status || 'present';
+  const nd = document.getElementById('attModalNextDay');
+  if (nd) nd.checked = false;
   document.getElementById('attCorrectModal').classList.remove('hidden');
 }
 
@@ -351,7 +623,10 @@ function openAttExceptionModal(action, failCode, failMsg, coords) {
   document.getElementById('attExceptionModal').classList.remove('hidden');
 }
 
+let _gpsPunchBusy = false;
 async function performGpsPunch(action) {
+  if (_gpsPunchBusy) return;
+  _gpsPunchBusy = true;
   const fb = document.getElementById('gpsPunchFeedback');
   fb.className = 'p-3 rounded-xl text-xs border border-sky-200 bg-sky-50 text-sky-900';
   fb.textContent = 'جارٍ تحديد الموقع الجغرافي GPS...';
@@ -374,12 +649,21 @@ async function performGpsPunch(action) {
   }
 
   const url = action === 'in' ? '{% url "hr_attendance_punch" "in" %}' : '{% url "hr_attendance_punch" "out" %}';
-  const resp = await fetch(url, {
-    method: 'POST',
-    body: fd,
-    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
-  });
-  const data = await resp.json();
+  let data = null;
+  try {
+    const resp = await fetch(url, {
+      method: 'POST',
+      body: fd,
+      headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+    });
+    data = await resp.json();
+  } catch (netErr) {
+    fb.className = 'p-3 rounded-xl text-xs border border-rose-200 bg-rose-50 text-rose-900 font-bold';
+    fb.textContent = 'تعذر الاتصال بالخادم حالياً. يرجى المحاولة مرة أخرى.';
+    _gpsPunchBusy = false;
+    return;
+  }
+  _gpsPunchBusy = false;
   if (data.ok) {
     fb.className = 'p-3 rounded-xl text-xs border border-emerald-200 bg-emerald-50 text-emerald-900 font-bold';
     fb.textContent = data.message;
@@ -477,7 +761,9 @@ function openAttendanceDeleteModal(actionUrl, empName, workDate) {
     </form>
   </div>
 </div>
+{% endif %}
 
+{% if can_delete_attendance %}
 <div id="attDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
   <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
     <div class="flex items-center justify-between border-b pb-2.5">

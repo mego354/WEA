@@ -560,7 +560,7 @@ class HRCrudAndSafetyTests(TestCase):
         )
         self.assertEqual(lr.status, 'approved')
         # Simulate an auto-generated unpunched on_leave attendance record on that day
-        AttendanceRecord.objects.create(employee=self.emp_cairo, work_date=date(2027, 8, 1), status='on_leave')
+        AttendanceRecord.objects.get_or_create(employee=self.emp_cairo, work_date=date(2027, 8, 1), defaults={'status': 'on_leave'})
 
         # Cancel approved leave -> refunds balance & cleans up unpunched on_leave attendance
         LeaveService.cancel_request(lr, actor=self.admin, reason='إلغاء الإجازة')

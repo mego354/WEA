@@ -31,6 +31,11 @@ class AccountAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
             ro.extend(['code', 'account_type', 'normal_balance'])
         return tuple(ro)
 
+    def get_custom_delete_blocker(self, request, obj):
+        if obj and obj.is_system:
+            return f"لا يمكن حذف حساب النظام الأساسي ({obj.code} - {obj.name})."
+        return None
+
 
 @admin.register(AccountingSettings)
 class AccountingSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
@@ -41,6 +46,7 @@ class AccountingSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
 class FiscalYearAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     list_display = ('name', 'start_date', 'end_date', 'is_closed', 'closed_by', 'closed_at')
     list_filter = ('is_closed',)
+    readonly_fields = ('is_closed', 'closed_by', 'closed_at')
 
 
 @admin.register(FiscalPeriod)

@@ -525,9 +525,12 @@ class SalesOrderItem(models.Model):
         super().save(*args, **kwargs)
 
     @property
+    def subtotal_after_discount(self):
+        return max(Decimal('0.00'), self.subtotal - self.discount_amount)
+
+    @property
     def net_total(self):
-        after_disc = max(Decimal('0.00'), self.subtotal - self.discount_amount)
-        return after_disc + self.tax_amount
+        return self.subtotal_after_discount + self.tax_amount
 
 
 class Collection(models.Model):

@@ -24,7 +24,7 @@
       <form method="GET" action="{% url 'hr_advances_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
         {% if selected_emp %}<input type="hidden" name="employee" value="{{ selected_emp }}">{% endif %}
         {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
-        <input type="text" name="search" value="{{ search }}" data-smart-search="hr_advances" placeholder="بحث برقم السلفة أو اسم الموظف أو السبب..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_advances" placeholder="بحث برقم السلفة أو اسم الموظف أو السبب..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>
@@ -68,6 +68,14 @@
             {% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
           </select>
         </div>
+        <div>
+          <label class="mat-like-label">طريقة الصرف</label>
+          <select name="payout_mode" class="mat-like-control">
+            <option value="">الكل</option>
+            {% for v, l in payout_modes %}<option value="{{ v }}" {% if selected_payout_mode == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
+          </select>
+        </div>
+        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='date_from' to_name='date_to' active_preset=date_preset|default:'all_time' date_from=date_from date_to=date_to allow_all_time=True include_quarter=True label='تاريخ السلفة' %}
       </div>
       <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
         <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">تطبيق الفلتر</button>
@@ -117,6 +125,9 @@
               {% endif %}
               {% if adv.can_reverse_row %}
               <button type="button" onclick="openAdvanceReverseModal('{% url 'hr_advance_reverse' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}')" class="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-[11px] font-bold">عكس الصرف</button>
+              {% endif %}
+              {% if adv.can_reverse_repayment_row and adv.latest_repay_tx %}
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} ج.م للسلفة ({{ adv.advance_number|escapejs }})؟ سيتم خصم المبلغ من الخزنة وإعادة رصيد الأقساط والقيد المحاسبي.', submitText: 'تأكيد العكس', next: '{{ request.get_full_path|escapejs }}'})" class="px-2 py-1 bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 rounded text-[11px] font-bold">عكس سداد ({{ adv.latest_repay_tx.amount|floatformat:0 }})</button>
               {% endif %}
               {% if adv.can_cancel_row %}
               <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', next: '{{ request.get_full_path|escapejs }}'})" class="px-2 py-1 border border-slate-200 text-slate-500 rounded text-[11px] hover:text-rose-600">إلغاء</button>

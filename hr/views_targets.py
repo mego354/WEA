@@ -31,10 +31,11 @@ def targets_list(request):
     if not end_date:
         end_date = today
 
-    selected_area_ids, selected_brick_ids, _, _ = resolve_scoped_area_brick_filters(request, 'contacts')
+    selected_area_ids, selected_brick_ids, _, _ = resolve_scoped_area_brick_filters(request, 'hr')
     role_id = int(request.GET['role']) if request.GET.get('role', '').isdigit() else None
     branch_id = int(request.GET['branch']) if request.GET.get('branch', '').isdigit() else None
     rule_id = int(request.GET['rule']) if request.GET.get('rule', '').isdigit() else None
+    search = request.GET.get('search', '').strip()
 
     calc = TargetIncentiveService.calculate_achievements(
         request.user,
@@ -46,6 +47,17 @@ def targets_list(request):
         branch_id=branch_id,
         rule_id=rule_id,
     )
+    if search:
+        s_low = search.lower()
+        calc['rows'] = [
+            r for r in calc['rows']
+            if s_low in (r['employee'].full_name or '').lower()
+            or s_low in (r['employee'].employee_code or '').lower()
+            or s_low in (r['rule'].name or '').lower()
+        ]
+        calc['achieved_count'] = sum(1 for r in calc['rows'] if r['achieved'])
+        calc['eligible_count'] = sum(1 for r in calc['rows'] if r['incentive_amount'] > 0)
+        calc['total_eligible_incentive'] = sum((r['incentive_amount'] for r in calc['rows']), Decimal('0.00'))
     recent_awards = get_scoped_queryset(
         EmployeeIncentiveAward.objects.select_related('employee', 'target_rule', 'payroll_entry__payroll_run'),
         request.user, 'employeeincentiveaward', 'view'
@@ -66,14 +78,18 @@ def targets_list(request):
         if rl_obj:
             tgt_extra_chips.append({'label': 'القاعدة', 'value': rl_obj.name, 'param': 'rule', 'remove_value': ''})
     active_filters = build_active_filters(
+        search=search,
         date_preset=preset or '',
         default_date_preset='this_month',
         start_str=start_date.isoformat() if start_date else '',
         end_str=end_date.isoformat() if end_date else '',
+        start_param='start_date',
+        end_param='end_date',
         extra_chips=tgt_extra_chips,
     )
     return render(request, 'hr/targets_list.html', {
         'calc': calc,
+        'search': search,
         'active_filters': active_filters,
         'rows': calc['rows'],
         'rules': calc['rules'],

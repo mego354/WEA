@@ -192,13 +192,13 @@ class Phase2HRComprehensiveTests(TestCase):
                 actor=self.emp_user,
             )
 
-        # Approved leave cannot be edited via pending-edit
+        # Approved leave cannot be edited by non-approver (employee), while approver can edit when not payroll-locked
         LeaveService.approve_request(lr, self.cairo_mgr)
         with self.assertRaises(ValidationError):
             LeaveService.update_request(
                 lr=lr, leave_type=annual,
                 start_date=date(2027, 5, 2), end_date=date(2027, 5, 6),
-                actor=self.cairo_mgr,
+                actor=self.emp_user,
             )
 
     # ------------------------------------------------------------------

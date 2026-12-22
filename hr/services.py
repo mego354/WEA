@@ -4,7 +4,7 @@ from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from django.utils import timezone
 
 from accounts.services import AuditLogService
@@ -302,7 +302,11 @@ class EmployeeService:
     def get_offboarding_clearance_checklist(cls, emp: Employee) -> dict:
         """Returns live clearance obligations before dismissal/resignation."""
         open_advances = (
-            EmployeeAdvance.objects.filter(employee=emp, status__in=('disbursed', 'partially_repaid'))
+            EmployeeAdvance.objects.filter(employee=emp)
+            .filter(
+                Q(payout_mode='vault_disbursement', status__in=('disbursed', 'partially_repaid'))
+                | Q(payout_mode='payroll_only', status__in=('approved', 'partially_repaid'))
+            )
             .aggregate(total=Sum('remaining_amount'))['total']
             or Decimal('0.00')
         )
@@ -1076,6 +1080,13 @@ class EmployeeService:
         restored_branch = remaining_latest.new_branch if remaining_latest else fallback_branch
         emp.assigned_branch = restored_branch
         emp.save(update_fields=['assigned_branch', 'updated_at'])
+        EmployeeBranchAssignment.objects.filter(employee=emp).update(is_primary=False)
+        if restored_branch:
+            EmployeeBranchAssignment.objects.update_or_create(
+                employee=emp,
+                branch=restored_branch,
+                defaults={'is_primary': True},
+            )
 
         AuditLogService.log(
             action_type='EMPLOYEE_BRANCH_HISTORY_DELETED',

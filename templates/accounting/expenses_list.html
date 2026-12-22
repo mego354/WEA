@@ -67,7 +67,7 @@
         {% if selected_contact_kind %}<input type="hidden" name="contact_kind" value="{{ selected_contact_kind }}">{% endif %}
         {% for a in selected_main_areas_chips %}<input type="hidden" name="main_area" value="{{ a.id }}">{% endfor %}
         {% for b in selected_bricks_chips %}<input type="hidden" name="brick" value="{{ b.id }}">{% endfor %}
-        <input type="text" name="search" value="{{ search }}" data-smart-search="finance_expenses" placeholder="بحث برقم السند أو البند أو البيان أو المسؤول..."
+        <input type="text" name="search" value="{{ search }}" data-smart-search-module="finance_expenses" placeholder="بحث برقم السند أو البند أو البيان أو المسؤول..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
       </form>
@@ -239,19 +239,24 @@
               <button type="button" onclick="openAttachmentsModal('expensevoucher', {{ v.pk }}, 'مرفقات المصروف {{ v.voucher_number|escapejs }}')" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold hover:bg-slate-200 inline-flex items-center gap-0.5" title="المرفقات">
                 <span class="material-symbols-outlined text-sm">attach_file</span>
               </button>
+              {% if v.pk in manageable_ids %}
               {% if v.status == 'pending_approval' and can_approve %}
               <form method="post" action="{% url 'accounting_expense_approve' v.pk %}">
                 {% csrf_token %}
                 <button class="px-2 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold hover:bg-emerald-700">اعتماد</button>
               </form>
               {% endif %}
-              {% if v.status != 'reversed' and can_create %}
+              {% if v.status != 'reversed' and can_edit %}
               <a href="{% url 'accounting_expense_edit' v.pk %}" class="px-2 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold hover:bg-slate-200">تعديل</a>
+              {% endif %}
+              {% if v.status in 'draft,pending_approval' and can_create or v.status in 'draft,pending_approval' and can_approve %}
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_cancel' v.pk %}', title: 'إلغاء سند مصروف', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من إلغاء السند المعلق ({{ v.voucher_number|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 rounded-lg bg-amber-50 text-amber-700 text-[11px] font-bold hover:bg-amber-100">إلغاء</button>
               {% endif %}
               {% if v.status == 'posted' and can_reverse %}
               <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_reverse' v.pk %}', title: 'عكس سند مصروف', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من عكس السند ({{ v.voucher_number|escapejs }})؟ سيتم إنشاء قيد عكسي ورد مبلغ الخزنة.', submitText: 'عكس السند'})" class="px-2 py-1 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold hover:bg-rose-100">عكس</button>
-              {% elif v.status == 'reversed' and can_reverse %}
+              {% elif v.status == 'reversed' and can_delete %}
               <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_delete' v.pk %}', title: 'حذف سند مصروف معكوس', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من حذف السند المعكوس ({{ v.voucher_number|escapejs }})؟ لن يتأثر رصيد الخزنة أو القيود.', submitText: 'حذف'})" class="px-2 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold hover:bg-rose-700">حذف</button>
+              {% endif %}
               {% endif %}
             </div>
           </td>

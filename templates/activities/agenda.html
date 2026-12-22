@@ -496,6 +496,35 @@ function applyAgendaSelectedAddress(addr) {
     }
 }
 
+const canAddContactAddressAgenda = {{ can_add_contact_address|yesno:"true,false" }};
+let currentAgendaVisitId = null;
+let currentAgendaContactId = null;
+let currentAgendaContactName = '';
+let currentAgendaContactAreaId = '';
+let currentAgendaContactBrickId = '';
+
+function openAgendaAddAddressModal() {
+    if (!currentAgendaContactId || !window.ERPVisitAddAddressModal) return;
+    window.ERPVisitAddAddressModal.open({
+        contactId: currentAgendaContactId,
+        contactName: currentAgendaContactName,
+        areaId: currentAgendaContactAreaId,
+        brickId: currentAgendaContactBrickId,
+        initialLat: currentAgendaDeviceLat,
+        initialLng: currentAgendaDeviceLng,
+        onSuccess: function (data) {
+            if (!data || !Array.isArray(data.addresses)) return;
+            if (currentAgendaVisitId) {
+                agendaVisitAddressesMap[String(currentAgendaVisitId)] = data.addresses;
+            }
+            renderAgendaAddressSelector(currentAgendaVisitId, null, null);
+            if (currentAgendaDeviceLat !== null && currentAgendaDeviceLng !== null) {
+                updateAgendaDistanceDisplay(currentAgendaDeviceLat, currentAgendaDeviceLng);
+            }
+        },
+    });
+}
+
 function renderAgendaAddressSelector(visitId, fallbackLat, fallbackLng) {
     const wrap = document.getElementById('agenda-start-address-wrapper');
     const slot = document.getElementById('agenda-start-address-slot');
@@ -506,9 +535,19 @@ function renderAgendaAddressSelector(visitId, fallbackLat, fallbackLng) {
     if (currentAgendaAddresses.length === 0) {
         if (hiddenIdInp) hiddenIdInp.value = '';
         wrap.classList.remove('hidden');
-        slot.innerHTML = `<div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-sm">location_off</span>
-            <span>لا توجد عناوين مسجلة لهذا العميل.</span>
+        const addBtnHtml = (canAddContactAddressAgenda && currentAgendaContactId)
+            ? `<button type="button" onclick="openAgendaAddAddressModal()"
+                       class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-[11px] font-bold shadow-xs transition-colors shrink-0">
+                   <span class="material-symbols-outlined text-sm">add_location_alt</span>
+                   <span>إضافة عنوان بالموقع الحالي</span>
+               </button>`
+            : '';
+        slot.innerHTML = `<div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800 text-[11px] font-bold flex flex-wrap items-center justify-between gap-2">
+            <div class="flex items-center gap-1.5">
+                <span class="material-symbols-outlined text-sm">location_off</span>
+                <span>لا توجد عناوين مسجلة لهذا العميل.</span>
+            </div>
+            ${addBtnHtml}
         </div>`;
         const pLat = fallbackLat && fallbackLat !== 'None' ? parseFloat(String(fallbackLat).replace(',', '.')) : NaN;
         const pLng = fallbackLng && fallbackLng !== 'None' ? parseFloat(String(fallbackLng).replace(',', '.')) : NaN;
@@ -729,7 +768,12 @@ function acquireAgendaStartCoordinates() {
     );
 }
 
-function openAgendaStartModal(visitId, serialNum, contactName, contactLat, contactLng, allowedDistance) {
+function openAgendaStartModal(visitId, serialNum, contactName, contactLat, contactLng, allowedDistance, contactId, contactAreaId, contactBrickId) {
+    currentAgendaVisitId = visitId;
+    currentAgendaContactId = contactId || null;
+    currentAgendaContactName = contactName || '';
+    currentAgendaContactAreaId = contactAreaId || '';
+    currentAgendaContactBrickId = contactBrickId || '';
     currentAgendaDeviceLat = null;
     currentAgendaDeviceLng = null;
     resetAgendaStartBypassState();
@@ -933,4 +977,7 @@ function handleAgendaStartSubmit(e) {
         </form>
     </div>
 </div>
+{% if can_add_contact_address %}
+{% include 'components/contact_add_address_modal.html' %}
+{% endif %}
 {% endblock %}

@@ -79,6 +79,8 @@ def _parse_single_address_coords(lat_raw, lng_raw):
         return None, None, "إحداثيات GPS غير صالحة (يجب أن تكون قيماً رقمية)."
     if not (Decimal('-90') <= lat_val <= Decimal('90')) or not (Decimal('-180') <= lng_val <= Decimal('180')):
         return None, None, "إحداثيات GPS خارج النطاق الجغرافي المسموح (خط العرض -90..90، خط الطول -180..180)."
+    if lat_val == Decimal('0') and lng_val == Decimal('0'):
+        return None, None, "إحداثيات GPS غير صالحة (0, 0). يرجى التقاط الموقع الفعلي أو تحديده على الخريطة."
     return lat_val, lng_val, None
 
 
@@ -2353,6 +2355,7 @@ def _serialize_contact_address(addr, contact_id, can_delete_address=False):
 
     has_loc = addr.latitude is not None and addr.longitude is not None
     allow_delete = bool(can_delete_address and not addr.is_main)
+    full_text_parts = [p for p in (area_name, sub_display, (addr.street_address or '').strip()) if p]
     return {
         'id': addr.id,
         'title': addr.title or 'العنوان',
@@ -2363,6 +2366,7 @@ def _serialize_contact_address(addr, contact_id, can_delete_address=False):
         'brick_name': brick_name,
         'sub_area': addr.sub_area or '',
         'location_display': ' | '.join(loc_parts),
+        'full_text': ' - '.join(full_text_parts),
         'street_address': addr.street_address or '',
         'is_main': bool(addr.is_main),
         'can_delete': allow_delete,
@@ -2394,7 +2398,7 @@ def _sync_contact_location_from_main_address(contact, addr):
 
 
 @require_POST
-@require_permission('contacts:contacts/edit')
+@require_permission(['contacts:contacts/add_address', 'contacts:contacts/edit'])
 def contact_add_address(request, pk):
     scoped_contacts = get_scoped_queryset(Contact.objects.all(), request.user, 'contact')
     contact = get_object_or_404(scoped_contacts, pk=pk)
@@ -2405,7 +2409,7 @@ def contact_add_address(request, pk):
     if not can_user_access_object(request.user, contact, 'edit'):
         if is_ajax:
             return JsonResponse({'success': False, 'message': 'لا يمكنك إضافة عنوان لهذه الجهة.', 'error': 'لا يمكنك إضافة عنوان لهذه الجهة.'}, status=403)
-        return render_forbidden_response(request, "لا يمكنك إضافة عنوان لهذه الجهة.", perm_codename='contacts:contacts/edit')
+        return render_forbidden_response(request, "لا يمكنك إضافة عنوان لهذه الجهة.", perm_codename='contacts:contacts/add_address')
 
     title = request.POST.get('title', '').strip()
     raw_area_id = request.POST.get('area_id') or request.POST.get('area') or request.POST.get('address_area') or ''
@@ -2446,6 +2450,7 @@ def contact_add_address(request, pk):
         return redirect(f"{redirect('contact_detail', pk=pk).url}?tab=overview")
 
     with transaction.atomic():
+        contact = Contact.objects.select_for_update().get(pk=contact.pk)
         if not contact.addresses.exists():
             is_main = True
         elif is_main:
@@ -2910,6 +2915,7 @@ def contacts_import(request):
     'contacts:contacts/list',
     'contacts:contacts/create',
     'contacts:contacts/edit',
+    'contacts:contacts/add_address',
     'contacts:contacts/view',
     'activities:visits/create',
 ])
@@ -3072,7 +3078,7 @@ def customers_search_api(request):
     })
 
 
-@require_permission(['contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create', 'contacts:contacts/edit'])
+@require_permission(['contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create', 'contacts:contacts/edit', 'contacts:contacts/add_address', 'activities:visits/create'])
 def contacts_search_areas_api(request):
     """
     Searchable autocomplete endpoint for Main Areas (Governorates) in Contacts List & Address forms.
@@ -3091,7 +3097,7 @@ def contacts_search_areas_api(request):
     return JsonResponse({'results': results})
 
 
-@require_permission(['contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create', 'contacts:contacts/edit'])
+@require_permission(['contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create', 'contacts:contacts/edit', 'contacts:contacts/add_address', 'activities:visits/create'])
 def contacts_search_bricks_api(request):
     """
     Searchable autocomplete endpoint for Bricks in Contacts List & Address forms.

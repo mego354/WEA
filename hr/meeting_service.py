@@ -338,6 +338,12 @@ class MeetingService:
         mtg.cancelled_reason = (reason or '').strip()
         mtg.save(update_fields=['status', 'cancelled_reason', 'updated_at'])
 
+        # Auto-void any unapplied automatic meeting penalties when the meeting is cancelled
+        from hr.penalty_service import PenaltyEvaluationService
+        PenaltyEvaluationService.void_auto_penalties_for_meeting(
+            mtg, actor=actor, reason=f"إلغاء الاجتماع {mtg.meeting_number}", request=request
+        )
+
         AuditLogService.log(
             action_type='MEETING_CANCELLED',
             module='hr',
@@ -498,6 +504,9 @@ class MeetingService:
             description=f"تسجيل حضور اجتماع {mtg.meeting_number} للموظف {employee.full_name} ({att.get_status_display()})",
             request=request,
         )
+        if att.status == 'late' and att.late_minutes > 0:
+            from hr.penalty_service import PenaltyEvaluationService
+            PenaltyEvaluationService.evaluate_meeting_lateness(att, actor=actor, request=request)
         return att
 
     @classmethod
@@ -549,6 +558,21 @@ class MeetingService:
             description=f"تعديل حالة حضور {att.employee.full_name} في اجتماع {att.meeting.meeting_number} من {prev_status} إلى {new_status}",
             request=request,
         )
+        from hr.penalty_service import PenaltyEvaluationService
+        if new_status in ('present', 'excused', 'invited'):
+            PenaltyEvaluationService.void_auto_penalties_for_meeting_attendance(
+                att, actor=actor, reason=f"تعديل حضور الاجتماع إلى ({att.get_status_display()}): {reason_clean}", request=request
+            )
+        elif new_status == 'absent':
+            PenaltyEvaluationService.void_auto_penalties_for_meeting_attendance(
+                att, categories=('meeting_late',), actor=actor, reason=reason_clean, request=request
+            )
+            PenaltyEvaluationService.evaluate_meeting_absence(att, actor=actor, request=request)
+        elif new_status == 'late':
+            PenaltyEvaluationService.void_auto_penalties_for_meeting_attendance(
+                att, categories=('meeting_absence',), actor=actor, reason=reason_clean, request=request
+            )
+            PenaltyEvaluationService.evaluate_meeting_lateness(att, actor=actor, request=request)
         return att
 
     @classmethod
@@ -589,6 +613,8 @@ class MeetingService:
                     body=f"تم تسجيل غياب {att.employee.full_name} عن اجتماع ({mtg.title}) بتاريخ {mtg.meeting_date}.",
                     dedupe_key=f"hr.meeting_absent:{mtg.pk}:{att.employee_id}",
                 )
+                from hr.penalty_service import PenaltyEvaluationService
+                PenaltyEvaluationService.evaluate_meeting_absence(att, actor=None)
             mtg.status = 'completed'
             mtg.absences_finalized_at = now_ts
             mtg.save(update_fields=['status', 'absences_finalized_at', 'updated_at'])

@@ -1138,7 +1138,12 @@
 <script>
 const clientRegisteredLat = {% if visit_target_lat is not None %}Number("{{ visit_target_lat|stringformat:'s' }}"){% else %}null{% endif %};
 const clientRegisteredLng = {% if visit_target_lng is not None %}Number("{{ visit_target_lng|stringformat:'s' }}"){% else %}null{% endif %};
-const visitContactAddresses = JSON.parse(document.getElementById('visit-contact-addresses-data')?.textContent || '[]');
+let visitContactAddresses = JSON.parse(document.getElementById('visit-contact-addresses-data')?.textContent || '[]');
+const canAddContactAddress = {{ can_add_contact_address|yesno:"true,false" }};
+const visitContactId = {{ visit.contact_id|default:"null" }};
+const visitContactName = "{{ visit.contact.name|default:''|escapejs }}";
+const visitContactAreaId = {{ visit.contact.area_id|default:"null" }};
+const visitContactBrickId = {{ visit.contact.brick_id|default:"null" }};
 let startSelectedLat = clientRegisteredLat;
 let startSelectedLng = clientRegisteredLng;
 let startLastDeviceLat = null;
@@ -1437,6 +1442,8 @@ function closeStartVisitModal() {
 
 function onStartModalAddressChange(selectEl) {
     const addrId = selectEl ? selectEl.value : '';
+    const hiddenInp = document.getElementById('start-modal-contact-address-id');
+    if (hiddenInp) hiddenInp.value = addrId;
     const found = visitContactAddresses.find(a => String(a.id) === String(addrId));
     const gpsDisp = document.getElementById('start-client-gps-display');
     if (found && found.latitude !== null && found.longitude !== null) {
@@ -1454,6 +1461,61 @@ function onStartModalAddressChange(selectEl) {
     } else if (startSelectedLat === null || startSelectedLng === null) {
         updateStartVisitDistanceDisplay(null, null);
     }
+}
+
+function openVisitDetailAddAddressModal() {
+    if (!visitContactId || !window.ERPVisitAddAddressModal) return;
+    window.ERPVisitAddAddressModal.open({
+        contactId: visitContactId,
+        contactName: visitContactName,
+        areaId: visitContactAreaId || '',
+        brickId: visitContactBrickId || '',
+        initialLat: startLastDeviceLat,
+        initialLng: startLastDeviceLng,
+        onSuccess: function (data) {
+            if (!data || !Array.isArray(data.addresses)) return;
+            visitContactAddresses = data.addresses;
+            const container = document.getElementById('start-modal-address-container');
+            const hiddenInp = document.getElementById('start-modal-contact-address-id');
+            const selected = data.addresses.find(a => String(a.id) === String(data.address_id)) || data.addresses[0];
+            if (hiddenInp) hiddenInp.value = selected ? String(selected.id) : '';
+            if (container && selected) {
+                if (data.addresses.length === 1) {
+                    const gpsBadge = selected.has_location
+                        ? '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">GPS ✓</span>'
+                        : '<span class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-50 text-amber-700 border border-amber-200 shrink-0">بدون GPS</span>';
+                    const labelText = selected.full_text ? `${selected.title} — ${selected.full_text}` : selected.title;
+                    container.textContent = '';
+                    const card = document.createElement('div');
+                    card.className = 'px-3 py-2 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between gap-2 text-[11px]';
+                    const sp = document.createElement('span');
+                    sp.className = 'font-bold text-slate-700 truncate';
+                    sp.textContent = labelText;
+                    card.appendChild(sp);
+                    card.insertAdjacentHTML('beforeend', gpsBadge);
+                    container.appendChild(card);
+                } else {
+                    container.textContent = '';
+                    const wrap = document.createElement('div');
+                    wrap.className = 'p-3 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1.5';
+                    const sel = document.createElement('select');
+                    sel.id = 'start-modal-address-select';
+                    sel.className = 'w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800 focus:border-[#27bebe] focus:outline-none';
+                    sel.addEventListener('change', () => onStartModalAddressChange(sel));
+                    data.addresses.forEach(a => {
+                        const opt = document.createElement('option');
+                        opt.value = String(a.id);
+                        if (String(a.id) === String(selected.id)) opt.selected = true;
+                        opt.textContent = `${a.title}${a.full_text ? ' — ' + a.full_text : ''} ${a.has_location ? '(GPS ✓)' : '(بدون GPS)'}`;
+                        sel.appendChild(opt);
+                    });
+                    wrap.appendChild(sel);
+                    container.appendChild(wrap);
+                }
+            }
+            onStartModalAddressChange({ value: selected ? String(selected.id) : '' });
+        },
+    });
 }
 
 function updateStartVisitDistanceDisplay(lat, lng) {
@@ -1784,13 +1846,16 @@ document.addEventListener('DOMContentLoaded', function() {
             <input type="hidden" name="device_accuracy" id="start-modal-accuracy" value="">
 
             <!-- Contact Address Selection (Requirement A) -->
+            <input type="hidden" name="contact_address_id" id="start-modal-contact-address-id"
+                   value="{% if visit.contact_address_id %}{{ visit.contact_address_id }}{% elif contact_addresses %}{{ contact_addresses.0.id }}{% endif %}">
+            <div id="start-modal-address-container">
             {% if contact_addresses|length > 1 %}
             <div class="p-3 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1.5">
                 <label for="start-modal-address-select" class="text-[11px] font-bold text-slate-700 flex items-center gap-1">
                     <span class="material-symbols-outlined text-sm text-[#27bebe]">location_on</span>
                     <span>اختر عنوان الزيارة:</span>
                 </label>
-                <select name="contact_address_id" id="start-modal-address-select" onchange="onStartModalAddressChange(this)" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800 focus:border-[#27bebe] focus:outline-none">
+                <select id="start-modal-address-select" onchange="onStartModalAddressChange(this)" class="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-800 focus:border-[#27bebe] focus:outline-none">
                     {% for addr in contact_addresses %}
                     <option value="{{ addr.id }}" {% if visit.contact_address_id == addr.id or not visit.contact_address_id and forloop.first %}selected{% endif %}>
                         {{ addr.title }}{% if addr.full_text %} — {{ addr.full_text }}{% endif %} {% if addr.has_location %}(GPS ✓){% else %}(بدون GPS){% endif %}
@@ -1799,7 +1864,6 @@ document.addEventListener('DOMContentLoaded', function() {
                 </select>
             </div>
             {% elif contact_addresses|length == 1 %}
-            <input type="hidden" name="contact_address_id" value="{{ contact_addresses.0.id }}">
             <div class="px-3 py-2 bg-slate-50 rounded-xl border border-slate-200/80 flex items-center justify-between gap-2 text-[11px]">
                 <span class="font-bold text-slate-700 truncate">{{ contact_addresses.0.title }}{% if contact_addresses.0.full_text %} — {{ contact_addresses.0.full_text }}{% endif %}</span>
                 {% if contact_addresses.0.has_location %}
@@ -1809,11 +1873,21 @@ document.addEventListener('DOMContentLoaded', function() {
                 {% endif %}
             </div>
             {% else %}
-            <div class="px-3 py-2 bg-amber-50 rounded-xl border border-amber-200 text-[11px] text-amber-800 flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-sm">location_off</span>
-                <span>لا يوجد عنوان مسجل لهذا العميل.</span>
+            <div class="px-3 py-2 bg-amber-50 rounded-xl border border-amber-200 text-[11px] text-amber-800 flex flex-wrap items-center justify-between gap-2">
+                <div class="flex items-center gap-1.5">
+                    <span class="material-symbols-outlined text-sm">location_off</span>
+                    <span>لا يوجد عنوان مسجل لهذا العميل.</span>
+                </div>
+                {% if can_add_contact_address %}
+                <button type="button" onclick="openVisitDetailAddAddressModal()"
+                        class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-[11px] font-bold shadow-xs transition-colors shrink-0">
+                    <span class="material-symbols-outlined text-sm">add_location_alt</span>
+                    <span>إضافة عنوان بالموقع الحالي</span>
+                </button>
+                {% endif %}
             </div>
             {% endif %}
+            </div>
 
             <!-- Client & Geofence Quick Overview -->
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
@@ -1909,4 +1983,7 @@ document.addEventListener('DOMContentLoaded', function() {
         </form>
     </div>
 </div>
+{% if can_add_contact_address %}
+{% include 'components/contact_add_address_modal.html' %}
+{% endif %}
 {% endblock %}

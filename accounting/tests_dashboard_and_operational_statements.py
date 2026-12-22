@@ -146,18 +146,17 @@ class FinanceDashboardAndOperationalStatementsTests(TestCase):
         self.assertTrue(op['reconciliation']['all_reconciled'])
         self.assertEqual(op['excluded']['reversed_collections'], Decimal('2000.00'))
 
-        # Verify default HTML tab, PDF export, and Excel export all return HTTP 200
+        # Verify legacy /finance/statements/ redirects cleanly to Consolidated Dashboard & exports work
         self.client.force_login(self.admin)
-        r_html = self.client.get(reverse('accounting_statements'), {'start_date': '2026-06-01', 'end_date': '2026-06-30'})
+        r_html = self.client.get(reverse('accounting_statements'), {'start_date': '2026-06-01', 'end_date': '2026-06-30'}, follow=True)
         self.assertEqual(r_html.status_code, 200)
-        self.assertEqual(r_html.context['operational']['totals']['cash_surplus'], Decimal('5300.00'))
-        self.assertContains(r_html, 'مطابق 100%')
+        self.assertEqual(r_html.context['kpis']['operating_cash_surplus'], Decimal('5300.00'))
 
-        r_pdf = self.client.get(reverse('accounting_statements_export'), {'tab': 'operational', 'start_date': '2026-06-01', 'end_date': '2026-06-30', 'format': 'pdf'})
+        r_pdf = self.client.get(reverse('accounting_statements_export'), {'tab': 'operational', 'start_date': '2026-06-01', 'end_date': '2026-06-30', 'format': 'pdf'}, follow=True)
         self.assertEqual(r_pdf.status_code, 200)
         self.assertEqual(r_pdf['Content-Type'], 'application/pdf')
 
-        r_xlsx = self.client.get(reverse('accounting_statements_export'), {'tab': 'operational', 'start_date': '2026-06-01', 'end_date': '2026-06-30', 'format': 'excel'})
+        r_xlsx = self.client.get(reverse('accounting_statements_export'), {'tab': 'operational', 'start_date': '2026-06-01', 'end_date': '2026-06-30', 'format': 'excel'}, follow=True)
         self.assertEqual(r_xlsx.status_code, 200)
 
     def test_cross_page_financial_parity_home_dashboard_and_statements(self):

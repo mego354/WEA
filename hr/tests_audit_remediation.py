@@ -211,7 +211,8 @@ class HRAuditRemediationTests(TestCase):
         self.assertTrue(rec.is_manual_correction)
 
         # 6. Payroll entry edit + detail renders gross_earnings, overtime, incentives_bonuses
-        run = PayrollService.generate_payroll_run(year=2026, month=10, actor=self.admin)
+        # Use a period on/after the salary raise effective_date (today) so historical salary resolution reflects 9500.00
+        run = PayrollService.generate_payroll_run(year=2027, month=1, actor=self.admin)
         entry = run.entries.get(employee=self.emp)
         r_upd = self.client.post(reverse('hr_payroll_entry_update', args=[entry.pk]), {
             'overtime': '350.00',
@@ -341,12 +342,14 @@ class HRAuditRemediationTests(TestCase):
         wb = openpyxl.Workbook()
         ws = wb.active
         ws.title = 'مرتبات 2027'
+        ws.cell(6, 1, 1)
         ws.cell(6, 2, 'موظف تجريبي ١')
         ws.cell(6, 3, 'مندوب')
         ws.cell(6, 4, 10000)
         ws.cell(6, 5, 0)
         ws.cell(6, 9, 100)
         ws.cell(6, 10, 250)
+        ws.cell(7, 1, 2)
         ws.cell(7, 2, 'موظف تجريبي ٢')
         ws.cell(7, 3, 'محاسب')
         ws.cell(7, 4, 15000)

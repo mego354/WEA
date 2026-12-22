@@ -21,7 +21,7 @@ Every contributor and AI agent must consult these documents before modifying sys
 | [**PRODUCTION_DEPLOYMENT_AND_LOCAL_DB_SYNC.md**](PRODUCTION_DEPLOYMENT_AND_LOCAL_DB_SYNC.md) | Production deployment workflow and local-from-production DB sync runbook. |
 | [**WEA_DATA_RESET_AND_REIMPORT_GUIDE.md**](WEA_DATA_RESET_AND_REIMPORT_GUIDE.md) | Step-by-step runbook for resetting business data (`wea_reset`), re-importing Excel datasets (`wea_import`), reconciling financials (`wea_reconcile`), and restoring backups. |
 | [**API_REFERENCE.md**](API_REFERENCE.md) | Specifications for JSON and AJAX endpoints, request/response contracts, and error responses. |
-| [**notifications-deep-linking.md**](notifications-deep-linking.md) | Arabic notifications registry (106 events across 12 modules), FCM HTTP v1 delivery, device registration, and Capacitor deep linking. |
+| [**notifications-deep-linking.md**](notifications-deep-linking.md) | Arabic notifications registry (114 events across 12 modules), FCM HTTP v1 delivery, device registration, and Capacitor deep linking. |
 
 ---
 

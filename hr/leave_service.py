@@ -217,22 +217,50 @@ class LeaveService:
         }
 
     @classmethod
-    def calculate_working_days(cls, start_date: date, end_date: date, leave_type: Optional[LeaveType] = None) -> Decimal:
+    def calculate_working_days(
+        cls,
+        start_date: date,
+        end_date: date,
+        leave_type: Optional[LeaveType] = None,
+        employee: Optional[Employee] = None,
+        is_half_day: bool = False,
+    ) -> Decimal:
         """
-        Excludes configured weekly holidays (default Friday=4, Saturday=5) and all
-        PublicHoliday dates within [start_date, end_date], unless `leave_type` has
+        Excludes configured weekly holidays / employee effective work-schedule rest days
+        and all PublicHoliday dates within [start_date, end_date], unless `leave_type` has
         `counts_weekends_and_holidays=True` (e.g. calendar-day maternity/sick leave).
+        Supports optional single-working-day half-day requests (`0.5`).
         """
         if end_date < start_date:
             raise ValidationError("تاريخ نهاية الإجازة يجب أن يكون بعد أو يساوي تاريخ البداية.")
+        if is_half_day:
+            if start_date != end_date:
+                raise ValidationError("إجازة نصف اليوم مسموحة ليوم عمل واحد فقط (تاريخ البداية يساوي تاريخ النهاية).")
+            full_days = cls.calculate_working_days(
+                start_date, end_date, leave_type=leave_type, employee=employee, is_half_day=False
+            )
+            if full_days < Decimal('1'):
+                return Decimal('0')
+            return Decimal('0.5')
+
         if leave_type is not None and getattr(leave_type, 'counts_weekends_and_holidays', False):
             return Decimal(str((end_date - start_date).days + 1))
 
-        hr_cfg = HRSettings.get_settings()
-        weekends = set(hr_cfg.weekend_days if isinstance(hr_cfg.weekend_days, list) else [4, 5])
         holidays = set(
             PublicHoliday.objects.filter(date__gte=start_date, date__lte=end_date).values_list('date', flat=True)
         )
+        if employee is not None:
+            from hr.schedule_service import WorkScheduleService
+            days = 0
+            curr = start_date
+            while curr <= end_date:
+                if WorkScheduleService.is_working_day_for_employee(employee, curr, holidays_set=holidays):
+                    days += 1
+                curr += timedelta(days=1)
+            return Decimal(str(days))
+
+        hr_cfg = HRSettings.get_settings()
+        weekends = set(hr_cfg.weekend_days if isinstance(hr_cfg.weekend_days, list) else [4, 5])
         days = 0
         curr = start_date
         while curr <= end_date:
@@ -240,6 +268,105 @@ class LeaveService:
                 days += 1
             curr += timedelta(days=1)
         return Decimal(str(days))
+
+    @classmethod
+    def _iter_working_dates(cls, employee: Employee, start_date: date, end_date: date, leave_type: LeaveType):
+        from hr.schedule_service import WorkScheduleService
+        counts_all = bool(getattr(leave_type, 'counts_weekends_and_holidays', False))
+        holidays = set() if counts_all else set(
+            PublicHoliday.objects.filter(date__gte=start_date, date__lte=end_date).values_list('date', flat=True)
+        )
+        curr = start_date
+        while curr <= end_date:
+            if counts_all or WorkScheduleService.is_working_day_for_employee(employee, curr, holidays_set=holidays):
+                yield curr
+            curr += timedelta(days=1)
+
+    @classmethod
+    def _sync_attendance_on_leave_approved(cls, lr: LeaveRequest, actor=None, request=None):
+        """
+        Synchronizes AttendanceRecord rows for an approved full-day LeaveRequest:
+        - Blocks if actual punched attendance exists on any covered working day.
+        - Converts unpunched `absent` records to `on_leave` and voids unapplied auto-absence penalties.
+        - Creates `on_leave` records for uncovered working days.
+        Half-day leaves do not create full-day `on_leave` rows (employee can still punch in for the other half).
+        """
+        if lr.is_half_day:
+            return
+        from hr.attendance_service import AttendanceService
+        from hr.models import AttendanceRecord
+        from hr.penalty_service import PenaltyEvaluationService
+
+        work_dates = list(cls._iter_working_dates(lr.employee, lr.start_date, lr.end_date, lr.leave_type))
+        if not work_dates:
+            return
+
+        existing_map = {
+            r.work_date: r
+            for r in AttendanceRecord.objects.select_for_update().filter(
+                employee=lr.employee, work_date__in=work_dates
+            )
+        }
+        punched_dates = [
+            d.isoformat() for d, r in existing_map.items()
+            if r.check_in_at is not None or r.check_out_at is not None
+        ]
+        if punched_dates:
+            raise ValidationError(
+                f"لا يمكن اعتماد إجازة يوم كامل لوجود بصمة حضور فعلية للموظف في التواريخ: {', '.join(punched_dates)}. "
+                "يرجى تعديل تواريخ الإجازة أو تصحيح سجل الحضور أولاً."
+            )
+
+        for d in work_dates:
+            rec = existing_map.get(d)
+            if rec:
+                if rec.status != 'on_leave':
+                    rec.status = 'on_leave'
+                    rec.is_approved = True
+                    rec.approved_by = actor
+                    rec.notes = f"{rec.notes}\nإجازة معتمدة: {lr.request_number}".strip()
+                    rec.save(update_fields=['status', 'is_approved', 'approved_by', 'notes', 'updated_at'])
+                PenaltyEvaluationService.void_auto_penalties_for_attendance(
+                    rec,
+                    actor=actor,
+                    reason=f"اعتماد إجازة {lr.request_number} لنفس التاريخ",
+                    request=request,
+                )
+            else:
+                sched = AttendanceService.get_schedule_for_employee(lr.employee, work_date=d)
+                rec = AttendanceRecord(
+                    employee=lr.employee,
+                    work_date=d,
+                    schedule=sched,
+                    assigned_branch_snapshot=lr.employee.assigned_branch,
+                    status='on_leave',
+                    is_approved=True,
+                    approved_by=actor,
+                    notes=f"إجازة معتمدة: {lr.request_number}",
+                )
+                AttendanceService._snapshot_schedule(rec, sched)
+                rec.save()
+
+    @classmethod
+    def _sync_draft_payroll_for_leave(cls, lr: LeaveRequest, extra_ranges=None, actor=None, request=None):
+        """Auto-sync matching draft PayrollRuns overlapping the leave's period(s)."""
+        from hr.models import PayrollRun
+        from hr.payroll_service import PayrollService
+        ranges = [(lr.start_date, lr.end_date)]
+        if extra_ranges:
+            ranges.extend(extra_ranges)
+        seen_ids = set()
+        for s_d, e_d in ranges:
+            runs = PayrollRun.objects.select_for_update().filter(
+                status='draft',
+                period_start__lte=e_d,
+                period_end__gte=s_d,
+                entries__employee=lr.employee,
+            ).distinct()
+            for run in runs:
+                if run.pk not in seen_ids:
+                    seen_ids.add(run.pk)
+                    PayrollService.sync_draft_run(run, actor=actor, request=request)
 
     @classmethod
     def _record_ledger(
@@ -308,18 +435,25 @@ class LeaveService:
 
     @classmethod
     @transaction.atomic
-    def recalculate_balance(cls, employee: Employee, leave_type: LeaveType, year: int, actor=None, reason: str = '') -> LeaveBalance:
+    def recalculate_balance(cls, employee: Employee, leave_type: LeaveType, year: int, actor=None, reason: str = '', request=None) -> LeaveBalance:
         """
         Explicitly recalculates a current/future year's entitled_days against current rules
-        (blocks mutating closed historical years < current year to preserve history).
+        (blocks mutating closed historical years < current year and blocks dropping total below used+pending).
         """
         if year < timezone.localdate().year:
             raise ValidationError("لا يمكن إعادة احتساب أرصدة السنوات السابقة حفاظاً على الدقة التاريخية.")
         cls.ensure_employee_balances(employee, year, actor=actor)
         bal = LeaveBalance.objects.select_for_update().get(employee=employee, leave_type=leave_type, year=year)
         entitled, rule, meta = cls.calculate_annual_entitlement(employee, leave_type, year)
+        new_total = entitled + bal.carried_over_days + bal.adjustment_days
+        if new_total < (bal.used_days + bal.pending_days):
+            raise ValidationError(
+                f"لا يمكن خفض الاستحقاق الإجمالي للموظف {employee.full_name} ({new_total} يوم) "
+                f"عن الأيام المستهلكة والمعلقة ({bal.used_days + bal.pending_days} يوم)."
+            )
         delta = entitled - bal.entitled_days
         if delta != Decimal('0.0'):
+            prev_entitled = bal.entitled_days
             bal.entitled_days = entitled
             bal.applied_rule = rule
             bal.last_recalculated_at = timezone.now()
@@ -332,6 +466,19 @@ class LeaveService:
                 actor=actor,
                 rule_snapshot=meta,
             )
+            if actor is not None:
+                AuditLogService.log(
+                    action_type='LEAVE_BALANCE_RECALCULATED',
+                    module='hr',
+                    actor=actor,
+                    record_id=bal.pk,
+                    record_name=f"{employee.employee_code} - {leave_type.code} ({year})",
+                    previous_values={'entitled_days': str(prev_entitled)},
+                    new_values={'entitled_days': str(entitled), 'delta_days': str(delta)},
+                    reason=reason or f"إعادة احتساب الاستحقاق لعام {year}",
+                    description=f"إعادة احتساب رصيد ({leave_type.name}) للموظف {employee.full_name} لعام {year}: {prev_entitled} -> {entitled}",
+                    request=request,
+                )
         return bal
 
     @classmethod
@@ -431,6 +578,8 @@ class LeaveService:
         leave_type: LeaveType,
         start_date: date,
         end_date: date,
+        is_half_day: bool = False,
+        half_day_period: str = '',
         exclude_request_id: Optional[int] = None,
     ) -> Dict:
         """Read-only preview for AJAX form feedback (working days, balances, overlaps, warnings)."""
@@ -438,8 +587,23 @@ class LeaveService:
         warnings = []
         if end_date < start_date:
             return {'valid': False, 'errors': ['تاريخ النهاية يجب أن يكون بعد أو يساوي تاريخ البداية.']}
+        if start_date.year != end_date.year:
+            return {
+                'valid': False,
+                'errors': [
+                    'لا يمكن أن يمتد طلب الإجازة الواحد عبر سنتين ميلاديتين مختلفتين. '
+                    'يرجى إنشاء طلبين منفصلين (طلب حتى 31 ديسمبر وطلب يبدأ من 1 يناير).'
+                ],
+            }
+        if is_half_day:
+            if start_date != end_date:
+                return {'valid': False, 'errors': ['إجازة نصف اليوم مسموحة ليوم عمل واحد فقط (تاريخ البداية يساوي تاريخ النهاية).']}
+            if half_day_period not in ('first_half', 'second_half'):
+                errors.append('يرجى تحديد فترة نصف اليوم (النصف الأول أو النصف الثاني).')
 
-        days_count = cls.calculate_working_days(start_date, end_date, leave_type=leave_type)
+        days_count = cls.calculate_working_days(
+            start_date, end_date, leave_type=leave_type, employee=employee, is_half_day=is_half_day
+        )
         if days_count <= 0:
             errors.append('الفترة المختارة تقع بالكامل ضمن العطلات الأسبوعية أو الرسمية (0 أيام عمل).')
         if leave_type.max_consecutive_days and days_count > leave_type.max_consecutive_days:
@@ -534,6 +698,11 @@ class LeaveService:
         request=None,
     ) -> LeaveBalance:
         """Approved Q4.3: Manual HR carry-over approval only (never automatic)."""
+        if actor is not None:
+            if not has_perm_or_admin(actor, 'hr:leaves/manage_balances'):
+                raise ValidationError("ليس لديك صلاحية ترحيل أرصدة الإجازات.")
+            if not can_user_access_object(actor, employee, 'manage'):
+                raise ValidationError("الموظف خارج نطاق الصلاحيات الخاص بك.")
         if not leave_type.allow_carry_over:
             raise ValidationError(f"نوع الإجازة ({leave_type.name}) لا يقبل ترحيل الرصيد.")
         if to_year <= from_year:
@@ -541,10 +710,6 @@ class LeaveService:
         days = Decimal(str(days))
         if days <= 0:
             raise ValidationError("عدد الأيام المرحّلة يجب أن يكون أكبر من صفر.")
-        if leave_type.max_carryover_days is not None and days > leave_type.max_carryover_days:
-            raise ValidationError(
-                f"الحد الأقصى للترحيل المسموح لـ ({leave_type.name}) هو {leave_type.max_carryover_days} يوم."
-            )
         cls.ensure_employee_balances(employee, from_year, actor=actor)
         cls.ensure_employee_balances(employee, to_year, actor=actor)
 
@@ -552,6 +717,12 @@ class LeaveService:
         if days > src.remaining_days:
             raise ValidationError(
                 f"الأيام المطلوب ترحيلها ({days}) تتجاوز الرصيد المتبقي لعام {from_year} ({src.remaining_days})."
+            )
+        dst = LeaveBalance.objects.select_for_update().get(employee=employee, leave_type=leave_type, year=to_year)
+        if leave_type.max_carryover_days is not None and (dst.carried_over_days + days) > leave_type.max_carryover_days:
+            raise ValidationError(
+                f"الحد الأقصى للترحيل المسموح لـ ({leave_type.name}) هو {leave_type.max_carryover_days} يوم "
+                f"(المرحل حالياً: {dst.carried_over_days} يوم)."
             )
         src.adjustment_days -= days
         src.save(update_fields=['adjustment_days', 'updated_at'])
@@ -563,7 +734,6 @@ class LeaveService:
             actor=actor,
         )
 
-        dst = LeaveBalance.objects.select_for_update().get(employee=employee, leave_type=leave_type, year=to_year)
         dst.carried_over_days += days
         dst.carryover_approved_by = actor
         dst.carryover_approved_at = timezone.now()
@@ -577,7 +747,7 @@ class LeaveService:
         )
 
         AuditLogService.log(
-            action_type='EMPLOYEE_UPDATED',
+            action_type='LEAVE_CARRYOVER_APPROVED',
             module='hr',
             actor=actor,
             record_id=dst.pk,
@@ -586,6 +756,14 @@ class LeaveService:
             reason=notes,
             description=f"اعتماد ترحيل {days} يوم إجازة ({leave_type.name}) للموظف {employee.employee_code} من {from_year} إلى {to_year}",
             request=request,
+        )
+        _emit_hr_notification(
+            'hr.leave_balance_adjusted',
+            dst,
+            actor,
+            title=f"تم ترحيل رصيد إجازاتك ({leave_type.name} - {to_year})",
+            body=f"تم ترحيل {days} يوم من عام {from_year} إلى عام {to_year} ليصبح الرصيد المتبقي {dst.remaining_days} يوم.",
+            dedupe_key=f"hr.leave_carryover:{dst.pk}:{from_year}:{to_year}:{dst.carried_over_days}",
         )
         return dst
 
@@ -610,6 +788,8 @@ class LeaveService:
         start_date: date,
         end_date: date,
         attachment,
+        is_half_day: bool = False,
+        half_day_period: str = '',
         exclude_request_id: Optional[int] = None,
         allow_inactive_leave_type_id: Optional[int] = None,
     ) -> Tuple[Decimal, LeaveBalance]:
@@ -619,10 +799,22 @@ class LeaveService:
             raise ValidationError("لا يمكن تقديم طلب إجازة لموظف منتهي خدمته.")
         if end_date < start_date:
             raise ValidationError("تاريخ النهاية يجب أن يكون بعد أو يساوي تاريخ البداية.")
+        if start_date.year != end_date.year:
+            raise ValidationError(
+                "لا يمكن أن يمتد طلب الإجازة الواحد عبر سنتين ميلاديتين مختلفتين. "
+                "يرجى إنشاء طلبين منفصلين (طلب حتى 31 ديسمبر وطلب يبدأ من 1 يناير)."
+            )
+        if is_half_day:
+            if start_date != end_date:
+                raise ValidationError("إجازة نصف اليوم مسموحة ليوم عمل واحد فقط (تاريخ البداية يساوي تاريخ النهاية).")
+            if half_day_period not in ('first_half', 'second_half'):
+                raise ValidationError("يجب تحديد فترة نصف اليوم (النصف الأول أو النصف الثاني).")
         if leave_type.requires_attachment and not attachment:
             raise ValidationError(f"نوع الإجازة ({leave_type.name}) يتطلب إرفاق مستند أو تقرير طبي.")
 
-        days_count = cls.calculate_working_days(start_date, end_date, leave_type=leave_type)
+        days_count = cls.calculate_working_days(
+            start_date, end_date, leave_type=leave_type, employee=employee, is_half_day=is_half_day
+        )
         if days_count <= 0:
             raise ValidationError("الفترة المختارة تقع بالكامل ضمن العطلات الأسبوعية أو الرسمية (0 أيام عمل).")
         if leave_type.max_consecutive_days and days_count > leave_type.max_consecutive_days:
@@ -697,14 +889,19 @@ class LeaveService:
         actor,
         reason: str = '',
         attachment=None,
+        is_half_day: bool = False,
+        half_day_period: str = '',
         request=None,
     ) -> LeaveRequest:
+        norm_period = (half_day_period or '').strip() if is_half_day else ''
         days_count, bal = cls._validate_request_rules(
             employee=employee,
             leave_type=leave_type,
             start_date=start_date,
             end_date=end_date,
             attachment=attachment,
+            is_half_day=is_half_day,
+            half_day_period=norm_period,
         )
 
         req_num = cls._next_request_number(start_date.year)
@@ -723,6 +920,22 @@ class LeaveService:
             final_bytes = optimize_image_bytes(raw_bytes, detected_mime)
             clean_attachment = ContentFile(final_bytes, name=safe_name)
 
+        if not leave_type.is_paid:
+            from hr.models import PayrollEntry
+            locked = PayrollEntry.objects.filter(
+                employee=employee,
+                payroll_run__status__in=('approved', 'partially_paid', 'paid'),
+                payroll_run__period_start__lte=end_date,
+                payroll_run__period_end__gte=start_date,
+            ).select_related('payroll_run').first()
+            if locked:
+                pr = locked.payroll_run
+                raise ValidationError(
+                    f"لا يمكن تسجيل إجازة غير مدفوعة ضمن فترة كشف مرتبات معتمد "
+                    f"({pr.run_code} — الفترة {pr.period_start} إلى {pr.period_end}). "
+                    "يرجى تسجيل تسوية/خصم في شهر مرتب مفتوح بدلاً من ذلك."
+                )
+
         now = timezone.now()
         lr = LeaveRequest.objects.create(
             request_number=req_num,
@@ -730,6 +943,8 @@ class LeaveService:
             leave_type=leave_type,
             start_date=start_date,
             end_date=end_date,
+            is_half_day=bool(is_half_day),
+            half_day_period=norm_period,
             days_count=days_count,
             reason=(reason or '').strip(),
             attachment=clean_attachment,
@@ -741,6 +956,7 @@ class LeaveService:
         )
 
         if can_auto_approve:
+            cls._sync_attendance_on_leave_approved(lr, actor=actor, request=request)
             bal.used_days += days_count
             bal.save(update_fields=['used_days', 'updated_at'])
             cls._record_ledger(
@@ -778,6 +994,7 @@ class LeaveService:
                     title=f"تم اعتماد إجازتك ({lr.request_number})",
                     body=f"تم تسجيل واعتماد إجازة ({leave_type.name}) لمدة {days_count} يوم من {start_date} إلى {end_date}.",
                 )
+            cls._sync_draft_payroll_for_leave(lr, actor=actor, request=request)
         else:
             bal.pending_days += days_count
             bal.save(update_fields=['pending_days', 'updated_at'])
@@ -811,6 +1028,38 @@ class LeaveService:
         return lr
 
     @classmethod
+    def get_locking_payroll_run(
+        cls,
+        lr: LeaveRequest,
+        *,
+        new_start: date = None,
+        new_end: date = None,
+        new_leave_type: LeaveType = None,
+    ):
+        """Returns the finalized PayrollRun locking this leave's old or new period, or None."""
+        from hr.models import PayrollEntry
+        check_unpaid = (not lr.leave_type.is_paid) or (new_leave_type is not None and not new_leave_type.is_paid)
+        if not check_unpaid:
+            return None
+        ranges = [(lr.start_date, lr.end_date)]
+        if new_start is not None and new_end is not None:
+            ranges.append((new_start, new_end))
+        for s_d, e_d in ranges:
+            entry = (
+                PayrollEntry.objects.select_related('payroll_run')
+                .filter(
+                    employee=lr.employee,
+                    payroll_run__status__in=('approved', 'partially_paid', 'paid'),
+                    payroll_run__period_start__lte=e_d,
+                    payroll_run__period_end__gte=s_d,
+                )
+                .first()
+            )
+            if entry:
+                return entry.payroll_run
+        return None
+
+    @classmethod
     def is_leave_locked_by_payroll(
         cls,
         lr: LeaveRequest,
@@ -820,22 +1069,9 @@ class LeaveService:
         new_leave_type: LeaveType = None,
     ) -> bool:
         """Returns True if an approved/partially_paid/paid PayrollRun locks this leave's old or new period."""
-        from hr.models import PayrollEntry
-        check_unpaid = (not lr.leave_type.is_paid) or (new_leave_type is not None and not new_leave_type.is_paid)
-        if not check_unpaid:
-            return False
-        ranges = [(lr.start_date, lr.end_date)]
-        if new_start is not None and new_end is not None:
-            ranges.append((new_start, new_end))
-        for s_d, e_d in ranges:
-            if PayrollEntry.objects.filter(
-                employee=lr.employee,
-                payroll_run__status__in=('approved', 'partially_paid', 'paid'),
-                payroll_run__period_start__lte=e_d,
-                payroll_run__period_end__gte=s_d,
-            ).exists():
-                return True
-        return False
+        return cls.get_locking_payroll_run(
+            lr, new_start=new_start, new_end=new_end, new_leave_type=new_leave_type
+        ) is not None
 
     @classmethod
     def can_edit_request(cls, lr: LeaveRequest, actor) -> bool:
@@ -844,7 +1080,9 @@ class LeaveService:
         if lr.status == 'pending':
             is_owner = bool((lr.employee.user_id and lr.employee.user_id == actor.pk) or lr.created_by_id == actor.pk)
             can_manage = bool(has_perm_or_admin(actor, 'hr:leaves/edit') and can_user_access_object(actor, lr, 'manage'))
-            return can_manage or (is_owner and has_perm_or_admin(actor, 'hr:leaves/edit'))
+            if not (can_manage or (is_owner and has_perm_or_admin(actor, 'hr:leaves/edit'))):
+                return False
+            return not cls.is_leave_locked_by_payroll(lr)
         if lr.status == 'approved':
             can_approve = bool(has_perm_or_admin(actor, 'hr:leaves/approve') and can_user_access_object(actor, lr, 'approve'))
             if not can_approve:
@@ -864,14 +1102,17 @@ class LeaveService:
         actor,
         reason: str = '',
         attachment=None,
+        is_half_day: Optional[bool] = None,
+        half_day_period: Optional[str] = None,
         request=None,
     ) -> LeaveRequest:
         """
         Atomically edits a PENDING or APPROVED leave request:
-        - `pending`: enforces ownership / DataScope + hr:leaves/edit; releases old pending_days, validates, reserves new pending_days.
+        - `pending`: enforces ownership / DataScope + hr:leaves/edit + payroll lock; releases old pending_days, validates, reserves new pending_days.
         - `approved`: requires hr:leaves/approve within approve DataScope; blocks if locked by a finalized payroll run;
           atomically refunds old used_days (+ ledger), clears unpunched auto-created on_leave AttendanceRecords,
-          re-validates overlaps/balances, deducts new used_days (+ ledger), and preserves audit history.
+          re-validates overlaps/balances, deducts new used_days (+ ledger), syncs new on_leave AttendanceRecords,
+          syncs draft payroll, emits `hr.leave_updated`, and preserves audit history.
         - Any ValidationError rolls back the entire transaction cleanly.
         """
         lr = LeaveRequest.objects.select_for_update().select_related('employee', 'leave_type').get(pk=lr.pk)
@@ -888,8 +1129,16 @@ class LeaveService:
         else:  # approved
             if not can_approve:
                 raise ValidationError("تعديل الإجازة المعتمدة يتطلب صلاحية اعتماد الإجازات ضمن نطاق صلاحياتك.")
-            if cls.is_leave_locked_by_payroll(lr, new_start=start_date, new_end=end_date, new_leave_type=leave_type):
-                raise ValidationError("لا يمكن تعديل إجازة بدون أجر مرتبطة بفترة كشف مرتبات معتمد.")
+
+        locked_run = cls.get_locking_payroll_run(lr, new_start=start_date, new_end=end_date, new_leave_type=leave_type)
+        if locked_run:
+            raise ValidationError(
+                f"لا يمكن تعديل إجازة بدون أجر مرتبطة بفترة كشف مرتبات معتمد "
+                f"({locked_run.run_code} — الفترة {locked_run.period_start} إلى {locked_run.period_end})."
+            )
+
+        eff_half_day = lr.is_half_day if is_half_day is None else bool(is_half_day)
+        eff_period = (lr.half_day_period if half_day_period is None else (half_day_period or '').strip()) if eff_half_day else ''
 
         old_status = lr.status
         old_start = lr.start_date
@@ -901,6 +1150,7 @@ class LeaveService:
             'start_date': old_start.isoformat(),
             'end_date': old_end.isoformat(),
             'days_count': str(old_days),
+            'is_half_day': lr.is_half_day,
             'status': old_status,
         }
 
@@ -945,6 +1195,8 @@ class LeaveService:
             start_date=start_date,
             end_date=end_date,
             attachment=effective_attachment,
+            is_half_day=eff_half_day,
+            half_day_period=eff_period,
             exclude_request_id=lr.pk,
             allow_inactive_leave_type_id=old_leave_type.pk,
         )
@@ -953,6 +1205,8 @@ class LeaveService:
         lr.leave_type = leave_type
         lr.start_date = start_date
         lr.end_date = end_date
+        lr.is_half_day = eff_half_day
+        lr.half_day_period = eff_period
         lr.days_count = days_count
         lr.reason = (reason or '').strip()
         old_attachment_key = lr.attachment.name if lr.attachment else ''
@@ -962,15 +1216,19 @@ class LeaveService:
             safe_name, detected_mime, raw_bytes = validate_uploaded_file(attachment)
             final_bytes = optimize_image_bytes(raw_bytes, detected_mime)
             lr.attachment = ContentFile(final_bytes, name=safe_name)
-        lr.save(update_fields=['leave_type', 'start_date', 'end_date', 'days_count', 'reason', 'attachment', 'updated_at'])
+        lr.save(update_fields=[
+            'leave_type', 'start_date', 'end_date', 'is_half_day', 'half_day_period',
+            'days_count', 'reason', 'attachment', 'updated_at',
+        ])
         if attachment is not None and old_attachment_key and old_attachment_key != (lr.attachment.name if lr.attachment else ''):
             schedule_storage_deletion(old_attachment_key)
 
-        # Step 5: Apply new balance reservation or deduction
+        # Step 5: Apply new balance reservation or deduction + attendance sync
         if old_status == 'pending':
             new_bal.pending_days += days_count
             new_bal.save(update_fields=['pending_days', 'updated_at'])
         else:
+            cls._sync_attendance_on_leave_approved(lr, actor=actor, request=request)
             new_bal.used_days += days_count
             new_bal.save(update_fields=['used_days', 'updated_at'])
             cls._record_ledger(
@@ -1002,11 +1260,22 @@ class LeaveService:
                 'start_date': start_date.isoformat(),
                 'end_date': end_date.isoformat(),
                 'days_count': str(days_count),
+                'is_half_day': eff_half_day,
                 'status': old_status,
             },
             description=f"تعديل طلب الإجازة ({lr.get_status_display()}) {lr.request_number}",
             request=request,
         )
+        if old_status == 'approved':
+            _emit_hr_notification(
+                'hr.leave_updated',
+                lr,
+                actor,
+                title=f"تم تعديل إجازتك المعتمدة ({lr.request_number})",
+                body=f"تم تعديل إجازة ({leave_type.name}) إلى {days_count} يوم من {start_date} إلى {end_date}.",
+                dedupe_key=f"hr.leave_updated:leaverequest:{lr.pk}:{timezone.now().strftime('%Y%m%d%H%M%S')}",
+            )
+            cls._sync_draft_payroll_for_leave(lr, extra_ranges=[(old_start, old_end)], actor=actor, request=request)
         return lr
 
     @classmethod
@@ -1025,7 +1294,16 @@ class LeaveService:
         if lr.status != 'pending':
             raise ValidationError("يمكن اعتماد الطلبات قيد المراجعة فقط.")
 
+        locked_run = cls.get_locking_payroll_run(lr)
+        if locked_run:
+            raise ValidationError(
+                f"لا يمكن اعتماد إجازة بدون أجر ضمن فترة كشف مرتبات معتمد "
+                f"({locked_run.run_code} — الفترة {locked_run.period_start} إلى {locked_run.period_end})."
+            )
+
         is_self = bool(lr.employee.user_id and actor and actor.pk == lr.employee.user_id)
+
+        cls._sync_attendance_on_leave_approved(lr, actor=actor, request=request)
 
         pool_lt = cls._get_balance_leave_type(lr.leave_type)
         cls.ensure_employee_balances(lr.employee, lr.start_date.year, actor=actor)
@@ -1078,6 +1356,7 @@ class LeaveService:
             title=f"تم اعتماد إجازتك ({lr.request_number})",
             body=f"تم اعتماد طلب إجازة ({lr.leave_type.name}) لمدة {lr.days_count} يوم من {lr.start_date} إلى {lr.end_date}.",
         )
+        cls._sync_draft_payroll_for_leave(lr, actor=actor, request=request)
         return lr
 
     @classmethod
@@ -1147,15 +1426,13 @@ class LeaveService:
         if not can_admin_cancel and not (is_owner and lr.status == 'pending'):
             raise ValidationError("غير مصرح لك بإلغاء طلب الإجازة هذا.")
 
-        if lr.status == 'approved' and not lr.leave_type.is_paid:
-            from hr.models import PayrollEntry
-            if PayrollEntry.objects.filter(
-                employee=lr.employee,
-                payroll_run__status__in=('approved', 'partially_paid', 'paid'),
-                payroll_run__period_start__lte=lr.end_date,
-                payroll_run__period_end__gte=lr.start_date,
-            ).exists():
-                raise ValidationError("لا يمكن إلغاء إجازة بدون أجر معتمدة بعد اعتماد كشف مرتبات الفترة المرتبطة بها.")
+        if lr.status == 'approved':
+            locked_run = cls.get_locking_payroll_run(lr)
+            if locked_run:
+                raise ValidationError(
+                    f"لا يمكن إلغاء إجازة بدون أجر معتمدة بعد اعتماد كشف مرتبات الفترة المرتبطة بها "
+                    f"({locked_run.run_code} — الفترة {locked_run.period_start} إلى {locked_run.period_end})."
+                )
 
         pool_lt = cls._get_balance_leave_type(lr.leave_type)
         bal = LeaveBalance.objects.select_for_update().filter(
@@ -1219,4 +1496,6 @@ class LeaveService:
             title=f"تم إلغاء طلب الإجازة ({lr.request_number})",
             body=f"تم إلغاء طلب إجازة ({lr.leave_type.name}) للموظف {lr.employee.full_name}.",
         )
+        if prev == 'approved':
+            cls._sync_draft_payroll_for_leave(lr, actor=actor, request=request)
         return lr

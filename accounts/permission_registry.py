@@ -105,6 +105,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('contacts:contacts/view', 'عرض ملف العميل/المورد الشامل والمعاملات', 'read'),
                     ('contacts:contacts/create', 'إنشاء عميل أو مورد جديد', 'write'),
                     ('contacts:contacts/edit', 'تعديل بيانات العميل أو المورد والحد الائتماني', 'write'),
+                    ('contacts:contacts/add_address', 'إضافة عناوين لجهات الاتصال', 'write'),
                     ('contacts:contacts/manage_gold', 'تعيين أو إلغاء تصنيف الحساب الذهبي (Gold)', 'write'),
                     ('contacts:contacts/delete', 'حذف جهة اتصال', 'delete'),
                     ('contacts:contacts/delete_address', 'حذف عناوين جهات الاتصال', 'delete'),
@@ -564,20 +565,22 @@ ERP_PERMISSIONS_CATALOG = {
                 ]
             },
             'expenses': {
-                'name_ar': 'المصروفات التشغيلية والإيرادات الأخرى',
+                'name_ar': 'المصروفات التشغيلية',
                 'actions': [
-                    ('accounting:expenses/list', 'عرض سندات المصروفات والإيرادات الأخرى', 'read'),
-                    ('accounting:expenses/create', 'تسجيل سند مصروف أو إيراد آخر', 'financial'),
+                    ('accounting:expenses/list', 'عرض سندات المصروفات التشغيلية', 'read'),
+                    ('accounting:expenses/create', 'تسجيل سند مصروف جديد', 'financial'),
+                    ('accounting:expenses/edit', 'تعديل سندات المصروفات', 'financial'),
                     ('accounting:expenses/approve', 'اعتماد سندات المصروفات فوق الحد', 'workflow'),
-                    ('accounting:expenses/reverse', 'عكس سند مصروف أو إيراد', 'financial'),
+                    ('accounting:expenses/reverse', 'عكس سند مصروف مرحّل', 'financial'),
+                    ('accounting:expenses/delete', 'حذف سندات المصروفات المعكوسة', 'delete'),
                     ('accounting:expenses/export', 'تصدير سجل المصروفات إلى Excel', 'export'),
                 ]
             },
             'statements': {
-                'name_ar': 'القوائم المالية والتقارير المحاسبية',
+                'name_ar': 'التقارير المالية والتشغيلية',
                 'actions': [
-                    ('accounting:reports/view', 'عرض القوائم المالية (الأرباح والخسائر، ميزان المراجعة، الميزانية، التدفقات)', 'financial'),
-                    ('accounting:reports/export', 'تصدير القوائم المالية ولوحة المعلومات (PDF / Excel)', 'export'),
+                    ('accounting:reports/view', 'عرض التقارير المالية والتشغيلية (لوحة المعلومات المالية وكشف حساب الموردين)', 'financial'),
+                    ('accounting:reports/export', 'تصدير التقارير المالية ولوحة المعلومات (PDF / Excel)', 'export'),
                 ]
             }
         }
@@ -627,17 +630,21 @@ ERP_PERMISSIONS_CATALOG = {
                     ('hr:leaves/approve', 'اعتماد ورفض طلبات الإجازات', 'workflow'),
                     ('hr:leaves/manage_balances', 'تعديل وترحيل أرصدة الإجازات السنوية', 'admin'),
                     ('hr:leaves/calendar', 'عرض تقويم إجازات الفريق', 'read'),
+                    ('hr:leaves/export', 'تصدير طلبات وأرصدة الإجازات إلى Excel', 'export'),
                 ]
             },
             'attendance': {
                 'name_ar': 'الحضور والانصراف اليومي',
                 'actions': [
                     ('hr:attendance/list', 'عرض سجلات وملخصات الحضور والانصراف', 'read'),
+                    ('hr:attendance/view_gps_details', 'عرض تفاصيل الموقع الجغرافي والإحداثيات وخريطة الحضور', 'admin'),
                     ('hr:attendance/checkin', 'تسجيل الحضور والانصراف اليومي', 'write'),
                     ('hr:attendance/bypass_gps', 'تجاوز تحقق الموقع GPS عند تسجيل الحضور والانصراف', 'admin'),
                     ('hr:attendance/request_exception', 'تقديم طلب استثناء حضور وانصراف عند تعذر تحقق GPS', 'write'),
                     ('hr:attendance/approve_exception', 'اعتماد ورفض طلبات استثناء الحضور والانصراف', 'workflow'),
                     ('hr:attendance/correct', 'تصحيح وتعديل سجلات الحضور والانصراف', 'workflow'),
+                    ('hr:attendance/delete', 'حذف سجلات الحضور اليدوية غير الموثقة بـ GPS', 'delete'),
+                    ('hr:attendance/run_absence_detection', 'تشغيل رصد الغياب التلقائي اليومي', 'workflow'),
                     ('hr:attendance/approve', 'اعتماد تصحيحات وساعات إضافي الحضور', 'workflow'),
                     ('hr:attendance/export', 'تصدير تقارير الحضور والانصراف', 'export'),
                 ]

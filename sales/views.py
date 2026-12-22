@@ -66,7 +66,14 @@ def _apply_sales_orders_list_filters(request, qs):
 
     status_choices_dict = dict(SalesOrder.STATUS_CHOICES)
     payment_choices_dict = dict(SalesOrder.PAYMENT_STATUS_CHOICES)
+    approval_status_map = {
+        'pending': (['pending'], 'قيد الاعتماد'),
+        'approved': (['manager_approval', 'preparing', 'delivered', 'invoiced'], 'معتمد'),
+        'rejected': (['rejected'], 'مرفوض'),
+        'cancelled': (['cancelled'], 'ملغي'),
+    }
     selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_choices_dict]
+    selected_approval_statuses = [a for a in parse_multi_str(request.GET, 'approval_status') if a in approval_status_map]
     selected_payment_statuses = [p for p in parse_multi_str(request.GET, 'payment_status') if p in payment_choices_dict]
     payment_status_filter = selected_payment_statuses[0] if len(selected_payment_statuses) == 1 else 'all'
 
@@ -118,6 +125,14 @@ def _apply_sales_orders_list_filters(request, qs):
         qs = qs.filter(status__in=selected_statuses)
         for s in selected_statuses:
             active_filters.append({'label': 'حالة الطلب', 'value': status_choices_dict.get(s, s), 'param': 'status', 'remove_value': s})
+
+    if selected_approval_statuses:
+        mapped_statuses = []
+        for a in selected_approval_statuses:
+            sts, lbl = approval_status_map[a]
+            mapped_statuses.extend(sts)
+            active_filters.append({'label': 'حالة الاعتماد', 'value': lbl, 'param': 'approval_status', 'remove_value': a})
+        qs = qs.filter(status__in=mapped_statuses)
 
     if selected_payment_statuses:
         qs = qs.filter(payment_status__in=selected_payment_statuses)
@@ -314,6 +329,10 @@ def _apply_sales_orders_list_filters(request, qs):
 
     return qs, {
         'selected_statuses': selected_statuses,
+        'selected_approval_statuses': selected_approval_statuses,
+        'approval_status_options': [
+            {'value': k, 'label': v[1]} for k, v in approval_status_map.items()
+        ],
         'selected_payment_statuses': selected_payment_statuses,
         'payment_status_filter': payment_status_filter,
         'customer_filter': customer_filter,
@@ -351,6 +370,9 @@ def sales_orders_list(request):
     qs, f_state = _apply_sales_orders_list_filters(request, qs)
 
     selected_statuses = f_state['selected_statuses']
+    selected_approval_statuses = f_state['selected_approval_statuses']
+    approval_status_options = f_state['approval_status_options']
+    selected_approval_status_items = [o for o in approval_status_options if o['value'] in selected_approval_statuses]
     selected_payment_statuses = f_state['selected_payment_statuses']
     payment_status_filter = f_state['payment_status_filter']
     customer_filter = f_state['customer_filter']
@@ -428,6 +450,9 @@ def sales_orders_list(request):
         'order_status_options': order_status_options,
         'selected_order_status_items': selected_order_status_items,
         'selected_statuses': selected_statuses,
+        'approval_status_options': approval_status_options,
+        'selected_approval_status_items': selected_approval_status_items,
+        'selected_approval_statuses': selected_approval_statuses,
         'payment_status_options': payment_status_options,
         'selected_payment_status_items': selected_payment_status_items,
         'selected_payment_statuses': selected_payment_statuses,

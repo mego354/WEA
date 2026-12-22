@@ -54,8 +54,22 @@
       </div>
 
       <div>
-        <label class="block text-xs font-bold text-slate-700 mb-1.5">تاريخ الاستحقاق (شهر الراتب) <span class="text-rose-500">*</span></label>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">تاريخ الاستحقاق الفعلي <span class="text-rose-500">*</span></label>
         <input type="date" name="effective_date" value="{% if adj %}{{ adj.effective_date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+      </div>
+
+      <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+        <div class="text-xs font-bold text-slate-700">شهر التسوية في كشف المرتبات (اختياري — مطلوب فقط عند تسجيل حركة بأثر رجعي لشهر مرتبات معتمد)</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">سنة كشف المرتب المستهدف</label>
+            <input type="number" min="2024" max="2040" name="target_payroll_year" value="{% if adj and adj.target_payroll_year %}{{ adj.target_payroll_year|unlocalize }}{% endif %}" placeholder="تلقائي حسب تاريخ الاستحقاق" dir="ltr" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono">
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold text-slate-500 mb-1">شهر كشف المرتب المستهدف (1 - 12)</label>
+            <input type="number" min="1" max="12" name="target_payroll_month" value="{% if adj and adj.target_payroll_month %}{{ adj.target_payroll_month|unlocalize }}{% endif %}" placeholder="تلقائي حسب تاريخ الاستحقاق" dir="ltr" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-mono">
+          </div>
+        </div>
       </div>
 
       <div>

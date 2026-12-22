@@ -311,29 +311,31 @@
       </div>
       <div class="hidden md:block overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">الحضور</th><th class="p-2.5">الانصراف</th><th class="p-2.5">فرع الحضور / GPS</th><th class="p-2.5">GPS الانصراف</th><th class="p-2.5">تأخير</th><th class="p-2.5">الحالة</th>{% if can_correct_attendance %}<th class="p-2.5 text-center">إجراء</th>{% endif %}</tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">التاريخ</th><th class="p-2.5">الحضور</th><th class="p-2.5">الانصراف</th><th class="p-2.5">فرع الحضور / GPS</th><th class="p-2.5">GPS الانصراف</th><th class="p-2.5">تأخير</th><th class="p-2.5">الحالة</th>{% if can_correct_attendance or can_delete_attendance %}<th class="p-2.5 text-center">إجراء</th>{% endif %}</tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for a in attendance_records %}
           <tr>
             <td class="p-2.5 font-bold">{{ a.work_date }}</td>
             <td class="p-2.5 font-mono">{{ a.check_in_at|date:'H:i'|default:'-' }}</td>
             <td class="p-2.5 font-mono">{{ a.check_out_at|date:'H:i'|default:'-' }}</td>
-            <td class="p-2.5 text-[11px]">{% if a.check_in_branch %}{{ a.check_in_branch.name }}{% elif a.assigned_branch_snapshot %}{{ a.assigned_branch_snapshot.name }}{% else %}-{% endif %} <span class="text-slate-400">({{ a.get_gps_verification_status_display }})</span></td>
+            <td class="p-2.5 text-[11px]">{% if a.check_in_branch_name_snapshot %}{{ a.check_in_branch_name_snapshot }}{% elif a.check_in_branch %}{{ a.check_in_branch.name }}{% elif a.assigned_branch_snapshot %}{{ a.assigned_branch_snapshot.name }}{% else %}-{% endif %} <span class="text-slate-400">({{ a.get_gps_verification_status_display }})</span></td>
             <td class="p-2.5 text-[11px]">{{ a.get_check_out_gps_verification_status_display|default:'-' }}</td>
             <td class="p-2.5">{{ a.late_minutes }} د</td>
             <td class="p-2.5">{{ a.get_status_display }}</td>
-            {% if can_correct_attendance %}
+            {% if can_correct_attendance or can_delete_attendance %}
             <td class="p-2.5 text-center whitespace-nowrap">
               <div class="inline-flex items-center gap-1">
+                {% if can_correct_attendance %}
                 <button type="button" onclick="openEmpAttCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.work_date|date:'Y-m-d' }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2 py-1 rounded border border-slate-200 text-slate-700 hover:bg-slate-100 text-[11px] font-bold">تصحيح</button>
-                {% if not a.check_in_at and not a.check_out_at and a.status != 'on_leave' %}
+                {% endif %}
+                {% if can_delete_attendance and not a.check_in_at and not a.check_out_at and a.status != 'on_leave' %}
                 <button type="button" onclick="openEmpAttDeleteModal('{% url 'hr_attendance_delete' a.pk %}', '{{ a.work_date|date:'Y-m-d' }}')" class="px-2 py-1 rounded border border-rose-200 text-rose-600 hover:bg-rose-50 text-[11px] font-bold">حذف</button>
                 {% endif %}
               </div>
             </td>
             {% endif %}
           </tr>
-          {% empty %}<tr><td colspan="{% if can_correct_attendance %}8{% else %}7{% endif %}" class="p-4 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
+          {% empty %}<tr><td colspan="{% if can_correct_attendance or can_delete_attendance %}8{% else %}7{% endif %}" class="p-4 text-center text-slate-400">لا توجد سجلات حضور</td></tr>{% endfor %}
         </tbody>
       </table>
       </div>
@@ -350,10 +352,12 @@
             <span>انصراف: <strong class="font-mono">{{ a.check_out_at|date:'H:i'|default:'-' }}</strong></span>
             <span>تأخير: <strong>{{ a.late_minutes }} د</strong></span>
           </div>
-          {% if can_correct_attendance %}
+          {% if can_correct_attendance or can_delete_attendance %}
           <div class="flex flex-wrap gap-1.5 pt-1">
+            {% if can_correct_attendance %}
             <button type="button" onclick="openEmpAttCorrectModal('{% url 'hr_attendance_correct' a.pk %}', '{{ a.work_date|date:'Y-m-d' }}', '{{ a.check_in_at|date:'H:i'|default:'' }}', '{{ a.check_out_at|date:'H:i'|default:'' }}', '{{ a.status }}')" class="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 text-[11px] font-bold">تصحيح</button>
-            {% if not a.check_in_at and not a.check_out_at and a.status != 'on_leave' %}
+            {% endif %}
+            {% if can_delete_attendance and not a.check_in_at and not a.check_out_at and a.status != 'on_leave' %}
             <button type="button" onclick="openEmpAttDeleteModal('{% url 'hr_attendance_delete' a.pk %}', '{{ a.work_date|date:'Y-m-d' }}')" class="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 text-[11px] font-bold">حذف</button>
             {% endif %}
           </div>
@@ -451,8 +455,8 @@
         <tbody class="divide-y divide-slate-100">
           {% for lr in leave_requests %}
           <tr>
-            <td class="p-2.5 font-mono font-bold">{{ lr.request_number }}</td>
-            <td class="p-2.5 font-bold">{{ lr.leave_type.name }}</td>
+            <td class="p-2.5 font-mono font-bold">{{ lr.request_number }}{% if lr.attachment %} <a href="{% url 'hr_leave_attachment_download' lr.pk %}" class="text-brand-600 hover:underline text-[10px]" title="تحميل المرفق">📎</a>{% endif %}</td>
+            <td class="p-2.5 font-bold">{{ lr.leave_type.name }}{% if lr.is_half_day %} <span class="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">{{ lr.get_half_day_period_display|default:'نصف يوم' }}</span>{% endif %}</td>
             <td class="p-2.5 font-mono">{{ lr.start_date }} — {{ lr.end_date }}</td>
             <td class="p-2.5 font-bold">{{ lr.days_count }}</td>
             <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if lr.status == 'approved' %}bg-emerald-50 text-emerald-700{% elif lr.status == 'pending' %}bg-amber-50 text-amber-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ lr.get_status_display }}</span></td>
@@ -1320,7 +1324,7 @@ function openEmpAttCorrectModal(actionUrl, workDate, ci, co, statusVal) {
 </div>
 {% endif %}
 
-{% if can_correct_attendance %}
+{% if can_delete_attendance %}
 <div id="empAttDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
   <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
     <div class="flex items-center justify-between border-b pb-2.5">
