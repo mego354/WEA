@@ -153,20 +153,10 @@
           <label class="mat-like-label">السنة</label>
           <input type="number" name="year" value="{{ year|unlocalize }}" class="mat-like-control" dir="ltr">
         </div>
-        <div>
-          <label class="mat-like-label">الموظف</label>
-          <select name="employee" data-smart-select="true" class="mat-like-control">
-            <option value="">كل الموظفين</option>
-            {% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">نوع الإجازة</label>
-          <select name="leave_type" class="mat-like-control">
-            <option value="">كل الأنواع</option>
-            {% for lt in leave_types %}<option value="{{ lt.id }}" {% if selected_leave_type == lt.id|stringformat:'s' %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}
-          </select>
-        </div>
+        {% make_choice_options emp_options selected_emp_ids as lbal_emp_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_lbal_emp' field_name='employee' label='الموظف (اختيار متعدد)' options=lbal_emp_ms.options selected_items=lbal_emp_ms.selected_items selected_values=selected_emp_ids placeholder='كل الموظفين...' %}
+        {% make_choice_options lt_options selected_lt_ids as lbal_lt_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_lbal_type' field_name='leave_type' label='نوع الإجازة (اختيار متعدد)' options=lbal_lt_ms.options selected_items=lbal_lt_ms.selected_items selected_values=selected_lt_ids placeholder='كل الأنواع...' %}
       </div>
       <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
         <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">تطبيق الفلتر</button>

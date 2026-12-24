@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load erp_tags %}
 
 {% block title %}مركز الإشعارات{% endblock %}
 
@@ -42,39 +43,36 @@
     <div id="testPushResultBox" class="hidden rounded-2xl border p-3.5 text-xs font-bold"></div>
 
     <!-- Filters Bar -->
-    <div class="bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-2xs flex flex-col sm:flex-row sm:flex-wrap sm:items-center gap-2.5">
+    <div class="bg-white rounded-2xl border border-slate-200/90 p-3.5 shadow-2xs flex flex-col gap-3">
         <div class="flex flex-wrap items-center gap-2">
-            <a href="{% url 'notifications_inbox' %}?{% if filter_module %}module={{ filter_module }}{% endif %}{% if filter_severity %}{% if filter_module %}&{% endif %}severity={{ filter_severity }}{% endif %}"
+            <a href="{% url_replace read='all' page=None %}"
                class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors min-h-[36px] inline-flex items-center {% if filter_read == 'all' %}bg-brand-500 text-white{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">
                 الكل
             </a>
-            <a href="{% url 'notifications_inbox' %}?read=unread{% if filter_module %}&module={{ filter_module }}{% endif %}{% if filter_severity %}&severity={{ filter_severity }}{% endif %}"
+            <a href="{% url_replace read='unread' page=None %}"
                class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors min-h-[36px] inline-flex items-center {% if filter_read == 'unread' %}bg-brand-500 text-white{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">
                 غير مقروء ({{ unread_count }})
             </a>
-            <a href="{% url 'notifications_inbox' %}?read=read{% if filter_module %}&module={{ filter_module }}{% endif %}{% if filter_severity %}&severity={{ filter_severity }}{% endif %}"
+            <a href="{% url_replace read='read' page=None %}"
                class="px-3.5 py-1.5 rounded-xl text-xs font-bold transition-colors min-h-[36px] inline-flex items-center {% if filter_read == 'read' %}bg-brand-500 text-white{% else %}bg-slate-100 text-slate-600 hover:bg-slate-200{% endif %}">
                 مقروء
             </a>
         </div>
 
-        <form method="GET" class="w-full sm:w-auto sm:mr-auto grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
+        <form method="GET" class="grid grid-cols-1 sm:grid-cols-12 items-end gap-2.5 text-xs">
             {% if filter_read != 'all' %}<input type="hidden" name="read" value="{{ filter_read }}">{% endif %}
-            <select name="module" onchange="this.form.submit()"
-                    class="w-full sm:w-auto px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500 min-h-[38px]">
-                <option value="">جميع الأقسام</option>
-                {% for mod_key, meta in modules_meta.items %}
-                <option value="{{ mod_key }}" {% if filter_module == mod_key %}selected{% endif %}>{{ meta.name_ar }}</option>
-                {% endfor %}
-            </select>
-            <select name="severity" onchange="this.form.submit()"
-                    class="w-full sm:w-auto px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-brand-500 min-h-[38px]">
-                <option value="">كل المستويات</option>
-                <option value="info" {% if filter_severity == 'info' %}selected{% endif %}>معلومات</option>
-                <option value="success" {% if filter_severity == 'success' %}selected{% endif %}>نجاح</option>
-                <option value="warning" {% if filter_severity == 'warning' %}selected{% endif %}>تنبيه</option>
-                <option value="danger" {% if filter_severity == 'danger' %}selected{% endif %}>عاجل</option>
-            </select>
+            <div class="sm:col-span-5">
+                {% include 'components/choice_multiselect.html' with component_id='notif_module' field_name='module' label='الأقسام (اختيار متعدد)' options=module_options selected_items=selected_module_items selected_values=selected_modules placeholder='جميع الأقسام...' %}
+            </div>
+            <div class="sm:col-span-4">
+                {% include 'components/choice_multiselect.html' with component_id='notif_severity' field_name='severity' label='مستوى الأهمية (اختيار متعدد)' options=severity_options selected_items=selected_severity_items selected_values=selected_severities placeholder='كل المستويات...' %}
+            </div>
+            <div class="sm:col-span-3 flex items-center gap-2">
+                <button type="submit" class="flex-1 px-3.5 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl min-h-[38px] transition-colors">تطبيق</button>
+                {% if selected_modules or selected_severities %}
+                <a href="{% url 'notifications_inbox' %}{% if filter_read != 'all' %}?read={{ filter_read }}{% endif %}" class="px-3 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl min-h-[38px] inline-flex items-center">مسح</a>
+                {% endif %}
+            </div>
         </form>
     </div>
 

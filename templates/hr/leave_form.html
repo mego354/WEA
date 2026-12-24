@@ -2,7 +2,6 @@
 
 {% block title %}{% if is_edit %}تعديل طلب إجازة {{ lr.request_number }}{% else %}طلب إجازة جديد{% endif %}{% endblock %}
 
-
 {% block content %}
 <div class="max-w-2xl mx-auto space-y-5">
   <div class="flex items-center gap-3 pb-4 border-b border-slate-200">
@@ -11,7 +10,7 @@
     </a>
     <div>
       <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">{% if is_edit %}تعديل طلب إجازة {{ lr.request_number }}{% else %}تقديم طلب إجازة جديد{% endif %}</h1>
-      <p class="text-xs sm:text-sm text-slate-500 mt-0.5">يتم استبعاد أيام الجمعة والسبت والعطلات الرسمية تلقائياً من حساب المدة</p>
+      <p class="text-xs sm:text-sm text-slate-500 mt-0.5">يتم استبعاد أيام العطلة الأسبوعية ({{ weekend_days_label|default:'الجمعة والسبت' }}) والعطلات الرسمية تلقائياً وفق إعدادات الموارد البشرية</p>
     </div>
   </div>
 
@@ -32,7 +31,7 @@
         <select name="employee" id="leaveEmpSelect" onchange="refreshLeavePreview()" data-smart-select="true" data-search-placeholder="ابحث عن الموظف..." class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
           <option value="{% if request.user.employee_profile %}{{ request.user.employee_profile.pk }}{% endif %}">ملفي الشخصي</option>
           {% for e in employees %}
-          <option value="{{ e.id }}" {% if preselected_employee == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }} ({{ e.employee_code }})</option>
+          <option value="{{ e.id }}" {% if form_data and form_data.employee == e.id|stringformat:'s' %}selected{% elif not form_data and preselected_employee == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }} ({{ e.employee_code }})</option>
           {% endfor %}
         </select>
       </div>
@@ -42,7 +41,13 @@
         <label class="block text-xs font-bold text-slate-700 mb-1.5">نوع الإجازة <span class="text-rose-500">*</span></label>
         <select name="leave_type" id="leaveTypeSelect" required onchange="refreshLeavePreview()" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
           {% for lt in leave_types %}
-          <option value="{{ lt.id }}" {% if lr and lr.leave_type_id == lt.id %}selected{% endif %}>{{ lt.name }}{% if lt.requires_attachment %} (يتطلب مرفق){% endif %}</option>
+          <option value="{{ lt.id }}"
+                  data-allow-half="{{ lt.allow_half_day|yesno:'1,0' }}"
+                  data-req-att="{{ lt.requires_attachment|yesno:'1,0' }}"
+                  data-req-reason="{{ lt.requires_reason|yesno:'1,0' }}"
+                  {% if form_data %}{% if form_data.leave_type == lt.id|stringformat:'s' %}selected{% endif %}{% elif lr and lr.leave_type_id == lt.id %}selected{% endif %}>
+            {{ lt.name }}{% if lt.requires_attachment %} (يتطلب مرفق){% endif %}{% if lt.is_paid and lt.paid_percentage < 100 %} ({{ lt.paid_percentage|floatformat:0 }}% أجر){% endif %}
+          </option>
           {% endfor %}
         </select>
       </div>
@@ -50,39 +55,54 @@
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">من تاريخ <span class="text-rose-500">*</span></label>
-          <input type="date" name="start_date" id="leaveStartDate" value="{% if lr %}{{ lr.start_date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" onchange="syncHalfDayDates(); refreshLeavePreview();" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+          <input type="date" name="start_date" id="leaveStartDate" value="{% if form_data %}{{ form_data.start_date|default:'' }}{% elif lr %}{{ lr.start_date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" onchange="syncHalfDayDates(); refreshLeavePreview();" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">إلى تاريخ <span class="text-rose-500">*</span></label>
-          <input type="date" name="end_date" id="leaveEndDate" value="{% if lr %}{{ lr.end_date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" onchange="refreshLeavePreview()" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+          <input type="date" name="end_date" id="leaveEndDate" value="{% if form_data %}{{ form_data.end_date|default:'' }}{% elif lr %}{{ lr.end_date|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" onchange="refreshLeavePreview()" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
         </div>
       </div>
 
-      <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+      <div id="halfDaySection" class="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
         <label class="inline-flex items-center gap-2 text-xs font-bold text-slate-800 cursor-pointer">
-          <input type="checkbox" name="is_half_day" id="leaveHalfDayCb" {% if lr and lr.is_half_day %}checked{% endif %} onchange="toggleHalfDayUI(); refreshLeavePreview();" class="rounded border-slate-300 text-brand-600 focus:ring-brand-500">
+          <input type="checkbox" name="is_half_day" id="leaveHalfDayCb" {% if form_data %}{% if form_data.is_half_day %}checked{% endif %}{% elif lr and lr.is_half_day %}checked{% endif %} onchange="toggleHalfDayUI(); refreshLeavePreview();" class="rounded border-slate-300 text-brand-600 focus:ring-brand-500">
           <span>إجازة نصف يوم (0.5 يوم عمل ليوم واحد فقط)</span>
         </label>
-        <div id="halfDayPeriodWrap" class="{% if not lr or not lr.is_half_day %}hidden{% endif %}">
+        <div id="halfDayDisabledHint" class="hidden text-[11px] text-amber-700 font-medium">نوع الإجازة المختار لا يسمح بإجازة نصف يوم وفق الإعدادات.</div>
+        <div id="halfDayPeriodWrap" class="{% if form_data %}{% if not form_data.is_half_day %}hidden{% endif %}{% elif not lr or not lr.is_half_day %}hidden{% endif %}">
           <label class="block text-[11px] font-bold text-slate-600 mb-1">فترة نصف اليوم <span class="text-rose-500">*</span></label>
           <select name="half_day_period" id="leaveHalfDayPeriod" onchange="refreshLeavePreview()" class="w-full px-3 py-2 bg-white border border-slate-200 rounded-xl text-xs font-medium">
-            <option value="first_half" {% if lr and lr.half_day_period == 'first_half' %}selected{% endif %}>النصف الأول من اليوم</option>
-            <option value="second_half" {% if lr and lr.half_day_period == 'second_half' %}selected{% endif %}>النصف الثاني من اليوم</option>
+            <option value="first_half" {% if form_data %}{% if form_data.half_day_period == 'first_half' %}selected{% endif %}{% elif lr and lr.half_day_period == 'first_half' %}selected{% endif %}>النصف الأول من اليوم</option>
+            <option value="second_half" {% if form_data %}{% if form_data.half_day_period == 'second_half' %}selected{% endif %}{% elif lr and lr.half_day_period == 'second_half' %}selected{% endif %}>النصف الثاني من اليوم</option>
           </select>
         </div>
       </div>
 
-      <div id="leavePreviewBox" class="hidden p-3.5 rounded-xl border text-xs space-y-1"></div>
+      <div id="leavePreviewBox" class="hidden p-3.5 rounded-xl border text-xs space-y-1.5"></div>
+      <div id="leaveWarningsBox" class="hidden p-3 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-xs space-y-1"></div>
 
       <div>
-        <label class="block text-xs font-bold text-slate-700 mb-1.5">السبب / الملاحظات</label>
-        <textarea name="reason" rows="3" placeholder="اكتب سبب الإجازة..." class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">{{ lr.reason|default:'' }}</textarea>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">السبب / الملاحظات <span id="reasonRequiredStar" class="text-rose-500 hidden">*</span></label>
+        <textarea name="reason" id="leaveReasonInput" rows="3" placeholder="اكتب سبب الإجازة..." class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">{% if form_data %}{{ form_data.reason|default:'' }}{% else %}{{ lr.reason|default:'' }}{% endif %}</textarea>
       </div>
 
       <div>
-        <label class="block text-xs font-bold text-slate-700 mb-1.5">مرفق طبي / مستند (إن وجد)</label>
-        <input type="file" name="attachment" accept=".jpg,.jpeg,.png,.webp,.pdf" class="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">مرفق طبي / مستند <span id="attachmentRequiredBadge" class="text-rose-600 hidden">(إلزامي لهذه المدة/النوع)</span></label>
+        <input type="file" name="attachment" id="leaveAttachmentInput" accept=".jpg,.jpeg,.png,.webp,.pdf" class="w-full px-3.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
       </div>
+
+      {% if can_override_leave_rules %}
+      <div id="leaveOverrideBox" class="p-3.5 rounded-xl border border-amber-200 bg-amber-50/70 space-y-2.5">
+        <label class="inline-flex items-center gap-2 text-xs font-bold text-amber-900 cursor-pointer">
+          <input type="checkbox" name="override_rules" id="leaveOverrideCb" {% if form_data and form_data.override_rules %}checked{% endif %} onchange="document.getElementById('leaveOverrideReasonWrap').classList.toggle('hidden', !this.checked)" class="rounded border-amber-400 text-amber-600">
+          <span>تجاوز قيود سياسة الإجازات المرنة بصلاحية مصرح بها (hr:leaves/override_rules)</span>
+        </label>
+        <div id="leaveOverrideReasonWrap" class="{% if not form_data or not form_data.override_rules %}hidden{% endif %}">
+          <label class="block text-[11px] font-bold text-amber-900 mb-1">سبب التجاوز <span class="text-rose-600">*</span> (يُحفظ في سجل التدقيق)</label>
+          <textarea name="override_reason" rows="2" placeholder="اذكر المبرر الإداري لتجاوز قيد الإجازة..." class="w-full px-3 py-2 bg-white border border-amber-300 rounded-xl text-xs text-slate-800">{% if form_data %}{{ form_data.override_reason|default:'' }}{% else %}{{ lr.override_reason|default:'' }}{% endif %}</textarea>
+        </div>
+      </div>
+      {% endif %}
 
       <div class="pt-4 flex items-center justify-end gap-3 border-t border-slate-100">
         <a href="{% if next_url %}{{ next_url }}{% else %}{% url 'hr_leaves_list' %}{% endif %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl transition-colors">إلغاء</a>
@@ -112,6 +132,17 @@ function syncHalfDayDates() {
   const e = document.getElementById('leaveEndDate');
   if (cb && cb.checked && s && e && s.value) e.value = s.value;
 }
+function applyLeavePolicyIndicators(d) {
+  const halfCb = document.getElementById('leaveHalfDayCb');
+  const halfHint = document.getElementById('halfDayDisabledHint');
+  const reasonStar = document.getElementById('reasonRequiredStar');
+  const attBadge = document.getElementById('attachmentRequiredBadge');
+  if (halfCb && halfHint && typeof d.allow_half_day === 'boolean') {
+    halfHint.classList.toggle('hidden', d.allow_half_day);
+  }
+  if (reasonStar) reasonStar.classList.toggle('hidden', !d.requires_reason);
+  if (attBadge) attBadge.classList.toggle('hidden', !d.requires_attachment);
+}
 function refreshLeavePreview() {
   const emp = document.getElementById('leaveEmpSelect')?.value;
   const lt = document.getElementById('leaveTypeSelect')?.value;
@@ -120,11 +151,22 @@ function refreshLeavePreview() {
   const isHalf = document.getElementById('leaveHalfDayCb')?.checked ? '1' : '0';
   const halfPeriod = document.getElementById('leaveHalfDayPeriod')?.value || '';
   const box = document.getElementById('leavePreviewBox');
+  const warnBox = document.getElementById('leaveWarningsBox');
   if (!emp || !lt || !s || !e || !box) return;
   const ex = '{% if lr %}{{ lr.pk }}{% endif %}';
-  fetch(`{% url 'hr_leave_preview_api' %}?employee=${emp}&leave_type=${lt}&start_date=${s}&end_date=${e}&is_half_day=${isHalf}&half_day_period=${halfPeriod}&exclude_id=${ex}`, { headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Skip-Global-Loader': '1' } })
+  const params = new URLSearchParams({
+    employee: emp,
+    leave_type: lt,
+    start_date: s,
+    end_date: e,
+    is_half_day: isHalf,
+    half_day_period: halfPeriod,
+    exclude_id: ex
+  });
+  fetch(`{% url 'hr_leave_preview_api' %}?${params.toString()}`, { headers: { 'X-Requested-With': 'XMLHttpRequest', 'X-Skip-Global-Loader': '1' } })
     .then(r => r.json())
     .then(d => {
+      applyLeavePolicyIndicators(d);
       box.classList.remove('hidden');
       box.replaceChildren();
       if (d.valid) {
@@ -133,7 +175,7 @@ function refreshLeavePreview() {
         const l1 = document.createElement('strong');
         l1.textContent = 'أيام العمل المحتسبة: ';
         const l2 = document.createElement('strong');
-        l2.textContent = 'الرصيد المتبقي: ';
+        l2.textContent = 'الرصيد المتاح: ';
         row.append(l1, document.createTextNode(`${d.days_count} يوم • `), l2, document.createTextNode(`${d.remaining_days} يوم`));
         box.appendChild(row);
       } else {
@@ -147,7 +189,25 @@ function refreshLeavePreview() {
         });
         box.appendChild(errWrap);
       }
+      if (warnBox) {
+        warnBox.replaceChildren();
+        const warns = Array.isArray(d.warnings) ? d.warnings : [];
+        if (warns.length) {
+          warns.forEach(w => {
+            const line = document.createElement('div');
+            line.textContent = '• ' + w;
+            warnBox.appendChild(line);
+          });
+          warnBox.classList.remove('hidden');
+        } else {
+          warnBox.classList.add('hidden');
+        }
+      }
     }).catch(() => {});
 }
+document.addEventListener('DOMContentLoaded', function() {
+  toggleHalfDayUI();
+  refreshLeavePreview();
+});
 </script>
 {% endblock %}

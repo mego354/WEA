@@ -261,7 +261,7 @@
     {% endif %}
 
     <!-- ROW 3: DAILY VISIT ACTIVITY CHART (ECharts Bundled) -->
-    <div class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-3.5 sm:p-4">
+    <div class="min-w-0 overflow-hidden bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-3.5 sm:p-4">
         <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
             <h2 class="text-xs sm:text-sm font-black text-slate-900 flex items-center gap-1.5">
                 <span class="material-symbols-outlined text-[#27bebe] text-lg">bar_chart</span>
@@ -273,7 +273,7 @@
                 <span class="inline-flex items-center gap-1"><span class="w-2.5 h-2.5 rounded-xs bg-amber-400"></span>مخططة غير مكتملة</span>
             </div>
         </div>
-        <div id="dailyVisitsActivityChart" class="w-full h-[270px] sm:h-[310px]"></div>
+        <div id="dailyVisitsActivityChart" class="w-full h-[270px] sm:h-[310px]" style="touch-action: pan-y;"></div>
     </div>
 
     <!-- ROW 4: VISITED VS UNVISITED ACCOUNTS & UNSUCCESSFUL VISITS DRILL-DOWN (AJAX Paginated) -->
@@ -337,7 +337,7 @@
                         <th class="py-2.5 px-3 text-center" data-col="status" data-col-label="الحالة">الحالة</th>
                         <th class="py-2.5 px-3" data-col="area" data-col-label="المحافظة">المحافظة</th>
                         <th class="py-2.5 px-3" data-col="brick" data-col-label="الخط الجغرافي">الخط</th>
-                        <th class="py-2.5 px-3" data-col="rep" data-col-label="المندوب">المندوب</th>
+                        <th class="py-2.5 px-3" data-col="rep" data-col-label="مسؤول">مسؤول</th>
                         <th class="py-2.5 px-3 text-center" data-col="completed_visits" data-col-label="مكتملة بالفترة">مكتملة بالفترة</th>
                         <th class="py-2.5 px-3 text-center" data-col="incomplete_planned" data-col-label="مخطط غير مكتمل">مخطط غير مكتمل</th>
                         <th class="py-2.5 px-3 text-center" data-col="last_visit" data-col-label="آخر زيارة">آخر زيارة</th>
@@ -358,7 +358,7 @@
                         </td>
                         <td data-col="area" class="py-2.5 px-3 text-slate-600">{{ c.area_name }}</td>
                         <td data-col="brick" class="py-2.5 px-3 text-slate-600">{{ c.brick_name }}</td>
-                        <td data-col="rep" class="py-2.5 px-3 text-slate-700 font-medium">{{ c.rep_name }}</td>
+                        <td data-col="rep" class="py-2.5 px-3 text-slate-700 font-medium">{{ c.responsible_name }}</td>
                         <td data-col="completed_visits" class="py-2.5 px-3 text-center font-mono font-black {% if c.completed_visits > 0 %}text-emerald-700{% else %}text-slate-400{% endif %}">{{ c.completed_visits }}</td>
                         <td data-col="incomplete_planned" class="py-2.5 px-3 text-center font-mono font-bold {% if c.incomplete_planned > 0 %}text-amber-600{% else %}text-slate-400{% endif %}">{{ c.incomplete_planned }}</td>
                         <td data-col="last_visit" class="py-2.5 px-3 text-center font-mono text-slate-500">{{ c.last_visit_date }}</td>
@@ -379,6 +379,7 @@
                         <th class="py-2.5 px-3 text-center">نوع الحساب</th>
                         <th class="py-2.5 px-3">المحافظة / الخط</th>
                         <th class="py-2.5 px-3">المندوب</th>
+                        <th class="py-2.5 px-3">مسؤول</th>
                         <th class="py-2.5 px-3">القالب</th>
                         <th class="py-2.5 px-3 text-center">النوع</th>
                         <th class="py-2.5 px-3 text-center">المدة (د)</th>
@@ -401,6 +402,7 @@
                         <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[11px]">{{ v.account_type }}</span></td>
                         <td class="py-2.5 px-3 text-slate-600">{{ v.area_name }} / {{ v.brick_name }}</td>
                         <td class="py-2.5 px-3 text-slate-700 font-medium">{{ v.rep_name }}</td>
+                        <td class="py-2.5 px-3 text-slate-700 font-medium">{{ v.responsible_name }}</td>
                         <td class="py-2.5 px-3 text-slate-600">{{ v.template_name }}</td>
                         <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700">{{ v.is_planned }}</span></td>
                         <td class="py-2.5 px-3 text-center font-mono text-slate-600">{{ v.duration_mins }}</td>
@@ -408,7 +410,7 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="9" class="py-8 text-center text-slate-400 font-semibold">لا توجد زيارات منتهية غير ناجحة خلال الفترة والفلاتر المحددة.</td>
+                        <td colspan="10" class="py-8 text-center text-slate-400 font-semibold">لا توجد زيارات منتهية غير ناجحة خلال الفترة والفلاتر المحددة.</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -649,27 +651,15 @@
             {% include 'components/choice_multiselect.html' with component_id='perf_brick' field_name='brick' label='الخط الجغرافي (Brick)' placeholder='كافة الخطوط...' options=brick_options selected_items=selected_brick_items selected_values=selected_brick_id_strs %}
         </div>
 
-        <!-- Account-Type Group -->
+        <!-- Account-Type Group (Multi-select) -->
         <div>
-            <label class="block font-bold text-slate-700 mb-1">مجموعة أنواع الحسابات</label>
-            <select name="group" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
-                <option value="">كافة المجموعات</option>
-                {% for g in active_groups %}
-                <option value="{{ g.id }}" {% if selected_group_code == g.id|stringformat:'s' %}selected{% endif %}>{{ g.name }}</option>
-                {% endfor %}
-                <option value="unclassified" {% if selected_group_code == 'unclassified' %}selected{% endif %}>أنواع أخرى غير مصنفة</option>
-            </select>
+            {% make_choice_options group_options selected_group_codes as perf_grp_ms %}
+            {% include 'components/choice_multiselect.html' with component_id='perf_group' field_name='group' label='مجموعات أنواع الحسابات (اختيار متعدد)' options=perf_grp_ms.options selected_items=perf_grp_ms.selected_items selected_values=selected_group_codes placeholder='كافة المجموعات...' %}
         </div>
 
-        <!-- Individual Account Type -->
+        <!-- Individual Account Type (Multi-select) -->
         <div>
-            <label class="block font-bold text-slate-700 mb-1">نوع الحساب المحدد</label>
-            <select name="account_type" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
-                <option value="">كافة الأنواع</option>
-                {% for at in available_account_types %}
-                <option value="{{ at }}" {% if at in selected_account_types %}selected{% endif %}>{{ at }}</option>
-                {% endfor %}
-            </select>
+            {% include 'components/account_type_multiselect.html' with component_id='perf_acct_type' field_name='account_type' available_account_types=available_account_types selected_account_types=selected_account_types label='أنواع الحسابات المحددة (اختيار متعدد)' %}
         </div>
 
         <!-- Account Status -->
@@ -731,7 +721,7 @@
             {% for rid in selected_rep_ids %}<input type="hidden" name="rep" value="{{ rid }}">{% endfor %}
             {% for aid in selected_area_ids %}<input type="hidden" name="area" value="{{ aid }}">{% endfor %}
             {% for bid in selected_brick_ids %}<input type="hidden" name="brick" value="{{ bid }}">{% endfor %}
-            {% if selected_group_code %}<input type="hidden" name="group" value="{{ selected_group_code }}">{% endif %}
+            {% for gcode in selected_group_codes %}<input type="hidden" name="group" value="{{ gcode }}">{% endfor %}
             {% for at in selected_account_types %}<input type="hidden" name="account_type" value="{{ at }}">{% endfor %}
             <input type="hidden" name="account_status" value="{{ selected_account_status }}">
             {% if selected_contact %}<input type="hidden" name="contact_id" value="{{ selected_contact.id }}">{% endif %}
@@ -841,6 +831,7 @@
 
 <!-- Bundled Apache ECharts (No External CDN Dependency) -->
 <script src="{% static 'libs/echarts.min.js' %}"></script>
+<script src="{% static 'js/erp_charts.js' %}"></script>
 {{ chart_payload_json|default:"{}"|safe_json_script:"performance-chart-payload-data" }}
 <script>
     const CHART_PAYLOAD = JSON.parse(document.getElementById('performance-chart-payload-data')?.textContent || '{}');
@@ -858,91 +849,90 @@
     // 1. ECharts Daily Activity Chart
     function initDailyActivityChart() {
         const el = document.getElementById('dailyVisitsActivityChart');
-        if (!el || typeof echarts === 'undefined') return;
+        if (!el || typeof echarts === 'undefined' || !window.ERPCharts) return;
         const series = CHART_PAYLOAD.daily_series || [];
         if (!series.length) {
             el.innerHTML = '<div class="h-full flex items-center justify-center text-xs text-slate-400">لا توجد بيانات زيارات لهذه الفترة</div>';
             return;
         }
-        const chart = echarts.init(el);
         const dates = series.map(d => d.label);
         const fullDates = series.map(d => `${d.weekday_ar} ${d.date}`);
         const plannedDone = series.map(d => d.planned_completed);
         const unplannedDone = series.map(d => d.unplanned_completed);
         const plannedInc = series.map(d => d.planned_incomplete);
         const avgVal = Number(CHART_PAYLOAD.avg_working_day || 0);
-        const needZoom = series.length > 40;
 
-        chart.setOption({
-            textStyle: { fontFamily: 'Cairo, sans-serif' },
-            tooltip: {
-                trigger: 'axis',
-                axisPointer: { type: 'shadow' },
-                formatter: function(params) {
-                    if (!params || !params.length) return '';
-                    const idx = params[0].dataIndex;
-                    const item = series[idx];
-                    let html = `<div style="direction:rtl;text-align:right;font-family:Cairo;font-size:12px;">
-                        <div style="font-weight:800;margin-bottom:4px;color:#0f172a;">${fullDates[idx]}</div>`;
-                    params.forEach(p => {
-                        html += `<div>${p.marker} ${p.seriesName}: <b>${p.value}</b></div>`;
-                    });
-                    html += `<div style="border-top:1px solid #e2e8f0;margin-top:4px;padding-top:3px;font-weight:700;">إجمالي المكتملة: ${item.total_completed}</div></div>`;
-                    return html;
-                }
-            },
-            grid: { left: 16, right: 20, top: 20, bottom: needZoom ? 58 : 28, containLabel: true },
-            dataZoom: needZoom ? [
-                { type: 'inside', start: Math.max(0, 100 - Math.round((31 / series.length) * 100)), end: 100 },
-                { type: 'slider', height: 18, bottom: 6 }
-            ] : [],
-            xAxis: {
-                type: 'category',
-                data: dates,
-                axisLabel: { fontSize: 10, color: '#64748b', rotate: series.length > 18 ? 35 : 0 },
-                axisLine: { lineStyle: { color: '#e2e8f0' } }
-            },
-            yAxis: {
-                type: 'value',
-                minInterval: 1,
-                splitLine: { lineStyle: { color: '#f1f5f9' } },
-                axisLabel: { fontSize: 10, color: '#64748b' }
-            },
-            series: [
-                {
-                    name: 'مخططة مكتملة',
-                    type: 'bar',
-                    stack: 'completed',
-                    barMaxWidth: series.length === 1 ? 48 : 22,
-                    itemStyle: { color: '#27bebe', borderRadius: [0, 0, 2, 2] },
-                    data: plannedDone,
-                    markLine: avgVal > 0 && series.length > 1 ? {
-                        silent: true,
-                        symbol: 'none',
-                        lineStyle: { type: 'dashed', color: '#0f766e', width: 1.5 },
-                        label: { formatter: `المتوسط: ${avgVal}`, fontSize: 10, color: '#0f766e', position: 'insideEndTop' },
-                        data: [{ yAxis: avgVal }]
-                    } : undefined
+        window.ERPCharts.mount(el, function (width, isMobile) {
+            const needZoom = series.length > (isMobile ? 20 : 40);
+            return {
+                textStyle: { fontFamily: 'Cairo, sans-serif' },
+                tooltip: {
+                    trigger: 'axis',
+                    confine: true,
+                    axisPointer: { type: 'shadow' },
+                    formatter: function(params) {
+                        if (!params || !params.length) return '';
+                        const idx = params[0].dataIndex;
+                        const item = series[idx];
+                        let html = `<div style="direction:rtl;text-align:right;font-family:Cairo;font-size:12px;">
+                            <div style="font-weight:800;margin-bottom:4px;color:#0f172a;">${fullDates[idx]}</div>`;
+                        params.forEach(p => {
+                            html += `<div>${p.marker} ${p.seriesName}: <b>${p.value}</b></div>`;
+                        });
+                        html += `<div style="border-top:1px solid #e2e8f0;margin-top:4px;padding-top:3px;font-weight:700;">إجمالي المكتملة: ${item.total_completed}</div></div>`;
+                        return html;
+                    }
                 },
-                {
-                    name: 'غير مخططة مكتملة',
-                    type: 'bar',
-                    stack: 'completed',
-                    barMaxWidth: series.length === 1 ? 48 : 22,
-                    itemStyle: { color: '#6366f1', borderRadius: [4, 4, 0, 0] },
-                    data: unplannedDone
+                grid: { left: isMobile ? 8 : 16, right: isMobile ? 10 : 20, top: 20, bottom: needZoom ? 58 : 28, containLabel: true },
+                dataZoom: needZoom ? [
+                    { type: 'slider', height: 18, bottom: 6, start: Math.max(0, 100 - Math.round(((isMobile ? 14 : 31) / series.length) * 100)), end: 100 }
+                ] : [],
+                xAxis: {
+                    type: 'category',
+                    data: dates,
+                    axisLabel: { fontSize: isMobile ? 9 : 10, color: '#64748b', rotate: series.length > (isMobile ? 10 : 18) ? 35 : 0, hideOverlap: true },
+                    axisLine: { lineStyle: { color: '#e2e8f0' } }
                 },
-                {
-                    name: 'مخططة غير مكتملة',
-                    type: 'bar',
-                    barMaxWidth: series.length === 1 ? 48 : 16,
-                    itemStyle: { color: '#fbbf24', borderRadius: [4, 4, 0, 0] },
-                    data: plannedInc
-                }
-            ]
+                yAxis: {
+                    type: 'value',
+                    minInterval: 1,
+                    splitLine: { lineStyle: { color: '#f1f5f9' } },
+                    axisLabel: { fontSize: isMobile ? 9 : 10, color: '#64748b' }
+                },
+                series: [
+                    {
+                        name: 'مخططة مكتملة',
+                        type: 'bar',
+                        stack: 'completed',
+                        barMaxWidth: series.length === 1 ? 48 : 22,
+                        itemStyle: { color: '#27bebe', borderRadius: [0, 0, 2, 2] },
+                        data: plannedDone,
+                        markLine: avgVal > 0 && series.length > 1 ? {
+                            silent: true,
+                            symbol: 'none',
+                            lineStyle: { type: 'dashed', color: '#0f766e', width: 1.5 },
+                            label: { formatter: `المتوسط: ${avgVal}`, fontSize: 10, color: '#0f766e', position: 'insideEndTop' },
+                            data: [{ yAxis: avgVal }]
+                        } : undefined
+                    },
+                    {
+                        name: 'غير مخططة مكتملة',
+                        type: 'bar',
+                        stack: 'completed',
+                        barMaxWidth: series.length === 1 ? 48 : 22,
+                        itemStyle: { color: '#6366f1', borderRadius: [4, 4, 0, 0] },
+                        data: unplannedDone
+                    },
+                    {
+                        name: 'مخططة غير مكتملة',
+                        type: 'bar',
+                        barMaxWidth: series.length === 1 ? 48 : 16,
+                        itemStyle: { color: '#fbbf24', borderRadius: [4, 4, 0, 0] },
+                        data: plannedInc
+                    }
+                ]
+            };
         });
-
-        window.addEventListener('resize', () => chart.resize());
     }
 
     // 2. AJAX Accounts & Unsuccessful Visits Drill-Down
@@ -1019,7 +1009,7 @@
                 accState.numPages = res.num_pages;
                 if (isUnsucc) {
                     if (!res.rows || !res.rows.length) {
-                        tbody.innerHTML = '<tr><td colspan="9" class="py-8 text-center text-slate-400 font-semibold">لا توجد زيارات منتهية غير ناجحة خلال الفترة والفلاتر المحددة.</td></tr>';
+                        tbody.innerHTML = '<tr><td colspan="10" class="py-8 text-center text-slate-400 font-semibold">لا توجد زيارات منتهية غير ناجحة خلال الفترة والفلاتر المحددة.</td></tr>';
                     } else {
                         tbody.innerHTML = res.rows.map(v => {
                             const contactLink = v.contact_url
@@ -1037,6 +1027,7 @@
                                 <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold text-[11px]">${_esc(v.account_type)}</span></td>
                                 <td class="py-2.5 px-3 text-slate-600">${_esc(v.area_name)} / ${_esc(v.brick_name)}</td>
                                 <td class="py-2.5 px-3 text-slate-700 font-medium">${_esc(v.rep_name)}</td>
+                                <td class="py-2.5 px-3 text-slate-700 font-medium">${_esc(v.responsible_name || '—')}</td>
                                 <td class="py-2.5 px-3 text-slate-600">${_esc(v.template_name)}</td>
                                 <td class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700">${_esc(v.is_planned)}</span></td>
                                 <td class="py-2.5 px-3 text-center font-mono text-slate-600">${_esc(v.duration_mins)}</td>
@@ -1062,7 +1053,7 @@
                                 <td data-col="status" class="py-2.5 px-3 text-center"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold ${stCls}">${_esc(c.status_ar)}</span></td>
                                 <td data-col="area" class="py-2.5 px-3 text-slate-600">${_esc(c.area_name)}</td>
                                 <td data-col="brick" class="py-2.5 px-3 text-slate-600">${_esc(c.brick_name)}</td>
-                                <td data-col="rep" class="py-2.5 px-3 text-slate-700 font-medium">${_esc(c.rep_name)}</td>
+                                <td data-col="rep" class="py-2.5 px-3 text-slate-700 font-medium">${_esc(c.responsible_name || c.rep_name || '—')}</td>
                                 <td data-col="completed_visits" class="py-2.5 px-3 text-center font-mono font-black ${vCls}">${c.completed_visits}</td>
                                 <td data-col="incomplete_planned" class="py-2.5 px-3 text-center font-mono font-bold ${pCls}">${c.incomplete_planned}</td>
                                 <td data-col="last_visit" class="py-2.5 px-3 text-center font-mono text-slate-500">${_esc(c.last_visit_date)}</td>

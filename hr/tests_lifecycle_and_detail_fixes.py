@@ -86,12 +86,15 @@ class HRLifecycleAndEmployeeDetailFixesTests(TestCase):
         self.assertEqual(adv.remaining_amount, Decimal('4000.00'))
         self.assertEqual(adv.installments_count, 4)
 
-        # Disburse -> now immutable
+        # Disburse -> editable ONLY with hr:advances/edit (net-delta vault adjustment);
+        # still rejects reducing amount below repaid_amount or unauthorized edits
         EmployeeAdvanceService.approve_and_disburse(adv, vault=self.vault, actor=self.admin)
         adv.refresh_from_db()
-        self.assertFalse(EmployeeAdvanceService.can_edit_advance(adv, self.admin))
-        with self.assertRaises(ValidationError):
-            EmployeeAdvanceService.update_advance(adv, amount=Decimal('2000.00'), actor=self.admin)
+        self.assertTrue(EmployeeAdvanceService.can_edit_advance(adv, self.admin))
+        EmployeeAdvanceService.update_advance(adv, amount=Decimal('2000.00'), actor=self.admin)
+        adv.refresh_from_db()
+        self.assertEqual(adv.amount, Decimal('2000.00'))
+        self.assertEqual(adv.remaining_amount, Decimal('2000.00'))
 
     def test_approved_payroll_only_advance_edit_rebuilds_and_syncs_old_and_new_draft_runs(self):
         adv = EmployeeAdvanceService.create_advance(
@@ -125,11 +128,14 @@ class HRLifecycleAndEmployeeDetailFixesTests(TestCase):
         self.assertEqual(run_may.entries.get(employee=self.emp).advance_deduction, Decimal('1500.00'))
         self.assertEqual(run_jun.entries.get(employee=self.emp).advance_deduction, Decimal('1500.00'))
 
-        # Approve May run -> advance becomes partially_repaid and immutable
+        # Approve May run -> advance becomes partially_repaid; SuperAdmin with hr:advances/edit
+        # may still edit remaining obligation >= repaid_amount, while lowering below repaid fails
         PayrollService.approve_payroll_run(run_may, actor=self.admin)
         adv.refresh_from_db()
         self.assertEqual(adv.status, 'partially_repaid')
-        self.assertFalse(EmployeeAdvanceService.can_edit_advance(adv, self.admin))
+        self.assertTrue(EmployeeAdvanceService.can_edit_advance(adv, self.admin))
+        with self.assertRaises(ValidationError):
+            EmployeeAdvanceService.update_advance(adv, amount=Decimal('1000.00'), actor=self.admin)
 
     def test_approved_adjustment_edit_cross_month_syncs_draft_runs_and_blocks_applied(self):
         run_apr = PayrollService.generate_payroll_run(year=2027, month=4, actor=self.admin)

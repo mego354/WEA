@@ -329,17 +329,28 @@ def get_contact_visits_page(
     qs = get_scoped_queryset(Visit.objects.filter(contact=contact), user, 'visit')
     qs = apply_visits_ordering(qs)
 
-    if status and status in ('planned', 'started', 'finished', 'cancelled'):
-        qs = qs.filter(status=status)
-    if approval_status and approval_status in ('pending', 'approved', 'disapproved'):
-        qs = qs.filter(approval_status=approval_status)
-    if outcome:
-        if outcome == 'counted':
-            qs = qs.filter(status='finished', outcome_eligibility='counted')
-        elif outcome == 'unsuccessful':
-            qs = qs.filter(status='finished', outcome_eligibility='unsuccessful')
-        elif outcome == 'unknown':
-            qs = qs.filter(status='finished', outcome_eligibility='unknown')
+    def _norm_list(val, allowed):
+        if not val:
+            return []
+        raw = [val] if isinstance(val, str) else list(val)
+        out = []
+        for item in raw:
+            for part in str(item).split(','):
+                p = part.strip()
+                if p and p in allowed and p not in out:
+                    out.append(p)
+        return out
+
+    status_list = _norm_list(status, {'planned', 'started', 'finished', 'cancelled'})
+    approval_list = _norm_list(approval_status, {'pending', 'approved', 'disapproved'})
+    outcome_list = _norm_list(outcome, {'counted', 'unsuccessful', 'unknown'})
+
+    if status_list:
+        qs = qs.filter(status__in=status_list)
+    if approval_list:
+        qs = qs.filter(approval_status__in=approval_list)
+    if outcome_list:
+        qs = qs.filter(status='finished', outcome_eligibility__in=outcome_list)
     if date_from:
         qs = qs.filter(date__gte=date_from)
     if date_to:

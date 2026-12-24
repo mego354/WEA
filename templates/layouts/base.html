@@ -717,6 +717,12 @@
                         <span>الحضور والانصراف</span>
                     </a>
                     {% endif %}
+                    {% if request.user|has_permission:'hr:meetings/list' or request.user|has_permission:'hr:meetings/manage' or request.user|has_permission:'hr:meetings/checkin' %}
+                    <a href="{% url 'hr_meetings_list' %}" data-erp-nav-item="hr_meetings" {% if active_nav.item == 'hr_meetings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'hr_meetings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
+                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'hr_meetings' %}text-[#27bebe] material-symbols-fill{% endif %}">groups_2</span>
+                        <span>الاجتماعات</span>
+                    </a>
+                    {% endif %}
                     {% if request.user|has_permission:'hr:leaves/list' or request.user|has_permission:'hr:self_service/view' %}
                     <a href="{% url 'hr_leaves_list' %}" data-erp-nav-item="hr_leaves" {% if active_nav.item == 'hr_leaves' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'hr_leaves' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
                         <span class="material-symbols-outlined text-base {% if active_nav.item == 'hr_leaves' %}text-[#27bebe] material-symbols-fill{% endif %}">event_available</span>
@@ -751,12 +757,6 @@
                     <a href="{% url 'hr_company_lists' %}" data-erp-nav-item="hr_company_lists" {% if active_nav.item == 'hr_company_lists' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'hr_company_lists' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
                         <span class="material-symbols-outlined text-base {% if active_nav.item == 'hr_company_lists' %}text-[#27bebe] material-symbols-fill{% endif %}">policy</span>
                         <span>لوائح الشركة</span>
-                    </a>
-                    {% endif %}
-                    {% if request.user|has_permission:'hr:meetings/list' or request.user|has_permission:'hr:meetings/manage' or request.user|has_permission:'hr:meetings/checkin' %}
-                    <a href="{% url 'hr_meetings_list' %}" data-erp-nav-item="hr_meetings" {% if active_nav.item == 'hr_meetings' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-2 text-xs rounded-lg min-h-[38px] transition-colors {% if active_nav.item == 'hr_meetings' %}bg-teal-50 text-[#27bebe] font-bold border-r-2 border-[#27bebe]{% else %}text-slate-600 hover:text-brand-600 hover:bg-slate-50{% endif %}">
-                        <span class="material-symbols-outlined text-base {% if active_nav.item == 'hr_meetings' %}text-[#27bebe] material-symbols-fill{% endif %}">groups_2</span>
-                        <span>الاجتماعات</span>
                     </a>
                     {% endif %}
                 </div>

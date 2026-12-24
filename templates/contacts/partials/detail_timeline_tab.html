@@ -9,26 +9,19 @@
             <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-700">{{ timeline_data.total_count }}</span>
             {% endif %}
         </div>
-        <form method="GET" class="flex flex-wrap items-center gap-2 text-xs">
+        <form method="GET" class="flex flex-wrap items-end gap-2 text-xs">
             <input type="hidden" name="tab" value="timeline">
             <input type="text" name="q" value="{{ request.GET.q|default:'' }}" placeholder="بحث في الأحداث..."
-                   class="px-3 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 min-w-[160px]">
-            <select name="activity_type" class="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700">
-                <option value="all">كل الأنواع</option>
-                <option value="visit" {% if request.GET.activity_type == 'visit' %}selected{% endif %}>الزيارات</option>
-                <option value="order" {% if request.GET.activity_type == 'order' %}selected{% endif %}>الطلبات</option>
-                <option value="sales_return" {% if request.GET.activity_type == 'sales_return' %}selected{% endif %}>مرتجعات البيع</option>
-                <option value="collection" {% if request.GET.activity_type == 'collection' %}selected{% endif %}>التحصيلات</option>
-                <option value="agreement" {% if request.GET.activity_type == 'agreement' %}selected{% endif %}>الاتفاقيات</option>
-                <option value="vendor_payment" {% if request.GET.activity_type == 'vendor_payment' %}selected{% endif %}>مدفوعات الموردين</option>
-                <option value="todo" {% if request.GET.activity_type == 'todo' %}selected{% endif %}>المهام</option>
-                <option value="update" {% if request.GET.activity_type == 'update' %}selected{% endif %}>التحديثات</option>
-            </select>
-            <input type="date" name="date_from" value="{{ request.GET.date_from|default:'' }}" class="px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700">
-            <input type="date" name="date_to" value="{{ request.GET.date_to|default:'' }}" class="px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700">
-            <button type="submit" class="px-3 py-1.5 bg-[#27bebe] hover:bg-[#209e9e] text-white font-bold rounded-lg">تصفية</button>
-            {% if request.GET.q or request.GET.activity_type and request.GET.activity_type != 'all' or request.GET.date_from or request.GET.date_to %}
-            <a href="?tab=timeline" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-lg">إلغاء</a>
+                   class="px-3 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 min-w-[160px] min-h-[38px]">
+            <div class="w-56">
+                {% make_choice_options "visit:الزيارات,order:الطلبات,sales_return:مرتجعات البيع,collection:التحصيلات,agreement:الاتفاقيات,vendor_payment:مدفوعات الموردين,todo:المهام,update:التحديثات" selected_activity_types as tl_type_ms %}
+                {% include 'components/choice_multiselect.html' with component_id='cd_tl_type' field_name='activity_type' label='نوع الحدث' options=tl_type_ms.options selected_items=tl_type_ms.selected_items selected_values=selected_activity_types placeholder='كل الأنواع...' %}
+            </div>
+            <input type="date" name="date_from" value="{{ request.GET.date_from|default:'' }}" class="px-2 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 min-h-[38px]">
+            <input type="date" name="date_to" value="{{ request.GET.date_to|default:'' }}" class="px-2 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 min-h-[38px]">
+            <button type="submit" class="px-3 py-2 bg-[#27bebe] hover:bg-[#209e9e] text-white font-bold rounded-lg min-h-[38px]">تصفية</button>
+            {% if request.GET.q or selected_activity_types or request.GET.date_from or request.GET.date_to %}
+            <a href="?tab=timeline" class="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-lg min-h-[38px] inline-flex items-center">إلغاء</a>
             {% endif %}
         </form>
     </div>

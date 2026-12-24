@@ -34,19 +34,25 @@ def adjustments_list(request):
         request.user, 'employeeadjustment', 'view'
     )
     from master_data.date_filter_utils import resolve_date_range
-    adj_type = request.GET.get('type', '').strip()
-    status = request.GET.get('status', '').strip()
-    emp_id = request.GET.get('employee', '').strip()
+    from master_data.filter_utils import build_active_filters, parse_multi_int, parse_multi_str
+    type_dict = dict(EmployeeAdjustment.TYPE_CHOICES)
+    status_dict = dict(EmployeeAdjustment.STATUS_CHOICES)
+    selected_types = [t for t in parse_multi_str(request.GET, 'type') if t in ('penalty', 'reward', 'allowance')]
+    selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_dict]
+    raw_emp_ids = parse_multi_int(request.GET, 'employee')
+    adj_type = selected_types[0] if len(selected_types) == 1 else ''
+    status = selected_statuses[0] if len(selected_statuses) == 1 else ''
+    emp_id = str(raw_emp_ids[0]) if len(raw_emp_ids) == 1 else ''
     search = request.GET.get('search', '').strip()
     month_str = request.GET.get('month', '').strip()  # Legacy YYYY-MM fallback
     start_dt, end_dt, date_preset, start_str, end_str = resolve_date_range(request, default_preset='all_time')
 
-    if adj_type in ('penalty', 'reward', 'allowance'):
-        qs = qs.filter(adjustment_type=adj_type)
-    if status:
-        qs = qs.filter(status=status)
-    if emp_id.isdigit():
-        qs = qs.filter(employee_id=int(emp_id))
+    if selected_types:
+        qs = qs.filter(adjustment_type__in=selected_types)
+    if selected_statuses:
+        qs = qs.filter(status__in=selected_statuses)
+    if raw_emp_ids:
+        qs = qs.filter(employee_id__in=raw_emp_ids)
     if start_dt or end_dt:
         if start_dt:
             qs = qs.filter(effective_date__gte=start_dt)
@@ -109,20 +115,19 @@ def adjustments_list(request):
             and can_approve
             and in_manage
         )
-    employees = get_scoped_queryset(
+    employees_list = list(get_scoped_queryset(
         Employee.objects.filter(employment_status__in=('active', 'on_leave')).order_by('full_name'),
         request.user, 'employee', 'view'
-    )
-    from master_data.filter_utils import build_active_filters
+    ))
+    emp_map = {e.id: e for e in employees_list}
     adj_extra_chips = []
-    if adj_type:
-        adj_extra_chips.append({'label': 'النوع', 'value': dict(EmployeeAdjustment.TYPE_CHOICES).get(adj_type, adj_type), 'param': 'type', 'remove_value': ''})
-    if status:
-        adj_extra_chips.append({'label': 'الحالة', 'value': dict(EmployeeAdjustment.STATUS_CHOICES).get(status, status), 'param': 'status', 'remove_value': ''})
-    if emp_id and str(emp_id).isdigit():
-        e_obj = employees.filter(pk=int(emp_id)).first()
-        if e_obj:
-            adj_extra_chips.append({'label': 'الموظف', 'value': e_obj.full_name, 'param': 'employee', 'remove_value': ''})
+    for t in selected_types:
+        adj_extra_chips.append({'label': 'النوع', 'value': type_dict.get(t, t), 'param': 'type', 'remove_value': t})
+    for st in selected_statuses:
+        adj_extra_chips.append({'label': 'الحالة', 'value': status_dict.get(st, st), 'param': 'status', 'remove_value': st})
+    for eid in raw_emp_ids:
+        if eid in emp_map:
+            adj_extra_chips.append({'label': 'الموظف', 'value': emp_map[eid].full_name, 'param': 'employee', 'remove_value': str(eid)})
     if month_str and not (start_dt or end_dt):
         adj_extra_chips.append({'label': 'الشهر', 'value': month_str, 'param': 'month', 'remove_value': ''})
     active_filters = build_active_filters(
@@ -139,11 +144,15 @@ def adjustments_list(request):
         'page_obj': page_obj,
         'active_filters': active_filters,
         'paginator': paginator,
-        'employees': employees,
+        'employees': employees_list,
+        'emp_options': [{'value': str(e.id), 'label': f"{e.full_name} ({e.employee_code})"} for e in employees_list],
         'totals': totals,
         'selected_type': adj_type,
+        'selected_types': selected_types,
         'selected_status': status,
+        'selected_statuses': selected_statuses,
         'selected_employee': emp_id,
+        'selected_emp_ids': [str(x) for x in raw_emp_ids if x in emp_map],
         'selected_month': month_str,
         'date_preset': date_preset or 'all_time',
         'date_from': start_str or '',

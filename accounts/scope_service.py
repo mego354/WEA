@@ -1207,7 +1207,10 @@ class ScopeResolutionService:
             # granting broad hr manage_scope='all' over employee profiles/leaves/attendance/meetings.
             if scope_type == 'manage' and cls.get_user_scope(user, 'accounting', 'manage') == 'all':
                 if m_name == 'employeeadvance' and (
-                    user.has_permission('hr:advances/approve') or user.has_permission('hr:advances/disburse')
+                    user.has_permission('hr:advances/approve')
+                    or user.has_permission('hr:advances/disburse')
+                    or user.has_permission('hr:advances/edit')
+                    or user.has_permission('hr:advances/delete')
                 ):
                     return queryset
                 if m_name in ('payrollentry', 'endofservicesettlement') and (
@@ -1215,6 +1218,7 @@ class ScopeResolutionService:
                     or user.has_permission('hr:payroll/approve')
                     or user.has_permission('hr:payroll/pay')
                     or user.has_permission('hr:payroll/reverse')
+                    or user.has_permission('hr:payroll/delete')
                 ):
                     return queryset
             from hr.models import Employee
@@ -1258,7 +1262,11 @@ class ScopeResolutionService:
 
         elif m_name == 'payrolldisbursement':
             if scope_type == 'manage' and cls.get_user_scope(user, 'accounting', 'manage') == 'all':
-                if user.has_permission('hr:payroll/pay') or user.has_permission('hr:payroll/reverse'):
+                if (
+                    user.has_permission('hr:payroll/pay')
+                    or user.has_permission('hr:payroll/reverse')
+                    or user.has_permission('hr:payroll/delete')
+                ):
                     return queryset
             from hr.models import Employee
             scoped_emps = cls.get_scoped_queryset(Employee.objects.all(), user, 'employee', scope_type)
@@ -1273,6 +1281,7 @@ class ScopeResolutionService:
                     or user.has_permission('hr:payroll/approve')
                     or user.has_permission('hr:payroll/pay')
                     or user.has_permission('hr:payroll/reverse')
+                    or user.has_permission('hr:payroll/delete')
                 ):
                     return queryset
             if scope_type == 'view':

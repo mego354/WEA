@@ -61,7 +61,7 @@
         {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
         {% if selected_payment_mode %}<input type="hidden" name="payment_mode" value="{{ selected_payment_mode }}">{% endif %}
         {% if selected_vault %}<input type="hidden" name="vault" value="{{ selected_vault }}">{% endif %}
-        {% if selected_responsible_user %}<input type="hidden" name="responsible_user" value="{{ selected_responsible_user }}">{% endif %}
+        {% for rid in selected_responsible_ids %}<input type="hidden" name="responsible_user" value="{{ rid }}">{% endfor %}
         {% if selected_supplier %}<input type="hidden" name="supplier" value="{{ selected_supplier }}">{% endif %}
         {% if selected_customer %}<input type="hidden" name="customer" value="{{ selected_customer }}">{% endif %}
         {% if selected_contact_kind %}<input type="hidden" name="contact_kind" value="{{ selected_contact_kind }}">{% endif %}
@@ -95,91 +95,38 @@
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
 
-        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_preset date_from=start_date date_to=end_date allow_all_time=True %}
+        {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_preset date_from=start_date date_to=end_date allow_all_time=True include_quarter=True %}
 
-        <div>
-          <label class="mat-like-label">بند المصروف</label>
-          <select name="expense_type" data-smart-select="true" data-search-placeholder="ابحث عن البند..." class="mat-like-control">
-            <option value="">كل البنود</option>
-            {% for et in expense_types %}
-            <option value="{{ et.id }}" {% if selected_expense_type == et.id|stringformat:'s' %}selected{% endif %}>{{ et.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
+        {% make_choice_options expense_type_options selected_expense_type_ids as exp_type_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='exp_type' field_name='expense_type' label='بند المصروف (اختيار متعدد)' options=exp_type_ms.options selected_items=selected_expense_type_items selected_values=selected_expense_type_ids placeholder='كل البنود...' %}
 
         {% url 'accounting_search_areas_api' as exp_areas_url %}
         {% url 'accounting_search_bricks_api' as exp_bricks_url %}
         {% include 'components/area_brick_multiselect.html' with component_id='fin_expenses' area_field_name='main_area' brick_field_name='brick' areas_api_url=exp_areas_url bricks_api_url=exp_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
 
-        <div>
-          <label class="mat-like-label">المستخدم المسؤول</label>
-          <select name="responsible_user" data-smart-select="true" data-search-placeholder="ابحث عن المستخدم..." class="mat-like-control">
-            <option value="">كل المستخدمين</option>
-            {% for u in responsible_users %}
-            <option value="{{ u.id }}" {% if selected_responsible_user == u.id|stringformat:'s' %}selected{% endif %}>{{ u.name|default:u.username }}</option>
-            {% endfor %}
-          </select>
-        </div>
+        {% include 'components/choice_multiselect.html' with component_id='exp_resp' field_name='responsible_user' label='المستخدم المسؤول (اختيار متعدد)' options=responsible_options selected_items=selected_responsible_items selected_values=selected_responsible_ids placeholder='كل المستخدمين...' %}
+
+        {% include 'components/choice_multiselect.html' with component_id='exp_vault' field_name='vault' label='الخزنة / البنك (اختيار متعدد)' options=vault_options selected_items=selected_vault_items selected_values=selected_vault_ids placeholder='كل الخزائن...' %}
+
+        {% include 'components/choice_multiselect.html' with component_id='exp_supplier' field_name='supplier' label='المورد (اختيار متعدد)' options=supplier_options selected_items=selected_supplier_items selected_values=selected_supplier_ids placeholder='كل الموردين...' %}
+
+        {% url 'accounting_customers_search_api' as exp_cust_api_url %}
+        {% include 'components/choice_multiselect.html' with component_id='exp_customer' field_name='customer' label='العميل (اختيار متعدد)' selected_items=selected_customer_items selected_values=selected_customer_ids placeholder='ابحث واختر عميلاً أو أكثر...' search_url=exp_cust_api_url %}
+
+        {% make_choice_options "supplier:مرتبط بمورد,customer:مرتبط بعميل,general:عام (بدون جهة)" selected_contact_kinds as exp_ck_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='exp_contact_kind' field_name='contact_kind' label='نوع الجهة (اختيار متعدد)' options=exp_ck_ms.options selected_items=exp_ck_ms.selected_items selected_values=selected_contact_kinds placeholder='الكل...' %}
+
+        {% make_choice_options status_choices selected_statuses as exp_st_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='exp_status' field_name='status' label='الحالة (اختيار متعدد)' options=exp_st_ms.options selected_items=exp_st_ms.selected_items selected_values=selected_statuses placeholder='الكل...' %}
 
         <div>
-          <label class="mat-like-label">الخزنة / البنك</label>
-          <select name="vault" data-smart-select="true" data-search-placeholder="ابحث عن الخزنة..." class="mat-like-control">
-            <option value="">كل الخزائن</option>
-            {% for v in vaults %}
-            <option value="{{ v.id }}" {% if selected_vault == v.id|stringformat:'s' %}selected{% endif %}>{{ v.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-
-        <div>
-          <label class="mat-like-label">المورد</label>
-          <select name="supplier" data-smart-select="true" data-search-placeholder="ابحث عن المورد..." class="mat-like-control">
-            <option value="">كل الموردين</option>
-            {% for s in suppliers %}
-            <option value="{{ s.id }}" {% if selected_supplier == s.id|stringformat:'s' %}selected{% endif %}>{{ s.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-
-        <div>
-          <label class="mat-like-label">العميل</label>
-          <select name="customer" data-smart-select="true" data-search-url="{% url 'accounting_customers_search_api' %}" data-search-placeholder="ابحث عن العميل..." class="mat-like-control">
-            <option value="">كل العملاء</option>
-            {% if selected_customer_obj %}
-            <option value="{{ selected_customer_obj.id }}" selected>{{ selected_customer_obj.name }}</option>
-            {% endif %}
-          </select>
-        </div>
-
-        <div>
-          <label class="mat-like-label">نوع الجهة</label>
-          <select name="contact_kind" class="mat-like-control">
+          <label class="mat-like-label">طريقة السداد</label>
+          <select name="payment_mode" class="mat-like-control">
             <option value="">الكل</option>
-            <option value="supplier" {% if selected_contact_kind == 'supplier' %}selected{% endif %}>مرتبط بمورد</option>
-            <option value="customer" {% if selected_contact_kind == 'customer' %}selected{% endif %}>مرتبط بعميل</option>
-            <option value="general" {% if selected_contact_kind == 'general' %}selected{% endif %}>عام (بدون جهة)</option>
+            {% for k, lbl in payment_modes %}
+            <option value="{{ k }}" {% if selected_payment_mode == k %}selected{% endif %}>{{ lbl }}</option>
+            {% endfor %}
           </select>
-        </div>
-
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="mat-like-label">الحالة</label>
-            <select name="status" class="mat-like-control">
-              <option value="">الكل</option>
-              {% for k, lbl in status_choices %}
-              <option value="{{ k }}" {% if selected_status == k %}selected{% endif %}>{{ lbl }}</option>
-              {% endfor %}
-            </select>
-          </div>
-          <div>
-            <label class="mat-like-label">طريقة السداد</label>
-            <select name="payment_mode" class="mat-like-control">
-              <option value="">الكل</option>
-              {% for k, lbl in payment_modes %}
-              <option value="{{ k }}" {% if selected_payment_mode == k %}selected{% endif %}>{{ lbl }}</option>
-              {% endfor %}
-            </select>
-          </div>
         </div>
       </div>
       <div class="p-4 border-t border-slate-100 bg-slate-50 flex items-center gap-2 shrink-0">

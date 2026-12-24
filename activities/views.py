@@ -188,10 +188,10 @@ def agreements_list(request):
     if q:
         qs = filter_by_arabic_search(
             qs,
-            ['title', 'description', 'customer__name', 'customer__code'],
             q,
+            ['title', 'description', 'customer__name', 'customer__code'],
             raw_fields=['customer__code'],
-            numeric_id_field='serial_num'
+            numeric_id_field='serial_num',
         )
         active_filters.append({'label': 'بحث', 'value': q, 'param': 'search'})
 
@@ -217,13 +217,21 @@ def agreements_list(request):
             status_labels = dict(Agreement.STATUS_CHOICES)
             active_filters.append({'label': 'الحالة', 'value': status_labels.get(status, status), 'param': 'status'})
 
-    # Customer Filter (safe int parsing)
-    customer_id_int = parse_single_int(request.GET, 'customer')
-    customer_id = str(customer_id_int) if customer_id_int else ''
-    if customer_id_int:
-        qs = qs.filter(customer_id=customer_id_int)
-        c_obj = get_scoped_queryset(Contact.objects.all(), request.user, 'contact').filter(id=customer_id_int).first()
-        active_filters.append({'label': 'العميل', 'value': c_obj.name if c_obj else customer_id, 'param': 'customer'})
+    # Customer Filter (multi-select, safe int parsing)
+    selected_customer_ids = parse_multi_int(request.GET, 'customer')
+    customer_id = str(selected_customer_ids[0]) if len(selected_customer_ids) == 1 else ''
+    selected_customer_items = []
+    if selected_customer_ids:
+        qs = qs.filter(customer_id__in=selected_customer_ids)
+        scoped_cust_map = {
+            c.id: c
+            for c in get_scoped_queryset(Contact.objects.filter(id__in=selected_customer_ids), request.user, 'contact')
+        }
+        for cid in selected_customer_ids:
+            c_obj = scoped_cust_map.get(cid)
+            lbl = c_obj.name if c_obj else str(cid)
+            selected_customer_items.append({'value': str(cid), 'label': lbl})
+            active_filters.append({'label': 'العميل', 'value': lbl, 'param': 'customer', 'remove_value': str(cid)})
 
     # Assignee Filter (created_by, multi-select, strictly scoped)
     visible_users_qs = get_visible_assignees_queryset(request.user, 'activities')
@@ -410,6 +418,8 @@ def agreements_list(request):
         'type_options': type_options,
         'selected_type_items': selected_type_items,
         'selected_types': selected_type_str,
+        'selected_customer_items': selected_customer_items,
+        'selected_customer_ids': [str(x) for x in selected_customer_ids],
         'users': users,
         'creator_options': creator_options,
         'selected_creator_items': selected_creator_items,
@@ -866,26 +876,68 @@ def agreement_delete(request, pk):
 
 @require_permission('activities:agreements/export')
 def agreements_export(request):
-    """Export filtered agreements to Excel (.xlsx) with styled formatting."""
-    qs = Agreement.objects.select_related('customer', 'type', 'created_by').all().order_by('-serial_num')
+    """Export filtered agreements to Excel (.xlsx) with full list-filter parity."""
+    from master_data.filter_utils import (
+        parse_multi_int,
+        parse_multi_str,
+        resolve_scoped_area_brick_filters,
+        build_contact_area_q,
+        build_contact_brick_q,
+    )
+    qs = Agreement.objects.select_related('customer', 'customer__area', 'customer__brick', 'type', 'created_by').all().order_by('-serial_num')
     qs = get_scoped_queryset(qs, request.user, 'agreement')
 
-    # Apply same filters with Arabic normalization
     q = (request.GET.get('search') or request.GET.get('q') or '').strip()
     if q:
         qs = filter_by_arabic_search(
             qs,
-            ['title', 'description', 'customer__name', 'customer__code'],
             q,
+            ['title', 'description', 'customer__name', 'customer__code'],
             raw_fields=['customer__code'],
-            numeric_id_field='serial_num'
+            numeric_id_field='serial_num',
         )
-    if request.GET.get('type'):
-        qs = qs.filter(type_id=request.GET.get('type'))
-    if request.GET.get('status'):
-        qs = qs.filter(status=request.GET.get('status'))
-    if request.GET.get('creator'):
-        qs = qs.filter(created_by_id=request.GET.get('creator'))
+    selected_types = parse_multi_int(request.GET, 'type')
+    if selected_types:
+        qs = qs.filter(type_id__in=selected_types)
+    status = (request.GET.get('status') or '').strip()
+    if status == 'done':
+        qs = qs.filter(status__in=['done', 'approved'])
+    elif status == 'new':
+        qs = qs.filter(status__in=['new', 'disapproved'])
+    elif status:
+        qs = qs.filter(status=status)
+    selected_customers = parse_multi_int(request.GET, 'customer')
+    if selected_customers:
+        qs = qs.filter(customer_id__in=selected_customers)
+    raw_creators = parse_multi_int(request.GET, 'creator')
+    if raw_creators:
+        visible_users_qs = get_visible_assignees_queryset(request.user, 'activities')
+        auth_ids = list(visible_users_qs.filter(id__in=raw_creators).values_list('id', flat=True))
+        qs = qs.filter(created_by_id__in=auth_ids) if auth_ids else qs.none()
+    amount_min = (request.GET.get('amount_min') or '').strip()
+    amount_max = (request.GET.get('amount_max') or '').strip()
+    if amount_min:
+        try:
+            qs = qs.filter(amount__gte=Decimal(amount_min))
+        except Exception:
+            pass
+    if amount_max:
+        try:
+            qs = qs.filter(amount__lte=Decimal(amount_max))
+        except Exception:
+            pass
+    main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
+        request, 'activities',
+        area_params=('main_area', 'governorate', 'area_id'),
+        brick_params=('brick', 'brick_id', 'area'),
+    )
+    if main_area_ids:
+        qs = qs.filter(build_contact_area_q(main_area_ids, prefix='customer', include_addresses=False))
+    if brick_ids:
+        qs = qs.filter(build_contact_brick_q(brick_ids, prefix='customer', include_addresses=False))
+    selected_account_types = parse_multi_str(request.GET, 'account_type')
+    if selected_account_types:
+        qs = qs.filter(customer__account_type__in=selected_account_types)
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     if parsed_from:
         qs = qs.filter(date__gte=parsed_from)
@@ -932,27 +984,49 @@ def planned_visits_list(request):
 
     all_reps = get_visible_assignees_queryset(request.user, module='activities')
 
-    rep_id = (request.GET.get('assignee') or '').strip()
+    from master_data.filter_utils import parse_multi_str
+    raw_assignee_vals = parse_multi_str(request.GET, 'assignee')
     is_all_reps_view = False
-    if rep_id:
-        if rep_id == 'all':
+    selected_assignee_ids = []
+    if raw_assignee_vals:
+        if 'all' in raw_assignee_vals and len([v for v in raw_assignee_vals if v != 'all']) == 0:
             if not can_view_others:
                 selected_rep = request.user
+                selected_assignee_ids = [request.user.id]
             else:
                 selected_rep = None
                 is_all_reps_view = True
         else:
-            if not can_view_others and str(rep_id) != str(request.user.id):
-                return render_forbidden_response(request, "غير مصرح لك بعرض خطة زيارات مندوب آخر.")
-            selected_rep = get_object_or_404(User, pk=rep_id)
-            if not is_super and view_scope != 'all' and not all_reps.filter(pk=selected_rep.pk).exists():
-                return render_forbidden_response(request, "غير مصرح لك بعرض خطة زيارات مندوب خارج نطاق منطقتك الجغرافية.")
+            parsed_ids = [int(v) for v in raw_assignee_vals if v.isdigit()]
+            if not parsed_ids:
+                if can_view_others:
+                    selected_rep = None
+                    is_all_reps_view = True
+                else:
+                    selected_rep = request.user
+                    selected_assignee_ids = [request.user.id]
+            else:
+                if not can_view_others and any(aid != request.user.id for aid in parsed_ids):
+                    return render_forbidden_response(request, "غير مصرح لك بعرض خطة زيارات مندوب آخر.")
+                scoped_map = {u.id: u for u in all_reps}
+                matched_reps = []
+                for aid in parsed_ids:
+                    if aid in scoped_map:
+                        matched_reps.append(scoped_map[aid])
+                    else:
+                        u_obj = get_object_or_404(User, pk=aid)
+                        if not is_super and view_scope != 'all':
+                            return render_forbidden_response(request, "غير مصرح لك بعرض خطة زيارات مندوب خارج نطاق منطقتك الجغرافية.")
+                        matched_reps.append(u_obj)
+                selected_assignee_ids = [u.id for u in matched_reps]
+                selected_rep = matched_reps[0] if len(matched_reps) == 1 else None
     else:
         if can_view_others:
             selected_rep = None
             is_all_reps_view = True
         else:
             selected_rep = request.user
+            selected_assignee_ids = [request.user.id]
 
     # Date range (defaults to current local date in Africa/Cairo)
     today = timezone.localdate()
@@ -975,7 +1049,7 @@ def planned_visits_list(request):
     else:
         end_date = start_date + datetime.timedelta(days=15)
 
-    # Fetch all days in range for selected rep (or all reps in authorized scope when viewing all)
+    # Fetch all days in range for selected rep(s) (or all reps in authorized scope when viewing all)
     if is_all_reps_view:
         plan_days = PlannedVisitDay.objects.filter(
             assignee__in=all_reps,
@@ -985,7 +1059,7 @@ def planned_visits_list(request):
         )
     else:
         plan_days = PlannedVisitDay.objects.filter(
-            assignee=selected_rep,
+            assignee_id__in=selected_assignee_ids,
             date__range=[start_date, end_date]
         ).select_related('assignee').prefetch_related(
             'items__contact', 'items__template', 'items__visit', 'items__plan_day__assignee', 'items__plan'
@@ -1004,7 +1078,7 @@ def planned_visits_list(request):
         'edit_requests__requested_by', 'edit_requests__reviewed_by',
     )
     if not is_all_reps_view:
-        scoped_plans_qs = scoped_plans_qs.filter(assignee=selected_rep)
+        scoped_plans_qs = scoped_plans_qs.filter(assignee_id__in=selected_assignee_ids)
     elif not is_super and view_scope != 'all':
         scoped_plans_qs = scoped_plans_qs.filter(assignee__in=all_reps)
 
@@ -1216,6 +1290,7 @@ def planned_visits_list(request):
     selected_account_types = drawer_filter_state['account_types']
     account_type_filter = selected_account_types[0] if selected_account_types else ''
     category_filter = drawer_filter_state['customer_category']
+    selected_customer_categories = drawer_filter_state.get('customer_categories', [])
     specialty_filter = drawer_filter_state['specialty']
     contact_status_filter = drawer_filter_state['contact_status']
     is_gold_filter = drawer_filter_state['is_gold']
@@ -1311,8 +1386,18 @@ def planned_visits_list(request):
     # Templates eligible for current user's role
     visit_templates = [t for t in VisitTemplate.objects.filter(active=True).prefetch_related('restricted_roles').order_by('name') if t.is_user_eligible(request.user)]
 
+    assignee_options = [
+        {'value': str(u.id), 'label': u.get_full_name() or u.username}
+        for u in all_reps
+    ]
+    selected_assignee_str = [str(x) for x in selected_assignee_ids]
+    selected_assignee_items = [o for o in assignee_options if o['value'] in selected_assignee_str]
+
     context = {
         'selected_rep': selected_rep,
+        'selected_assignee_ids': selected_assignee_str,
+        'selected_assignee_items': selected_assignee_items,
+        'assignee_options': assignee_options,
         'is_all_reps_view': is_all_reps_view,
         'can_view_others': can_view_others,
         'all_reps': all_reps,
@@ -1339,6 +1424,7 @@ def planned_visits_list(request):
         'selected_contact_status': contact_status_filter,
         'selected_is_gold': is_gold_filter,
         'selected_customer_category': category_filter,
+        'selected_customer_categories': selected_customer_categories,
         'selected_specialty': specialty_filter,
         'selected_contact_search': search_contact,
         'selected_unvisited_period': drawer_filter_state.get('unvisited_period', ''),
@@ -2242,6 +2328,10 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
     visible_users, visible_map, user_options, can_filter_users = get_visible_user_filter_data(
         request.user, 'activities'
     )
+    from master_data.filter_utils import get_visible_responsible_user_filter_data
+    _, resp_visible_map, responsible_options, can_filter_responsible = get_visible_responsible_user_filter_data(
+        request.user, 'activities'
+    )
 
     # Renamed from 'المسؤول (اختيار متعدد)' -> 'المنشئ', intentionally preserving owner_id filtering & ?owner= param
     qs, selected_owners, selected_owner_items, owner_chips = resolve_scoped_creator_filter(
@@ -2258,7 +2348,7 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
     active_filters.extend(owner_chips)
     rep_id = selected_owners[0] if len(selected_owners) == 1 else ''
 
-    # New scope-based responsible-user multi-select filter ('المسؤول')
+    # Scope-based responsible-user multi-select filter ('المسؤول', Role.is_rep=True)
     qs, _, selected_responsible_ids, selected_responsible_items, responsible_chips = resolve_scoped_responsible_filter(
         request,
         qs,
@@ -2266,8 +2356,8 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
         'visit',
         param_names=('responsible_user',),
         chip_label='المسؤول',
-        visible_users_map=visible_map,
-        user_options=user_options,
+        visible_users_map=resp_visible_map,
+        user_options=responsible_options,
     )
     active_filters.extend(responsible_chips)
 
@@ -2357,16 +2447,17 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
     else:
         is_gold = ''
 
-    # Permission-gated GPS Integrity filter (ignored if user lacks permission)
+    # Permission-gated GPS Integrity filter (multi-select; ignored if user lacks permission)
+    selected_gps_integrities = []
     gps_integrity = ''
     if can_view_gps_suspicion:
-        gps_integrity = (request.GET.get('gps_integrity') or '').strip()
         valid_integrity = dict(Visit.GPS_INTEGRITY_STATUS_CHOICES)
-        if gps_integrity and gps_integrity in valid_integrity:
-            qs = qs.filter(gps_integrity_status=gps_integrity)
-            active_filters.append({'label': 'نزاهة الموقع (GBS)', 'value': valid_integrity[gps_integrity], 'param': 'gps_integrity'})
-        else:
-            gps_integrity = ''
+        selected_gps_integrities = [g for g in parse_multi_str(request.GET, 'gps_integrity') if g in valid_integrity]
+        if selected_gps_integrities:
+            qs = qs.filter(gps_integrity_status__in=selected_gps_integrities)
+            gps_integrity = selected_gps_integrities[0] if len(selected_gps_integrities) == 1 else ''
+            for gi in selected_gps_integrities:
+                active_filters.append({'label': 'نزاهة الموقع (GBS)', 'value': valid_integrity[gi], 'param': 'gps_integrity', 'remove_value': gi})
 
     return qs, {
         'q': q,
@@ -2383,7 +2474,9 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
         'selected_responsible_items': selected_responsible_items,
         'visible_users': visible_users,
         'user_options': user_options,
+        'responsible_options': responsible_options,
         'can_filter_users': can_filter_users,
+        'can_filter_responsible': can_filter_responsible,
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
         'selected_account_types': selected_account_types,
@@ -2395,6 +2488,7 @@ def _apply_visits_list_filters(request, qs, can_view_gps_suspicion=False):
         'edited_by_creator': edited_by_creator,
         'is_gold': is_gold,
         'gps_integrity': gps_integrity,
+        'selected_gps_integrities': selected_gps_integrities,
         'active_filters': active_filters,
     }
 
@@ -2502,6 +2596,8 @@ def visits_list(request):
         'selected_main_areas_chips': f_state['selected_main_areas_chips'],
         'selected_bricks_chips': f_state['selected_bricks_chips'],
         'owner_options': owner_options,
+        'responsible_options': f_state['responsible_options'],
+        'can_filter_responsible': f_state['can_filter_responsible'],
         'selected_owner_items': selected_owner_items,
         'selected_owners': f_state['selected_owners'],
         'selected_responsible_items': f_state['selected_responsible_items'],
@@ -2531,6 +2627,13 @@ def visits_list(request):
         'selected_is_gold': f_state['is_gold'],
         'can_view_gps_suspicion': can_view_gps_suspicion,
         'selected_gps_integrity': gps_integrity if can_view_gps_suspicion else '',
+        'selected_gps_integrities': f_state['selected_gps_integrities'] if can_view_gps_suspicion else [],
+        'gps_integrity_options': [{'value': k, 'label': v} for k, v in Visit.GPS_INTEGRITY_STATUS_CHOICES] if can_view_gps_suspicion else [],
+        'selected_gps_integrity_items': [
+            {'value': k, 'label': v}
+            for k, v in Visit.GPS_INTEGRITY_STATUS_CHOICES
+            if k in f_state['selected_gps_integrities']
+        ] if can_view_gps_suspicion else [],
         'gps_integrity_choices': Visit.GPS_INTEGRITY_STATUS_CHOICES if can_view_gps_suspicion else [],
         'active_filters': active_filters,
         'can_manage_approvals': can_manage_approvals(request.user),

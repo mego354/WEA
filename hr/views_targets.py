@@ -14,6 +14,7 @@ from django.views.decorators.http import require_POST
 
 from accounts.models import Role
 from accounts.permissions import get_scoped_queryset, has_perm_or_admin, require_permission
+from accounts.scope_service import ScopeResolutionService
 from accounts.services import AuditLogService
 from hr.models import CompanyBranch, EmployeeIncentiveAward, RoleSalesTargetRule
 from hr.target_service import TargetIncentiveService
@@ -24,6 +25,7 @@ from master_data.validation_utils import parse_decimal_input
 
 @require_permission('hr:targets/view')
 def targets_list(request):
+    from master_data.filter_utils import build_active_filters, parse_multi_int
     today = timezone.localdate()
     start_date, end_date, preset, start_str, end_str = resolve_date_range(request, default_preset='this_month')
     if not start_date:
@@ -31,21 +33,24 @@ def targets_list(request):
     if not end_date:
         end_date = today
 
-    selected_area_ids, selected_brick_ids, _, _ = resolve_scoped_area_brick_filters(request, 'hr')
-    role_id = int(request.GET['role']) if request.GET.get('role', '').isdigit() else None
-    branch_id = int(request.GET['branch']) if request.GET.get('branch', '').isdigit() else None
-    rule_id = int(request.GET['rule']) if request.GET.get('rule', '').isdigit() else None
+    selected_area_ids, selected_brick_ids, selected_main_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(request, 'hr')
+    role_ids = parse_multi_int(request.GET, 'role')
+    branch_ids = parse_multi_int(request.GET, 'branch')
+    rule_ids = parse_multi_int(request.GET, 'rule')
+    role_id = role_ids[0] if len(role_ids) == 1 else None
+    branch_id = branch_ids[0] if len(branch_ids) == 1 else None
+    rule_id = rule_ids[0] if len(rule_ids) == 1 else None
     search = request.GET.get('search', '').strip()
 
     calc = TargetIncentiveService.calculate_achievements(
         request.user,
         period_start=start_date,
         period_end=end_date,
-        role_id=role_id,
+        role_ids=role_ids or None,
         area_ids=selected_area_ids or None,
         brick_ids=selected_brick_ids or None,
-        branch_id=branch_id,
-        rule_id=rule_id,
+        branch_ids=branch_ids or None,
+        rule_ids=rule_ids or None,
     )
     if search:
         s_low = search.lower()
@@ -63,20 +68,28 @@ def targets_list(request):
         request.user, 'employeeincentiveaward', 'view'
     )[:30]
 
-    from master_data.filter_utils import build_active_filters
+    roles_list = list(Role.objects.filter(is_active=True).order_by('display_name'))
+    branches_list = list(CompanyBranch.objects.filter(is_active=True).order_by('name'))
+    all_rules_list = list(RoleSalesTargetRule.objects.select_related('role').order_by('role__display_name', '-effective_from'))
+    scoped_areas = list(ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'hr', 'view'))
+    scoped_bricks = list(ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'hr', 'view'))
+    r_map = {r.id: r for r in roles_list}
+    b_map = {b.id: b for b in branches_list}
+    rl_map = {rl.id: rl for rl in all_rules_list}
+
     tgt_extra_chips = []
-    if role_id and str(role_id).isdigit():
-        r_obj = Role.objects.filter(pk=int(role_id)).first()
+    for rid in role_ids:
+        r_obj = r_map.get(rid) or Role.objects.filter(pk=rid).first()
         if r_obj:
-            tgt_extra_chips.append({'label': 'الدور', 'value': r_obj.display_name, 'param': 'role', 'remove_value': ''})
-    if branch_id and str(branch_id).isdigit():
-        b_obj = CompanyBranch.objects.filter(pk=int(branch_id)).first()
+            tgt_extra_chips.append({'label': 'الدور', 'value': r_obj.display_name, 'param': 'role', 'remove_value': str(rid)})
+    for bid in branch_ids:
+        b_obj = b_map.get(bid) or CompanyBranch.objects.filter(pk=bid).first()
         if b_obj:
-            tgt_extra_chips.append({'label': 'الفرع', 'value': b_obj.name, 'param': 'branch', 'remove_value': ''})
-    if rule_id and str(rule_id).isdigit():
-        rl_obj = RoleSalesTargetRule.objects.filter(pk=int(rule_id)).first()
+            tgt_extra_chips.append({'label': 'الفرع', 'value': b_obj.name, 'param': 'branch', 'remove_value': str(bid)})
+    for rlid in rule_ids:
+        rl_obj = rl_map.get(rlid) or RoleSalesTargetRule.objects.filter(pk=rlid).first()
         if rl_obj:
-            tgt_extra_chips.append({'label': 'القاعدة', 'value': rl_obj.name, 'param': 'rule', 'remove_value': ''})
+            tgt_extra_chips.append({'label': 'القاعدة', 'value': rl_obj.name, 'param': 'rule', 'remove_value': str(rlid)})
     active_filters = build_active_filters(
         search=search,
         date_preset=preset or '',
@@ -85,6 +98,10 @@ def targets_list(request):
         end_str=end_date.isoformat() if end_date else '',
         start_param='start_date',
         end_param='end_date',
+        selected_areas_chips=selected_main_areas_chips,
+        area_param='main_area',
+        selected_bricks_chips=selected_bricks_chips,
+        brick_param='brick',
         extra_chips=tgt_extra_chips,
     )
     return render(request, 'hr/targets_list.html', {
@@ -93,16 +110,28 @@ def targets_list(request):
         'active_filters': active_filters,
         'rows': calc['rows'],
         'rules': calc['rules'],
-        'all_rules': RoleSalesTargetRule.objects.select_related('role').order_by('role__display_name', '-effective_from'),
+        'all_rules': all_rules_list,
+        'rule_options': [{'value': str(rl.id), 'label': f"{rl.name} ({rl.role.display_name})"} for rl in all_rules_list],
         'recent_awards': recent_awards,
-        'roles': Role.objects.filter(is_active=True).order_by('display_name'),
-        'branches': CompanyBranch.objects.filter(is_active=True).order_by('name'),
+        'roles': roles_list,
+        'role_options': [{'value': str(r.id), 'label': r.display_name or r.name} for r in roles_list],
+        'branches': branches_list,
+        'branch_options': [{'value': str(b.id), 'label': b.name} for b in branches_list],
+        'area_options': [{'value': str(a.id), 'label': a.name} for a in scoped_areas],
+        'brick_options': [{'value': str(b.id), 'label': f"{b.name} ({b.parent.name})" if b.parent_id else b.name} for b in scoped_bricks],
+        'selected_area_ids': [str(x) for x in selected_area_ids],
+        'selected_brick_ids': [str(x) for x in selected_brick_ids],
+        'selected_main_areas_chips': selected_main_areas_chips,
+        'selected_bricks_chips': selected_bricks_chips,
         'start_date': start_date,
         'end_date': end_date,
         'preset': preset,
         'selected_role': role_id,
+        'selected_role_ids': [str(x) for x in role_ids],
         'selected_branch': branch_id,
+        'selected_branch_ids': [str(x) for x in branch_ids],
         'selected_rule': rule_id,
+        'selected_rule_ids': [str(x) for x in rule_ids],
         'payroll_year': end_date.year,
         'payroll_month': end_date.month,
         'metric_modes': RoleSalesTargetRule.METRIC_MODES,

@@ -17,36 +17,46 @@ from hr.policy_service import CompanyPolicyService
 
 @require_permission('hr:company_lists/view')
 def company_lists_view(request):
+    from master_data.filter_utils import build_active_filters, parse_multi_int
     CompanyPolicyService.ensure_default_categories()
     can_manage = has_perm_or_admin(request.user, 'hr:company_lists/manage')
     show_archived = can_manage and request.GET.get('show_archived') == '1'
-    selected_cat = request.GET.get('category', '').strip()
+    raw_cat_ids = parse_multi_int(request.GET, 'category')
+    selected_cat = str(raw_cat_ids[0]) if len(raw_cat_ids) == 1 else ''
     search = request.GET.get('search', '').strip()
 
     items_qs = CompanyPolicyService.get_visible_items_queryset(request.user, include_archived=show_archived)
-    if selected_cat.isdigit():
-        items_qs = items_qs.filter(category_id=int(selected_cat))
+    categories_list = list(CompanyPolicyCategory.objects.filter(is_active=True).order_by('display_order', 'title'))
+    cat_map = {c.id: c for c in categories_list}
+    selected_cat_ids = []
+    if raw_cat_ids:
+        all_cat_map = {c.id: c for c in CompanyPolicyCategory.objects.filter(pk__in=raw_cat_ids)}
+        selected_cat_ids = [cid for cid in raw_cat_ids if cid in all_cat_map]
+        if selected_cat_ids:
+            items_qs = items_qs.filter(category_id__in=selected_cat_ids)
+        else:
+            items_qs = items_qs.none()
+        cat_map.update(all_cat_map)
     if search:
         items_qs = items_qs.filter(
             Q(code__icontains=search) | Q(title__icontains=search) | Q(content__icontains=search)
         )
 
-    from master_data.filter_utils import build_active_filters
-    categories = CompanyPolicyCategory.objects.filter(is_active=True).order_by('display_order', 'title')
     pol_extra_chips = []
-    if selected_cat.isdigit():
-        c_obj = CompanyPolicyCategory.objects.filter(pk=int(selected_cat)).first()
-        if c_obj:
-            pol_extra_chips.append({'label': 'التصنيف', 'value': c_obj.title, 'param': 'category', 'remove_value': ''})
+    for cid in selected_cat_ids:
+        if cid in cat_map:
+            pol_extra_chips.append({'label': 'التصنيف', 'value': cat_map[cid].title, 'param': 'category', 'remove_value': str(cid)})
     if show_archived:
         pol_extra_chips.append({'label': 'عرض المؤرشف', 'value': 'نعم', 'param': 'show_archived', 'remove_value': ''})
     active_filters = build_active_filters(search=search, extra_chips=pol_extra_chips)
     return render(request, 'hr/company_lists.html', {
-        'categories': categories,
+        'categories': categories_list,
+        'category_options': [{'value': str(c.id), 'label': c.title} for c in categories_list],
         'active_filters': active_filters,
         'items': items_qs.order_by('category__display_order', 'display_order', 'code'),
         'roles': Role.objects.filter(is_active=True).order_by('display_name'),
         'selected_cat': selected_cat,
+        'selected_cat_ids': [str(x) for x in selected_cat_ids],
         'search': search,
         'show_archived': show_archived,
         'can_manage': can_manage,

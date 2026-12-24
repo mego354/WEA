@@ -37,7 +37,7 @@ from master_data.search_utils import (
 
 @require_permission('purchases:orders/list')
 def purchase_orders_list(request):
-    from master_data.filter_utils import parse_multi_str, parse_single_int
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
     from master_data.date_filter_utils import resolve_date_range
 
     status_choices_dict = dict(PurchaseOrder.STATUS_CHOICES)
@@ -46,15 +46,16 @@ def purchase_orders_list(request):
     selected_payment_statuses = [p for p in parse_multi_str(request.GET, 'payment_status') if p in payment_choices_dict]
     payment_status_filter = selected_payment_statuses[0] if len(selected_payment_statuses) == 1 else 'all'
 
-    supplier_id_int = parse_single_int(request.GET, 'supplier')
-    supplier_filter = str(supplier_id_int) if supplier_id_int else ''
+    selected_supplier_ids = parse_multi_int(request.GET, 'supplier')
+    supplier_filter = str(selected_supplier_ids[0]) if len(selected_supplier_ids) == 1 else ''
     search = request.GET.get('search', '').strip()
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
     total_min = request.GET.get('total_min', '').strip()
     total_max = request.GET.get('total_max', '').strip()
     remaining_min = request.GET.get('remaining_min', '').strip()
     remaining_max = request.GET.get('remaining_max', '').strip()
-    financial_status = request.GET.get('financial_status', '').strip()
+    selected_financial_statuses = [f for f in parse_multi_str(request.GET, 'financial_status') if f in ('unpaid', 'partial', 'settled')]
+    financial_status = selected_financial_statuses[0] if len(selected_financial_statuses) == 1 else ''
     has_returns = request.GET.get('has_returns', '').strip()
 
     qs = PurchaseOrder.objects.select_related(
@@ -74,10 +75,18 @@ def purchase_orders_list(request):
         for ps in selected_payment_statuses:
             active_filters.append({'label': 'حالة السداد', 'value': payment_choices_dict.get(ps, ps), 'param': 'payment_status', 'remove_value': ps})
 
-    if supplier_id_int:
-        qs = qs.filter(supplier_id=supplier_id_int)
-        s_obj = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases').filter(id=supplier_id_int).first()
-        active_filters.append({'label': 'المورد', 'value': s_obj.name if s_obj else supplier_filter, 'param': 'supplier'})
+    selected_supplier_items = []
+    if selected_supplier_ids:
+        qs = qs.filter(supplier_id__in=selected_supplier_ids)
+        sup_map = {
+            s.id: s
+            for s in ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases').filter(id__in=selected_supplier_ids)
+        }
+        for sid in selected_supplier_ids:
+            s_obj = sup_map.get(sid)
+            lbl = s_obj.name if s_obj else str(sid)
+            selected_supplier_items.append({'value': str(sid), 'label': lbl})
+            active_filters.append({'label': 'المورد', 'value': lbl, 'param': 'supplier', 'remove_value': str(sid)})
 
     if parsed_from:
         qs = qs.filter(order_date__gte=parsed_from)
@@ -108,7 +117,7 @@ def purchase_orders_list(request):
     needs_payment_annotations = bool(
         remaining_min
         or remaining_max
-        or financial_status in ('unpaid', 'partial', 'settled')
+        or selected_financial_statuses
         or has_returns in ('yes', 'no')
     )
     if needs_payment_annotations:
@@ -135,17 +144,17 @@ def purchase_orders_list(request):
         'partial': 'مسدد جزئياً',
         'settled': 'مسدد بالكامل (محسوب)',
     }
-    if financial_status == 'unpaid':
-        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_total_paid__lte=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
-        active_filters.append({'label': 'حالة السداد المحسوبة', 'value': fin_status_labels['unpaid'], 'param': 'financial_status'})
-    elif financial_status == 'partial':
-        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_total_paid__gt=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
-        active_filters.append({'label': 'حالة السداد المحسوبة', 'value': fin_status_labels['partial'], 'param': 'financial_status'})
-    elif financial_status == 'settled':
-        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_remaining__lte=Decimal('0.00'))
-        active_filters.append({'label': 'حالة السداد المحسوبة', 'value': fin_status_labels['settled'], 'param': 'financial_status'})
-    else:
-        financial_status = ''
+    if selected_financial_statuses:
+        fin_q = Q()
+        if 'unpaid' in selected_financial_statuses:
+            fin_q |= Q(_annotated_total_paid__lte=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
+        if 'partial' in selected_financial_statuses:
+            fin_q |= Q(_annotated_total_paid__gt=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
+        if 'settled' in selected_financial_statuses:
+            fin_q |= Q(_annotated_remaining__lte=Decimal('0.00'))
+        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(fin_q)
+        for fs_v in selected_financial_statuses:
+            active_filters.append({'label': 'حالة السداد المحسوبة', 'value': fin_status_labels[fs_v], 'param': 'financial_status', 'remove_value': fs_v})
 
     if has_returns == 'yes':
         qs = qs.filter(_annotated_total_returned__gt=Decimal('0.00'))
@@ -200,6 +209,8 @@ def purchase_orders_list(request):
     selected_po_status_items = [o for o in po_status_options if o['value'] in selected_statuses]
     po_payment_options = [{'value': k, 'label': v} for k, v in PurchaseOrder.PAYMENT_STATUS_CHOICES]
     selected_po_payment_items = [o for o in po_payment_options if o['value'] in selected_payment_statuses]
+    fin_status_options = [{'value': k, 'label': v} for k, v in fin_status_labels.items()]
+    selected_fin_status_items = [o for o in fin_status_options if o['value'] in selected_financial_statuses]
 
     context = {
         'orders': page_orders,
@@ -213,8 +224,15 @@ def purchase_orders_list(request):
         'po_payment_options': po_payment_options,
         'selected_po_payment_items': selected_po_payment_items,
         'selected_payment_statuses': selected_payment_statuses,
+        'selected_supplier_items': selected_supplier_items,
+        'selected_supplier_ids': [str(x) for x in selected_supplier_ids],
+        'fin_status_options': fin_status_options,
+        'selected_fin_status_items': selected_fin_status_items,
+        'selected_financial_statuses': selected_financial_statuses,
         'active_preset': active_preset,
         'selected_supplier': supplier_filter,
+        'selected_supplier_ids': [str(x) for x in selected_supplier_ids],
+        'selected_supplier_items': selected_supplier_items,
         'search_query': search,
         'selected_date_from': date_from,
         'selected_date_to': date_to,
@@ -1047,17 +1065,22 @@ def purchase_order_print(request, pk):
 
 @require_permission('purchases:orders/export')
 def purchase_orders_export(request):
-    from master_data.filter_utils import parse_multi_str, parse_single_int
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
     from master_data.date_filter_utils import resolve_date_range
 
     status_choices_dict = dict(PurchaseOrder.STATUS_CHOICES)
+    payment_choices_dict = dict(PurchaseOrder.PAYMENT_STATUS_CHOICES)
     selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_choices_dict]
-    payment_status_filter = request.GET.get('payment_status', 'all')
-    supplier_id_int = parse_single_int(request.GET, 'supplier')
+    selected_payment_statuses = [p for p in parse_multi_str(request.GET, 'payment_status') if p in payment_choices_dict]
+    selected_supplier_ids = parse_multi_int(request.GET, 'supplier')
     search = request.GET.get('search', '').strip()
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     total_min = request.GET.get('total_min', '').strip()
     total_max = request.GET.get('total_max', '').strip()
+    remaining_min = request.GET.get('remaining_min', '').strip()
+    remaining_max = request.GET.get('remaining_max', '').strip()
+    selected_financial_statuses = [f for f in parse_multi_str(request.GET, 'financial_status') if f in ('unpaid', 'partial', 'settled')]
+    has_returns = request.GET.get('has_returns', '').strip()
 
     qs = PurchaseOrder.objects.select_related(
         'supplier', 'supplier__area', 'target_warehouse', 'created_by'
@@ -1066,10 +1089,10 @@ def purchase_orders_export(request):
 
     if selected_statuses:
         qs = qs.filter(status__in=selected_statuses)
-    if payment_status_filter != 'all' and payment_status_filter in dict(PurchaseOrder.PAYMENT_STATUS_CHOICES):
-        qs = qs.filter(payment_status=payment_status_filter)
-    if supplier_id_int:
-        qs = qs.filter(supplier_id=supplier_id_int)
+    if selected_payment_statuses:
+        qs = qs.filter(payment_status__in=selected_payment_statuses)
+    if selected_supplier_ids:
+        qs = qs.filter(supplier_id__in=selected_supplier_ids)
     if parsed_from:
         qs = qs.filter(order_date__gte=parsed_from)
     if parsed_to:
@@ -1084,6 +1107,34 @@ def purchase_orders_export(request):
             qs = qs.filter(grand_total__lte=Decimal(total_max))
         except Exception:
             pass
+    needs_payment_annotations = bool(
+        remaining_min or remaining_max or selected_financial_statuses or has_returns in ('yes', 'no')
+    )
+    if needs_payment_annotations:
+        qs = PurchaseOrder.with_payment_totals(qs)
+    if remaining_min:
+        try:
+            qs = qs.filter(_annotated_remaining__gte=Decimal(remaining_min))
+        except Exception:
+            pass
+    if remaining_max:
+        try:
+            qs = qs.filter(_annotated_remaining__lte=Decimal(remaining_max))
+        except Exception:
+            pass
+    if selected_financial_statuses:
+        fin_q = Q()
+        if 'unpaid' in selected_financial_statuses:
+            fin_q |= Q(_annotated_total_paid__lte=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
+        if 'partial' in selected_financial_statuses:
+            fin_q |= Q(_annotated_total_paid__gt=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
+        if 'settled' in selected_financial_statuses:
+            fin_q |= Q(_annotated_remaining__lte=Decimal('0.00'))
+        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(fin_q)
+    if has_returns == 'yes':
+        qs = qs.filter(_annotated_total_returned__gt=Decimal('0.00'))
+    elif has_returns == 'no':
+        qs = qs.filter(_annotated_total_returned__lte=Decimal('0.00'))
     if search:
         qs = filter_by_arabic_search(qs, search, ['order_number', 'serial_num', 'supplier__name', 'supplier__area__name'])
 
@@ -1142,11 +1193,11 @@ def purchase_order_split(request, pk):
 @require_permission('purchases:returns/list')
 def purchase_return_orders_list(request):
     """View matching /purchase-return-orders in reference ERP."""
-    from master_data.filter_utils import parse_multi_str, parse_single_int
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
     from master_data.date_filter_utils import resolve_date_range
 
-    supplier_id_int = parse_single_int(request.GET, 'supplier')
-    supplier_filter = str(supplier_id_int) if supplier_id_int else ''
+    raw_supplier_ids = parse_multi_int(request.GET, 'supplier')
+    supplier_filter = str(raw_supplier_ids[0]) if len(raw_supplier_ids) == 1 else ''
     status_choices_dict = dict(PurchaseReturnOrder.STATUS_CHOICES)
     selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_choices_dict]
     search = request.GET.get('search', '').strip()
@@ -1166,10 +1217,18 @@ def purchase_return_orders_list(request):
         for s in selected_statuses:
             active_filters.append({'label': 'الحالة', 'value': status_choices_dict.get(s, s), 'param': 'status', 'remove_value': s})
 
-    if supplier_id_int:
-        qs = qs.filter(supplier_id=supplier_id_int)
-        s_obj = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases').filter(id=supplier_id_int).first()
-        active_filters.append({'label': 'المورد', 'value': s_obj.name if s_obj else supplier_filter, 'param': 'supplier'})
+    selected_supplier_ids = []
+    selected_supplier_items = []
+    if raw_supplier_ids:
+        auth_sups = list(ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases').filter(id__in=raw_supplier_ids))
+        if auth_sups:
+            selected_supplier_ids = [s.id for s in auth_sups]
+            qs = qs.filter(supplier_id__in=selected_supplier_ids)
+            for s_obj in auth_sups:
+                selected_supplier_items.append({'value': str(s_obj.id), 'label': s_obj.name})
+                active_filters.append({'label': 'المورد', 'value': s_obj.name, 'param': 'supplier', 'remove_value': str(s_obj.id)})
+        else:
+            qs = qs.none()
 
     if parsed_from:
         qs = qs.filter(order_date__gte=parsed_from)
@@ -1234,6 +1293,8 @@ def purchase_return_orders_list(request):
         'selected_statuses': selected_statuses,
         'active_preset': active_preset,
         'selected_supplier': supplier_filter,
+        'selected_supplier_ids': [str(x) for x in selected_supplier_ids],
+        'selected_supplier_items': selected_supplier_items,
         'search_query': search,
         'selected_date_from': date_from,
         'selected_date_to': date_to,
@@ -1777,11 +1838,11 @@ def purchase_return_order_print(request, pk):
 
 @require_permission('purchases:returns/export')
 def purchase_return_orders_export(request):
-    from master_data.filter_utils import parse_multi_str, parse_single_int
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
     from master_data.date_filter_utils import resolve_date_range
     status_choices_dict = dict(PurchaseReturnOrder.STATUS_CHOICES)
     selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_choices_dict]
-    supplier_filter = parse_single_int(request.GET, 'supplier')
+    raw_supplier_ids = parse_multi_int(request.GET, 'supplier')
     search = request.GET.get('search', '').strip()
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     total_min = request.GET.get('total_min', '').strip()
@@ -1794,8 +1855,13 @@ def purchase_return_orders_export(request):
 
     if selected_statuses:
         qs = qs.filter(status__in=selected_statuses)
-    if supplier_filter:
-        qs = qs.filter(supplier_id=supplier_filter)
+    if raw_supplier_ids:
+        auth_sup_ids = list(
+            ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases')
+            .filter(id__in=raw_supplier_ids)
+            .values_list('id', flat=True)
+        )
+        qs = qs.filter(supplier_id__in=auth_sup_ids) if auth_sup_ids else qs.none()
     if parsed_from:
         qs = qs.filter(order_date__gte=parsed_from)
     if parsed_to:

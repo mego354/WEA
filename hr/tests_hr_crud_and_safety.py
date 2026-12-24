@@ -885,7 +885,7 @@ class HRCrudAndSafetyTests(TestCase):
         self.assertFalse(JobTitle.objects.filter(pk=jt.pk).exists())
 
     def test_django_admin_service_layer_protections(self):
-        # 1. PayrollRunAdmin deletes draft via PayrollService and blocks approved
+        # 1. PayrollRunAdmin delegates deletion through PayrollService.delete_payroll_run
         draft_run = PayrollService.generate_payroll_run(year=2027, month=2, actor=self.admin)
         pr_admin = PayrollRunAdmin(PayrollRun, AdminSite())
         pr_admin.delete_model(_make_admin_request(self.admin), draft_run)
@@ -893,8 +893,12 @@ class HRCrudAndSafetyTests(TestCase):
 
         approved_run = PayrollService.generate_payroll_run(year=2027, month=2, actor=self.admin)
         approved_run = PayrollService.approve_payroll_run(approved_run, actor=self.admin)
-        pr_admin.delete_model(_make_admin_request(self.admin), approved_run)
+        # Non-privileged user without hr:payroll/delete cannot delete approved run via Admin
+        pr_admin.delete_model(_make_admin_request(self.self_only), approved_run)
         self.assertTrue(PayrollRun.objects.filter(pk=approved_run.pk).exists())
+        # Authorized SuperAdmin cleanly deletes approved run via service (reversing accrual atomically)
+        pr_admin.delete_model(_make_admin_request(self.admin), approved_run)
+        self.assertFalse(PayrollRun.objects.filter(pk=approved_run.pk).exists())
 
         # 2. EmployeeDocumentAdmin archives via service instead of physical delete
         doc = EmployeeService.upload_document(

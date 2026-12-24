@@ -196,6 +196,36 @@ def get_visible_user_filter_data(user, module: str, include_role_label: bool = F
     return visible_users, visible_map, options, can_filter
 
 
+def get_visible_responsible_user_filter_data(user, module: str, include_role_label: bool = False):
+    """
+    Evaluate visible selectable responsible users (`User.is_active=True`,
+    `Role.is_active=True`, `Role.is_rep=True`) strictly bounded by the current
+    user's DataScope (`contacts.responsibility_service.get_eligible_responsible_users_queryset`).
+
+    Decoupled intentionally from `get_visible_user_filter_data` so creator (`المنشئ`),
+    owner, assignee, custodian, HR employee, and audit-actor selectors remain unrestricted
+    by representative eligibility.
+
+    Returns:
+        (visible_resp_users, visible_resp_map, responsible_options, can_filter_responsible)
+    """
+    from contacts.responsibility_service import get_eligible_responsible_users_queryset
+
+    visible_users = list(get_eligible_responsible_users_queryset(viewer=user, module=module))
+    visible_map = {u.id: u for u in visible_users}
+    options = []
+    for u in visible_users:
+        base_label = u.name or u.username
+        label = f"{base_label} ({u.role_name})" if include_role_label else base_label
+        options.append({'value': str(u.id), 'label': label})
+    is_super = bool(getattr(user, 'is_super_admin', False) or getattr(user, 'is_superuser', False))
+    user_id = getattr(user, 'id', None)
+    can_filter = len(visible_users) > 1 or (
+        len(visible_users) == 1 and (is_super or visible_users[0].id != user_id)
+    )
+    return visible_users, visible_map, options, can_filter
+
+
 def resolve_scoped_creator_filter(
     request,
     qs,
@@ -273,7 +303,7 @@ def resolve_scoped_responsible_filter(
     from accounts.scope_service import ScopeResolutionService
 
     if visible_users_map is None:
-        _, visible_users_map, user_options, _ = get_visible_user_filter_data(request.user, module)
+        _, visible_users_map, user_options, _ = get_visible_responsible_user_filter_data(request.user, module)
     elif user_options is None:
         user_options = [{'value': str(u.id), 'label': u.name or u.username} for u in visible_users_map.values()]
 

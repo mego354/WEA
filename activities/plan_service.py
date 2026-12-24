@@ -115,7 +115,8 @@ def normalize_drawer_filter_params(params, user) -> Dict[str, Any]:
                 brick_ids.append(bid)
 
     selected_account_types = _parse_str_list(_getlist('account_type', 'account_type[]'))
-    category_filter = _get('customer_category')
+    selected_categories = _parse_str_list(_getlist('customer_category', 'customer_category[]'))
+    category_filter = selected_categories[0] if len(selected_categories) == 1 else ''
     specialty_filter = _get('specialty')
     contact_status_filter = _get('contact_status').lower()
     if contact_status_filter not in ('customer', 'lead'):
@@ -140,6 +141,7 @@ def normalize_drawer_filter_params(params, user) -> Dict[str, Any]:
         'main_area_ids': main_area_ids,
         'brick_ids': brick_ids,
         'account_types': selected_account_types,
+        'customer_categories': selected_categories,
         'customer_category': category_filter,
         'specialty': specialty_filter,
         'contact_status': contact_status_filter,
@@ -155,11 +157,14 @@ def normalize_drawer_filter_params(params, user) -> Dict[str, Any]:
 
 def serialize_filter_snapshot(filter_state: Dict[str, Any]) -> Dict[str, Any]:
     """Build a clean JSON-serializable snapshot of creation/edit drawer filters."""
+    cats = list(filter_state.get('customer_categories') or [])
+    if not cats and filter_state.get('customer_category'):
+        cats = [filter_state['customer_category']]
     return {
         'main_area': [int(x) for x in filter_state.get('main_area_ids', [])],
         'brick': [int(x) for x in filter_state.get('brick_ids', [])],
         'account_type': list(filter_state.get('account_types', [])),
-        'customer_category': filter_state.get('customer_category', ''),
+        'customer_category': cats,
         'specialty': filter_state.get('specialty', ''),
         'contact_status': filter_state.get('contact_status', ''),
         'is_gold': filter_state.get('is_gold', ''),
@@ -252,8 +257,11 @@ def resolve_planned_drawer_contacts_queryset(
         contacts_qs = contacts_qs.filter(account_type__in=f_state['account_types'])
     if f_state['contact_status']:
         contacts_qs = contacts_qs.filter(status=f_state['contact_status'])
-    if f_state['customer_category']:
-        contacts_qs = contacts_qs.filter(customer_category__iexact=f_state['customer_category'])
+    if f_state.get('customer_categories'):
+        cat_q = Q()
+        for c_val in f_state['customer_categories']:
+            cat_q |= Q(customer_category__iexact=c_val)
+        contacts_qs = contacts_qs.filter(cat_q)
     if f_state['specialty']:
         contacts_qs = contacts_qs.filter(specialty__icontains=f_state['specialty'])
     if f_state['is_gold'] == 'yes':
@@ -379,7 +387,14 @@ def filter_plan_items_queryset(
     contact_status = (params.get('contact_status') or '').strip().lower()
     if contact_status not in ('customer', 'lead'):
         contact_status = ''
-    customer_category = (params.get('customer_category') or '').strip()
+    raw_cats = _parse_str_list(
+        (params.getlist('customer_category') or params.getlist('customer_category[]'))
+        if hasattr(params, 'getlist')
+        else params.get('customer_category', [])
+    )
+    categories_lower = {c.lower(): c for c in categories_set}
+    customer_categories = [categories_lower[c.lower()] for c in raw_cats if c.lower() in categories_lower]
+    customer_category = customer_categories[0] if len(customer_categories) == 1 else ''
     is_gold = (params.get('is_gold') or '').strip().lower()
     if is_gold not in ('yes', 'no'):
         is_gold = ''
@@ -398,8 +413,11 @@ def filter_plan_items_queryset(
         filtered_qs = filtered_qs.filter(contact__account_type__in=account_types)
     if contact_status:
         filtered_qs = filtered_qs.filter(contact__status=contact_status)
-    if customer_category:
-        filtered_qs = filtered_qs.filter(contact__customer_category__iexact=customer_category)
+    if customer_categories:
+        cat_q = Q()
+        for c_val in customer_categories:
+            cat_q |= Q(contact__customer_category__iexact=c_val)
+        filtered_qs = filtered_qs.filter(cat_q)
     if is_gold == 'yes':
         filtered_qs = filtered_qs.filter(contact__is_gold=True)
     elif is_gold == 'no':
@@ -417,11 +435,12 @@ def filter_plan_items_queryset(
         'brick_ids': brick_ids,
         'account_types': account_types,
         'contact_status': contact_status,
+        'customer_categories': customer_categories,
         'customer_category': customer_category,
         'is_gold': is_gold,
         'contact_search': contact_search,
         'has_active_filters': bool(
-            main_area_ids or brick_ids or account_types or contact_status or customer_category or is_gold or contact_search
+            main_area_ids or brick_ids or account_types or contact_status or customer_categories or is_gold or contact_search
         ),
     }
 

@@ -26,7 +26,7 @@ Domain Mutation (Sales / Purchases / Treasury / Inventory / Activities / Contact
 
 | Layer | Current Status | Where It Lives |
 |---|---|---|
-| Arabic message formatting (114 events across 12 modules) & `route_key` routing | **Implemented & Tested** | `notifications/formatters.py`, `hooks.py`, `signals.py` |
+| Arabic message formatting (117 events across 12 modules) & `route_key` routing | **Implemented & Tested** | `notifications/formatters.py`, `hooks.py`, `signals.py` |
 | Persistent inbox, 4-layer DataScope/RBAC, `/api/v1/notifications/*` | **Implemented & Tested** | `notifications/models.py`, `services.py`, `views.py` |
 | Device registration, `device_uid` token rotation & logout unregister | **Implemented & Tested** | `notifications/views.py`, `accounts/views.py`, `static/js/notifications_client.js` |
 | FCM HTTP v1 backend sender & delivery diagnostics | **Implemented & Tested** (requires live Firebase credentials in server env) | `notifications/fcm_provider.py`, `notifications/channels.py` |
@@ -398,3 +398,7 @@ Verify across all 3 states on both Android and iOS:
   - `treasury.vendor_payment_reversed` (`VENDOR_PAYMENT_REVERSED`, route `treasury.vendor_payments`)
   - `purchases.return_deleted` (`PURCHASE_RETURN_DELETED`, route `purchases.returns_list`)
   - `COLLECTION_DELETED` continues routing to `sales.collection_reversed` (`sales.collections_list`); historical `COLLECTION_REVERSED` mapping is retained for legacy audit records.
+- **HR Attendance & Meeting Deep-Link Fixes (`notifications/formatters.py`, `notifications/registry.py`):**
+  - `hr.attendance_exception_submitted`, `hr.attendance_exception_approved`, and `hr.attendance_exception_rejected` route via `hr.attendance_exceptions` to `/hr/attendance/?show_exceptions=1` so the exceptions panel opens automatically showing `manager_reason`.
+  - `hr.meeting_absent` routes via `hr.meeting_detail` using `MeetingAttendance.meeting_id` directly to `/hr/meetings/<meeting_id>/`.
+  - `accountant` is included in `default_roles` for `hr.meeting_scheduled`, `hr.meeting_updated`, `hr.meeting_cancelled`, `hr.meeting_reminder`, and `hr.meeting_absent` (matching Accountant's `hr:meetings/list` & `hr:meetings/checkin` permissions), backed by additive data migration `notifications.0013_enable_accountant_meeting_notifications` which creates missing rules or enables untouched default-disabled rows without overwriting any customized `RoleNotificationRule` records on existing production databases.

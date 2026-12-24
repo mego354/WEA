@@ -91,8 +91,8 @@ class SalesAndReturnsAccountTypeFilterTests(TestCase):
         # Single selection
         resp = self.client.get(url, {'account_type': ['Clinic']})
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, 'account-type-option" data-value="Clinic"')
-        self.assertContains(resp, 'account-type-option" data-value="Pharmacy"')
+        self.assertContains(resp, 'data-value="Clinic"')
+        self.assertContains(resp, 'data-value="Pharmacy"')
         ids = [o.id for o in resp.context['orders']]
         self.assertEqual(ids, [self.so_clinic.id])
         self.assertEqual(resp.context['stats']['total_orders'], 1)
@@ -104,8 +104,8 @@ class SalesAndReturnsAccountTypeFilterTests(TestCase):
         self.assertEqual(ids, [self.so_pharm.id])
         self.assertContains(resp, 'name="account_type" value="Clinic"')
         self.assertContains(resp, 'name="account_type" value="Pharmacy"')
-        self.assertContains(resp, 'account-type-option" data-value="Clinic"')
-        self.assertContains(resp, 'account-type-option" data-value="Pharmacy"')
+        self.assertContains(resp, 'data-value="Clinic"')
+        self.assertContains(resp, 'data-value="Pharmacy"')
 
         # Export matches filtered results
         exp = self.client.get(reverse('sales_orders_export'), {'account_type': ['Clinic']})

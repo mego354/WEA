@@ -245,9 +245,13 @@ def report_export(request, slug):
     )
 
     if export_format == 'excel':
-        return export_structured_report_excel(payload, filename=payload['filename_prefix'], user=request.user)
+        return export_structured_report_excel(
+            payload, filename=payload['filename_prefix'], user=request.user, include_company_legal_info=False
+        )
 
-    pdf_bytes, pdf_name = render_report_payload_to_pdf(payload, user=request.user, orientation='auto')
+    pdf_bytes, pdf_name = render_report_payload_to_pdf(
+        payload, user=request.user, orientation='auto', include_company_legal_info=False
+    )
     return pdf_http_response(request, pdf_bytes, pdf_name)
 
 

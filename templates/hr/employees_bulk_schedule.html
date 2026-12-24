@@ -1,5 +1,6 @@
 {% extends 'layouts/base.html' %}
 {% load erp_tags %}
+{% load erp_tags %}
 
 {% block title %}التعيين الجماعي لجداول العمل{% endblock %}
 
@@ -63,42 +64,16 @@
     </div>
     <form method="GET" class="flex-1 flex flex-col overflow-hidden text-xs">
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
-        <div>
-          <label class="mat-like-label">القسم</label>
-          <select name="department" class="mat-like-control">
-            <option value="">كل الأقسام</option>
-            {% for d in departments %}<option value="{{ d.id }}" {% if selected_department == d.id|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الفرع</label>
-          <select name="branch" class="mat-like-control">
-            <option value="">كل الفروع</option>
-            {% for b in branches %}<option value="{{ b.id }}" {% if selected_branch == b.id|stringformat:'s' %}selected{% endif %}>{{ b.name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">المحافظة</label>
-          <select name="region" class="mat-like-control">
-            <option value="">كل المحافظات</option>
-            {% for a in areas %}<option value="{{ a.id }}" {% if selected_region == a.id|stringformat:'s' %}selected{% endif %}>{{ a.name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الدور</label>
-          <select name="role" class="mat-like-control">
-            <option value="">كل الأدوار</option>
-            {% for r in roles %}<option value="{{ r.id }}" {% if selected_role == r.id|stringformat:'s' %}selected{% endif %}>{{ r.display_name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الجدول الحالي</label>
-          <select name="schedule" class="mat-like-control">
-            <option value="">الكل</option>
-            <option value="none" {% if selected_schedule == 'none' %}selected{% endif %}>بدون جدول عمل</option>
-            {% for ws in all_schedules %}<option value="{{ ws.id }}" {% if selected_schedule == ws.id|stringformat:'s' %}selected{% endif %}>{{ ws.name }}</option>{% endfor %}
-          </select>
-        </div>
+        {% make_choice_options dept_options selected_departments as bs_dept_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='bs_dept' field_name='department' label='القسم (اختيار متعدد)' options=bs_dept_ms.options selected_items=bs_dept_ms.selected_items selected_values=selected_departments placeholder='كل الأقسام...' %}
+        {% make_choice_options branch_options selected_branches as bs_br_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='bs_branch' field_name='branch' label='الفرع (اختيار متعدد)' options=bs_br_ms.options selected_items=bs_br_ms.selected_items selected_values=selected_branches placeholder='كل الفروع...' %}
+        {% make_choice_options area_options selected_regions as bs_reg_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='bs_region' field_name='region' label='المحافظة (اختيار متعدد)' options=bs_reg_ms.options selected_items=bs_reg_ms.selected_items selected_values=selected_regions placeholder='كل المحافظات...' %}
+        {% make_choice_options role_options selected_roles as bs_role_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='bs_role' field_name='role' label='الدور (اختيار متعدد)' options=bs_role_ms.options selected_items=bs_role_ms.selected_items selected_values=selected_roles placeholder='كل الأدوار...' %}
+        {% make_choice_options schedule_options selected_schedules as bs_sched_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='bs_sched' field_name='schedule' label='الجدول الحالي (اختيار متعدد)' options=bs_sched_ms.options selected_items=bs_sched_ms.selected_items selected_values=selected_schedules placeholder='الكل...' %}
       </div>
       <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
         <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">تطبيق الفلتر</button>
@@ -110,11 +85,11 @@
   <!-- Bulk Assignment Form -->
   <form method="POST" id="bulkSchedForm" class="space-y-4">
     {% csrf_token %}
-    <input type="hidden" name="filter_department" value="{{ selected_department }}">
-    <input type="hidden" name="filter_branch" value="{{ selected_branch }}">
-    <input type="hidden" name="filter_region" value="{{ selected_region }}">
-    <input type="hidden" name="filter_role" value="{{ selected_role }}">
-    <input type="hidden" name="filter_schedule" value="{{ selected_schedule }}">
+    {% for v in selected_departments %}<input type="hidden" name="filter_department" value="{{ v }}">{% endfor %}
+    {% for v in selected_branches %}<input type="hidden" name="filter_branch" value="{{ v }}">{% endfor %}
+    {% for v in selected_regions %}<input type="hidden" name="filter_region" value="{{ v }}">{% endfor %}
+    {% for v in selected_roles %}<input type="hidden" name="filter_role" value="{{ v }}">{% endfor %}
+    {% for v in selected_schedules %}<input type="hidden" name="filter_schedule" value="{{ v }}">{% endfor %}
     <input type="hidden" name="filter_status" value="{{ selected_status }}">
 
     <div class="bg-white rounded-2xl border border-brand-200 p-4 grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs items-end">

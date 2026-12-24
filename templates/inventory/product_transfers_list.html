@@ -182,17 +182,7 @@
     <form method="GET" class="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
         {% if search_query %}<input type="hidden" name="search" value="{{ search_query }}">{% endif %}
 
-        <div>
-            <label class="block font-bold text-slate-700 mb-1.5">حالة الطلب</label>
-            <select name="status" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium bg-slate-50 focus:bg-white focus:border-brand-500 focus:ring-1 focus:ring-brand-500">
-                <option value="all" {% if current_status == 'all' or not current_status %}selected{% endif %}>الكل</option>
-                <option value="pending" {% if current_status == 'pending' %}selected{% endif %}>قيد المراجعة والاعتماد</option>
-                <option value="approved" {% if current_status == 'approved' %}selected{% endif %}>معتمد (بانتظار التحويل)</option>
-                <option value="transferred" {% if current_status == 'transferred' %}selected{% endif %}>تم التحويل</option>
-                <option value="rejected" {% if current_status == 'rejected' %}selected{% endif %}>مرفوض</option>
-                <option value="cancelled" {% if current_status == 'cancelled' %}selected{% endif %}>ملغي</option>
-            </select>
-        </div>
+        {% include 'components/choice_multiselect.html' with component_id='transfers_status' field_name='status' label='حالة الطلب (اختيار متعدد)' options=status_options selected_items=selected_status_items selected_values=selected_statuses placeholder='جميع الحالات...' %}
 
         {% include 'components/date_range_filter.html' with active_preset=active_preset|default:'all_time' date_from=date_from date_to=date_to %}
 

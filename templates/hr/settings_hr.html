@@ -50,6 +50,32 @@
       <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_multiple_active_advances" {% if hr_cfg.allow_multiple_active_advances %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> السماح بأكثر من سلفة نشطة في نفس الوقت</label>
     </div>
 
+    <!-- Global Configurable Vacation Policies -->
+    <div class="p-4 rounded-2xl bg-teal-50/50 border border-teal-200/80 space-y-3">
+      <div>
+        <h3 class="font-extrabold text-sm text-teal-950">قواعد وسياسات الإجازات العامة</h3>
+        <p class="text-[11px] text-teal-800/80">تتحكم هذه القواعد في طلبات الإجازات الجديدة دون المساس بالأرصدة أو الإجازات التاريخية المعتمدة.</p>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">الحد الأقصى للتقديم المسبق للإجازة (أيام — فارغ = مفتوح)</label>
+          <input type="number" min="0" name="max_future_booking_days" value="{{ hr_cfg.max_future_booking_days|unlocalize|default:'' }}" placeholder="بدون حد" dir="ltr" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">نسبة الأجر الافتراضية للإجازة المرضية (%)</label>
+          <input type="number" step="0.01" min="0" max="100" name="sick_leave_default_paid_pct" value="{{ hr_cfg.sick_leave_default_paid_pct|unlocalize }}" dir="ltr" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+      </div>
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 pt-2 border-t border-teal-200/60 text-slate-800 font-medium">
+        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_self_leave_approval" {% if hr_cfg.allow_self_leave_approval %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> السماح بالاعتماد الذاتي للإجازة (لمن يملك صلاحية الاعتماد)</label>
+        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_complementary_half_day_overlap" {% if hr_cfg.allow_complementary_half_day_overlap %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> السماح بطلبين نصف يوم متكاملين (صباحي + مسائي) بنفس اليوم</label>
+        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="lock_paid_leaves_in_finalized_payroll" {% if hr_cfg.lock_paid_leaves_in_finalized_payroll %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> قفل تعديل/إلغاء الإجازات المدفوعة ضمن فترة كشف مرتبات معتمد</label>
+        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="require_rejection_reason" {% if hr_cfg.require_rejection_reason %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> إلزام إدخال سبب عند رفض طلب الإجازة</label>
+        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="require_cancellation_reason" {% if hr_cfg.require_cancellation_reason %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> إلزام إدخال سبب عند إلغاء طلب الإجازة</label>
+        <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="apply_rule_changes_to_pending_requests" {% if hr_cfg.apply_rule_changes_to_pending_requests %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> إعادة التحقق من السياسات المحدثة للطلبات المعلقة عند الاعتماد</label>
+      </div>
+    </div>
+
     <!-- Configurable Working Period / Payroll Cycle -->
     <div class="p-4 rounded-2xl bg-indigo-50/50 border border-indigo-200/80 space-y-3">
       <div class="flex flex-wrap items-center justify-between gap-2">
@@ -133,20 +159,34 @@
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">الكود</th><th class="p-3">الاسم</th><th class="p-3">الرصيد</th><th class="p-3">المتصل</th><th class="p-3">الخصم من</th><th class="p-3">مدفوعة</th><th class="p-3">الحالة</th><th class="p-3">إجراء</th></tr></thead>
+        <thead class="bg-slate-50 border-b text-slate-500"><tr><th class="p-3">الكود</th><th class="p-3">الاسم</th><th class="p-3">الرصيد والاستحقاق</th><th class="p-3">القيود المفعّلة</th><th class="p-3">الخصم من</th><th class="p-3">الأجر</th><th class="p-3">الحالة</th><th class="p-3">إجراء</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for lt in leave_types %}
           <tr class="hover:bg-slate-50">
             <td class="p-3 font-mono font-bold">{{ lt.code }}</td>
             <td class="p-3 font-bold text-slate-900">{{ lt.name }}</td>
-            <td class="p-3 font-mono">{{ lt.default_annual_quota }}</td>
-            <td class="p-3">{{ lt.max_consecutive_days|default:'-' }}</td>
+            <td class="p-3">
+              <div class="font-mono font-bold">{{ lt.default_annual_quota }} يوم</div>
+              <div class="text-[10px] text-slate-400">{{ lt.get_accrual_mode_display }}</div>
+            </td>
+            <td class="p-3">
+              <div class="flex flex-wrap gap-1">
+                {% if lt.min_notice_days %}<span class="px-1.5 py-0.5 rounded bg-sky-50 text-sky-700 text-[10px] font-bold">إشعار {{ lt.min_notice_days }}ي</span>{% endif %}
+                {% if not lt.allow_backdated_requests %}<span class="px-1.5 py-0.5 rounded bg-rose-50 text-rose-700 text-[10px] font-bold">بلا أثر رجعي</span>{% elif lt.max_backdate_days != None %}<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-700 text-[10px] font-bold">رجعي ≤{{ lt.max_backdate_days }}ي</span>{% endif %}
+                {% if lt.max_consecutive_days %}<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-700 text-[10px] font-bold">متصل ≤{{ lt.max_consecutive_days }}</span>{% endif %}
+                {% if not lt.allow_half_day %}<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] font-bold">بلا نصف يوم</span>{% endif %}
+                {% if lt.allow_negative_balance %}<span class="px-1.5 py-0.5 rounded bg-purple-50 text-purple-700 text-[10px] font-bold">سالب{% if lt.max_negative_balance_days %} ({{ lt.max_negative_balance_days }}){% endif %}</span>{% endif %}
+                {% if lt.requires_attachment %}<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-bold">مرفق إلزامي</span>{% elif lt.attachment_required_after_days != None %}<span class="px-1.5 py-0.5 rounded bg-amber-50 text-amber-800 text-[10px] font-bold">مرفق >{{ lt.attachment_required_after_days }}ي</span>{% endif %}
+                {% if lt.requires_reason %}<span class="px-1.5 py-0.5 rounded bg-teal-50 text-teal-700 text-[10px] font-bold">سبب إلزامي</span>{% endif %}
+              </div>
+            </td>
             <td class="p-3">{{ lt.deducts_from_parent_type.name|default:'مستقل' }}</td>
-            <td class="p-3">{% if lt.is_paid %}نعم{% else %}لا{% endif %}</td>
+            <td class="p-3 font-mono">{% if lt.is_paid %}{{ lt.paid_percentage|floatformat:0 }}%{% else %}غير مدفوعة{% endif %}</td>
             <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if lt.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if lt.is_active %}مفعل{% else %}معطل{% endif %}</span></td>
             <td class="p-3">
               <div class="flex items-center gap-2.5">
                 <a href="{% url 'hr_settings_item_edit' 'leave_types' lt.pk %}" class="text-brand-600 font-bold hover:underline">تعديل</a>
+                <form method="post" class="inline">{% csrf_token %}<input type="hidden" name="section" value="leave_type_toggle"><input type="hidden" name="lt_id" value="{{ lt.pk }}"><button type="submit" class="text-slate-600 font-bold hover:underline">{% if lt.is_active %}تعطيل{% else %}تفعيل{% endif %}</button></form>
                 <button type="button" onclick="openHrSettingsDeleteModal({tab: 'leave_types', section: 'leave_type_delete', idField: 'lt_id', idVal: '{{ lt.pk }}', title: 'حذف نوع إجازة', itemName: '{{ lt.name|escapejs }}', selectId: 'hrOptLeaveTypes', allowClear: false})" class="text-rose-600 font-bold hover:underline">حذف</button>
               </div>
             </td>
@@ -484,7 +524,7 @@
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">الحالة الافتراضية للجزاء التلقائي</label>
           <select name="auto_penalty_default_status" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold">
-            {% for v, l in hr_cfg.AUTO_PENALTY_STATUS_CHOICES %}
+            {% for v, l in hr_cfg.AUTO_PENALTY_DEFAULT_STATUS_CHOICES %}
             <option value="{{ v }}" {% if hr_cfg.auto_penalty_default_status == v %}selected{% endif %}>{{ l }}</option>
             {% endfor %}
           </select>

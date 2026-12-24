@@ -96,7 +96,7 @@ def hr_dashboard(request):
 @require_permission(['hr:meetings/list', 'hr:meetings/manage', 'hr:meetings/checkin'])
 def meetings_list(request):
     from master_data.date_filter_utils import resolve_date_range
-    from master_data.filter_utils import build_active_filters
+    from master_data.filter_utils import build_active_filters, parse_multi_int, parse_multi_str
 
     HRSeedService.ensure_defaults()
 
@@ -109,20 +109,32 @@ def meetings_list(request):
         ),
         request.user, 'meeting', 'view'
     ).order_by('-meeting_date', '-start_time', '-id')
-    status = request.GET.get('status', '').strip()
-    branch_id = request.GET.get('branch', '').strip()
+    status_dict = dict(Meeting.STATUS_CHOICES)
+    selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_dict]
+    raw_branch_ids = parse_multi_int(request.GET, 'branch')
+    status = selected_statuses[0] if len(selected_statuses) == 1 else ''
+    branch_id = str(raw_branch_ids[0]) if len(raw_branch_ids) == 1 else ''
     search = request.GET.get('search', '').strip()
     start_dt, end_dt, preset, start_str, end_str = resolve_date_range(request, default_preset='')
+
+    branches_list = list(CompanyBranch.objects.filter(is_active=True).order_by('name'))
+    br_map = {b.id: b for b in branches_list}
     extra_chips = []
-    if status:
-        qs = qs.filter(status=status)
-        st_lbl = dict(Meeting.STATUS_CHOICES).get(status, status)
-        extra_chips.append({'label': 'الحالة', 'value': st_lbl, 'param': 'status', 'remove_value': ''})
-    if branch_id.isdigit():
-        br_obj = CompanyBranch.objects.filter(pk=int(branch_id)).first()
-        qs = qs.filter(branch_id=int(branch_id))
-        if br_obj:
-            extra_chips.append({'label': 'الفرع', 'value': br_obj.name, 'param': 'branch', 'remove_value': ''})
+    if selected_statuses:
+        qs = qs.filter(status__in=selected_statuses)
+        for st in selected_statuses:
+            extra_chips.append({'label': 'الحالة', 'value': status_dict.get(st, st), 'param': 'status', 'remove_value': st})
+    selected_branch_ids = []
+    if raw_branch_ids:
+        all_br_map = {b.id: b for b in CompanyBranch.objects.filter(pk__in=raw_branch_ids)}
+        selected_branch_ids = [bid for bid in raw_branch_ids if bid in all_br_map]
+        if selected_branch_ids:
+            qs = qs.filter(branch_id__in=selected_branch_ids)
+            for bid in selected_branch_ids:
+                extra_chips.append({'label': 'الفرع', 'value': all_br_map[bid].name, 'param': 'branch', 'remove_value': str(bid)})
+        else:
+            qs = qs.none()
+        br_map.update(all_br_map)
     if start_dt:
         qs = qs.filter(meeting_date__gte=start_dt)
     if end_dt:
@@ -143,12 +155,32 @@ def meetings_list(request):
 
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=20)
     my_emp = getattr(request.user, 'employee_profile', None)
+    page_meetings = list(page_obj.object_list)
+    if my_emp and page_meetings:
+        my_att_map = {
+            a.meeting_id: a
+            for a in MeetingAttendance.objects.select_related('override_by').filter(
+                employee=my_emp, meeting_id__in=[m.pk for m in page_meetings]
+            )
+        }
+    else:
+        my_att_map = {}
+    now_ts = timezone.now()
+    for m in page_meetings:
+        m.my_att = my_att_map.get(m.pk)
+        m.my_checkin_state = MeetingService.get_participant_checkin_state(
+            m, request.user, my_att=m.my_att, now_ts=now_ts
+        )
     return render(request, 'hr/meetings_list.html', {
         'page_obj': page_obj,
+        'meetings_page': page_meetings,
         'status_choices': Meeting.STATUS_CHOICES,
-        'branches': CompanyBranch.objects.filter(is_active=True).order_by('name'),
+        'branches': branches_list,
+        'branch_options': [{'value': str(b.id), 'label': b.name} for b in branches_list],
         'selected_status': status,
+        'selected_statuses': selected_statuses,
         'selected_branch': branch_id,
+        'selected_branch_ids': [str(x) for x in selected_branch_ids],
         'date_preset': preset or '',
         'date_from': start_str or '',
         'date_to': end_str or '',
@@ -238,16 +270,15 @@ def meeting_detail(request, pk):
     my_emp = getattr(request.user, 'employee_profile', None)
     my_att = attendances.filter(employee=my_emp).first() if my_emp else None
 
-    open_dt, start_dt, grace_dt, close_dt = MeetingService.get_window_bounds(mtg)
     now_ts = timezone.now()
-    can_self_checkin = bool(
-        my_att
-        and mtg.status in ('scheduled', 'in_progress')
-        and my_att.status == 'invited'
-        and my_att.checked_in_at is None
-        and has_perm_or_admin(request.user, 'hr:meetings/checkin')
-        and open_dt <= now_ts <= close_dt
+    checkin_state = MeetingService.get_participant_checkin_state(
+        mtg, request.user, my_att=my_att, now_ts=now_ts
     )
+    open_dt = checkin_state['open_dt']
+    grace_dt = checkin_state['grace_dt']
+    close_dt = checkin_state['close_dt']
+    can_self_checkin = checkin_state['can_submit']
+    can_bypass_gps = checkin_state['can_bypass_gps']
     can_manage = has_perm_or_admin(request.user, 'hr:meetings/manage') and can_user_access_object(request.user, mtg, 'manage')
     can_override = has_perm_or_admin(request.user, 'hr:meetings/override') and can_user_access_object(request.user, mtg, 'manage')
 
@@ -265,7 +296,9 @@ def meeting_detail(request, pk):
         'meeting': mtg,
         'attendances': attendances,
         'my_att': my_att,
+        'checkin_state': checkin_state,
         'can_self_checkin': can_self_checkin,
+        'can_bypass_gps': can_bypass_gps,
         'can_manage': can_manage,
         'can_override': can_override,
         'open_dt': open_dt,
@@ -374,6 +407,46 @@ def meeting_delete(request, pk):
 
 @require_POST
 @require_permission('hr:meetings/checkin')
+def meeting_gps_preview(request, pk):
+    """
+    Server-side informational GPS preview for meeting check-in.
+    Strictly scoped to request.user's own Employee profile and invited active meeting,
+    rate-limited per user to mitigate coordinate-oracle probing, and never exposes raw coordinates.
+    """
+    from django.core.cache import cache
+
+    scoped = get_scoped_queryset(Meeting.objects.select_related('branch'), request.user, 'meeting', 'view')
+    mtg = get_object_or_404(scoped, pk=pk)
+    my_emp = getattr(request.user, 'employee_profile', None)
+    if not my_emp:
+        return JsonResponse({'ok': False, 'message': 'حسابك غير مرتبط بملف موظف.'}, status=400)
+    if not MeetingAttendance.objects.filter(meeting=mtg, employee=my_emp).exists():
+        return JsonResponse({'ok': False, 'message': 'أنت غير مسجل ضمن قائمة المدعوين لهذا الاجتماع.'}, status=403)
+    if mtg.status in ('cancelled', 'completed'):
+        return JsonResponse({'ok': False, 'message': 'لا تتوفر معاينة الموقع لاجتماع ملغى أو مكتمل.'}, status=400)
+
+    rl_key = f"hr_mtg_gps_preview:{request.user.pk}:{mtg.pk}"
+    hits = cache.get(rl_key, 0)
+    if hits >= 30:
+        return JsonResponse(
+            {'ok': False, 'message': 'تم تجاوز الحد المسموح لطلبات معاينة الموقع مؤقتاً. يرجى الانتظار قليلاً ثم المحاولة.'},
+            status=429,
+        )
+    cache.set(rl_key, hits + 1, 300)
+
+    preview = MeetingService.evaluate_meeting_gps_preview(
+        meeting=mtg,
+        employee=my_emp,
+        actor=request.user,
+        lat=request.POST.get('lat') or None,
+        lng=request.POST.get('lng') or None,
+        accuracy_m=request.POST.get('accuracy') or None,
+    )
+    return JsonResponse(preview)
+
+
+@require_POST
+@require_permission('hr:meetings/checkin')
 def meeting_checkin(request, pk):
     is_ajax = request.headers.get('X-Requested-With') == 'XMLHttpRequest' or 'application/json' in request.headers.get('Accept', '')
     scoped = get_scoped_queryset(Meeting.objects.all(), request.user, 'meeting', 'view')
@@ -395,6 +468,8 @@ def meeting_checkin(request, pk):
             lng=request.POST.get('lng') or None,
             accuracy_m=request.POST.get('accuracy') or None,
             client_telemetry={'coords_timestamp_ms': request.POST.get('coords_timestamp_ms')} if request.POST.get('coords_timestamp_ms') else None,
+            force_bypass=request.POST.get('force_bypass') == '1',
+            bypass_reason=(request.POST.get('bypass_reason') or '').strip(),
             request=request,
         )
         msg = f"تم تسجيل حضورك للاجتماع بنجاح ({att.get_status_display()})."
@@ -404,7 +479,14 @@ def meeting_checkin(request, pk):
     except ValidationError as exc:
         msg = ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
         if is_ajax:
-            return JsonResponse({'ok': False, 'message': msg}, status=400)
+            can_bypass = has_perm_or_admin(request.user, 'hr:attendance/bypass_gps')
+            is_gps_msg = any(k in msg for k in ('GPS', 'النطاق الجغرافي', 'إشارة', 'الموقع الجغرافي'))
+            return JsonResponse({
+                'ok': False,
+                'message': msg,
+                'gps_failure': is_gps_msg,
+                'can_bypass_gps': bool(can_bypass and is_gps_msg),
+            }, status=400)
         messages.error(request, msg)
     return redirect('hr_meeting_detail', pk=mtg.pk)
 

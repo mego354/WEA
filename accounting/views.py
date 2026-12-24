@@ -53,14 +53,18 @@ def _export_excel_rows(headers, rows, filename, title, user):
 
 
 def _filter_expenses_queryset(request, qs):
-    expense_type_id = request.GET.get('expense_type', '').strip()
-    status = request.GET.get('status', '').strip()
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
+
+    raw_expense_type_ids = parse_multi_int(request.GET, 'expense_type')
+    status_choices_dict = dict(ExpenseVoucher.STATUS_CHOICES)
+    selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_choices_dict]
     payment_mode = request.GET.get('payment_mode', '').strip()
-    vault_id = request.GET.get('vault', '').strip()
-    resp_id = request.GET.get('responsible_user', '').strip()
-    supplier_id = request.GET.get('supplier', '').strip()
-    customer_id = request.GET.get('customer', '').strip()
-    contact_kind = request.GET.get('contact_kind', '').strip()
+    raw_vault_ids = parse_multi_int(request.GET, 'vault')
+    raw_resp_ids = parse_multi_int(request.GET, 'responsible_user')
+    raw_supplier_ids = parse_multi_int(request.GET, 'supplier')
+    raw_customer_ids = parse_multi_int(request.GET, 'customer')
+    kind_labels = {'supplier': 'مرتبط بمورد', 'customer': 'مرتبط بعميل', 'general': 'عام (بدون جهة)'}
+    selected_contact_kinds = [k for k in parse_multi_str(request.GET, 'contact_kind') if k in kind_labels]
     search = request.GET.get('search', '').strip()
 
     # Date range via shared date_filter_utils
@@ -89,62 +93,101 @@ def _filter_expenses_queryset(request, qs):
     scoped_user_map = {u.id: u for u in scoped_users}
     scoped_suppliers = list(ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view'))
     scoped_supplier_map = {s.id: s for s in scoped_suppliers}
-    selected_customer_obj = None
 
     extra_chips = []
-    if expense_type_id.isdigit():
-        et_obj = ExpenseType.objects.filter(pk=int(expense_type_id)).first()
-        qs = qs.filter(expense_type_id=int(expense_type_id))
-        if et_obj:
-            extra_chips.append({'label': 'بند المصروف', 'value': et_obj.name, 'param': 'expense_type', 'remove_value': ''})
-    if status:
-        qs = qs.filter(status=status)
-        st_lbl = dict(ExpenseVoucher.STATUS_CHOICES).get(status, status)
-        extra_chips.append({'label': 'الحالة', 'value': st_lbl, 'param': 'status', 'remove_value': ''})
+    selected_expense_type_ids = []
+    selected_expense_type_items = []
+    if raw_expense_type_ids:
+        ets = list(ExpenseType.objects.filter(pk__in=raw_expense_type_ids))
+        if ets:
+            selected_expense_type_ids = [et.id for et in ets]
+            qs = qs.filter(expense_type_id__in=selected_expense_type_ids)
+            for et_obj in ets:
+                selected_expense_type_items.append({'value': str(et_obj.id), 'label': et_obj.name})
+                extra_chips.append({'label': 'بند المصروف', 'value': et_obj.name, 'param': 'expense_type', 'remove_value': str(et_obj.id)})
+        else:
+            qs = qs.none()
+
+    if selected_statuses:
+        qs = qs.filter(status__in=selected_statuses)
+        for st in selected_statuses:
+            extra_chips.append({'label': 'الحالة', 'value': status_choices_dict.get(st, st), 'param': 'status', 'remove_value': st})
+
     if payment_mode:
         qs = qs.filter(payment_mode=payment_mode)
         pm_lbl = dict(ExpenseVoucher.PAYMENT_MODES).get(payment_mode, payment_mode)
         extra_chips.append({'label': 'طريقة السداد', 'value': pm_lbl, 'param': 'payment_mode', 'remove_value': ''})
-    if vault_id.isdigit():
-        vid = int(vault_id)
-        if vid in scoped_vault_map:
-            qs = qs.filter(vault_id=vid)
-            extra_chips.append({'label': 'الخزنة', 'value': scoped_vault_map[vid].name, 'param': 'vault', 'remove_value': ''})
+
+    selected_vault_ids = []
+    selected_vault_items = []
+    if raw_vault_ids:
+        auth_vids = [vid for vid in raw_vault_ids if vid in scoped_vault_map]
+        if auth_vids:
+            selected_vault_ids = auth_vids
+            qs = qs.filter(vault_id__in=auth_vids)
+            for vid in auth_vids:
+                v_name = scoped_vault_map[vid].name
+                selected_vault_items.append({'value': str(vid), 'label': v_name})
+                extra_chips.append({'label': 'الخزنة', 'value': v_name, 'param': 'vault', 'remove_value': str(vid)})
         else:
             qs = qs.none()
-    if resp_id.isdigit():
-        uid = int(resp_id)
-        if uid in scoped_user_map:
-            qs = qs.filter(Q(responsible_user_id=uid) | Q(responsible_user__isnull=True, created_by_id=uid))
-            u_obj = scoped_user_map[uid]
-            extra_chips.append({'label': 'المسؤول', 'value': u_obj.name or u_obj.username, 'param': 'responsible_user', 'remove_value': ''})
+
+    selected_resp_ids = []
+    selected_resp_items = []
+    if raw_resp_ids:
+        auth_uids = [uid for uid in raw_resp_ids if uid in scoped_user_map]
+        if auth_uids:
+            selected_resp_ids = auth_uids
+            qs = qs.filter(Q(responsible_user_id__in=auth_uids) | Q(responsible_user__isnull=True, created_by_id__in=auth_uids))
+            for uid in auth_uids:
+                u_obj = scoped_user_map[uid]
+                u_lbl = u_obj.name or u_obj.username
+                selected_resp_items.append({'value': str(uid), 'label': u_lbl})
+                extra_chips.append({'label': 'المسؤول', 'value': u_lbl, 'param': 'responsible_user', 'remove_value': str(uid)})
         else:
             qs = qs.none()
-    if supplier_id.isdigit():
-        sid = int(supplier_id)
-        if sid in scoped_supplier_map:
-            qs = qs.filter(supplier_id=sid)
-            extra_chips.append({'label': 'المورد', 'value': scoped_supplier_map[sid].name, 'param': 'supplier', 'remove_value': ''})
+
+    selected_supplier_ids = []
+    selected_supplier_items = []
+    if raw_supplier_ids:
+        auth_sids = [sid for sid in raw_supplier_ids if sid in scoped_supplier_map]
+        if auth_sids:
+            selected_supplier_ids = auth_sids
+            qs = qs.filter(supplier_id__in=auth_sids)
+            for sid in auth_sids:
+                s_name = scoped_supplier_map[sid].name
+                selected_supplier_items.append({'value': str(sid), 'label': s_name})
+                extra_chips.append({'label': 'المورد', 'value': s_name, 'param': 'supplier', 'remove_value': str(sid)})
         else:
             qs = qs.none()
-    if customer_id.isdigit():
-        cid = int(customer_id)
-        scoped_cust = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'contacts', 'view').filter(pk=cid).first()
-        if scoped_cust:
-            selected_customer_obj = scoped_cust
-            qs = qs.filter(customer_id=cid)
-            extra_chips.append({'label': 'العميل', 'value': scoped_cust.name, 'param': 'customer', 'remove_value': ''})
+
+    selected_customer_ids = []
+    selected_customer_items = []
+    selected_customer_obj = None
+    if raw_customer_ids:
+        auth_custs = list(ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'contacts', 'view').filter(pk__in=raw_customer_ids))
+        if auth_custs:
+            selected_customer_ids = [c.id for c in auth_custs]
+            selected_customer_obj = auth_custs[0] if len(auth_custs) == 1 else None
+            qs = qs.filter(customer_id__in=selected_customer_ids)
+            for c_obj in auth_custs:
+                selected_customer_items.append({'value': str(c_obj.id), 'label': c_obj.name})
+                extra_chips.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer', 'remove_value': str(c_obj.id)})
         else:
             qs = qs.none()
-    if contact_kind in ('supplier', 'customer', 'general'):
-        kind_labels = {'supplier': 'مرتبط بمورد', 'customer': 'مرتبط بعميل', 'general': 'عام (بدون جهة)'}
-        if contact_kind == 'supplier':
-            qs = qs.filter(supplier__isnull=False)
-        elif contact_kind == 'customer':
-            qs = qs.filter(customer__isnull=False)
-        else:
-            qs = qs.filter(supplier__isnull=True, customer__isnull=True)
-        extra_chips.append({'label': 'نوع الجهة', 'value': kind_labels[contact_kind], 'param': 'contact_kind', 'remove_value': ''})
+
+    if selected_contact_kinds:
+        ck_q = Q()
+        if 'supplier' in selected_contact_kinds:
+            ck_q |= Q(supplier__isnull=False)
+        if 'customer' in selected_contact_kinds:
+            ck_q |= Q(customer__isnull=False)
+        if 'general' in selected_contact_kinds:
+            ck_q |= Q(supplier__isnull=True, customer__isnull=True)
+        qs = qs.filter(ck_q)
+        for ck in selected_contact_kinds:
+            extra_chips.append({'label': 'نوع الجهة', 'value': kind_labels[ck], 'param': 'contact_kind', 'remove_value': ck})
+
     if search:
         qs = qs.filter(
             Q(voucher_number__icontains=search)
@@ -172,15 +215,27 @@ def _filter_expenses_queryset(request, qs):
     )
 
     return qs, {
-        'selected_expense_type': expense_type_id,
-        'selected_status': status,
+        'selected_expense_type': str(selected_expense_type_ids[0]) if len(selected_expense_type_ids) == 1 else '',
+        'selected_expense_type_ids': [str(x) for x in selected_expense_type_ids],
+        'selected_expense_type_items': selected_expense_type_items,
+        'selected_status': selected_statuses[0] if len(selected_statuses) == 1 else '',
+        'selected_statuses': selected_statuses,
         'selected_payment_mode': payment_mode,
-        'selected_vault': vault_id,
-        'selected_responsible_user': resp_id,
-        'selected_supplier': supplier_id,
-        'selected_customer': customer_id,
+        'selected_vault': str(selected_vault_ids[0]) if len(selected_vault_ids) == 1 else '',
+        'selected_vault_ids': [str(x) for x in selected_vault_ids],
+        'selected_vault_items': selected_vault_items,
+        'selected_responsible_user': str(selected_resp_ids[0]) if len(selected_resp_ids) == 1 else '',
+        'selected_responsible_ids': [str(x) for x in selected_resp_ids],
+        'selected_responsible_items': selected_resp_items,
+        'selected_supplier': str(selected_supplier_ids[0]) if len(selected_supplier_ids) == 1 else '',
+        'selected_supplier_ids': [str(x) for x in selected_supplier_ids],
+        'selected_supplier_items': selected_supplier_items,
+        'selected_customer': str(selected_customer_ids[0]) if len(selected_customer_ids) == 1 else '',
+        'selected_customer_ids': [str(x) for x in selected_customer_ids],
+        'selected_customer_items': selected_customer_items,
         'selected_customer_obj': selected_customer_obj,
-        'selected_contact_kind': contact_kind,
+        'selected_contact_kind': selected_contact_kinds[0] if len(selected_contact_kinds) == 1 else '',
+        'selected_contact_kinds': selected_contact_kinds,
         'date_preset': preset or '',
         'start_date': start_str or '',
         'end_date': end_str or '',
@@ -189,8 +244,11 @@ def _filter_expenses_queryset(request, qs):
         'selected_bricks_chips': selected_bricks_chips,
         'active_filters': active_filters,
         'vaults': scoped_vaults,
+        'vault_options': [{'value': str(v.id), 'label': v.name} for v in scoped_vaults],
         'responsible_users': scoped_users,
+        'responsible_options': [{'value': str(u.id), 'label': u.name or u.username} for u in scoped_users],
         'suppliers': scoped_suppliers,
+        'supplier_options': [{'value': str(s.id), 'label': s.name} for s in scoped_suppliers],
     }
 
 
@@ -240,8 +298,10 @@ def expenses_list(request):
         get_scoped_queryset(ExpenseVoucher.objects.filter(pk__in=page_ids), request.user, 'expensevoucher', 'manage')
         .values_list('pk', flat=True)
     ) if page_ids else set()
+    exp_types = list(ExpenseType.objects.filter(is_active=True).order_by('display_order', 'id'))
     ctx = {
-        'expense_types': ExpenseType.objects.filter(is_active=True).order_by('display_order', 'id'),
+        'expense_types': exp_types,
+        'expense_type_options': [{'value': str(et.id), 'label': et.name} for et in exp_types],
         'page_obj': page_obj,
         'manageable_ids': manageable_ids,
         'total_posted': total_posted,
@@ -560,14 +620,17 @@ def expense_delete(request, pk):
 
 @require_permission(['accounting:reports/view', 'treasury:vendors/accounting'])
 def supplier_statement(request, supplier_id):
+    from master_data.filter_utils import parse_multi_str
     suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'purchases', 'view')
     supplier = get_object_or_404(suppliers, pk=supplier_id)
     start_dt, end_dt, date_preset, start_str, end_str = resolve_date_range(request, default_preset='all_time')
-    reason = request.GET.get('reason', '').strip()
+    reasons_dict = dict(VendorTransaction.REASONS)
+    selected_reasons = [r for r in parse_multi_str(request.GET, 'reason') if r in reasons_dict]
+    reason = selected_reasons[0] if len(selected_reasons) == 1 else ''
     search = request.GET.get('search', '').strip()
 
     stmt = FinancialReportingService.get_supplier_statement(
-        supplier, start_date=start_dt, end_date=end_dt, reason=reason, search=search
+        supplier, start_date=start_dt, end_date=end_dt, reason=selected_reasons, search=search
     )
     if request.GET.get('export') == 'excel':
         if not (
@@ -603,8 +666,8 @@ def supplier_statement(request, supplier_id):
         )
 
     extra_chips = []
-    if reason:
-        extra_chips.append({'label': 'نوع المستند', 'value': dict(VendorTransaction.REASONS).get(reason, reason), 'param': 'reason', 'remove_value': ''})
+    for r in selected_reasons:
+        extra_chips.append({'label': 'نوع المستند', 'value': reasons_dict.get(r, r), 'param': 'reason', 'remove_value': r})
     active_filters = build_active_filters(
         search=search,
         date_preset=date_preset or '',
@@ -621,6 +684,7 @@ def supplier_statement(request, supplier_id):
         'suppliers': suppliers,
         'reason_choices': VendorTransaction.REASONS,
         'selected_reason': reason,
+        'selected_reasons': selected_reasons,
         'date_preset': date_preset or 'all_time',
         'start_date': start_str or '',
         'end_date': end_str or '',

@@ -631,6 +631,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('hr:leaves/manage_balances', 'تعديل وترحيل أرصدة الإجازات السنوية', 'admin'),
                     ('hr:leaves/calendar', 'عرض تقويم إجازات الفريق', 'read'),
                     ('hr:leaves/export', 'تصدير طلبات وأرصدة الإجازات إلى Excel', 'export'),
+                    ('hr:leaves/override_rules', 'تجاوز قيود سياسات الإجازات مع توثيق السبب', 'admin'),
                 ]
             },
             'attendance': {
@@ -663,8 +664,10 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('hr:advances/list', 'عرض السلف والقروض', 'read'),
                     ('hr:advances/create', 'تسجيل طلب سلفة موظف', 'write'),
+                    ('hr:advances/edit', 'تعديل بيانات وجدول سلف الموظفين', 'financial'),
                     ('hr:advances/approve', 'اعتماد ورفض طلبات سلف الموظفين', 'workflow'),
                     ('hr:advances/disburse', 'صرف وتحصيل سلف الموظفين من الخزنة', 'financial'),
+                    ('hr:advances/delete', 'حذف سلف الموظفين وعكس آثارها المالية', 'delete'),
                 ]
             },
             'adjustments': {
@@ -698,6 +701,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('hr:payroll/approve', 'اعتماد وترحيل كشف المرتبات للحسابات', 'admin'),
                     ('hr:payroll/pay', 'صرف المرتبات من الخزن والحسابات البنكية', 'financial'),
                     ('hr:payroll/reverse', 'عكس كشف مرتبات أو سند صرف راتب', 'admin'),
+                    ('hr:payroll/delete', 'حذف كشوف المرتبات وعكس آثارها المالية', 'delete'),
                     ('hr:payroll/export', 'تصدير كشف المرتبات وملف التحويلات', 'export'),
                 ]
             },

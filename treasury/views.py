@@ -34,14 +34,16 @@ User = get_user_model()
 
 @require_permission('treasury:payments/list')
 def vendor_payments_list(request):
-    from master_data.filter_utils import parse_single_int
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
     from master_data.date_filter_utils import resolve_date_range
     search = request.GET.get('search', '').strip()
-    supplier_id_int = parse_single_int(request.GET, 'supplier')
-    supplier_id = str(supplier_id_int) if supplier_id_int else ''
-    vault_id_int = parse_single_int(request.GET, 'vault')
-    vault_id = str(vault_id_int) if vault_id_int else ''
-    payment_method = request.GET.get('payment_method')
+    selected_supplier_ids = parse_multi_int(request.GET, 'supplier')
+    supplier_id = str(selected_supplier_ids[0]) if len(selected_supplier_ids) == 1 else ''
+    selected_vault_ids = parse_multi_int(request.GET, 'vault', 'vault_id')
+    vault_id = str(selected_vault_ids[0]) if len(selected_vault_ids) == 1 else ''
+    method_labels = dict(VendorPayment.PAYMENT_METHODS)
+    selected_methods = [m for m in parse_multi_str(request.GET, 'payment_method') if m in method_labels]
+    payment_method = selected_methods[0] if len(selected_methods) == 1 else ''
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
 
     qs = VendorPayment.objects.select_related(
@@ -51,30 +53,44 @@ def vendor_payments_list(request):
 
     active_filters = []
 
-    if supplier_id:
-        qs = qs.filter(supplier_id=supplier_id)
-        s_obj = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'treasury').filter(id=supplier_id).first()
-        active_filters.append({'label': 'المورد', 'value': s_obj.name if s_obj else supplier_id, 'param': 'supplier'})
+    selected_supplier_items = []
+    if selected_supplier_ids:
+        qs = qs.filter(supplier_id__in=selected_supplier_ids)
+        sup_map = {
+            s.id: s
+            for s in ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'treasury').filter(id__in=selected_supplier_ids)
+        }
+        for sid in selected_supplier_ids:
+            s_obj = sup_map.get(sid)
+            lbl = s_obj.name if s_obj else str(sid)
+            selected_supplier_items.append({'value': str(sid), 'label': lbl})
+            active_filters.append({'label': 'المورد', 'value': lbl, 'param': 'supplier', 'remove_value': str(sid)})
 
-    if vault_id:
-        qs = qs.filter(vault_id=vault_id)
-        v_obj = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury').filter(id=vault_id).first()
-        active_filters.append({'label': 'الخزنة', 'value': v_obj.name if v_obj else vault_id, 'param': 'vault'})
+    scoped_vaults_qs = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury')
+    if selected_vault_ids:
+        qs = qs.filter(vault_id__in=selected_vault_ids)
+        v_map = {v.id: v for v in scoped_vaults_qs.filter(id__in=selected_vault_ids)}
+        for vid in selected_vault_ids:
+            v_obj = v_map.get(vid)
+            active_filters.append({'label': 'الخزنة', 'value': v_obj.name if v_obj else str(vid), 'param': 'vault', 'remove_value': str(vid)})
 
-    resp_id_int = parse_single_int(request.GET, 'responsible_user') or parse_single_int(request.GET, 'created_by')
-    if resp_id_int:
-        scoped_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'treasury')
-        u_obj = scoped_users.filter(id=resp_id_int).first()
-        if u_obj:
-            qs = qs.filter(created_by_id=resp_id_int)
-            active_filters.append({'label': 'المسؤول', 'value': u_obj.name or u_obj.username, 'param': 'responsible_user'})
+    scoped_users_qs = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'treasury')
+    raw_resp_ids = parse_multi_int(request.GET, 'responsible_user', 'created_by')
+    selected_resp_ids = []
+    if raw_resp_ids:
+        auth_users = list(scoped_users_qs.filter(id__in=raw_resp_ids))
+        if auth_users:
+            selected_resp_ids = [u.id for u in auth_users]
+            qs = qs.filter(created_by_id__in=selected_resp_ids)
+            for u_obj in auth_users:
+                active_filters.append({'label': 'المسؤول', 'value': u_obj.name or u_obj.username, 'param': 'responsible_user', 'remove_value': str(u_obj.id)})
         else:
             qs = qs.none()
 
-    if payment_method:
-        qs = qs.filter(payment_method=payment_method)
-        method_labels = dict(VendorPayment.PAYMENT_METHODS)
-        active_filters.append({'label': 'طريقة الدفع', 'value': method_labels.get(payment_method, payment_method), 'param': 'payment_method'})
+    if selected_methods:
+        qs = qs.filter(payment_method__in=selected_methods)
+        for m in selected_methods:
+            active_filters.append({'label': 'طريقة الدفع', 'value': method_labels.get(m, m), 'param': 'payment_method', 'remove_value': m})
 
     if parsed_from:
         qs = qs.filter(payment_date__gte=parsed_from)
@@ -123,12 +139,32 @@ def vendor_payments_list(request):
 
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
 
+    vault_options = [{'value': str(v.id), 'label': v.name} for v in vaults]
+    selected_vault_str = [str(x) for x in selected_vault_ids]
+    selected_vault_items = [o for o in vault_options if o['value'] in selected_vault_str]
+    method_options = [{'value': k, 'label': v} for k, v in VendorPayment.PAYMENT_METHODS]
+    selected_method_items = [o for o in method_options if o['value'] in selected_methods]
+    resp_options = [{'value': str(u.id), 'label': u.name or u.username} for u in scoped_users_qs.order_by('name')[:150]]
+    selected_resp_str = [str(x) for x in selected_resp_ids]
+    selected_resp_items = [o for o in resp_options if o['value'] in selected_resp_str]
+
     context = {
         'payments': page_obj.object_list,
         'page_obj': page_obj,
         'paginator': paginator,
         'suppliers': suppliers,
         'vaults': vaults,
+        'selected_supplier_items': selected_supplier_items,
+        'selected_supplier_ids': [str(x) for x in selected_supplier_ids],
+        'vault_options': vault_options,
+        'selected_vault_items': selected_vault_items,
+        'selected_vault_ids': selected_vault_str,
+        'method_options': method_options,
+        'selected_method_items': selected_method_items,
+        'selected_methods': selected_methods,
+        'resp_options': resp_options,
+        'selected_resp_items': selected_resp_items,
+        'selected_resp_ids': selected_resp_str,
         'search_query': search,
         'selected_supplier_id': supplier_id,
         'selected_vault_id': vault_id,
@@ -150,9 +186,11 @@ def vendor_payments_list(request):
 @require_permission('treasury:payments/export')
 def vendor_payments_export(request):
     from master_data.date_filter_utils import resolve_date_range
-    supplier_id = request.GET.get('supplier')
-    vault_id = request.GET.get('vault') or request.GET.get('vault_id')
-    payment_method = request.GET.get('payment_method')
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
+    selected_supplier_ids = parse_multi_int(request.GET, 'supplier')
+    selected_vault_ids = parse_multi_int(request.GET, 'vault', 'vault_id')
+    selected_methods = [m for m in parse_multi_str(request.GET, 'payment_method') if m in dict(VendorPayment.PAYMENT_METHODS)]
+    raw_resp_ids = parse_multi_int(request.GET, 'responsible_user', 'created_by')
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
 
@@ -160,12 +198,16 @@ def vendor_payments_export(request):
         'supplier', 'vault', 'created_by', 'purchase_order', 'debit_transaction'
     ).order_by('-serial_num')
     qs = get_scoped_queryset(qs, request.user, 'vendorpayment')
-    if supplier_id:
-        qs = qs.filter(supplier_id=supplier_id)
-    if vault_id:
-        qs = qs.filter(vault_id=vault_id)
-    if payment_method:
-        qs = qs.filter(payment_method=payment_method)
+    if selected_supplier_ids:
+        qs = qs.filter(supplier_id__in=selected_supplier_ids)
+    if selected_vault_ids:
+        qs = qs.filter(vault_id__in=selected_vault_ids)
+    if selected_methods:
+        qs = qs.filter(payment_method__in=selected_methods)
+    if raw_resp_ids:
+        scoped_users = ScopeResolutionService.get_scoped_choices(request.user, 'users', 'treasury')
+        auth_resp_ids = list(scoped_users.filter(id__in=raw_resp_ids).values_list('id', flat=True))
+        qs = qs.filter(created_by_id__in=auth_resp_ids) if auth_resp_ids else qs.none()
     if parsed_from:
         qs = qs.filter(payment_date__gte=parsed_from)
     if parsed_to:
@@ -555,19 +597,56 @@ def treasury_vendor_balance_api(request, pk):
     })
 
 
+def _apply_accounting_vendors_filters(request, qs):
+    """Shared filter pipeline for Vendor Accounts list and Excel export (supports main_area & brick)."""
+    from master_data.filter_utils import (
+        build_active_filters,
+        build_contact_area_q,
+        parse_multi_int,
+        resolve_scoped_area_brick_filters,
+    )
+    search = request.GET.get('search', '').strip()
+    if search:
+        qs = filter_by_arabic_search(qs, search, ['supplier__name', 'supplier__code'])
+
+    raw_area_ids = parse_multi_int(request.GET, 'main_area', 'area_id', 'governorate')
+    raw_brick_ids = parse_multi_int(request.GET, 'brick', 'brick_id', 'area')
+    area_ids, brick_ids, selected_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
+        request, 'treasury'
+    )
+    if (raw_area_ids and len(area_ids) < len(raw_area_ids)) or (raw_brick_ids and not brick_ids):
+        qs = qs.none()
+    else:
+        if area_ids:
+            qs = qs.filter(build_contact_area_q(area_ids, prefix='supplier'))
+        if brick_ids:
+            qs = qs.filter(
+                Q(supplier__brick_id__in=brick_ids)
+                | Q(supplier__area_id__in=brick_ids)
+            )
+
+    geo = {
+        'selected_area_ids': area_ids,
+        'selected_brick_ids': brick_ids,
+        'selected_areas_chips': selected_areas_chips,
+        'selected_bricks_chips': selected_bricks_chips,
+    }
+    active_filters = build_active_filters(
+        search=search,
+        selected_areas_chips=selected_areas_chips,
+        selected_bricks_chips=selected_bricks_chips,
+    )
+    return qs, search, geo, active_filters
+
+
 @require_permission('treasury:vendors/accounting')
 def accounting_vendors_list(request):
     """
     Vendor Statements & Balances (حسابات الموردين).
     """
-    search = request.GET.get('search', '').strip()
-    qs = VendorAccount.objects.select_related('supplier', 'supplier__area').order_by('-current_balance')
+    qs = VendorAccount.objects.select_related('supplier', 'supplier__area', 'supplier__brick').order_by('-current_balance')
     qs = get_scoped_queryset(qs, request.user, 'vendoraccount')
-
-    active_filters = []
-    if search:
-        qs = filter_by_arabic_search(qs, search, ['supplier__name', 'supplier__code'])
-        active_filters.append({'label': f'بحث: {search}', 'param': 'search'})
+    qs, search, geo, active_filters = _apply_accounting_vendors_filters(request, qs)
 
     all_v_accounts = list(qs.only('id', 'supplier_id', 'current_balance', 'overdue_balance'))
     vendor_due_map = TreasuryService.compute_vendor_due_metrics(all_v_accounts)
@@ -601,6 +680,10 @@ def accounting_vendors_list(request):
         'page_obj': page_obj,
         'paginator': paginator,
         'search_query': search,
+        'selected_main_areas_chips': geo['selected_areas_chips'],
+        'selected_bricks_chips': geo['selected_bricks_chips'],
+        'selected_main_area_ids': geo['selected_area_ids'],
+        'selected_brick_ids': geo['selected_brick_ids'],
         'active_filters': active_filters,
         'total_count': paginator.count,
         'stats': stats,
@@ -611,11 +694,9 @@ def accounting_vendors_list(request):
 @require_permission('treasury:vendors/accounting_export')
 def accounting_vendors_export(request):
     """Export filtered and scoped vendor accounts to Excel."""
-    search = request.GET.get('search', '').strip()
-    qs = VendorAccount.objects.select_related('supplier', 'supplier__area').order_by('-current_balance')
+    qs = VendorAccount.objects.select_related('supplier', 'supplier__area', 'supplier__brick').order_by('-current_balance')
     qs = get_scoped_queryset(qs, request.user, 'vendoraccount')
-    if search:
-        qs = filter_by_arabic_search(qs, search, ['supplier__name', 'supplier__code'])
+    qs, _, _, _ = _apply_accounting_vendors_filters(request, qs)
     export_accounts = list(qs)
     vendor_due_map = TreasuryService.compute_vendor_due_metrics(export_accounts)
     for acc in export_accounts:
@@ -766,7 +847,9 @@ def vendor_transactions_list(request):
     Vendor Ledger Transactions (عمليات الموردين).
     """
     from master_data.date_filter_utils import resolve_date_range
-    vendor_id = request.GET.get('vendor_id') or request.GET.get('supplier')
+    from master_data.filter_utils import parse_multi_int
+    raw_vendor_ids = parse_multi_int(request.GET, 'vendor_id', 'supplier')
+    vendor_id = str(raw_vendor_ids[0]) if len(raw_vendor_ids) == 1 else ''
     tx_type = request.GET.get('type')
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
@@ -778,11 +861,19 @@ def vendor_transactions_list(request):
     scoped_suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'treasury')
 
     active_filters = []
-
-    if vendor_id:
-        qs = qs.filter(account__supplier_id=vendor_id)
-        v_obj = scoped_suppliers.filter(id=vendor_id).first()
-        active_filters.append({'label': 'المورد', 'value': v_obj.name if v_obj else vendor_id, 'param': 'vendor_id'})
+    selected_vendor_ids = []
+    selected_vendor_items = []
+    if raw_vendor_ids:
+        auth_sups = list(scoped_suppliers.filter(id__in=raw_vendor_ids))
+        if auth_sups:
+            selected_vendor_ids = [s.id for s in auth_sups]
+            qs = qs.filter(account__supplier_id__in=selected_vendor_ids)
+            param_name = 'vendor_id' if (request.GET.getlist('vendor_id') or request.GET.getlist('vendor_id[]')) else 'supplier'
+            for s_obj in auth_sups:
+                selected_vendor_items.append({'value': str(s_obj.id), 'label': s_obj.name})
+                active_filters.append({'label': 'المورد', 'value': s_obj.name, 'param': param_name, 'remove_value': str(s_obj.id)})
+        else:
+            qs = qs.none()
 
     if tx_type in ['credit', 'debit']:
         qs = qs.filter(transaction_type=tx_type)
@@ -829,6 +920,8 @@ def vendor_transactions_list(request):
         'paginator': paginator,
         'suppliers': suppliers,
         'selected_vendor_id': vendor_id,
+        'selected_vendor_ids': [str(x) for x in selected_vendor_ids],
+        'selected_vendor_items': selected_vendor_items,
         'selected_type': tx_type,
         'active_preset': active_preset,
         'selected_date_from': date_from,
@@ -848,7 +941,8 @@ def vendor_transactions_list(request):
 def vendor_transactions_export(request):
     """Export filtered and scoped vendor ledger transactions to Excel."""
     from master_data.date_filter_utils import resolve_date_range
-    vendor_id = request.GET.get('vendor_id') or request.GET.get('supplier')
+    from master_data.filter_utils import parse_multi_int
+    raw_vendor_ids = parse_multi_int(request.GET, 'vendor_id', 'supplier')
     tx_type = request.GET.get('type')
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
@@ -858,8 +952,9 @@ def vendor_transactions_export(request):
     ).order_by('-serial')
     qs = get_scoped_queryset(qs, request.user, 'vendortransaction')
     scoped_suppliers = ScopeResolutionService.get_scoped_choices(request.user, 'suppliers', 'treasury')
-    if vendor_id:
-        qs = qs.filter(account__supplier_id=vendor_id)
+    if raw_vendor_ids:
+        auth_sup_ids = list(scoped_suppliers.filter(id__in=raw_vendor_ids).values_list('id', flat=True))
+        qs = qs.filter(account__supplier_id__in=auth_sup_ids) if auth_sup_ids else qs.none()
     if tx_type in ['credit', 'debit']:
         qs = qs.filter(transaction_type=tx_type)
     if parsed_from:
@@ -895,7 +990,7 @@ def vaults_list(request):
     """
     Vaults & Cash Safes Listing with Dedicated Scoped Statistics Cards and Advanced Filter Drawer.
     """
-    from master_data.filter_utils import parse_multi_str, parse_single_int, resolve_scoped_area_brick_filters
+    from master_data.filter_utils import parse_multi_int, parse_multi_str, resolve_scoped_area_brick_filters
     search = request.GET.get('search', '').strip()
     selected_vault_types = [v for v in parse_multi_str(request.GET, 'vault_type') if v in ('cash', 'bank')]
     vault_type = selected_vault_types[0] if len(selected_vault_types) == 1 else ''
@@ -907,8 +1002,8 @@ def vaults_list(request):
         brick_params=('brick', 'brick_id'),
     )
     area_id = str(main_area_ids[0]) if len(main_area_ids) == 1 else ''
-    assigned_user_int = parse_single_int(request.GET, 'assigned_user')
-    assigned_user_id = str(assigned_user_int) if assigned_user_int else ''
+    selected_assigned_user_ids = parse_multi_int(request.GET, 'assigned_user')
+    assigned_user_id = str(selected_assigned_user_ids[0]) if len(selected_assigned_user_ids) == 1 else ''
     balance_min = request.GET.get('balance_min', '').strip()
     balance_max = request.GET.get('balance_max', '').strip()
 
@@ -951,10 +1046,10 @@ def vaults_list(request):
             active_filters.append({'label': 'الخط الجغرافي / Brick', 'value': b_chip['name'], 'param': 'brick', 'remove_value': str(b_chip['id'])})
 
     assignees = get_visible_assignees_queryset(request.user, 'treasury')
-    if assigned_user_id:
-        qs = qs.filter(assigned_user_id=assigned_user_id)
-        u_obj = assignees.filter(id=assigned_user_id).first()
-        active_filters.append({'label': 'المسؤول', 'value': u_obj.get_full_name() or u_obj.username if u_obj else assigned_user_id, 'param': 'assigned_user'})
+    if selected_assigned_user_ids:
+        qs = qs.filter(assigned_user_id__in=selected_assigned_user_ids)
+        for u_obj in assignees.filter(id__in=selected_assigned_user_ids):
+            active_filters.append({'label': 'المسؤول', 'value': u_obj.get_full_name() or u_obj.username, 'param': 'assigned_user', 'remove_value': str(u_obj.id)})
 
     if balance_min:
         try:
@@ -1005,6 +1100,9 @@ def vaults_list(request):
 
     vault_type_options = [{'value': 'cash', 'label': 'خزينة نقدية (Cash Safe)'}, {'value': 'bank', 'label': 'حساب بنكي (Bank Account)'}]
     selected_vault_type_items = [o for o in vault_type_options if o['value'] in selected_vault_types]
+    assignee_options = [{'value': str(u.id), 'label': u.get_full_name() or u.username} for u in assignees]
+    selected_assigned_str = [str(x) for x in selected_assigned_user_ids]
+    selected_assigned_items = [o for o in assignee_options if o['value'] in selected_assigned_str]
 
     context = {
         'vaults': page_obj.object_list,
@@ -1014,6 +1112,9 @@ def vaults_list(request):
         'vault_type_options': vault_type_options,
         'selected_vault_type_items': selected_vault_type_items,
         'selected_vault_types': selected_vault_types,
+        'assignee_options': assignee_options,
+        'selected_assigned_items': selected_assigned_items,
+        'selected_assigned_user_ids': selected_assigned_str,
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
         'selected_vault_type': vault_type,
@@ -1038,21 +1139,18 @@ def vaults_list(request):
 
 @require_permission('treasury:vaults/export')
 def vaults_export(request):
-    """Export filtered and scoped vaults to Excel."""
-    from master_data.filter_utils import parse_multi_str, parse_single_int, resolve_scoped_area_brick_filters
+    """Export filtered and scoped vaults to Excel with full list-filter parity."""
+    from master_data.filter_utils import parse_multi_int, parse_multi_str, resolve_scoped_area_brick_filters
     search = request.GET.get('search', '').strip()
     selected_vault_types = [v for v in parse_multi_str(request.GET, 'vault_type') if v in ('cash', 'bank')]
-    vault_type = selected_vault_types[0] if len(selected_vault_types) == 1 else ''
     custody_type = request.GET.get('custody_type', '').strip()
     status = request.GET.get('status', '').strip()
-    main_area_ids, brick_ids, selected_main_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
+    main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
         request, 'treasury',
         area_params=('main_area', 'area', 'area_id', 'governorate'),
         brick_params=('brick', 'brick_id'),
     )
-    area_id = str(main_area_ids[0]) if len(main_area_ids) == 1 else ''
-    assigned_user_int = parse_single_int(request.GET, 'assigned_user')
-    assigned_user_id = str(assigned_user_int) if assigned_user_int else ''
+    selected_assigned_users = parse_multi_int(request.GET, 'assigned_user')
     balance_min = request.GET.get('balance_min', '').strip()
     balance_max = request.GET.get('balance_max', '').strip()
 
@@ -1060,8 +1158,8 @@ def vaults_export(request):
     qs = get_scoped_queryset(qs, request.user, 'vault')
     if search:
         qs = filter_by_arabic_search(qs, search, ['name', 'serial_num'])
-    if vault_type in ['cash', 'bank']:
-        qs = qs.filter(vault_type=vault_type)
+    if selected_vault_types:
+        qs = qs.filter(vault_type__in=selected_vault_types)
     if custody_type == 'rep':
         qs = qs.filter(is_rep_vault=True)
     elif custody_type == 'central':
@@ -1070,10 +1168,12 @@ def vaults_export(request):
         qs = qs.filter(is_active=True)
     elif status == 'inactive':
         qs = qs.filter(is_active=False)
-    if area_id:
-        qs = qs.filter(Q(area_id=area_id) | Q(area__parent_id=area_id))
-    if assigned_user_id:
-        qs = qs.filter(assigned_user_id=assigned_user_id)
+    if main_area_ids:
+        qs = qs.filter(Q(area_id__in=main_area_ids) | Q(area__parent_id__in=main_area_ids))
+    if brick_ids:
+        qs = qs.filter(area_id__in=brick_ids)
+    if selected_assigned_users:
+        qs = qs.filter(assigned_user_id__in=selected_assigned_users)
     if balance_min:
         try:
             qs = qs.filter(current_balance__gte=Decimal(balance_min))
@@ -1159,25 +1259,38 @@ def vault_transactions_list(request):
     Historical Vault Transactions with Dedicated Scoped Statistics Cards.
     """
     from master_data.date_filter_utils import resolve_date_range
-    vault_id = request.GET.get('vault_id')
-    tx_type = request.GET.get('type')
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
+    raw_vault_ids = parse_multi_int(request.GET, 'vault_id', 'vault')
+    vault_id = str(raw_vault_ids[0]) if len(raw_vault_ids) == 1 else ''
+    type_labels_map = {'inflow': 'إيداع', 'outflow': 'صرف', 'settlement': 'تسوية رصيد'}
+    selected_tx_types = [t for t in parse_multi_str(request.GET, 'type') if t in type_labels_map]
+    tx_type = selected_tx_types[0] if len(selected_tx_types) == 1 else ''
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
 
     qs = VaultTransaction.objects.select_related('vault', 'created_by', 'reversal_transaction').order_by('-created_at')
     qs = get_scoped_queryset(qs, request.user, 'vaulttransaction')
+    scoped_vaults_qs = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury')
 
     active_filters = []
+    selected_vault_ids = []
+    selected_vault_items = []
+    if raw_vault_ids:
+        auth_vs = list(scoped_vaults_qs.filter(id__in=raw_vault_ids))
+        if auth_vs:
+            selected_vault_ids = [v.id for v in auth_vs]
+            qs = qs.filter(vault_id__in=selected_vault_ids)
+            param_name = 'vault_id' if (request.GET.getlist('vault_id') or request.GET.getlist('vault_id[]')) else 'vault'
+            for v_obj in auth_vs:
+                selected_vault_items.append({'value': str(v_obj.id), 'label': v_obj.name})
+                active_filters.append({'label': 'الخزنة', 'value': v_obj.name, 'param': param_name, 'remove_value': str(v_obj.id)})
+        else:
+            qs = qs.none()
 
-    if vault_id:
-        qs = qs.filter(vault_id=vault_id)
-        v_obj = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury').filter(id=vault_id).first()
-        active_filters.append({'label': 'الخزنة', 'value': v_obj.name if v_obj else vault_id, 'param': 'vault_id'})
-
-    if tx_type in ['inflow', 'outflow', 'settlement']:
-        qs = qs.filter(transaction_type=tx_type)
-        type_label = {'inflow': 'إيداع', 'outflow': 'صرف', 'settlement': 'تسوية رصيد'}.get(tx_type, tx_type)
-        active_filters.append({'label': 'نوع الحركة', 'value': type_label, 'param': 'type'})
+    if selected_tx_types:
+        qs = qs.filter(transaction_type__in=selected_tx_types)
+        for tt in selected_tx_types:
+            active_filters.append({'label': 'نوع الحركة', 'value': type_labels_map[tt], 'param': 'type', 'remove_value': tt})
 
     if parsed_from:
         qs = qs.filter(created_at__date__gte=parsed_from)
@@ -1217,13 +1330,23 @@ def vault_transactions_list(request):
 
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
 
+    vault_options = [{'value': str(v.id), 'label': v.name} for v in scoped_vaults_qs]
+    tx_type_options = [{'value': k, 'label': v} for k, v in type_labels_map.items()]
+    selected_tx_type_items = [o for o in tx_type_options if o['value'] in selected_tx_types]
+
     context = {
         'transactions': page_obj.object_list,
         'page_obj': page_obj,
         'paginator': paginator,
         'vaults': vaults,
+        'vault_options': vault_options,
         'selected_vault_id': vault_id,
+        'selected_vault_ids': [str(x) for x in selected_vault_ids],
+        'selected_vault_items': selected_vault_items,
         'selected_tx_type': tx_type,
+        'tx_type_options': tx_type_options,
+        'selected_tx_types': selected_tx_types,
+        'selected_tx_type_items': selected_tx_type_items,
         'active_preset': active_preset,
         'selected_date_from': date_from,
         'selected_date_to': date_to,
@@ -1246,17 +1369,23 @@ def vault_transactions_list(request):
 def vault_transactions_export(request):
     """Export filtered and scoped vault transactions to Excel."""
     from master_data.date_filter_utils import resolve_date_range
-    vault_id = request.GET.get('vault_id')
-    tx_type = request.GET.get('type')
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
+    raw_vault_ids = parse_multi_int(request.GET, 'vault_id', 'vault')
+    selected_tx_types = [t for t in parse_multi_str(request.GET, 'type') if t in ('inflow', 'outflow', 'settlement')]
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
 
     qs = VaultTransaction.objects.select_related('vault', 'created_by', 'reversal_transaction').order_by('-created_at')
     qs = get_scoped_queryset(qs, request.user, 'vaulttransaction')
-    if vault_id:
-        qs = qs.filter(vault_id=vault_id)
-    if tx_type in ['inflow', 'outflow', 'settlement']:
-        qs = qs.filter(transaction_type=tx_type)
+    if raw_vault_ids:
+        auth_v_ids = list(
+            ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury')
+            .filter(id__in=raw_vault_ids)
+            .values_list('id', flat=True)
+        )
+        qs = qs.filter(vault_id__in=auth_v_ids) if auth_v_ids else qs.none()
+    if selected_tx_types:
+        qs = qs.filter(transaction_type__in=selected_tx_types)
     if parsed_from:
         qs = qs.filter(created_at__date__gte=parsed_from)
     if parsed_to:

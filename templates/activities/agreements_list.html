@@ -86,13 +86,14 @@
             <form method="GET" class="flex-1 max-w-md relative">
                 {% for t in selected_types %}<input type="hidden" name="type" value="{{ t }}">{% endfor %}
                 {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
-                {% if selected_customer %}<input type="hidden" name="customer" value="{{ selected_customer }}">{% endif %}
+                {% for cid in selected_customer_ids %}<input type="hidden" name="customer" value="{{ cid }}">{% endfor %}
                 {% for cr in selected_creators %}<input type="hidden" name="creator" value="{{ cr }}">{% endfor %}
                 {% if selected_amount_min %}<input type="hidden" name="amount_min" value="{{ selected_amount_min }}">{% endif %}
                 {% if selected_amount_max %}<input type="hidden" name="amount_max" value="{{ selected_amount_max }}">{% endif %}
                 {% for ma in selected_main_areas_chips %}<input type="hidden" name="main_area" value="{{ ma.id }}">{% endfor %}
                 {% for br in selected_bricks_chips %}<input type="hidden" name="brick" value="{{ br.id }}">{% endfor %}
                 {% for at in selected_account_types %}<input type="hidden" name="account_type" value="{{ at }}">{% endfor %}
+                {% if active_preset %}<input type="hidden" name="preset" value="{{ active_preset }}">{% endif %}
                 {% if selected_date_from %}<input type="hidden" name="date_from" value="{{ selected_date_from }}">{% endif %}
                 {% if selected_date_to %}<input type="hidden" name="date_to" value="{{ selected_date_to }}">{% endif %}
                 <input type="text" name="search" value="{{ selected_q }}" placeholder="بحث بالعميل أو العنوان أو الرقم..."
@@ -286,15 +287,8 @@
 
                 {% include 'components/choice_multiselect.html' with component_id='agreements_type' field_name='type' label='نوع الاتفاقية (اختيار متعدد)' options=type_options selected_items=selected_type_items selected_values=selected_types placeholder='اختر نوع الاتفاقية...' %}
 
-                <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1.5">العميل</label>
-                    <select name="customer" data-smart-select="true" data-search-placeholder="ابحث عن العميل..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">
-                        <option value="">جميع العملاء</option>
-                        {% for c in customers %}
-                        <option value="{{ c.id }}" {% if selected_customer == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}{% if c.code %} [{{ c.code }}]{% endif %}</option>
-                        {% endfor %}
-                    </select>
-                </div>
+                {% url 'customers_search_api' as agreements_cust_search_url %}
+                {% include 'components/choice_multiselect.html' with component_id='agreements_customer' field_name='customer' label='العميل (اختيار متعدد)' search_url=agreements_cust_search_url selected_items=selected_customer_items selected_values=selected_customer_ids placeholder='ابحث عن العميل...' %}
 
                 {% if can_filter_creator %}
                 {% include 'components/choice_multiselect.html' with component_id='agreements_creator' field_name='creator' label='المسؤول (اختيار متعدد)' options=creator_options selected_items=selected_creator_items selected_values=selected_creators placeholder='اختر المسؤول...' %}

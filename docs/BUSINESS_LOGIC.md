@@ -608,3 +608,38 @@ All 8 standalone operational/financial reports (`reports/services.py`, `reports/
 - **Primary Default Tab (`?tab=operational` — `قائمة الدخل التشغيلية (النقدية)`)**: Live SQL-aggregated management view via `FinancialReportingService.get_operational_profit_statement(...)`: `Operational Cash Surplus = Customer Collections (+) - Vendor Payments (-) - Paid Operating Expenses (-) - Cash Payroll Disbursements (-)`.
 - **Strict Non-Double-Counting**: Customer Collections (`sales.Collection`, `is_reversed=False`) are cash inflows only; HR Rewards (`hr.EmployeeAdjustment(adjustment_type='reward')`) and Target Incentives are NEVER added to Collections and NEVER double-subtracted on top of `PayrollDisbursement` or salary `ExpenseVoucher` (`مرتبات وحوافز`) — unapplied approved rewards appear strictly as a visible accrual memo, and any concurrent `PayrollDisbursement` + salary `ExpenseVoucher` triggers an explicit reconciliation warning.
 - **Preserved GL Statements**: `?tab=pnl` (`قائمة الدخل المحاسبية (GL / WAC)`), `annual_summary`, `trial_balance`, `balance_sheet`, `cash_flow`, and `reconciliation` remain strictly double-entry GL. PDF category-filter export summary rows now reconcile accurately with filtered category rows.
+
+
+---
+
+## 14. HR Payroll Full Deletion, Advances Full Lifecycle & Configurable Vacation Rules
+
+### 14.1 Payroll Full Deletion (`PayrollService.delete_payroll_run`)
+- **Draft & Submitted**: Unlinks `EmployeeAdjustment` and `EmployeeIncentiveAward` records without corrupting their statuses, deletes the run and cascading entries atomically, and writes `PAYROLL_RUN_DELETED` audit snapshot.
+- **Approved**: Requires mandatory Arabic reason and open `FiscalPeriod`. Atomically restores custody vault offsets, advance installments/balances, adjustment statuses, incentive awards, and reverses accrual journal entries before deleting operational payroll rows while preserving all immutable `VaultTransaction` and `JournalEntry` rows.
+- **Partially Paid & Paid**: Reverses every active `PayrollDisbursement` first (preserving immutable vault/GL history and unlinking `vault_transaction`/`journal_entry` references safely), executes the full approved-run restoration, deletes `PayrollDisbursement` and run entries atomically, emits a single `hr.payroll_deleted` notification, and writes a complete financial audit snapshot.
+- **Reversed**: Verifies zero active disbursements or unreversed financial effects remain before removing operational rows while keeping immutable financial history intact.
+
+### 14.2 Employee Advances Full Editing & Deletion (`EmployeeAdvanceService`)
+- **Full Editing (`update_advance`)**: Supports `pending`, `approved`, `disbursed`, `partially_repaid`, and `repaid` (increasing amount reopens remaining balance & status). Persists `advance_date`, forbids reducing amount below `repaid_amount`, preserves settled installments, rebuilds only eligible unpaid installments, posts net-delta `VaultTransaction` & `JournalEntry` adjustments (never overwriting immutable rows), synchronizes old/new draft payroll runs, emits `hr.advance_updated`, and logs `ADVANCE_UPDATED`.
+- **Full Deletion (`delete_advance`)**: Supports all 7 statuses. For advances repaid entirely via cash repayments, executes **one-step atomic deletion** by locking vaults in ascending ID order, reversing the original disbursement **first** (restoring vault balance) and reversing active cash repayments **afterward** (preventing false overdraft failures), reversing posted JEs, syncing draft payroll, emitting `hr.advance_deleted`, and logging `ADVANCE_DELETED`. Strictly **blocks** deletion if any installment is linked to a finalized `PayrollRun` (reporting `run_code`) or if recovered through an `EndOfServiceSettlement`.
+- **Treasury Guards**: Manual reversal of `employee_advance_repayment_reversal` and `employee_advance_adjustment` via `/treasury/vault-transactions/` is blocked (`TreasuryService.reverse_vault_transaction`).
+
+### 14.3 Configurable Vacation Rules (`hr.0010`, `/settings/hr/`, `hr/leave_service.py`)
+- **Global Policies (`HRSettings`)**: `max_future_booking_days`, `allow_complementary_half_day_overlap`, `lock_paid_leaves_in_finalized_payroll`, `require_rejection_reason`, `require_cancellation_reason`, `apply_rule_changes_to_pending_requests`, plus existing `allow_self_leave_approval`.
+- **Per-Leave-Type Restrictions (`LeaveType`)**: `accrual_mode` (`annual_full` / `monthly_prorated`), `allow_half_day`, `min_days_per_request`, `max_consecutive_days`, `min_notice_days`, `allow_backdated_requests`, `max_backdate_days`, `requires_attachment`, `attachment_required_after_days`, `requires_reason`, `allow_negative_balance`, `max_negative_balance_days`, `paid_percentage`, `max_requests_per_year`, `allow_carry_over`, `max_carry_over_days`, `include_weekends`, `include_public_holidays`.
+- **Historical Immutability (`LeaveRequest.policy_snapshot`)**: Captures the exact rule snapshot at creation/approval so future settings changes never retroactively alter historical `days_count`, leave balances, or finalized payroll calculations. `PayrollService` computes partial-pay deductions via `LeaveService.get_effective_paid_percentage(lr)`.
+- **Soft-Rule Override (`hr:leaves/override_rules`)**: Authorized users may override configurable soft restrictions with a mandatory reason (`override_used=True`, `override_reason`, audited as `LEAVE_RULE_OVERRIDDEN`). Hard guards (finalized payroll locks, overlapping leaves, cross-year spans, inactive leave types, invalid date ranges) can never be bypassed.
+
+---
+
+## 15. Shift & Meeting Attendance Eligibility, GPS Validation & Contact Responsibility
+
+### 15.1 Unified Attendance State & GPS Rules (`hr/attendance_service.py`, `hr/meeting_service.py`)
+- **Overnight Shift Checkout**: `AttendanceService.get_active_attendance_record` and `get_shift_attendance_state` resolve yesterday's open overnight shift (within 24h) so `/hr/attendance/` accurately renders `تسجيل انصراف` after midnight.
+- **Meeting Check-In State & Half-Day Leaves**: `MeetingService.get_participant_checkin_state` exposes deterministic states (`ready`, `before_window`, `window_closed`, `already_checked_in`, `cancelled`, `excused`, `overridden_absent`, `not_invited`, `no_employee_profile`, `no_permission`) matching `check_in_participant` server guards. Approved half-day leaves (`is_half_day=True`) no longer auto-excuse participants from meetings on that date; full-day approved leaves continue auto-excusing.
+- **Meeting GPS Accuracy & Authorized Bypass**: `check_in_participant` enforces `evaluate_gps_accuracy` consistently with shift attendance and supports authorized GPS bypass via `hr:attendance/bypass_gps` (mandatory reason, `gps_verification_status='bypassed'`, `MEETING_GPS_BYPASSED` audit log).
+
+### 15.2 Contact Brick Responsibility & Reports Header Policy (`contacts/responsibility_service.py`)
+- **Single Eligibility Source (`Role.is_rep=True`)**: Responsible users are active `User`s holding an active `Role` with `is_rep=True` (zero hardcoded role names). Resolved from `Contact.brick` (falling back ONLY to `ContactAddress(is_main=True).brick` when `Contact.brick` is empty), respecting governorate-only assignments and viewer DataScope.
+- **Reports Header Cleanup**: All `reports/` PDF and Excel exports pass `include_company_legal_info=False` to omit commercial registration, tax card, and phone numbers while preserving company logo, name, address, email (PDF), title, period, filters, and metadata—leaving `CompanyProfile` DB values and non-Report invoices/account statements unchanged.

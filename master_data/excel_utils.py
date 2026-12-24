@@ -61,6 +61,7 @@ def export_to_excel_response(
     sheet_title="البيانات",
     report_title=None,
     user=None,
+    include_company_legal_info=True,
 ):
     """
     Generate a styled, secure .xlsx Excel file response with CompanyProfile branding.
@@ -76,13 +77,16 @@ def export_to_excel_response(
     from master_data.models import CompanyProfile
     profile = CompanyProfile.get_settings()
     company_name = getattr(profile, 'company_name', '') or 'WEA Pharma'
-    reg_info = " | ".join(
-        part for part in [
-            getattr(profile, 'commercial_registry', ''),
-            getattr(profile, 'tax_id', ''),
-            getattr(profile, 'phone', ''),
-        ] if part
-    )
+    if include_company_legal_info:
+        reg_info = " | ".join(
+            part for part in [
+                getattr(profile, 'commercial_registry', ''),
+                getattr(profile, 'tax_id', ''),
+                getattr(profile, 'phone', ''),
+            ] if part
+        )
+    else:
+        reg_info = ""
     addr_info = getattr(profile, 'address', '') or ''
     title_text = report_title or sheet_title or 'تقرير البيانات'
     now_str = timezone.localtime(timezone.now()).strftime('%Y-%m-%d %H:%M')
@@ -359,6 +363,7 @@ def export_multisheet_excel_response(
     filter_summary="",
     user=None,
     period_label="",
+    include_company_legal_info=True,
 ):
     """
     Generate a styled, secure, multi-worksheet RTL .xlsx workbook with CompanyProfile branding,
@@ -372,13 +377,16 @@ def export_multisheet_excel_response(
     from master_data.models import CompanyProfile
     profile = CompanyProfile.get_settings()
     company_name = getattr(profile, 'company_name', '') or 'WEA Pharma'
-    reg_info = " | ".join(
-        part for part in [
-            getattr(profile, 'commercial_registry', ''),
-            getattr(profile, 'tax_id', ''),
-            getattr(profile, 'phone', ''),
-        ] if part
-    )
+    if include_company_legal_info:
+        reg_info = " | ".join(
+            part for part in [
+                getattr(profile, 'commercial_registry', ''),
+                getattr(profile, 'tax_id', ''),
+                getattr(profile, 'phone', ''),
+            ] if part
+        )
+    else:
+        reg_info = ""
     now_str = timezone.localtime(timezone.now()).strftime('%Y-%m-%d %H:%M')
     actor_name = ''
     if user and getattr(user, 'is_authenticated', False):
@@ -1367,7 +1375,7 @@ def _section_to_excel_spec(sec):
     return None
 
 
-def export_structured_report_excel(payload, filename=None, user=None):
+def export_structured_report_excel(payload, filename=None, user=None, include_company_legal_info=True):
     """
     Convert a structured report payload (identical to `ERPReportPDFBuilder` input)
     into a branded multi-sheet RTL Excel workbook (`HttpResponse`).
@@ -1428,4 +1436,5 @@ def export_structured_report_excel(payload, filename=None, user=None):
         user=user,
         filter_summary=payload.get('filter_summary') or '',
         period_label=payload.get('period_label') or '',
+        include_company_legal_info=include_company_legal_info,
     )

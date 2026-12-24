@@ -921,7 +921,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'required_permission': 'hr:meetings/list',
         'default_severity': 'info',
         'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'manager', 'rep', 'medical_rep'],
+        'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
     },
     {
         'code': 'hr.meeting_updated',
@@ -931,7 +931,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'required_permission': 'hr:meetings/list',
         'default_severity': 'warning',
         'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'manager', 'rep', 'medical_rep'],
+        'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
     },
     {
         'code': 'hr.meeting_cancelled',
@@ -941,7 +941,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'required_permission': 'hr:meetings/list',
         'default_severity': 'danger',
         'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'manager', 'rep', 'medical_rep'],
+        'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
     },
     {
         'code': 'hr.meeting_reminder',
@@ -951,7 +951,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'required_permission': 'hr:meetings/list',
         'default_severity': 'warning',
         'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'manager', 'rep', 'medical_rep'],
+        'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
     },
     {
         'code': 'hr.meeting_absent',
@@ -961,7 +961,7 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'required_permission': 'hr:meetings/list',
         'default_severity': 'danger',
         'default_delivery_mode': 'all_in_scope',
-        'default_roles': ['superadmin', 'manager', 'rep', 'medical_rep'],
+        'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
     },
     {
         'code': 'hr.branch_changed',
@@ -1154,6 +1154,36 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'default_severity': 'info',
         'default_delivery_mode': 'record_owner_only',
         'default_roles': ['superadmin', 'manager', 'accountant', 'rep', 'medical_rep'],
+    },
+    {
+        'code': 'hr.payroll_deleted',
+        'module': 'hr',
+        'name_ar': 'حذف كشف مرتبات وعكس آثاره المالية',
+        'target_model': 'payrollrun',
+        'required_permission': 'hr:payroll/view',
+        'default_severity': 'warning',
+        'default_delivery_mode': 'all_in_scope',
+        'default_roles': ['superadmin', 'accountant'],
+    },
+    {
+        'code': 'hr.advance_updated',
+        'module': 'hr',
+        'name_ar': 'تعديل بيانات أو جدول سلفة موظف',
+        'target_model': 'employeeadvance',
+        'required_permission': 'hr:advances/list',
+        'default_severity': 'info',
+        'default_delivery_mode': 'all_in_scope',
+        'default_roles': ['superadmin', 'accountant'],
+    },
+    {
+        'code': 'hr.advance_deleted',
+        'module': 'hr',
+        'name_ar': 'حذف سلفة موظف وعكس آثارها المالية',
+        'target_model': 'employeeadvance',
+        'required_permission': 'hr:advances/list',
+        'default_severity': 'warning',
+        'default_delivery_mode': 'all_in_scope',
+        'default_roles': ['superadmin', 'accountant'],
     },
     # --- 12. ACCOUNTING & FINANCE (4 events) ---
     {

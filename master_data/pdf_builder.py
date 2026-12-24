@@ -114,6 +114,7 @@ class ERPReportPDFBuilder:
         user=None,
         orientation="portrait",
         include_company_info=True,
+        include_company_legal_info=True,
         max_rows_per_table=DEFAULT_MAX_PDF_ROWS,
     ):
         self.title = title
@@ -123,6 +124,7 @@ class ERPReportPDFBuilder:
         self.user = user
         self.orientation = "landscape" if orientation == "landscape" else "portrait"
         self.include_company_info = include_company_info
+        self.include_company_legal_info = include_company_legal_info
         self.max_rows_per_table = max_rows_per_table
 
         self.pagesize = landscape(A4) if self.orientation == "landscape" else A4
@@ -148,6 +150,7 @@ class ERPReportPDFBuilder:
             doc_number="",
             doc_date_str=self.period_label or timezone.localdate().isoformat(),
             include_company_info=self.include_company_info,
+            include_company_legal_info=self.include_company_legal_info,
             extra_meta=extra_meta,
             content_width=self.content_width,
         )
@@ -593,7 +596,7 @@ def filter_payload_columns(payload, selected_col_keys=None):
     return new_payload
 
 
-def render_report_payload_to_pdf(payload, user=None, orientation="auto"):
+def render_report_payload_to_pdf(payload, user=None, orientation="auto", include_company_legal_info=True):
     """
     Convert a structured report payload (from `reports.engine` or `performance_overview`)
     into `(pdf_bytes, filename)`. Auto-selects Landscape when wide tables (>7 columns) exist.
@@ -615,6 +618,7 @@ def render_report_payload_to_pdf(payload, user=None, orientation="auto"):
         filter_summary=payload.get("filter_summary") or "",
         user=user,
         orientation=resolved_orient,
+        include_company_legal_info=include_company_legal_info,
     )
     for sec in sections:
         builder.add_section_from_spec(sec)

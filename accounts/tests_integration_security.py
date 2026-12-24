@@ -187,21 +187,33 @@ class IntegrationPhase2SecurityTests(TestCase):
         self.assertFalse(can_user_access_object(self.giza_rep, ws, 'delete'))
 
     def test_hr_leave_self_approval_aligned_with_rule_c11(self):
-        """Decision 2.4: Authorized approver auto-approves own leave even if allow_self_leave_approval=False."""
+        """Phase 3 configurable self-approval: HRSettings.allow_self_leave_approval governs own-leave auto-approval."""
         cfg = HRSettings.get_settings()
         cfg.allow_self_leave_approval = False
         cfg.save(update_fields=['allow_self_leave_approval'])
         lt = LeaveType.objects.filter(is_active=True, requires_attachment=False).first()
         LeaveService.ensure_employee_balances(self.emp_cairo_mgr, 2026)
-        lr = LeaveService.submit_request(
+        lr_pending = LeaveService.submit_request(
             employee=self.emp_cairo_mgr,
             leave_type=lt,
             start_date=date(2026, 12, 22),
             end_date=date(2026, 12, 22),
             actor=self.cairo_mgr,
-            reason='Self approval Rule C.11',
+            reason='Self approval disabled',
         )
-        self.assertEqual(lr.status, 'approved')
+        self.assertEqual(lr_pending.status, 'pending')
+
+        cfg.allow_self_leave_approval = True
+        cfg.save(update_fields=['allow_self_leave_approval'])
+        lr_approved = LeaveService.submit_request(
+            employee=self.emp_cairo_mgr,
+            leave_type=lt,
+            start_date=date(2026, 12, 23),
+            end_date=date(2026, 12, 23),
+            actor=self.cairo_mgr,
+            reason='Self approval enabled',
+        )
+        self.assertEqual(lr_approved.status, 'approved')
 
     def test_accrued_expense_blocked_in_service_decision_2_2(self):
         et = ExpenseType.objects.filter(is_active=True).first()
@@ -237,8 +249,8 @@ class IntegrationPhase2SecurityTests(TestCase):
 
     def test_notifications_catalog_integrity(self):
         self.assertIn('accounting.vendor_bill_posted', NOTIFICATION_EVENTS_BY_CODE)
-        self.assertEqual(len(NOTIFICATION_EVENTS_CATALOG), 114)
-        self.assertNotIn('accountant', NOTIFICATION_EVENTS_BY_CODE['hr.meeting_scheduled']['default_roles'])
+        self.assertEqual(len(NOTIFICATION_EVENTS_CATALOG), 117)
+        self.assertIn('accountant', NOTIFICATION_EVENTS_BY_CODE['hr.meeting_scheduled']['default_roles'])
         self.assertNotIn('accountant', NOTIFICATION_EVENTS_BY_CODE['hr.leave_cancelled']['default_roles'])
         # Confirm auto_post_operational_entries defaults to False (Decision 2.1)
         self.assertFalse(AccountingSettings.get_settings().auto_post_operational_entries)

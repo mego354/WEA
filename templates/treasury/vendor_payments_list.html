@@ -96,6 +96,7 @@
                 {% if selected_supplier_id %}<input type="hidden" name="supplier" value="{{ selected_supplier_id }}">{% endif %}
                 {% if selected_vault_id %}<input type="hidden" name="vault" value="{{ selected_vault_id }}">{% endif %}
                 {% if selected_payment_method %}<input type="hidden" name="payment_method" value="{{ selected_payment_method }}">{% endif %}
+                {% for rid in selected_resp_ids %}<input type="hidden" name="responsible_user" value="{{ rid }}">{% endfor %}
                 {% if active_preset and active_preset != 'all_time' %}<input type="hidden" name="preset" value="{{ active_preset }}">{% endif %}
                 {% if date_from %}<input type="hidden" name="date_from" value="{{ date_from }}">{% endif %}
                 {% if date_to %}<input type="hidden" name="date_to" value="{{ date_to }}">{% endif %}
@@ -248,45 +249,16 @@
     <form method="GET" class="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
         {% if search_query %}<input type="hidden" name="search" value="{{ search_query }}">{% endif %}
 
-        <div>
-            <label class="block font-bold text-slate-700 mb-1.5">المورد</label>
-            <select name="supplier"
-                    data-smart-select="true"
-                    data-search-url="{% url 'purchases_suppliers_search_api' %}"
-                    data-search-placeholder="بحث عن مورد..."
-                    class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800">
-                <option value="">كافة الموردين</option>
-                {% for s in suppliers %}
-                <option value="{{ s.id }}" data-subtext="{{ s.formatted_number }}{% if s.area %} | {{ s.area.name }}{% endif %}" data-search="{{ s.serial_num }} {{ s.code }} {{ s.area.name|default:'' }}" {% if selected_supplier_id|stringformat:"s" == s.id|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>
-                {% endfor %}
-            </select>
-        </div>
+        {% url 'purchases_suppliers_search_api' as vp_suppliers_search_url %}
+        {% include 'components/choice_multiselect.html' with component_id='vp_supplier' field_name='supplier' label='المورد (اختيار متعدد)' search_url=vp_suppliers_search_url selected_items=selected_supplier_items selected_values=selected_supplier_ids placeholder='ابحث عن مورد...' %}
 
-        <div>
-            <label class="block font-bold text-slate-700 mb-1.5">الخزنة</label>
-            <select name="vault"
-                    data-smart-select="true"
-                    data-search-url="{% url 'purchases_vaults_search_api' %}"
-                    data-search-placeholder="بحث عن خزنة..."
-                    class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800">
-                <option value="">كافة الخزن</option>
-                {% for v in vaults %}
-                <option value="{{ v.id }}" data-subtext="#{{ v.serial_num }} | {{ v.current_balance|floatformat:2 }} ج.م{% if v.current_balance < 0 %} عجز{% endif %}" data-search="{{ v.serial_num }}" {% if selected_vault_id|stringformat:"s" == v.id|stringformat:"s" %}selected{% endif %}>{{ v.name }}</option>
-                {% endfor %}
-            </select>
-        </div>
+        {% include 'components/choice_multiselect.html' with component_id='vp_vault' field_name='vault' label='الخزنة (اختيار متعدد)' options=vault_options selected_items=selected_vault_items selected_values=selected_vault_ids placeholder='اختر الخزنة...' %}
 
-        <div>
-            <label class="block font-bold text-slate-700 mb-1.5">طريقة السداد</label>
-            <select name="payment_method" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium bg-slate-50 focus:bg-white focus:border-brand-500 focus:ring-1 focus:ring-brand-500">
-                <option value="">جميع طرق السداد</option>
-                {% for code, label in payment_methods %}
-                <option value="{{ code }}" {% if selected_payment_method == code %}selected{% endif %}>{{ label }}</option>
-                {% endfor %}
-            </select>
-        </div>
+        {% include 'components/choice_multiselect.html' with component_id='vp_method' field_name='payment_method' label='طريقة السداد (اختيار متعدد)' options=method_options selected_items=selected_method_items selected_values=selected_methods placeholder='اختر طريقة السداد...' %}
 
-        {% include 'components/date_range_filter.html' with active_preset=active_preset|default:'all_time' date_from=date_from date_to=date_to %}
+        {% include 'components/choice_multiselect.html' with component_id='vp_resp' field_name='responsible_user' label='المسؤول (اختيار متعدد)' options=resp_options selected_items=selected_resp_items selected_values=selected_resp_ids placeholder='اختر المسؤول...' %}
+
+        {% include 'components/date_range_filter.html' with active_preset=active_preset|default:'all_time' date_from=date_from date_to=date_to include_quarter=True %}
 
         <div class="pt-4 border-t border-slate-100 flex items-center gap-2">
             <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors">تطبيق</button>

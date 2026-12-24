@@ -146,34 +146,33 @@ def inventory_stock_list(request):
 
 @require_permission('inventory:stocks/export')
 def inventory_stock_export(request):
-    warehouse_id = request.GET.get('warehouse')
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
+    selected_warehouse_ids = parse_multi_int(request.GET, 'warehouse')
+    selected_category_ids = parse_multi_int(request.GET, 'category')
+    selected_stock_statuses = [s for s in parse_multi_str(request.GET, 'stock_status') if s in ('low_stock', 'out_of_stock', 'in_stock')]
     search = request.GET.get('search', '').strip()
 
     qs = InventoryStock.objects.select_related('warehouse', 'product', 'product__category').order_by('warehouse__name', 'product__name')
     qs = get_scoped_queryset(qs, request.user, 'inventorystock')
 
-    if warehouse_id:
-        qs = qs.filter(warehouse_id=warehouse_id)
-
-    stock_status = request.GET.get('stock_status')
-    if stock_status == 'low_stock':
+    if selected_warehouse_ids:
+        qs = qs.filter(warehouse_id__in=selected_warehouse_ids)
+    if selected_category_ids:
+        qs = qs.filter(product__category_id__in=selected_category_ids)
+    if selected_stock_statuses:
         qs = qs.annotate(
             avail=ExpressionWrapper(F('qty_on_hand') - F('qty_reserved'), output_field=DecimalField(max_digits=12, decimal_places=2))
-        ).filter(avail__gt=0, avail__lte=5)
-    elif stock_status == 'out_of_stock':
-        qs = qs.annotate(
-            avail=ExpressionWrapper(F('qty_on_hand') - F('qty_reserved'), output_field=DecimalField(max_digits=12, decimal_places=2))
-        ).filter(avail__lte=0)
-    elif stock_status == 'in_stock':
-        qs = qs.annotate(
-            avail=ExpressionWrapper(F('qty_on_hand') - F('qty_reserved'), output_field=DecimalField(max_digits=12, decimal_places=2))
-        ).filter(avail__gt=0)
-
-    if search:
-        qs = qs.filter(
-            Q(product__name__icontains=search) |
-            Q(product__sku_code__icontains=search)
         )
+        stock_q = Q()
+        if 'low_stock' in selected_stock_statuses:
+            stock_q |= Q(avail__gt=0, avail__lte=5)
+        if 'out_of_stock' in selected_stock_statuses:
+            stock_q |= Q(avail__lte=0)
+        if 'in_stock' in selected_stock_statuses:
+            stock_q |= Q(avail__gt=0)
+        qs = qs.filter(stock_q)
+    if search:
+        qs = filter_by_arabic_search(qs, search, ['product__name', 'product__sku_code'])
 
     columns = [
         {'header': 'المخزن', 'key': lambda s: s.warehouse.name, 'width': 22, 'align': 'right'},
@@ -201,7 +200,7 @@ def warehouses_list(request):
     if not has_perm_or_admin(request.user, ['inventory:warehouses/manage', 'inventory:stocks/view']):
         return render_forbidden_response(request, "لا تملك صلاحية عرض قائمة المخازن.")
 
-    from master_data.filter_utils import parse_multi_str, parse_single_int, resolve_scoped_area_brick_filters
+    from master_data.filter_utils import parse_multi_int, parse_multi_str, resolve_scoped_area_brick_filters
     search = request.GET.get('search', '').strip()
     selected_wh_types = [t for t in parse_multi_str(request.GET, 'type') if t in ('main', 'rep', 'standard')]
     wh_type = selected_wh_types[0] if len(selected_wh_types) == 1 else ''
@@ -212,8 +211,8 @@ def warehouses_list(request):
         brick_params=('brick', 'brick_id'),
     )
     area_id = str(main_area_ids[0]) if len(main_area_ids) == 1 else ''
-    assigned_user_int = parse_single_int(request.GET, 'assigned_user')
-    assigned_user_id = str(assigned_user_int) if assigned_user_int else ''
+    selected_assigned_user_ids = parse_multi_int(request.GET, 'assigned_user')
+    assigned_user_id = str(selected_assigned_user_ids[0]) if len(selected_assigned_user_ids) == 1 else ''
 
     qs = Warehouse.objects.select_related('manager', 'assigned_user', 'area', 'area__parent').all().order_by('-is_main', 'name')
     qs = get_scoped_queryset(qs, request.user, 'warehouse')
@@ -253,12 +252,11 @@ def warehouses_list(request):
         for b_chip in selected_bricks_chips:
             active_filters.append({'label': 'الخط الجغرافي / Brick', 'value': b_chip['name'], 'param': 'brick', 'remove_value': str(b_chip['id'])})
 
-    from django.contrib.auth import get_user_model
-    UserModel = get_user_model()
-    if assigned_user_id:
-        qs = qs.filter(assigned_user_id=assigned_user_id)
-        u_obj = UserModel.objects.filter(id=assigned_user_id).first()
-        active_filters.append({'label': 'المسؤول', 'value': u_obj.get_full_name() or u_obj.username if u_obj else assigned_user_id, 'param': 'assigned_user'})
+    assignees = get_visible_assignees_queryset(request.user, 'inventory')
+    if selected_assigned_user_ids:
+        qs = qs.filter(assigned_user_id__in=selected_assigned_user_ids)
+        for u_obj in assignees.filter(id__in=selected_assigned_user_ids):
+            active_filters.append({'label': 'المسؤول', 'value': u_obj.get_full_name() or u_obj.username, 'param': 'assigned_user', 'remove_value': str(u_obj.id)})
 
     # If POST to warehouses_list: create warehouse from modal
     if request.method == 'POST':
@@ -291,7 +289,9 @@ def warehouses_list(request):
 
     from accounts.scope_service import ScopeResolutionService
     areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates')
-    assignees = get_visible_assignees_queryset(request.user, 'inventory')
+    assignee_options = [{'value': str(u.id), 'label': u.get_full_name() or u.username} for u in assignees]
+    selected_assigned_str = [str(x) for x in selected_assigned_user_ids]
+    selected_assigned_items = [o for o in assignee_options if o['value'] in selected_assigned_str]
 
     wh_type_options = [
         {'value': 'main', 'label': 'مستودع رئيسي مركزي'},
@@ -314,6 +314,9 @@ def warehouses_list(request):
         'selected_status': status,
         'selected_area': area_id,
         'selected_assigned_user': assigned_user_id,
+        'assignee_options': assignee_options,
+        'selected_assigned_items': selected_assigned_items,
+        'selected_assigned_user_ids': selected_assigned_str,
         'active_filters': active_filters,
         'total_count': paginator.count,
         'stats': stats,
@@ -326,20 +329,17 @@ def warehouses_list(request):
 
 @require_permission('inventory:warehouses/export')
 def warehouses_export(request):
-    """Export filtered and scoped warehouses to Excel."""
-    from master_data.filter_utils import parse_multi_str, parse_single_int, resolve_scoped_area_brick_filters
+    """Export filtered and scoped warehouses to Excel with full list-filter parity."""
+    from master_data.filter_utils import parse_multi_int, parse_multi_str, resolve_scoped_area_brick_filters
     search = request.GET.get('search', '').strip()
     selected_wh_types = [t for t in parse_multi_str(request.GET, 'type') if t in ('main', 'rep', 'standard')]
-    wh_type = selected_wh_types[0] if len(selected_wh_types) == 1 else ''
     status = request.GET.get('status', '').strip()
-    main_area_ids, brick_ids, selected_main_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
+    main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
         request, 'inventory',
         area_params=('main_area', 'area', 'area_id', 'governorate'),
         brick_params=('brick', 'brick_id'),
     )
-    area_id = str(main_area_ids[0]) if len(main_area_ids) == 1 else ''
-    assigned_user_int = parse_single_int(request.GET, 'assigned_user')
-    assigned_user_id = str(assigned_user_int) if assigned_user_int else ''
+    selected_assigned_users = parse_multi_int(request.GET, 'assigned_user')
 
     qs = Warehouse.objects.select_related('manager', 'assigned_user', 'area', 'area__parent').all().order_by('-is_main', 'name')
     qs = get_scoped_queryset(qs, request.user, 'warehouse')
@@ -359,10 +359,12 @@ def warehouses_export(request):
         qs = qs.filter(is_active=True)
     elif status == 'inactive':
         qs = qs.filter(is_active=False)
-    if area_id:
-        qs = qs.filter(Q(area_id=area_id) | Q(area__parent_id=area_id))
-    if assigned_user_id:
-        qs = qs.filter(assigned_user_id=assigned_user_id)
+    if main_area_ids:
+        qs = qs.filter(Q(area_id__in=main_area_ids) | Q(area__parent_id__in=main_area_ids))
+    if brick_ids:
+        qs = qs.filter(area_id__in=brick_ids)
+    if selected_assigned_users:
+        qs = qs.filter(assigned_user_id__in=selected_assigned_users)
 
     columns = [
         {'header': 'الكود', 'key': 'code', 'width': 16, 'align': 'center'},
@@ -463,8 +465,10 @@ def warehouse_delete(request, pk):
 @require_permission('inventory:memos/manage')
 def inventory_memos_list(request):
     from master_data.date_filter_utils import resolve_date_range
+    from master_data.filter_utils import parse_multi_int
     search = request.GET.get('search', '').strip()
-    warehouse_id = request.GET.get('warehouse')
+    raw_warehouse_ids = parse_multi_int(request.GET, 'warehouse')
+    warehouse_id = str(raw_warehouse_ids[0]) if len(raw_warehouse_ids) == 1 else ''
     memo_type = request.GET.get('memo_type')
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
 
@@ -479,13 +483,22 @@ def inventory_memos_list(request):
     )
     qs = get_scoped_queryset(qs, request.user, 'inventorymemo')
 
-    active_filters = []
+    warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse').order_by('name')
+    scoped_all_wh = get_scoped_queryset(Warehouse.objects.all(), request.user, 'warehouse')
 
-    if warehouse_id:
-        qs = qs.filter(warehouse_id=warehouse_id)
-        wh = get_scoped_queryset(Warehouse.objects.filter(id=warehouse_id), request.user, 'warehouse').first()
-        if wh:
-            active_filters.append({'label': 'المخزن', 'value': wh.name, 'param': 'warehouse'})
+    active_filters = []
+    selected_warehouse_ids = []
+    selected_warehouse_items = []
+    if raw_warehouse_ids:
+        auth_whs = list(scoped_all_wh.filter(id__in=raw_warehouse_ids))
+        if auth_whs:
+            selected_warehouse_ids = [w.id for w in auth_whs]
+            qs = qs.filter(warehouse_id__in=selected_warehouse_ids)
+            for w in auth_whs:
+                selected_warehouse_items.append({'value': str(w.id), 'label': w.name})
+                active_filters.append({'label': 'المخزن', 'value': w.name, 'param': 'warehouse', 'remove_value': str(w.id)})
+        else:
+            qs = qs.none()
 
     if memo_type in ['inward', 'outward']:
         qs = qs.filter(memo_type=memo_type)
@@ -514,12 +527,16 @@ def inventory_memos_list(request):
     can_reverse_memos = has_perm_or_admin(request.user, 'inventory:memos/reverse')
     can_delete_memos = has_perm_or_admin(request.user, 'inventory:memos/delete')
 
+    warehouse_options = [{'value': str(w.id), 'label': w.name} for w in warehouses]
     context = {
         'memos': page_obj.object_list,
         'page_obj': page_obj,
         'paginator': paginator,
         'warehouses': warehouses,
+        'warehouse_options': warehouse_options,
         'selected_warehouse_id': warehouse_id,
+        'selected_warehouse_ids': [str(x) for x in selected_warehouse_ids],
+        'selected_warehouse_items': selected_warehouse_items,
         'selected_memo_type': memo_type,
         'active_preset': active_preset,
         'selected_date_from': date_from,
@@ -544,8 +561,9 @@ def inventory_memos_list(request):
 def inventory_memos_export(request):
     """Export filtered and scoped inventory memos to Excel."""
     from master_data.date_filter_utils import resolve_date_range
+    from master_data.filter_utils import parse_multi_int
     search = request.GET.get('search', '').strip()
-    warehouse_id = request.GET.get('warehouse')
+    raw_warehouse_ids = parse_multi_int(request.GET, 'warehouse')
     memo_type = request.GET.get('memo_type')
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
 
@@ -554,8 +572,13 @@ def inventory_memos_export(request):
     ).order_by('-created_at')
     qs = get_scoped_queryset(qs, request.user, 'inventorymemo')
 
-    if warehouse_id:
-        qs = qs.filter(warehouse_id=warehouse_id)
+    if raw_warehouse_ids:
+        auth_wh_ids = list(
+            get_scoped_queryset(Warehouse.objects.all(), request.user, 'warehouse')
+            .filter(id__in=raw_warehouse_ids)
+            .values_list('id', flat=True)
+        )
+        qs = qs.filter(warehouse_id__in=auth_wh_ids) if auth_wh_ids else qs.none()
     if memo_type in ['inward', 'outward']:
         qs = qs.filter(memo_type=memo_type)
     if parsed_from:
@@ -1052,7 +1075,10 @@ def product_transfers_list(request):
     Integrated into existing inventory/warehouse navigation.
     """
     from master_data.date_filter_utils import resolve_date_range
-    status_filter = request.GET.get('status', 'all')
+    from master_data.filter_utils import parse_multi_str
+    status_labels = dict(ProductTransferRequest.STATUS_CHOICES)
+    selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_labels]
+    status_filter = selected_statuses[0] if len(selected_statuses) == 1 else ('all' if not selected_statuses else '')
     search = request.GET.get('search', '').strip()
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
 
@@ -1064,10 +1090,10 @@ def product_transfers_list(request):
     qs = get_scoped_queryset(qs, request.user, 'producttransferrequest')
 
     active_filters = []
-    if status_filter != 'all':
-        qs = qs.filter(status=status_filter)
-        status_labels = dict(ProductTransferRequest.STATUS_CHOICES)
-        active_filters.append({'label': 'الحالة', 'value': status_labels.get(status_filter, status_filter), 'param': 'status'})
+    if selected_statuses:
+        qs = qs.filter(status__in=selected_statuses)
+        for st in selected_statuses:
+            active_filters.append({'label': 'الحالة', 'value': status_labels.get(st, st), 'param': 'status', 'remove_value': st})
 
     if parsed_from:
         qs = qs.filter(created_at__date__gte=parsed_from)
@@ -1088,11 +1114,17 @@ def product_transfers_list(request):
     is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
     can_approve = is_super or has_perm_or_admin(request.user, 'inventory:transfers/approve')
 
+    status_options = [{'value': k, 'label': v} for k, v in ProductTransferRequest.STATUS_CHOICES]
+    selected_status_items = [o for o in status_options if o['value'] in selected_statuses]
+
     context = {
         'transfers': page_obj.object_list,
         'page_obj': page_obj,
         'paginator': paginator,
         'current_status': status_filter,
+        'status_options': status_options,
+        'selected_statuses': selected_statuses,
+        'selected_status_items': selected_status_items,
         'active_preset': active_preset,
         'selected_date_from': date_from,
         'selected_date_to': date_to,
@@ -1111,7 +1143,9 @@ def product_transfers_list(request):
 def product_transfers_export(request):
     """Export filtered and scoped product transfer requests to Excel."""
     from master_data.date_filter_utils import resolve_date_range
-    status_filter = request.GET.get('status', 'all')
+    from master_data.filter_utils import parse_multi_str
+    valid_statuses = dict(ProductTransferRequest.STATUS_CHOICES)
+    selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in valid_statuses]
     search = request.GET.get('search', '').strip()
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
 
@@ -1120,8 +1154,8 @@ def product_transfers_export(request):
     ).order_by('-created_at')
     qs = get_scoped_queryset(qs, request.user, 'producttransferrequest')
 
-    if status_filter != 'all':
-        qs = qs.filter(status=status_filter)
+    if selected_statuses:
+        qs = qs.filter(status__in=selected_statuses)
     if parsed_from:
         qs = qs.filter(created_at__date__gte=parsed_from)
     if parsed_to:

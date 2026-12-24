@@ -1279,71 +1279,97 @@ def role_edit(request, pk):
     role = get_object_or_404(Role, pk=pk)
 
     if request.method == 'POST':
-        # Protect system SuperAdmin role (case-insensitive)
-        if role.name.lower() == 'superadmin' or role.is_super:
-            # Cannot rename or de-escalate SuperAdmin
-            role.is_active = True
-            role.is_super = True
-        else:
-            role.is_active = request.POST.get('is_active') == 'on'
-            role.is_super = request.POST.get('is_super') == 'on'
+        from django.db import transaction
+        prev_snapshot = {
+            'display_name': role.display_name,
+            'is_active': role.is_active,
+            'is_super': role.is_super,
+            'is_area_manager': role.is_area_manager,
+            'is_sub_area_manager': role.is_sub_area_manager,
+            'is_rep': role.is_rep,
+            'can_hold_vault': role.can_hold_vault,
+        }
+        with transaction.atomic():
+            # Protect system SuperAdmin role (case-insensitive)
+            if role.name.lower() == 'superadmin' or role.is_super:
+                # Cannot rename or de-escalate SuperAdmin
+                role.is_active = True
+                role.is_super = True
+            else:
+                role.is_active = request.POST.get('is_active') == 'on'
+                role.is_super = request.POST.get('is_super') == 'on'
 
-        role.display_name = request.POST.get('display_name', role.display_name).strip()
-        role.description = request.POST.get('description', '').strip()
+            submitted_display_name = request.POST.get('display_name', role.display_name).strip()
+            role.display_name = submitted_display_name or role.display_name
+            role.description = request.POST.get('description', '').strip()
 
-        # Update attributes switches
-        role.is_area_manager = request.POST.get('is_area_manager') == 'on'
-        role.is_sub_area_manager = request.POST.get('is_sub_area_manager') == 'on'
-        role.is_rep = request.POST.get('is_rep') == 'on'
-        role.can_hold_vault = request.POST.get('can_hold_vault') == 'on'
-        if 'is_sales_team' in request.POST:
-            role.is_sales_team = request.POST.get('is_sales_team') == 'on'
-        if 'has_sales_targets' in request.POST:
-            role.has_sales_targets = request.POST.get('has_sales_targets') == 'on'
-        if 'is_contact_manager' in request.POST:
-            role.is_contact_manager = request.POST.get('is_contact_manager') == 'on'
-        if 'is_main_area_bound' in request.POST:
-            role.is_main_area_bound = request.POST.get('is_main_area_bound') == 'on'
-        if 'is_sub_area_bound' in request.POST:
-            role.is_sub_area_bound = request.POST.get('is_sub_area_bound') == 'on'
-        role.save()
+            # Update attributes switches
+            role.is_area_manager = request.POST.get('is_area_manager') == 'on'
+            role.is_sub_area_manager = request.POST.get('is_sub_area_manager') == 'on'
+            role.is_rep = request.POST.get('is_rep') == 'on'
+            role.can_hold_vault = request.POST.get('can_hold_vault') == 'on'
+            if 'is_sales_team' in request.POST:
+                role.is_sales_team = request.POST.get('is_sales_team') == 'on'
+            if 'has_sales_targets' in request.POST:
+                role.has_sales_targets = request.POST.get('has_sales_targets') == 'on'
+            if 'is_contact_manager' in request.POST:
+                role.is_contact_manager = request.POST.get('is_contact_manager') == 'on'
+            if 'is_main_area_bound' in request.POST:
+                role.is_main_area_bound = request.POST.get('is_main_area_bound') == 'on'
+            if 'is_sub_area_bound' in request.POST:
+                role.is_sub_area_bound = request.POST.get('is_sub_area_bound') == 'on'
+            role.save()
 
-        # Update Tags if provided
-        if 'tags' in request.POST:
-            tag_ids = request.POST.getlist('tags')
-            role.tags.set(tag_ids)
+            # Update Tags if provided
+            if 'tags' in request.POST:
+                tag_ids = request.POST.getlist('tags')
+                role.tags.set(tag_ids)
 
-        # Update Permissions
-        perm_ids = request.POST.getlist('permissions')
-        role.permissions.set(perm_ids)
+            # Update Permissions
+            perm_ids = request.POST.getlist('permissions')
+            role.permissions.set(perm_ids)
 
-        # Update Module Scopes
-        for m_info in MODULE_INFO:
-            m = m_info['key']
-            v_scope = request.POST.get(f"view_scope_{m}", 'own')
-            m_scope = request.POST.get(f"manage_scope_{m}", 'own')
-            RoleModuleScope.objects.update_or_create(
-                role=role,
-                module=m,
-                defaults={'view_scope': v_scope, 'manage_scope': m_scope}
+            # Update Module Scopes
+            for m_info in MODULE_INFO:
+                m = m_info['key']
+                v_scope = request.POST.get(f"view_scope_{m}", 'own')
+                m_scope = request.POST.get(f"manage_scope_{m}", 'own')
+                RoleModuleScope.objects.update_or_create(
+                    role=role,
+                    module=m,
+                    defaults={'view_scope': v_scope, 'manage_scope': m_scope}
+                )
+
+            # Update Notification Rules (Tab 3)
+            _save_role_notification_rules(role, request)
+
+            # Record Security Audit Log inside the same atomic transaction
+            new_snapshot = {
+                'display_name': role.display_name,
+                'is_active': role.is_active,
+                'is_super': role.is_super,
+                'is_area_manager': role.is_area_manager,
+                'is_sub_area_manager': role.is_sub_area_manager,
+                'is_rep': role.is_rep,
+                'can_hold_vault': role.can_hold_vault,
+            }
+            SecurityAuditLog.objects.create(
+                actor=request.user,
+                action_type='ROLE_UPDATED',
+                module='accounts',
+                record_id=str(role.pk),
+                record_name=role.display_name,
+                target_role=role,
+                previous_values=prev_snapshot,
+                new_values=new_snapshot,
+                description=f"تعديل دور الصلاحيات: {role.display_name} ({role.name}) - تم حفظ {role.permissions.count()} صلاحية.",
+                ip_address=_get_client_ip(request),
+                user_agent=request.META.get('HTTP_USER_AGENT', ''),
             )
 
-        # Update Notification Rules (Tab 3)
-        _save_role_notification_rules(role, request)
-
-        # Invalidate cached permissions across existing sessions/users for this role
-        for u in role.users.all():
-            u.clear_perm_cache()
-
-        # Record Security Audit Log
-        SecurityAuditLog.objects.create(
-            actor=request.user,
-            action_type='ROLE_UPDATED',
-            target_role=role,
-            description=f"تعديل دور الصلاحيات: {role.display_name} ({role.name}) - تم حفظ {role.permissions.count()} صلاحية.",
-            ip_address=_get_client_ip(request),
-            user_agent=request.META.get('HTTP_USER_AGENT', ''),
-        )
+        # Invalidate cached permissions on current request user if applicable
+        if request.user.role_id == role.pk:
+            request.user.clear_perm_cache()
 
         messages.success(request, f"تم حفظ تعديلات الدور '{role.display_name}' بنجاح.")
         return redirect('roles_list')
@@ -1492,6 +1518,43 @@ def role_delete(request, pk):
 # ==========================================
 
 @login_required
+@require_permission('users:users/list')
+def accounts_search_areas_api(request):
+    """Scoped governorates autocomplete for Accounts Users list (decoupled from Contacts permission)."""
+    from accounts.scope_service import ScopeResolutionService
+    from master_data.search_utils import filter_by_arabic_search
+    q = (request.GET.get('q') or '').strip()
+    is_super = bool(request.user.is_superuser or getattr(request.user, 'is_super_admin', False))
+    qs = Area.objects.filter(parent__isnull=True, is_company_area=False).order_by('name') if is_super else ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'accounts').order_by('name')
+    if q:
+        qs = filter_by_arabic_search(qs, q, ['name', 'code'])
+    results = [{'id': a.id, 'name': a.name, 'code': a.code or ''} for a in qs[:60]]
+    return JsonResponse({'results': results})
+
+
+@login_required
+@require_permission('users:users/list')
+def accounts_search_bricks_api(request):
+    """Scoped bricks autocomplete for Accounts Users list (decoupled from Contacts permission)."""
+    from accounts.scope_service import ScopeResolutionService
+    from master_data.filter_utils import parse_multi_int
+    from master_data.search_utils import filter_by_arabic_search
+    q = (request.GET.get('q') or '').strip()
+    parent_ids = parse_multi_int(request.GET, 'main_area', 'parent_id', 'area_id')
+    is_super = bool(request.user.is_superuser or getattr(request.user, 'is_super_admin', False))
+    qs = Area.objects.filter(parent__isnull=False, is_company_area=False).select_related('parent').order_by('parent__name', 'name') if is_super else ScopeResolutionService.get_scoped_choices(request.user, 'bricks', 'accounts').select_related('parent').order_by('parent__name', 'name')
+    if parent_ids:
+        qs = qs.filter(parent_id__in=parent_ids)
+    if q:
+        qs = filter_by_arabic_search(qs, q, ['name', 'code', 'parent__name'])
+    results = [
+        {'id': b.id, 'name': b.name, 'code': b.code or '', 'parent_id': b.parent_id, 'parent_name': b.parent.name if b.parent else ''}
+        for b in qs[:80]
+    ]
+    return JsonResponse({'results': results})
+
+
+@login_required
 @require_super_admin()
 @require_permission('settings:auditLogs/view')
 def audit_logs_list(request):
@@ -1502,7 +1565,7 @@ def audit_logs_list(request):
     """
     from datetime import datetime, time
     from django.utils import timezone
-    from master_data.filter_utils import parse_multi_str, parse_single_int
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
     from master_data.date_filter_utils import resolve_date_range
 
     mod_dict = dict(SecurityAuditLog.MODULE_CHOICES)
@@ -1511,8 +1574,8 @@ def audit_logs_list(request):
     selected_actions = parse_multi_str(request.GET, 'action')
     module_filter = selected_modules[0] if len(selected_modules) == 1 else ''
     action_filter = selected_actions[0] if len(selected_actions) == 1 else ''
-    user_id_int = parse_single_int(request.GET, 'user')
-    user_filter = str(user_id_int) if user_id_int else ''
+    selected_user_ids = parse_multi_int(request.GET, 'user')
+    user_filter = str(selected_user_ids[0]) if len(selected_user_ids) == 1 else ''
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
     query = request.GET.get('q', '').strip()
 
@@ -1524,8 +1587,8 @@ def audit_logs_list(request):
     if selected_actions:
         logs_qs = logs_qs.filter(action_type__in=selected_actions)
 
-    if user_id_int:
-        logs_qs = logs_qs.filter(actor_id=user_id_int)
+    if selected_user_ids:
+        logs_qs = logs_qs.filter(actor_id__in=selected_user_ids)
 
     if parsed_from:
         df_aware = timezone.make_aware(datetime.combine(parsed_from, time.min))
@@ -1552,10 +1615,9 @@ def audit_logs_list(request):
     for a in selected_actions:
         action_lbl = SecurityAuditLog.get_label_for_action(a)
         active_filters.append({'label': 'نوع العملية', 'value': action_lbl, 'param': 'action', 'remove_value': a})
-    if user_filter and user_filter.isdigit():
-        u_obj = User.objects.filter(pk=int(user_filter)).first()
-        if u_obj:
-            active_filters.append({'label': 'المستخدم', 'value': u_obj.name or u_obj.username, 'param': 'user'})
+    if selected_user_ids:
+        for u_obj in User.objects.filter(pk__in=selected_user_ids):
+            active_filters.append({'label': 'المستخدم', 'value': u_obj.name or u_obj.username, 'param': 'user', 'remove_value': str(u_obj.id)})
     if active_preset and active_preset not in ('all_time', 'custom'):
         preset_labels = {
             'today': 'اليوم', 'yesterday': 'أمس', 'last_7_days': 'آخر 7 أيام',
@@ -1574,6 +1636,9 @@ def audit_logs_list(request):
     paginator, page_obj = paginate_queryset(request, logs_qs, default_per_page=25)
 
     all_users = User.objects.filter(is_active=True).order_by('name')
+    user_options = [{'value': str(u.id), 'label': u.name or u.username} for u in all_users]
+    selected_user_str = [str(x) for x in selected_user_ids]
+    selected_user_items = [o for o in user_options if o['value'] in selected_user_str]
 
     module_options = [{'value': k, 'label': v} for k, v in SecurityAuditLog.MODULE_CHOICES]
     selected_module_items = [o for o in module_options if o['value'] in selected_modules]
@@ -1592,6 +1657,9 @@ def audit_logs_list(request):
         'action_options': action_options,
         'selected_action_items': selected_action_items,
         'selected_actions': selected_actions,
+        'user_options': user_options,
+        'selected_user_items': selected_user_items,
+        'selected_user_ids': selected_user_str,
         'module_filter': module_filter,
         'action_filter': action_filter,
         'user_filter': user_filter,
@@ -1612,12 +1680,12 @@ def audit_logs_export(request):
     from datetime import datetime, time
     from django.utils import timezone
     from master_data.excel_utils import export_to_excel_response
-    from master_data.filter_utils import parse_multi_str
+    from master_data.filter_utils import parse_multi_int, parse_multi_str
     from master_data.date_filter_utils import resolve_date_range
 
     selected_modules = parse_multi_str(request.GET, 'module')
     selected_actions = parse_multi_str(request.GET, 'action')
-    user_filter = request.GET.get('user', '').strip()
+    selected_user_ids = parse_multi_int(request.GET, 'user')
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     query = request.GET.get('q', '').strip()
 
@@ -1626,8 +1694,8 @@ def audit_logs_export(request):
         logs_qs = logs_qs.filter(module__in=selected_modules)
     if selected_actions:
         logs_qs = logs_qs.filter(action_type__in=selected_actions)
-    if user_filter and user_filter.isdigit():
-        logs_qs = logs_qs.filter(actor_id=int(user_filter))
+    if selected_user_ids:
+        logs_qs = logs_qs.filter(actor_id__in=selected_user_ids)
     if parsed_from:
         logs_qs = logs_qs.filter(created_at__gte=timezone.make_aware(datetime.combine(parsed_from, time.min)))
     if parsed_to:

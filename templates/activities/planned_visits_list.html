@@ -23,14 +23,16 @@
         </div>
 
         <!-- Rep & Date Controls Form -->
-        <form method="GET" class="flex flex-wrap items-center gap-2.5 w-full lg:w-auto">
+        <form method="GET" class="flex flex-wrap items-end gap-2.5 w-full lg:w-auto">
             <!-- Rep Selector -->
+            {% if can_view_others %}
+            <div class="w-full sm:w-64">
+                {% include 'components/choice_multiselect.html' with component_id='pv_assignee' field_name='assignee' label='المسئول (اختيار متعدد)' options=assignee_options selected_items=selected_assignee_items selected_values=selected_assignee_ids placeholder='الكل (جميع المندوبين بالنطاق)...' %}
+            </div>
+            {% else %}
             <div class="flex items-center gap-2 w-full sm:w-auto">
                 <span class="text-xs font-bold text-slate-600 whitespace-nowrap">المسئول *:</span>
                 <select name="assignee" onchange="this.form.submit()" class="flex-1 sm:flex-initial rounded-xl border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-xs font-bold text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] min-h-[38px]">
-                    {% if can_view_others %}
-                    <option value="all" {% if is_all_reps_view %}selected{% endif %}>الكل (جميع المندوبين بالنطاق)</option>
-                    {% endif %}
                     {% for u in all_reps %}
                     <option value="{{ u.id }}" {% if selected_rep and selected_rep.id == u.id %}selected{% endif %}>
                         {{ u.get_full_name|default:u.username }}
@@ -38,13 +40,17 @@
                     {% endfor %}
                 </select>
             </div>
+            {% endif %}
 
             <!-- Date Range -->
             <div class="flex flex-wrap sm:flex-nowrap items-center gap-1.5 w-full sm:w-auto">
                 <span class="text-xs font-bold text-slate-600 whitespace-nowrap">المدة:</span>
-                <input type="date" name="date_from" value="{{ start_date }}" onchange="this.form.submit()" class="w-[120px] sm:w-auto rounded-xl border border-slate-200 px-2 py-1.5 text-[11px] sm:text-xs font-medium min-h-[38px]">
+                <input type="date" name="date_from" value="{{ start_date }}" {% if not can_view_others %}onchange="this.form.submit()"{% endif %} class="w-[120px] sm:w-auto rounded-xl border border-slate-200 px-2 py-1.5 text-[11px] sm:text-xs font-medium min-h-[38px]">
                 <span class="text-slate-400 text-xs">-</span>
-                <input type="date" name="date_to" value="{{ end_date }}" onchange="this.form.submit()" class="w-[120px] sm:w-auto rounded-xl border border-slate-200 px-2 py-1.5 text-[11px] sm:text-xs font-medium min-h-[38px]">
+                <input type="date" name="date_to" value="{{ end_date }}" {% if not can_view_others %}onchange="this.form.submit()"{% endif %} class="w-[120px] sm:w-auto rounded-xl border border-slate-200 px-2 py-1.5 text-[11px] sm:text-xs font-medium min-h-[38px]">
+                {% if can_view_others %}
+                <button type="submit" class="px-3.5 py-1.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl min-h-[38px] transition-colors">تطبيق</button>
+                {% endif %}
             </div>
 
             <!-- Contacts-Style Filter Drawer Toggle with Active Count Badge -->
@@ -376,13 +382,8 @@
                 </div>
 
                 <div>
-                    <label class="block text-[10px] font-bold text-slate-500 mb-0.5">تصنيف العميل</label>
-                    <select name="customer_category" id="filter_customer_category" onchange="applyDrawerFilterAjax(event)" class="w-full rounded-xl border border-slate-200 px-2 py-1 text-xs font-medium">
-                        <option value="">الكل</option>
-                        {% for cat in customer_categories %}
-                        <option value="{{ cat }}" {% if selected_customer_category == cat %}selected{% endif %}>{{ cat }}</option>
-                        {% endfor %}
-                    </select>
+                    {% make_choice_options customer_categories selected_customer_categories as pv_cat_ms %}
+                    {% include 'components/choice_multiselect.html' with component_id='planned_category' field_name='customer_category' label='تصنيف العميل' options=pv_cat_ms.options selected_items=pv_cat_ms.selected_items selected_values=selected_customer_categories on_change_callback='applyDrawerFilterAjax' placeholder='اختر تصنيف العميل...' %}
                 </div>
 
                 <div>
@@ -975,7 +976,7 @@ function updateActiveFilterBadge() {
     const search = document.getElementById('filter_contact_search')?.value?.trim();
     const accTypesCount = document.querySelectorAll('#drawer-filter-form input[name="account_type"]').length;
     const contactStatus = document.getElementById('filter_contact_status')?.value?.trim();
-    const cat = document.getElementById('filter_customer_category')?.value?.trim();
+    const catsCount = document.querySelectorAll('#drawer-filter-form input[name="customer_category"]').length;
     const isGold = document.getElementById('filter_is_gold')?.value?.trim();
     const unvisitedPeriod = document.getElementById('filter_unvisited_period')?.value?.trim();
     const mainAreasCount = document.querySelectorAll('#planned_selected_main_areas_chips input[name="main_area"]').length;
@@ -985,7 +986,7 @@ function updateActiveFilterBadge() {
     if (search) activeCount++;
     if (accTypesCount > 0) activeCount += accTypesCount;
     if (contactStatus) activeCount++;
-    if (cat) activeCount++;
+    if (catsCount > 0) activeCount += catsCount;
     if (isGold) activeCount++;
     if (unvisitedPeriod) activeCount++;
     if (mainAreasCount > 0) activeCount += mainAreasCount;
@@ -1089,7 +1090,10 @@ function resetDrawerFilters() {
         window.ERPMultiselectInstances.planned.clearAll();
     }
     if (window.ERPAccountTypeInstances && window.ERPAccountTypeInstances.planned) {
-        window.ERPAccountTypeInstances.planned.clearAll();
+        window.ERPAccountTypeInstances.planned.clearAll(true);
+    }
+    if (window.ERPChoiceMultiselectInstances && window.ERPChoiceMultiselectInstances.planned_category) {
+        window.ERPChoiceMultiselectInstances.planned_category.clearAll(true);
     }
     applyDrawerFilterAjax();
 }

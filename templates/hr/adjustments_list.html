@@ -57,10 +57,13 @@
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
     <div class="flex flex-wrap items-center justify-between gap-2.5">
       <form method="GET" action="{% url 'hr_adjustments_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
-        {% if selected_type %}<input type="hidden" name="type" value="{{ selected_type }}">{% endif %}
-        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
-        {% if selected_employee %}<input type="hidden" name="employee" value="{{ selected_employee }}">{% endif %}
+        {% for t in selected_types %}<input type="hidden" name="type" value="{{ t }}">{% endfor %}
+        {% for st in selected_statuses %}<input type="hidden" name="status" value="{{ st }}">{% endfor %}
+        {% for eid in selected_emp_ids %}<input type="hidden" name="employee" value="{{ eid }}">{% endfor %}
         {% if selected_month %}<input type="hidden" name="month" value="{{ selected_month }}">{% endif %}
+        {% if date_preset and date_preset != 'all_time' %}<input type="hidden" name="preset" value="{{ date_preset }}">{% endif %}
+        {% if date_from %}<input type="hidden" name="date_from" value="{{ date_from }}">{% endif %}
+        {% if date_to %}<input type="hidden" name="date_to" value="{{ date_to }}">{% endif %}
         <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_adjustments" placeholder="بحث برقم الحركة، الموظف، السبب..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
@@ -91,33 +94,12 @@
     <form method="GET" action="{% url 'hr_adjustments_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
-        <div>
-          <label class="mat-like-label">النوع</label>
-          <select name="type" class="mat-like-control">
-            <option value="">الكل</option>
-            <option value="reward" {% if selected_type == 'reward' %}selected{% endif %}>مكافأة</option>
-            <option value="allowance" {% if selected_type == 'allowance' %}selected{% endif %}>بدل</option>
-            <option value="penalty" {% if selected_type == 'penalty' %}selected{% endif %}>جزاء / خصم</option>
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الحالة</label>
-          <select name="status" class="mat-like-control">
-            <option value="">الكل</option>
-            {% for val, label in status_choices %}
-            <option value="{{ val }}" {% if selected_status == val %}selected{% endif %}>{{ label }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الموظف</label>
-          <select name="employee" data-smart-select="true" data-search-placeholder="ابحث عن الموظف..." class="mat-like-control">
-            <option value="">كل الموظفين</option>
-            {% for emp in employees %}
-            <option value="{{ emp.pk }}" {% if selected_employee == emp.pk|stringformat:"s" %}selected{% endif %}>{{ emp.full_name }} ({{ emp.employee_code }})</option>
-            {% endfor %}
-          </select>
-        </div>
+        {% make_choice_options "reward:مكافأة,allowance:بدل,penalty:جزاء / خصم" selected_types as adj_type_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_adj_type' field_name='type' label='النوع (اختيار متعدد)' options=adj_type_ms.options selected_items=adj_type_ms.selected_items selected_values=selected_types placeholder='الكل...' %}
+        {% make_choice_options status_choices selected_statuses as adj_st_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_adj_status' field_name='status' label='الحالة (اختيار متعدد)' options=adj_st_ms.options selected_items=adj_st_ms.selected_items selected_values=selected_statuses placeholder='الكل...' %}
+        {% make_choice_options emp_options selected_emp_ids as adj_emp_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_adj_emp' field_name='employee' label='الموظف (اختيار متعدد)' options=adj_emp_ms.options selected_items=adj_emp_ms.selected_items selected_values=selected_emp_ids placeholder='كل الموظفين...' %}
         {% include 'components/date_range_filter.html' with preset_name='preset' from_name='date_from' to_name='date_to' active_preset=date_preset|default:'all_time' date_from=date_from date_to=date_to allow_all_time=True include_quarter=True include_work_period=True label='نطاق تاريخ السريان' %}
       </div>
       <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">

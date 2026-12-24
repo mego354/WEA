@@ -102,6 +102,7 @@ DESTINATION_ROUTES: Dict[str, Tuple[str, bool, Optional[str], Optional[Dict[str,
     'hr.my_profile': ('hr_my_profile', False, None, None),
     'hr.leaves_list': ('hr_leaves_list', False, None, None),
     'hr.attendance_list': ('hr_attendance_list', False, None, None),
+    'hr.attendance_exceptions': ('hr_attendance_list', False, None, {'show_exceptions': '1'}),
     'hr.meetings_list': ('hr_meetings_list', False, None, None),
     'hr.meeting_detail': ('hr_meeting_detail', True, None, None),
     'hr.advances_list': ('hr_advances_list', False, None, None),
@@ -253,9 +254,9 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     'hr.leave_cancelled': 'hr.leaves_list',
     'hr.leave_updated': 'hr.leaves_list',
     'hr.leave_balance_adjusted': 'hr.my_profile',
-    'hr.attendance_exception_submitted': 'hr.attendance_list',
-    'hr.attendance_exception_approved': 'hr.attendance_list',
-    'hr.attendance_exception_rejected': 'hr.attendance_list',
+    'hr.attendance_exception_submitted': 'hr.attendance_exceptions',
+    'hr.attendance_exception_approved': 'hr.attendance_exceptions',
+    'hr.attendance_exception_rejected': 'hr.attendance_exceptions',
     'hr.attendance_corrected': 'hr.attendance_list',
     'hr.attendance_late': 'hr.attendance_list',
     'hr.attendance_absent': 'hr.attendance_list',
@@ -263,13 +264,15 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     'hr.meeting_updated': 'hr.meeting_detail',
     'hr.meeting_cancelled': 'hr.meeting_detail',
     'hr.meeting_reminder': 'hr.meeting_detail',
-    'hr.meeting_absent': 'hr.meetings_list',
+    'hr.meeting_absent': 'hr.meeting_detail',
     'hr.advance_requested': 'hr.advances_list',
     'hr.advance_approved': 'hr.advances_list',
     'hr.advance_rejected': 'hr.advances_list',
     'hr.advance_disbursed': 'hr.advances_list',
     'hr.advance_repaid': 'hr.advances_list',
     'hr.advance_reversed': 'hr.advances_list',
+    'hr.advance_updated': 'hr.advances_list',
+    'hr.advance_deleted': 'hr.advances_list',
     'hr.adjustment_created': 'hr.adjustments_list',
     'hr.adjustment_approved': 'hr.adjustments_list',
     'hr.adjustment_rejected': 'hr.adjustments_list',
@@ -277,6 +280,7 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     'hr.incentive_applied_to_payroll': 'hr.targets_list',
     'hr.payroll_approved': 'hr.payroll_detail',
     'hr.payroll_reversed': 'hr.payroll_detail',
+    'hr.payroll_deleted': 'hr.payroll_list',
     'hr.disbursement_reversed': 'hr.payroll_detail',
     'hr.payroll_paid': 'hr.my_profile',
     # Accounting (4)
@@ -311,7 +315,10 @@ def resolve_destination_url(
     url_name, needs_pk, query_param, extra_qs = spec
     try:
         if needs_pk:
-            pk_val = record_id or getattr(target_obj, 'pk', None)
+            if rk == 'hr.meeting_detail' and target_obj is not None and hasattr(target_obj, 'meeting_id'):
+                pk_val = getattr(target_obj, 'meeting_id', None) or record_id
+            else:
+                pk_val = record_id or getattr(target_obj, 'pk', None)
             if not pk_val:
                 return fallback_url or '/notifications/'
             base_url = reverse(url_name, kwargs={'pk': int(pk_val)})

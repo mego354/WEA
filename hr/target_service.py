@@ -124,15 +124,33 @@ class TargetIncentiveService:
         period_start: date,
         period_end: date,
         role_id: Optional[int] = None,
+        role_ids: Optional[List[int]] = None,
         area_ids: Optional[List[int]] = None,
         brick_ids: Optional[List[int]] = None,
         branch_id: Optional[int] = None,
+        branch_ids: Optional[List[int]] = None,
         rule_id: Optional[int] = None,
+        rule_ids: Optional[List[int]] = None,
         employee_id: Optional[int] = None,
     ) -> Dict:
-        rules_qs = cls.get_active_rules_for_period(period_start, period_end, role_id=role_id)
-        if rule_id:
-            rules_qs = rules_qs.filter(pk=rule_id)
+        eff_role_ids = list(role_ids or [])
+        if role_id and role_id not in eff_role_ids:
+            eff_role_ids.append(role_id)
+        eff_branch_ids = list(branch_ids or [])
+        if branch_id and branch_id not in eff_branch_ids:
+            eff_branch_ids.append(branch_id)
+        eff_rule_ids = list(rule_ids or [])
+        if rule_id and rule_id not in eff_rule_ids:
+            eff_rule_ids.append(rule_id)
+
+        rules_qs = cls.get_active_rules_for_period(
+            period_start, period_end,
+            role_id=eff_role_ids[0] if len(eff_role_ids) == 1 else None,
+        )
+        if len(eff_role_ids) > 1:
+            rules_qs = rules_qs.filter(role_id__in=eff_role_ids)
+        if eff_rule_ids:
+            rules_qs = rules_qs.filter(pk__in=eff_rule_ids)
         rules_list = list(rules_qs)
 
         # Latest active rule per role_id (unless explicit rule_id selected)
@@ -147,14 +165,14 @@ class TargetIncentiveService:
         )
         if employee_id:
             emp_qs = emp_qs.filter(pk=employee_id)
-        if role_id:
-            emp_qs = emp_qs.filter(Q(role_id=role_id) | Q(user__role_id=role_id))
+        if eff_role_ids:
+            emp_qs = emp_qs.filter(Q(role_id__in=eff_role_ids) | Q(user__role_id__in=eff_role_ids))
         if area_ids:
             emp_qs = emp_qs.filter(Q(region_id__in=area_ids) | Q(assigned_branch__area_id__in=area_ids))
         if brick_ids:
             emp_qs = emp_qs.filter(Q(brick_id__in=brick_ids) | Q(assigned_branch__brick_id__in=brick_ids))
-        if branch_id:
-            emp_qs = emp_qs.filter(assigned_branch_id=branch_id)
+        if eff_branch_ids:
+            emp_qs = emp_qs.filter(assigned_branch_id__in=eff_branch_ids)
 
         employees = list(emp_qs.order_by('employee_code'))
         matched_pairs = []

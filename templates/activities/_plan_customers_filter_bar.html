@@ -1,3 +1,4 @@
+{% load erp_tags %}
 <!-- Shared Plan-Scoped Customer Filter Bar (reuses Bulk Planned Visits Creation multiselect smart-search components, restricted EXCLUSIVELY to customers belonging to this plan) -->
 <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
@@ -36,31 +37,25 @@
             </div>
 
             <div>
-                {% include 'components/account_type_multiselect.html' with component_id=filter_component_id field_name='account_type' available_account_types=available_options.account_types selected_account_types=filter_state.account_types on_change_callback='submitPlanScopedFilterForm' label='نوع العميل (اختيار متعدد)' %}
+                {% include 'components/account_type_multiselect.html' with component_id=filter_component_id field_name='account_type' available_account_types=available_options.account_types selected_account_types=filter_state.account_types label='نوع العميل (اختيار متعدد)' %}
             </div>
         </div>
 
         <!-- Row 2: Main Areas & Bricks Multiselect Smart-Search (reused from Bulk Creation, scoped strictly to this plan) -->
         <div>
-            {% include 'components/area_brick_multiselect.html' with component_id=filter_component_id area_field_name='main_area' brick_field_name='brick' areas_api_url=areas_api_url bricks_api_url=bricks_api_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips on_change_callback='submitPlanScopedFilterForm' %}
+            {% include 'components/area_brick_multiselect.html' with component_id=filter_component_id area_field_name='main_area' brick_field_name='brick' areas_api_url=areas_api_url bricks_api_url=bricks_api_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
         </div>
 
-        <!-- Row 3: Classification, Gold, Status, Submit -->
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+        <!-- Row 3: Classification (Multi-select), Gold, Status, Submit -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5 items-start">
             <div>
-                <label for="plan_filter_category" class="block text-[11px] font-bold text-slate-600 mb-1">تصنيف العميل</label>
-                <select id="plan_filter_category" name="customer_category" onchange="submitPlanScopedFilterForm()"
-                        class="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#27bebe] min-h-[38px]">
-                    <option value="">الكل</option>
-                    {% for cat in available_options.customer_categories %}
-                    <option value="{{ cat }}" {% if filter_state.customer_category == cat %}selected{% endif %}>{{ cat }}</option>
-                    {% endfor %}
-                </select>
+                {% make_choice_options available_options.customer_categories filter_state.customer_categories as plan_cat_ms %}
+                {% include 'components/choice_multiselect.html' with component_id=filter_component_id|add:'_cat' field_name='customer_category' label='تصنيف العميل' options=plan_cat_ms.options selected_items=plan_cat_ms.selected_items selected_values=filter_state.customer_categories placeholder='اختر تصنيف العميل...' %}
             </div>
 
             <div>
                 <label for="plan_filter_gold" class="block text-[11px] font-bold text-slate-600 mb-1">التصنيف الذهبي (Gold)</label>
-                <select id="plan_filter_gold" name="is_gold" onchange="submitPlanScopedFilterForm()"
+                <select id="plan_filter_gold" name="is_gold"
                         class="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#27bebe] min-h-[38px]">
                     <option value="">الكل</option>
                     <option value="yes" {% if filter_state.is_gold == 'yes' %}selected{% endif %}>Gold فقط</option>
@@ -70,7 +65,7 @@
 
             <div>
                 <label for="plan_filter_status" class="block text-[11px] font-bold text-slate-600 mb-1">حالة العميل</label>
-                <select id="plan_filter_status" name="contact_status" onchange="submitPlanScopedFilterForm()"
+                <select id="plan_filter_status" name="contact_status"
                         class="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#27bebe] min-h-[38px]">
                     <option value="">الكل (Customer / Lead)</option>
                     <option value="customer" {% if filter_state.contact_status == 'customer' %}selected{% endif %}>Customer</option>
@@ -78,7 +73,7 @@
                 </select>
             </div>
 
-            <div class="flex items-end">
+            <div class="flex items-end pt-4">
                 <button type="submit" class="w-full py-2 px-3 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-2xs transition-colors flex items-center justify-center gap-1.5 min-h-[38px]">
                     <span class="material-symbols-outlined text-sm">filter_alt</span>
                     <span>تطبيق الفلتر</span>

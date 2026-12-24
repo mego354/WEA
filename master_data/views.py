@@ -377,7 +377,13 @@ def home_view(request):
             if bid in auth_brick_parent_map and (not main_area_ids or auth_brick_parent_map[bid] in main_area_ids)
         ]
         selected_main_areas_chips = list(Area.objects.filter(id__in=main_area_ids).values('id', 'name')) if main_area_ids else []
-        selected_bricks_chips = list(Area.objects.filter(id__in=brick_ids).values('id', 'name', 'parent_id')) if brick_ids else []
+        selected_bricks_chips = (
+            [
+                {'id': b.id, 'name': b.name, 'parent_id': b.parent_id, 'parent_name': b.parent.name if b.parent else ''}
+                for b in Area.objects.filter(id__in=brick_ids).select_related('parent')
+            ]
+            if brick_ids else []
+        )
     else:
         main_area_ids, brick_ids, selected_main_areas_chips, selected_bricks_chips = [], [], [], []
 

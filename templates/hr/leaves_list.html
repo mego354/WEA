@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load erp_tags %}
 {% load l10n %}
 {% block title %}إدارة الإجازات{% endblock %}
 {% block content %}
@@ -6,7 +7,7 @@
   <div class="erp-page-hero">
     <div>
       <h1 class="text-xl font-extrabold text-slate-900">إدارة الإجازات</h1>
-      <p class="text-xs text-slate-500">يتم استبعاد الجمعة والسبت والعطلات الرسمية تلقائياً، والإجازة العارضة منفصلة (6 أيام سنوياً) مع دعم الاعتماد الجماعي</p>
+      <p class="text-xs text-slate-500">يتم استبعاد أيام العطلة الأسبوعية ({{ weekend_days_label|default:'الجمعة والسبت' }}) والعطلات الرسمية تلقائياً وفق إعدادات الموارد البشرية مع دعم الاعتماد الجماعي</p>
     </div>
     <div class="erp-hero-actions">
       {% if can_export %}
@@ -34,9 +35,9 @@
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
     <div class="flex flex-wrap items-center justify-between gap-2.5">
       <form method="GET" action="{% url 'hr_leaves_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
-        {% if selected_emp %}<input type="hidden" name="employee" value="{{ selected_emp }}">{% endif %}
-        {% if selected_lt %}<input type="hidden" name="leave_type" value="{{ selected_lt }}">{% endif %}
-        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        {% for eid in selected_emp_ids %}<input type="hidden" name="employee" value="{{ eid }}">{% endfor %}
+        {% for lid in selected_lt_ids %}<input type="hidden" name="leave_type" value="{{ lid }}">{% endfor %}
+        {% for st in selected_statuses %}<input type="hidden" name="status" value="{{ st }}">{% endfor %}
         {% if date_preset and date_preset != 'all_time' %}<input type="hidden" name="preset" value="{{ date_preset }}">{% endif %}
         {% if date_from %}<input type="hidden" name="date_from" value="{{ date_from }}">{% endif %}
         {% if date_to %}<input type="hidden" name="date_to" value="{{ date_to }}">{% endif %}
@@ -70,27 +71,12 @@
     <form method="GET" action="{% url 'hr_leaves_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
-        <div>
-          <label class="mat-like-label">الموظف</label>
-          <select name="employee" data-smart-select="true" class="mat-like-control">
-            <option value="">كل الموظفين</option>
-            {% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">نوع الإجازة</label>
-          <select name="leave_type" class="mat-like-control">
-            <option value="">الكل</option>
-            {% for lt in leave_types %}<option value="{{ lt.id }}" {% if selected_lt == lt.id|stringformat:'s' %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الحالة</label>
-          <select name="status" class="mat-like-control">
-            <option value="">الكل</option>
-            {% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
-          </select>
-        </div>
+        {% make_choice_options emp_options selected_emp_ids as lv_emp_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_lv_emp' field_name='employee' label='الموظف (اختيار متعدد)' options=lv_emp_ms.options selected_items=lv_emp_ms.selected_items selected_values=selected_emp_ids placeholder='كل الموظفين...' %}
+        {% make_choice_options lt_options selected_lt_ids as lv_lt_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_lv_type' field_name='leave_type' label='نوع الإجازة (اختيار متعدد)' options=lv_lt_ms.options selected_items=lv_lt_ms.selected_items selected_values=selected_lt_ids placeholder='الكل...' %}
+        {% make_choice_options status_choices selected_statuses as lv_st_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_lv_status' field_name='status' label='الحالة (اختيار متعدد)' options=lv_st_ms.options selected_items=lv_st_ms.selected_items selected_values=selected_statuses placeholder='الكل...' %}
         {% include 'components/date_range_filter.html' with preset_name='preset' from_name='date_from' to_name='date_to' active_preset=date_preset|default:'all_time' date_from=date_from date_to=date_to allow_all_time=True include_quarter=True label='نطاق تاريخ الإجازة' %}
       </div>
       <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
@@ -146,7 +132,7 @@
             <button type="button" onclick="openLeaveRejectModal('{% url 'hr_leave_action' lr.pk 'reject' %}', '{{ lr.request_number|escapejs }}')" class="px-2 py-1 bg-rose-600 text-white rounded text-[11px] font-bold">رفض</button>
             {% endif %}
             {% if lr.can_cancel_row %}
-            <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_leave_action' lr.pk 'cancel' %}', title: 'إلغاء طلب الإجازة', itemName: '{{ lr.request_number|escapejs }}', message: 'هل أنت متأكد من إلغاء طلب الإجازة ({{ lr.request_number|escapejs }})؟ سيتم استرداد الرصيد تلقائياً.', submitText: 'تأكيد الإلغاء'})" class="px-2 py-1 bg-slate-200 hover:bg-rose-100 hover:text-rose-700 text-slate-700 rounded text-[11px] font-bold">إلغاء</button>
+            <button type="button" onclick="openLeaveCancelModal('{% url 'hr_leave_action' lr.pk 'cancel' %}', '{{ lr.request_number|escapejs }}')" class="px-2 py-1 bg-slate-200 hover:bg-rose-100 hover:text-rose-700 text-slate-700 rounded text-[11px] font-bold">إلغاء</button>
             {% endif %}
           </td>
         </tr>
@@ -180,7 +166,7 @@
         <button type="button" onclick="openLeaveRejectModal('{% url 'hr_leave_action' lr.pk 'reject' %}', '{{ lr.request_number|escapejs }}')" class="px-2.5 py-1 bg-rose-600 text-white rounded-lg font-bold">رفض</button>
         {% endif %}
         {% if lr.can_cancel_row %}
-        <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_leave_action' lr.pk 'cancel' %}', title: 'إلغاء طلب الإجازة', itemName: '{{ lr.request_number|escapejs }}', message: 'هل أنت متأكد من إلغاء طلب الإجازة ({{ lr.request_number|escapejs }})؟ سيتم استرداد الرصيد تلقائياً.', submitText: 'تأكيد الإلغاء'})" class="px-2.5 py-1 border border-slate-200 text-slate-600 rounded-lg font-bold">إلغاء</button>
+        <button type="button" onclick="openLeaveCancelModal('{% url 'hr_leave_action' lr.pk 'cancel' %}', '{{ lr.request_number|escapejs }}')" class="px-2.5 py-1 border border-slate-200 text-slate-600 rounded-lg font-bold">إلغاء</button>
         {% endif %}
       </div>
     </div>
@@ -222,6 +208,12 @@
       <div class="font-bold text-slate-700 mb-1">السبب / الملاحظات</div>
       <div class="p-2.5 rounded-xl bg-slate-50 border border-slate-100 text-slate-700">{{ lr.reason|default:'لا توجد ملاحظات' }}</div>
     </div>
+    {% if lr.override_used %}
+    <div>
+      <div class="font-bold text-amber-800 mb-1">تجاوز قيود سياسة الإجازة</div>
+      <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">{{ lr.override_reason|default:'تم التجاوز بصلاحية' }}</div>
+    </div>
+    {% endif %}
     {% if lr.decision_notes %}
     <div>
       <div class="font-bold text-slate-700 mb-1">ملاحظات القرار</div>
@@ -278,8 +270,8 @@
     </div>
     <div class="p-5 space-y-3">
       <div>
-        <label class="mat-like-label">سبب الرفض</label>
-        <textarea name="notes" rows="3" placeholder="اكتب سبب رفض طلب الإجازة (يظهر للموظف)..." class="mat-like-control"></textarea>
+        <label class="mat-like-label">سبب الرفض {% if require_rejection_reason %}<span class="text-rose-600">*</span>{% endif %}</label>
+        <textarea name="notes" rows="3" {% if require_rejection_reason %}required{% endif %} placeholder="اكتب سبب رفض طلب الإجازة (يظهر للموظف)..." class="mat-like-control"></textarea>
       </div>
     </div>
     <div class="px-5 py-3 border-t border-slate-100 flex justify-end gap-2 bg-slate-50">
@@ -289,7 +281,38 @@
   </form>
 </div>
 
+<!-- Leave Cancel Modal -->
+<div id="leaveCancelModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4" onclick="if(event.target===this)this.classList.add('hidden')">
+  <form id="leaveCancelForm" method="post" class="bg-white rounded-2xl border border-slate-200 max-w-md w-full shadow-xl overflow-hidden text-xs">
+    {% csrf_token %}
+    <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+      <h3 class="text-sm font-extrabold text-slate-900">إلغاء طلب الإجازة <span id="leaveCancelNum" class="font-mono"></span></h3>
+      <button type="button" onclick="document.getElementById('leaveCancelModal').classList.add('hidden')" class="p-1 rounded-lg text-slate-400 hover:bg-slate-100"><span class="material-symbols-outlined text-lg">close</span></button>
+    </div>
+    <div class="p-5 space-y-3">
+      <p class="text-slate-600">سيتم استرداد الرصيد المحجوز أو المخصوم تلقائياً.</p>
+      <div>
+        <label class="mat-like-label">سبب الإلغاء {% if require_cancellation_reason %}<span class="text-rose-600">*</span>{% else %}(اختياري){% endif %}</label>
+        <textarea name="notes" rows="2" {% if require_cancellation_reason %}required{% endif %} placeholder="اذكر سبب إلغاء الإجازة..." class="mat-like-control"></textarea>
+      </div>
+    </div>
+    <div class="px-5 py-3 border-t border-slate-100 flex justify-end gap-2 bg-slate-50">
+      <button type="button" onclick="document.getElementById('leaveCancelModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl bg-slate-200 text-slate-700 font-bold">تراجع</button>
+      <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تأكيد الإلغاء</button>
+    </div>
+  </form>
+</div>
+
 <script>
+function openLeaveCancelModal(actionUrl, reqNum) {
+  const form = document.getElementById('leaveCancelForm');
+  const numEl = document.getElementById('leaveCancelNum');
+  const modal = document.getElementById('leaveCancelModal');
+  if (!form || !modal) return;
+  form.action = actionUrl;
+  if (numEl) numEl.textContent = reqNum;
+  modal.classList.remove('hidden');
+}
 function openLeaveDetailModal(tplId) {
   const tpl = document.getElementById(tplId);
   const body = document.getElementById('leaveDetailBody');

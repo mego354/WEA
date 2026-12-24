@@ -247,9 +247,9 @@ def _handle_customer_profile(user, rf, ctx):
     area_name = contact.area.name if contact.area else (contact.brick.parent.name if (contact.brick and contact.brick.parent) else '—')
     brick_name = contact.brick.name if contact.brick else '—'
     status_ar = 'عميل فعلي' if contact.status == 'customer' else ('عميل محتمل' if contact.status == 'lead' else contact.status)
-    team = list(contact.assigned_team.all())
-    rep = team[0] if team else contact.created_by
-    rep_name = (rep.name or rep.username) if rep else '—'
+    from contacts.responsibility_service import resolve_responsible_map_for_contacts
+    responsible_map = resolve_responsible_map_for_contacts([contact], viewer=user, module='contacts', empty_value='—')
+    responsible_name = responsible_map.get(contact.id, '—')
     return {
         'key': 'customer_profile',
         'sheet_title': 'بطاقة الحساب',
@@ -263,7 +263,7 @@ def _handle_customer_profile(user, rf, ctx):
             {'label': 'حالة الحساب', 'value': status_ar},
             {'label': 'المحافظة', 'value': area_name},
             {'label': 'الخط الجغرافي', 'value': brick_name},
-            {'label': 'المندوب المسؤول', 'value': rep_name},
+            {'label': 'مسؤول', 'value': responsible_name},
             {'label': 'الهاتف / الموبايل', 'value': contact.mobile or contact.phone or '—'},
         ],
     }
@@ -473,7 +473,7 @@ def _handle_coverage_list(user, rf, ctx):
             {'header': 'الحالة', 'key': 'status_ar', 'width': 13, 'align': 'center'},
             {'header': 'المحافظة', 'key': 'area_name', 'width': 15, 'align': 'right'},
             {'header': 'الخط الجغرافي', 'key': 'brick_name', 'width': 15, 'align': 'right'},
-            {'header': 'المندوب', 'key': 'rep_name', 'width': 18, 'align': 'right'},
+            {'header': 'مسؤول', 'key': 'responsible_name', 'width': 20, 'align': 'right'},
             {'header': 'التغطية', 'key': 'visit_status_ar', 'width': 12, 'align': 'center'},
             {'header': 'الزيارات المكتملة', 'key': 'completed_visits', 'width': 14, 'align': 'center'},
             {'header': 'آخر زيارة', 'key': 'last_visit_date', 'width': 13, 'align': 'center'},
@@ -489,10 +489,17 @@ def _handle_coverage_list(user, rf, ctx):
 
 
 def _handle_visit_history(user, rf, ctx):
+    from contacts.responsibility_service import resolve_responsible_map_for_contacts
+
     qs = VisitAnalyticsService.get_account_visit_details_queryset(user, rf)
+    visits = list(qs)
+    contacts_for_map = list({v.contact_id: v.contact for v in visits if v.contact_id and v.contact}.values())
+    responsible_map = resolve_responsible_map_for_contacts(
+        contacts_for_map, viewer=user, module='contacts', empty_value='—'
+    )
     rows = []
     total_duration_mins = 0.0
-    for v in qs.iterator(chunk_size=500):
+    for v in visits:
         dur_m = round((v.duration or 0) / 60.0, 1)
         total_duration_mins += dur_m
         rows.append({
@@ -501,6 +508,7 @@ def _handle_visit_history(user, rf, ctx):
             'contact_name': v.contact.name if v.contact else '—',
             'account_type': (v.contact.account_type or 'غير مصنف') if v.contact else '—',
             'rep_name': (v.owner.name or v.owner.username) if v.owner else '—',
+            'responsible_name': responsible_map.get(v.contact_id, '—') if v.contact_id else '—',
             'template_name': (v.template.display_name_ar or v.template.name) if v.template else '—',
             'is_planned': 'مخططة' if v.is_planned else 'غير مخططة',
             'status_ar': v.get_status_display(),
@@ -524,6 +532,7 @@ def _handle_visit_history(user, rf, ctx):
             {'header': 'الحساب', 'key': 'contact_name', 'width': 26, 'align': 'right'},
             {'header': 'نوع الحساب', 'key': 'account_type', 'width': 15, 'align': 'center'},
             {'header': 'المندوب', 'key': 'rep_name', 'width': 18, 'align': 'right'},
+            {'header': 'مسؤول', 'key': 'responsible_name', 'width': 20, 'align': 'right'},
             {'header': 'القالب', 'key': 'template_name', 'width': 20, 'align': 'right'},
             {'header': 'النوع', 'key': 'is_planned', 'width': 12, 'align': 'center'},
             {'header': 'الحالة', 'key': 'status_ar', 'width': 13, 'align': 'center'},
@@ -537,10 +546,17 @@ def _handle_visit_history(user, rf, ctx):
 
 
 def _handle_unsuccessful_visits(user, rf, ctx):
+    from contacts.responsibility_service import resolve_responsible_map_for_contacts
+
     qs = VisitAnalyticsService.get_unsuccessful_visits_queryset(user, rf)
+    visits = list(qs)
+    contacts_for_map = list({v.contact_id: v.contact for v in visits if v.contact_id and v.contact}.values())
+    responsible_map = resolve_responsible_map_for_contacts(
+        contacts_for_map, viewer=user, module='contacts', empty_value='—'
+    )
     rows = []
     total_duration_mins = 0.0
-    for v in qs.iterator(chunk_size=500):
+    for v in visits:
         area_name = ''
         brick_name = ''
         if v.contact:
@@ -556,6 +572,7 @@ def _handle_unsuccessful_visits(user, rf, ctx):
             'account_type': (v.contact.account_type or 'غير مصنف') if v.contact else '—',
             'location': location,
             'rep_name': (v.owner.name or v.owner.username) if v.owner else '—',
+            'responsible_name': responsible_map.get(v.contact_id, '—') if v.contact_id else '—',
             'template_name': (v.template.display_name_ar or v.template.name) if v.template else '—',
             'is_planned': 'مخططة' if v.is_planned else 'غير مخططة',
             'duration_mins': dur_m,
@@ -579,6 +596,7 @@ def _handle_unsuccessful_visits(user, rf, ctx):
             {'header': 'نوع الحساب', 'key': 'account_type', 'width': 15, 'align': 'center'},
             {'header': 'المحافظة / الخط', 'key': 'location', 'width': 22, 'align': 'right'},
             {'header': 'المندوب', 'key': 'rep_name', 'width': 18, 'align': 'right'},
+            {'header': 'مسؤول', 'key': 'responsible_name', 'width': 20, 'align': 'right'},
             {'header': 'القالب', 'key': 'template_name', 'width': 20, 'align': 'right'},
             {'header': 'النوع', 'key': 'is_planned', 'width': 12, 'align': 'center'},
             {'header': 'المدة (د)', 'key': 'duration_mins', 'width': 11, 'align': 'center', 'format': '0.0'},
@@ -637,13 +655,14 @@ def _handle_top_detailed_products(user, rf, ctx):
 
 
 def _handle_sales_and_returns(user, rf, ctx):
+    from contacts.responsibility_service import resolve_responsible_map_for_contacts
     start_d, end_d = rf['start_date'], rf['end_date']
     orders_qs = get_scoped_queryset(
         SalesOrder.objects.filter(
             status__in=['delivered', 'invoiced'],
             order_date__gte=start_d,
             order_date__lte=end_d,
-        ).select_related('customer'),
+        ).select_related('customer', 'customer__brick'),
         user,
         'salesorder',
     )
@@ -654,7 +673,7 @@ def _handle_sales_and_returns(user, rf, ctx):
             status__in=['delivered', 'settled', 'approved'],
             order_date__gte=start_d,
             order_date__lte=end_d,
-        ).select_related('customer'),
+        ).select_related('customer', 'customer__brick'),
         user,
         'salesreturnorder',
     )
@@ -666,24 +685,39 @@ def _handle_sales_and_returns(user, rf, ctx):
     returns_val = r_agg['total'] or Decimal('0.00')
     net_sales = gross_sales - returns_val
 
+    orders_list = list(orders_qs.order_by('-order_date', '-id'))
+    returns_list = list(returns_qs.order_by('-order_date', '-id'))
+    fin_customers = {}
+    for o in orders_list:
+        if o.customer_id and o.customer:
+            fin_customers[o.customer_id] = o.customer
+    for r in returns_list:
+        if r.customer_id and r.customer:
+            fin_customers[r.customer_id] = r.customer
+    responsible_map = resolve_responsible_map_for_contacts(
+        list(fin_customers.values()), viewer=user, module='contacts', empty_value='—'
+    )
+
     rows = []
-    for o in orders_qs.order_by('-order_date', '-id').iterator(chunk_size=500):
+    for o in orders_list:
         rows.append({
             'id': f"so:{o.id}",
             'doc_type': 'أمر بيع',
             'order_number': o.order_number,
             'order_date': o.order_date.isoformat() if o.order_date else '—',
             'customer_name': o.customer.name if o.customer else '—',
+            'responsible_name': responsible_map.get(o.customer_id, '—') if o.customer_id else '—',
             'status': o.get_status_display(),
             'amount': float(o.grand_total or 0),
         })
-    for r in returns_qs.order_by('-order_date', '-id').iterator(chunk_size=500):
+    for r in returns_list:
         rows.append({
             'id': f"sr:{r.id}",
             'doc_type': 'مرتجع مبيعات',
             'order_number': r.order_number,
             'order_date': r.order_date.isoformat() if r.order_date else '—',
             'customer_name': r.customer.name if r.customer else '—',
+            'responsible_name': responsible_map.get(r.customer_id, '—') if r.customer_id else '—',
             'status': r.get_status_display(),
             'amount': -float(r.grand_total or 0),
         })
@@ -699,6 +733,7 @@ def _handle_sales_and_returns(user, rf, ctx):
             {'header': 'رقم المستند', 'key': 'order_number', 'width': 16, 'align': 'center'},
             {'header': 'التاريخ', 'key': 'order_date', 'width': 14, 'align': 'center'},
             {'header': 'العميل', 'key': 'customer_name', 'width': 28, 'align': 'right'},
+            {'header': 'مسؤول', 'key': 'responsible_name', 'width': 20, 'align': 'right'},
             {'header': 'الحالة', 'key': 'status', 'width': 15, 'align': 'center'},
             {'header': 'القيمة (ج.م)', 'key': 'amount', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
         ],
@@ -713,13 +748,15 @@ def _handle_sales_and_returns(user, rf, ctx):
 
 
 def _handle_collections_summary(user, rf, ctx):
+    from contacts.responsibility_service import resolve_responsible_map_for_contacts
+
     start_d, end_d = rf['start_date'], rf['end_date']
     cols_qs = get_scoped_queryset(
         Collection.objects.filter(
             is_reversed=False,
             collection_date__gte=start_d,
             collection_date__lte=end_d,
-        ).select_related('customer', 'vault'),
+        ).select_related('customer', 'customer__brick', 'vault'),
         user,
         'collection',
     )
@@ -727,16 +764,23 @@ def _handle_collections_summary(user, rf, ctx):
     agg = cols_qs.aggregate(total=Sum('amount'), cnt=Count('id'))
     total_col = agg['total'] or Decimal('0.00')
 
+    cols_list = list(cols_qs.order_by('-collection_date', '-id'))
+    col_customers = list({c.customer_id: c.customer for c in cols_list if c.customer_id and c.customer}.values())
+    responsible_map = resolve_responsible_map_for_contacts(
+        col_customers, viewer=user, module='contacts', empty_value='—'
+    )
+
     rows = [
         {
             'id': c.id,
             'collection_date': c.collection_date.isoformat() if c.collection_date else '—',
             'customer_name': c.customer.name if c.customer else '—',
+            'responsible_name': responsible_map.get(c.customer_id, '—') if c.customer_id else '—',
             'vault_name': c.vault.name if c.vault else '—',
             'payment_method': c.get_payment_method_display(),
             'amount': float(c.amount or 0),
         }
-        for c in cols_qs.order_by('-collection_date', '-id').iterator(chunk_size=500)
+        for c in cols_list
     ]
     return {
         'key': 'collections_summary',
@@ -746,6 +790,7 @@ def _handle_collections_summary(user, rf, ctx):
         'columns': [
             {'header': 'التاريخ', 'key': 'collection_date', 'width': 14, 'align': 'center'},
             {'header': 'العميل', 'key': 'customer_name', 'width': 28, 'align': 'right'},
+            {'header': 'مسؤول', 'key': 'responsible_name', 'width': 20, 'align': 'right'},
             {'header': 'الخزينة / الحساب', 'key': 'vault_name', 'width': 22, 'align': 'right'},
             {'header': 'طريقة السداد', 'key': 'payment_method', 'width': 16, 'align': 'center'},
             {'header': 'المبلغ (ج.م)', 'key': 'amount', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},

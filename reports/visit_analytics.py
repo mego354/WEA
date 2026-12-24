@@ -278,27 +278,36 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
     if raw_brick_ids and len(set(brick_ids)) != len(set(raw_brick_ids)):
         unauthorized_filter = True
 
-    # 3. Account-Type Groups (single `group` + multi `export_groups` / `account_groups`) & Individual Account Types
+    # 3. Account-Type Groups (multi `group` / `report_group` + `export_groups` / `account_groups`) & Individual Account Types
     active_groups = SettingsService.get_account_type_report_groups(active_only=True, request=request)
-    raw_group = (params.get('group') or params.get('report_group') or '').strip()
+    valid_by_id = {str(g.id): str(g.id) for g in active_groups}
+    valid_by_code = {g.code: str(g.id) for g in active_groups}
+    raw_groups_list = [
+        t for t in parse_multi_str(params, 'group', 'report_group')
+        if t.lower() not in ('all', '')
+    ]
     selected_group = None
     selected_group_code = ''
-    if raw_group:
-        if raw_group == UNCLASSIFIED_GROUP_CODE:
-            selected_group_code = UNCLASSIFIED_GROUP_CODE
-        elif raw_group.isdigit():
-            gid = int(raw_group)
-            selected_group = next((g for g in active_groups if g.id == gid), None)
-            if selected_group:
-                selected_group_code = str(selected_group.id)
-            else:
-                unauthorized_filter = True
+    selected_group_codes = []
+    for tok in raw_groups_list:
+        if tok == UNCLASSIFIED_GROUP_CODE:
+            if UNCLASSIFIED_GROUP_CODE not in selected_group_codes:
+                selected_group_codes.append(UNCLASSIFIED_GROUP_CODE)
+        elif tok in valid_by_id:
+            norm_k = valid_by_id[tok]
+            if norm_k not in selected_group_codes:
+                selected_group_codes.append(norm_k)
+        elif tok in valid_by_code:
+            norm_k = valid_by_code[tok]
+            if norm_k not in selected_group_codes:
+                selected_group_codes.append(norm_k)
         else:
-            selected_group = next((g for g in active_groups if g.code == raw_group), None)
-            if selected_group:
-                selected_group_code = str(selected_group.id)
-            else:
-                unauthorized_filter = True
+            unauthorized_filter = True
+
+    if len(selected_group_codes) == 1:
+        selected_group_code = selected_group_codes[0]
+        if selected_group_code != UNCLASSIFIED_GROUP_CODE:
+            selected_group = next((g for g in active_groups if str(g.id) == selected_group_code), None)
 
     raw_export_groups = [
         t for t in parse_multi_str(params, 'export_groups', 'account_groups')
@@ -307,8 +316,6 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
     export_groups_selective = (params.get('groups_selective') or '').strip().lower() in ('1', 'true', 'yes')
     export_group_keys = []
     if raw_export_groups:
-        valid_by_id = {str(g.id): str(g.id) for g in active_groups}
-        valid_by_code = {g.code: str(g.id) for g in active_groups}
         for tok in raw_export_groups:
             if tok == UNCLASSIFIED_GROUP_CODE:
                 if UNCLASSIFIED_GROUP_CODE not in export_group_keys:
@@ -323,6 +330,8 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
                     export_group_keys.append(norm_k)
             else:
                 unauthorized_filter = True
+    elif len(selected_group_codes) > 1:
+        export_group_keys = list(selected_group_codes)
     export_groups_empty = bool(export_groups_selective and not export_group_keys)
 
     company_profile = SettingsService.get_company_profile(request=request)
@@ -479,6 +488,7 @@ def resolve_performance_filters(request, default_preset='this_month', include_ui
         'group_id': selected_group.id if selected_group else None,
         'selected_group': selected_group,
         'selected_group_code': selected_group_code,
+        'selected_group_codes': selected_group_codes,
         'export_group_keys': export_group_keys,
         'export_groups_selective': export_groups_selective,
         'export_groups_empty': export_groups_empty,
@@ -1244,8 +1254,7 @@ class VisitAnalyticsService:
         contact_rows = list(
             base_contacts_qs.values(
                 'id', 'code', 'serial_num', 'name', 'account_type', 'status',
-                'area__name', 'brick__name', 'brick__parent__name',
-                'created_by__name', 'created_by__username',
+                'brick_id', 'area__name', 'brick__name', 'brick__parent__name',
             ).order_by('name')
         )
         if not contact_rows:
@@ -1268,20 +1277,14 @@ class VisitAnalyticsService:
             ):
                 last_visit_map[row['contact_id']] = row['last_d']
 
-        # Single lightweight M2M lookup for primary assigned_team rep per contact
-        team_rep_map = {}
-        through_model = Contact.assigned_team.through
-        for i in range(0, len(contact_ids), chunk_sz):
-            cid_chunk = contact_ids[i:i + chunk_sz]
-            for row in (
-                through_model.objects.filter(contact_id__in=cid_chunk)
-                .select_related('user')
-                .values('contact_id', 'user__name', 'user__username')
-                .order_by('id')
-            ):
-                cid = row['contact_id']
-                if cid not in team_rep_map:
-                    team_rep_map[cid] = row['user__name'] or row['user__username'] or '–'
+        # Batch O(1) brick-based responsible representative resolution (Role.is_rep=True + DataScope)
+        from contacts.responsibility_service import resolve_responsible_map_for_contacts
+        responsible_map = resolve_responsible_map_for_contacts(
+            contact_rows,
+            viewer=user,
+            module='contacts',
+            empty_value='—',
+        )
 
         # Sort identically to get_accounts_drilldown_queryset:
         # Always prioritize successful visit count descending (with deterministic tie-breakers).
@@ -1302,7 +1305,7 @@ class VisitAnalyticsService:
             if gk not in buckets:
                 continue
             cid = c['id']
-            rep_name = team_rep_map.get(cid) or c['created_by__name'] or c['created_by__username'] or '–'
+            responsible_name = responsible_map.get(cid, '—')
             area_name = c['area__name'] or c['brick__parent__name'] or '–'
             brick_name = c['brick__name'] or '–'
             last_d = last_visit_map.get(cid)
@@ -1320,7 +1323,8 @@ class VisitAnalyticsService:
                 'status_ar': status_ar,
                 'area_name': area_name,
                 'brick_name': brick_name,
-                'rep_name': rep_name,
+                'responsible_name': responsible_name,
+                'rep_name': responsible_name,
                 'completed_visits': completed_v,
                 'incomplete_planned': incomplete_v,
                 'last_visit_date': last_d.isoformat() if last_d else '—',

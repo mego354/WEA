@@ -29,7 +29,7 @@
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
     <div class="flex flex-wrap items-center justify-between gap-2.5">
       <form method="GET" action="{% url 'hr_company_lists' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
-        {% if selected_cat %}<input type="hidden" name="category" value="{{ selected_cat }}">{% endif %}
+        {% for cid in selected_cat_ids %}<input type="hidden" name="category" value="{{ cid }}">{% endfor %}
         {% if show_archived %}<input type="hidden" name="show_archived" value="1">{% endif %}
         <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_company_lists" placeholder="بحث في الكود أو العنوان أو نص اللائحة..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
@@ -61,15 +61,8 @@
     <form method="GET" action="{% url 'hr_company_lists' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
-        <div>
-          <label class="mat-like-label">التصنيف</label>
-          <select name="category" data-smart-select="true" data-search-placeholder="ابحث عن التصنيف..." class="mat-like-control">
-            <option value="">كل التصنيفات</option>
-            {% for c in categories %}
-            <option value="{{ c.pk }}" {% if selected_cat == c.pk|stringformat:"s" %}selected{% endif %}>{{ c.title }}</option>
-            {% endfor %}
-          </select>
-        </div>
+        {% make_choice_options category_options selected_cat_ids as pol_cat_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_pol_cat' field_name='category' label='التصنيف (اختيار متعدد)' options=pol_cat_ms.options selected_items=pol_cat_ms.selected_items selected_values=selected_cat_ids placeholder='كل التصنيفات...' %}
         {% if can_manage %}
         <label class="flex items-center gap-2 text-xs font-bold text-slate-700 pt-1">
           <input type="checkbox" name="show_archived" value="1" {% if show_archived %}checked{% endif %} class="rounded">

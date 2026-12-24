@@ -24,9 +24,9 @@
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
     <div class="flex flex-wrap items-center justify-between gap-2.5">
       <form method="GET" action="{% url 'hr_payroll_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
-        {% if selected_year %}<input type="hidden" name="year" value="{{ selected_year }}">{% endif %}
-        {% if selected_month %}<input type="hidden" name="month" value="{{ selected_month }}">{% endif %}
-        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        {% for y in selected_years %}<input type="hidden" name="year" value="{{ y }}">{% endfor %}
+        {% for m in selected_months %}<input type="hidden" name="month" value="{{ m }}">{% endfor %}
+        {% for st in selected_statuses %}<input type="hidden" name="status" value="{{ st }}">{% endfor %}
         <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_payroll" placeholder="بحث بكود الكشف أو الملاحظات..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
@@ -54,29 +54,12 @@
     <form method="GET" action="{% url 'hr_payroll_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
-        <div class="grid grid-cols-2 gap-3">
-          <div>
-            <label class="mat-like-label">السنة</label>
-            <select name="year" class="mat-like-control">
-              <option value="">كل السنوات</option>
-              {% for y in years_choices %}<option value="{{ y }}" {% if selected_year == y|stringformat:'s' %}selected{% endif %}>{{ y }}</option>{% endfor %}
-            </select>
-          </div>
-          <div>
-            <label class="mat-like-label">الشهر</label>
-            <select name="month" class="mat-like-control">
-              <option value="">كل الشهور</option>
-              {% for m in months_choices %}<option value="{{ m }}" {% if selected_month == m|stringformat:'s' %}selected{% endif %}>{{ m }}</option>{% endfor %}
-            </select>
-          </div>
-        </div>
-        <div>
-          <label class="mat-like-label">حالة الكشف</label>
-          <select name="status" class="mat-like-control">
-            <option value="">كل الحالات</option>
-            {% for k, lbl in status_choices %}<option value="{{ k }}" {% if selected_status == k %}selected{% endif %}>{{ lbl }}</option>{% endfor %}
-          </select>
-        </div>
+        {% make_choice_options years_choices selected_years as pr_yr_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_pr_year' field_name='year' label='السنة (اختيار متعدد)' options=pr_yr_ms.options selected_items=pr_yr_ms.selected_items selected_values=selected_years placeholder='كل السنوات...' %}
+        {% make_choice_options months_choices selected_months as pr_mo_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_pr_month' field_name='month' label='الشهر (اختيار متعدد)' options=pr_mo_ms.options selected_items=pr_mo_ms.selected_items selected_values=selected_months placeholder='كل الشهور...' %}
+        {% make_choice_options status_choices selected_statuses as pr_st_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_pr_status' field_name='status' label='حالة الكشف (اختيار متعدد)' options=pr_st_ms.options selected_items=pr_st_ms.selected_items selected_values=selected_statuses placeholder='كل الحالات...' %}
       </div>
       <div class="p-4 border-t border-slate-100 bg-slate-50 flex items-center gap-2 shrink-0">
         <button type="submit" class="flex-1 h-10 rounded-xl bg-brand-600 text-white font-bold hover:bg-brand-700">تطبيق الفلاتر</button>
@@ -116,8 +99,12 @@
           <td class="p-3 whitespace-nowrap">
             <div class="inline-flex items-center gap-2">
               <a href="{% url 'hr_payroll_detail' r.pk %}" class="text-brand-600 font-bold hover:underline">عرض / إدارة</a>
-              {% if r.status == 'draft' and can_prepare %}
-              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_payroll_delete_draft' r.pk %}', title: 'حذف مسودة كشف المرتبات', itemName: '{{ r.run_code|escapejs }}', message: 'هل أنت متأكد من حذف مسودة كشف المرتبات ({{ r.run_code|escapejs }})؟ سيتم فك ارتباط جميع التعديلات والحوافز وإعادتها لحالة معتمد.', submitText: 'حذف المسودة'})" class="text-rose-600 font-bold hover:underline">حذف المسودة</button>
+              {% if r.can_delete_row %}
+                {% if r.status == 'draft' or r.status == 'submitted' %}
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_payroll_delete' r.pk %}', title: 'حذف كشف المرتبات', itemName: '{{ r.run_code|escapejs }}', message: 'هل أنت متأكد من حذف مسودة كشف المرتبات ({{ r.run_code|escapejs }})؟ سيتم فك ارتباط جميع التعديلات والحوافز وإعادتها لحالة معتمد.', submitText: 'حذف الكشف'})" class="text-rose-600 font-bold hover:underline">حذف</button>
+                {% else %}
+                <button type="button" onclick="openPayrollListDeleteModal('{% url 'hr_payroll_delete' r.pk %}', '{{ r.run_code|escapejs }}', '{{ r.get_status_display|escapejs }}', '{{ r.total_net|floatformat:2 }}', '{{ r.total_paid|floatformat:2 }}')" class="text-rose-600 font-bold hover:underline">حذف</button>
+                {% endif %}
               {% endif %}
             </div>
           </td>
@@ -131,4 +118,36 @@
 
   {% include 'components/pagination.html' with page_obj=page_obj %}
 </div>
+
+{% if can_delete_payroll %}
+<div id="payrollListDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-rose-700">تأكيد حذف كشف المرتبات وعكس آثاره المالية</h3>
+      <button type="button" onclick="document.getElementById('payrollListDeleteModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+    </div>
+    <p id="prDelSummary" class="text-slate-600 leading-relaxed"></p>
+    <form method="post" id="prDelForm" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="mat-like-label">سبب الحذف <span class="text-rose-500">*</span></label>
+        <input type="text" name="reason" id="prDelReason" required placeholder="اذكر سبب حذف كشف المرتبات..." class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('payrollListDeleteModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تأكيد الحذف النهائي</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function openPayrollListDeleteModal(actionUrl, runCode, statusLabel, netAmt, paidAmt) {
+  document.getElementById('prDelForm').action = actionUrl;
+  document.getElementById('prDelReason').value = '';
+  document.getElementById('prDelSummary').textContent =
+    'سيتم حذف كشف المرتبات (' + runCode + ' — الحالة: ' + statusLabel + '، صافي: ' + netAmt + ' ج.م، منصرف: ' + paidAmt + ' ج.م). سيتم تلقائياً عكس كافة سندات الصرف النشطة، ورد الخزائن، واستعادة عهد التحصيلات وأقساط السلف والبدلات والجزاءات وحوافز الأهداف، وعكس القيود المحاسبية مع الاحتفاظ بسجل التدقيق والقيود العكسية.';
+  document.getElementById('payrollListDeleteModal').classList.remove('hidden');
+}
+</script>
+{% endif %}
 {% endblock %}

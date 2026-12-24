@@ -128,24 +128,29 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
     from accounts.scope_service import ScopeResolutionService
     from master_data.filter_utils import (
         get_visible_user_filter_data,
+        parse_multi_str,
         resolve_scoped_creator_filter,
         resolve_scoped_responsible_filter,
     )
 
-    relation = request.GET.get('relation', 'all').strip()
-    status = request.GET.get('status', 'all').strip()
+    selected_relations = [r.lower() for r in parse_multi_str(request.GET, 'relation') if r.lower() in ('customer', 'vendor', 'other')]
+    relation = selected_relations[0] if len(selected_relations) == 1 else ('all' if not selected_relations else selected_relations[0])
+    raw_statuses = [s.lower() for s in parse_multi_str(request.GET, 'status')]
+    status_is_legacy_active = (raw_statuses == ['active'])
+    selected_statuses = [s for s in raw_statuses if s in CANONICAL_CONTACT_STATUSES]
+    has_invalid_status = bool(raw_statuses and not selected_statuses and not status_is_legacy_active)
+    if status_is_legacy_active:
+        status = 'active'
+    else:
+        status = selected_statuses[0] if len(selected_statuses) == 1 else ('all' if not selected_statuses else selected_statuses[0])
     search = request.GET.get('search', '').strip() or request.GET.get('q', '').strip()
     sub_area = request.GET.get('sub_area', '').strip()
     contact_type = request.GET.get('contact_type', 'all').strip()
-    category = request.GET.get('category', 'all').strip()
-    specialty = request.GET.get('specialty', 'all').strip()
-    raw_account_types = request.GET.getlist('account_type') or request.GET.getlist('account_type[]')
-    account_types_selected = []
-    for at in raw_account_types:
-        for p in str(at).split(','):
-            p = p.strip()
-            if p and p != 'all' and p not in account_types_selected:
-                account_types_selected.append(p)
+    selected_categories = parse_multi_str(request.GET, 'category')
+    category = selected_categories[0] if len(selected_categories) == 1 else ('all' if not selected_categories else selected_categories[0])
+    selected_specialties = parse_multi_str(request.GET, 'specialty')
+    specialty = selected_specialties[0] if len(selected_specialties) == 1 else ('all' if not selected_specialties else selected_specialties[0])
+    account_types_selected = parse_multi_str(request.GET, 'account_type')
     account_type = account_types_selected[0] if account_types_selected else request.GET.get('account_type', 'all').strip()
     show_inactive = request.GET.get('inactive', 'no').strip()
 
@@ -168,23 +173,25 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
         if 'inactive' in request.GET and show_inactive == 'no':
             qs = qs.exclude(status='inactive')
     else:
-        if show_inactive == 'no' and status != 'inactive':
+        if show_inactive == 'no' and 'inactive' not in selected_statuses:
             qs = qs.exclude(status='inactive')
 
-    if relation == 'vendor':
-        qs = qs.filter(is_supplier=True)
-    elif relation == 'customer':
-        qs = qs.filter(is_customer=True)
-    elif relation == 'other':
-        qs = qs.filter(is_other=True)
+    if selected_relations:
+        rel_q = Q()
+        if 'vendor' in selected_relations:
+            rel_q |= Q(is_supplier=True)
+        if 'customer' in selected_relations:
+            rel_q |= Q(is_customer=True)
+        if 'other' in selected_relations:
+            rel_q |= Q(is_other=True)
+        qs = qs.filter(rel_q)
 
-    if status and status != 'all':
-        status_norm = status.lower()
-        if status_norm in CANONICAL_CONTACT_STATUSES:
-            status = status_norm
-            qs = qs.filter(status=status_norm)
-        else:
-            qs = qs.none()
+    if has_invalid_status:
+        qs = qs.none()
+    elif status_is_legacy_active:
+        qs = qs.exclude(status='inactive')
+    elif selected_statuses:
+        qs = qs.filter(status__in=selected_statuses)
 
     if area_ids:
         qs = qs.filter(
@@ -210,13 +217,20 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
     if contact_type and contact_type != 'all':
         qs = qs.filter(contact_type=contact_type)
 
-    if category and category != 'all':
-        qs = qs.filter(customer_category=category)
+    if selected_categories:
+        cat_q = Q()
+        for c_val in selected_categories:
+            cat_q |= Q(customer_category__iexact=c_val)
+        qs = qs.filter(cat_q)
 
-    if specialty and specialty != 'all':
-        qs = qs.filter(specialty=specialty)
+    if selected_specialties:
+        qs = qs.filter(specialty__in=selected_specialties)
 
     visible_users, visible_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'contacts', include_role_label=True
+    )
+    from master_data.filter_utils import get_visible_responsible_user_filter_data
+    _, resp_visible_map, responsible_options, can_filter_responsible = get_visible_responsible_user_filter_data(
         request.user, 'contacts', include_role_label=True
     )
 
@@ -240,8 +254,8 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
         param_names=('responsible_user', 'user_id'),
         chip_label='المسؤول',
         chip_param=resp_chip_param,
-        visible_users_map=visible_map,
-        user_options=user_options,
+        visible_users_map=resp_visible_map,
+        user_options=responsible_options,
     )
 
     if account_types_selected:
@@ -271,11 +285,16 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
     active_filters = []
     if search:
         active_filters.append({'label': 'بحث', 'value': search, 'param': 'search'})
-    if relation and relation != 'all':
+    if selected_relations:
         rel_labels = {'vendor': 'مورد', 'customer': 'عميل', 'other': 'أخرى'}
-        active_filters.append({'label': 'العلاقة', 'value': rel_labels.get(relation, relation), 'param': 'relation'})
-    if status and status != 'all':
-        active_filters.append({'label': 'الحالة', 'value': CANONICAL_CONTACT_STATUSES.get(status, status), 'param': 'status'})
+        for rel_v in selected_relations:
+            active_filters.append({'label': 'العلاقة', 'value': rel_labels.get(rel_v, rel_v), 'param': 'relation', 'remove_value': rel_v})
+    if selected_statuses:
+        for st_v in selected_statuses:
+            active_filters.append({'label': 'الحالة', 'value': CANONICAL_CONTACT_STATUSES.get(st_v, st_v), 'param': 'status', 'remove_value': st_v})
+    if contact_type and contact_type != 'all':
+        ct_labels = {'organization': 'مؤسسة', 'person': 'شخص'}
+        active_filters.append({'label': 'النوع', 'value': ct_labels.get(contact_type, contact_type), 'param': 'contact_type'})
     if area_ids:
         for area_obj in Area.objects.filter(pk__in=area_ids).order_by('name'):
             active_filters.append({'label': 'المحافظة/المنطقة', 'value': area_obj.name, 'param': 'area_id', 'remove_value': str(area_obj.id)})
@@ -284,10 +303,12 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
             active_filters.append({'label': 'الخط الجغرافي / Brick', 'value': brick_obj.name, 'param': 'brick_id', 'remove_value': str(brick_obj.id)})
     if sub_area:
         active_filters.append({'label': 'المنطقة الفرعية', 'value': sub_area, 'param': 'sub_area'})
-    if category and category != 'all':
-        active_filters.append({'label': 'التصنيف', 'value': category, 'param': 'category'})
-    if specialty and specialty != 'all':
-        active_filters.append({'label': 'التخصص', 'value': specialty, 'param': 'specialty'})
+    if selected_categories:
+        for cat_v in selected_categories:
+            active_filters.append({'label': 'تصنيف العميل', 'value': cat_v, 'param': 'category', 'remove_value': cat_v})
+    if selected_specialties:
+        for sp_v in selected_specialties:
+            active_filters.append({'label': 'التخصص', 'value': sp_v, 'param': 'specialty', 'remove_value': sp_v})
     if account_types_selected:
         for at in account_types_selected:
             active_filters.append({'label': 'نوع الحساب', 'value': at, 'param': 'account_type', 'remove_value': at})
@@ -302,12 +323,16 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
 
     return qs, {
         'relation': relation,
+        'selected_relations': selected_relations,
         'status': status,
+        'selected_statuses': selected_statuses,
         'search': search,
         'sub_area': sub_area,
         'contact_type': contact_type,
         'category': category,
+        'selected_categories': selected_categories,
         'specialty': specialty,
+        'selected_specialties': selected_specialties,
         'account_types_selected': account_types_selected,
         'account_type': account_type,
         'is_gold': is_gold_filter,
@@ -320,7 +345,9 @@ def _apply_contacts_list_filters(request, qs, view_mode='table'):
         'brick_id': brick_id,
         'visible_users': visible_users,
         'user_options': user_options,
+        'responsible_options': responsible_options,
         'can_filter_users': can_filter_users,
+        'can_filter_responsible': can_filter_responsible,
         'selected_creator_ids': selected_creator_ids,
         'selected_creator_items': selected_creator_items,
         'selected_responsible_ids': selected_responsible_ids,
@@ -418,6 +445,15 @@ def contacts_list(request):
     # Pagination: safe server-side pagination (default 25)
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25)
 
+    # Batch O(1) brick-based responsible representative display for current page
+    from contacts.responsibility_service import resolve_responsible_map_for_contacts
+    page_contacts = list(page_obj.object_list)
+    page_responsible_map = resolve_responsible_map_for_contacts(
+        page_contacts, viewer=request.user, module='contacts', empty_value='—'
+    )
+    for c_obj in page_contacts:
+        c_obj.responsible_display = page_responsible_map.get(c_obj.id, '—')
+
     if area_ids:
         available_bricks = scoped_bricks.filter(parent_id__in=area_ids)
     else:
@@ -458,7 +494,7 @@ def contacts_list(request):
         'suppliers': filtered_suppliers_count,
     }
     context = {
-        'contacts': page_obj.object_list,
+        'contacts': page_contacts,
         'page_obj': page_obj,
         'paginator': paginator,
         'total_count': paginator.count,
@@ -466,7 +502,9 @@ def contacts_list(request):
         'active_filters_count': len(active_filters),
         'active_filters': active_filters,
         'current_relation': relation,
+        'selected_relations': f_state['selected_relations'],
         'current_status': status,
+        'selected_statuses': f_state['selected_statuses'],
         'search_query': search,
         'current_area_id': area_id,
         'current_sub_area': sub_area,
@@ -476,7 +514,11 @@ def contacts_list(request):
         'bricks': available_bricks,
         'current_contact_type': contact_type,
         'current_category': category,
+        'selected_categories': f_state['selected_categories'],
         'current_specialty': specialty,
+        'selected_specialties': f_state['selected_specialties'],
+        'status_filter_choices': [('customer', 'Customer'), ('lead', 'Lead'), ('inactive', 'Inactive')],
+        'relation_filter_choices': [('customer', 'عميل'), ('vendor', 'مورد'), ('other', 'أخرى')],
         'current_account_type': account_type,
         'selected_account_types': account_types_selected,
         'current_is_gold': f_state['is_gold'],
@@ -493,7 +535,9 @@ def contacts_list(request):
         'account_types': SettingsService.get_account_type_names(request=request),
         'users_list': f_state['visible_users'],
         'user_options': f_state['user_options'],
+        'responsible_options': f_state['responsible_options'],
         'can_filter_users': f_state['can_filter_users'],
+        'can_filter_responsible': f_state['can_filter_responsible'],
         'selected_creator_ids': f_state['selected_creator_ids'],
         'selected_creator_items': f_state['selected_creator_items'],
         'selected_responsible_ids': f_state['selected_responsible_ids'],
@@ -617,10 +661,19 @@ def contact_detail(request, pk):
     timeline_data = None
     governorates = []
 
+    from master_data.filter_utils import parse_multi_str
+    v_statuses = parse_multi_str(request.GET, 'v_status')
+    v_approvals = parse_multi_str(request.GET, 'v_approval')
+    v_outcomes = parse_multi_str(request.GET, 'v_outcome')
+    selected_activity_types = [t for t in parse_multi_str(request.GET, 'activity_type') if t != 'all']
+
     visit_filters = {
-        'status': request.GET.get('v_status', '').strip(),
-        'approval_status': request.GET.get('v_approval', '').strip(),
-        'outcome': request.GET.get('v_outcome', '').strip(),
+        'status': v_statuses[0] if len(v_statuses) == 1 else '',
+        'statuses': v_statuses,
+        'approval_status': v_approvals[0] if len(v_approvals) == 1 else '',
+        'approval_statuses': v_approvals,
+        'outcome': v_outcomes[0] if len(v_outcomes) == 1 else '',
+        'outcomes': v_outcomes,
         'date_from': request.GET.get('v_date_from', '').strip(),
         'date_to': request.GET.get('v_date_to', '').strip(),
     }
@@ -647,9 +700,9 @@ def contact_detail(request, pk):
             perms,
             page=request.GET.get('v_page', 1),
             per_page=request.GET.get('v_per_page', 15),
-            status=visit_filters['status'],
-            approval_status=visit_filters['approval_status'],
-            outcome=visit_filters['outcome'],
+            status=visit_filters['statuses'],
+            approval_status=visit_filters['approval_statuses'],
+            outcome=visit_filters['outcomes'],
             date_from=visit_filters['date_from'],
             date_to=visit_filters['date_to'],
         )
@@ -690,7 +743,7 @@ def contact_detail(request, pk):
             request.user,
             contact,
             q=request.GET.get('q', ''),
-            activity_type=request.GET.get('activity_type', 'all'),
+            activity_type=selected_activity_types or 'all',
             date_from=request.GET.get('date_from', ''),
             date_to=request.GET.get('date_to', ''),
             page=request.GET.get('page', 1),
@@ -701,6 +754,7 @@ def contact_detail(request, pk):
         'contact': contact,
         **perms,
         'active_tab': active_tab,
+        'selected_activity_types': selected_activity_types,
         'addresses': addresses,
         'addresses_serialized': addresses_serialized,
         'communication_methods': communication_methods,
@@ -2036,11 +2090,13 @@ def contact_timeline_events(request, pk):
     if contact is None or not can_user_access_object(request.user, contact, 'view'):
         return JsonResponse({'error': 'Unauthorized'}, status=403)
 
+    from master_data.filter_utils import parse_multi_str
+    act_types = [t for t in parse_multi_str(request.GET, 'activity_type') if t != 'all']
     payload = build_contact_timeline(
         request.user,
         contact,
         q=request.GET.get('q', ''),
-        activity_type=request.GET.get('activity_type', 'all'),
+        activity_type=act_types or 'all',
         actor=request.GET.get('actor', ''),
         date_from=request.GET.get('date_from', ''),
         date_to=request.GET.get('date_to', ''),
@@ -2064,15 +2120,16 @@ def contact_visits_api(request, pk):
     if not perms['can_view_visits_list']:
         return JsonResponse({'error': 'Forbidden'}, status=403)
 
+    from master_data.filter_utils import parse_multi_str
     page_obj = get_contact_visits_page(
         request.user,
         contact,
         perms,
         page=request.GET.get('page', 1),
         per_page=request.GET.get('per_page', 15),
-        status=request.GET.get('status', '').strip(),
-        approval_status=request.GET.get('approval_status', '').strip(),
-        outcome=request.GET.get('outcome', '').strip(),
+        status=parse_multi_str(request.GET, 'status', 'v_status'),
+        approval_status=parse_multi_str(request.GET, 'approval_status', 'v_approval'),
+        outcome=parse_multi_str(request.GET, 'outcome', 'v_outcome'),
         date_from=request.GET.get('date_from', '').strip(),
         date_to=request.GET.get('date_to', '').strip(),
     )
@@ -2874,9 +2931,16 @@ from django.db import transaction
 
 @require_permission('contacts:contacts/export')
 def contacts_export(request):
+    from contacts.responsibility_service import resolve_responsible_map_for_contacts
+
     qs = Contact.objects.select_related('area', 'brick', 'created_by').prefetch_related('addresses__area', 'addresses__brick').all()
     qs = get_scoped_queryset(qs, request.user, 'contact')
     qs, _ = _apply_contacts_list_filters(request, qs, view_mode='table')
+
+    contacts_rows = list(qs)
+    responsible_map = resolve_responsible_map_for_contacts(
+        contacts_rows, viewer=request.user, module='contacts', empty_value=''
+    )
 
     columns = [
         {'header': 'رقم المسلسل', 'key': lambda c: f"#{c.serial_num}", 'width': 14, 'align': 'center'},
@@ -2885,6 +2949,7 @@ def contacts_export(request):
         {'header': 'علاقة العمل', 'key': lambda c: c.relation_display, 'width': 16, 'align': 'center'},
         {'header': 'حالة العميل', 'key': lambda c: c.status_label, 'width': 14, 'align': 'center'},
         {'header': 'المنطقة', 'key': lambda c: c.area.name if c.area else '', 'width': 22, 'align': 'right'},
+        {'header': 'مسؤول', 'key': lambda c: responsible_map.get(c.id, ''), 'width': 24, 'align': 'right'},
         {'header': 'العنوان الرئيسي', 'key': lambda c: c.main_address.street_address if c.main_address else '', 'width': 35, 'align': 'right'},
         {'header': 'الموبايل', 'key': lambda c: c.mobile or '', 'width': 18, 'align': 'center'},
         {'header': 'الهاتف', 'key': lambda c: c.phone or '', 'width': 18, 'align': 'center'},
@@ -2896,7 +2961,9 @@ def contacts_export(request):
         {'header': 'حد الائتمان', 'key': lambda c: float(c.credit_limit) if c.credit_limit is not None else 0.0, 'format': '#,##0.00', 'width': 18, 'align': 'right'},
     ]
 
-    return export_to_excel_response(qs, columns, filename="contacts_export", sheet_title="جهات الاتصال")
+    return export_to_excel_response(
+        contacts_rows, columns, filename="contacts_export", sheet_title="جهات الاتصال", user=request.user
+    )
 
 
 @require_permission('contacts:contacts/import')

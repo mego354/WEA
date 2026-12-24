@@ -209,49 +209,49 @@
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-4 mt-6">
         <!-- Chart 1: Collections by Area -->
         {% if 'collections_by_area' in available_charts %}
-        <div class="bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-5 hover:shadow-md transition-shadow">
+        <div class="min-w-0 overflow-hidden bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-4 sm:p-5 hover:shadow-md transition-shadow">
             <h3 class="text-xs sm:text-sm font-medium text-slate-600 mb-2 text-right">التحصيلات حسب المنطقة</h3>
-            <div id="chart_collections_by_area" class="w-full h-[420px]"></div>
+            <div id="chart_collections_by_area" class="w-full h-[300px] sm:h-[380px] lg:h-[420px]" style="touch-action: pan-y;"></div>
         </div>
         {% endif %}
 
         <!-- Chart 2: Visits by Area (Omitted for Accountants) -->
         {% if 'visits_by_area' in available_charts %}
-        <div class="bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-5 hover:shadow-md transition-shadow">
+        <div class="min-w-0 overflow-hidden bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-4 sm:p-5 hover:shadow-md transition-shadow">
             <h3 class="text-xs sm:text-sm font-medium text-slate-600 mb-2 text-right">الزيارات حسب المنطقة</h3>
-            <div id="chart_visits_by_area" class="w-full h-[420px]"></div>
+            <div id="chart_visits_by_area" class="w-full h-[300px] sm:h-[380px] lg:h-[420px]" style="touch-action: pan-y;"></div>
         </div>
         {% endif %}
 
         <!-- Chart 3: Created Orders by Area -->
         {% if 'orders_created_by_area' in available_charts %}
-        <div class="bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-5 hover:shadow-md transition-shadow">
+        <div class="min-w-0 overflow-hidden bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-4 sm:p-5 hover:shadow-md transition-shadow">
             <h3 class="text-xs sm:text-sm font-medium text-slate-600 mb-2 text-right">الطلبات المنشأة حسب المنطقة</h3>
-            <div id="chart_orders_created_by_area" class="w-full h-[420px]"></div>
+            <div id="chart_orders_created_by_area" class="w-full h-[300px] sm:h-[380px] lg:h-[420px]" style="touch-action: pan-y;"></div>
         </div>
         {% endif %}
 
         <!-- Chart 4: Delivered Orders by Area -->
         {% if 'orders_delivered_by_area' in available_charts %}
-        <div class="bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-5 hover:shadow-md transition-shadow">
+        <div class="min-w-0 overflow-hidden bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-4 sm:p-5 hover:shadow-md transition-shadow">
             <h3 class="text-xs sm:text-sm font-medium text-slate-600 mb-2 text-right">الطلبات المسلمة حسب المنطقة</h3>
-            <div id="chart_orders_delivered_by_area" class="w-full h-[420px]"></div>
+            <div id="chart_orders_delivered_by_area" class="w-full h-[300px] sm:h-[380px] lg:h-[420px]" style="touch-action: pan-y;"></div>
         </div>
         {% endif %}
 
         <!-- Chart 5: Customer Balance by Sales Rep (Omitted for Representatives) -->
         {% if 'reps_balance' in available_charts %}
-        <div class="bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-5 hover:shadow-md transition-shadow">
+        <div class="min-w-0 overflow-hidden bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-4 sm:p-5 hover:shadow-md transition-shadow">
             <h3 class="text-xs sm:text-sm font-medium text-slate-600 mb-2 text-right">رصيد العملاء بالمندوبين</h3>
-            <div id="chart_reps_balance" class="w-full h-[420px]"></div>
+            <div id="chart_reps_balance" class="w-full h-[300px] sm:h-[380px] lg:h-[420px]" style="touch-action: pan-y;"></div>
         </div>
         {% endif %}
 
         <!-- Chart 6: Overdue Debt by Sales Rep (Omitted for Representatives) -->
         {% if 'reps_overdue' in available_charts %}
-        <div class="bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-5 hover:shadow-md transition-shadow">
+        <div class="min-w-0 overflow-hidden bg-white rounded-lg border border-slate-200/90 shadow-[0_1px_3px_rgba(0,0,0,0.05)] p-4 sm:p-5 hover:shadow-md transition-shadow">
             <h3 class="text-xs sm:text-sm font-medium text-slate-600 mb-2 text-right">المديونية المتأخرة للعملاء بالمندوبين</h3>
-            <div id="chart_reps_overdue" class="w-full h-[420px]"></div>
+            <div id="chart_reps_overdue" class="w-full h-[300px] sm:h-[380px] lg:h-[420px]" style="touch-action: pan-y;"></div>
         </div>
         {% endif %}
     </div>
@@ -371,6 +371,7 @@
 
 <!-- Apache ECharts JS -->
 <script src="{% static 'libs/echarts.min.js' %}"></script>
+<script src="{% static 'js/erp_charts.js' %}"></script>
 {{ charts_json|default:"{}"|safe_json_script:"dashboard-charts-data" }}
 <script>
     // Fallback if static echarts is not loaded
@@ -418,6 +419,7 @@
             color: chartPalette,
             tooltip: {
                 trigger: 'item',
+                confine: true,
                 formatter: function (info) {
                     const value = info.value || 0;
                     const formatted = Number(value).toLocaleString('en-US', { maximumFractionDigits: 1 });
@@ -469,31 +471,28 @@
         };
     }
 
-    const chartInstances = [];
-
     function initChart(domId, data, unitName = 'ج.م') {
         const dom = document.getElementById(domId);
-        if (!dom) return;
-        const chart = echarts.init(dom);
-        chartInstances.push(chart);
+        if (!dom || !window.ERPCharts) return;
 
-        if (!data || data.length === 0) {
-            chart.setOption({
-                title: {
-                    text: 'لا توجد بيانات متاحة لهذه الفترة',
-                    left: 'center',
-                    top: 'middle',
-                    textStyle: {
-                        color: '#94a3b8',
-                        fontSize: 13,
-                        fontWeight: 'normal'
+        window.ERPCharts.mount(dom, function () {
+            if (!data || data.length === 0) {
+                return {
+                    title: {
+                        text: 'لا توجد بيانات متاحة لهذه الفترة',
+                        left: 'center',
+                        top: 'middle',
+                        textStyle: {
+                            color: '#94a3b8',
+                            fontSize: 13,
+                            fontWeight: 'normal',
+                            fontFamily: 'Cairo, sans-serif'
+                        }
                     }
-                }
-            });
-            return;
-        }
-
-        chart.setOption(createSunburstOption(data, unitName));
+                };
+            }
+            return createSunburstOption(data, unitName);
+        });
     }
 
     function initAllCharts() {
@@ -515,10 +514,6 @@
         if (chartsData.reps_overdue !== undefined) {
             initChart('chart_reps_overdue', chartsData.reps_overdue, 'ج.م');
         }
-
-        window.addEventListener('resize', () => {
-            chartInstances.forEach(c => c.resize());
-        });
     }
 </script>
 {% endblock %}

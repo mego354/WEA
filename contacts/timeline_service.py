@@ -133,7 +133,15 @@ def build_contact_timeline(
     q_lower = q_clean.lower()
     actor_clean = (actor or '').strip()
     actor_lower = actor_clean.lower()
-    act_filter = (activity_type or 'all').strip()
+
+    raw_types = [activity_type] if isinstance(activity_type, str) else list(activity_type or [])
+    selected_types = []
+    for rt in raw_types:
+        for part in str(rt or '').split(','):
+            p = part.strip()
+            if p and p != 'all' and p not in selected_types:
+                selected_types.append(p)
+    selected_types_set = set(selected_types)
 
     # Bounded fetch limit per source for top-K merge
     fetch_limit = page_num * per_page_num + 10
@@ -142,14 +150,14 @@ def build_contact_timeline(
     total_count = 0
 
     def _want(source_types):
-        return act_filter in ('', 'all') or act_filter in source_types
+        return (not selected_types_set) or bool(selected_types_set & set(source_types))
 
     # 1. ContactActivity (always permitted for users with contacts:contacts/view)
     contact_act_types = {'update', 'todo', 'call', 'visit', 'agreement', 'order', 'collection'}
     if _want(contact_act_types):
         ca_qs = contact.activities.select_related('performed_by').order_by('-created_at')
-        if act_filter not in ('', 'all'):
-            ca_qs = ca_qs.filter(activity_type=act_filter)
+        if selected_types_set:
+            ca_qs = ca_qs.filter(activity_type__in=selected_types_set)
         if q_clean:
             ca_qs = ca_qs.filter(Q(title__icontains=q_clean) | Q(notes__icontains=q_clean))
         if actor_clean:

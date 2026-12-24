@@ -75,3 +75,15 @@ This document establishes the mandatory software engineering standards, patterns
 3. **No Swallowed Exceptions**: Never use bare `except:` or empty `pass` blocks. Log errors with Python's `logging` module or surface user-friendly validation errors.
 4. **Preserve Documentation Integrity**: When modifying business rules, models, or permissions, update the authoritative documentation in `docs/` simultaneously.
 
+
+
+---
+
+## Multi-Select Filter & Chart Coding Standards
+
+1. **Multi-Select Query Parsing**: Always parse multi-value filter parameters via `master_data.filter_utils.parse_multi_int` / `parse_multi_str` (accepting single, repeated, comma-separated, and `[]` formats). Always intersect parsed IDs against `ScopeResolutionService` (fail closed with `qs.none()` on unauthorized IDs).
+2. **Unified UI Component**: Use `templates/components/choice_multiselect.html` (with `{% make_choice_options %}` when building option dicts in templates) for all multi-select filters. Use `search_url` (remote AJAX with debounce + `AbortController`, `Select All` disabled) for large unbounded datasets (customers, suppliers). Never re-introduce `static/js/account_type_multiselect.js` (retired).
+3. **Export Parity**: Every list view's Excel export MUST share the exact same filter pipeline helper (or mirror every multi-select parameter identically) and use `?{{ request.GET.urlencode }}` in export toolbar links so multi-value query params are never truncated to a single scalar.
+4. **Search Form Hidden Inputs**: When a list page has a separate top search `<form>` alongside a filter drawer, emit one `<input type="hidden" name="param" value="...">` per selected item (`{% for v in selected_values %}`), never a single scalar hidden input.
+5. **ECharts Mounting**: Always mount ECharts instances through `window.ERPCharts.mount(el, getOption, { onClick })` (`static/js/erp_charts.js`), wrap chart cards with `min-w-0 overflow-hidden`, set `touch-action: pan-y` on mobile pie/donut canvases, and set `tooltip.confine: true`.
+6. **Financial Deletion/Editing**: Never call `.delete()` directly on financial HR models (`PayrollRun`, `EmployeeAdvance`) from views or Django Admin. Always route through `@transaction.atomic` + `select_for_update()` service methods preserving immutable `VaultTransaction` and `JournalEntry` rows.

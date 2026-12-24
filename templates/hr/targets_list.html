@@ -28,9 +28,11 @@
         {% if preset %}<input type="hidden" name="preset" value="{{ preset }}">{% endif %}
         <input type="hidden" name="start_date" value="{{ start_date|date:'Y-m-d' }}">
         <input type="hidden" name="end_date" value="{{ end_date|date:'Y-m-d' }}">
-        {% if selected_role %}<input type="hidden" name="role" value="{{ selected_role }}">{% endif %}
-        {% if selected_branch %}<input type="hidden" name="branch" value="{{ selected_branch }}">{% endif %}
-        {% if selected_rule %}<input type="hidden" name="rule" value="{{ selected_rule }}">{% endif %}
+        {% for rid in selected_role_ids %}<input type="hidden" name="role" value="{{ rid }}">{% endfor %}
+        {% for bid in selected_branch_ids %}<input type="hidden" name="branch" value="{{ bid }}">{% endfor %}
+        {% for rlid in selected_rule_ids %}<input type="hidden" name="rule" value="{{ rlid }}">{% endfor %}
+        {% for aid in selected_area_ids %}<input type="hidden" name="main_area" value="{{ aid }}">{% endfor %}
+        {% for brid in selected_brick_ids %}<input type="hidden" name="brick" value="{{ brid }}">{% endfor %}
         <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_targets" placeholder="بحث باسم الموظف أو الكود أو قاعدة الهدف..."
                class="w-full pr-9 pl-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500">
         <span class="material-symbols-outlined absolute right-2.5 top-2 text-slate-400 text-lg">search</span>
@@ -63,33 +65,16 @@
       {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% include 'components/date_range_filter.html' with active_preset=preset|default:'this_month' date_from=start_date|date:'Y-m-d' date_to=end_date|date:'Y-m-d' from_name='start_date' to_name='end_date' allow_all_time=False include_quarter=True label='فترة الإنجاز' %}
-        <div>
-          <label class="mat-like-label">الدور الوظيفي</label>
-          <select name="role" data-smart-select="true" data-search-placeholder="ابحث عن الدور..." class="mat-like-control">
-            <option value="">كل الأدوار</option>
-            {% for r in roles %}
-            <option value="{{ r.pk }}" {% if selected_role == r.pk %}selected{% endif %}>{{ r.display_name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الفرع</label>
-          <select name="branch" data-smart-select="true" data-search-placeholder="ابحث عن الفرع..." class="mat-like-control">
-            <option value="">كل الفروع</option>
-            {% for b in branches %}
-            <option value="{{ b.pk }}" {% if selected_branch == b.pk %}selected{% endif %}>{{ b.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">قاعدة الهدف</label>
-          <select name="rule" data-smart-select="true" data-search-placeholder="ابحث عن القاعدة..." class="mat-like-control">
-            <option value="">التلقائي حسب الدور</option>
-            {% for rl in all_rules %}
-            <option value="{{ rl.pk }}" {% if selected_rule == rl.pk %}selected{% endif %}>{{ rl.name }} ({{ rl.role.display_name }})</option>
-            {% endfor %}
-          </select>
-        </div>
+        {% make_choice_options role_options selected_role_ids as tgt_role_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_tgt_role' field_name='role' label='الدور الوظيفي (اختيار متعدد)' options=tgt_role_ms.options selected_items=tgt_role_ms.selected_items selected_values=selected_role_ids placeholder='كل الأدوار...' %}
+        {% make_choice_options branch_options selected_branch_ids as tgt_br_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_tgt_branch' field_name='branch' label='الفرع (اختيار متعدد)' options=tgt_br_ms.options selected_items=tgt_br_ms.selected_items selected_values=selected_branch_ids placeholder='كل الفروع...' %}
+        {% make_choice_options area_options selected_area_ids as tgt_area_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_tgt_area' field_name='main_area' label='المحافظة / المنطقة الرئيسية (اختيار متعدد)' options=tgt_area_ms.options selected_items=tgt_area_ms.selected_items selected_values=selected_area_ids placeholder='كل المحافظات...' %}
+        {% make_choice_options brick_options selected_brick_ids as tgt_brick_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_tgt_brick' field_name='brick' label='الخط الجغرافي / Brick (اختيار متعدد)' options=tgt_brick_ms.options selected_items=tgt_brick_ms.selected_items selected_values=selected_brick_ids placeholder='كل الخطوط...' %}
+        {% make_choice_options rule_options selected_rule_ids as tgt_rule_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_tgt_rule' field_name='rule' label='قاعدة الهدف (اختيار متعدد)' options=tgt_rule_ms.options selected_items=tgt_rule_ms.selected_items selected_values=selected_rule_ids placeholder='التلقائي حسب الدور...' %}
       </div>
       <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
         <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">حساب الإنجاز</button>

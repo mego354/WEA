@@ -23,49 +23,116 @@
       {% if entity == 'leave_types' %}
       <input type="hidden" name="section" value="leave_type_save">
       {% if obj %}<input type="hidden" name="lt_id" value="{{ obj.pk }}">{% endif %}
-      <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">الكود <span class="text-rose-500">*</span></label>
-          <input type="text" name="code" value="{{ obj.code|default:'' }}" required placeholder="annual / casual" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+
+      <!-- Group 1: Basic Info, Accrual & Pay -->
+      <div class="space-y-3">
+        <h3 class="text-xs font-extrabold text-slate-900 border-b border-slate-100 pb-2">1. البيانات الأساسية والاستحقاق والأجر</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">الكود <span class="text-rose-500">*</span></label>
+            <input type="text" name="code" value="{% if form_data %}{{ form_data.code|default:'' }}{% else %}{{ obj.code|default:'' }}{% endif %}" required placeholder="annual / casual" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم نوع الإجازة <span class="text-rose-500">*</span></label>
+            <input type="text" name="name" value="{% if form_data %}{{ form_data.name|default:'' }}{% else %}{{ obj.name|default:'' }}{% endif %}" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">الرصيد السنوي الافتراضي (أيام)</label>
+            <input type="number" step="0.5" min="0" name="default_annual_quota" value="{% if form_data %}{{ form_data.default_annual_quota|default:'0.0' }}{% else %}{{ obj.default_annual_quota|unlocalize|default:'0.0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">طريقة الاستحقاق</label>
+            <select name="accrual_mode" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+              {% for v, l in accrual_modes %}
+              <option value="{{ v }}" {% if form_data %}{% if form_data.accrual_mode == v %}selected{% endif %}{% elif obj %}{% if obj.accrual_mode == v %}selected{% endif %}{% elif v == 'annual_grant' %}selected{% endif %}>{{ l }}</option>
+              {% endfor %}
+            </select>
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">نسبة الأجر المدفوع (%)</label>
+            <input type="number" step="0.01" min="0" max="100" name="paid_percentage" value="{% if form_data %}{{ form_data.paid_percentage|default:'100.00' }}{% elif obj %}{{ obj.paid_percentage|unlocalize }}{% else %}100.00{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">يُخصم من رصيد نوع آخر (اختياري)</label>
+            <select name="deducts_from_parent_type" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+              <option value="">رصيد مستقل</option>
+              {% for lt in leave_types %}
+              {% if not obj or lt.id != obj.id %}
+              <option value="{{ lt.id }}" {% if form_data %}{% if form_data.deducts_from_parent_type == lt.id|stringformat:'s' %}selected{% endif %}{% elif obj and obj.deducts_from_parent_type_id == lt.id %}selected{% endif %}>{{ lt.name }}</option>
+              {% endif %}
+              {% endfor %}
+            </select>
+          </div>
         </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم نوع الإجازة <span class="text-rose-500">*</span></label>
-          <input type="text" name="name" value="{{ obj.name|default:'' }}" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">الرصيد الافتراضي (أيام)</label>
-          <input type="number" step="0.5" min="0" name="default_annual_quota" value="{{ obj.default_annual_quota|unlocalize|default:'0.0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">يُخصم من رصيد نوع آخر (اختياري)</label>
-          <select name="deducts_from_parent_type" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
-            <option value="">رصيد مستقل</option>
-            {% for lt in leave_types %}<option value="{{ lt.id }}" {% if obj and obj.deducts_from_parent_type_id == lt.id %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى المتصل (أيام)</label>
-          <input type="number" name="max_consecutive_days" value="{{ obj.max_consecutive_days|unlocalize|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">أدنى أشهر خدمة</label>
-          <input type="number" name="min_service_months_to_use" value="{{ obj.min_service_months_to_use|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">حد مرات الاستخدام بالخدمة</label>
-          <input type="number" name="max_occurrences_career" value="{{ obj.max_occurrences_career|unlocalize|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
-        </div>
-        <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">حد الترحيل (أيام)</label>
-          <input type="number" step="0.5" min="0" name="max_carryover_days" value="{{ obj.max_carryover_days|unlocalize|default:'' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        <div class="flex flex-wrap gap-4 pt-1 text-xs font-bold text-slate-700">
+          <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_paid" {% if form_data %}{% if form_data.is_paid %}checked{% endif %}{% elif not obj or obj.is_paid %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مدفوعة الأجر</label>
+          <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="counts_weekends_and_holidays" {% if form_data %}{% if form_data.counts_weekends_and_holidays %}checked{% endif %}{% elif obj and obj.counts_weekends_and_holidays %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> تحتسب العطلات الأسبوعية والرسمية ضمن المدة</label>
+          <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_active" {% if form_data %}{% if form_data.is_active %}checked{% endif %}{% elif not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مفعلة</label>
         </div>
       </div>
-      <div class="flex flex-wrap gap-4 pt-2 border-t border-slate-100 text-xs font-bold text-slate-700">
-        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_paid" {% if not obj or obj.is_paid %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مدفوعة الأجر</label>
-        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_carry_over" {% if obj and obj.allow_carry_over %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> تقبل الترحيل</label>
-        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="requires_attachment" {% if obj and obj.requires_attachment %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> تتطلب مرفق</label>
-        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="counts_weekends_and_holidays" {% if obj and obj.counts_weekends_and_holidays %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> تحتسب العطلات ضمن المدة</label>
-        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مفعلة</label>
+
+      <!-- Group 2: Duration, Notice, Backdating & Quotas -->
+      <div class="space-y-3 pt-2 border-t border-slate-100">
+        <h3 class="text-xs font-extrabold text-slate-900 border-b border-slate-100 pb-2">2. قيود المدة والإشعار المسبق والأثر الرجعي والتكرار</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأدنى للطلب (أيام)</label>
+            <input type="number" step="0.5" min="0" name="min_days_per_request" value="{% if form_data %}{{ form_data.min_days_per_request|default:'' }}{% else %}{{ obj.min_days_per_request|unlocalize|default:'' }}{% endif %}" placeholder="بدون حد" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى المتصل (أيام)</label>
+            <input type="number" min="0" name="max_consecutive_days" value="{% if form_data %}{{ form_data.max_consecutive_days|default:'' }}{% else %}{{ obj.max_consecutive_days|unlocalize|default:'' }}{% endif %}" placeholder="بدون حد" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">أدنى إشعار مسبق (أيام)</label>
+            <input type="number" min="0" name="min_notice_days" value="{% if form_data %}{{ form_data.min_notice_days|default:'0' }}{% else %}{{ obj.min_notice_days|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">حد الأثر الرجعي (أيام)</label>
+            <input type="number" min="0" name="max_backdate_days" value="{% if form_data %}{{ form_data.max_backdate_days|default:'' }}{% else %}{{ obj.max_backdate_days|unlocalize|default:'' }}{% endif %}" placeholder="فارغ = مفتوح" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">أقصى عدد طلبات سنوياً</label>
+            <input type="number" min="0" name="max_requests_per_year" value="{% if form_data %}{{ form_data.max_requests_per_year|default:'' }}{% else %}{{ obj.max_requests_per_year|unlocalize|default:'' }}{% endif %}" placeholder="بدون حد" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">أدنى أشهر خدمة</label>
+            <input type="number" min="0" name="min_service_months_to_use" value="{% if form_data %}{{ form_data.min_service_months_to_use|default:'0' }}{% else %}{{ obj.min_service_months_to_use|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">حد مرات الاستخدام بالخدمة</label>
+            <input type="number" min="0" name="max_occurrences_career" value="{% if form_data %}{{ form_data.max_occurrences_career|default:'' }}{% else %}{{ obj.max_occurrences_career|unlocalize|default:'' }}{% endif %}" placeholder="بدون حد" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-4 pt-1 text-xs font-bold text-slate-700">
+          <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_half_day" {% if form_data %}{% if form_data.allow_half_day %}checked{% endif %}{% elif not obj or obj.allow_half_day %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> السماح بإجازة نصف يوم</label>
+          <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_backdated_requests" {% if form_data %}{% if form_data.allow_backdated_requests %}checked{% endif %}{% elif not obj or obj.allow_backdated_requests %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> السماح بطلب إجازة بأثر رجعي (تاريخ سابق)</label>
+        </div>
+      </div>
+
+      <!-- Group 3: Attachments, Reason, Negative Balance & Carryover -->
+      <div class="space-y-3 pt-2 border-t border-slate-100">
+        <h3 class="text-xs font-extrabold text-slate-900 border-b border-slate-100 pb-2">3. المرفقات والسبب والرصيد السالب والترحيل</h3>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">إلزام المرفق عند تجاوز (أيام)</label>
+            <input type="number" step="0.5" min="0" name="attachment_required_after_days" value="{% if form_data %}{{ form_data.attachment_required_after_days|default:'' }}{% else %}{{ obj.attachment_required_after_days|unlocalize|default:'' }}{% endif %}" placeholder="مثال: 2" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">أقصى رصيد سالب مسموح (أيام)</label>
+            <input type="number" step="0.5" min="0" name="max_negative_balance_days" value="{% if form_data %}{{ form_data.max_negative_balance_days|default:'' }}{% else %}{{ obj.max_negative_balance_days|unlocalize|default:'' }}{% endif %}" placeholder="فارغ = مفتوح عند التفعيل" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+          </div>
+          <div>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">حد الترحيل (أيام)</label>
+            <input type="number" step="0.5" min="0" name="max_carryover_days" value="{% if form_data %}{{ form_data.max_carryover_days|default:'' }}{% else %}{{ obj.max_carryover_days|unlocalize|default:'' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
+          </div>
+        </div>
+        <div class="flex flex-wrap gap-4 pt-1 text-xs font-bold text-slate-700">
+          <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="requires_attachment" {% if form_data %}{% if form_data.requires_attachment %}checked{% endif %}{% elif obj and obj.requires_attachment %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> تتطلب مرفق دائماً</label>
+          <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="requires_reason" {% if form_data %}{% if form_data.requires_reason %}checked{% endif %}{% elif obj and obj.requires_reason %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> إلزام كتابة سبب الإجازة</label>
+          <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_negative_balance" {% if form_data %}{% if form_data.allow_negative_balance %}checked{% endif %}{% elif obj and obj.allow_negative_balance %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> السماح برصيد سالب</label>
+          <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_carry_over" {% if form_data %}{% if form_data.allow_carry_over %}checked{% endif %}{% elif obj and obj.allow_carry_over %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> تقبل الترحيل</label>
+        </div>
       </div>
 
       {% elif entity == 'rules' %}
@@ -75,46 +142,46 @@
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">نوع الإجازة <span class="text-rose-500">*</span></label>
           <select name="leave_type" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
-            {% for lt in leave_types %}<option value="{{ lt.id }}" {% if obj and obj.leave_type_id == lt.id %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}
+            {% for lt in leave_types %}<option value="{{ lt.id }}" {% if form_data %}{% if form_data.leave_type == lt.id|stringformat:'s' %}selected{% endif %}{% elif obj and obj.leave_type_id == lt.id %}selected{% endif %}>{{ lt.name }}</option>{% endfor %}
           </select>
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">اسم الشريحة <span class="text-rose-500">*</span></label>
-          <input type="text" name="name" value="{{ obj.name|default:'' }}" required placeholder="مثال: أقل من سنتين" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+          <input type="text" name="name" value="{% if form_data %}{{ form_data.name|default:'' }}{% else %}{{ obj.name|default:'' }}{% endif %}" required placeholder="مثال: أقل من سنتين" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">أدنى سنوات خبرة</label>
-          <input type="number" step="0.5" min="0" name="min_service_years" value="{{ obj.min_service_years|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" step="0.5" min="0" name="min_service_years" value="{% if form_data %}{{ form_data.min_service_years|default:'0' }}{% else %}{{ obj.min_service_years|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">أقصى سنوات خبرة (حصري)</label>
-          <input type="number" step="0.5" min="0" name="max_service_years" value="{{ obj.max_service_years|unlocalize|default:'' }}" placeholder="فارغ = مفتوح" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" step="0.5" min="0" name="max_service_years" value="{% if form_data %}{{ form_data.max_service_years|default:'' }}{% else %}{{ obj.max_service_years|unlocalize|default:'' }}{% endif %}" placeholder="فارغ = مفتوح" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">الأيام السنوية <span class="text-rose-500">*</span></label>
-          <input type="number" step="0.5" min="0" name="annual_days" value="{{ obj.annual_days|unlocalize|default:'21.0' }}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
+          <input type="number" step="0.5" min="0" name="annual_days" value="{% if form_data %}{{ form_data.annual_days|default:'21.0' }}{% else %}{{ obj.annual_days|unlocalize|default:'21.0' }}{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">أدنى عمر (اختياري)</label>
-          <input type="number" name="min_age_years" value="{{ obj.min_age_years|unlocalize|default:'' }}" placeholder="مثال: 50" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" name="min_age_years" value="{% if form_data %}{{ form_data.min_age_years|default:'' }}{% else %}{{ obj.min_age_years|unlocalize|default:'' }}{% endif %}" placeholder="مثال: 50" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">ساري من تاريخ <span class="text-rose-500">*</span></label>
-          <input type="date" name="effective_from" value="{% if obj %}{{ obj.effective_from|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+          <input type="date" name="effective_from" value="{% if form_data %}{{ form_data.effective_from|default:'' }}{% elif obj %}{{ obj.effective_from|date:'Y-m-d' }}{% else %}{{ today|date:'Y-m-d' }}{% endif %}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">ساري حتى تاريخ (اختياري)</label>
-          <input type="date" name="effective_to" value="{% if obj and obj.effective_to %}{{ obj.effective_to|date:'Y-m-d' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
+          <input type="date" name="effective_to" value="{% if form_data %}{{ form_data.effective_to|default:'' }}{% elif obj and obj.effective_to %}{{ obj.effective_to|date:'Y-m-d' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">الأولوية</label>
-          <input type="number" name="priority" value="{{ obj.priority|unlocalize|default:'10' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+          <input type="number" name="priority" value="{% if form_data %}{{ form_data.priority|default:'10' }}{% else %}{{ obj.priority|unlocalize|default:'10' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
       </div>
       <div class="flex flex-wrap gap-4 pt-2 border-t border-slate-100 text-xs font-bold text-slate-700">
-        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="prorate_on_join" {% if not obj or obj.prorate_on_join %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> احتساب نسبي للمعينين خلال السنة</label>
-        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="requires_disability_flag" {% if obj and obj.requires_disability_flag %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> خاص بذوي الإعاقة</label>
-        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_active" {% if not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مفعلة</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="prorate_on_join" {% if form_data %}{% if form_data.prorate_on_join %}checked{% endif %}{% elif not obj or obj.prorate_on_join %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> احتساب نسبي للمعينين خلال السنة</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="requires_disability_flag" {% if form_data %}{% if form_data.requires_disability_flag %}checked{% endif %}{% elif obj and obj.requires_disability_flag %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> خاص بذوي الإعاقة</label>
+        <label class="inline-flex items-center gap-2 cursor-pointer"><input type="checkbox" name="is_active" {% if form_data %}{% if form_data.is_active %}checked{% endif %}{% elif not obj or obj.is_active %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> مفعلة</label>
       </div>
 
       {% elif entity == 'holidays' %}

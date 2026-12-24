@@ -229,10 +229,9 @@ class ScopedUserFiltersComprehensiveTests(TestCase):
         self.assertContains(resp_owner, 'المنشئ')
         self.assertContains(resp_owner, 'المسؤول')
 
-        # New 'المسؤول' (?responsible_user=) uses Visit scope:
-        # cairo_mgr (AREA scope) sees Cairo visits (v_nasr + v_maadi), not v_dokki
+        # Non-rep manager (is_rep=False) is excluded from responsible_user filter
         resp_mgr = self.client.get(reverse('visits_list'), {'responsible_user': [self.cairo_mgr.id]})
-        self.assertEqual({v.id for v in resp_mgr.context['visits']}, {self.v_nasr.id, self.v_maadi.id})
+        self.assertEqual(len(resp_mgr.context['visits']), 0)
 
         # Multi-select responsible_user union: nasr_rep + dokki_rep
         resp_union = self.client.get(reverse('visits_list'), {'responsible_user': [self.nasr_rep.id, self.dokki_rep.id]})
@@ -297,9 +296,9 @@ class ScopedUserFiltersComprehensiveTests(TestCase):
         resp_cr = self.client.get(reverse('sales_orders_list'), {'created_by': [self.nasr_rep.id]})
         self.assertEqual({o.id for o in resp_cr.context['orders']}, {self.so_nasr.id})
 
-        # Responsible filter: cairo_mgr (AREA scope) -> so_nasr, so_nasr_null, so_maadi (includes NULL-creator order in Cairo!)
+        # Non-rep manager (is_rep=False) is excluded from responsible_user filter
         resp_mgr = self.client.get(reverse('sales_orders_list'), {'responsible_user': [self.cairo_mgr.id]})
-        self.assertEqual({o.id for o in resp_mgr.context['orders']}, {self.so_nasr.id, self.so_nasr_null.id, self.so_maadi.id})
+        self.assertEqual(len(resp_mgr.context['orders']), 0)
 
         # Multi-select responsible_user union: nasr_rep (OWN) + maadi_rep (OWN)
         resp_union = self.client.get(reverse('sales_orders_list'), {'responsible_user': [self.nasr_rep.id, self.maadi_rep.id]})
@@ -315,8 +314,11 @@ class ScopedUserFiltersComprehensiveTests(TestCase):
         resp_cr = self.client.get(reverse('sales_return_orders_list'), {'created_by': [self.maadi_rep.id]})
         self.assertEqual({r.id for r in resp_cr.context['returns']}, {self.sr_maadi.id})
 
+        # Non-rep manager (is_rep=False) is excluded from responsible_user filter; rep union returns Nasr + Maadi
         resp_mgr = self.client.get(reverse('sales_return_orders_list'), {'responsible_user': [self.cairo_mgr.id]})
-        self.assertEqual({r.id for r in resp_mgr.context['returns']}, {self.sr_nasr.id, self.sr_maadi.id})
+        self.assertEqual(len(resp_mgr.context['returns']), 0)
+        resp_reps = self.client.get(reverse('sales_return_orders_list'), {'responsible_user': [self.nasr_rep.id, self.maadi_rep.id]})
+        self.assertEqual({r.id for r in resp_reps.context['returns']}, {self.sr_nasr.id, self.sr_maadi.id})
 
         # Manager cross-area tampering fails closed
         self.client.force_login(self.cairo_mgr)
@@ -332,9 +334,11 @@ class ScopedUserFiltersComprehensiveTests(TestCase):
         resp_cr = self.client.get(reverse('collections_list'), {'created_by': [self.nasr_rep.id]})
         self.assertEqual({c.id for c in resp_cr.context['collections']}, {self.col_nasr.id})
 
-        # Responsible: cairo_mgr (AREA scope) includes account-level col_nasr_null (created_by=NULL, customer in Cairo)
+        # Non-rep manager (is_rep=False) is excluded from responsible_user filter; rep union returns Nasr + Maadi
         resp_mgr = self.client.get(reverse('collections_list'), {'responsible_user': [self.cairo_mgr.id]})
-        self.assertEqual({c.id for c in resp_mgr.context['collections']}, {self.col_nasr.id, self.col_nasr_null.id, self.col_maadi.id})
+        self.assertEqual(len(resp_mgr.context['collections']), 0)
+        resp_reps = self.client.get(reverse('collections_list'), {'responsible_user': [self.nasr_rep.id, self.maadi_rep.id]})
+        self.assertEqual({c.id for c in resp_reps.context['collections']}, {self.col_nasr.id, self.col_maadi.id})
 
         exp = self.client.get(reverse('collections_export'), {'responsible_user': [self.cairo_mgr.id]})
         self.assertEqual(exp.status_code, 200)

@@ -309,7 +309,7 @@ def _load_logo_flowable(company):
         return None
 
 
-def _build_header(story, styles, doc_title, doc_number, doc_date_str, include_company_info=True, extra_meta=None, content_width=None):
+def _build_header(story, styles, doc_title, doc_number, doc_date_str, include_company_info=True, extra_meta=None, content_width=None, include_company_legal_info=True):
     from master_data.models import CompanyProfile
 
     company = CompanyProfile.get_settings()
@@ -334,12 +334,16 @@ def _build_header(story, styles, doc_title, doc_number, doc_date_str, include_co
         comp_lines = [Paragraph(ar(company.company_name), styles["h2"])]
         if company.address:
             comp_lines.append(Paragraph(ar_multiline(company.address, font_size=7.5, max_width=comp_w), styles["small_muted"]))
-        contact_parts = [p for p in [company.phone, company.email] if p]
+        if include_company_legal_info:
+            contact_parts = [p for p in [company.phone, company.email] if p]
+        else:
+            contact_parts = [p for p in [company.email] if p]
         if contact_parts:
             comp_lines.append(Paragraph(ar_multiline(" | ".join(contact_parts), font_size=7.5, max_width=comp_w), styles["small_muted"]))
-        reg_parts = [p for p in [company.commercial_registry, company.tax_id] if p]
-        if reg_parts:
-            comp_lines.append(Paragraph(ar_multiline(" | ".join(reg_parts), font_size=7.5, max_width=comp_w), styles["small_muted"]))
+        if include_company_legal_info:
+            reg_parts = [p for p in [company.commercial_registry, company.tax_id] if p]
+            if reg_parts:
+                comp_lines.append(Paragraph(ar_multiline(" | ".join(reg_parts), font_size=7.5, max_width=comp_w), styles["small_muted"]))
 
         if logo_img:
             right_cell = Table([[comp_lines, logo_img]], colWidths=[right_w - 26 * mm, 24 * mm])

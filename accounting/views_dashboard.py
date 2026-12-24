@@ -44,7 +44,7 @@ def accounting_dashboard(request):
     kpis = dict(data['kpis'])
 
     from urllib.parse import urlencode
-    drill_params = [
+    date_start_end_params = [
         ('preset', f['date_ctx']['preset']),
         ('start_date', f['date_ctx']['start_str']),
         ('end_date', f['date_ctx']['end_str']),
@@ -56,42 +56,167 @@ def accounting_dashboard(request):
     ]
     geo_params = []
     for aid in f['area_ids']:
-        drill_params.append(('main_area', str(aid)))
         geo_params.append(('main_area', str(aid)))
     for bid in f['brick_ids']:
-        drill_params.append(('brick', str(bid)))
         geo_params.append(('brick', str(bid)))
-    if len(f['vault_ids']) == 1:
-        drill_params.append(('vault', str(f['vault_ids'][0])))
-        date_from_to_params.append(('vault', str(f['vault_ids'][0])))
-    if len(f['responsible_user_ids']) == 1:
-        drill_params.append(('responsible_user', str(f['responsible_user_ids'][0])))
-        date_from_to_params.append(('responsible_user', str(f['responsible_user_ids'][0])))
-        geo_params.append(('responsible_user', str(f['responsible_user_ids'][0])))
-    if len(f['expense_type_ids']) == 1:
-        drill_params.append(('expense_type', str(f['expense_type_ids'][0])))
-    if f['search']:
-        drill_params.append(('search', f['search']))
-        date_from_to_params.append(('search', f['search']))
-        geo_params.append(('search', f['search']))
 
-    expenses_drilldown_base = urlencode(drill_params)
-    collections_drilldown_qs = urlencode(date_from_to_params + [(k, v) for k, v in geo_params if k in ('main_area', 'brick')])
-    vendor_payments_drilldown_qs = urlencode(date_from_to_params)
-    advances_drilldown_qs = urlencode([('preset', f['date_ctx']['preset']), ('date_from', f['date_ctx']['start_str']), ('date_to', f['date_ctx']['end_str'])] + ([('search', f['search'])] if f['search'] else []))
-    adjustments_drilldown_qs = urlencode([('preset', f['date_ctx']['preset']), ('date_from', f['date_ctx']['start_str']), ('date_to', f['date_ctx']['end_str'])] + ([('search', f['search'])] if f['search'] else []))
-    ar_drilldown_qs = urlencode(geo_params)
-    ap_drilldown_qs = urlencode([(k, v) for k, v in geo_params if k in ('main_area', 'brick', 'search')])
+    # Expenses drill-down (preserve multi-value geo, vaults, responsible users, search)
+    exp_base_no_type = list(date_start_end_params) + list(geo_params)
+    for vid in f['vault_ids']:
+        exp_base_no_type.append(('vault', str(vid)))
+    for uid in f['responsible_user_ids']:
+        exp_base_no_type.append(('responsible_user', str(uid)))
+    if f['search']:
+        exp_base_no_type.append(('search', f['search']))
+
+    exp_base_with_type = list(exp_base_no_type)
+    for etid in f['expense_type_ids']:
+        exp_base_with_type.append(('expense_type', str(etid)))
+
+    # Collections drill-down: dashboard filters collections by created_by_id__in (NOT role-scope responsible_user)
+    col_params = list(date_from_to_params) + list(geo_params)
+    for vid in f['vault_ids']:
+        col_params.append(('vault', str(vid)))
+    for uid in f['responsible_user_ids']:
+        col_params.append(('created_by', str(uid)))
+    if f['search']:
+        col_params.append(('search', f['search']))
+
+    # Vendor payments drill-down
+    vp_params = list(date_from_to_params)
+    for vid in f['vault_ids']:
+        vp_params.append(('vault', str(vid)))
+    for uid in f['responsible_user_ids']:
+        vp_params.append(('responsible_user', str(uid)))
+    if f['search']:
+        vp_params.append(('search', f['search']))
+
+    # Payroll drill-downs (period-matched for paid cash-out; multi-status for unpaid liabilities)
+    payroll_params = []
+    sd_val, ed_val = f['start_date'], f['end_date']
+    if sd_val.year == ed_val.year:
+        payroll_params.append(('year', str(sd_val.year)))
+        if sd_val.month == ed_val.month:
+            payroll_params.append(('month', str(sd_val.month)))
+    if f['search']:
+        payroll_params.append(('search', f['search']))
+    unpaid_payroll_params = [('status', 'approved'), ('status', 'partially_paid')]
+    if f['search']:
+        unpaid_payroll_params.append(('search', f['search']))
+
+    # Advances drill-downs:
+    # - Disbursed cash-out filters payout_mode=vault_disbursement + search (and dates)
+    # - Cash repayments filters payout_mode=vault_disbursement + search
+    # - Outstanding Advances is a live point-in-time snapshot -> NO date restriction!
+    adv_disbursed_params = list(date_from_to_params) + [('payout_mode', 'vault_disbursement')]
+    if f['search']:
+        adv_disbursed_params.append(('search', f['search']))
+    adv_repayments_params = [('payout_mode', 'vault_disbursement')]
+    if f['search']:
+        adv_repayments_params.append(('search', f['search']))
+    adv_outstanding_params = [('search', f['search'])] if f['search'] else []
+
+    # Adjustments drill-down
+    adj_params = list(date_from_to_params) + ([('search', f['search'])] if f['search'] else [])
+
+    # AR / AP / Vaults drill-downs
+    # /sales/customers/accounts/ uses eligible representative (`Role.is_rep=True`) responsible_user filtering.
+    # Forward only selected Finance Dashboard users who are eligible reps so filtering by an Accountant/Manager
+    # on the Finance Dashboard never causes the AR drill-down to fail closed with zero rows.
+    ar_params = list(geo_params)
+    if f['responsible_user_ids']:
+        from contacts.responsibility_service import get_eligible_responsible_users_queryset
+        eligible_ar_rep_ids = set(
+            get_eligible_responsible_users_queryset(viewer=request.user, module='sales')
+            .filter(id__in=f['responsible_user_ids'])
+            .values_list('id', flat=True)
+        )
+        for uid in f['responsible_user_ids']:
+            if uid in eligible_ar_rep_ids:
+                ar_params.append(('responsible_user', str(uid)))
+    if f['search']:
+        ar_params.append(('search', f['search']))
+
+    ap_params = list(geo_params) + ([('search', f['search'])] if f['search'] else [])
+
+    vaults_params = list(geo_params)
+    for uid in f['responsible_user_ids']:
+        vaults_params.append(('assigned_user', str(uid)))
+    if f['search']:
+        vaults_params.append(('search', f['search']))
+
+    # Base query string for Section D monthly breakdown links (preserves all non-date active filters)
+    month_preserve_params = []
+    if f['sources_submitted']:
+        month_preserve_params.append(('sources_submitted', '1'))
+    for src_code in f['selected_sources']:
+        month_preserve_params.append(('source', src_code))
+    month_preserve_params.extend(geo_params)
+    for uid in f['responsible_user_ids']:
+        month_preserve_params.append(('responsible_user', str(uid)))
+    for vid in f['vault_ids']:
+        month_preserve_params.append(('vault', str(vid)))
+    for etid in f['expense_type_ids']:
+        month_preserve_params.append(('expense_type', str(etid)))
+    if f['search']:
+        month_preserve_params.append(('search', f['search']))
+
+    expenses_drilldown_base = urlencode(exp_base_with_type)
+    expenses_drilldown_base_no_type = urlencode(exp_base_no_type)
+    collections_drilldown_qs = urlencode(col_params)
+    vendor_payments_drilldown_qs = urlencode(vp_params)
+    payroll_drilldown_qs = urlencode(payroll_params)
+    unpaid_payroll_drilldown_qs = urlencode(unpaid_payroll_params)
+    advances_drilldown_qs = urlencode(adv_disbursed_params)
+    advances_repayments_drilldown_qs = urlencode(adv_repayments_params)
+    advances_outstanding_drilldown_qs = urlencode(adv_outstanding_params)
+    adjustments_drilldown_qs = urlencode(adj_params)
+    ar_drilldown_qs = urlencode(ar_params)
+    ap_drilldown_qs = urlencode(ap_params)
+    vaults_drilldown_qs = urlencode(vaults_params)
+    month_link_base_qs = urlencode(month_preserve_params)
+
+    # Multi-select option payloads for choice_multiselect in Filter Drawer
+    selected_resp_strs = [str(u) for u in f['responsible_user_ids']]
+    selected_vault_strs = [str(v) for v in f['vault_ids']]
+    selected_et_strs = [str(e) for e in f['expense_type_ids']]
+    responsible_user_options = [
+        {'id': str(u.id), 'name': (u.name or u.username)} for u in responsible_users
+    ]
+    selected_responsible_items = [
+        o for o in responsible_user_options if o['id'] in selected_resp_strs
+    ]
+    vault_options = [{'id': str(v.id), 'name': v.name} for v in vaults]
+    selected_vault_items = [o for o in vault_options if o['id'] in selected_vault_strs]
+    expense_type_options = [{'id': str(et.id), 'name': et.name} for et in expense_types]
+    selected_expense_type_items = [
+        o for o in expense_type_options if o['id'] in selected_et_strs
+    ]
+
+    can_view_vaults = (
+        has_perm_or_admin(request.user, 'treasury:vaults/view')
+        or has_perm_or_admin(request.user, 'treasury:treasury/view')
+    )
+    can_view_expenses = has_perm_or_admin(request.user, 'accounting:expenses/list')
 
     return render(request, 'accounting/dashboard.html', {
         'kpis': kpis,
         'expenses_drilldown_base': expenses_drilldown_base,
+        'expenses_drilldown_base_no_type': expenses_drilldown_base_no_type,
         'collections_drilldown_qs': collections_drilldown_qs,
         'vendor_payments_drilldown_qs': vendor_payments_drilldown_qs,
+        'payroll_drilldown_qs': payroll_drilldown_qs,
+        'unpaid_payroll_drilldown_qs': unpaid_payroll_drilldown_qs,
         'advances_drilldown_qs': advances_drilldown_qs,
+        'advances_repayments_drilldown_qs': advances_repayments_drilldown_qs,
+        'advances_outstanding_drilldown_qs': advances_outstanding_drilldown_qs,
         'adjustments_drilldown_qs': adjustments_drilldown_qs,
         'ar_drilldown_qs': ar_drilldown_qs,
         'ap_drilldown_qs': ap_drilldown_qs,
+        'vaults_drilldown_qs': vaults_drilldown_qs,
+        'month_link_base_qs': month_link_base_qs,
+        'can_view_vaults': can_view_vaults,
+        'can_view_expenses': can_view_expenses,
         'source_definitions': data['source_definitions'],
         'effective_sources': data['effective_sources'],
         'has_active_sources': bool(f['active_sources']),
@@ -112,10 +237,16 @@ def accounting_dashboard(request):
         'vaults': vaults,
         'responsible_users': responsible_users,
         'expense_types': expense_types,
+        'responsible_user_options': responsible_user_options,
+        'selected_responsible_items': selected_responsible_items,
+        'vault_options': vault_options,
+        'selected_vault_items': selected_vault_items,
+        'expense_type_options': expense_type_options,
+        'selected_expense_type_items': selected_expense_type_items,
         'selected_sources': f['selected_sources'],
-        'selected_vaults': [str(v) for v in f['vault_ids']],
-        'selected_expense_types': [str(v) for v in f['expense_type_ids']],
-        'selected_responsible_users': [str(v) for v in f['responsible_user_ids']],
+        'selected_vaults': selected_vault_strs,
+        'selected_expense_types': selected_et_strs,
+        'selected_responsible_users': selected_resp_strs,
         'search': f['search'],
         'can_export': can_export,
     })

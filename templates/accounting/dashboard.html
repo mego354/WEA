@@ -66,7 +66,7 @@
         <div class="text-xl font-extrabold text-emerald-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_inflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
         <div class="text-[10px] text-slate-500 mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
           {% if 'collections' in effective_sources %}<a href="{% url 'collections_list' %}?{{ collections_drilldown_qs }}" class="hover:text-brand-600 underline decoration-dotted">تحصيلات: <span class="font-mono" dir="ltr">{{ kpis.cash_in_collections|floatformat:2 }}</span></a>{% endif %}
-          {% if 'payrolls' in effective_sources and kpis.has_advances_perm %}<a href="{% url 'hr_advances_list' %}?{{ advances_drilldown_qs }}" class="hover:text-brand-600 underline decoration-dotted">سداد سلف: <span class="font-mono" dir="ltr">{{ kpis.cash_in_advance_repayments|floatformat:2 }}</span></a>{% endif %}
+          {% if 'payrolls' in effective_sources and kpis.has_advances_perm %}<a href="{% url 'hr_advances_list' %}{% if advances_repayments_drilldown_qs %}?{{ advances_repayments_drilldown_qs }}{% endif %}" class="hover:text-brand-600 underline decoration-dotted">سداد سلف: <span class="font-mono" dir="ltr">{{ kpis.cash_in_advance_repayments|floatformat:2 }}</span></a>{% endif %}
         </div>
       </div>
 
@@ -79,7 +79,7 @@
         <div class="text-[10px] text-slate-500 mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
           {% if 'vendor_payments' in effective_sources %}<a href="{% url 'vendor_payments_list' %}?{{ vendor_payments_drilldown_qs }}" class="hover:text-brand-600 underline decoration-dotted">موردين: <span class="font-mono" dir="ltr">{{ kpis.cash_out_vendor_payments|floatformat:2 }}</span></a>{% endif %}
           {% if 'expenses' in effective_sources %}<a href="{% url 'accounting_expenses_list' %}?{{ expenses_drilldown_base }}&status=posted&payment_mode=paid_vault" class="hover:text-brand-600 underline decoration-dotted">مصروفات: <span class="font-mono" dir="ltr">{{ kpis.cash_out_expenses|floatformat:2 }}</span></a>{% endif %}
-          {% if 'payrolls' in effective_sources and kpis.has_payroll_perm %}<a href="{% url 'hr_payroll_list' %}" class="hover:text-brand-600 underline decoration-dotted">مرتبات: <span class="font-mono" dir="ltr">{{ kpis.cash_out_payroll|floatformat:2 }}</span></a>{% endif %}
+          {% if 'payrolls' in effective_sources and kpis.has_payroll_perm %}<a href="{% url 'hr_payroll_list' %}{% if payroll_drilldown_qs %}?{{ payroll_drilldown_qs }}{% endif %}" class="hover:text-brand-600 underline decoration-dotted">مرتبات: <span class="font-mono" dir="ltr">{{ kpis.cash_out_payroll|floatformat:2 }}</span></a>{% endif %}
           {% if 'payrolls' in effective_sources and kpis.has_advances_perm %}<a href="{% url 'hr_advances_list' %}?{{ advances_drilldown_qs }}" class="hover:text-brand-600 underline decoration-dotted">سلف: <span class="font-mono" dir="ltr">{{ kpis.cash_out_advances|floatformat:2 }}</span></a>{% endif %}
         </div>
       </div>
@@ -104,10 +104,14 @@
 
       <div class="bg-white rounded-2xl border border-slate-200 p-3.5">
         <div class="flex items-center justify-between text-[11px] font-bold text-slate-700">
-          <a href="{% url 'vaults_list' %}" class="hover:text-brand-600 inline-flex items-center gap-1">
+          {% if can_view_vaults %}
+          <a href="{% url 'vaults_list' %}{% if vaults_drilldown_qs %}?{{ vaults_drilldown_qs }}{% endif %}" class="hover:text-brand-600 inline-flex items-center gap-1">
             <span>سيولة الخزن الحالية</span>
             <span class="material-symbols-outlined text-xs text-brand-600">open_in_new</span>
           </a>
+          {% else %}
+          <span>سيولة الخزن الحالية</span>
+          {% endif %}
           <span class="px-1.5 py-0.5 rounded bg-slate-100 text-[9px] font-bold text-slate-500">رصيد لحظي</span>
         </div>
         <div class="text-xl font-extrabold mt-1 font-mono {% if kpis.vault_total_liquidity < 0 %}text-rose-700{% else %}text-slate-900{% endif %}" dir="ltr">{{ kpis.vault_total_liquidity|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
@@ -133,7 +137,7 @@
       </a>
       {% endif %}
       {% if 'payrolls' in effective_sources and kpis.has_payroll_perm %}
-      <a href="{% url 'hr_payroll_list' %}?status=approved" class="bg-white rounded-2xl border border-slate-200 hover:border-amber-300 p-3 flex items-center justify-between transition-colors">
+      <a href="{% url 'hr_payroll_list' %}?{{ unpaid_payroll_drilldown_qs }}" class="bg-white rounded-2xl border border-slate-200 hover:border-amber-300 p-3 flex items-center justify-between transition-colors">
         <span class="text-slate-600 font-bold inline-flex items-center gap-1">مرتبات معتمدة غير منصرفة <span class="material-symbols-outlined text-xs text-amber-500">open_in_new</span></span>
         <span class="font-mono font-extrabold text-amber-700" dir="ltr">{{ kpis.unpaid_payroll_liabilities|floatformat:2 }}</span>
       </a>
@@ -141,7 +145,7 @@
       {% if 'payrolls' in effective_sources and kpis.has_advances_perm %}
       <div class="bg-white rounded-2xl border border-slate-200 p-3 space-y-1">
         <div class="flex items-center justify-between">
-          <a href="{% url 'hr_advances_list' %}?{{ advances_drilldown_qs }}" class="text-slate-600 hover:text-brand-600 font-bold inline-flex items-center gap-1">
+          <a href="{% url 'hr_advances_list' %}{% if advances_outstanding_drilldown_qs %}?{{ advances_outstanding_drilldown_qs }}{% endif %}" class="text-slate-600 hover:text-brand-600 font-bold inline-flex items-center gap-1">
             <span>سلف موظفين قائمة</span>
             <span class="material-symbols-outlined text-xs text-brand-600">open_in_new</span>
           </a>
@@ -304,33 +308,9 @@
         {% url 'accounting_search_bricks_api' as fin_bricks_url %}
         {% include 'components/area_brick_multiselect.html' with component_id='fin_dashboard' area_field_name='main_area' brick_field_name='brick' areas_api_url=fin_areas_url bricks_api_url=fin_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
 
-        <div>
-          <label class="mat-like-label">المستخدم المسؤول</label>
-          <select name="responsible_user" data-smart-select="true" data-search-placeholder="ابحث عن المستخدم..." class="mat-like-control">
-            <option value="">الكل</option>
-            {% for u in responsible_users %}
-            <option value="{{ u.id }}" {% if u.id|stringformat:'s' in selected_responsible_users %}selected{% endif %}>{{ u.name|default:u.username }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الخزنة</label>
-          <select name="vault" data-smart-select="true" data-search-placeholder="ابحث عن الخزنة..." class="mat-like-control">
-            <option value="">كل الخزن</option>
-            {% for v in vaults %}
-            <option value="{{ v.id }}" {% if v.id|stringformat:'s' in selected_vaults %}selected{% endif %}>{{ v.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">بند المصروف</label>
-          <select name="expense_type" data-smart-select="true" data-search-placeholder="ابحث عن بند المصروف..." class="mat-like-control">
-            <option value="">كل بنود المصروفات</option>
-            {% for et in expense_types %}
-            <option value="{{ et.id }}" {% if et.id|stringformat:'s' in selected_expense_types %}selected{% endif %}>{{ et.name }}</option>
-            {% endfor %}
-          </select>
-        </div>
+        {% include 'components/choice_multiselect.html' with component_id='fin_resp_users' field_name='responsible_user' label='المستخدم المسؤول' placeholder='كل المستخدمين...' options=responsible_user_options selected_items=selected_responsible_items selected_values=selected_responsible_users %}
+        {% include 'components/choice_multiselect.html' with component_id='fin_vaults' field_name='vault' label='الخزنة' placeholder='كل الخزن...' options=vault_options selected_items=selected_vault_items selected_values=selected_vaults %}
+        {% include 'components/choice_multiselect.html' with component_id='fin_expense_types' field_name='expense_type' label='بند المصروف' placeholder='كل بنود المصروفات...' options=expense_type_options selected_items=selected_expense_type_items selected_values=selected_expense_types %}
       </div>
       <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
         <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">تطبيق الفلتر</button>
@@ -341,13 +321,16 @@
 
   <!-- Section C: Visible Charts Section (Always Visible by Default) -->
   <div id="fin-charts-panel" class="grid grid-cols-1 lg:grid-cols-3 gap-4">
-    <div class="lg:col-span-2 bg-white rounded-2xl border border-slate-200 p-4">
-      <div class="flex items-center justify-between mb-2">
-        <h3 class="text-xs font-extrabold text-slate-800">تحليل التدفقات النقدية ({% if trend_series_data.granularity == 'monthly' %}شهري{% else %}يومي{% endif %} — داخل مقابل خارج وصافي)</h3>
-        <span class="text-[10px] text-slate-400 font-mono" dir="ltr">{{ date_ctx.start_str }} → {{ date_ctx.end_str }}</span>
+    <div class="lg:col-span-2 min-w-0 overflow-hidden bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
+        <div class="min-w-0">
+          <h3 class="text-xs font-extrabold text-slate-800">تحليل التدفقات النقدية ({% if trend_series_data.granularity == 'monthly' %}شهري{% else %}يومي{% endif %} — داخل مقابل خارج وصافي)</h3>
+          <p class="text-[10px] text-slate-400 mt-0.5">اضغط على أي {% if trend_series_data.granularity == 'monthly' %}شهر{% else %}يوم{% endif %} لتصفية اللوحة بتلك الفترة</p>
+        </div>
+        <span class="text-[10px] text-slate-400 font-mono shrink-0" dir="ltr">{{ date_ctx.start_str }} → {{ date_ctx.end_str }}</span>
       </div>
       {% if trend_series_data.dates %}
-      <div id="finCashflowChart" class="w-full h-64"></div>
+      <div id="finCashflowChart" class="w-full h-72 sm:h-80" style="touch-action: pan-y;"></div>
       {% else %}
       <div class="h-64 flex flex-col items-center justify-center text-slate-400 text-xs">
         <span class="material-symbols-outlined text-3xl text-slate-300 mb-1">bar_chart</span>
@@ -355,13 +338,14 @@
       </div>
       {% endif %}
     </div>
-    <div class="bg-white rounded-2xl border border-slate-200 p-4">
-      <div class="flex items-center justify-between mb-2">
+    <div class="min-w-0 overflow-hidden bg-white rounded-2xl border border-slate-200 p-3.5 sm:p-4 flex flex-col">
+      <div class="flex flex-wrap items-center justify-between gap-1.5 mb-2">
         <h3 class="text-xs font-extrabold text-slate-800">توزيع المصروفات النقدية حسب الفئة</h3>
-        <span class="text-[10px] text-slate-400">اضغط على أي فئة للتفاصيل</span>
+        {% if can_view_expenses %}<span class="text-[10px] text-slate-400">اضغط على أي فئة للتفاصيل</span>{% endif %}
       </div>
       {% if expense_categories_data %}
-      <div id="finExpenseCatChart" class="w-full h-64"></div>
+      <div id="finExpenseCatChart" class="w-full h-52 sm:h-56 shrink-0" style="touch-action: pan-y;"></div>
+      <div id="finExpenseCatLegend" class="mt-2 pt-2 border-t border-slate-100 max-h-36 overflow-y-auto overscroll-contain space-y-1 text-[11px]" aria-label="دليل فئات المصروفات"></div>
       {% else %}
       <div class="h-64 flex flex-col items-center justify-center text-slate-400 text-xs">
         <span class="material-symbols-outlined text-3xl text-slate-300 mb-1">pie_chart</span>
@@ -400,7 +384,7 @@
             {% for m in monthly_breakdown %}
             <tr class="hover:bg-slate-50/70">
               <td class="p-2.5 font-mono font-bold whitespace-nowrap">
-                <a href="{% url 'accounting_dashboard' %}?preset=custom&start_date={{ m.month_start }}&end_date={{ m.month_end }}" class="text-brand-700 hover:underline">{{ m.month_key }}</a>
+                <a href="{% url 'accounting_dashboard' %}?preset=custom&start_date={{ m.month_start }}&end_date={{ m.month_end }}{% if month_link_base_qs %}&{{ month_link_base_qs }}{% endif %}" class="text-brand-700 hover:underline">{{ m.month_key }}</a>
               </td>
               <td class="p-2.5 font-mono text-emerald-700 whitespace-nowrap" dir="ltr">{{ m.collections|floatformat:2 }}</td>
               <td class="p-2.5 font-mono text-rose-700 whitespace-nowrap" dir="ltr">{{ m.vendor_payments|floatformat:2 }}</td>
@@ -439,7 +423,9 @@
           <span class="material-symbols-outlined text-base text-rose-600">category</span>
           <span>تفصيل فئات المصروفات النقدية</span>
         </h3>
+        {% if can_view_expenses %}
         <a href="{% url 'accounting_expenses_list' %}?{{ expenses_drilldown_base }}&status=posted&payment_mode=paid_vault" class="text-[11px] font-bold text-brand-600 hover:underline">عرض الكل</a>
+        {% endif %}
       </div>
       <div class="overflow-x-auto max-h-80 overflow-y-auto">
         <table class="w-full text-right text-xs">
@@ -455,7 +441,11 @@
             {% for cat in expense_category_rows %}
             <tr class="hover:bg-slate-50/70">
               <td class="p-2.5 font-bold text-slate-800">
-                <a href="{% url 'accounting_expenses_list' %}?{{ expenses_drilldown_base }}&status=posted&payment_mode=paid_vault&expense_type={{ cat.id }}" class="hover:text-brand-600 hover:underline">{{ cat.name }}</a>
+                {% if can_view_expenses and cat.id %}
+                <a href="{% url 'accounting_expenses_list' %}?{{ expenses_drilldown_base_no_type }}&status=posted&payment_mode=paid_vault&expense_type={{ cat.id }}" class="hover:text-brand-600 hover:underline">{{ cat.name }}</a>
+                {% else %}
+                <span>{{ cat.name }}</span>
+                {% endif %}
               </td>
               <td class="p-2.5 text-center font-mono text-slate-500">{{ cat.count }}</td>
               <td class="p-2.5 font-mono font-bold text-rose-700" dir="ltr">{{ cat.amount|floatformat:2 }}</td>
@@ -593,6 +583,7 @@
 {{ trend_series_data|json_script:"fin-trend-json" }}
 {{ expense_categories_data|json_script:"fin-categories-json" }}
 <script src="{% static 'libs/echarts.min.js' %}"></script>
+<script src="{% static 'js/erp_charts.js' %}"></script>
 <script>
 function toggleFinStats() {
   const panel = document.getElementById('fin-stats-panel');
@@ -609,51 +600,237 @@ function toggleFinStats() {
       localStorage.setItem('wea_fin_dashboard_stats_v1', nowHidden ? '0' : '1');
     }
   } catch (e) {}
+  if (window.ERPCharts) {
+    window.ERPCharts.resizeAll();
+  }
 }
-let finChartsInited = false;
+
+const FIN_PIE_PALETTE = [
+  '#27bebe', '#f43f5e', '#6366f1', '#f59e0b', '#10b981', '#0ea5e9',
+  '#ec4899', '#8b5cf6', '#14b8a6', '#f97316', '#64748b', '#84cc16', '#94a3b8'
+];
+
+function buildExpenseCategoryDrillUrl(catId) {
+  const expListUrl = "{% url 'accounting_expenses_list' %}";
+  const expDrillBase = "{{ expenses_drilldown_base_no_type|escapejs }}";
+  const params = new URLSearchParams(expDrillBase);
+  params.set('status', 'posted');
+  params.set('payment_mode', 'paid_vault');
+  params.delete('expense_type');
+  if (catId !== null && catId !== undefined && String(catId) !== '') {
+    params.set('expense_type', String(catId));
+  }
+  return expListUrl + '?' + params.toString();
+}
+
+function buildTrendPeriodDrillUrl(meta) {
+  if (!meta || !meta.start || !meta.end) return '';
+  const dashboardUrl = "{% url 'accounting_dashboard' %}";
+  const params = new URLSearchParams(window.location.search);
+  params.set('preset', 'custom');
+  params.set('start_date', meta.start);
+  params.set('end_date', meta.end);
+  params.delete('page');
+  return dashboardUrl + '?' + params.toString();
+}
+
 function initFinCharts() {
-  if (finChartsInited || !window.echarts) return;
-  finChartsInited = true;
+  if (!window.echarts || !window.ERPCharts) return;
   const trend = JSON.parse(document.getElementById('fin-trend-json')?.textContent || '{}');
   const cats = JSON.parse(document.getElementById('fin-categories-json')?.textContent || '[]');
   const cfEl = document.getElementById('finCashflowChart');
   const catEl = document.getElementById('finExpenseCatChart');
-  const instances = [];
+  const legendEl = document.getElementById('finExpenseCatLegend');
+  const canViewExpenses = {% if can_view_expenses %}true{% else %}false{% endif %};
+  const esc = window.ERPCharts.escapeHtml;
+  const fmt = window.ERPCharts.formatEGP;
+
   if (cfEl && trend.dates && trend.dates.length) {
-    const c1 = echarts.init(cfEl);
-    c1.setOption({
-      tooltip: { trigger: 'axis' },
-      legend: { data: ['تدفق داخل', 'تدفق خارج', 'صافي التدفق'], bottom: 0, textStyle: { fontFamily: 'Cairo' } },
-      grid: { left: 48, right: 16, top: 18, bottom: 38 },
-      xAxis: { type: 'category', data: trend.dates || [] },
-      yAxis: { type: 'value' },
-      series: [
-        { name: 'تدفق داخل', type: 'bar', data: trend.inflows || [], itemStyle: { color: '#10b981', borderRadius: [4, 4, 0, 0] } },
-        { name: 'تدفق خارج', type: 'bar', data: trend.outflows || [], itemStyle: { color: '#f43f5e', borderRadius: [4, 4, 0, 0] } },
-        { name: 'صافي التدفق', type: 'line', smooth: true, data: trend.net || [], itemStyle: { color: '#0f766e' }, lineStyle: { width: 2.5 } },
-      ]
-    });
-    instances.push(c1);
-  }
-  if (catEl && cats && cats.length) {
-    const c2 = echarts.init(catEl);
-    c2.setOption({
-      tooltip: { trigger: 'item', formatter: '{b}: {c} ج.م ({d}%)' },
-      series: [{ type: 'pie', radius: ['42%', '72%'], label: { fontFamily: 'Cairo', fontSize: 11 }, data: cats }]
-    });
-    const expDrillBase = "{{ expenses_drilldown_base|escapejs }}";
-    const expListUrl = "{% url 'accounting_expenses_list' %}";
-    c2.on('click', function (params) {
-      if (params && params.data && params.data.id) {
-        window.location.href = expListUrl + '?' + expDrillBase + '&status=posted&payment_mode=paid_vault&expense_type=' + encodeURIComponent(params.data.id);
+    const dates = trend.dates || [];
+    const datesMeta = trend.dates_meta || [];
+    window.ERPCharts.mount(cfEl, function (width, isMobile) {
+      const dense = dates.length > (isMobile ? 10 : 18);
+      const needSlider = dates.length > (isMobile ? 14 : 28);
+      return {
+        tooltip: {
+          trigger: 'axis',
+          confine: true,
+          axisPointer: { type: 'shadow' },
+          formatter: function (items) {
+            if (!items || !items.length) return '';
+            const title = esc(items[0].axisValueLabel || items[0].name || '');
+            let html = '<div style="direction:rtl;text-align:right;font-family:Cairo,sans-serif;font-size:12px;">'
+              + '<div style="font-weight:800;margin-bottom:4px;color:#0f172a;">' + title + '</div>';
+            items.forEach(function (it) {
+              html += '<div style="display:flex;justify-content:space-between;gap:10px;">'
+                + '<span>' + it.marker + ' ' + esc(it.seriesName) + '</span>'
+                + '<strong dir="ltr" style="font-family:monospace;">' + fmt(it.value) + ' ج.م</strong></div>';
+            });
+            html += '<div style="margin-top:4px;padding-top:3px;border-top:1px solid #e2e8f0;font-size:10px;color:#0f766e;">اضغط للتصفية بهذه الفترة</div></div>';
+            return html;
+          }
+        },
+        legend: {
+          data: ['تدفق داخل', 'تدفق خارج', 'صافي التدفق'],
+          bottom: needSlider ? 30 : 0,
+          itemWidth: 12,
+          itemHeight: 8,
+          textStyle: { fontFamily: 'Cairo, sans-serif', fontSize: isMobile ? 10 : 11, color: '#475569' }
+        },
+        grid: {
+          left: isMobile ? 8 : 12,
+          right: isMobile ? 10 : 16,
+          top: 16,
+          bottom: needSlider ? 64 : 36,
+          containLabel: true
+        },
+        dataZoom: needSlider ? [
+          {
+            type: 'slider',
+            height: 18,
+            bottom: 4,
+            start: Math.max(0, 100 - Math.round(((isMobile ? 12 : 24) / dates.length) * 100)),
+            end: 100,
+            borderColor: '#e2e8f0',
+            fillerColor: 'rgba(39,190,190,0.18)',
+            handleSize: '85%'
+          }
+        ] : [],
+        xAxis: {
+          type: 'category',
+          data: dates,
+          axisLine: { lineStyle: { color: '#e2e8f0' } },
+          axisLabel: {
+            fontSize: isMobile ? 9 : 10,
+            color: '#64748b',
+            rotate: dense ? 35 : 0,
+            hideOverlap: true
+          }
+        },
+        yAxis: {
+          type: 'value',
+          splitLine: { lineStyle: { color: '#f1f5f9' } },
+          axisLabel: {
+            fontSize: isMobile ? 9 : 10,
+            color: '#64748b',
+            formatter: function (v) {
+              const absV = Math.abs(v);
+              if (absV >= 1000000) return (v / 1000000).toFixed(1).replace(/\.0$/, '') + 'M';
+              if (absV >= 1000) return (v / 1000).toFixed(0) + 'k';
+              return String(v);
+            }
+          }
+        },
+        series: [
+          { name: 'تدفق داخل', type: 'bar', barMaxWidth: 24, cursor: 'pointer', data: trend.inflows || [], itemStyle: { color: '#10b981', borderRadius: [4, 4, 0, 0] } },
+          { name: 'تدفق خارج', type: 'bar', barMaxWidth: 24, cursor: 'pointer', data: trend.outflows || [], itemStyle: { color: '#f43f5e', borderRadius: [4, 4, 0, 0] } },
+          { name: 'صافي التدفق', type: 'line', smooth: true, symbolSize: 6, cursor: 'pointer', data: trend.net || [], itemStyle: { color: '#0f766e' }, lineStyle: { width: 2.5 } }
+        ]
+      };
+    }, {
+      onClick: function (params) {
+        if (!params || typeof params.dataIndex !== 'number') return;
+        const meta = datesMeta[params.dataIndex];
+        const url = buildTrendPeriodDrillUrl(meta);
+        if (url) window.location.href = url;
       }
     });
-    instances.push(c2);
   }
-  if (instances.length) {
-    window.addEventListener('resize', function () {
-      instances.forEach(function (inst) { inst.resize(); });
+
+  if (catEl && cats && cats.length) {
+    const totalCashExp = cats.reduce(function (acc, item) { return acc + Number(item.value || 0); }, 0);
+    const pieData = cats.map(function (item, idx) {
+      return Object.assign({}, item, {
+        itemStyle: { color: FIN_PIE_PALETTE[idx % FIN_PIE_PALETTE.length] },
+        cursor: (canViewExpenses && item.id) ? 'pointer' : 'default'
+      });
     });
+
+    const catChart = window.ERPCharts.mount(catEl, function (width, isMobile) {
+      return {
+        color: FIN_PIE_PALETTE,
+        tooltip: {
+          trigger: 'item',
+          confine: true,
+          enterable: false,
+          formatter: function (params) {
+            const d = params.data || {};
+            const pctStr = d.pct !== undefined ? d.pct : params.percent;
+            const navHint = (canViewExpenses && d.id)
+              ? '<div style="margin-top:3px;font-size:10px;color:#0f766e;">اضغط لعرض سندات هذه الفئة</div>'
+              : '';
+            return '<div style="direction:rtl;text-align:right;font-family:Cairo,sans-serif;font-size:12px;">'
+              + '<div style="font-weight:800;color:#0f172a;margin-bottom:2px;">' + esc(d.name || params.name) + '</div>'
+              + '<div dir="ltr" style="font-family:monospace;font-weight:700;color:#be123c;">' + fmt(d.value) + ' ج.م (' + pctStr + '%)</div>'
+              + navHint + '</div>';
+          }
+        },
+        title: {
+          text: fmt(totalCashExp, 0),
+          subtext: 'إجمالي النقدي (ج.م)',
+          left: 'center',
+          top: '39%',
+          textStyle: { fontSize: isMobile ? 13 : 14, fontWeight: 800, color: '#0f172a', fontFamily: 'monospace' },
+          subtextStyle: { fontSize: 10, color: '#64748b', fontFamily: 'Cairo, sans-serif' },
+          itemGap: 2
+        },
+        series: [{
+          type: 'pie',
+          radius: ['52%', '80%'],
+          center: ['50%', '50%'],
+          avoidLabelOverlap: true,
+          minAngle: 5,
+          selectedMode: false,
+          itemStyle: { borderColor: '#ffffff', borderWidth: 2, borderRadius: 4 },
+          label: { show: false },
+          labelLine: { show: false },
+          emphasis: { scale: true, scaleSize: 4 },
+          data: pieData
+        }]
+      };
+    }, {
+      onClick: function (params) {
+        if (!canViewExpenses) return;
+        const d = params && params.data;
+        if (d && d.id !== null && d.id !== undefined && !d.is_other) {
+          window.location.href = buildExpenseCategoryDrillUrl(d.id);
+        }
+      }
+    });
+
+    // Mobile-safe interactive HTML legend (full Arabic category titles, never clips, never hijacks vertical page scroll)
+    if (legendEl) {
+      legendEl.innerHTML = pieData.map(function (item, idx) {
+        const color = FIN_PIE_PALETTE[idx % FIN_PIE_PALETTE.length];
+        const navigable = canViewExpenses && item.id !== null && item.id !== undefined && !item.is_other;
+        const tag = navigable ? 'a' : 'div';
+        const hrefAttr = navigable ? ' href="' + esc(buildExpenseCategoryDrillUrl(item.id)) + '"' : '';
+        const hoverCls = navigable ? 'hover:bg-slate-50 cursor-pointer' : 'opacity-90';
+        return '<' + tag + hrefAttr + ' data-pie-idx="' + idx + '" class="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg transition-colors ' + hoverCls + '">'
+          + '<span class="flex items-center gap-2 min-w-0">'
+          + '<span class="w-2.5 h-2.5 rounded-full shrink-0" style="background:' + color + ';"></span>'
+          + '<span class="font-bold text-slate-700 leading-snug break-words">' + esc(item.name) + '</span>'
+          + '</span>'
+          + '<span class="flex items-center gap-1.5 shrink-0 font-mono text-[10px]" dir="ltr">'
+          + '<span class="font-bold text-rose-700">' + fmt(item.value, 0) + '</span>'
+          + '<span class="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-bold">' + esc(item.pct) + '%</span>'
+          + '</span>'
+          + '</' + tag + '>';
+      }).join('');
+
+      if (catChart) {
+        legendEl.querySelectorAll('[data-pie-idx]').forEach(function (rowEl) {
+          rowEl.addEventListener('mouseenter', function () {
+            const idx = Number(rowEl.getAttribute('data-pie-idx'));
+            if (!isNaN(idx)) catChart.dispatchAction({ type: 'highlight', seriesIndex: 0, dataIndex: idx });
+          });
+          rowEl.addEventListener('mouseleave', function () {
+            const idx = Number(rowEl.getAttribute('data-pie-idx'));
+            if (!isNaN(idx)) catChart.dispatchAction({ type: 'downplay', seriesIndex: 0, dataIndex: idx });
+          });
+        });
+      }
+    }
   }
 }
 document.addEventListener('DOMContentLoaded', initFinCharts);

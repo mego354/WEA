@@ -723,7 +723,12 @@ class FinancialReportingService:
         if end_date:
             tx_qs = tx_qs.filter(transaction_date__lte=end_date)
         if reason:
-            tx_qs = tx_qs.filter(reason=reason)
+            if isinstance(reason, (list, tuple, set)):
+                clean_reasons = [str(r).strip() for r in reason if str(r).strip()]
+                if clean_reasons:
+                    tx_qs = tx_qs.filter(reason__in=clean_reasons)
+            else:
+                tx_qs = tx_qs.filter(reason=reason)
         if search:
             tx_qs = tx_qs.filter(
                 Q(description__icontains=search)

@@ -18,6 +18,13 @@
             .replace(/'/g, '&#039;');
     }
 
+    function cssEscape(val) {
+        if (global.CSS && typeof global.CSS.escape === 'function') {
+            return global.CSS.escape(String(val));
+        }
+        return String(val).replace(/["\\]/g, '\\$&');
+    }
+
     function initAreaBrickMultiselect(config) {
         const prefix = config.componentId;
         const areaFieldName = config.areaFieldName || 'main_area';
@@ -32,6 +39,7 @@
         const areaContainer = document.getElementById(`${prefix}_main_area_search_container`);
         const areaSpinner = document.getElementById(`${prefix}_main_area_spinner`);
         const areaIcon = document.getElementById(`${prefix}_main_area_icon`);
+        const areaClearBtn = document.getElementById(`${prefix}_clear_main_areas_btn`);
 
         const brickInput = document.getElementById(`${prefix}_search_brick_input`);
         const brickDropdown = document.getElementById(`${prefix}_search_brick_dropdown`);
@@ -39,6 +47,12 @@
         const brickContainer = document.getElementById(`${prefix}_brick_search_container`);
         const brickSpinner = document.getElementById(`${prefix}_brick_spinner`);
         const brickIcon = document.getElementById(`${prefix}_brick_icon`);
+        const brickClearBtn = document.getElementById(`${prefix}_clear_bricks_btn`);
+
+        function syncClearButtons() {
+            if (areaClearBtn) areaClearBtn.classList.toggle('hidden', getSelectedAreaIds().length === 0);
+            if (brickClearBtn) brickClearBtn.classList.toggle('hidden', getSelectedBrickIds().length === 0);
+        }
 
         let areaTimer = null;
         let brickTimer = null;
@@ -59,12 +73,12 @@
 
         function getSelectedAreaIds() {
             if (!areaChips) return [];
-            return Array.from(areaChips.querySelectorAll(`input[name="${areaFieldName}"]`)).map(el => String(el.value));
+            return Array.from(areaChips.querySelectorAll(`input[name="${cssEscape(areaFieldName)}"]`)).map(el => String(el.value));
         }
 
         function getSelectedBrickIds() {
             if (!brickChips) return [];
-            return Array.from(brickChips.querySelectorAll(`input[name="${brickFieldName}"]`)).map(el => String(el.value));
+            return Array.from(brickChips.querySelectorAll(`input[name="${cssEscape(brickFieldName)}"]`)).map(el => String(el.value));
         }
 
         function setSpinner(spinner, icon, loading) {
@@ -86,6 +100,7 @@
                 </button>
             `;
             areaChips.appendChild(chip);
+            syncClearButtons();
             if (!silent) {
                 if (brickDropdown && !brickDropdown.classList.contains('hidden')) {
                     fetchAndRenderBricks();
@@ -99,8 +114,9 @@
             const chip = areaChips && areaChips.querySelector(`[data-area-id="${id}"]`);
             if (chip) chip.remove();
             if (brickChips) {
-                brickChips.querySelectorAll(`[data-parent-id="${id}"]`).forEach(b => b.remove());
+                brickChips.querySelectorAll(`[data-parent-id="${cssEscape(id)}"]`).forEach(b => b.remove());
             }
+            syncClearButtons();
             if (!silent) {
                 if (areaDropdown && !areaDropdown.classList.contains('hidden')) {
                     fetchAndRenderAreas();
@@ -127,13 +143,15 @@
                 </button>
             `;
             brickChips.appendChild(chip);
+            syncClearButtons();
             if (!silent) notifyChange();
         }
 
         function removeBrickChip(id, silent) {
             id = String(id);
-            const chip = brickChips && brickChips.querySelector(`[data-brick-id="${id}"]`);
+            const chip = brickChips && brickChips.querySelector(`[data-brick-id="${cssEscape(id)}"]`);
             if (chip) chip.remove();
+            syncClearButtons();
             if (!silent) {
                 if (brickDropdown && !brickDropdown.classList.contains('hidden')) {
                     fetchAndRenderBricks();
@@ -364,6 +382,28 @@
                 if (btn) removeBrickChip(btn.getAttribute('data-remove-brick'));
             });
         }
+        if (areaClearBtn) {
+            areaClearBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (areaChips) areaChips.innerHTML = '';
+                if (brickChips) brickChips.innerHTML = '';
+                if (areaInput) areaInput.value = '';
+                syncClearButtons();
+                notifyChange();
+            });
+        }
+        if (brickClearBtn) {
+            brickClearBtn.addEventListener('click', (e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (brickChips) brickChips.innerHTML = '';
+                if (brickInput) brickInput.value = '';
+                syncClearButtons();
+                notifyChange();
+            });
+        }
+        syncClearButtons();
 
         document.addEventListener('click', (e) => {
             if (areaContainer && !areaContainer.contains(e.target) && areaDropdown) {

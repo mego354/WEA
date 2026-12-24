@@ -40,33 +40,26 @@
                 {% endif %}
             </div>
 
-            <!-- Compact Filter Bar -->
-            <form method="GET" class="flex flex-wrap items-center gap-2 text-xs">
+            <!-- Compact Multi-Select Filter Bar -->
+            <form method="GET" class="flex flex-wrap items-end gap-2 text-xs">
                 <input type="hidden" name="tab" value="visits">
-                <select name="v_status" class="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700">
-                    <option value="">كل الحالات</option>
-                    <option value="finished" {% if visit_filters.status == 'finished' %}selected{% endif %}>منتهية</option>
-                    <option value="started" {% if visit_filters.status == 'started' %}selected{% endif %}>جارية</option>
-                    <option value="planned" {% if visit_filters.status == 'planned' %}selected{% endif %}>مخططة</option>
-                    <option value="cancelled" {% if visit_filters.status == 'cancelled' %}selected{% endif %}>ملغاة</option>
-                </select>
-                <select name="v_approval" class="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700">
-                    <option value="">كل الاعتمادات</option>
-                    <option value="approved" {% if visit_filters.approval_status == 'approved' %}selected{% endif %}>معتمدة</option>
-                    <option value="pending" {% if visit_filters.approval_status == 'pending' %}selected{% endif %}>قيد الاعتماد</option>
-                    <option value="disapproved" {% if visit_filters.approval_status == 'disapproved' %}selected{% endif %}>مرفوضة</option>
-                </select>
-                <select name="v_outcome" class="px-2.5 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700">
-                    <option value="">كل النتائج</option>
-                    <option value="counted" {% if visit_filters.outcome == 'counted' %}selected{% endif %}>ناجحة</option>
-                    <option value="unsuccessful" {% if visit_filters.outcome == 'unsuccessful' %}selected{% endif %}>غير ناجحة</option>
-                    <option value="unknown" {% if visit_filters.outcome == 'unknown' %}selected{% endif %}>مكتملة</option>
-                </select>
-                <input type="date" name="v_date_from" value="{{ visit_filters.date_from }}" class="px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700" title="من تاريخ">
-                <input type="date" name="v_date_to" value="{{ visit_filters.date_to }}" class="px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs text-slate-700" title="إلى تاريخ">
-                <button type="submit" class="px-3 py-1.5 bg-[#27bebe] hover:bg-[#209e9e] text-white font-bold rounded-lg transition-colors">تصفية</button>
-                {% if visit_filters.status or visit_filters.approval_status or visit_filters.outcome or visit_filters.date_from or visit_filters.date_to %}
-                <a href="?tab=visits" class="px-2.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-lg">إلغاء</a>
+                <div class="w-44">
+                    {% make_choice_options "finished:منتهية,started:جارية,planned:مخططة,cancelled:ملغاة" visit_filters.statuses as v_st_ms %}
+                    {% include 'components/choice_multiselect.html' with component_id='cd_v_status' field_name='v_status' label='الحالة' options=v_st_ms.options selected_items=v_st_ms.selected_items selected_values=visit_filters.statuses placeholder='كل الحالات...' %}
+                </div>
+                <div class="w-44">
+                    {% make_choice_options "approved:معتمدة,pending:قيد الاعتماد,disapproved:مرفوضة" visit_filters.approval_statuses as v_ap_ms %}
+                    {% include 'components/choice_multiselect.html' with component_id='cd_v_approval' field_name='v_approval' label='الاعتماد' options=v_ap_ms.options selected_items=v_ap_ms.selected_items selected_values=visit_filters.approval_statuses placeholder='كل الاعتمادات...' %}
+                </div>
+                <div class="w-44">
+                    {% make_choice_options "counted:ناجحة,unsuccessful:غير ناجحة,unknown:مكتملة" visit_filters.outcomes as v_out_ms %}
+                    {% include 'components/choice_multiselect.html' with component_id='cd_v_outcome' field_name='v_outcome' label='النتيجة' options=v_out_ms.options selected_items=v_out_ms.selected_items selected_values=visit_filters.outcomes placeholder='كل النتائج...' %}
+                </div>
+                <input type="date" name="v_date_from" value="{{ visit_filters.date_from }}" class="px-2 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 min-h-[38px]" title="من تاريخ">
+                <input type="date" name="v_date_to" value="{{ visit_filters.date_to }}" class="px-2 py-2 bg-white border border-slate-200 rounded-lg text-xs text-slate-700 min-h-[38px]" title="إلى تاريخ">
+                <button type="submit" class="px-3 py-2 bg-[#27bebe] hover:bg-[#209e9e] text-white font-bold rounded-lg transition-colors min-h-[38px]">تصفية</button>
+                {% if visit_filters.statuses or visit_filters.approval_statuses or visit_filters.outcomes or visit_filters.date_from or visit_filters.date_to %}
+                <a href="?tab=visits" class="px-2.5 py-2 bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold rounded-lg min-h-[38px] inline-flex items-center">إلغاء</a>
                 {% endif %}
             </form>
         </div>

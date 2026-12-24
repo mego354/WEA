@@ -305,9 +305,15 @@
   {% elif tab == 'attendance' or tab == 'meetings' %}
   <div class="space-y-4">
     <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
-      <div class="p-3 font-bold text-xs border-b bg-slate-50/70 flex items-center justify-between gap-2">
+      <div class="p-3 font-bold text-xs border-b bg-slate-50/70 flex flex-wrap items-center justify-between gap-2">
         <span>سجل الحضور والانصراف (مع لقطة الفرع وحالة GPS)</span>
-        <a href="{% url 'hr_attendance_list' %}?employee={{ emp.pk }}" class="text-brand-600 hover:underline text-[11px]">عرض الكل &larr;</a>
+        <div class="flex items-center gap-2">
+          {% if emp.user_id == request.user.id %}
+          <a href="{% url 'hr_attendance_list' %}" class="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold">تسجيل الحضور / الانصراف</a>
+          <a href="{% url 'hr_meetings_list' %}" class="px-2.5 py-1 rounded-lg bg-sky-50 text-sky-700 border border-sky-200 hover:bg-sky-100 text-[11px] font-bold">الاجتماعات</a>
+          {% endif %}
+          <a href="{% url 'hr_attendance_list' %}?employee={{ emp.pk }}" class="text-brand-600 hover:underline text-[11px]">عرض الكل &larr;</a>
+        </div>
       </div>
       <div class="hidden md:block overflow-x-auto">
       <table class="w-full text-right text-xs">
@@ -370,15 +376,26 @@
     <div class="bg-white rounded-2xl border border-amber-200/80 overflow-x-auto">
       <div class="p-3 font-bold text-xs border-b bg-amber-50/60 text-amber-900">طلبات استثناء الحضور (GPS)</div>
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الرقم</th><th class="p-2.5">التاريخ</th><th class="p-2.5">النوع</th><th class="p-2.5">السبب</th><th class="p-2.5">الحالة</th><th class="p-2.5">إجراء</th></tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الرقم</th><th class="p-2.5">التاريخ</th><th class="p-2.5">النوع</th><th class="p-2.5">سبب الموظف</th><th class="p-2.5">الحالة</th><th class="p-2.5">قرار الإدارة / سبب الرفض</th><th class="p-2.5">إجراء</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for ex in attendance_exceptions %}
           <tr>
             <td class="p-2.5 font-mono font-bold">{{ ex.request_number }}</td>
             <td class="p-2.5 font-mono">{{ ex.work_date }}</td>
             <td class="p-2.5">{{ ex.get_action_type_display }}</td>
-            <td class="p-2.5 text-slate-600">{{ ex.employee_reason|default:'-' }}</td>
+            <td class="p-2.5 text-slate-600">
+              <div>{{ ex.employee_reason|default:'-' }}</div>
+              {% if ex.failure_code %}<div class="text-[10px] text-slate-400">{{ ex.get_failure_code_display }}</div>{% endif %}
+            </td>
             <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if ex.status == 'approved' %}bg-emerald-50 text-emerald-700{% elif ex.status == 'pending' %}bg-amber-50 text-amber-700{% else %}bg-rose-50 text-rose-700{% endif %}">{{ ex.get_status_display }}</span></td>
+            <td class="p-2.5 text-xs">
+              {% if ex.manager_reason %}
+                <div class="font-bold {% if ex.status == 'rejected' %}text-rose-700{% else %}text-slate-700{% endif %}">{{ ex.manager_reason }}</div>
+                {% if ex.reviewed_by %}<div class="text-[10px] text-slate-400">{{ ex.reviewed_by.name|default:ex.reviewed_by.username }}{% if ex.reviewed_at %} &bull; {{ ex.reviewed_at|date:'Y-m-d H:i' }}{% endif %}</div>{% endif %}
+              {% else %}
+                <span class="text-slate-400">—</span>
+              {% endif %}
+            </td>
             <td class="p-2.5 whitespace-nowrap">
               <div class="flex flex-wrap items-center gap-1">
                 {% if ex.can_approve_row %}
@@ -409,10 +426,21 @@
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <div class="p-3 font-bold text-xs border-b bg-slate-50/70">سجل الاجتماعات</div>
       <table class="w-full text-right text-xs">
-        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الاجتماع</th><th class="p-2.5">التاريخ</th><th class="p-2.5">الحالة</th><th class="p-2.5">الحضور</th></tr></thead>
+        <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الاجتماع</th><th class="p-2.5">التاريخ</th><th class="p-2.5">الحالة</th><th class="p-2.5">الحضور</th><th class="p-2.5">الملاحظات / السبب</th><th class="p-2.5">إجراء</th></tr></thead>
         <tbody class="divide-y divide-slate-100">
           {% for ma in meeting_attendances %}
-          <tr><td class="p-2.5 font-bold"><a href="{% url 'hr_meeting_detail' ma.meeting_id %}" class="text-brand-700 hover:underline">{{ ma.meeting.title }}</a></td><td class="p-2.5 font-mono">{{ ma.meeting.meeting_date }}</td><td class="p-2.5">{{ ma.get_status_display }}</td><td class="p-2.5 font-mono">{{ ma.checked_in_at|date:'H:i'|default:'-' }}</td></tr>
+          <tr>
+            <td class="p-2.5 font-bold"><a href="{% url 'hr_meeting_detail' ma.meeting_id %}" class="text-brand-700 hover:underline">{{ ma.meeting.title }}</a></td>
+            <td class="p-2.5 font-mono">{{ ma.meeting.meeting_date }}</td>
+            <td class="p-2.5"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if ma.status == 'present' %}bg-emerald-50 text-emerald-700{% elif ma.status == 'late' %}bg-amber-50 text-amber-700{% elif ma.status == 'absent' %}bg-rose-50 text-rose-700{% elif ma.status == 'excused' %}bg-sky-50 text-sky-700{% else %}bg-slate-100 text-slate-600{% endif %}">{{ ma.get_status_display }}</span></td>
+            <td class="p-2.5 font-mono">{{ ma.checked_in_at|date:'H:i'|default:'-' }}</td>
+            <td class="p-2.5 text-[11px] text-slate-600">
+              {% if ma.override_reason %}<span class="font-bold text-rose-700">{{ ma.override_reason }}</span>{% elif ma.notes %}{{ ma.notes }}{% else %}<span class="text-slate-400">—</span>{% endif %}
+            </td>
+            <td class="p-2.5">
+              <a href="{% url 'hr_meeting_detail' ma.meeting_id %}#attendance-card" class="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 hover:bg-brand-100 font-bold text-[11px]">{% if ma.status == 'invited' and ma.meeting.status != 'cancelled' %}تسجيل الحضور{% else %}عرض{% endif %}</a>
+            </td>
+          </tr>
           {% endfor %}
         </tbody>
       </table>
@@ -558,6 +586,16 @@
                   {% if adv.can_reverse_row %}
                   <button type="button" onclick="openEmpAdvReverseModal('{% url 'hr_advance_reverse' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}')" class="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">عكس</button>
                   {% endif %}
+                  {% if adv.can_reverse_repayment_row and adv.latest_repay_tx %}
+                  <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} ج.م للسلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد العكس', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">عكس سداد</button>
+                  {% endif %}
+                  {% if adv.can_delete_row %}
+                    {% if adv.status in 'pending,approved,rejected,cancelled' %}
+                    <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_delete' adv.pk %}', title: 'حذف السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد حذف السلفة ({{ adv.advance_number|escapejs }}) نهائياً؟', submitText: 'حذف السلفة', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2 py-0.5 rounded bg-rose-600 text-white text-[11px] font-bold">حذف</button>
+                    {% else %}
+                    <button type="button" onclick="openEmpAdvDeleteModal('{% url 'hr_advance_delete' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}', '{{ adv.repaid_amount|floatformat:2 }}')" class="px-2 py-0.5 rounded bg-rose-600 text-white text-[11px] font-bold">حذف</button>
+                    {% endif %}
+                  {% endif %}
                 </div>
               </td>
             </tr>
@@ -587,6 +625,14 @@
               {% if adv.can_repay_row %}<button type="button" onclick="openEmpAdvRepayModal('{% url 'hr_advance_repay' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.remaining_amount|stringformat:'.2f' }}')" class="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[11px] font-bold">سداد</button>{% endif %}
               {% if adv.can_cancel_row %}<button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 text-[11px] font-bold">إلغاء</button>{% endif %}
               {% if adv.can_reverse_row %}<button type="button" onclick="openEmpAdvReverseModal('{% url 'hr_advance_reverse' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">عكس</button>{% endif %}
+              {% if adv.can_reverse_repayment_row and adv.latest_repay_tx %}<button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} ج.م للسلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد العكس', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">عكس سداد</button>{% endif %}
+              {% if adv.can_delete_row %}
+                {% if adv.status in 'pending,approved,rejected,cancelled' %}
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_delete' adv.pk %}', title: 'حذف السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد حذف السلفة ({{ adv.advance_number|escapejs }}) نهائياً؟', submitText: 'حذف السلفة', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold">حذف</button>
+                {% else %}
+                <button type="button" onclick="openEmpAdvDeleteModal('{% url 'hr_advance_delete' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}', '{{ adv.repaid_amount|floatformat:2 }}')" class="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold">حذف</button>
+                {% endif %}
+              {% endif %}
             </div>
           </div>
           {% empty %}<div class="p-4 text-center text-xs text-slate-400">لا توجد سلف</div>{% endfor %}
@@ -1348,7 +1394,29 @@ function openEmpAttCorrectModal(actionUrl, workDate, ci, co, statusVal) {
 </div>
 {% endif %}
 
+<div id="empAdvDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-3 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2"><h3 id="empAdvDeleteTitle" class="font-extrabold text-sm text-rose-700">حذف السلفة</h3><button type="button" onclick="document.getElementById('empAdvDeleteModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button></div>
+    <p id="empAdvDeleteHint" class="text-slate-600 leading-relaxed"></p>
+    <form method="post" id="empAdvDeleteForm" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'hr_employee_detail' emp.pk %}?tab=financials">
+      <div><label class="mat-like-label">سبب الحذف <span class="text-rose-500">*</span></label><input type="text" name="reason" id="empAdvDeleteReason" required placeholder="اذكر سبب حذف السلفة..." class="mat-like-control"></div>
+      <div class="flex justify-end gap-2"><button type="button" onclick="document.getElementById('empAdvDeleteModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button><button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 text-white font-bold">تأكيد الحذف النهائي</button></div>
+    </form>
+  </div>
+</div>
+
 <script>
+function openEmpAdvDeleteModal(actionUrl, advNum, amt, repaid) {
+  var f = document.getElementById('empAdvDeleteForm');
+  if (!f) return;
+  f.action = actionUrl;
+  document.getElementById('empAdvDeleteTitle').textContent = 'حذف السلفة ' + advNum;
+  document.getElementById('empAdvDeleteHint').textContent = 'سيتم حذف السلفة (' + advNum + ') بقيمة ' + amt + ' ج.م (المسدد: ' + repaid + ' ج.م) وعكس كافة حركات الخزينة والقيود المحاسبية المرتبطة تلقائياً.';
+  document.getElementById('empAdvDeleteReason').value = '';
+  document.getElementById('empAdvDeleteModal').classList.remove('hidden');
+}
 function openEditFutureScheduleModal(actionUrl, schedId, effDate, reason) {
   var f = document.getElementById('editFutureScheduleForm');
   if (!f) return;

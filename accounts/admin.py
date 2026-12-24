@@ -143,11 +143,85 @@ class RoleAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
     @admin.action(description="تفعيل الأدوار المحددة")
     def activate_roles(self, request, queryset):
-        queryset.update(is_active=True)
+        from .services import AuditLogService
+        targets = list(queryset.filter(is_active=False))
+        if targets:
+            queryset.filter(pk__in=[r.pk for r in targets]).update(is_active=True)
+            for r in targets:
+                AuditLogService.log(
+                    action_type='ROLE_UPDATED',
+                    module='accounts',
+                    actor=request.user,
+                    target_role=r,
+                    record_id=str(r.pk),
+                    record_name=r.display_name,
+                    previous_values={'is_active': False},
+                    new_values={'is_active': True},
+                    description=f"تفعيل دور ({r.display_name}) من لوحة الإدارة",
+                    request=request,
+                )
 
     @admin.action(description="تعطيل الأدوار المحددة")
     def deactivate_roles(self, request, queryset):
-        queryset.filter(is_system=False).update(is_active=False)
+        from .services import AuditLogService
+        targets = list(queryset.filter(is_system=False, is_super=False, is_active=True).exclude(name__iexact='superadmin'))
+        if targets:
+            queryset.filter(pk__in=[r.pk for r in targets]).update(is_active=False)
+            for r in targets:
+                AuditLogService.log(
+                    action_type='ROLE_UPDATED',
+                    module='accounts',
+                    actor=request.user,
+                    target_role=r,
+                    record_id=str(r.pk),
+                    record_name=r.display_name,
+                    previous_values={'is_active': True},
+                    new_values={'is_active': False},
+                    description=f"تعطيل دور ({r.display_name}) من لوحة الإدارة",
+                    request=request,
+                )
+
+    def save_model(self, request, obj, form, change):
+        from .services import AuditLogService
+        tracked_fields = (
+            'display_name', 'is_active', 'is_super',
+            'is_area_manager', 'is_sub_area_manager', 'is_rep', 'can_hold_vault',
+        )
+        prev_snapshot = None
+        if change and obj.pk:
+            prev_snapshot = Role.objects.filter(pk=obj.pk).values(*tracked_fields).first()
+            if prev_snapshot and ((obj.name or '').lower() == 'superadmin' or prev_snapshot.get('is_super')):
+                obj.is_active = True
+                obj.is_super = True
+        super().save_model(request, obj, form, change)
+        if request.user and getattr(request.user, 'role_id', None) == obj.pk:
+            request.user.clear_perm_cache()
+        new_snapshot = {f: getattr(obj, f) for f in tracked_fields}
+        if not change:
+            AuditLogService.log(
+                action_type='ROLE_CREATED',
+                module='accounts',
+                actor=request.user,
+                target_role=obj,
+                record_id=str(obj.pk),
+                record_name=obj.display_name,
+                new_values=new_snapshot,
+                description=f"إنشاء دور ({obj.display_name}) من لوحة الإدارة",
+                request=request,
+            )
+        elif prev_snapshot and prev_snapshot != new_snapshot:
+            AuditLogService.log(
+                action_type='ROLE_UPDATED',
+                module='accounts',
+                actor=request.user,
+                target_role=obj,
+                record_id=str(obj.pk),
+                record_name=obj.display_name,
+                previous_values=prev_snapshot,
+                new_values=new_snapshot,
+                description=f"تحديث دور ({obj.display_name}) من لوحة الإدارة (is_rep={obj.is_rep}, is_active={obj.is_active})",
+                request=request,
+            )
 
 
 @admin.register(User)

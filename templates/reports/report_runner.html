@@ -137,31 +137,13 @@
                     </select>
                 </div>
                 {% endif %}
-            </div>
-
-            {% if 'account_groups' in enabled_filter_keys and group_choices %}
-            <div class="pt-2 border-t border-slate-100 space-y-2">
-                <input type="hidden" name="groups_selective" value="1">
-                <div class="flex items-center justify-between text-[11px] font-bold">
-                    <span class="text-slate-600">مجموعات أنواع الحسابات:</span>
-                    <div class="flex items-center gap-2">
-                        <button type="button" onclick="toggleRepGroups(true)" class="text-[#27bebe] hover:underline">تحديد الكل</button>
-                        <span class="text-slate-300">|</span>
-                        <button type="button" onclick="toggleRepGroups(false)" class="text-slate-500 hover:text-rose-600">إلغاء الكل</button>
-                    </div>
+                {% if 'account_groups' in enabled_filter_keys and group_options %}
+                <div>
+                    <input type="hidden" name="groups_selective" value="1">
+                    {% include 'components/choice_multiselect.html' with component_id='rep_runner_groups' field_name='export_groups' label='مجموعات أنواع الحسابات' placeholder='اختر مجموعة أو أكثر...' options=group_options selected_items=selected_group_items selected_values=selected_group_keys %}
                 </div>
-                <div class="flex flex-wrap gap-2">
-                    {% for g in group_choices %}
-                    <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-50 border border-slate-200 hover:border-[#27bebe] cursor-pointer text-xs font-bold text-slate-700">
-                        <input type="checkbox" name="export_groups" value="{{ g.key }}"
-                               {% if g.key in selected_group_keys %}checked{% endif %}
-                               class="rep-grp-cb w-3.5 h-3.5 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
-                        <span>{{ g.name }}</span>
-                    </label>
-                    {% endfor %}
-                </div>
+                {% endif %}
             </div>
-            {% endif %}
 
             <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
                 <button type="submit" class="px-5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px]">

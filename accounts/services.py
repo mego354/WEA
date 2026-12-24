@@ -29,7 +29,10 @@ def is_representative(user) -> bool:
         return False
     name_l = (role.name or '').lower()
     disp_l = (role.display_name or '').lower()
-    if any(k in name_l or k in disp_l for k in ['manager', 'director', 'supervisor', 'مدير', 'مشرف', 'رئيس']):
+    if any(k in name_l or k in disp_l for k in [
+        'manager', 'director', 'supervisor', 'مدير', 'مشرف', 'رئيس',
+        'accountant', 'bookkeeper', 'محاسب', 'حسابات',
+    ]):
         return False
     if role.is_rep:
         return True

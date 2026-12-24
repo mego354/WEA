@@ -149,7 +149,12 @@ class PublicHolidayAdmin(SafeCascadeAdminMixin, admin.ModelAdmin):
 
 @admin.register(LeaveType)
 class LeaveTypeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
-    list_display = ('code', 'name', 'is_paid', 'default_annual_quota', 'requires_attachment', 'allow_carry_over', 'is_active')
+    list_display = (
+        'code', 'name', 'is_paid', 'paid_percentage', 'default_annual_quota',
+        'accrual_mode', 'allow_half_day', 'min_notice_days', 'allow_negative_balance',
+        'requires_attachment', 'allow_carry_over', 'is_active',
+    )
+    list_filter = ('is_active', 'is_paid', 'accrual_mode', 'allow_half_day', 'allow_negative_balance')
 
 
 @admin.register(LeaveBalance)
@@ -161,10 +166,10 @@ class LeaveBalanceAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 @admin.register(LeaveRequest)
 class LeaveRequestAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
-    list_display = ('request_number', 'employee', 'leave_type', 'start_date', 'end_date', 'is_half_day', 'days_count', 'status')
-    list_filter = ('status', 'leave_type', 'is_half_day')
-    search_fields = ('request_number', 'employee__employee_code', 'employee__full_name', 'reason')
-    readonly_fields = ('request_number', 'status', 'days_count', 'approved_by', 'approved_at', 'created_at')
+    list_display = ('request_number', 'employee', 'leave_type', 'start_date', 'end_date', 'is_half_day', 'days_count', 'status', 'override_used')
+    list_filter = ('status', 'leave_type', 'is_half_day', 'override_used')
+    search_fields = ('request_number', 'employee__employee_code', 'employee__full_name', 'reason', 'override_reason')
+    readonly_fields = ('request_number', 'status', 'days_count', 'approved_by', 'approved_at', 'policy_snapshot', 'override_used', 'override_reason', 'created_at')
 
     def get_readonly_fields(self, request, obj=None):
         base = list(super().get_readonly_fields(request, obj))
@@ -223,9 +228,31 @@ class AttendanceCorrectionLogAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 
 @admin.register(EmployeeAdvance)
-class EmployeeAdvanceAdmin(ImmutableAdminMixin, admin.ModelAdmin):
-    list_display = ('advance_number', 'employee', 'amount', 'installments_count', 'remaining_amount', 'status')
-    list_filter = ('status',)
+class EmployeeAdvanceAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
+    list_display = ('advance_number', 'employee', 'amount', 'repaid_amount', 'remaining_amount', 'installments_count', 'payout_mode', 'status')
+    list_filter = ('status', 'payout_mode')
+    search_fields = ('advance_number', 'employee__employee_code', 'employee__full_name')
+    readonly_fields = (
+        'advance_number', 'employee', 'amount', 'repaid_amount', 'remaining_amount',
+        'monthly_installment', 'payout_mode', 'vault', 'vault_transaction',
+        'journal_entry', 'status', 'approved_by', 'approved_at', 'disbursed_at',
+        'rejected_by', 'rejected_at', 'cancelled_by', 'cancelled_at', 'created_by', 'created_at',
+    )
+
+    def has_add_permission(self, request):
+        return False
+
+    def perform_service_delete(self, request, obj):
+        from accounts.permissions import has_explicit_role_permission
+        from hr.payroll_service import EmployeeAdvanceService
+        can_exceed = has_explicit_role_permission(request.user, 'treasury:payments/allow_vault_balance_exceeding')
+        EmployeeAdvanceService.delete_advance(
+            obj,
+            actor=request.user,
+            reason='حذف من لوحة الإدارة',
+            allow_negative_vault_balance=can_exceed,
+            request=request,
+        )
 
 
 @admin.register(EmployeeAdvanceInstallment)
@@ -249,7 +276,7 @@ class PayrollRunAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
 
     def perform_service_delete(self, request, obj):
         from hr.payroll_service import PayrollService
-        PayrollService.delete_draft_run(obj, actor=request.user, reason='حذف مسودة من لوحة الإدارة', request=request)
+        PayrollService.delete_payroll_run(obj, actor=request.user, reason='حذف من لوحة الإدارة', request=request)
 
 
 @admin.register(PayrollEntry)
@@ -355,9 +382,9 @@ class MeetingAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
 
 @admin.register(MeetingAttendance)
 class MeetingAttendanceAdmin(ImmutableAdminMixin, admin.ModelAdmin):
-    list_display = ('meeting', 'employee', 'status', 'checked_in_at', 'late_minutes', 'gps_verification_status', 'is_manual_override')
+    list_display = ('meeting', 'employee', 'status', 'checked_in_at', 'late_minutes', 'gps_verification_status', 'is_manual_override', 'override_reason')
     list_filter = ('status', 'gps_verification_status', 'is_manual_override')
-    search_fields = ('meeting__meeting_number', 'meeting__title', 'employee__employee_code', 'employee__full_name')
+    search_fields = ('meeting__meeting_number', 'meeting__title', 'employee__employee_code', 'employee__full_name', 'override_reason')
 
 
 @admin.register(MeetingAttendanceLog)

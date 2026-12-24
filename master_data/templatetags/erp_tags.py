@@ -71,39 +71,105 @@ def url_set_param(context, param_name, value):
     return f"?{encoded}" if encoded else "?"
 
 
+@register.simple_tag
+def make_choice_options(choices, selected_values=None):
+    """
+    Converts a list of strings, (value, label) tuples, {'value','label'} dicts,
+    or a compact string spec `"val1:Label 1,val2:Label 2"` into
+    {'options': [...], 'selected_items': [...]} for `components/choice_multiselect.html`.
+    """
+    sel_list = []
+    if selected_values:
+        if isinstance(selected_values, str):
+            sel_list = [p.strip() for p in selected_values.split(',') if p.strip()]
+        else:
+            sel_list = [str(v) for v in selected_values if v not in (None, '')]
+    sel_set = set(sel_list)
+    options = []
+    label_map = {}
+    if isinstance(choices, str):
+        parsed_choices = []
+        for entry in choices.split(','):
+            entry = entry.strip()
+            if not entry:
+                continue
+            if ':' in entry:
+                k, lbl = entry.split(':', 1)
+                parsed_choices.append((k.strip(), lbl.strip()))
+            else:
+                parsed_choices.append((entry, entry))
+        choices_iter = parsed_choices
+    else:
+        choices_iter = choices or []
+    for ch in choices_iter:
+        if isinstance(ch, dict):
+            val = str(ch.get('value', ''))
+            lbl = str(ch.get('label', val))
+        elif isinstance(ch, (list, tuple)) and len(ch) >= 2:
+            val = str(ch[0])
+            lbl = str(ch[1])
+        else:
+            val = str(ch)
+            lbl = val
+        if val:
+            options.append({'value': val, 'label': lbl})
+            label_map[val] = lbl
+    selected_items = [{'value': v, 'label': label_map.get(v, v)} for v in sel_list if v in sel_set]
+    return {'options': options, 'selected_items': selected_items}
+
+
 @register.simple_tag(takes_context=True)
 def url_remove_param(context, param_name, value=None, **kwargs):
     """
-    Safely remove a dynamic parameter (or a single value from a multi-value parameter)
-    by name while preserving other parameters.
-    Usage:
-        <a href="{% url_remove_param filter.param value=filter.remove_value page=1 %}">إزالة</a>
+    Safely remove a dynamic parameter (or a single value from a multi-value parameter,
+    supporting repeated, comma-separated, and bracketed `[]` query formats)
+    while preserving other parameters and clearing companion date/alias params cleanly.
     """
     request = context.get('request')
     if not request:
         return "?"
     dict_ = request.GET.copy()
-    if param_name and param_name in dict_:
+    alias_groups = {
+        'main_area': ('main_area', 'main_area[]', 'area_id', 'area_id[]', 'governorate'),
+        'area_id': ('area_id', 'area_id[]', 'main_area', 'main_area[]', 'governorate'),
+        'brick': ('brick', 'brick[]', 'brick_id', 'brick_id[]', 'area', 'area[]'),
+        'brick_id': ('brick_id', 'brick_id[]', 'brick', 'brick[]', 'area', 'area[]'),
+        'area': ('area', 'area[]', 'brick', 'brick[]', 'brick_id', 'brick_id[]'),
+        'responsible_user': ('responsible_user', 'responsible_user[]', 'user_id', 'user_id[]'),
+        'user_id': ('user_id', 'user_id[]', 'responsible_user', 'responsible_user[]'),
+        'customer': ('customer', 'customer[]', 'customer_id', 'customer_id[]'),
+        'supplier': ('supplier', 'supplier[]', 'vendor_id', 'vendor_id[]'),
+    }
+    target_keys = list(alias_groups.get(param_name, (param_name, f"{param_name}[]"))) if param_name else []
+
+    if param_name:
         if value is not None and value != '':
-            target = str(value)
-            remaining = [v for v in dict_.getlist(param_name) if v != target]
-            if remaining:
-                dict_.setlist(param_name, remaining)
-            else:
-                del dict_[param_name]
+            target = str(value).strip()
+            for k in target_keys:
+                if k not in dict_:
+                    continue
+                expanded = []
+                for raw in dict_.getlist(k):
+                    for part in str(raw).split(','):
+                        p = part.strip()
+                        if p and p != target:
+                            expanded.append(p)
+                if expanded:
+                    dict_.setlist(k, expanded)
+                else:
+                    del dict_[k]
         else:
-            del dict_[param_name]
+            for k in target_keys:
+                dict_.pop(k, None)
             # Removing a date preset chip must also clear companion start/end date params
-            # so resolve_date_range does not fall back to `custom` with the old bounds.
             if param_name in ('preset', 'period'):
                 for dp in ('start_date', 'end_date', 'date_from', 'date_to'):
                     dict_.pop(dp, None)
             elif param_name in ('start_date', 'end_date', 'date_from', 'date_to'):
-                has_any_date = any(dict_.get(dp) for dp in ('start_date', 'end_date', 'date_from', 'date_to'))
-                if not has_any_date:
-                    for pp in ('preset', 'period'):
-                        if dict_.get(pp) == 'custom':
-                            dict_.pop(pp, None)
+                # Always clear any preset/period when removing explicit date bounds so
+                # resolve_date_range does not snap back to the old preset range.
+                for pp in ('preset', 'period'):
+                    dict_.pop(pp, None)
     for key, val in kwargs.items():
         if val is None or val == '':
             if key in dict_:

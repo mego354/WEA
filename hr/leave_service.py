@@ -571,6 +571,414 @@ class LeaveService:
         return leave_type.deducts_from_parent_type or leave_type
 
     @classmethod
+    def format_weekend_days_ar(cls, hr_cfg: Optional[HRSettings] = None) -> str:
+        """Human-readable Arabic names for configured HRSettings.weekend_days."""
+        if hr_cfg is None:
+            hr_cfg = HRSettings.get_settings()
+        day_names = {6: 'الأحد', 0: 'الإثنين', 1: 'الثلاثاء', 2: 'الأربعاء', 3: 'الخميس', 4: 'الجمعة', 5: 'السبت'}
+        days = hr_cfg.weekend_days if isinstance(hr_cfg.weekend_days, list) else [4, 5]
+        order = [4, 5, 6, 0, 1, 2, 3]
+        labels = [day_names[d] for d in order if d in days]
+        return ' و'.join(labels) if len(labels) == 2 else '، '.join(labels)
+
+    @classmethod
+    def get_effective_paid_percentage(cls, lr: LeaveRequest) -> Decimal:
+        """
+        Authoritative paid percentage for a LeaveRequest.
+        Freezes on `lr.policy_snapshot` when captured so future LeaveType edits never
+        retroactively alter historical payroll deductions; falls back cleanly for legacy rows.
+        """
+        snap = lr.policy_snapshot if isinstance(getattr(lr, 'policy_snapshot', None), dict) else {}
+        if 'paid_percentage' in snap:
+            if not snap.get('is_paid', True):
+                return Decimal('0.00')
+            try:
+                pct = Decimal(str(snap['paid_percentage']))
+                return max(Decimal('0.00'), min(Decimal('100.00'), pct))
+            except Exception:
+                pass
+        if not lr.leave_type.is_paid:
+            return Decimal('0.00')
+        pct = Decimal(str(getattr(lr.leave_type, 'paid_percentage', Decimal('100.00'))))
+        return max(Decimal('0.00'), min(Decimal('100.00'), pct))
+
+    @classmethod
+    def _build_policy_snapshot(cls, leave_type: LeaveType, hr_cfg: HRSettings) -> Dict:
+        eff_paid_pct = (
+            max(Decimal('0.00'), min(Decimal('100.00'), Decimal(str(leave_type.paid_percentage))))
+            if leave_type.is_paid else Decimal('0.00')
+        )
+        return {
+            'leave_type_code': leave_type.code,
+            'leave_type_name': leave_type.name,
+            'is_paid': bool(leave_type.is_paid),
+            'paid_percentage': str(eff_paid_pct),
+            'accrual_mode': leave_type.accrual_mode,
+            'counts_weekends_and_holidays': bool(leave_type.counts_weekends_and_holidays),
+            'allow_half_day': bool(leave_type.allow_half_day),
+            'min_days_per_request': str(leave_type.min_days_per_request) if leave_type.min_days_per_request is not None else None,
+            'max_consecutive_days': leave_type.max_consecutive_days,
+            'min_notice_days': int(leave_type.min_notice_days or 0),
+            'allow_backdated_requests': bool(leave_type.allow_backdated_requests),
+            'max_backdate_days': leave_type.max_backdate_days,
+            'max_future_booking_days': hr_cfg.max_future_booking_days,
+            'requires_attachment': bool(leave_type.requires_attachment),
+            'attachment_required_after_days': str(leave_type.attachment_required_after_days) if leave_type.attachment_required_after_days is not None else None,
+            'requires_reason': bool(leave_type.requires_reason),
+            'allow_negative_balance': bool(leave_type.allow_negative_balance),
+            'max_negative_balance_days': str(leave_type.max_negative_balance_days) if leave_type.max_negative_balance_days is not None else None,
+            'max_requests_per_year': leave_type.max_requests_per_year,
+            'min_service_months_to_use': int(leave_type.min_service_months_to_use or 0),
+            'max_occurrences_career': leave_type.max_occurrences_career,
+            'allow_self_leave_approval': bool(hr_cfg.allow_self_leave_approval),
+            'allow_complementary_half_day_overlap': bool(hr_cfg.allow_complementary_half_day_overlap),
+            'lock_paid_leaves_in_finalized_payroll': bool(hr_cfg.lock_paid_leaves_in_finalized_payroll),
+            'weekend_days': list(hr_cfg.weekend_days) if isinstance(hr_cfg.weekend_days, list) else [4, 5],
+            'captured_at': timezone.now().isoformat(),
+        }
+
+    @classmethod
+    def _compute_accrued_available(
+        cls,
+        *,
+        employee: Employee,
+        pool_lt: LeaveType,
+        year: int,
+        entitled_days: Decimal,
+        carried_over_days: Decimal,
+        adjustment_days: Decimal,
+        used_days: Decimal,
+        pending_days: Decimal,
+        as_of_date: date,
+        hr_cfg: HRSettings,
+    ) -> Tuple[Decimal, bool]:
+        """
+        Computes available balance respecting `LeaveType.accrual_mode`:
+        - `annual_grant`: full annual entitlement is available immediately.
+        - `monthly_prorated`: prorates `entitled_days` across elapsed months up to `as_of_date.month`
+          (historical past years always accrue 100%).
+        Returns `(available_days, is_monthly_prorated)`.
+        """
+        if getattr(pool_lt, 'accrual_mode', 'annual_grant') != 'monthly_prorated':
+            avail = entitled_days + carried_over_days + adjustment_days - used_days - pending_days
+            return avail.quantize(Decimal('0.1')), False
+
+        if as_of_date.year > year:
+            accrued_entitled = entitled_days
+        elif as_of_date.year < year:
+            accrued_entitled = Decimal('0.0')
+        else:
+            start_month = 1
+            if employee.hiring_date and employee.hiring_date.year == year:
+                start_month = employee.hiring_date.month
+            total_months = max(1, 13 - start_month)
+            elapsed_months = max(0, min(total_months, as_of_date.month - start_month + 1))
+            accrued_entitled = cls._round_days(
+                (entitled_days * Decimal(str(elapsed_months))) / Decimal(str(total_months)),
+                hr_cfg.proration_rounding or '0.5',
+            )
+            accrued_entitled = min(entitled_days, accrued_entitled)
+
+        avail = accrued_entitled + carried_over_days + adjustment_days - used_days - pending_days
+        return avail.quantize(Decimal('0.1')), True
+
+    @classmethod
+    def _evaluate_policy_rules(
+        cls,
+        *,
+        employee: Employee,
+        leave_type: LeaveType,
+        start_date: date,
+        end_date: date,
+        is_half_day: bool = False,
+        half_day_period: str = '',
+        reason: str = '',
+        has_attachment: bool = True,
+        check_attachment: bool = True,
+        check_reason: bool = True,
+        exclude_request_id: Optional[int] = None,
+        allow_inactive_leave_type_id: Optional[int] = None,
+        for_update: bool = False,
+        pending_self_days: Decimal = Decimal('0.0'),
+        reference_date: Optional[date] = None,
+    ) -> Dict:
+        """
+        Single source of truth for vacation policy evaluation (reused by preview, submit, edit, approve).
+        Separates:
+        - `hard_errors`: integrity / legal / accounting constraints that can NEVER be overridden.
+        - `soft_errors`: configurable HR policy restrictions that may be overridden ONLY with
+          `hr:leaves/override_rules` + `manage` scope + mandatory `override_reason`.
+        - `warnings`: informational notices (parent pool deduction, monthly accrual cap, negative balance).
+        """
+        hr_cfg = HRSettings.get_settings()
+        today = reference_date or timezone.localdate()
+        hard_errors = []
+        soft_errors = []
+        warnings = []
+
+        if not leave_type.is_active and leave_type.pk != allow_inactive_leave_type_id:
+            hard_errors.append(f"نوع الإجازة ({leave_type.name}) غير نشط حالياً ولا يمكن استخدامه.")
+        if employee.employment_status in ('dismissed', 'resigned'):
+            hard_errors.append("لا يمكن تقديم طلب إجازة لموظف منتهي خدمته.")
+        if end_date < start_date:
+            hard_errors.append("تاريخ النهاية يجب أن يكون بعد أو يساوي تاريخ البداية.")
+            return {
+                'hard_errors': hard_errors,
+                'soft_errors': soft_errors,
+                'warnings': warnings,
+                'days_count': Decimal('0.0'),
+                'requires_attachment_effective': bool(leave_type.requires_attachment),
+                'requires_reason_effective': bool(leave_type.requires_reason),
+                'allow_half_day': bool(leave_type.allow_half_day),
+                'paid_percentage': str(leave_type.paid_percentage if leave_type.is_paid else Decimal('0.00')),
+            }
+        if start_date.year != end_date.year:
+            hard_errors.append(
+                "لا يمكن أن يمتد طلب الإجازة الواحد عبر سنتين ميلاديتين مختلفتين. "
+                "يرجى إنشاء طلبين منفصلين (طلب حتى 31 ديسمبر وطلب يبدأ من 1 يناير)."
+            )
+        if is_half_day:
+            if not leave_type.allow_half_day:
+                soft_errors.append(f"نوع الإجازة ({leave_type.name}) لا يسمح بطلب إجازة نصف يوم.")
+            if start_date != end_date:
+                hard_errors.append("إجازة نصف اليوم مسموحة ليوم عمل واحد فقط (تاريخ البداية يساوي تاريخ النهاية).")
+            elif half_day_period not in ('first_half', 'second_half'):
+                hard_errors.append("يجب تحديد فترة نصف اليوم (النصف الأول أو النصف الثاني).")
+
+        if hard_errors and (start_date.year != end_date.year or (is_half_day and start_date != end_date)):
+            return {
+                'hard_errors': hard_errors,
+                'soft_errors': soft_errors,
+                'warnings': warnings,
+                'days_count': Decimal('0.0'),
+                'requires_attachment_effective': bool(leave_type.requires_attachment),
+                'requires_reason_effective': bool(leave_type.requires_reason),
+                'allow_half_day': bool(leave_type.allow_half_day),
+                'paid_percentage': str(leave_type.paid_percentage if leave_type.is_paid else Decimal('0.00')),
+            }
+
+        days_count = cls.calculate_working_days(
+            start_date, end_date, leave_type=leave_type, employee=employee, is_half_day=is_half_day
+        )
+        if days_count <= 0:
+            hard_errors.append("الفترة المختارة تقع بالكامل ضمن العطلات الأسبوعية أو الرسمية (0 أيام عمل).")
+
+        # Duration min/max rules (soft)
+        if leave_type.min_days_per_request is not None and days_count > 0 and days_count < leave_type.min_days_per_request:
+            soft_errors.append(
+                f"الحد الأدنى لمدة طلب إجازة ({leave_type.name}) هو {leave_type.min_days_per_request} يوم (المطلوب: {days_count} يوم)."
+            )
+        if leave_type.max_consecutive_days and days_count > leave_type.max_consecutive_days:
+            soft_errors.append(
+                f"الحد الأقصى المتصل لإجازة ({leave_type.name}) هو {leave_type.max_consecutive_days} أيام."
+            )
+
+        # Notice period, backdating & future booking horizon (soft)
+        delta_from_today = (start_date - today).days
+        if delta_from_today < 0:
+            days_back = abs(delta_from_today)
+            if not leave_type.allow_backdated_requests:
+                soft_errors.append(f"نوع الإجازة ({leave_type.name}) لا يسمح بتقديم طلبات بأثر رجعي (تاريخ سابق لليوم).")
+            elif leave_type.max_backdate_days is not None and days_back > leave_type.max_backdate_days:
+                soft_errors.append(
+                    f"الحد الأقصى لتقديم إجازة ({leave_type.name}) بأثر رجعي هو {leave_type.max_backdate_days} يوم (التأخير: {days_back} يوم)."
+                )
+        else:
+            if leave_type.min_notice_days and delta_from_today < leave_type.min_notice_days:
+                soft_errors.append(
+                    f"يتطلب نوع الإجازة ({leave_type.name}) إشعاراً مسبقاً لا يقل عن {leave_type.min_notice_days} يوم قبل تاريخ البداية."
+                )
+            if hr_cfg.max_future_booking_days is not None and delta_from_today > hr_cfg.max_future_booking_days:
+                soft_errors.append(
+                    f"لا يمكن التقديم المسبق للإجازة قبل أكثر من {hr_cfg.max_future_booking_days} يوماً من تاريخ البداية."
+                )
+
+        # Attachment & reason rules (soft)
+        att_threshold = leave_type.attachment_required_after_days
+        requires_att_eff = bool(
+            leave_type.requires_attachment
+            or (att_threshold is not None and days_count > att_threshold)
+        )
+        if check_attachment and requires_att_eff and not has_attachment:
+            if leave_type.requires_attachment:
+                soft_errors.append(f"نوع الإجازة ({leave_type.name}) يتطلب إرفاق مستند أو تقرير طبي.")
+            else:
+                soft_errors.append(
+                    f"إجازة ({leave_type.name}) التي تتجاوز {att_threshold} يوم تتطلب إرفاق مستند أو تقرير طبي."
+                )
+        elif not check_attachment and requires_att_eff:
+            if att_threshold is not None and not leave_type.requires_attachment:
+                warnings.append(f"تتجاوز المدة {att_threshold} يوم؛ يُلزم إرفاق مستند أو تقرير طبي عند التقديم.")
+
+        requires_reason_eff = bool(leave_type.requires_reason)
+        if check_reason and requires_reason_eff and not (reason or '').strip():
+            soft_errors.append(f"نوع الإجازة ({leave_type.name}) يتطلب كتابة سبب الإجازة.")
+
+        # Min service months (soft)
+        if leave_type.min_service_months_to_use:
+            svc_months = cls.get_service_months(employee, start_date)
+            if svc_months < leave_type.min_service_months_to_use:
+                soft_errors.append(
+                    f"يتطلب نوع الإجازة ({leave_type.name}) إتمام {leave_type.min_service_months_to_use} أشهر خدمة على الأقل (الحالي: {svc_months} شهر)."
+                )
+
+        # Max requests per year (soft)
+        if leave_type.max_requests_per_year:
+            yr_qs = LeaveRequest.objects.filter(
+                employee=employee,
+                leave_type=leave_type,
+                start_date__year=start_date.year,
+                status__in=('pending', 'approved'),
+            )
+            if for_update:
+                yr_qs = yr_qs.select_for_update()
+            if exclude_request_id:
+                yr_qs = yr_qs.exclude(pk=exclude_request_id)
+            if yr_qs.count() >= leave_type.max_requests_per_year:
+                soft_errors.append(
+                    f"تم الوصول للحد الأقصى لعدد طلبات ({leave_type.name}) في السنة ({leave_type.max_requests_per_year} طلب)."
+                )
+
+        # Max career occurrences (soft)
+        if leave_type.max_occurrences_career:
+            occ_qs = LeaveRequest.objects.filter(
+                employee=employee, leave_type=leave_type, status__in=('pending', 'approved')
+            )
+            if for_update:
+                occ_qs = occ_qs.select_for_update()
+            if exclude_request_id:
+                occ_qs = occ_qs.exclude(pk=exclude_request_id)
+            if occ_qs.count() >= leave_type.max_occurrences_career:
+                soft_errors.append(
+                    f"تم استنفاد الحد الأقصى لمرات استخدام ({leave_type.name}) طوال مدة الخدمة ({leave_type.max_occurrences_career})."
+                )
+
+        # Overlap check (hard — except complementary half-day overlap when configured)
+        overlap_qs = LeaveRequest.objects.filter(
+            employee=employee,
+            status__in=('pending', 'approved'),
+            start_date__lte=end_date,
+            end_date__gte=start_date,
+        )
+        if for_update:
+            overlap_qs = overlap_qs.select_for_update()
+        if exclude_request_id:
+            overlap_qs = overlap_qs.exclude(pk=exclude_request_id)
+        overlapping = list(overlap_qs)
+        if overlapping:
+            allow_comp = bool(hr_cfg.allow_complementary_half_day_overlap)
+            is_clean_complementary = (
+                allow_comp
+                and is_half_day
+                and start_date == end_date
+                and half_day_period in ('first_half', 'second_half')
+                and all(
+                    ov.is_half_day
+                    and ov.start_date == start_date
+                    and ov.end_date == end_date
+                    and ov.half_day_period in ('first_half', 'second_half')
+                    and ov.half_day_period != half_day_period
+                    for ov in overlapping
+                )
+            )
+            if is_clean_complementary:
+                warnings.append("يوجد طلب نصف يوم آخر متكامل في نفس اليوم (مسموح به وفق سياسات الإجازات).")
+            else:
+                hard_errors.append("يوجد طلب إجازة آخر متداخل مع نفس الفترة لهذا الموظف.")
+
+        # Parent pool & child annual cap
+        pool_lt = cls._get_balance_leave_type(leave_type)
+        if leave_type.deducts_from_parent_type_id:
+            warnings.append(f"سيتم خصم هذه الإجازة من رصيد ({pool_lt.name}) وفقاً لإعدادات النظام.")
+            if leave_type.default_annual_quota > 0:
+                used_child_qs = LeaveRequest.objects.filter(
+                    employee=employee,
+                    leave_type=leave_type,
+                    start_date__year=start_date.year,
+                    status__in=('pending', 'approved'),
+                )
+                if for_update:
+                    used_child_qs = used_child_qs.select_for_update()
+                if exclude_request_id:
+                    used_child_qs = used_child_qs.exclude(pk=exclude_request_id)
+                used_child = used_child_qs.aggregate(s=Sum('days_count'))['s'] or Decimal('0.0')
+                if used_child + days_count > leave_type.default_annual_quota:
+                    soft_errors.append(
+                        f"المدة المطلوبة تتجاوز الحد السنوي المسموح لـ ({leave_type.name}) وهو {leave_type.default_annual_quota} يوم (المستخدم/المعلق: {used_child})."
+                    )
+
+        # Balance check (honors monthly_prorated accrual & allow_negative_balance)
+        entitled, rule, _ = cls.calculate_annual_entitlement(employee, pool_lt, start_date.year)
+        bal = None
+        if for_update:
+            cls.ensure_employee_balances(employee, start_date.year)
+            bal = LeaveBalance.objects.select_for_update().get(
+                employee=employee, leave_type=pool_lt, year=start_date.year
+            )
+        else:
+            bal = LeaveBalance.objects.filter(employee=employee, leave_type=pool_lt, year=start_date.year).first()
+
+        eff_entitled = bal.entitled_days if bal else entitled
+        eff_carry = bal.carried_over_days if bal else Decimal('0.0')
+        eff_adj = bal.adjustment_days if bal else Decimal('0.0')
+        eff_used = bal.used_days if bal else Decimal('0.0')
+        eff_pending = max(Decimal('0.0'), (bal.pending_days if bal else Decimal('0.0')) - pending_self_days)
+
+        available_days, is_monthly_prorated = cls._compute_accrued_available(
+            employee=employee,
+            pool_lt=pool_lt,
+            year=start_date.year,
+            entitled_days=eff_entitled,
+            carried_over_days=eff_carry,
+            adjustment_days=eff_adj,
+            used_days=eff_used,
+            pending_days=eff_pending,
+            as_of_date=start_date,
+            hr_cfg=hr_cfg,
+        )
+        if is_monthly_prorated:
+            warnings.append(
+                f"يُحتسب رصيد ({pool_lt.name}) بنظام الاستحقاق الشهري النسبي (المتاح حتى شهر {start_date.month}: {available_days} يوم)."
+            )
+
+        if leave_type.is_paid and (pool_lt.default_annual_quota > 0 or eff_entitled > 0):
+            projected_after = (available_days - days_count).quantize(Decimal('0.1'))
+            if days_count > available_days:
+                if leave_type.allow_negative_balance:
+                    max_neg = leave_type.max_negative_balance_days
+                    if max_neg is not None and abs(projected_after) > max_neg:
+                        soft_errors.append(
+                            f"تتجاوز المدة الحد الأقصى للرصيد السالب المسموح لـ ({leave_type.name}) وهو -{max_neg} يوم (المتبقي بعد الطلب: {projected_after} يوم)."
+                        )
+                    else:
+                        warnings.append(
+                            f"سيؤدي هذا الطلب إلى رصيد سالب ({projected_after} يوم) وهو مسموح به لنوع ({leave_type.name})."
+                        )
+                else:
+                    soft_errors.append(
+                        f"رصيد إجازة ({pool_lt.name}) المتاح ({available_days} يوم) لا يكفي للمدة المطلوبة ({days_count} يوم)."
+                    )
+
+        if leave_type.is_paid and leave_type.paid_percentage < Decimal('100.00'):
+            warnings.append(f"هذه الإجازة مدفوعة بنسبة {leave_type.paid_percentage}% من الأجر الأساسي.")
+
+        return {
+            'hard_errors': hard_errors,
+            'soft_errors': soft_errors,
+            'warnings': warnings,
+            'days_count': days_count,
+            'balance': bal,
+            'pool_lt': pool_lt,
+            'entitled_days': eff_entitled,
+            'available_days': available_days,
+            'applied_rule': rule,
+            'requires_attachment_effective': requires_att_eff,
+            'requires_reason_effective': requires_reason_eff,
+            'allow_half_day': bool(leave_type.allow_half_day),
+            'paid_percentage': str(leave_type.paid_percentage if leave_type.is_paid else Decimal('0.00')),
+        }
+
+    @classmethod
     def preview_request(
         cls,
         *,
@@ -580,107 +988,44 @@ class LeaveService:
         end_date: date,
         is_half_day: bool = False,
         half_day_period: str = '',
+        reason: str = '',
         exclude_request_id: Optional[int] = None,
     ) -> Dict:
-        """Read-only preview for AJAX form feedback (working days, balances, overlaps, warnings)."""
-        errors = []
-        warnings = []
-        if end_date < start_date:
-            return {'valid': False, 'errors': ['تاريخ النهاية يجب أن يكون بعد أو يساوي تاريخ البداية.']}
-        if start_date.year != end_date.year:
-            return {
-                'valid': False,
-                'errors': [
-                    'لا يمكن أن يمتد طلب الإجازة الواحد عبر سنتين ميلاديتين مختلفتين. '
-                    'يرجى إنشاء طلبين منفصلين (طلب حتى 31 ديسمبر وطلب يبدأ من 1 يناير).'
-                ],
-            }
-        if is_half_day:
-            if start_date != end_date:
-                return {'valid': False, 'errors': ['إجازة نصف اليوم مسموحة ليوم عمل واحد فقط (تاريخ البداية يساوي تاريخ النهاية).']}
-            if half_day_period not in ('first_half', 'second_half'):
-                errors.append('يرجى تحديد فترة نصف اليوم (النصف الأول أو النصف الثاني).')
-
-        days_count = cls.calculate_working_days(
-            start_date, end_date, leave_type=leave_type, employee=employee, is_half_day=is_half_day
-        )
-        if days_count <= 0:
-            errors.append('الفترة المختارة تقع بالكامل ضمن العطلات الأسبوعية أو الرسمية (0 أيام عمل).')
-        if leave_type.max_consecutive_days and days_count > leave_type.max_consecutive_days:
-            errors.append(f'الحد الأقصى المتصل لإجازة ({leave_type.name}) هو {leave_type.max_consecutive_days} أيام.')
-
-        # Min service months check
-        if leave_type.min_service_months_to_use:
-            svc_months = cls.get_service_months(employee, start_date)
-            if svc_months < leave_type.min_service_months_to_use:
-                errors.append(
-                    f'يتطلب نوع الإجازة ({leave_type.name}) إتمام {leave_type.min_service_months_to_use} أشهر خدمة على الأقل (الحالي: {svc_months} شهر).'
-                )
-
-        # Max career occurrences check
-        if leave_type.max_occurrences_career:
-            occ_qs = LeaveRequest.objects.filter(
-                employee=employee, leave_type=leave_type, status__in=('pending', 'approved')
-            )
-            if exclude_request_id:
-                occ_qs = occ_qs.exclude(pk=exclude_request_id)
-            if occ_qs.count() >= leave_type.max_occurrences_career:
-                errors.append(
-                    f'تم استنفاد الحد الأقصى لمرات استخدام ({leave_type.name}) طوال مدة الخدمة ({leave_type.max_occurrences_career}).'
-                )
-
-        # Overlap check
-        overlap_qs = LeaveRequest.objects.filter(
+        """Read-only preview for AJAX form feedback (working days, balances, overlaps, warnings, policy rules)."""
+        ev = cls._evaluate_policy_rules(
             employee=employee,
-            status__in=('pending', 'approved'),
-            start_date__lte=end_date,
-            end_date__gte=start_date,
+            leave_type=leave_type,
+            start_date=start_date,
+            end_date=end_date,
+            is_half_day=is_half_day,
+            half_day_period=half_day_period,
+            reason=reason,
+            has_attachment=True,
+            check_attachment=False,
+            check_reason=False,
+            exclude_request_id=exclude_request_id,
+            for_update=False,
         )
-        if exclude_request_id:
-            overlap_qs = overlap_qs.exclude(pk=exclude_request_id)
-        if overlap_qs.exists():
-            errors.append('يوجد طلب إجازة آخر متداخل مع نفس الفترة لهذا الموظف.')
-
-        # Balance check (respects parent pool if deducts_from_parent_type is set)
-        pool_lt = cls._get_balance_leave_type(leave_type)
-        entitled, rule, _ = cls.calculate_annual_entitlement(employee, pool_lt, start_date.year)
-        bal = LeaveBalance.objects.filter(employee=employee, leave_type=pool_lt, year=start_date.year).first()
-        remaining = bal.remaining_days if bal else entitled
-
-        if leave_type.deducts_from_parent_type_id:
-            warnings.append(f'سيتم خصم هذه الإجازة من رصيد ({pool_lt.name}) وفقاً لإعدادات النظام.')
-            # Also check child annual cap if default_annual_quota > 0
-            if leave_type.default_annual_quota > 0:
-                used_child_qs = LeaveRequest.objects.filter(
-                    employee=employee,
-                    leave_type=leave_type,
-                    start_date__year=start_date.year,
-                    status__in=('pending', 'approved'),
-                )
-                if exclude_request_id:
-                    used_child_qs = used_child_qs.exclude(pk=exclude_request_id)
-                used_child = used_child_qs.aggregate(s=Sum('days_count'))['s'] or Decimal('0.0')
-                if used_child + days_count > leave_type.default_annual_quota:
-                    errors.append(
-                        f'تتجاوز المدة الحد السنوي المسموح لـ ({leave_type.name}) وهو {leave_type.default_annual_quota} يوم (المستخدم/المعلق: {used_child}).'
-                    )
-
-        if leave_type.is_paid and (pool_lt.default_annual_quota > 0 or entitled > 0) and days_count > remaining:
-            errors.append(
-                f'رصيد إجازة ({pool_lt.name}) المتبقي ({remaining} يوم) لا يكفي للمدة المطلوبة ({days_count} يوم).'
-            )
-
+        all_errors = ev['hard_errors'] + ev['soft_errors']
+        pool_lt = ev.get('pool_lt') or cls._get_balance_leave_type(leave_type)
+        rule = ev.get('applied_rule')
         return {
-            'valid': len(errors) == 0,
-            'days_count': str(days_count),
+            'valid': len(all_errors) == 0,
+            'can_override_errors': len(ev['hard_errors']) == 0 and len(ev['soft_errors']) > 0,
+            'days_count': str(ev.get('days_count', Decimal('0.0'))),
             'pool_leave_type': pool_lt.name,
-            'entitled_days': str(bal.entitled_days if bal else entitled),
-            'remaining_days': str(remaining),
+            'entitled_days': str(ev.get('entitled_days', Decimal('0.0'))),
+            'remaining_days': str(ev.get('available_days', Decimal('0.0'))),
             'service_years': str(cls.get_service_years(employee, start_date)),
             'applied_rule': rule.name if rule else 'الرصيد الافتراضي',
-            'requires_attachment': leave_type.requires_attachment,
-            'errors': errors,
-            'warnings': warnings,
+            'requires_attachment': bool(ev.get('requires_attachment_effective', False)),
+            'requires_reason': bool(ev.get('requires_reason_effective', False)),
+            'allow_half_day': bool(ev.get('allow_half_day', True)),
+            'paid_percentage': ev.get('paid_percentage', '100.00'),
+            'errors': all_errors,
+            'hard_errors': ev['hard_errors'],
+            'soft_errors': ev['soft_errors'],
+            'warnings': ev['warnings'],
         }
 
     @classmethod
@@ -788,94 +1133,49 @@ class LeaveService:
         start_date: date,
         end_date: date,
         attachment,
+        reason: str = '',
         is_half_day: bool = False,
         half_day_period: str = '',
         exclude_request_id: Optional[int] = None,
         allow_inactive_leave_type_id: Optional[int] = None,
-    ) -> Tuple[Decimal, LeaveBalance]:
-        if not leave_type.is_active and leave_type.pk != allow_inactive_leave_type_id:
-            raise ValidationError(f"نوع الإجازة ({leave_type.name}) غير نشط حالياً ولا يمكن استخدامه.")
-        if employee.employment_status in ('dismissed', 'resigned'):
-            raise ValidationError("لا يمكن تقديم طلب إجازة لموظف منتهي خدمته.")
-        if end_date < start_date:
-            raise ValidationError("تاريخ النهاية يجب أن يكون بعد أو يساوي تاريخ البداية.")
-        if start_date.year != end_date.year:
-            raise ValidationError(
-                "لا يمكن أن يمتد طلب الإجازة الواحد عبر سنتين ميلاديتين مختلفتين. "
-                "يرجى إنشاء طلبين منفصلين (طلب حتى 31 ديسمبر وطلب يبدأ من 1 يناير)."
-            )
-        if is_half_day:
-            if start_date != end_date:
-                raise ValidationError("إجازة نصف اليوم مسموحة ليوم عمل واحد فقط (تاريخ البداية يساوي تاريخ النهاية).")
-            if half_day_period not in ('first_half', 'second_half'):
-                raise ValidationError("يجب تحديد فترة نصف اليوم (النصف الأول أو النصف الثاني).")
-        if leave_type.requires_attachment and not attachment:
-            raise ValidationError(f"نوع الإجازة ({leave_type.name}) يتطلب إرفاق مستند أو تقرير طبي.")
-
-        days_count = cls.calculate_working_days(
-            start_date, end_date, leave_type=leave_type, employee=employee, is_half_day=is_half_day
-        )
-        if days_count <= 0:
-            raise ValidationError("الفترة المختارة تقع بالكامل ضمن العطلات الأسبوعية أو الرسمية (0 أيام عمل).")
-        if leave_type.max_consecutive_days and days_count > leave_type.max_consecutive_days:
-            raise ValidationError(f"الحد الأقصى المتصل لإجازة ({leave_type.name}) هو {leave_type.max_consecutive_days} أيام.")
-
-        if leave_type.min_service_months_to_use:
-            svc_months = cls.get_service_months(employee, start_date)
-            if svc_months < leave_type.min_service_months_to_use:
-                raise ValidationError(
-                    f"يتطلب نوع الإجازة ({leave_type.name}) إتمام {leave_type.min_service_months_to_use} أشهر خدمة على الأقل."
-                )
-
-        if leave_type.max_occurrences_career:
-            occ_qs = LeaveRequest.objects.select_for_update().filter(
-                employee=employee, leave_type=leave_type, status__in=('pending', 'approved')
-            )
-            if exclude_request_id:
-                occ_qs = occ_qs.exclude(pk=exclude_request_id)
-            if occ_qs.count() >= leave_type.max_occurrences_career:
-                raise ValidationError(
-                    f"تم استنفاد الحد الأقصى لمرات استخدام ({leave_type.name}) طوال مدة الخدمة ({leave_type.max_occurrences_career})."
-                )
-
-        # Overlap validation
-        overlap_qs = LeaveRequest.objects.select_for_update().filter(
+        actor=None,
+        override_rules: bool = False,
+        override_reason: str = '',
+        pending_self_days: Decimal = Decimal('0.0'),
+    ) -> Tuple[Decimal, LeaveBalance, list]:
+        ev = cls._evaluate_policy_rules(
             employee=employee,
-            status__in=('pending', 'approved'),
-            start_date__lte=end_date,
-            end_date__gte=start_date,
+            leave_type=leave_type,
+            start_date=start_date,
+            end_date=end_date,
+            is_half_day=is_half_day,
+            half_day_period=half_day_period,
+            reason=reason,
+            has_attachment=bool(attachment),
+            check_attachment=True,
+            check_reason=True,
+            exclude_request_id=exclude_request_id,
+            allow_inactive_leave_type_id=allow_inactive_leave_type_id,
+            for_update=True,
+            pending_self_days=pending_self_days,
         )
-        if exclude_request_id:
-            overlap_qs = overlap_qs.exclude(pk=exclude_request_id)
-        if overlap_qs.exists():
-            raise ValidationError("يوجد طلب إجازة آخر متداخل مع نفس الفترة لهذا الموظف.")
+        if ev['hard_errors']:
+            raise ValidationError(ev['hard_errors'][0])
 
-        # Child annual cap when deducting from parent type
-        if leave_type.deducts_from_parent_type_id and leave_type.default_annual_quota > 0:
-            used_child_qs = LeaveRequest.objects.select_for_update().filter(
-                employee=employee,
-                leave_type=leave_type,
-                start_date__year=start_date.year,
-                status__in=('pending', 'approved'),
-            )
-            if exclude_request_id:
-                used_child_qs = used_child_qs.exclude(pk=exclude_request_id)
-            used_child = used_child_qs.aggregate(s=Sum('days_count'))['s'] or Decimal('0.0')
-            if used_child + days_count > leave_type.default_annual_quota:
-                raise ValidationError(
-                    f"المدة المطلوبة تتجاوز الحد السنوي لـ ({leave_type.name}) وهو {leave_type.default_annual_quota} يوم."
-                )
+        overridden_rules = []
+        if ev['soft_errors']:
+            if override_rules:
+                if not actor or not has_perm_or_admin(actor, 'hr:leaves/override_rules'):
+                    raise ValidationError("ليس لديك صلاحية تجاوز قيود سياسة الإجازات (hr:leaves/override_rules).")
+                if not can_user_access_object(actor, employee, 'manage'):
+                    raise ValidationError("الموظف خارج نطاق صلاحياتك لتجاوز قيود الإجازات.")
+                if not (override_reason or '').strip():
+                    raise ValidationError("يجب إدخال سبب واضح عند تجاوز قيود سياسة الإجازات.")
+                overridden_rules = list(ev['soft_errors'])
+            else:
+                raise ValidationError(ev['soft_errors'][0])
 
-        pool_lt = cls._get_balance_leave_type(leave_type)
-        cls.ensure_employee_balances(employee, start_date.year)
-        bal = LeaveBalance.objects.select_for_update().get(
-            employee=employee, leave_type=pool_lt, year=start_date.year
-        )
-        if leave_type.is_paid and (pool_lt.default_annual_quota > 0 or bal.entitled_days > 0) and days_count > bal.remaining_days:
-            raise ValidationError(
-                f"رصيد إجازة ({pool_lt.name}) المتبقي ({bal.remaining_days} يوم) لا يكفي للمدة المطلوبة ({days_count} يوم)."
-            )
-        return days_count, bal
+        return ev['days_count'], ev['balance'], overridden_rules
 
     @classmethod
     @transaction.atomic
@@ -891,17 +1191,25 @@ class LeaveService:
         attachment=None,
         is_half_day: bool = False,
         half_day_period: str = '',
+        override_rules: bool = False,
+        override_reason: str = '',
         request=None,
     ) -> LeaveRequest:
+        hr_cfg = HRSettings.get_settings()
         norm_period = (half_day_period or '').strip() if is_half_day else ''
-        days_count, bal = cls._validate_request_rules(
+        clean_override_reason = (override_reason or '').strip()
+        days_count, bal, overridden_rules = cls._validate_request_rules(
             employee=employee,
             leave_type=leave_type,
             start_date=start_date,
             end_date=end_date,
             attachment=attachment,
+            reason=reason,
             is_half_day=is_half_day,
             half_day_period=norm_period,
+            actor=actor,
+            override_rules=override_rules,
+            override_reason=clean_override_reason,
         )
 
         req_num = cls._next_request_number(start_date.year)
@@ -910,6 +1218,7 @@ class LeaveService:
             actor
             and has_perm_or_admin(actor, 'hr:leaves/approve')
             and can_user_access_object(actor, employee, 'manage')
+            and (not is_self or hr_cfg.allow_self_leave_approval)
         )
 
         clean_attachment = None
@@ -920,7 +1229,13 @@ class LeaveService:
             final_bytes = optimize_image_bytes(raw_bytes, detected_mime)
             clean_attachment = ContentFile(final_bytes, name=safe_name)
 
-        if not leave_type.is_paid:
+        # Finalized payroll lock (always for unpaid / partial-pay; also for paid when configured)
+        needs_payroll_lock = (
+            (not leave_type.is_paid)
+            or (leave_type.paid_percentage < Decimal('100.00'))
+            or bool(hr_cfg.lock_paid_leaves_in_finalized_payroll)
+        )
+        if needs_payroll_lock:
             from hr.models import PayrollEntry
             locked = PayrollEntry.objects.filter(
                 employee=employee,
@@ -931,12 +1246,13 @@ class LeaveService:
             if locked:
                 pr = locked.payroll_run
                 raise ValidationError(
-                    f"لا يمكن تسجيل إجازة غير مدفوعة ضمن فترة كشف مرتبات معتمد "
-                    f"({pr.run_code} — الفترة {pr.period_start} إلى {pr.period_end}). "
-                    "يرجى تسجيل تسوية/خصم في شهر مرتب مفتوح بدلاً من ذلك."
+                    f"لا يمكن تسجيل هذه الإجازة ضمن فترة كشف مرتبات معتمد "
+                    f"({pr.run_code} — الفترة {pr.period_start} إلى {pr.period_end})."
                 )
 
         now = timezone.now()
+        policy_snap = cls._build_policy_snapshot(leave_type, hr_cfg)
+        used_override = bool(overridden_rules)
         lr = LeaveRequest.objects.create(
             request_number=req_num,
             employee=employee,
@@ -952,8 +1268,29 @@ class LeaveService:
             approved_by=actor if can_auto_approve else None,
             approved_at=now if can_auto_approve else None,
             decision_notes='اعتماد تلقائي لصلاحية مقدم الطلب' if can_auto_approve else '',
+            policy_snapshot=policy_snap,
+            override_used=used_override,
+            override_reason=clean_override_reason if used_override else '',
             created_by=actor,
         )
+
+        if used_override:
+            AuditLogService.log(
+                action_type='LEAVE_RULE_OVERRIDDEN',
+                module='hr',
+                actor=actor,
+                record_id=lr.pk,
+                record_name=lr.request_number,
+                new_values={
+                    'employee': employee.employee_code,
+                    'leave_type': leave_type.code,
+                    'overridden_rules': overridden_rules,
+                    'override_reason': clean_override_reason,
+                },
+                reason=clean_override_reason,
+                description=f"تجاوز قيود سياسة الإجازات لطلب {lr.request_number} للموظف {employee.full_name}: {clean_override_reason}",
+                request=request,
+            )
 
         if can_auto_approve:
             cls._sync_attendance_on_leave_approved(lr, actor=actor, request=request)
@@ -1038,8 +1375,18 @@ class LeaveService:
     ):
         """Returns the finalized PayrollRun locking this leave's old or new period, or None."""
         from hr.models import PayrollEntry
-        check_unpaid = (not lr.leave_type.is_paid) or (new_leave_type is not None and not new_leave_type.is_paid)
-        if not check_unpaid:
+        hr_cfg = HRSettings.get_settings()
+        eff_old_pct = cls.get_effective_paid_percentage(lr)
+        new_is_partial_or_unpaid = bool(
+            new_leave_type is not None
+            and ((not new_leave_type.is_paid) or new_leave_type.paid_percentage < Decimal('100.00'))
+        )
+        check_lock = (
+            bool(hr_cfg.lock_paid_leaves_in_finalized_payroll)
+            or (eff_old_pct < Decimal('100.00'))
+            or new_is_partial_or_unpaid
+        )
+        if not check_lock:
             return None
         ranges = [(lr.start_date, lr.end_date)]
         if new_start is not None and new_end is not None:
@@ -1104,6 +1451,8 @@ class LeaveService:
         attachment=None,
         is_half_day: Optional[bool] = None,
         half_day_period: Optional[str] = None,
+        override_rules: bool = False,
+        override_reason: str = '',
         request=None,
     ) -> LeaveRequest:
         """
@@ -1189,19 +1538,25 @@ class LeaveService:
 
         # Step 3: Validate new dates, type, overlaps & balance (rolls back Steps 1-2 on failure)
         effective_attachment = attachment if attachment is not None else lr.attachment
-        days_count, new_bal = cls._validate_request_rules(
+        clean_override_reason = (override_reason or '').strip()
+        days_count, new_bal, overridden_rules = cls._validate_request_rules(
             employee=lr.employee,
             leave_type=leave_type,
             start_date=start_date,
             end_date=end_date,
             attachment=effective_attachment,
+            reason=reason,
             is_half_day=eff_half_day,
             half_day_period=eff_period,
             exclude_request_id=lr.pk,
             allow_inactive_leave_type_id=old_leave_type.pk,
+            actor=actor,
+            override_rules=override_rules,
+            override_reason=clean_override_reason,
         )
 
-        # Step 4: Persist updated leave request
+        # Step 4: Persist updated leave request & policy snapshot
+        hr_cfg = HRSettings.get_settings()
         lr.leave_type = leave_type
         lr.start_date = start_date
         lr.end_date = end_date
@@ -1209,6 +1564,10 @@ class LeaveService:
         lr.half_day_period = eff_period
         lr.days_count = days_count
         lr.reason = (reason or '').strip()
+        lr.policy_snapshot = cls._build_policy_snapshot(leave_type, hr_cfg)
+        if overridden_rules:
+            lr.override_used = True
+            lr.override_reason = clean_override_reason
         old_attachment_key = lr.attachment.name if lr.attachment else ''
         if attachment is not None:
             from django.core.files.base import ContentFile
@@ -1218,8 +1577,25 @@ class LeaveService:
             lr.attachment = ContentFile(final_bytes, name=safe_name)
         lr.save(update_fields=[
             'leave_type', 'start_date', 'end_date', 'is_half_day', 'half_day_period',
-            'days_count', 'reason', 'attachment', 'updated_at',
+            'days_count', 'reason', 'attachment', 'policy_snapshot', 'override_used', 'override_reason', 'updated_at',
         ])
+        if overridden_rules:
+            AuditLogService.log(
+                action_type='LEAVE_RULE_OVERRIDDEN',
+                module='hr',
+                actor=actor,
+                record_id=lr.pk,
+                record_name=lr.request_number,
+                new_values={
+                    'employee': lr.employee.employee_code,
+                    'leave_type': leave_type.code,
+                    'overridden_rules': overridden_rules,
+                    'override_reason': clean_override_reason,
+                },
+                reason=clean_override_reason,
+                description=f"تجاوز قيود سياسة الإجازات عند تعديل طلب {lr.request_number}: {clean_override_reason}",
+                request=request,
+            )
         if attachment is not None and old_attachment_key and old_attachment_key != (lr.attachment.name if lr.attachment else ''):
             schedule_storage_deletion(old_attachment_key)
 
@@ -1280,10 +1656,20 @@ class LeaveService:
 
     @classmethod
     @transaction.atomic
-    def approve_request(cls, lr: LeaveRequest, actor, notes: str = '', request=None) -> LeaveRequest:
+    def approve_request(
+        cls,
+        lr: LeaveRequest,
+        actor,
+        notes: str = '',
+        override_rules: bool = False,
+        override_reason: str = '',
+        request=None,
+    ) -> LeaveRequest:
         """
-        Approved Q4.4: Self-approval IS permitted when the actor holds hr:leaves/approve within DataScope.
-        Approved Q5: Does NOT mutate employee.employment_status for short leaves (derived active_leave_today badge).
+        Approves a PENDING leave request.
+        Respects `HRSettings.allow_self_leave_approval`, `lock_paid_leaves_in_finalized_payroll`,
+        and `apply_rule_changes_to_pending_requests` (with optional authorized `hr:leaves/override_rules`).
+        Does NOT mutate employee.employment_status for short leaves (derived active_leave_today badge).
         """
         if not has_perm_or_admin(actor, 'hr:leaves/approve'):
             raise ValidationError("ليس لديك صلاحية اعتماد طلبات الإجازات.")
@@ -1294,14 +1680,37 @@ class LeaveService:
         if lr.status != 'pending':
             raise ValidationError("يمكن اعتماد الطلبات قيد المراجعة فقط.")
 
+        hr_cfg = HRSettings.get_settings()
+        is_self = bool(lr.employee.user_id and actor and actor.pk == lr.employee.user_id)
+        if is_self and not hr_cfg.allow_self_leave_approval:
+            raise ValidationError("سياسة الإجازات الحالية لا تسمح بالاعتماد الذاتي لطلبات الإجازة.")
+
         locked_run = cls.get_locking_payroll_run(lr)
         if locked_run:
             raise ValidationError(
-                f"لا يمكن اعتماد إجازة بدون أجر ضمن فترة كشف مرتبات معتمد "
+                f"لا يمكن اعتماد هذه الإجازة ضمن فترة كشف مرتبات معتمد "
                 f"({locked_run.run_code} — الفترة {locked_run.period_start} إلى {locked_run.period_end})."
             )
 
-        is_self = bool(lr.employee.user_id and actor and actor.pk == lr.employee.user_id)
+        overridden_on_approve = []
+        clean_override_reason = (override_reason or '').strip()
+        if hr_cfg.apply_rule_changes_to_pending_requests and not lr.override_used:
+            _, _, overridden_on_approve = cls._validate_request_rules(
+                employee=lr.employee,
+                leave_type=lr.leave_type,
+                start_date=lr.start_date,
+                end_date=lr.end_date,
+                attachment=lr.attachment,
+                reason=lr.reason,
+                is_half_day=lr.is_half_day,
+                half_day_period=lr.half_day_period,
+                exclude_request_id=lr.pk,
+                allow_inactive_leave_type_id=lr.leave_type_id,
+                actor=actor,
+                override_rules=override_rules,
+                override_reason=clean_override_reason,
+                pending_self_days=lr.days_count,
+            )
 
         cls._sync_attendance_on_leave_approved(lr, actor=actor, request=request)
 
@@ -1328,7 +1737,33 @@ class LeaveService:
         lr.approved_by = actor
         lr.approved_at = timezone.now()
         lr.decision_notes = (notes or '').strip()
-        lr.save(update_fields=['status', 'approved_by', 'approved_at', 'decision_notes', 'updated_at'])
+        update_flds = ['status', 'approved_by', 'approved_at', 'decision_notes', 'updated_at']
+        if not lr.policy_snapshot or hr_cfg.apply_rule_changes_to_pending_requests:
+            lr.policy_snapshot = cls._build_policy_snapshot(lr.leave_type, hr_cfg)
+            update_flds.append('policy_snapshot')
+        if overridden_on_approve:
+            lr.override_used = True
+            lr.override_reason = clean_override_reason
+            update_flds.extend(['override_used', 'override_reason'])
+        lr.save(update_fields=update_flds)
+
+        if overridden_on_approve:
+            AuditLogService.log(
+                action_type='LEAVE_RULE_OVERRIDDEN',
+                module='hr',
+                actor=actor,
+                record_id=lr.pk,
+                record_name=lr.request_number,
+                new_values={
+                    'employee': lr.employee.employee_code,
+                    'leave_type': lr.leave_type.code,
+                    'overridden_rules': overridden_on_approve,
+                    'override_reason': clean_override_reason,
+                },
+                reason=clean_override_reason,
+                description=f"تجاوز قيود الإجازات عند اعتماد طلب {lr.request_number}: {clean_override_reason}",
+                request=request,
+            )
 
         LeaveApprovalLog.objects.create(
             leave_request=lr,
@@ -1369,6 +1804,9 @@ class LeaveService:
         lr = LeaveRequest.objects.select_for_update().select_related('employee', 'leave_type').get(pk=lr.pk)
         if lr.status != 'pending':
             raise ValidationError("يمكن رفض الطلبات قيد المراجعة فقط.")
+        hr_cfg = HRSettings.get_settings()
+        if hr_cfg.require_rejection_reason and not (notes or '').strip():
+            raise ValidationError("يجب إدخال سبب رفض طلب الإجازة وفقاً لإعدادات سياسة الإجازات.")
 
         pool_lt = cls._get_balance_leave_type(lr.leave_type)
         bal = LeaveBalance.objects.select_for_update().filter(
@@ -1425,6 +1863,9 @@ class LeaveService:
         can_admin_cancel = bool(actor and has_perm_or_admin(actor, 'hr:leaves/approve') and can_user_access_object(actor, lr, 'approve'))
         if not can_admin_cancel and not (is_owner and lr.status == 'pending'):
             raise ValidationError("غير مصرح لك بإلغاء طلب الإجازة هذا.")
+        hr_cfg = HRSettings.get_settings()
+        if hr_cfg.require_cancellation_reason and not (reason or '').strip():
+            raise ValidationError("يجب إدخال سبب إلغاء طلب الإجازة وفقاً لإعدادات سياسة الإجازات.")
 
         if lr.status == 'approved':
             locked_run = cls.get_locking_payroll_run(lr)

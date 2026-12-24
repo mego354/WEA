@@ -142,24 +142,34 @@ def _is_safe_internal_target_url(request, target: str) -> bool:
 @require_permission('notifications:notifications/view')
 def notifications_inbox(request):
     """Full-page responsive Notifications Inbox for Web & Mobile."""
+    from master_data.filter_utils import parse_multi_str
     filter_read = request.GET.get('read', 'all').strip()
-    filter_module = request.GET.get('module', '').strip()
-    filter_severity = request.GET.get('severity', '').strip()
+    selected_modules = [m for m in parse_multi_str(request.GET, 'module') if m in NOTIFICATION_MODULES_META]
+    severity_choices = [('info', 'معلومات'), ('success', 'نجاح'), ('warning', 'تنبيه'), ('danger', 'عاجل')]
+    valid_severities = dict(severity_choices)
+    selected_severities = [s for s in parse_multi_str(request.GET, 'severity') if s in valid_severities]
+    filter_module = selected_modules[0] if len(selected_modules) == 1 else ''
+    filter_severity = selected_severities[0] if len(selected_severities) == 1 else ''
 
     qs = Notification.objects.filter(recipient=request.user).select_related('actor').order_by('-created_at', '-id')
     if filter_read == 'unread':
         qs = qs.filter(is_read=False)
     elif filter_read == 'read':
         qs = qs.filter(is_read=True)
-    if filter_module:
-        qs = qs.filter(module=filter_module)
-    if filter_severity:
-        qs = qs.filter(severity=filter_severity)
+    if selected_modules:
+        qs = qs.filter(module__in=selected_modules)
+    if selected_severities:
+        qs = qs.filter(severity__in=selected_severities)
 
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
     unread_count = NotificationService.get_unread_count(request.user)
     user_devices = list(NotificationDevice.objects.filter(user=request.user).order_by('-last_seen_at')[:5])
     fcm_status = FCMProvider.get_config_status()
+
+    module_options = [{'value': mk, 'label': mv['name_ar']} for mk, mv in NOTIFICATION_MODULES_META.items()]
+    selected_module_items = [o for o in module_options if o['value'] in selected_modules]
+    severity_options = [{'value': k, 'label': v} for k, v in severity_choices]
+    selected_severity_items = [o for o in severity_options if o['value'] in selected_severities]
 
     return render(request, 'notifications/notifications_list.html', {
         'notifications': page_obj.object_list,
@@ -170,6 +180,12 @@ def notifications_inbox(request):
         'filter_read': filter_read,
         'filter_module': filter_module,
         'filter_severity': filter_severity,
+        'selected_modules': selected_modules,
+        'module_options': module_options,
+        'selected_module_items': selected_module_items,
+        'selected_severities': selected_severities,
+        'severity_options': severity_options,
+        'selected_severity_items': selected_severity_items,
         'modules_meta': NOTIFICATION_MODULES_META,
         'user_devices': user_devices,
         'fcm_status': fcm_status,

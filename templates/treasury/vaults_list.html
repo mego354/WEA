@@ -301,15 +301,7 @@
         {% url 'contacts_search_bricks_api' as vaults_bricks_url %}
         {% include 'components/area_brick_multiselect.html' with component_id='vaults' area_field_name='main_area' brick_field_name='brick' areas_api_url=vaults_areas_url bricks_api_url=vaults_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
 
-        <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1.5">المسؤول / الحائز للعهدة</label>
-            <select name="assigned_user" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium focus:border-brand-500 focus:ring-1 focus:ring-brand-500">
-                <option value="">جميع المسؤولين</option>
-                {% for u in assignees %}
-                <option value="{{ u.id }}" {% if selected_assigned_user == u.id|stringformat:"s" %}selected{% endif %}>{{ u.get_full_name|default:u.username }} ({{ u.role.display_name|default:u.username }})</option>
-                {% endfor %}
-            </select>
-        </div>
+        {% include 'components/choice_multiselect.html' with component_id='vaults_assignee' field_name='assigned_user' label='المسؤول / الحائز للعهدة (اختيار متعدد)' options=assignee_options selected_items=selected_assigned_items selected_values=selected_assigned_user_ids placeholder='جميع المسؤولين...' %}
 
         <div class="grid grid-cols-2 gap-3">
             <div>

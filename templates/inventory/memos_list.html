@@ -230,15 +230,7 @@
     </div>
     <form method="GET" class="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
         {% if search_query %}<input type="hidden" name="search" value="{{ search_query }}">{% endif %}
-        <div>
-            <label class="block font-bold text-slate-700 mb-1.5">المخزن</label>
-            <select name="warehouse" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium bg-slate-50 focus:bg-white focus:border-brand-500 focus:ring-1 focus:ring-brand-500">
-                <option value="">جميع المخازن</option>
-                {% for wh in warehouses %}
-                <option value="{{ wh.id }}" {% if selected_warehouse_id|stringformat:"s" == wh.id|stringformat:"s" %}selected{% endif %}>{{ wh.name }}</option>
-                {% endfor %}
-            </select>
-        </div>
+        {% include 'components/choice_multiselect.html' with component_id='memos_warehouse' field_name='warehouse' label='المخزن (اختيار متعدد)' options=warehouse_options selected_items=selected_warehouse_items selected_values=selected_warehouse_ids placeholder='جميع المخازن...' %}
 
         <div>
             <label class="block font-bold text-slate-700 mb-1.5">نوع الحركة</label>

@@ -130,8 +130,8 @@
                     </select>
                 </div>
                 {% include 'components/choice_multiselect.html' with component_id='users_role' field_name='role' label='الأدوار (اختيار متعدد)' options=role_options selected_items=selected_role_items selected_values=selected_roles placeholder='جميع الأدوار...' %}
-                {% url 'contacts_search_areas_api' as users_areas_url %}
-                {% url 'contacts_search_bricks_api' as users_bricks_url %}
+                {% url 'accounts_search_areas_api' as users_areas_url %}
+                {% url 'accounts_search_bricks_api' as users_bricks_url %}
                 {% include 'components/area_brick_multiselect.html' with component_id='users_area' area_field_name='main_area' brick_field_name='brick' areas_api_url=users_areas_url bricks_api_url=users_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
             </div>
             <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">

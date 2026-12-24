@@ -65,6 +65,7 @@
                         <th class="py-3.5 px-6" data-col="code" data-col-label="المعرف" data-required="true">المعرف</th>
                         <th class="py-3.5 px-6" data-col="display_name" data-col-label="الاسم" data-required="true">الاسم</th>
                         <th class="py-3.5 px-6 text-center" data-col="is_active" data-col-label="مفعل">مفعل</th>
+                        <th class="py-3.5 px-6 text-center" data-col="is_rep" data-col-label="مسؤول / مندوب">مسؤول / مندوب</th>
                         <th class="py-3.5 px-6 text-center" data-col="users_count" data-col-label="المستخدمون">المستخدمون</th>
                         <th class="py-3.5 px-4 text-center w-14" data-col="actions" data-col-label="إجراءات" data-required="true">إجراءات</th>
                     </tr>
@@ -87,6 +88,14 @@
                             <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">مفعل</span>
                             {% else %}
                             <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500 border border-slate-200">معطل</span>
+                            {% endif %}
+                        </td>
+
+                        <td data-col="is_rep" class="py-3.5 px-6 text-center">
+                            {% if r.is_rep %}
+                            <span class="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-700 border border-teal-200">مؤهل كمسؤول</span>
+                            {% else %}
+                            <span class="text-xs text-slate-400">—</span>
                             {% endif %}
                         </td>
 

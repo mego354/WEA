@@ -17,6 +17,8 @@ urlpatterns = [
     path('users/<int:pk>/delete/', views.user_delete, name='user_delete'),
     path('users/<int:pk>/toggle-bypass-location/', views.user_toggle_bypass_location, name='user_toggle_bypass_location'),
     path('users/export/', views.users_export, name='users_export'),
+    path('api/search-areas/', views.accounts_search_areas_api, name='accounts_search_areas_api'),
+    path('api/search-bricks/', views.accounts_search_bricks_api, name='accounts_search_bricks_api'),
 
     # Roles & Permissions Management (SuperAdmin)
     path('roles/', views.roles_list, name='roles_list'),

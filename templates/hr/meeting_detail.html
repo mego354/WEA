@@ -16,35 +16,75 @@
         الموقع: <strong>{{ meeting.branch.name|default:meeting.location_name|default:meeting.get_location_mode_display }}</strong>
       </div>
       {% if meeting.description %}<p class="text-xs text-slate-600 pt-1">{{ meeting.description }}</p>{% endif %}
-      {% if meeting.cancelled_reason %}<div class="p-2 rounded bg-rose-50 text-rose-700 text-xs">سبب الإلغاء: {{ meeting.cancelled_reason }}</div>{% endif %}
+      {% if meeting.cancelled_reason %}<div class="p-2 rounded bg-rose-50 text-rose-700 text-xs font-bold">سبب الإلغاء: {{ meeting.cancelled_reason }}</div>{% endif %}
     </div>
     {% if can_manage %}
     <div class="flex flex-wrap gap-2">
       {% if meeting.status != 'cancelled' %}
-      <a href="{% url 'hr_meeting_edit' meeting.pk %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">تعديل</a>
-      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_meeting_cancel' meeting.pk %}', title: 'إلغاء الاجتماع', itemName: '{{ meeting.title|escapejs }}', message: 'هل أنت متأكد من إلغاء الاجتماع ({{ meeting.title|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold">إلغاء الاجتماع</button>
+      <a href="{% url 'hr_meeting_edit' meeting.pk %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold min-h-[40px] inline-flex items-center">تعديل</a>
+      <button type="button" onclick="document.getElementById('cancelMeetingModal').classList.remove('hidden')" class="px-3.5 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold min-h-[40px]">إلغاء الاجتماع</button>
       {% endif %}
       {% if meeting.status != 'completed' and summary.present == 0 and summary.late == 0 and summary.absent == 0 %}
-      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_meeting_delete' meeting.pk %}', title: 'حذف الاجتماع', itemName: '{{ meeting.title|escapejs }}', message: 'حذف الاجتماع ({{ meeting.title|escapejs }}) نهائياً؟ (مسموح فقط لعدم تسجيل أي حضور للمشاركين)', submitText: 'حذف نهائي'})" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold">حذف</button>
+      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_meeting_delete' meeting.pk %}', title: 'حذف الاجتماع', itemName: '{{ meeting.title|escapejs }}', message: 'حذف الاجتماع ({{ meeting.title|escapejs }}) نهائياً؟ (مسموح فقط لعدم تسجيل أي حضور للمشاركين)', submitText: 'حذف نهائي'})" class="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold min-h-[40px]">حذف</button>
       {% endif %}
     </div>
     {% endif %}
   </div>
 
-  {% if can_self_checkin %}
-  <div class="bg-white p-4 rounded-2xl border-2 border-brand-300 space-y-3">
+  <!-- Always-Discoverable Meeting Attendance Card -->
+  <div id="attendance-card" class="bg-white p-4 rounded-2xl border-2 {% if checkin_state.state_code == 'ready' %}border-brand-300{% elif checkin_state.state_code == 'already_checked_in' %}border-emerald-200{% elif checkin_state.state_code == 'overridden_absent' or checkin_state.state_code == 'cancelled' %}border-rose-200{% elif checkin_state.state_code == 'before_window' or checkin_state.state_code == 'window_closed' %}border-amber-200{% else %}border-slate-200{% endif %} space-y-3 shadow-xs">
     <div class="flex flex-wrap items-center justify-between gap-3">
-      <div>
-        <div class="text-sm font-extrabold text-slate-900">تسجيل حضورك للاجتماع</div>
-        <div class="text-xs text-slate-500">النافذة مفتوحة حتى {{ close_dt|date:'H:i' }} (فترة السماح حتى {{ grace_dt|date:'H:i' }})</div>
+      <div class="space-y-1">
+        <div class="flex items-center gap-2 flex-wrap">
+          <span class="text-sm font-extrabold text-slate-900">حضورك في الاجتماع</span>
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold {% if checkin_state.state_code == 'ready' %}bg-emerald-50 text-emerald-700 border border-emerald-200{% elif checkin_state.state_code == 'already_checked_in' %}bg-emerald-100 text-emerald-800{% elif checkin_state.state_code == 'before_window' %}bg-amber-50 text-amber-800 border border-amber-200{% elif checkin_state.state_code == 'window_closed' or checkin_state.state_code == 'overridden_absent' or checkin_state.state_code == 'cancelled' %}bg-rose-50 text-rose-700 border border-rose-200{% elif checkin_state.state_code == 'excused' %}bg-sky-50 text-sky-700 border border-sky-200{% else %}bg-slate-100 text-slate-600{% endif %}">
+            {{ checkin_state.status_label_ar }}
+          </span>
+        </div>
+        <div class="text-xs text-slate-600">{{ checkin_state.reason_ar }}</div>
+        {% if my_att and my_att.is_manual_override and my_att.override_by %}
+        <div class="text-[11px] text-slate-500">تم التعديل بواسطة: <strong>{{ my_att.override_by.name|default:my_att.override_by.username }}</strong></div>
+        {% endif %}
       </div>
-      <button type="button" onclick="performMeetingCheckin()" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold min-h-[48px] inline-flex items-center justify-center gap-1.5">
-        <span class="material-symbols-outlined">how_to_reg</span> تسجيل الحضور الآن
-      </button>
+
+      {% if checkin_state.button_visible %}
+      <div class="w-full sm:w-auto">
+        {% if checkin_state.can_submit %}
+        <button id="mtgCheckinBtn" type="button" onclick="performMeetingCheckin(false)" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold min-h-[48px] inline-flex items-center justify-center gap-1.5 shadow-xs">
+          <span class="material-symbols-outlined">how_to_reg</span>
+          <span>تسجيل الحضور الآن</span>
+        </button>
+        {% else %}
+        <button type="button" disabled class="w-full sm:w-auto px-5 py-3 rounded-xl bg-slate-100 text-slate-500 border border-slate-200 text-xs font-bold min-h-[48px] inline-flex items-center justify-center gap-1.5 cursor-not-allowed">
+          <span class="material-symbols-outlined text-base">schedule</span>
+          <span>{% if checkin_state.state_code == 'before_window' %}تسجيل الحضور (يفتح {{ open_dt|date:'H:i' }}){% else %}تسجيل الحضور غير متاح{% endif %}</span>
+        </button>
+        {% endif %}
+      </div>
+      {% endif %}
     </div>
+
+    {% if checkin_state.button_visible and checkin_state.gps_required %}
+      {% url 'hr_meeting_gps_preview' meeting.pk as mtg_gps_preview_url %}
+      {% include 'hr/_attendance_gps_status_widget.html' with widget_id='mtgGpsWidget' preview_url=mtg_gps_preview_url gps_required=checkin_state.gps_required target_location_name=checkin_state.target_location_name allowed_radius_m=checkin_state.allowed_radius_m %}
+    {% endif %}
+
     <div id="mtgCheckinFb" class="hidden p-3 rounded-xl text-xs border"></div>
+
+    {% if can_bypass_gps and checkin_state.can_submit %}
+    <div id="mtgBypassBox" class="hidden p-3 rounded-xl border border-amber-200 bg-amber-50/80 space-y-2 text-xs">
+      <div class="font-bold text-amber-900 flex items-center gap-1.5">
+        <span class="material-symbols-outlined text-base">admin_panel_settings</span>
+        <span>تجاوز تحقق الموقع GPS (مصرح لك)</span>
+      </div>
+      <textarea id="mtgBypassReason" rows="2" placeholder="اكتب سبب تجاوز تحقق الموقع GPS لحضور هذا الاجتماع (إجباري)..." class="w-full p-2.5 rounded-lg border border-amber-300 bg-white text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
+      <div class="flex flex-wrap gap-2">
+        <button id="mtgBypassBtn" type="button" onclick="performMeetingCheckin(true)" class="px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-700 text-white font-bold text-xs min-h-[40px]">تأكيد الحضور مع تجاوز GPS</button>
+        <button type="button" onclick="document.getElementById('mtgBypassBox').classList.add('hidden')" class="px-3 py-2 rounded-lg bg-white border border-slate-200 text-slate-600 font-bold text-xs min-h-[40px]">إلغاء</button>
+      </div>
+    </div>
+    {% endif %}
   </div>
-  {% endif %}
 
   <div class="grid grid-cols-2 sm:grid-cols-6 gap-2.5 text-center">
     <div class="bg-white p-3 rounded-xl border"><div class="text-[11px] text-slate-500">إجمالي المدعوين</div><div class="text-lg font-extrabold">{{ summary.total }}</div></div>
@@ -57,7 +97,7 @@
 
   <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
     <table class="w-full text-right text-xs">
-      <thead class="bg-slate-50 border-b"><tr><th class="p-3">الموظف</th><th class="p-3">القسم</th><th class="p-3">الحالة</th><th class="p-3">وقت الحضور</th><th class="p-3">تأخير (د)</th><th class="p-3">GPS</th>{% if can_override %}<th class="p-3">تعديل يدوي</th>{% endif %}</tr></thead>
+      <thead class="bg-slate-50 border-b"><tr><th class="p-3">الموظف</th><th class="p-3">القسم</th><th class="p-3">الحالة</th><th class="p-3">وقت الحضور</th><th class="p-3">تأخير (د)</th><th class="p-3">GPS</th><th class="p-3">السبب / الملاحظات</th>{% if can_override %}<th class="p-3">تعديل يدوي</th>{% endif %}</tr></thead>
       <tbody class="divide-y divide-slate-100">
         {% for att in attendances %}
         <tr class="hover:bg-slate-50">
@@ -67,6 +107,20 @@
           <td class="p-3 font-mono">{{ att.checked_in_at|date:'H:i:s'|default:'-' }}</td>
           <td class="p-3">{{ att.late_minutes }}</td>
           <td class="p-3 text-[11px]">{{ att.get_gps_verification_status_display|default:att.gps_verification_status }}{% if att.distance_m != None %} ({{ att.distance_m|floatformat:0 }}م){% endif %}</td>
+          <td class="p-3 text-[11px] text-slate-600 max-w-[220px]">
+            {% if can_manage or can_override or my_att and att.pk == my_att.pk %}
+              {% if att.override_reason %}
+                <div class="font-bold text-rose-700">{{ att.override_reason }}</div>
+                {% if att.override_by %}<div class="text-[10px] text-slate-400">بواسطة: {{ att.override_by.name|default:att.override_by.username }}</div>{% endif %}
+              {% elif att.notes %}
+                <span>{{ att.notes }}</span>
+              {% else %}
+                <span class="text-slate-400">—</span>
+              {% endif %}
+            {% else %}
+              <span class="text-slate-400">—</span>
+            {% endif %}
+          </td>
           {% if can_override %}
           <td class="p-3">
             <form method="post" action="{% url 'hr_meeting_attendance_override' att.pk %}" class="flex flex-wrap items-center gap-1">
@@ -84,16 +138,64 @@
   </div>
 </div>
 
+{% if can_manage and meeting.status != 'cancelled' %}
+<div id="cancelMeetingModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+  <div class="bg-white rounded-2xl border border-slate-200 max-w-md w-full p-5 space-y-4 shadow-xl">
+    <div class="flex items-center justify-between">
+      <h3 class="text-sm font-extrabold text-slate-900">إلغاء الاجتماع ({{ meeting.meeting_number }})</h3>
+      <button type="button" onclick="document.getElementById('cancelMeetingModal').classList.add('hidden')" class="p-1 rounded-lg text-slate-400 hover:bg-slate-100">
+        <span class="material-symbols-outlined text-lg">close</span>
+      </button>
+    </div>
+    <form method="post" action="{% url 'hr_meeting_cancel' meeting.pk %}" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1">سبب الإلغاء</label>
+        <textarea name="reason" rows="3" required placeholder="اكتب سبب إلغاء الاجتماع لإبلاغ المشاركين..." class="w-full p-2.5 rounded-xl border border-slate-200 text-xs focus:outline-none focus:ring-2 focus:ring-amber-500"></textarea>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('cancelMeetingModal').classList.add('hidden')" class="px-4 py-2 rounded-xl border border-slate-200 text-slate-600 text-xs font-bold min-h-[40px]">تراجع</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold min-h-[40px]">تأكيد الإلغاء</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+
 <script src="{% static 'js/gps_capture.js' %}"></script>
+<script src="{% static 'js/hr_attendance_gps.js' %}"></script>
 <script>
-async function performMeetingCheckin() {
+let _mtgCheckinBusy = false;
+async function performMeetingCheckin(forceBypass) {
+  if (_mtgCheckinBusy) return;
   const fb = document.getElementById('mtgCheckinFb');
+  const btn = document.getElementById('mtgCheckinBtn');
+  const bypassBtn = document.getElementById('mtgBypassBtn');
+  const bypassBox = document.getElementById('mtgBypassBox');
   const needsGps = '{{ meeting.location_mode }}' !== 'no_gps';
+
+  if (forceBypass) {
+    const r = (document.getElementById('mtgBypassReason')?.value || '').trim();
+    if (!r) {
+      fb.className = 'p-3 rounded-xl text-xs border border-rose-200 bg-rose-50 text-rose-900 font-bold';
+      fb.textContent = 'يرجى كتابة سبب تجاوز تحقق الموقع GPS أولاً.';
+      return;
+    }
+  }
+
+  _mtgCheckinBusy = true;
+  if (btn) btn.disabled = true;
+  if (bypassBtn) bypassBtn.disabled = true;
   fb.className = 'p-3 rounded-xl text-xs border border-sky-200 bg-sky-50 text-sky-900';
   fb.textContent = needsGps ? 'جارٍ تحديد الموقع الجغرافي GPS...' : 'جارٍ تسجيل الحضور...';
 
   const fd = new FormData();
   fd.append('csrfmiddlewaretoken', '{{ csrf_token }}');
+  if (forceBypass) {
+    fd.append('force_bypass', '1');
+    fd.append('bypass_reason', (document.getElementById('mtgBypassReason')?.value || '').trim());
+  }
+
   if (needsGps) {
     try {
       const coords = await window.WEAGpsCapture.capture();
@@ -102,22 +204,40 @@ async function performMeetingCheckin() {
       if (coords.accuracy != null) fd.append('accuracy', coords.accuracy);
       fd.append('coords_timestamp_ms', coords.timestamp_ms);
     } catch (err) {
-      fb.className = 'p-3 rounded-xl text-xs border border-rose-200 bg-rose-50 text-rose-900 font-bold';
-      fb.textContent = err.message;
-      return;
+      if (!forceBypass && !bypassBox) {
+        fb.className = 'p-3 rounded-xl text-xs border border-rose-200 bg-rose-50 text-rose-900 font-bold';
+        fb.textContent = (err && err.message ? err.message : 'تعذر التقاط الموقع الجغرافي GPS.') + ' — يرجى تفعيل GPS ومنح إذن الموقع ثم إعادة المحاولة.';
+        _mtgCheckinBusy = false;
+        if (btn) btn.disabled = false;
+        return;
+      }
+      // If user has bypass capability, continue POST without coords so server returns authoritative GPS error & unlocks bypass
     }
   }
-  const resp = await fetch('{% url "hr_meeting_checkin" meeting.pk %}', {
-    method: 'POST', body: fd, headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
-  });
-  const data = await resp.json();
-  if (data.ok) {
-    fb.className = 'p-3 rounded-xl text-xs border border-emerald-200 bg-emerald-50 text-emerald-900 font-bold';
-    fb.textContent = data.message;
-    setTimeout(() => window.location.reload(), 600);
-  } else {
+
+  try {
+    const resp = await fetch('{% url "hr_meeting_checkin" meeting.pk %}', {
+      method: 'POST', body: fd, headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
+    });
+    const data = await resp.json();
+    if (data.ok) {
+      fb.className = 'p-3 rounded-xl text-xs border border-emerald-200 bg-emerald-50 text-emerald-900 font-bold';
+      fb.textContent = data.message;
+      setTimeout(() => window.location.reload(), 600);
+    } else {
+      fb.className = 'p-3 rounded-xl text-xs border border-rose-200 bg-rose-50 text-rose-900 font-bold';
+      fb.textContent = data.message || 'تعذر تسجيل الحضور.';
+      if (data.can_bypass_gps && bypassBox) {
+        bypassBox.classList.remove('hidden');
+      }
+    }
+  } catch (e) {
     fb.className = 'p-3 rounded-xl text-xs border border-rose-200 bg-rose-50 text-rose-900 font-bold';
-    fb.textContent = data.message;
+    fb.textContent = 'تعذر الاتصال بالخادم. يرجى إعادة المحاولة.';
+  } finally {
+    _mtgCheckinBusy = false;
+    if (btn) btn.disabled = false;
+    if (bypassBtn) bypassBtn.disabled = false;
   }
 }
 </script>

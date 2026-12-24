@@ -9,7 +9,7 @@ This document describes the concrete system architecture and technical design of
 ```text
 ERP/
 ├── accounting/             # Chart of Accounts, fiscal periods, immutable double-entry GL, ERP-to-GL bridge, consolidated 8-source financial dashboard (with visible charts, monthly operational breakdown, category breakdown, drill-downs), expenses, supplier statement
-├── accounts/               # Users, canonical roles, 261 granular permissions, RBAC/ABAC scope resolution, security audit trail
+├── accounts/               # Users, canonical roles, 269 granular permissions, RBAC/ABAC scope resolution, security audit trail
 ├── activities/             # Field visits, visit templates, GPS verification, agenda, approval workflows
 ├── catalog/                # Pharmaceutical products, categories, volume discounts, packaging units
 ├── contacts/               # Healthcare professionals (doctors), pharmacies, suppliers, UDF, timeline, todos
@@ -19,7 +19,7 @@ ERP/
 ├── purchases/              # Purchase orders, stock receiving, supplier invoice settlement, return orders
 ├── sales/                  # Sales orders, collections, customer ledgers, payment terms, returns
 ├── treasury/               # Cash vaults, deposits, withdrawals, internal transfers, vendor payments
-├── notifications/          # Centralized Capacitor-ready notifications (111 events across 12 modules, RoleNotificationRule, /api/v1/notifications/, device registry)
+├── notifications/          # Centralized Capacitor-ready notifications (117 events across 12 modules, RoleNotificationRule, /api/v1/notifications/, device registry)
 ├── reports/                # Performance dashboards and DB-driven composable Reports Engine (HTML/PDF/Excel parity)
 ├── config/                 # Django settings, root URL routing, WSGI/ASGI handlers
 ├── templates/              # Server-rendered HTML templates (Tailwind RTL, components, layouts)
@@ -298,3 +298,18 @@ The `reports` app provides real-time field performance tracking, analytical comp
   - `hr/urls.py` exposes **95 routes** including 12 lifecycle endpoints (`hr_employee_schedule_history_delete`, `hr_employee_document_edit`, `hr_employee_document_archive`, `hr_attendance_delete`, `hr_meeting_delete`, `hr_advance_edit`, `hr_advance_reverse`, `hr_target_rule_delete`, `hr_incentive_award_cancel`, `hr_payroll_delete_draft`, `hr_payroll_update_notes`, `hr_payroll_entry_remove`).
   - `hr/views_settings.py` provides Org Structure CRUD (`Administration`, `Department`, `JobTitle`) under `/settings/hr/?tab=org` alongside dedicated `hr_settings_item_form` create/edit pages returning HTTP `400` with preserved inputs on validation errors.
   - `master_data.CompanyProfile.default_branch` (`ForeignKey('hr.CompanyBranch', on_delete=SET_NULL, related_name='+')`) is cached via `SettingsService.get_company_profile()` (`select_related('default_branch')`), edited atomically through `SettingsService.update_company_profile()`, and consumed strictly as a default-selection convenience by `hr.views.employee_create`, `hr.views_meetings.meeting_create`, and `hr/management/commands/hr_bootstrap_employees.py`.
+
+
+---
+
+## Finance Charts Lifecycle, HR Payroll/Advances Deletion, Configurable Vacation Rules & Global Multi-Select Filters
+
+- **Reusable ECharts Lifecycle (`static/js/erp_charts.js`)**: `window.ERPCharts.mount(el, getOption, { onClick })` centralizes `ResizeObserver`, `document.fonts.ready`, reflow resizing, click registration, and disposal across Finance Dashboard, Home Sunbursts, and Performance Overview.
+- **HR Service Lifecycle Extensions (`hr/payroll_service.py`, `hr/leave_service.py`)**:
+  - `PayrollService.delete_payroll_run(...)`: status-aware atomic deletion across all 6 statuses (`draft`, `submitted`, `approved`, `partially_paid`, `paid`, `reversed`) preserving immutable `VaultTransaction`/`JournalEntry` rows.
+  - `EmployeeAdvanceService.update_advance(...)` & `delete_advance(...)`: net-delta Vault/GL editing across eligible statuses, plus 7-status atomic deletion including one-step disbursement-first unwinding for cash-repaid advances while blocking deletion on finalized payroll or End-of-Service settlement recovery.
+  - `LeaveService._evaluate_policy_rules(...)` & `_build_policy_snapshot(...)`: settings-driven global (`HRSettings`) and per-`LeaveType` validation with immutable `LeaveRequest.policy_snapshot`, monthly prorated accrual (`accrual_mode='monthly_prorated'`), per-type `paid_percentage`, and audited soft-rule override (`hr:leaves/override_rules`).
+- **Global Multi-Select Filter Standard (`templates/components/choice_multiselect.html`, `static/js/choice_multiselect.js`, `master_data/filter_utils.py`, `master_data/templatetags/erp_tags.py`)**:
+  - Unified local + remote AJAX multi-select component (`account_type_multiselect.html` is a thin compatibility wrapper; legacy `static/js/account_type_multiselect.js` retired).
+  - Backward-compatible query parsing across single, repeated, comma-separated, and bracketed (`[]`) params, paired with `url_remove_param` single-token removal and fail-closed `ScopeResolutionService` validation.
+  - Total registry counts: **269 permissions across 14 modules** (`accounts.0028`), **117 notification events across 12 modules** (`notifications.0012`), and additive HR vacation schema (`hr.0010`).

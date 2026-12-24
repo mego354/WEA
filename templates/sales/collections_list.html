@@ -90,7 +90,7 @@
     <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <form method="GET" class="flex-1 min-w-[220px] max-w-md relative">
-                {% if selected_customer_id %}<input type="hidden" name="customer" value="{{ selected_customer_id }}">{% endif %}
+                {% for cid in selected_customer_ids %}<input type="hidden" name="customer" value="{{ cid }}">{% endfor %}
                 {% for vid in selected_vault_ids %}<input type="hidden" name="vault" value="{{ vid }}">{% endfor %}
                 {% for cid in selected_creator_ids %}<input type="hidden" name="created_by" value="{{ cid }}">{% endfor %}
                 {% for rid in selected_responsible_ids %}<input type="hidden" name="responsible_user" value="{{ rid }}">{% endfor %}
@@ -128,27 +128,23 @@
             {% if search_query %}<input type="hidden" name="search" value="{{ search_query }}">{% endif %}
             {% if can_filter_creator %}
             {% include 'components/choice_multiselect.html' with component_id='collections_creator' field_name='created_by' label='المنشئ' options=creator_options selected_items=selected_creator_items selected_values=selected_creator_ids placeholder='اختر المنشئ...' %}
+            {% endif %}
+            {% if can_filter_users %}
             {% include 'components/choice_multiselect.html' with component_id='collections_responsible' field_name='responsible_user' label='المسؤول' options=user_options selected_items=selected_responsible_items selected_values=selected_responsible_ids placeholder='اختر المسؤول...' on_change_callback='onCollectionsResponsibleChanged' %}
             {% endif %}
-            <div>
-                <label class="mat-like-label">العميل</label>
-                <select id="collections_customer_select" name="customer" data-smart-select="true" data-search-url="{% url 'sales_customers_search_api' %}{% if selected_responsible_ids %}?{% for rid in selected_responsible_ids %}responsible_user={{ rid }}{% if not forloop.last %}&{% endif %}{% endfor %}{% endif %}" data-search-placeholder="بحث عن عميل..." class="mat-like-control">
-                    <option value="">جميع العملاء</option>
-                    {% for c in customers %}
-                    <option value="{{ c.id }}" data-subtext="#{{ c.serial_num }}{% if c.area %} | {{ c.area.name }}{% endif %}" data-search="{{ c.serial_num }} {{ c.code }} {{ c.area.name|default:'' }}" {% if selected_customer_id|stringformat:"s" == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>
-                    {% endfor %}
-                </select>
-            </div>
+            {% url 'sales_customers_search_api' as col_cust_api_url %}
+            {% include 'components/choice_multiselect.html' with component_id='collections_customer' field_name='customer' label='العميل (اختيار متعدد)' selected_items=selected_customer_items selected_values=selected_customer_ids placeholder='ابحث واختر عميلاً أو أكثر...' search_url=col_cust_api_url %}
             <script>
                 window.onCollectionsResponsibleChanged = function () {
-                    if (window.ERPSmartSelect && window.ERPSmartSelect.syncCustomerSelectWithResponsible) {
-                        window.ERPSmartSelect.syncCustomerSelectWithResponsible(
-                            'collections_customer_select',
-                            'collections_responsible',
-                            "{% url 'sales_customers_search_api' %}"
-                        );
+                    var respInst = window.ERPChoiceMultiselectInstances && window.ERPChoiceMultiselectInstances['collections_responsible'];
+                    var custInst = window.ERPChoiceMultiselectInstances && window.ERPChoiceMultiselectInstances['collections_customer'];
+                    if (custInst && respInst) {
+                        custInst.setExtraParams({ responsible_user: respInst.getSelectedValues() });
                     }
                 };
+                document.addEventListener('DOMContentLoaded', function () {
+                    if (window.onCollectionsResponsibleChanged) window.onCollectionsResponsibleChanged();
+                });
             </script>
             {% include 'components/choice_multiselect.html' with component_id='collections_vault' field_name='vault' label='الخزنة (اختيار متعدد)' options=vault_options selected_items=selected_vault_items selected_values=selected_vault_ids placeholder='جميع الخزن...' %}
             {% include 'components/choice_multiselect.html' with component_id='collections_pm' field_name='payment_method' label='طريقة التحصيل (اختيار متعدد)' options=pm_options selected_items=selected_pm_items selected_values=selected_payment_methods placeholder='الكل...' %}
@@ -156,7 +152,7 @@
             {% url 'contacts_search_bricks_api' as col_bricks_url %}
             {% include 'components/area_brick_multiselect.html' with component_id='collections' area_field_name='main_area' brick_field_name='brick' areas_api_url=col_areas_url bricks_api_url=col_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
             <div>
-                {% include 'components/date_range_filter.html' with date_from=date_from date_to=date_to active_preset=active_preset|default:'all_time' %}
+                {% include 'components/date_range_filter.html' with date_from=date_from date_to=date_to active_preset=active_preset|default:'all_time' include_quarter=True %}
             </div>
             <div class="pt-4 border-t border-slate-100 flex items-center gap-2">
                 <button type="submit" class="flex-1 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors">تطبيق</button>

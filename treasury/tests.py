@@ -677,10 +677,14 @@ class TreasurySmartSearchValidationTests(TestCase):
 
     def test_treasury_views_render_smart_select_attributes(self):
         self.client.force_login(self.accountant)
-        for url_name in ('vendor_payment_create', 'vendor_payments_list', 'vendor_transactions_list', 'vault_transactions_list', 'vault_transfer'):
+        for url_name in ('vendor_payment_create', 'vault_transfer'):
             resp = self.client.get(reverse(url_name))
             self.assertEqual(resp.status_code, 200, f"Failed GET {url_name}")
             self.assertContains(resp, 'data-smart-select="true"')
+        for url_name in ('vendor_payments_list', 'vendor_transactions_list', 'vault_transactions_list'):
+            resp = self.client.get(reverse(url_name))
+            self.assertEqual(resp.status_code, 200, f"Failed GET {url_name}")
+            self.assertContains(resp, 'data-erp-choice-ms="1"')
 
 
 class VaultCrudAndScopingTests(TestCase):

@@ -698,3 +698,43 @@ Base paths: `/api/v1/notifications/` (versioned mobile/Capacitor API) and `/noti
   }
   ```
 - **Used by**: `templates/accounting/expense_create.html` and `templates/accounting/expenses_list.html` via `static/js/smart_select.js` (`data-smart-select="true" data-search-url`).
+
+
+---
+
+## 9. Accounts Geographic Search APIs & Multi-Select Query Parameters
+
+### 9.1 Accounts-Authorized Geographic Autocomplete (`accounts/views.py`)
+- `GET /settings/api/search-areas/?q=...` (`accounts_search_areas_api`)
+  - **Permission**: `@require_permission('users:users/list')`
+  - **Scope**: Scoped strictly via `ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'accounts')`.
+  - **Response**: `{ "results": [{ "id": 1, "name": "القاهرة", "code": "CAI" }] }`
+- `GET /settings/api/search-bricks/?q=...&main_area=1&main_area=2` (`accounts_search_bricks_api`)
+  - **Permission**: `@require_permission('users:users/list')`
+  - **Scope**: Intersects `main_area` against authorized governorates (fail-closed `{"results": []}` if unauthorized) and returns authorized child bricks.
+
+### 9.2 Standardized Multi-Select Query Parameter Compatibility
+All upgraded list, report, dashboard, AJAX, and export endpoints accept any of the following equivalent multi-value formats seamlessly:
+- Single value: `?category=HH`
+- Repeated params (canonical UI submission): `?category=HH&category=HM`
+- Comma-separated: `?category=HH,HM`
+- Bracketed array: `?category[]=HH&category[]=HM`
+
+### 9.3 Finance Dashboard `dates_meta` & Drill-Down Parameters
+- `FinancialDashboardService.get_dashboard_data()` exposes `chart_payload.dates_meta` (`[{label, start_date, end_date}, ...]`) so clicking any bar on `#finCashflowChart` navigates to `/finance/dashboard/` filtered to `[start_date, end_date]` (`preset=custom`) while preserving all active multi-select filters via `URLSearchParams`.
+- Expense Donut click navigation replaces `expense_type` cleanly via `URLSearchParams` (preserving multiple `vault`, `responsible_user`, `main_area`, `brick` values) and suppresses navigation on the aggregated `أخرى` bucket (categories beyond top 12) or when the user lacks `accounting:expenses/list`.
+
+### 9.4 HR Payroll Deletion & Advance Lifecycle Endpoints
+- `POST /hr/payroll/<pk>/delete/` (`hr_payroll_delete`, `hr:payroll/delete` + manage DataScope): status-aware atomic deletion (`reason` required for non-draft runs).
+- `POST /hr/advances/<pk>/delete/` (`hr_advance_delete`, `hr:advances/delete` + manage DataScope): 7-status atomic deletion including one-step cash-repaid unwinding; blocks with Arabic error naming `run_code` if linked to finalized payroll or EOS settlement.
+- `GET|POST /hr/advances/<pk>/edit/` (`hr_advance_edit`, `hr:advances/edit` + manage DataScope): full lifecycle advance editing including `advance_date` and net-delta Vault/GL adjustments.
+- `POST /home/settings/hr/` (`hr_settings`, `section=leave_type_toggle`, `settings:hr/manage`): toggles `LeaveType.is_active`.
+
+### 9.5 HR Shift & Meeting GPS Preview Endpoints
+- `POST /hr/attendance/gps-preview/` (`hr_attendance_gps_preview`, `@require_permission('hr:attendance/checkin')`):
+  - **Form Body**: `lat`, `lng`, `accuracy` (optional). Strictly evaluates against `request.user.employee_profile` (ignores arbitrary employee IDs) and enforces per-user rate limiting (`30 / 5 min`, HTTP `429` when exceeded).
+  - **Response**: `{ "ok": true, "gps_required": true, "target_location_name": "...", "allowed_radius_m": 150, "current_distance_m": 350, "excess_distance_m": 200, "within_radius": false, "accuracy_m": 18.0, "accuracy_status": "ok", "eligible": false, "failure_code": "outside_radius", "status_message_ar": "...", "can_bypass_gps": false, "can_request_exception": true }`. Never exposes raw branch coordinates and coarsens distance reporting (integer meters `<= 1000m`, nearest `10m` beyond `1000m`). Informational only; `POST /hr/attendance/punch/<action>/` re-validates authoritatively on the server.
+- `POST /hr/meetings/<pk>/gps-preview/` (`hr_meeting_gps_preview`, `@require_permission('hr:meetings/checkin')` + `meeting` view DataScope + invited `MeetingAttendance` verification + active/non-cancelled meeting guard + `30 / 5 min` per-user rate limit):
+  - **Form Body**: `lat`, `lng`, `accuracy`. Same privacy-preserving JSON contract (`target_location_name`, `allowed_radius_m`, `current_distance_m`, `excess_distance_m`, `accuracy_status`, `eligible`, `can_bypass_gps`).
+- `POST /hr/meetings/<pk>/checkin/` (`hr_meeting_checkin`, `@require_permission('hr:meetings/checkin')`):
+  - Accepts `force_bypass=1` + `bypass_reason` strictly when the actor holds `hr:attendance/bypass_gps` (**unconditionally mandatory** non-empty `bypass_reason` per Decision 5 regardless of `HRSettings`, logged as `MEETING_GPS_BYPASSED`). JSON error responses include `gps_failure` and `can_bypass_gps` flags.

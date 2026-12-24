@@ -455,10 +455,17 @@ class FinancialDashboardService:
                 trend_in[d_key] = trend_in.get(d_key, ZERO) + amt_v
                 _add_monthly(d_val, 'collections', amt_v)
 
+            can_view_sales_orders = has_perm_or_admin(user, 'sales:orders/view')
             col_slice = _slice_with_truncation(flat_col_qs.order_by('-collection_date', '-id'), 300, 'collections')
             for c in col_slice:
                 loc = c.customer.area.name if (c.customer and c.customer.area) else '-'
                 ref_str = str(getattr(c, 'serial_num', '') or f"COL-{c.pk}")
+                search_hint = str(getattr(c, 'serial_num', '') or (c.customer.name if c.customer else ''))
+                detail_url = (
+                    _safe_url('sales_order_detail', c.sales_order_id)
+                    if (getattr(c, 'sales_order_id', None) and can_view_sales_orders)
+                    else _safe_url('collections_list', qs_str=f"search={quote(search_hint)}" if search_hint else '')
+                )
                 unified_rows.append({
                     'tx_date': c.collection_date,
                     'source': 'collections',
@@ -466,7 +473,7 @@ class FinancialDashboardService:
                     'category': 'cash_in',
                     'category_label': 'تدفق نقدي داخل',
                     'reference': ref_str,
-                    'detail_url': _safe_url('sales_order_detail', c.sales_order_id) if getattr(c, 'sales_order_id', None) else _safe_url('collections_list', qs_str=f"search={quote(ref_str)}"),
+                    'detail_url': detail_url,
                     'counterparty': c.customer.name if c.customer else '-',
                     'location': loc,
                     'responsible': (c.created_by.name or c.created_by.username) if c.created_by else '-',
@@ -510,9 +517,16 @@ class FinancialDashboardService:
                 trend_out[d_key] = trend_out.get(d_key, ZERO) + amt_v
                 _add_monthly(d_val, 'vendor_payments', amt_v)
 
+            can_view_purchase_orders = has_perm_or_admin(user, 'purchases:orders/view')
             vp_slice = _slice_with_truncation(flat_vp_qs.order_by('-payment_date', '-id'), 300, 'vendor_payments')
             for vp in vp_slice:
                 ref_str = str(getattr(vp, 'serial_num', '') or f"VP-{vp.pk}")
+                vp_search_hint = vp.supplier.name if vp.supplier else (str(vp.serial_num) if getattr(vp, 'serial_num', None) else '')
+                detail_url = (
+                    _safe_url('purchase_order_detail', vp.purchase_order_id)
+                    if (getattr(vp, 'purchase_order_id', None) and can_view_purchase_orders)
+                    else _safe_url('vendor_payments_list', qs_str=f"search={quote(vp_search_hint)}" if vp_search_hint else '')
+                )
                 unified_rows.append({
                     'tx_date': vp.payment_date,
                     'source': 'vendor_payments',
@@ -520,7 +534,7 @@ class FinancialDashboardService:
                     'category': 'cash_out',
                     'category_label': 'تدفق نقدي خارج',
                     'reference': ref_str,
-                    'detail_url': _safe_url('purchase_order_detail', vp.purchase_order_id) if getattr(vp, 'purchase_order_id', None) else _safe_url('vendor_payments_list', qs_str=f"search={quote(vp.supplier.name if vp.supplier else ref_str)}"),
+                    'detail_url': detail_url,
                     'counterparty': vp.supplier.name if vp.supplier else '-',
                     'location': vp.supplier.area.name if (vp.supplier and vp.supplier.area) else '-',
                     'responsible': (vp.created_by.name or vp.created_by.username) if vp.created_by else '-',
@@ -632,9 +646,33 @@ class FinancialDashboardService:
                     'pct': pct_v,
                 })
             expense_categories_chart = [
-                {'id': r['id'], 'name': r['name'], 'value': float(r['amount'])}
+                {
+                    'id': r['id'],
+                    'name': r['name'],
+                    'value': float(r['amount']),
+                    'count': r['count'],
+                    'pct': float(r['pct']),
+                    'is_other': False,
+                }
                 for r in expense_category_rows[:12]
             ]
+            if len(expense_category_rows) > 12:
+                rest_rows = expense_category_rows[12:]
+                rest_amt = sum((r['amount'] for r in rest_rows), ZERO)
+                rest_cnt = sum((r['count'] for r in rest_rows), 0)
+                rest_pct = (
+                    ((rest_amt / cash_out_expenses) * Decimal('100')).quantize(Decimal('0.1'))
+                    if cash_out_expenses > ZERO else Decimal('0.0')
+                )
+                if rest_amt > ZERO:
+                    expense_categories_chart.append({
+                        'id': None,
+                        'name': 'أخرى',
+                        'value': float(rest_amt),
+                        'count': rest_cnt,
+                        'pct': float(rest_pct),
+                        'is_other': True,
+                    })
 
             exp_slice = _slice_with_truncation(exp_qs.order_by('-expense_date', '-id'), 300, 'expenses')
             for ex in exp_slice:
@@ -682,6 +720,7 @@ class FinancialDashboardService:
             for row in ag_qs.values('status').annotate(t=Sum('amount')):
                 agreements_by_status[row['status']] = row['t'] or ZERO
 
+            can_view_agreements = has_perm_or_admin(user, 'activities:agreements/view')
             ag_slice = _slice_with_truncation(ag_qs.order_by('-date', '-id'), 200, 'agreements')
             for ag in ag_slice:
                 unified_rows.append({
@@ -691,7 +730,7 @@ class FinancialDashboardService:
                     'category': 'contractual',
                     'category_label': 'مؤشر تعاقدي',
                     'reference': ag.serial_num or f"AGR-{ag.pk}",
-                    'detail_url': _safe_url('agreement_detail', ag.pk),
+                    'detail_url': _safe_url('agreement_detail', ag.pk) if can_view_agreements else '',
                     'counterparty': f"{ag.customer.name if ag.customer else '-'} ({ag.type.name if ag.type else ag.title})",
                     'location': ag.customer.area.name if (ag.customer and ag.customer.area) else '-',
                     'responsible': (ag.created_by.name or ag.created_by.username) if ag.created_by else '-',
@@ -990,10 +1029,18 @@ class FinancialDashboardService:
             ct_agg = ct_qs.aggregate(d=Coalesce(Sum('debit'), ZERO), c=Coalesce(Sum('credit'), ZERO))
             non_cash_customer_movements = ct_agg['d'] + ct_agg['c']
 
+            can_view_contact = has_perm_or_admin(user, 'contacts:contacts/view')
+            can_view_ar_list = has_perm_or_admin(user, 'sales:customers/accounting')
             ct_slice = _slice_with_truncation(ct_qs.order_by('-transaction_date', '-id'), 150, 'customer_accounts')
             for ct in ct_slice:
                 cust = ct.account.customer if ct.account else None
                 amt = ct.debit if ct.debit else ct.credit
+                if cust and can_view_contact and ScopeResolutionService.can_user_access_object(user, cust, 'view'):
+                    ct_detail_url = _safe_url('contact_detail', cust.pk)
+                elif can_view_ar_list:
+                    ct_detail_url = _safe_url('accounting_customers_list', qs_str=f"search={quote(cust.name)}" if cust else '')
+                else:
+                    ct_detail_url = ''
                 unified_rows.append({
                     'tx_date': ct.transaction_date,
                     'source': 'customer_accounts',
@@ -1001,7 +1048,7 @@ class FinancialDashboardService:
                     'category': 'non_cash',
                     'category_label': 'حركة حساب غير نقدية',
                     'reference': f"CT-{ct.serial or ct.pk}",
-                    'detail_url': _safe_url('contact_detail', cust.pk) if cust else _safe_url('accounting_customers_list'),
+                    'detail_url': ct_detail_url,
                     'counterparty': cust.name if cust else '-',
                     'location': cust.area.name if (cust and cust.area) else '-',
                     'responsible': (ct.created_by.name or ct.created_by.username) if ct.created_by else '-',
@@ -1049,10 +1096,18 @@ class FinancialDashboardService:
             vt_agg = vt_qs.aggregate(d=Coalesce(Sum('debit'), ZERO), c=Coalesce(Sum('credit'), ZERO))
             non_cash_vendor_movements = vt_agg['d'] + vt_agg['c']
 
+            can_view_supp_stmt = has_perm_or_admin(user, 'accounting:reports/view')
+            can_view_ap_list = has_perm_or_admin(user, 'treasury:vendors/accounting')
             vt_slice = _slice_with_truncation(vt_qs.order_by('-transaction_date', '-id'), 150, 'vendor_accounts')
             for vt in vt_slice:
                 supp = vt.account.supplier if vt.account else None
                 amt = vt.credit if vt.credit else vt.debit
+                if supp and can_view_supp_stmt:
+                    vt_detail_url = _safe_url('accounting_supplier_statement', supp.pk)
+                elif can_view_ap_list:
+                    vt_detail_url = _safe_url('accounting_vendors_list', qs_str=f"search={quote(supp.name)}" if supp else '')
+                else:
+                    vt_detail_url = ''
                 unified_rows.append({
                     'tx_date': vt.transaction_date,
                     'source': 'vendor_accounts',
@@ -1060,7 +1115,7 @@ class FinancialDashboardService:
                     'category': 'non_cash',
                     'category_label': 'حركة حساب غير نقدية',
                     'reference': f"VT-{vt.serial or vt.pk}",
-                    'detail_url': _safe_url('accounting_supplier_statement', supp.pk) if supp else _safe_url('accounting_vendors_list'),
+                    'detail_url': vt_detail_url,
                     'counterparty': supp.name if supp else '-',
                     'location': supp.area.name if (supp and supp.area) else '-',
                     'responsible': (vt.created_by.name or vt.created_by.username) if vt.created_by else '-',
@@ -1190,6 +1245,10 @@ class FinancialDashboardService:
             trend_series = {
                 'granularity': 'monthly',
                 'dates': [m['month_key'] for m in monthly_breakdown],
+                'dates_meta': [
+                    {'label': m['month_key'], 'start': m['month_start'], 'end': m['month_end']}
+                    for m in monthly_breakdown
+                ],
                 'inflows': [float(m['total_inflows']) for m in monthly_breakdown],
                 'outflows': [float(m['total_outflows']) for m in monthly_breakdown],
                 'net': [float(m['net_cash_flow']) for m in monthly_breakdown],
@@ -1199,6 +1258,10 @@ class FinancialDashboardService:
             trend_series = {
                 'granularity': 'daily',
                 'dates': all_days,
+                'dates_meta': [
+                    {'label': d, 'start': d, 'end': d}
+                    for d in all_days
+                ],
                 'inflows': [float(trend_in.get(d, ZERO)) for d in all_days],
                 'outflows': [float(trend_out.get(d, ZERO)) for d in all_days],
                 'net': [float(trend_in.get(d, ZERO) - trend_out.get(d, ZERO)) for d in all_days],

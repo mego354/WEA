@@ -15,6 +15,9 @@ def handle_representative_created(sender, instance, created, **kwargs):
     """
     if getattr(_local, 'in_rep_provisioning', False):
         return
+    update_fields = kwargs.get('update_fields')
+    if not created and update_fields is not None and set(update_fields) <= {'last_login'}:
+        return
 
     from .services import is_representative, ensure_representative_resources
 

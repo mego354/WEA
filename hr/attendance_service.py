@@ -168,6 +168,368 @@ class AttendanceService:
         return pts
 
     @classmethod
+    def get_active_attendance_record(cls, employee: Optional[Employee], now_ts: Optional[datetime] = None) -> Optional[AttendanceRecord]:
+        """
+        Return the employee's active shift attendance record for today, OR yesterday's
+        open overnight shift record (check_in present, check_out missing, within 24h)
+        mirroring `check_out()` so the UI shows 'تسجيل انصراف' accurately after midnight.
+        """
+        if not employee:
+            return None
+        now_ts = now_ts or timezone.now()
+        today = timezone.localdate(now_ts)
+        rec = AttendanceRecord.objects.filter(employee=employee, work_date=today).select_related('schedule').first()
+        if rec and rec.check_in_at:
+            return rec
+        yesterday = today - timedelta(days=1)
+        prev_rec = (
+            AttendanceRecord.objects.filter(
+                employee=employee,
+                work_date=yesterday,
+                check_in_at__isnull=False,
+                check_out_at__isnull=True,
+            )
+            .select_related('schedule')
+            .first()
+        )
+        if prev_rec:
+            is_overnight = bool(
+                prev_rec.schedule_is_overnight_snapshot
+                or (prev_rec.schedule and prev_rec.schedule.is_overnight)
+                or (
+                    prev_rec.schedule_start_time_snapshot
+                    and prev_rec.schedule_end_time_snapshot
+                    and prev_rec.schedule_end_time_snapshot <= prev_rec.schedule_start_time_snapshot
+                )
+            )
+            elapsed_hours = (now_ts - prev_rec.check_in_at).total_seconds() / 3600.0
+            if is_overnight and 0 <= elapsed_hours <= 24:
+                return prev_rec
+        return rec
+
+    @classmethod
+    def get_shift_attendance_state(cls, user, now_ts: Optional[datetime] = None) -> Dict:
+        """
+        Deterministic backend state evaluator for an employee's shift attendance card.
+        """
+        now_ts = now_ts or timezone.now()
+        today = timezone.localdate(now_ts)
+        hr_cfg = HRSettings.get_settings()
+        emp = getattr(user, 'employee_profile', None)
+        can_perm = has_perm_or_admin(user, 'hr:attendance/checkin')
+        can_bypass = has_perm_or_admin(user, 'hr:attendance/bypass_gps')
+        can_exc = has_perm_or_admin(user, 'hr:attendance/request_exception')
+
+        if not emp:
+            return {
+                'state_code': 'no_employee_profile',
+                'can_submit': False,
+                'action_type': None,
+                'button_visible': False,
+                'status_label_ar': 'غير مرتبط بملف موظف',
+                'reason_ar': 'حسابك غير مرتبط بملف موظف لتسجيل الحضور والانصراف.',
+                'active_record': None,
+                'schedule': None,
+                'gps_required': False,
+                'gps_mode': '',
+                'target_location_name': '',
+                'allowed_radius_m': int(hr_cfg.default_attendance_gps_tolerance_m or 150),
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': can_exc,
+                'is_overnight_open': False,
+            }
+
+        active_rec = cls.get_active_attendance_record(emp, now_ts=now_ts)
+        work_date = active_rec.work_date if active_rec else today
+        schedule = (active_rec.schedule if active_rec else None) or cls.get_schedule_for_employee(emp, work_date=work_date)
+        mode = getattr(emp, 'attendance_gps_mode', 'branch_required') or 'branch_required'
+        branches = list(cls.get_authorized_branches(emp, hr_cfg=hr_cfg))
+        gps_required = bool(
+            mode != 'exempt'
+            and (
+                getattr(hr_cfg, 'attendance_gps_verification_enabled', True)
+                or (schedule is not None and schedule.require_gps)
+                or (mode == 'branch_required' and len(branches) > 0)
+            )
+        )
+        if branches:
+            target_location_name = (
+                branches[0].name if len(branches) == 1 else f"{branches[0].name} (+{len(branches) - 1} فروع أخرى)"
+            )
+            allowed_radius_m = int(branches[0].get_effective_tolerance(hr_cfg))
+        else:
+            target_location_name = (
+                'أي فرع شركة نشط'
+                if getattr(hr_cfg, 'attendance_branch_validation_policy', 'assigned_branch_only') == 'any_company_branch'
+                else 'غير محدد'
+            )
+            allowed_radius_m = int(hr_cfg.default_attendance_gps_tolerance_m or 150)
+
+        is_overnight_open = bool(active_rec and active_rec.work_date < today and active_rec.check_in_at and not active_rec.check_out_at)
+
+        if not can_perm:
+            state_code, can_submit, action_type = 'no_permission', False, None
+            status_label_ar = 'بدون صلاحية تسجيل'
+            reason_ar = 'حسابك لا يملك صلاحية تسجيل الحضور والانصراف الذاتي.'
+        elif getattr(emp, 'employment_status', 'active') in ('dismissed', 'resigned'):
+            state_code, can_submit, action_type = 'employment_ended', False, None
+            status_label_ar = 'الخدمة منتهية'
+            reason_ar = 'لا يمكن تسجيل حضور لموظف منتهي خدمته.'
+        elif not active_rec or not active_rec.check_in_at:
+            approved_full_leave = LeaveRequest.objects.filter(
+                employee=emp,
+                status='approved',
+                is_half_day=False,
+                start_date__lte=today,
+                end_date__gte=today,
+            ).only('request_number').first()
+            if approved_full_leave:
+                state_code, can_submit, action_type = 'on_approved_leave', False, None
+                status_label_ar = 'في إجازة معتمدة'
+                reason_ar = (
+                    f"لا يمكن تسجيل الحضور اليوم لوجود إجازة معتمدة ({approved_full_leave.request_number})."
+                )
+            else:
+                state_code, can_submit, action_type = 'ready', True, 'in'
+                status_label_ar = 'جاهز لتسجيل الحضور'
+                reason_ar = ''
+        elif not active_rec.check_out_at:
+            state_code, can_submit, action_type = 'checked_in_awaiting_checkout', True, 'out'
+            status_label_ar = 'وردية ليلية مفتوحة — بانتظار الانصراف' if is_overnight_open else 'تم تسجيل الحضور — بانتظار الانصراف'
+            reason_ar = ''
+        else:
+            state_code, can_submit, action_type = 'completed', False, None
+            status_label_ar = 'تم استكمال حضور وانصراف اليوم'
+            reason_ar = ''
+
+        return {
+            'state_code': state_code,
+            'can_submit': can_submit,
+            'action_type': action_type,
+            'button_visible': bool(can_perm),
+            'status_label_ar': status_label_ar,
+            'reason_ar': reason_ar,
+            'active_record': active_rec,
+            'schedule': schedule,
+            'gps_required': gps_required,
+            'gps_mode': mode,
+            'target_location_name': target_location_name,
+            'allowed_radius_m': allowed_radius_m,
+            'can_bypass_gps': can_bypass,
+            'can_request_exception': can_exc,
+            'is_overnight_open': is_overnight_open,
+        }
+
+    @classmethod
+    def evaluate_gps_preview(
+        cls,
+        *,
+        employee: Employee,
+        actor,
+        lat=None,
+        lng=None,
+        accuracy_m=None,
+        w_date: Optional[date] = None,
+    ) -> Dict:
+        """
+        Server-side informational GPS distance/radius/accuracy preview for shift attendance.
+        Never exposes raw branch coordinates; authoritative validation still runs on punch POST.
+        """
+        hr_cfg = HRSettings.get_settings()
+        if w_date is None:
+            active_rec = cls.get_active_attendance_record(employee)
+            work_date = active_rec.work_date if active_rec else timezone.localdate()
+            schedule = (active_rec.schedule if active_rec else None) or cls.get_schedule_for_employee(employee, work_date=work_date)
+        else:
+            work_date = w_date
+            schedule = cls.get_schedule_for_employee(employee, work_date=work_date)
+        mode = getattr(employee, 'attendance_gps_mode', 'branch_required') or 'branch_required'
+        branches = list(cls.get_authorized_branches(employee, hr_cfg=hr_cfg))
+        acc_val = parse_optional_accuracy(accuracy_m)
+        acc_level, acc_msg = evaluate_gps_accuracy(acc_val)
+        can_bypass = bool(actor and has_perm_or_admin(actor, 'hr:attendance/bypass_gps'))
+        can_exc = bool(actor and has_perm_or_admin(actor, 'hr:attendance/request_exception'))
+
+        gps_required = bool(
+            mode != 'exempt'
+            and (
+                getattr(hr_cfg, 'attendance_gps_verification_enabled', True)
+                or (schedule is not None and schedule.require_gps)
+                or (mode == 'branch_required' and len(branches) > 0)
+            )
+        )
+        default_tol = int(hr_cfg.default_attendance_gps_tolerance_m or 150)
+
+        if mode == 'exempt' or not gps_required:
+            return {
+                'ok': True,
+                'gps_required': False,
+                'target_location_name': 'غير مطلوب (معفى من التحقق الجغرافي)',
+                'allowed_radius_m': None,
+                'current_distance_m': None,
+                'excess_distance_m': 0,
+                'within_radius': True,
+                'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+                'accuracy_status': acc_level,
+                'accuracy_message': acc_msg,
+                'eligible': True,
+                'failure_code': '',
+                'status_message_ar': 'التحقق الجغرافي غير مطلوب لحسابك — يمكنك التسجيل مباشرة.',
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': can_exc,
+            }
+
+        if lat in (None, '') or lng in (None, ''):
+            return {
+                'ok': True,
+                'gps_required': True,
+                'target_location_name': branches[0].name if branches else 'غير محدد',
+                'allowed_radius_m': int(branches[0].get_effective_tolerance(hr_cfg)) if branches else default_tol,
+                'current_distance_m': None,
+                'excess_distance_m': None,
+                'within_radius': False,
+                'accuracy_m': None,
+                'accuracy_status': 'unknown',
+                'accuracy_message': '',
+                'eligible': False,
+                'failure_code': 'gps_denied',
+                'status_message_ar': 'لم يتم التقاط إحداثيات الموقع GPS. يرجى تفعيل الموقع وإعادة المحاولة.',
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': can_exc,
+            }
+
+        try:
+            lat_d, lng_d = validate_gps_coordinates(lat, lng)
+        except ValidationError as exc:
+            return {
+                'ok': True,
+                'gps_required': True,
+                'target_location_name': branches[0].name if branches else 'غير محدد',
+                'allowed_radius_m': int(branches[0].get_effective_tolerance(hr_cfg)) if branches else default_tol,
+                'current_distance_m': None,
+                'excess_distance_m': None,
+                'within_radius': False,
+                'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+                'accuracy_status': acc_level,
+                'accuracy_message': acc_msg,
+                'eligible': False,
+                'failure_code': 'gps_error',
+                'status_message_ar': exc.messages[0],
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': can_exc,
+            }
+
+        if mode == 'gps_capture_only':
+            nearest_br, nearest_d = cls._find_nearest_branch(branches, lat_d, lng_d) if branches else (None, None)
+            return {
+                'ok': True,
+                'gps_required': True,
+                'target_location_name': nearest_br.name if nearest_br else 'التقاط موقع فقط (ميداني)',
+                'allowed_radius_m': None,
+                'current_distance_m': round(nearest_d, 1) if nearest_d is not None else None,
+                'excess_distance_m': 0,
+                'within_radius': True,
+                'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+                'accuracy_status': acc_level,
+                'accuracy_message': acc_msg,
+                'eligible': True,
+                'failure_code': '',
+                'status_message_ar': 'تم التقاط الموقع بنجاح — جاهز لتسجيل الحضور الميداني.',
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': can_exc,
+            }
+
+        if not branches:
+            policy = getattr(hr_cfg, 'attendance_branch_validation_policy', 'assigned_branch_only')
+            msg = (
+                'لا توجد فروع شركة نشطة مسجلة في الإعدادات للتحقق من الموقع الجغرافي.'
+                if policy == 'any_company_branch'
+                else 'لا يوجد فرع شركة مخصص لحسابك للتحقق من الموقع الجغرافي.'
+            )
+            return {
+                'ok': True,
+                'gps_required': True,
+                'target_location_name': 'غير محدد',
+                'allowed_radius_m': default_tol,
+                'current_distance_m': None,
+                'excess_distance_m': None,
+                'within_radius': False,
+                'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+                'accuracy_status': acc_level,
+                'accuracy_message': acc_msg,
+                'eligible': False,
+                'failure_code': 'no_branch_assigned',
+                'status_message_ar': msg,
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': can_exc,
+            }
+
+        nearest_br, nearest_d = cls._find_nearest_branch(branches, lat_d, lng_d)
+        tol = int(nearest_br.get_effective_tolerance(hr_cfg))
+        if nearest_d is not None:
+            dist_round = int(round(nearest_d)) if nearest_d <= 1000 else int(round(nearest_d / 10.0) * 10)
+        else:
+            dist_round = None
+        within_radius = bool(nearest_d is not None and nearest_d <= tol)
+        excess = max(0, int(round(nearest_d - tol))) if (nearest_d is not None and nearest_d > tol) else 0
+
+        if acc_level == 'poor':
+            return {
+                'ok': True,
+                'gps_required': True,
+                'target_location_name': nearest_br.name,
+                'allowed_radius_m': tol,
+                'current_distance_m': dist_round,
+                'excess_distance_m': excess,
+                'within_radius': within_radius,
+                'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+                'accuracy_status': 'poor',
+                'accuracy_message': acc_msg,
+                'eligible': False,
+                'failure_code': 'poor_accuracy',
+                'status_message_ar': acc_msg or 'دقة إشارة GPS ضعيفة جداً؛ يرجى الانتقال لمكان مفتوح وإعادة المحاولة.',
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': can_exc,
+            }
+
+        if not within_radius:
+            return {
+                'ok': True,
+                'gps_required': True,
+                'target_location_name': nearest_br.name,
+                'allowed_radius_m': tol,
+                'current_distance_m': dist_round,
+                'excess_distance_m': excess,
+                'within_radius': False,
+                'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+                'accuracy_status': acc_level,
+                'accuracy_message': acc_msg,
+                'eligible': False,
+                'failure_code': 'outside_radius',
+                'status_message_ar': f"خارج النطاق المسموح — تحتاج للاقتراب {excess} متر للدخول في نطاق ({nearest_br.name}).",
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': can_exc,
+            }
+
+        return {
+            'ok': True,
+            'gps_required': True,
+            'target_location_name': nearest_br.name,
+            'allowed_radius_m': tol,
+            'current_distance_m': dist_round,
+            'excess_distance_m': 0,
+            'within_radius': True,
+            'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+            'accuracy_status': acc_level,
+            'accuracy_message': acc_msg,
+            'eligible': True,
+            'failure_code': '',
+            'status_message_ar': f"داخل النطاق المسموح ({nearest_br.name}) — جاهز للتسجيل.",
+            'can_bypass_gps': can_bypass,
+            'can_request_exception': can_exc,
+        }
+
+    @classmethod
     def validate_gps_for_punch(
         cls,
         *,

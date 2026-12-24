@@ -325,6 +325,13 @@ def is_representative(user) -> bool:
     role = getattr(user, 'role', None)
     if not role or not role.is_active:
         return False
+    if (
+        getattr(role, 'is_manager_role', False)
+        or getattr(role, 'is_area_manager', False)
+        or getattr(role, 'is_sub_area_manager', False)
+        or getattr(role, 'is_super', False)
+    ):
+        return False
     if getattr(role, 'is_rep', False):
         return True
     name_l = (role.name or '').lower()

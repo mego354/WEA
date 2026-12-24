@@ -22,6 +22,8 @@
         this_year: 'هذه السنة',
         year: 'هذه السنة',
         last_year: 'السنة الماضية',
+        current_work_period: 'دورة العمل الحالية',
+        previous_work_period: 'دورة العمل السابقة',
         custom: 'فترة مخصصة',
     };
 

@@ -124,14 +124,14 @@
             <!-- Search Form -->
             <form method="GET" class="relative flex-1 sm:flex-initial sm:w-64 min-w-[160px]">
                 <input type="hidden" name="view" value="{{ view_mode }}">
-                <input type="hidden" name="relation" value="{{ current_relation }}">
+                {% for r_v in selected_relations %}<input type="hidden" name="relation" value="{{ r_v }}">{% endfor %}
                 {% if current_show_inactive and current_show_inactive != 'no' %}<input type="hidden" name="inactive" value="{{ current_show_inactive }}">{% endif %}
                 {% for cid in selected_creator_ids %}<input type="hidden" name="created_by" value="{{ cid }}">{% endfor %}
                 {% for rid in selected_responsible_ids %}<input type="hidden" name="responsible_user" value="{{ rid }}">{% endfor %}
-                {% if current_status and current_status != 'all' %}<input type="hidden" name="status" value="{{ current_status }}">{% endif %}
+                {% for st_v in selected_statuses %}<input type="hidden" name="status" value="{{ st_v }}">{% endfor %}
                 {% if current_contact_type and current_contact_type != 'all' %}<input type="hidden" name="contact_type" value="{{ current_contact_type }}">{% endif %}
-                {% if current_category and current_category != 'all' %}<input type="hidden" name="category" value="{{ current_category }}">{% endif %}
-                {% if current_specialty and current_specialty != 'all' %}<input type="hidden" name="specialty" value="{{ current_specialty }}">{% endif %}
+                {% for cat_v in selected_categories %}<input type="hidden" name="category" value="{{ cat_v }}">{% endfor %}
+                {% for sp_v in selected_specialties %}<input type="hidden" name="specialty" value="{{ sp_v }}">{% endfor %}
                 {% for a in selected_main_areas_chips %}<input type="hidden" name="area_id" value="{{ a.id }}">{% endfor %}
                 {% for b in selected_bricks_chips %}<input type="hidden" name="brick_id" value="{{ b.id }}">{% endfor %}
                 {% for at in selected_account_types %}<input type="hidden" name="account_type" value="{{ at }}">{% endfor %}
@@ -373,6 +373,7 @@
                         <th data-col="name" data-col-label="الاسم" data-required="true" class="py-3 px-4 font-bold text-slate-800">الاسم</th>
                         <th data-col="status" data-col-label="حالة العميل" class="py-3 px-3">حالة العميل</th>
                         <th data-col="area" data-col-label="المنطقة" class="py-3 px-3">المنطقة</th>
+                        <th data-col="responsible" data-col-label="مسؤول" class="py-3 px-3">مسؤول</th>
                         <th data-col="address" data-col-label="العنوان الرئيسي" class="py-3 px-3">العنوان الرئيسي</th>
                         <th data-col="mobile" data-col-label="الموبايل" class="py-3 px-3">الموبايل</th>
                         <th data-col="tier" data-col-label="تصنيف العميل" class="py-3 px-3">تصنيف العميل</th>
@@ -425,6 +426,11 @@
                                     -
                                 {% endif %}
                             {% endwith %}
+                        </td>
+
+                        <!-- Responsible Representative(s) by Brick -->
+                        <td data-col="responsible" class="py-3 px-3 text-slate-700 font-medium">
+                            {{ c.responsible_display|default:'—' }}
                         </td>
 
                         <!-- Main Address -->
@@ -508,7 +514,7 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="10" class="py-16 text-center text-slate-400">
+                        <td colspan="11" class="py-16 text-center text-slate-400">
                             <span class="material-symbols-outlined text-5xl mb-2 text-slate-300">contacts</span>
                             <p class="text-sm font-semibold text-slate-600">لا توجد جهات اتصال مطابقة للبحث أو الفلتر.</p>
                             {% if request.user|has_permission:'contacts:contacts/create' %}
@@ -606,6 +612,10 @@
                     <span>{{ c.area.name|default:"غير محدد" }}</span>
                 </div>
                 <div class="flex items-center justify-between">
+                    <span class="text-slate-400">مسؤول:</span>
+                    <span class="font-medium text-slate-700">{{ c.responsible_display|default:"—" }}</span>
+                </div>
+                <div class="flex items-center justify-between">
                     <span class="text-slate-400">الموبايل:</span>
                     <span class="font-mono">{{ c.mobile|default:"-" }}</span>
                 </div>
@@ -661,9 +671,11 @@
         {% if can_filter_users %}
         <!-- المنشئ (اختيار متعدد) -->
         {% include 'components/choice_multiselect.html' with component_id='contacts_creator' field_name='created_by' label='المنشئ' options=user_options selected_items=selected_creator_items selected_values=selected_creator_ids placeholder='اختر المنشئ...' %}
+        {% endif %}
 
+        {% if can_filter_responsible %}
         <!-- المسؤول (اختيار متعدد - حسب نطاق البيانات) -->
-        {% include 'components/choice_multiselect.html' with component_id='contacts_responsible' field_name='responsible_user' label='المسؤول' options=user_options selected_items=selected_responsible_items selected_values=selected_responsible_ids placeholder='اختر المسؤول...' %}
+        {% include 'components/choice_multiselect.html' with component_id='contacts_responsible' field_name='responsible_user' label='المسؤول' options=responsible_options selected_items=selected_responsible_items selected_values=selected_responsible_ids placeholder='اختر المسؤول...' %}
         {% endif %}
 
         <!-- المناطق الرئيسية والخطوط الجغرافية (اختيار متعدد مشترك) -->
@@ -671,18 +683,11 @@
         {% url 'contacts_search_bricks_api' as contacts_bricks_url %}
         {% include 'components/area_brick_multiselect.html' with component_id='contacts_filter' area_field_name='area_id' brick_field_name='brick_id' areas_api_url=contacts_areas_url bricks_api_url=contacts_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
 
-        <!-- حالة العميل -->
-        <div>
-            <label class="mat-like-label">حالة العميل</label>
-            <select name="status" class="mat-like-control">
-                <option value="all" {% if current_status == 'all' %}selected{% endif %}>الكل</option>
-                <option value="customer" {% if current_status == 'customer' %}selected{% endif %}>Customer</option>
-                <option value="lead" {% if current_status == 'lead' %}selected{% endif %}>Lead</option>
-                <option value="inactive" {% if current_status == 'inactive' %}selected{% endif %}>Inactive</option>
-            </select>
-        </div>
+        <!-- حالة العميل (اختيار متعدد) -->
+        {% make_choice_options status_filter_choices selected_statuses as c_status_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='contacts_status' field_name='status' label='حالة العميل' options=c_status_ms.options selected_items=c_status_ms.selected_items selected_values=selected_statuses placeholder='اختر الحالة...' %}
 
-        <!-- النوع -->
+        <!-- النوع (ثنائي: مؤسسة / شخص) -->
         <div>
             <label class="mat-like-label">النوع</label>
             <select name="contact_type" class="mat-like-control">
@@ -692,38 +697,17 @@
             </select>
         </div>
 
-        <!-- علاقة العمل -->
-        <div>
-            <label class="mat-like-label">علاقة العمل</label>
-            <select name="relation" class="mat-like-control">
-                <option value="all" {% if current_relation == 'all' %}selected{% endif %}>الكل</option>
-                <option value="customer" {% if current_relation == 'customer' %}selected{% endif %}>عميل</option>
-                <option value="vendor" {% if current_relation == 'vendor' %}selected{% endif %}>مورد</option>
-                <option value="other" {% if current_relation == 'other' %}selected{% endif %}>أخرى</option>
-            </select>
-        </div>
+        <!-- علاقة العمل (اختيار متعدد) -->
+        {% make_choice_options relation_filter_choices selected_relations as c_rel_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='contacts_relation' field_name='relation' label='علاقة العمل' options=c_rel_ms.options selected_items=c_rel_ms.selected_items selected_values=selected_relations placeholder='اختر علاقة العمل...' %}
 
-        <!-- تصنيف العميل -->
-        <div>
-            <label class="mat-like-label">تصنيف العميل</label>
-            <select name="category" class="mat-like-control">
-                <option value="all" {% if current_category == 'all' %}selected{% endif %}>الكل</option>
-                {% for cat in customer_categories %}
-                <option value="{{ cat }}" {% if current_category == cat %}selected{% endif %}>{{ cat }}</option>
-                {% endfor %}
-            </select>
-        </div>
+        <!-- تصنيف العميل (اختيار متعدد) -->
+        {% make_choice_options customer_categories selected_categories as c_cat_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='contacts_category' field_name='category' label='تصنيف العميل' options=c_cat_ms.options selected_items=c_cat_ms.selected_items selected_values=selected_categories placeholder='اختر تصنيف العميل...' %}
 
-        <!-- التخصص -->
-        <div>
-            <label class="mat-like-label">التخصص</label>
-            <select name="specialty" class="mat-like-control">
-                <option value="all" {% if current_specialty == 'all' %}selected{% endif %}>الكل</option>
-                {% for spec in specialties %}
-                <option value="{{ spec }}" {% if current_specialty == spec %}selected{% endif %}>{{ spec }}</option>
-                {% endfor %}
-            </select>
-        </div>
+        <!-- التخصص (اختيار متعدد) -->
+        {% make_choice_options specialties selected_specialties as c_spec_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='contacts_specialty' field_name='specialty' label='التخصص' options=c_spec_ms.options selected_items=c_spec_ms.selected_items selected_values=selected_specialties placeholder='اختر التخصص...' %}
 
         <!-- نوع الاكونت (اختيار متعدد) -->
         {% include 'components/account_type_multiselect.html' with component_id='contacts' field_name='account_type' available_account_types=account_types selected_account_types=selected_account_types label='نوع الاكونت (اختيار متعدد)' %}

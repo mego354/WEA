@@ -55,11 +55,44 @@ def hr_settings_view(request):
         section = request.POST.get('section', 'general')
         try:
             if section == 'general':
+                prev_gen = {
+                    'weekend_days': hr_cfg.weekend_days,
+                    'allow_self_leave_approval': hr_cfg.allow_self_leave_approval,
+                    'max_future_booking_days': hr_cfg.max_future_booking_days,
+                    'allow_complementary_half_day_overlap': hr_cfg.allow_complementary_half_day_overlap,
+                    'lock_paid_leaves_in_finalized_payroll': hr_cfg.lock_paid_leaves_in_finalized_payroll,
+                    'require_rejection_reason': hr_cfg.require_rejection_reason,
+                    'require_cancellation_reason': hr_cfg.require_cancellation_reason,
+                    'apply_rule_changes_to_pending_requests': hr_cfg.apply_rule_changes_to_pending_requests,
+                    'sick_leave_default_paid_pct': str(hr_cfg.sick_leave_default_paid_pct),
+                }
                 weekends = [int(x) for x in request.POST.getlist('weekend_days') if str(x).isdigit()]
                 if weekends:
                     hr_cfg.weekend_days = weekends
                 hr_cfg.bracket_change_policy = request.POST.get('bracket_change_policy', hr_cfg.bracket_change_policy)
                 hr_cfg.proration_rounding = request.POST.get('proration_rounding', hr_cfg.proration_rounding)
+                # Global Configurable Vacation Policies
+                hr_cfg.allow_self_leave_approval = request.POST.get('allow_self_leave_approval') == 'on'
+                max_fut_raw = (request.POST.get('max_future_booking_days') or '').strip()
+                if max_fut_raw:
+                    max_fut_val = int(max_fut_raw)
+                    if max_fut_val < 0:
+                        raise ValidationError("الحد الأقصى للتقديم المسبق للإجازة لا يمكن أن يكون سالباً.")
+                    hr_cfg.max_future_booking_days = max_fut_val
+                else:
+                    hr_cfg.max_future_booking_days = None
+                hr_cfg.allow_complementary_half_day_overlap = request.POST.get('allow_complementary_half_day_overlap') == 'on'
+                hr_cfg.lock_paid_leaves_in_finalized_payroll = request.POST.get('lock_paid_leaves_in_finalized_payroll') == 'on'
+                hr_cfg.require_rejection_reason = request.POST.get('require_rejection_reason') == 'on'
+                hr_cfg.require_cancellation_reason = request.POST.get('require_cancellation_reason') == 'on'
+                hr_cfg.apply_rule_changes_to_pending_requests = request.POST.get('apply_rule_changes_to_pending_requests') == 'on'
+                sick_pct_raw = (request.POST.get('sick_leave_default_paid_pct') or '').strip()
+                if sick_pct_raw:
+                    sick_pct_val = parse_decimal_input(sick_pct_raw, required=False, default=Decimal('100.00'))
+                    if sick_pct_val < Decimal('0.00') or sick_pct_val > Decimal('100.00'):
+                        raise ValidationError("نسبة أجر الإجازة المرضية الافتراضية يجب أن تكون بين 0 و 100%.")
+                    hr_cfg.sick_leave_default_paid_pct = sick_pct_val
+
                 hr_cfg.attendance_gps_verification_enabled = request.POST.get('attendance_gps_verification_enabled') == 'on'
                 policy_val = request.POST.get('attendance_branch_validation_policy', 'assigned_branch_only')
                 if policy_val in ('assigned_branch_only', 'any_company_branch'):
@@ -102,7 +135,17 @@ def hr_settings_view(request):
                     actor=request.user,
                     record_id=hr_cfg.pk,
                     record_name='HRSettings',
+                    previous_values=prev_gen,
                     new_values={
+                        'weekend_days': hr_cfg.weekend_days,
+                        'allow_self_leave_approval': hr_cfg.allow_self_leave_approval,
+                        'max_future_booking_days': hr_cfg.max_future_booking_days,
+                        'allow_complementary_half_day_overlap': hr_cfg.allow_complementary_half_day_overlap,
+                        'lock_paid_leaves_in_finalized_payroll': hr_cfg.lock_paid_leaves_in_finalized_payroll,
+                        'require_rejection_reason': hr_cfg.require_rejection_reason,
+                        'require_cancellation_reason': hr_cfg.require_cancellation_reason,
+                        'apply_rule_changes_to_pending_requests': hr_cfg.apply_rule_changes_to_pending_requests,
+                        'sick_leave_default_paid_pct': str(hr_cfg.sick_leave_default_paid_pct),
                         'use_custom_working_period': hr_cfg.use_custom_working_period,
                         'working_period_start_day': hr_cfg.working_period_start_day,
                         'working_period_label_mode': hr_cfg.working_period_label_mode,
@@ -245,32 +288,122 @@ def hr_settings_view(request):
                 return redirect(f"{reverse('hr_settings')}?tab=penalties")
 
             elif section == 'leave_type_save':
-                lt_id = request.POST.get('lt_id')
+                lt_id = (request.POST.get('lt_id') or '').strip()
                 code = (request.POST.get('code') or '').strip().lower()
                 name = (request.POST.get('name') or '').strip()
                 if not code or not name:
                     raise ValidationError("كود واسم نوع الإجازة مطلوبان.")
-                parent_id = request.POST.get('deducts_from_parent_type') or None
-                if lt_id and parent_id and str(lt_id) == str(parent_id):
-                    raise ValidationError("لا يمكن ربط نوع الإجازة بخصم من نفسه.")
+                dup_qs = LeaveType.objects.filter(code=code)
+                if lt_id.isdigit():
+                    dup_qs = dup_qs.exclude(pk=int(lt_id))
+                if dup_qs.exists():
+                    raise ValidationError(f"كود نوع الإجازة ({code}) مستخدم بالفعل لنوع إجازة آخر.")
+
+                parent_raw = (request.POST.get('deducts_from_parent_type') or '').strip()
+                parent_id = int(parent_raw) if parent_raw.isdigit() else None
+                if lt_id.isdigit() and parent_id:
+                    if int(lt_id) == parent_id:
+                        raise ValidationError("لا يمكن ربط نوع الإجازة بخصم من نفسه.")
+                    # Multi-hop circular chain detection (A -> B -> ... -> A)
+                    visited = {int(lt_id)}
+                    curr = LeaveType.objects.filter(pk=parent_id).only('id', 'deducts_from_parent_type_id').first()
+                    while curr is not None:
+                        if curr.pk in visited:
+                            raise ValidationError("توجد علاقة دائرية غير صالحة في ربط الخصم من رصيد نوع إجازة آخر.")
+                        visited.add(curr.pk)
+                        if not curr.deducts_from_parent_type_id:
+                            break
+                        curr = LeaveType.objects.filter(pk=curr.deducts_from_parent_type_id).only('id', 'deducts_from_parent_type_id').first()
+
+                def _opt_nonneg_int(field_key, label_ar):
+                    raw = (request.POST.get(field_key) or '').strip()
+                    if not raw:
+                        return None
+                    try:
+                        val = int(raw)
+                    except ValueError:
+                        raise ValidationError(f"قيمة ({label_ar}) يجب أن تكون رقماً صحيحاً.")
+                    if val < 0:
+                        raise ValidationError(f"لا يمكن أن تكون قيمة ({label_ar}) سالبة.")
+                    return val
+
+                def _opt_nonneg_dec(field_key, label_ar):
+                    raw = (request.POST.get(field_key) or '').strip()
+                    if not raw:
+                        return None
+                    val = parse_decimal_input(raw, required=False)
+                    if val is None:
+                        raise ValidationError(f"قيمة ({label_ar}) غير صالحة.")
+                    if val < Decimal('0.0'):
+                        raise ValidationError(f"لا يمكن أن تكون قيمة ({label_ar}) سالبة.")
+                    return val
+
+                default_quota = parse_decimal_input(request.POST.get('default_annual_quota') or '0', required=False, default=Decimal('0.0'))
+                if default_quota < Decimal('0.0'):
+                    raise ValidationError("الرصيد السنوي الافتراضي لا يمكن أن يكون سالباً.")
+                min_days_req = _opt_nonneg_dec('min_days_per_request', 'الحد الأدنى لمدة الطلب')
+                max_consec = _opt_nonneg_int('max_consecutive_days', 'الحد الأقصى المتصل')
+                if min_days_req is not None and max_consec is not None and min_days_req > Decimal(str(max_consec)):
+                    raise ValidationError("الحد الأدنى لمدة الطلب يجب أن يكون أقل من أو يساوي الحد الأقصى المتصل.")
+                min_notice = _opt_nonneg_int('min_notice_days', 'الحد الأدنى للإشعار المسبق') or 0
+                max_backdate = _opt_nonneg_int('max_backdate_days', 'الحد الأقصى للأثر الرجعي')
+                att_after = _opt_nonneg_dec('attachment_required_after_days', 'إلزام المرفق بعد أيام')
+                max_neg = _opt_nonneg_dec('max_negative_balance_days', 'الحد الأقصى للرصيد السالب')
+                max_carry = _opt_nonneg_dec('max_carryover_days', 'حد الترحيل')
+                min_svc_m = _opt_nonneg_int('min_service_months_to_use', 'أدنى أشهر خدمة') or 0
+                max_occ = _opt_nonneg_int('max_occurrences_career', 'حد مرات الاستخدام بالخدمة')
+                max_req_yr = _opt_nonneg_int('max_requests_per_year', 'الحد الأقصى لعدد الطلبات سنوياً')
+
+                is_paid = request.POST.get('is_paid') == 'on'
+                paid_pct_raw = (request.POST.get('paid_percentage') or '').strip()
+                if is_paid:
+                    paid_pct = parse_decimal_input(paid_pct_raw or '100.00', required=False, default=Decimal('100.00'))
+                    if paid_pct < Decimal('0.00') or paid_pct > Decimal('100.00'):
+                        raise ValidationError("نسبة الأجر المدفوع يجب أن تكون بين 0 و 100%.")
+                else:
+                    paid_pct = Decimal('0.00')
+
+                accrual_mode = (request.POST.get('accrual_mode') or 'annual_grant').strip()
+                if accrual_mode not in dict(LeaveType.ACCRUAL_MODES):
+                    accrual_mode = 'annual_grant'
 
                 defaults = {
                     'code': code,
                     'name': name,
-                    'is_paid': request.POST.get('is_paid') == 'on',
-                    'default_annual_quota': parse_decimal_input(request.POST.get('default_annual_quota') or '0', required=False, default=Decimal('0.0')),
+                    'is_paid': is_paid,
+                    'paid_percentage': paid_pct,
+                    'default_annual_quota': default_quota,
+                    'accrual_mode': accrual_mode,
                     'requires_attachment': request.POST.get('requires_attachment') == 'on',
+                    'attachment_required_after_days': att_after,
+                    'requires_reason': request.POST.get('requires_reason') == 'on',
                     'allow_carry_over': request.POST.get('allow_carry_over') == 'on',
-                    'max_carryover_days': parse_decimal_input(request.POST.get('max_carryover_days'), required=False) if request.POST.get('max_carryover_days') else None,
-                    'max_consecutive_days': int(request.POST['max_consecutive_days']) if request.POST.get('max_consecutive_days') else None,
+                    'max_carryover_days': max_carry,
+                    'allow_half_day': request.POST.get('allow_half_day') == 'on',
+                    'min_days_per_request': min_days_req,
+                    'max_consecutive_days': max_consec,
+                    'min_notice_days': min_notice,
+                    'allow_backdated_requests': request.POST.get('allow_backdated_requests') == 'on',
+                    'max_backdate_days': max_backdate,
+                    'allow_negative_balance': request.POST.get('allow_negative_balance') == 'on',
+                    'max_negative_balance_days': max_neg,
+                    'max_requests_per_year': max_req_yr,
                     'counts_weekends_and_holidays': request.POST.get('counts_weekends_and_holidays') == 'on',
-                    'deducts_from_parent_type_id': int(parent_id) if parent_id else None,
-                    'min_service_months_to_use': int(request.POST.get('min_service_months_to_use') or 0),
-                    'max_occurrences_career': int(request.POST['max_occurrences_career']) if request.POST.get('max_occurrences_career') else None,
+                    'deducts_from_parent_type_id': parent_id,
+                    'min_service_months_to_use': min_svc_m,
+                    'max_occurrences_career': max_occ,
                     'is_active': request.POST.get('is_active') == 'on',
                 }
-                if lt_id:
-                    lt = get_object_or_404(LeaveType, pk=lt_id)
+                prev_vals = {}
+                if lt_id.isdigit():
+                    lt = get_object_or_404(LeaveType, pk=int(lt_id))
+                    prev_vals = {
+                        'code': lt.code, 'name': lt.name, 'is_paid': lt.is_paid,
+                        'paid_percentage': str(lt.paid_percentage), 'accrual_mode': lt.accrual_mode,
+                        'allow_half_day': lt.allow_half_day, 'min_notice_days': lt.min_notice_days,
+                        'allow_backdated_requests': lt.allow_backdated_requests,
+                        'allow_negative_balance': lt.allow_negative_balance, 'is_active': lt.is_active,
+                    }
                     for k, v in defaults.items():
                         setattr(lt, k, v)
                     lt.save()
@@ -284,9 +417,36 @@ def hr_settings_view(request):
                     actor=request.user,
                     record_id=lt.pk,
                     record_name=lt.code,
-                    description=f"حفظ نوع الإجازة: {lt.name}",
+                    previous_values=prev_vals,
+                    new_values={
+                        'code': lt.code, 'name': lt.name, 'is_paid': lt.is_paid,
+                        'paid_percentage': str(lt.paid_percentage), 'accrual_mode': lt.accrual_mode,
+                        'allow_half_day': lt.allow_half_day, 'min_notice_days': lt.min_notice_days,
+                        'allow_backdated_requests': lt.allow_backdated_requests,
+                        'allow_negative_balance': lt.allow_negative_balance, 'is_active': lt.is_active,
+                    },
+                    description=f"حفظ نوع الإجازة وقيوده: {lt.name}",
                     request=request,
                 )
+                return redirect(f"{reverse('hr_settings')}?tab=leave_types")
+
+            elif section == 'leave_type_toggle':
+                lt = get_object_or_404(LeaveType, pk=request.POST.get('lt_id'))
+                prev_active = lt.is_active
+                lt.is_active = not lt.is_active
+                lt.save(update_fields=['is_active'])
+                AuditLogService.log(
+                    action_type='LEAVE_RULE_UPDATED',
+                    module='hr',
+                    actor=request.user,
+                    record_id=lt.pk,
+                    record_name=lt.code,
+                    previous_values={'is_active': prev_active},
+                    new_values={'is_active': lt.is_active},
+                    description=f"{'تفعيل' if lt.is_active else 'تعطيل'} نوع الإجازة ({lt.name})",
+                    request=request,
+                )
+                messages.success(request, f"تم {'تفعيل' if lt.is_active else 'تعطيل'} نوع الإجازة ({lt.name}).")
                 return redirect(f"{reverse('hr_settings')}?tab=leave_types")
 
             elif section == 'apply_egypt_law_14_2025_preset':
@@ -1211,6 +1371,7 @@ def hr_settings_item_form(request, entity, pk=None):
         'hr_cfg': hr_cfg,
         'weekday_choices': weekday_choices,
         'leave_types': LeaveType.objects.order_by('id'),
+        'accrual_modes': LeaveType.ACCRUAL_MODES,
         'administrations': Administration.objects.order_by('display_order', 'name'),
         'governorates': Area.objects.filter(parent__isnull=True).order_by('name'),
         'bricks': Area.objects.filter(parent__isnull=False).select_related('parent').order_by('parent__name', 'name'),

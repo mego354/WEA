@@ -1,0 +1,52 @@
+{% comment %}
+Reusable Shift & Meeting Live GPS Status Widget (Arabic RTL, Mobile-First).
+Context variables:
+  - widget_id: unique DOM prefix (e.g. 'shiftGpsWidget', 'mtgGpsWidget')
+  - preview_url: POST endpoint URL ('hr_attendance_gps_preview' or 'hr_meeting_gps_preview')
+  - gps_required: bool
+  - target_location_name: str
+  - allowed_radius_m: int|None
+{% endcomment %}
+{% if gps_required %}
+<div id="{{ widget_id }}"
+     data-erp-gps-widget="1"
+     data-preview-url="{{ preview_url }}"
+     class="rounded-xl border border-slate-200 bg-slate-50/70 p-3 space-y-2.5 text-xs">
+  <div class="flex flex-wrap items-center justify-between gap-2">
+    <div class="flex items-center gap-1.5 font-bold text-slate-800">
+      <span class="material-symbols-outlined text-base text-brand-600">location_searching</span>
+      <span>حالة التحقق الجغرافي (GPS)</span>
+    </div>
+    <button type="button"
+            data-gps-refresh-btn
+            onclick="window.ERPHrAttendanceGps && window.ERPHrAttendanceGps.refresh('{{ widget_id }}')"
+            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white border border-slate-200 hover:bg-slate-100 text-slate-700 font-bold text-[11px] min-h-[36px]">
+      <span class="material-symbols-outlined text-sm">refresh</span>
+      <span>تحديث الموقع</span>
+    </button>
+  </div>
+
+  <div class="grid grid-cols-2 sm:grid-cols-4 gap-2">
+    <div class="bg-white rounded-lg border border-slate-200/80 p-2">
+      <div class="text-[10px] text-slate-400">الموقع المطلوب</div>
+      <div data-gps-target class="font-bold text-slate-800 truncate mt-0.5">{{ target_location_name|default:'—' }}</div>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200/80 p-2">
+      <div class="text-[10px] text-slate-400">النطاق المسموح</div>
+      <div data-gps-radius class="font-bold font-mono text-slate-800 mt-0.5">{% if allowed_radius_m != None %}{{ allowed_radius_m }} متر{% else %}غير مقيد{% endif %}</div>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200/80 p-2">
+      <div class="text-[10px] text-slate-400">المسافة الحالية</div>
+      <div data-gps-distance class="font-bold font-mono text-slate-700 mt-0.5">—</div>
+    </div>
+    <div class="bg-white rounded-lg border border-slate-200/80 p-2">
+      <div class="text-[10px] text-slate-400">المسافة المتبقية / الدقة</div>
+      <div data-gps-excess class="font-bold text-slate-700 mt-0.5">—</div>
+    </div>
+  </div>
+
+  <div data-gps-status class="p-2.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-600">
+    اضغط «تحديث الموقع» للتحقق من المسافة ودقة إشارة GPS قبل التسجيل.
+  </div>
+</div>
+{% endif %}

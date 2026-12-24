@@ -31,6 +31,7 @@ from hr.models import (
 )
 from master_data.gps_utils import (
     calculate_haversine_distance,
+    evaluate_gps_accuracy,
     evaluate_gps_integrity_signals,
     parse_optional_accuracy,
     validate_gps_coordinates,
@@ -176,11 +177,12 @@ class MeetingService:
             created_by=actor,
         )
 
-        # Auto-excuse employees on approved leave that day
+        # Auto-excuse employees on FULL-DAY approved leave that day (half-day leaves do NOT auto-excuse)
         on_leave_ids = set(
             LeaveRequest.objects.filter(
                 employee__in=valid_emps,
                 status='approved',
+                is_half_day=False,
                 start_date__lte=meeting_date,
                 end_date__gte=meeting_date,
             ).values_list('employee_id', flat=True)
@@ -299,10 +301,26 @@ class MeetingService:
                     if att.checked_in_at is not None:
                         raise ValidationError(f"لا يمكن حذف مشارك قام بتسجيل حضوره بالفعل ({att.employee.full_name}).")
                     att.delete()
-            # Add new participants
-            for emp_id, emp in valid_emps.items():
-                if emp_id not in existing_att:
-                    MeetingAttendance.objects.create(meeting=mtg, employee=emp, status='invited')
+            # Add new participants (auto-excuse employees on FULL-DAY approved leave, matching create_meeting)
+            new_emp_objs = [emp for emp_id, emp in valid_emps.items() if emp_id not in existing_att]
+            if new_emp_objs:
+                on_leave_ids = set(
+                    LeaveRequest.objects.filter(
+                        employee__in=new_emp_objs,
+                        status='approved',
+                        is_half_day=False,
+                        start_date__lte=meeting_date,
+                        end_date__gte=meeting_date,
+                    ).values_list('employee_id', flat=True)
+                )
+                for emp in new_emp_objs:
+                    is_exc = emp.pk in on_leave_ids
+                    MeetingAttendance.objects.create(
+                        meeting=mtg,
+                        employee=emp,
+                        status='excused' if is_exc else 'invited',
+                        notes='في إجازة معتمدة بتاريخ الاجتماع' if is_exc else '',
+                    )
 
         AuditLogService.log(
             action_type='MEETING_UPDATED',
@@ -334,8 +352,11 @@ class MeetingService:
         mtg = Meeting.objects.select_for_update().get(pk=meeting.pk)
         if mtg.status == 'cancelled':
             raise ValidationError("الاجتماع ملغى بالفعل.")
+        reason_clean = (reason or '').strip()
+        if not reason_clean:
+            raise ValidationError("يجب إدخال سبب إلغاء الاجتماع.")
         mtg.status = 'cancelled'
-        mtg.cancelled_reason = (reason or '').strip()
+        mtg.cancelled_reason = reason_clean
         mtg.save(update_fields=['status', 'cancelled_reason', 'updated_at'])
 
         # Auto-void any unapplied automatic meeting penalties when the meeting is cancelled
@@ -409,6 +430,321 @@ class MeetingService:
         return snapshot
 
     @classmethod
+    def get_effective_gps_config(cls, meeting: Meeting) -> Dict:
+        hr_cfg = HRSettings.get_settings()
+        gps_required = meeting.location_mode in ('branch', 'custom_gps')
+        if meeting.location_mode == 'branch' and meeting.branch:
+            target_name = meeting.branch.name
+            target_lat, target_lng = meeting.branch.latitude, meeting.branch.longitude
+            tol = int(meeting.gps_tolerance_meters or meeting.branch.get_effective_tolerance(hr_cfg))
+        elif meeting.location_mode == 'custom_gps':
+            target_name = meeting.location_name or 'موقع الاجتماع المخصص'
+            target_lat, target_lng = meeting.latitude, meeting.longitude
+            tol = int(meeting.gps_tolerance_meters or hr_cfg.default_attendance_gps_tolerance_m or 150)
+        else:
+            target_name = meeting.location_name or 'بدون تحقق GPS'
+            target_lat, target_lng = (None, None)
+            tol = None
+        return {
+            'gps_required': gps_required,
+            'target_location_name': target_name,
+            'target_lat': target_lat,
+            'target_lng': target_lng,
+            'allowed_radius_m': tol,
+        }
+
+    @classmethod
+    def get_participant_checkin_state(
+        cls,
+        meeting: Meeting,
+        user,
+        *,
+        my_att: Optional[MeetingAttendance] = None,
+        now_ts: Optional[datetime] = None,
+    ) -> Dict:
+        """
+        Deterministic backend state evaluator for meeting self check-in.
+        Always produces a clear state + Arabic explanation so prescheduled/future/closed/excused
+        meetings never silently hide the attendance card.
+        """
+        now_ts = now_ts or timezone.now()
+        open_dt, start_dt, grace_dt, close_dt = cls.get_window_bounds(meeting)
+        gps_cfg = cls.get_effective_gps_config(meeting)
+        can_perm = has_perm_or_admin(user, 'hr:meetings/checkin')
+        can_bypass = has_perm_or_admin(user, 'hr:attendance/bypass_gps')
+        my_emp = getattr(user, 'employee_profile', None)
+
+        if my_att is None and my_emp is not None:
+            my_att = MeetingAttendance.objects.select_related('override_by').filter(
+                meeting=meeting, employee=my_emp
+            ).first()
+
+        base = {
+            'open_dt': open_dt,
+            'start_dt': start_dt,
+            'grace_dt': grace_dt,
+            'close_dt': close_dt,
+            'gps_required': gps_cfg['gps_required'],
+            'target_location_name': gps_cfg['target_location_name'],
+            'allowed_radius_m': gps_cfg['allowed_radius_m'],
+            'can_bypass_gps': can_bypass,
+            'my_att': my_att,
+            'retry_eligible': False,
+        }
+
+        if not my_emp:
+            return {
+                **base,
+                'state_code': 'no_employee_profile',
+                'can_submit': False,
+                'button_visible': False,
+                'status_label_ar': 'غير مرتبط بملف موظف',
+                'reason_ar': 'حسابك غير مرتبط بملف موظف لتسجيل حضور الاجتماعات.',
+            }
+
+        if not my_att:
+            return {
+                **base,
+                'state_code': 'not_invited',
+                'can_submit': False,
+                'button_visible': False,
+                'status_label_ar': 'لست ضمن المدعوين',
+                'reason_ar': 'أنت تشاهد هذا الاجتماع بصلاحية الإشراف/التنظيم ولست مسجلاً ضمن قائمة المشاركين المدعوين.',
+            }
+
+        if meeting.status == 'cancelled':
+            return {
+                **base,
+                'state_code': 'cancelled',
+                'can_submit': False,
+                'button_visible': False,
+                'status_label_ar': 'اجتماع ملغى',
+                'reason_ar': f"تم إلغاء هذا الاجتماع{f' — السبب: {meeting.cancelled_reason}' if meeting.cancelled_reason else ''}.",
+            }
+
+        if my_att.checked_in_at is not None or my_att.status in ('present', 'late'):
+            t_str = timezone.localtime(my_att.checked_in_at).strftime('%H:%M') if my_att.checked_in_at else '—'
+            return {
+                **base,
+                'state_code': 'already_checked_in',
+                'can_submit': False,
+                'button_visible': False,
+                'status_label_ar': f"تم تسجيل حضورك ({my_att.get_status_display()})",
+                'reason_ar': f"تم تسجيل حضورك الساعة {t_str}" + (f" (تأخير {my_att.late_minutes} دقيقة)" if my_att.late_minutes else ''),
+            }
+
+        if my_att.status == 'excused':
+            reason_txt = my_att.override_reason or my_att.notes or 'معفى من حضور هذا الاجتماع.'
+            return {
+                **base,
+                'state_code': 'excused',
+                'can_submit': False,
+                'button_visible': False,
+                'status_label_ar': 'غائب بعذر',
+                'reason_ar': reason_txt,
+            }
+
+        if my_att.status == 'absent' and my_att.is_manual_override:
+            reason_txt = my_att.override_reason or 'تم تسجيل الحالة كغائب بواسطة المسؤول.'
+            return {
+                **base,
+                'state_code': 'overridden_absent',
+                'can_submit': False,
+                'button_visible': False,
+                'status_label_ar': 'تم تعديل الحالة إلى غائب',
+                'reason_ar': reason_txt,
+            }
+
+        if not can_perm:
+            return {
+                **base,
+                'state_code': 'no_permission',
+                'can_submit': False,
+                'button_visible': False,
+                'status_label_ar': 'بدون صلاحية تسجيل',
+                'reason_ar': 'حسابك لا يملك صلاحية تسجيل حضور الاجتماعات (hr:meetings/checkin).',
+            }
+
+        if now_ts < open_dt:
+            open_local = timezone.localtime(open_dt)
+            open_fmt = open_local.strftime('%Y-%m-%d الساعة %H:%M') if open_local.date() != timezone.localdate(now_ts) else f"الساعة {open_local.strftime('%H:%M')}"
+            return {
+                **base,
+                'state_code': 'before_window',
+                'can_submit': False,
+                'button_visible': True,
+                'status_label_ar': 'لم تفتح نافذة التسجيل بعد',
+                'reason_ar': f"تفتح نافذة تسجيل الحضور في {open_fmt} (قبل الموعد بـ {meeting.checkin_open_before_minutes} دقيقة).",
+            }
+
+        if now_ts > close_dt or meeting.status == 'completed':
+            close_local = timezone.localtime(close_dt).strftime('%H:%M')
+            return {
+                **base,
+                'state_code': 'window_closed',
+                'can_submit': False,
+                'button_visible': True,
+                'status_label_ar': 'انتهت نافذة التسجيل',
+                'reason_ar': f"انتهت نافذة تسجيل الحضور الساعة {close_local}. يرجى التواصل مع منظم الاجتماع.",
+            }
+
+        return {
+            **base,
+            'state_code': 'ready',
+            'can_submit': True,
+            'button_visible': True,
+            'status_label_ar': 'نافذة التسجيل مفتوحة الآن',
+            'reason_ar': f"مفتوحة حتى الساعة {timezone.localtime(close_dt).strftime('%H:%M')} (فترة السماح حتى {timezone.localtime(grace_dt).strftime('%H:%M')}).",
+            'retry_eligible': True,
+        }
+
+    @classmethod
+    def evaluate_meeting_gps_preview(
+        cls,
+        *,
+        meeting: Meeting,
+        employee: Employee,
+        actor,
+        lat=None,
+        lng=None,
+        accuracy_m=None,
+    ) -> Dict:
+        """
+        Server-side informational GPS preview for meeting check-in.
+        Never exposes raw meeting/branch coordinates; authoritative validation still runs on check-in POST.
+        """
+        gps_cfg = cls.get_effective_gps_config(meeting)
+        acc_val = parse_optional_accuracy(accuracy_m)
+        acc_level, acc_msg = evaluate_gps_accuracy(acc_val)
+        can_bypass = bool(actor and has_perm_or_admin(actor, 'hr:attendance/bypass_gps'))
+
+        if not gps_cfg['gps_required']:
+            return {
+                'ok': True,
+                'gps_required': False,
+                'target_location_name': gps_cfg['target_location_name'],
+                'allowed_radius_m': None,
+                'current_distance_m': None,
+                'excess_distance_m': 0,
+                'within_radius': True,
+                'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+                'accuracy_status': acc_level,
+                'accuracy_message': acc_msg,
+                'eligible': True,
+                'failure_code': '',
+                'status_message_ar': 'هذا الاجتماع لا يتطلب التحقق الجغرافي GPS — يمكنك تسجيل الحضور مباشرة.',
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': False,
+            }
+
+        tol = gps_cfg['allowed_radius_m']
+        target_name = gps_cfg['target_location_name']
+
+        if lat in (None, '') or lng in (None, ''):
+            return {
+                'ok': True,
+                'gps_required': True,
+                'target_location_name': target_name,
+                'allowed_radius_m': tol,
+                'current_distance_m': None,
+                'excess_distance_m': None,
+                'within_radius': False,
+                'accuracy_m': None,
+                'accuracy_status': 'unknown',
+                'accuracy_message': '',
+                'eligible': False,
+                'failure_code': 'gps_denied',
+                'status_message_ar': 'يتطلب هذا الاجتماع تحديد الموقع الجغرافي GPS. يرجى تفعيل الموقع وإعادة المحاولة.',
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': False,
+            }
+
+        try:
+            lat_d, lng_d = validate_gps_coordinates(lat, lng)
+        except ValidationError as exc:
+            return {
+                'ok': True,
+                'gps_required': True,
+                'target_location_name': target_name,
+                'allowed_radius_m': tol,
+                'current_distance_m': None,
+                'excess_distance_m': None,
+                'within_radius': False,
+                'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+                'accuracy_status': acc_level,
+                'accuracy_message': acc_msg,
+                'eligible': False,
+                'failure_code': 'gps_error',
+                'status_message_ar': exc.messages[0],
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': False,
+            }
+
+        dist_m = calculate_haversine_distance(lat_d, lng_d, gps_cfg['target_lat'], gps_cfg['target_lng'])
+        if dist_m is not None:
+            dist_round = int(round(dist_m)) if dist_m <= 1000 else int(round(dist_m / 10.0) * 10)
+        else:
+            dist_round = None
+        within_radius = bool(dist_m is not None and tol is not None and dist_m <= tol)
+        excess = max(0, int(round(dist_m - tol))) if (dist_m is not None and tol is not None and dist_m > tol) else 0
+
+        if acc_level == 'poor':
+            return {
+                'ok': True,
+                'gps_required': True,
+                'target_location_name': target_name,
+                'allowed_radius_m': tol,
+                'current_distance_m': dist_round,
+                'excess_distance_m': excess,
+                'within_radius': within_radius,
+                'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+                'accuracy_status': 'poor',
+                'accuracy_message': acc_msg,
+                'eligible': False,
+                'failure_code': 'poor_accuracy',
+                'status_message_ar': acc_msg or 'دقة إشارة GPS ضعيفة جداً؛ يرجى الانتقال لمكان مفتوح وإعادة المحاولة.',
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': False,
+            }
+
+        if not within_radius:
+            return {
+                'ok': True,
+                'gps_required': True,
+                'target_location_name': target_name,
+                'allowed_radius_m': tol,
+                'current_distance_m': dist_round,
+                'excess_distance_m': excess,
+                'within_radius': False,
+                'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+                'accuracy_status': acc_level,
+                'accuracy_message': acc_msg,
+                'eligible': False,
+                'failure_code': 'outside_radius',
+                'status_message_ar': f"خارج النطاق المسموح — تحتاج للاقتراب {excess} متر للدخول في نطاق ({target_name}).",
+                'can_bypass_gps': can_bypass,
+                'can_request_exception': False,
+            }
+
+        return {
+            'ok': True,
+            'gps_required': True,
+            'target_location_name': target_name,
+            'allowed_radius_m': tol,
+            'current_distance_m': dist_round,
+            'excess_distance_m': 0,
+            'within_radius': True,
+            'accuracy_m': round(acc_val, 1) if acc_val is not None else None,
+            'accuracy_status': acc_level,
+            'accuracy_message': acc_msg,
+            'eligible': True,
+            'failure_code': '',
+            'status_message_ar': f"داخل النطاق المسموح ({target_name}) — جاهز لتسجيل الحضور.",
+            'can_bypass_gps': can_bypass,
+            'can_request_exception': False,
+        }
+
+    @classmethod
     @transaction.atomic
     def check_in_participant(
         cls,
@@ -421,6 +757,8 @@ class MeetingService:
         lng=None,
         accuracy_m=None,
         client_telemetry: Optional[Dict] = None,
+        force_bypass: bool = False,
+        bypass_reason: str = '',
         request=None,
     ) -> MeetingAttendance:
         mtg = Meeting.objects.select_for_update().select_related('branch').get(pk=meeting.pk)
@@ -432,6 +770,10 @@ class MeetingService:
             raise ValidationError("أنت غير مسجل ضمن قائمة المدعوين لهذا الاجتماع.")
         if att.checked_in_at is not None or att.status in ('present', 'late'):
             raise ValidationError("تم تسجيل حضورك لهذا الاجتماع بالفعل.")
+        if att.status == 'excused':
+            raise ValidationError(f"أنت مسجل كغائب بعذر لهذا الاجتماع ({att.override_reason or att.notes or 'معفى'}).")
+        if att.status == 'absent' and att.is_manual_override:
+            raise ValidationError(f"تم تعديل حالة حضورك يدوياً إلى غائب ({att.override_reason or 'بقرار إداري'}).")
 
         now_ts = timestamp or timezone.now()
         open_dt, start_dt, grace_dt, close_dt = cls.get_window_bounds(mtg)
@@ -440,35 +782,80 @@ class MeetingService:
             raise ValidationError(
                 f"نافذة تسجيل الحضور لم تفتح بعد (تبدأ الساعة {timezone.localtime(open_dt).strftime('%H:%M')})."
             )
-        if now_ts > close_dt:
+        if now_ts > close_dt or mtg.status == 'completed':
             raise ValidationError("انتهت نافذة تسجيل الحضور لهذا الاجتماع. يرجى التواصل مع منظم الاجتماع.")
 
-        # GPS validation according to meeting.location_mode
+        # GPS validation according to meeting.location_mode (reusing accuracy + hr:attendance/bypass_gps)
         hr_cfg = HRSettings.get_settings()
         lat_d, lng_d, dist_m, acc_val = (None, None, None, parse_optional_accuracy(accuracy_m))
         ver_status = 'unverified'
         integrity = {'status': 'undetermined', 'signals': []}
+        bypass_note = ''
+
+        def _handle_meeting_gps_failure(fail_code: str, fail_msg: str):
+            nonlocal ver_status, bypass_note
+            if force_bypass and actor and has_perm_or_admin(actor, 'hr:attendance/bypass_gps'):
+                reason_clean = (bypass_reason or '').strip()
+                # Decision 5: Meeting GPS bypass ALWAYS requires a mandatory reason regardless of HRSettings.
+                if not reason_clean:
+                    raise ValidationError("يجب إدخال سبب تجاوز تحقق الموقع GPS لحضور الاجتماع.")
+                ver_status = 'bypassed'
+                bypass_note = f"تجاوز GPS ({fail_code}): {reason_clean}"
+                AuditLogService.log(
+                    action_type='MEETING_GPS_BYPASSED',
+                    module='hr',
+                    actor=actor,
+                    record_id=mtg.pk,
+                    record_name=mtg.meeting_number,
+                    new_values={
+                        'employee_id': employee.pk,
+                        'failure_code': fail_code,
+                        'distance_m': round(dist_m, 1) if dist_m is not None else None,
+                    },
+                    reason=reason_clean,
+                    description=f"تجاوز تحقق GPS لحضور الاجتماع {mtg.meeting_number} للموظف {employee.full_name}: {fail_msg}",
+                    request=request,
+                )
+                return
+            raise ValidationError(fail_msg)
 
         if mtg.location_mode in ('branch', 'custom_gps'):
-            if lat in (None, '') or lng in (None, ''):
-                raise ValidationError("يتطلب هذا الاجتماع تحديد الموقع الجغرافي GPS لتسجيل الحضور.")
-            lat_d, lng_d = validate_gps_coordinates(lat, lng)
-            target_lat = mtg.branch.latitude if (mtg.location_mode == 'branch' and mtg.branch) else mtg.latitude
-            target_lng = mtg.branch.longitude if (mtg.location_mode == 'branch' and mtg.branch) else mtg.longitude
-            tol = (
-                mtg.gps_tolerance_meters
-                or (mtg.branch.get_effective_tolerance(hr_cfg) if (mtg.location_mode == 'branch' and mtg.branch) else None)
-                or int(hr_cfg.default_attendance_gps_tolerance_m or 150)
-            )
-            dist_m = calculate_haversine_distance(lat_d, lng_d, target_lat, target_lng)
-            integrity = evaluate_gps_integrity_signals(lat_d, lng_d, accuracy_m=acc_val, client_telemetry=client_telemetry, now=now_ts)
-            if dist_m is None or dist_m > tol:
-                raise ValidationError(
-                    f"أنت خارج النطاق الجغرافي للاجتماع (المسافة الحالية {dist_m:.0f}م والحد المسموح {tol}م)."
-                    if dist_m is not None
-                    else "تعذر حساب المسافة لموقع الاجتماع."
+            has_coords = lat not in (None, '') and lng not in (None, '')
+            if not has_coords:
+                _handle_meeting_gps_failure(
+                    'gps_denied',
+                    "يتطلب هذا الاجتماع تحديد الموقع الجغرافي GPS لتسجيل الحضور.",
                 )
-            ver_status = 'verified'
+            else:
+                try:
+                    lat_d, lng_d = validate_gps_coordinates(lat, lng)
+                except ValidationError as exc:
+                    _handle_meeting_gps_failure('gps_error', exc.messages[0])
+                if ver_status != 'bypassed':
+                    gps_cfg = cls.get_effective_gps_config(mtg)
+                    tol = gps_cfg['allowed_radius_m']
+                    dist_m = calculate_haversine_distance(lat_d, lng_d, gps_cfg['target_lat'], gps_cfg['target_lng'])
+                    acc_level, acc_msg = evaluate_gps_accuracy(acc_val)
+                    integrity = evaluate_gps_integrity_signals(
+                        lat_d, lng_d, accuracy_m=acc_val, client_telemetry=client_telemetry, now=now_ts
+                    )
+                    if acc_level == 'poor':
+                        _handle_meeting_gps_failure(
+                            'poor_accuracy',
+                            acc_msg or "دقة إشارة GPS ضعيفة جداً؛ يرجى الانتقال لمكان مفتوح وإعادة المحاولة.",
+                        )
+                    elif dist_m is None or dist_m > tol:
+                        excess = max(0, int(round(dist_m - tol))) if dist_m is not None else 0
+                        _handle_meeting_gps_failure(
+                            'outside_radius',
+                            (
+                                f"أنت خارج النطاق الجغرافي للاجتماع (المسافة الحالية {dist_m:.0f}م والحد المسموح {tol}م — تحتاج للاقتراب {excess}م)."
+                                if dist_m is not None
+                                else "تعذر حساب المسافة لموقع الاجتماع."
+                            ),
+                        )
+                    else:
+                        ver_status = 'verified'
         else:
             ver_status = 'exempt'
 
@@ -488,6 +875,8 @@ class MeetingService:
         att.gps_verification_status = ver_status
         att.gps_integrity_status = integrity['status']
         att.gps_suspicion_signals = integrity['signals']
+        if bypass_note:
+            att.notes = f"{att.notes}\n{bypass_note}".strip() if att.notes else bypass_note
         att.save()
 
         if mtg.status == 'scheduled':

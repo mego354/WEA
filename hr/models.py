@@ -134,6 +134,26 @@ class HRSettings(models.Model):
     manual_carryover_only = models.BooleanField(default=True, verbose_name="ترحيل رصيد الإجازات الاعتيادية يدوياً بموافقة HR فقط")
     auto_sync_on_leave_status = models.BooleanField(default=False, verbose_name="تغيير حالة الموظف تلقائياً أثناء الإجازة القصيرة (معطّل حسب Q5)")
 
+    # Configurable Global Vacation Restrictions (all defaults preserve existing behavior)
+    max_future_booking_days = models.PositiveIntegerField(
+        null=True, blank=True, verbose_name="الحد الأقصى للتقديم المسبق للإجازة (أيام — فارغ = مفتوح)"
+    )
+    allow_complementary_half_day_overlap = models.BooleanField(
+        default=False, verbose_name="السماح بطلبين نصف يوم متكاملين (صباحي + مسائي) في نفس اليوم"
+    )
+    lock_paid_leaves_in_finalized_payroll = models.BooleanField(
+        default=False, verbose_name="قفل تعديل/إلغاء الإجازات المدفوعة ضمن فترة كشف مرتبات معتمد"
+    )
+    require_rejection_reason = models.BooleanField(
+        default=False, verbose_name="إلزام إدخال سبب عند رفض طلب الإجازة"
+    )
+    require_cancellation_reason = models.BooleanField(
+        default=False, verbose_name="إلزام إدخال سبب عند إلغاء طلب الإجازة"
+    )
+    apply_rule_changes_to_pending_requests = models.BooleanField(
+        default=False, verbose_name="إعادة تطبيق قيود الإجازات المحدثة على الطلبات المعلقة عند الاعتماد"
+    )
+
     # Attendance policy flags (Blocker 2 — configurable)
     attendance_policy_confirmed = models.BooleanField(default=False, verbose_name="تم اعتماد سياسة الحضور والانصراف رسمياً")
     overtime_hourly_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal('1.35'), verbose_name="معامل احتساب الإضافي")
@@ -714,6 +734,34 @@ class LeaveType(models.Model):
     accrual_mode = models.CharField(
         max_length=25, choices=ACCRUAL_MODES, default='annual_grant', verbose_name="طريقة الاستحقاق"
     )
+    # Per-Leave-Type Configurable Restrictions (all defaults preserve existing production behavior)
+    allow_half_day = models.BooleanField(default=True, verbose_name="السماح بإجازة نصف يوم")
+    min_days_per_request = models.DecimalField(
+        max_digits=4, decimal_places=1, null=True, blank=True, verbose_name="الحد الأدنى لمدة الطلب (أيام)"
+    )
+    min_notice_days = models.PositiveSmallIntegerField(
+        default=0, verbose_name="الحد الأدنى للإشعار المسبق قبل البداية (أيام)"
+    )
+    allow_backdated_requests = models.BooleanField(
+        default=True, verbose_name="السماح بطلب إجازة بأثر رجعي (تاريخ سابق)"
+    )
+    max_backdate_days = models.PositiveSmallIntegerField(
+        null=True, blank=True, verbose_name="الحد الأقصى للأثر الرجعي (أيام — فارغ = مفتوح)"
+    )
+    attachment_required_after_days = models.DecimalField(
+        max_digits=4, decimal_places=1, null=True, blank=True, verbose_name="إلزام المرفق عند تجاوز المدة (أيام)"
+    )
+    requires_reason = models.BooleanField(default=False, verbose_name="إلزام إدخال سبب الإجازة")
+    allow_negative_balance = models.BooleanField(default=False, verbose_name="السماح بتجاوز الرصيد المتاح (رصيد سالب)")
+    max_negative_balance_days = models.DecimalField(
+        max_digits=5, decimal_places=1, null=True, blank=True, verbose_name="الحد الأقصى للرصيد السالب المسموح (أيام)"
+    )
+    paid_percentage = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal('100.00'), verbose_name="نسبة الأجر المدفوع (%)"
+    )
+    max_requests_per_year = models.PositiveSmallIntegerField(
+        null=True, blank=True, verbose_name="الحد الأقصى لعدد الطلبات في السنة"
+    )
     is_active = models.BooleanField(default=True, verbose_name="مفعل")
 
     class Meta:
@@ -820,6 +868,9 @@ class LeaveRequest(models.Model):
     approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='approved_leaves', verbose_name="اعتمد / رفض بواسطة")
     approved_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ القرار")
     decision_notes = models.TextField(blank=True, default='', verbose_name="ملاحظات القرار")
+    policy_snapshot = models.JSONField(default=dict, blank=True, verbose_name="لقطة سياسات الإجازة وقت الطلب/الاعتماد")
+    override_used = models.BooleanField(default=False, verbose_name="تم تجاوز قيود الإجازة بصلاحية")
+    override_reason = models.TextField(blank=True, default='', verbose_name="سبب تجاوز قيود الإجازة")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='created_leaves', verbose_name="مقدم الطلب")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
@@ -1190,7 +1241,12 @@ class MeetingAttendance(models.Model):
     longitude = models.DecimalField(max_digits=10, decimal_places=7, null=True, blank=True)
     accuracy_m = models.FloatField(null=True, blank=True)
     distance_m = models.FloatField(null=True, blank=True)
-    gps_verification_status = models.CharField(max_length=25, default='unverified')
+    gps_verification_status = models.CharField(
+        max_length=25,
+        choices=AttendanceRecord.GPS_VERIFICATION_CHOICES,
+        default='unverified',
+        verbose_name="حالة تحقق GPS",
+    )
     gps_integrity_status = models.CharField(max_length=25, default='undetermined')
     gps_suspicion_signals = models.JSONField(default=list, blank=True)
     is_manual_override = models.BooleanField(default=False, verbose_name="تعديل يدوي")

@@ -67,7 +67,7 @@ def _extract_visit_notes(v):
     return extract_visit_notes(v)
 
 
-def _serialize_unsuccessful_visit_row(v):
+def _serialize_unsuccessful_visit_row(v, responsible_name='—'):
     area_name = '–'
     brick_name = '–'
     if v.contact:
@@ -87,6 +87,7 @@ def _serialize_unsuccessful_visit_row(v):
         'area_name': area_name,
         'brick_name': brick_name,
         'rep_name': rep_name,
+        'responsible_name': responsible_name or '—',
         'template_name': template_name,
         'is_planned': 'مخططة' if v.is_planned else 'غير مخططة',
         'duration_mins': round((v.duration or 0) / 60.0, 1),
@@ -94,14 +95,12 @@ def _serialize_unsuccessful_visit_row(v):
     }
 
 
-def _serialize_account_row(c):
-    team_all = list(c.assigned_team.all())
-    rep = team_all[0] if team_all else c.created_by
-    rep_name = (rep.name or rep.username) if rep else '–'
+def _serialize_account_row(c, responsible_name='—'):
     area_name = c.area.name if c.area else (c.brick.parent.name if (c.brick and c.brick.parent) else '–')
     brick_name = c.brick.name if c.brick else '–'
     last_d = getattr(c, 'last_qualifying_visit_date', None)
     status_ar = 'عميل فعلي' if c.status == 'customer' else ('عميل محتمل' if c.status == 'lead' else c.status_label)
+    resp_val = responsible_name or '—'
     return {
         'id': c.id,
         'serial_num': c.serial_num,
@@ -113,11 +112,32 @@ def _serialize_account_row(c):
         'status_ar': status_ar,
         'area_name': area_name,
         'brick_name': brick_name,
-        'rep_name': rep_name,
+        'responsible_name': resp_val,
+        'rep_name': resp_val,
         'completed_visits': int(getattr(c, 'period_completed_visits', 0) or 0),
         'incomplete_planned': int(getattr(c, 'period_incomplete_planned', 0) or 0),
         'last_visit_date': last_d.isoformat() if last_d else '—',
     }
+
+
+def _serialize_accounts_batch(contacts_list, viewer):
+    from contacts.responsibility_service import resolve_responsible_map_for_contacts
+    resp_map = resolve_responsible_map_for_contacts(
+        contacts_list, viewer=viewer, module='contacts', empty_value='—'
+    )
+    return [_serialize_account_row(c, responsible_name=resp_map.get(c.id, '—')) for c in contacts_list]
+
+
+def _serialize_unsuccessful_visits_batch(visits_list, viewer):
+    from contacts.responsibility_service import resolve_responsible_map_for_contacts
+    contacts_for_map = list({v.contact_id: v.contact for v in visits_list if v.contact_id and v.contact}.values())
+    resp_map = resolve_responsible_map_for_contacts(
+        contacts_for_map, viewer=viewer, module='contacts', empty_value='—'
+    )
+    return [
+        _serialize_unsuccessful_visit_row(v, responsible_name=resp_map.get(v.contact_id, '—') if v.contact_id else '—')
+        for v in visits_list
+    ]
 
 
 @login_required
@@ -149,13 +169,13 @@ def performance_overview(request):
         initial_accounts_qs = VisitAnalyticsService.get_unsuccessful_visits_queryset(request.user, rf)
         acc_paginator, acc_page = paginate_queryset(request, initial_accounts_qs, default_per_page=15, max_per_page=100)
         initial_accounts = []
-        initial_unsuccessful_visits = [_serialize_unsuccessful_visit_row(v) for v in acc_page.object_list]
+        initial_unsuccessful_visits = _serialize_unsuccessful_visits_batch(list(acc_page.object_list), request.user)
     else:
         initial_accounts_qs = VisitAnalyticsService.get_accounts_drilldown_queryset(
             request.user, rf, tab=initial_tab
         )
         acc_paginator, acc_page = paginate_queryset(request, initial_accounts_qs, default_per_page=15, max_per_page=100)
-        initial_accounts = [_serialize_account_row(c) for c in acc_page.object_list]
+        initial_accounts = _serialize_accounts_batch(list(acc_page.object_list), request.user)
         initial_unsuccessful_visits = []
 
     can_view_orders = has_perm_or_admin(request.user, 'sales:orders/list') or has_perm_or_admin(request.user, 'sales:orders/view')
@@ -226,6 +246,11 @@ def performance_overview(request):
         'selected_brick_items': rf.get('selected_brick_items') or [],
         'brick_options': rf.get('brick_options') or [],
         'selected_group_code': rf['selected_group_code'],
+        'selected_group_codes': rf.get('selected_group_codes') or [],
+        'group_options': (
+            [{'value': str(g.id), 'label': g.name} for g in rf['active_groups']]
+            + [{'value': 'unclassified', 'label': 'أنواع أخرى غير مصنفة'}]
+        ),
         'selected_account_types': rf['account_types'],
         'selected_account_type': rf['account_types'][0] if rf['account_types'] else '',
         'selected_account_status': rf['account_status'],
@@ -281,7 +306,7 @@ def performance_overview_accounts_api(request):
         request.user, rf, tab=tab, search_q=search_q, sort_by=sort_by
     )
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=15, max_per_page=100)
-    rows = [_serialize_account_row(c) for c in page_obj.object_list]
+    rows = _serialize_accounts_batch(list(page_obj.object_list), request.user)
 
     return JsonResponse({
         'success': True,
@@ -310,7 +335,7 @@ def performance_overview_unsuccessful_visits_api(request):
         request.user, rf, search_q=search_q
     )
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=15, max_per_page=100)
-    rows = [_serialize_unsuccessful_visit_row(v) for v in page_obj.object_list]
+    rows = _serialize_unsuccessful_visits_batch(list(page_obj.object_list), request.user)
 
     return JsonResponse({
         'success': True,
@@ -655,7 +680,11 @@ def performance_overview_export(request):
     )
 
     if export_format == 'pdf':
-        pdf_bytes, pdf_name = render_report_payload_to_pdf(payload, user=request.user, orientation='auto')
+        pdf_bytes, pdf_name = render_report_payload_to_pdf(
+            payload, user=request.user, orientation='auto', include_company_legal_info=False
+        )
         return pdf_http_response(request, pdf_bytes, pdf_name)
 
-    return export_structured_report_excel(payload, filename=payload['filename_prefix'], user=request.user)
+    return export_structured_report_excel(
+        payload, filename=payload['filename_prefix'], user=request.user, include_company_legal_info=False
+    )

@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load erp_tags %}
 {% block title %}الموظفون{% endblock %}
 {% block content %}
 <div class="space-y-4">
@@ -9,7 +10,7 @@
     </div>
     <div class="erp-hero-actions">
       {% if can_export %}
-      <a href="{% url 'hr_employees_export' %}?search={{ search|urlencode }}&department={{ selected_dept|urlencode }}&status={{ selected_status|urlencode }}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">
+      <a href="{% url 'hr_employees_export' %}{% if request.GET %}?{{ request.GET.urlencode }}{% endif %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">
         تصدير Excel
       </a>
       {% endif %}
@@ -30,8 +31,8 @@
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
     <div class="flex flex-wrap items-center justify-between gap-2.5">
       <form method="GET" action="{% url 'hr_employees_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
-        {% if selected_dept %}<input type="hidden" name="department" value="{{ selected_dept }}">{% endif %}
-        {% if selected_status and selected_status != 'active' %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        {% for did in selected_dept_ids %}<input type="hidden" name="department" value="{{ did }}">{% endfor %}
+        {% if status_is_all %}<input type="hidden" name="status" value="all">{% else %}{% for st in selected_statuses %}<input type="hidden" name="status" value="{{ st }}">{% endfor %}{% endif %}
         <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_employees" placeholder="بحث بكود الموظف أو الاسم أو الموبايل..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
@@ -62,19 +63,11 @@
     <form method="GET" action="{% url 'hr_employees_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
-        <div>
-          <label class="mat-like-label">القسم</label>
-          <select name="department" data-smart-select="true" class="mat-like-control">
-            <option value="">كل الأقسام</option>
-            {% for d in departments %}<option value="{{ d.id }}" {% if selected_dept == d.id|stringformat:'s' %}selected{% endif %}>{{ d.name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الحالة الوظيفية</label>
-          <select name="status" class="mat-like-control">
-            <option value="all" {% if selected_status == 'all' %}selected{% endif %}>الكل</option>
-            {% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
-          </select>
+        {% include 'components/choice_multiselect.html' with component_id='hr_emp_dept' field_name='department' label='القسم (اختيار متعدد)' options=dept_options selected_items=selected_dept_items selected_values=selected_dept_ids placeholder='كل الأقسام...' %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_emp_status' field_name='status' label='الحالة الوظيفية (اختيار متعدد)' options=emp_status_options selected_items=selected_status_items selected_values=selected_statuses placeholder='كل الحالات (أو اتركه افتراضياً: نشط)...' %}
+        <div class="flex items-center justify-between text-[11px] text-slate-500">
+          <span>الافتراضي عند الفتح: الموظفون النشطون</span>
+          <a href="{% url 'hr_employees_list' %}?status=all{% for did in selected_dept_ids %}&department={{ did }}{% endfor %}{% if search %}&search={{ search|urlencode }}{% endif %}" class="text-brand-600 font-bold hover:underline">عرض جميع الحالات</a>
         </div>
       </div>
       <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">

@@ -52,12 +52,13 @@ def _apply_sales_orders_list_filters(request, qs):
     """
     from master_data.filter_utils import (
         apply_account_type_filter,
+        parse_multi_int,
         parse_multi_str,
-        parse_single_int,
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
         get_visible_user_filter_data,
+        get_visible_responsible_user_filter_data,
         resolve_scoped_creator_filter,
         resolve_scoped_responsible_filter,
         scope_customers_for_responsible_users,
@@ -77,8 +78,8 @@ def _apply_sales_orders_list_filters(request, qs):
     selected_payment_statuses = [p for p in parse_multi_str(request.GET, 'payment_status') if p in payment_choices_dict]
     payment_status_filter = selected_payment_statuses[0] if len(selected_payment_statuses) == 1 else 'all'
 
-    customer_id_int = parse_single_int(request.GET, 'customer')
-    customer_filter = str(customer_id_int) if customer_id_int else ''
+    raw_customer_ids = parse_multi_int(request.GET, 'customer')
+    customer_filter = str(raw_customer_ids[0]) if len(raw_customer_ids) == 1 else ''
     search = request.GET.get('search', '').strip()
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
     total_min = request.GET.get('total_min', '').strip()
@@ -89,12 +90,16 @@ def _apply_sales_orders_list_filters(request, qs):
     raw_discount_pct_max = request.GET.get('discount_pct_max', '').strip()
     discount_pct_min = ''
     discount_pct_max = ''
-    financial_status = request.GET.get('financial_status', '').strip()
+    selected_financial_statuses = [f for f in parse_multi_str(request.GET, 'financial_status') if f in ('unpaid', 'partial', 'settled')]
+    financial_status = selected_financial_statuses[0] if len(selected_financial_statuses) == 1 else ''
     has_returns = request.GET.get('has_returns', '').strip()
 
     active_filters = []
 
     visible_users, visible_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'sales'
+    )
+    _, resp_visible_map, responsible_options, can_filter_responsible = get_visible_responsible_user_filter_data(
         request.user, 'sales'
     )
     qs, selected_creator_ids, selected_creator_items, creator_chips = resolve_scoped_creator_filter(
@@ -114,8 +119,8 @@ def _apply_sales_orders_list_filters(request, qs):
         'salesorder',
         param_names=('responsible_user',),
         chip_label='المسؤول',
-        visible_users_map=visible_map,
-        user_options=user_options,
+        visible_users_map=resp_visible_map,
+        user_options=responsible_options,
     )
 
     scoped_customers_qs = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales')
@@ -139,11 +144,16 @@ def _apply_sales_orders_list_filters(request, qs):
         for ps in selected_payment_statuses:
             active_filters.append({'label': 'حالة السداد', 'value': payment_choices_dict.get(ps, ps), 'param': 'payment_status', 'remove_value': ps})
 
-    if customer_id_int:
-        c_obj = scoped_customers_qs.filter(id=customer_id_int).first()
-        if c_obj:
-            qs = qs.filter(customer_id=customer_id_int)
-            active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer'})
+    selected_customer_ids = []
+    selected_customer_items = []
+    if raw_customer_ids:
+        auth_custs = list(scoped_customers_qs.filter(id__in=raw_customer_ids))
+        if auth_custs:
+            selected_customer_ids = [c.id for c in auth_custs]
+            qs = qs.filter(customer_id__in=selected_customer_ids)
+            for c_obj in auth_custs:
+                selected_customer_items.append({'value': str(c_obj.id), 'label': c_obj.name})
+                active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer', 'remove_value': str(c_obj.id)})
         else:
             qs = qs.none()
 
@@ -275,7 +285,7 @@ def _apply_sales_orders_list_filters(request, qs):
     needs_payment_annotations = bool(
         remaining_min
         or remaining_max
-        or financial_status in ('unpaid', 'partial', 'settled')
+        or selected_financial_statuses
         or has_returns in ('yes', 'no')
     )
     if needs_payment_annotations:
@@ -302,17 +312,17 @@ def _apply_sales_orders_list_filters(request, qs):
         'partial': 'محصل جزئياً',
         'settled': 'مسدد بالكامل (محسوب)',
     }
-    if financial_status == 'unpaid':
-        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_total_paid__lte=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
-        active_filters.append({'label': 'حالة التحصيل', 'value': fin_status_labels['unpaid'], 'param': 'financial_status'})
-    elif financial_status == 'partial':
-        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_total_paid__gt=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
-        active_filters.append({'label': 'حالة التحصيل', 'value': fin_status_labels['partial'], 'param': 'financial_status'})
-    elif financial_status == 'settled':
-        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(_annotated_remaining__lte=Decimal('0.00'))
-        active_filters.append({'label': 'حالة التحصيل', 'value': fin_status_labels['settled'], 'param': 'financial_status'})
-    else:
-        financial_status = ''
+    if selected_financial_statuses:
+        fin_q = Q()
+        if 'unpaid' in selected_financial_statuses:
+            fin_q |= Q(_annotated_total_paid__lte=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
+        if 'partial' in selected_financial_statuses:
+            fin_q |= Q(_annotated_total_paid__gt=Decimal('0.00'), _annotated_remaining__gt=Decimal('0.00'))
+        if 'settled' in selected_financial_statuses:
+            fin_q |= Q(_annotated_remaining__lte=Decimal('0.00'))
+        qs = qs.exclude(status__in=['cancelled', 'rejected']).filter(fin_q)
+        for fs_v in selected_financial_statuses:
+            active_filters.append({'label': 'حالة التحصيل', 'value': fin_status_labels[fs_v], 'param': 'financial_status', 'remove_value': fs_v})
 
     if has_returns == 'yes':
         qs = qs.filter(_annotated_total_returned__gt=Decimal('0.00'))
@@ -336,6 +346,8 @@ def _apply_sales_orders_list_filters(request, qs):
         'selected_payment_statuses': selected_payment_statuses,
         'payment_status_filter': payment_status_filter,
         'customer_filter': customer_filter,
+        'selected_customer_ids': [str(x) for x in selected_customer_ids],
+        'selected_customer_items': selected_customer_items,
         'search': search,
         'active_preset': active_preset,
         'date_from': date_from,
@@ -347,12 +359,16 @@ def _apply_sales_orders_list_filters(request, qs):
         'discount_pct_min': discount_pct_min,
         'discount_pct_max': discount_pct_max,
         'financial_status': financial_status,
+        'selected_financial_statuses': selected_financial_statuses,
+        'fin_status_options': [{'value': k, 'label': v} for k, v in fin_status_labels.items()],
         'has_returns': has_returns,
         'needs_payment_annotations': needs_payment_annotations,
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
         'user_options': user_options,
+        'responsible_options': responsible_options,
         'can_filter_users': can_filter_users,
+        'can_filter_responsible': can_filter_responsible,
         'selected_creator_ids': selected_creator_ids,
         'selected_creator_items': selected_creator_items,
         'selected_responsible_ids': selected_responsible_ids,
@@ -459,7 +475,9 @@ def sales_orders_list(request):
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
         'user_options': f_state['user_options'],
+        'responsible_options': f_state['responsible_options'],
         'can_filter_users': f_state['can_filter_users'],
+        'can_filter_responsible': f_state['can_filter_responsible'],
         'selected_creator_ids': f_state['selected_creator_ids'],
         'selected_creator_items': f_state['selected_creator_items'],
         'selected_responsible_ids': f_state['selected_responsible_ids'],
@@ -468,6 +486,8 @@ def sales_orders_list(request):
         'date_from': date_from,
         'date_to': date_to,
         'selected_customer': customer_filter,
+        'selected_customer_ids': f_state['selected_customer_ids'],
+        'selected_customer_items': f_state['selected_customer_items'],
         'account_types': SettingsService.get_account_type_names(request=request),
         'selected_account_types': f_state['selected_account_types'],
         'selected_date_from': date_from,
@@ -479,6 +499,9 @@ def sales_orders_list(request):
         'selected_discount_pct_min': discount_pct_min,
         'selected_discount_pct_max': discount_pct_max,
         'selected_financial_status': financial_status,
+        'selected_financial_statuses': f_state['selected_financial_statuses'],
+        'fin_status_options': f_state['fin_status_options'],
+        'selected_fin_status_items': [o for o in f_state['fin_status_options'] if o['value'] in f_state['selected_financial_statuses']],
         'selected_has_returns': has_returns,
         'search_query': search,
         'customers': customers,
@@ -1114,6 +1137,7 @@ def _apply_collections_list_filters(request, qs):
         build_contact_area_q,
         build_contact_brick_q,
         get_visible_user_filter_data,
+        get_visible_responsible_user_filter_data,
         resolve_scoped_creator_filter,
         resolve_scoped_responsible_filter,
         scope_customers_for_responsible_users,
@@ -1121,8 +1145,8 @@ def _apply_collections_list_filters(request, qs):
     from master_data.date_filter_utils import resolve_date_range
 
     search = request.GET.get('search', '').strip()
-    customer_id_int = parse_single_int(request.GET, 'customer', 'customer_id')
-    customer_id = str(customer_id_int) if customer_id_int else ''
+    raw_customer_ids = parse_multi_int(request.GET, 'customer', 'customer_id')
+    customer_id = str(raw_customer_ids[0]) if len(raw_customer_ids) == 1 else ''
     selected_vault_ids = parse_multi_int(request.GET, 'vault')
     vault_id = str(selected_vault_ids[0]) if len(selected_vault_ids) == 1 else ''
     pm_choices = Collection._meta.get_field('payment_method').choices
@@ -1134,6 +1158,9 @@ def _apply_collections_list_filters(request, qs):
     active_filters = []
 
     visible_users, visible_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'sales'
+    )
+    _, resp_visible_map, responsible_options, can_filter_responsible = get_visible_responsible_user_filter_data(
         request.user, 'sales'
     )
     qs, selected_creator_ids, selected_creator_items, creator_chips = resolve_scoped_creator_filter(
@@ -1153,18 +1180,23 @@ def _apply_collections_list_filters(request, qs):
         'collection',
         param_names=('responsible_user',),
         chip_label='المسؤول',
-        visible_users_map=visible_map,
-        user_options=user_options,
+        visible_users_map=resp_visible_map,
+        user_options=responsible_options,
     )
 
     scoped_customers_qs = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales')
     scoped_customers_qs = scope_customers_for_responsible_users(scoped_customers_qs, auth_responsible_users, 'sales')
 
-    if customer_id_int:
-        c_obj = scoped_customers_qs.filter(id=customer_id_int).first()
-        if c_obj:
-            qs = qs.filter(customer_id=customer_id_int)
-            active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer'})
+    selected_customer_ids = []
+    selected_customer_items = []
+    if raw_customer_ids:
+        auth_custs = list(scoped_customers_qs.filter(id__in=raw_customer_ids))
+        if auth_custs:
+            selected_customer_ids = [c.id for c in auth_custs]
+            qs = qs.filter(customer_id__in=selected_customer_ids)
+            for c_obj in auth_custs:
+                selected_customer_items.append({'value': str(c_obj.id), 'label': c_obj.name})
+                active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer', 'remove_value': str(c_obj.id)})
         else:
             qs = qs.none()
 
@@ -1215,6 +1247,8 @@ def _apply_collections_list_filters(request, qs):
     return qs, {
         'search': search,
         'customer_id': customer_id,
+        'selected_customer_ids': [str(x) for x in selected_customer_ids],
+        'selected_customer_items': selected_customer_items,
         'vault_id': vault_id,
         'selected_vault_ids': selected_vault_ids,
         'pm_choices': pm_choices,
@@ -1226,7 +1260,9 @@ def _apply_collections_list_filters(request, qs):
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
         'user_options': user_options,
+        'responsible_options': responsible_options,
         'can_filter_users': can_filter_users,
+        'can_filter_responsible': can_filter_responsible,
         'selected_creator_ids': selected_creator_ids,
         'selected_creator_items': selected_creator_items,
         'selected_responsible_ids': selected_responsible_ids,
@@ -1297,13 +1333,13 @@ def collections_list(request):
         'selected_vault_items': selected_vault_items,
         'selected_vault_ids': selected_vault_str,
         'creator_options': f_state['user_options'],
-        'user_options': f_state['user_options'],
+        'user_options': f_state['responsible_options'],
         'selected_creator_items': f_state['selected_creator_items'],
         'selected_creator_ids': f_state['selected_creator_ids'],
         'selected_responsible_items': f_state['selected_responsible_items'],
         'selected_responsible_ids': f_state['selected_responsible_ids'],
         'can_filter_creator': f_state['can_filter_users'],
-        'can_filter_users': f_state['can_filter_users'],
+        'can_filter_users': f_state['can_filter_responsible'],
         'pm_options': pm_options,
         'selected_pm_items': selected_pm_items,
         'selected_payment_methods': selected_payment_methods,
@@ -1314,6 +1350,8 @@ def collections_list(request):
         'date_to': date_to,
         'search_query': search,
         'selected_customer_id': customer_id,
+        'selected_customer_ids': f_state['selected_customer_ids'],
+        'selected_customer_items': f_state['selected_customer_items'],
         'selected_vault_id': vault_id,
         'selected_payment_method': payment_method,
         'selected_date_from': date_from,
@@ -1639,19 +1677,19 @@ def _apply_accounting_customers_filters(request, qs):
     Reuses exact responsible-user & account-type filtering semantics from `customer_transactions_list`.
     """
     from master_data.filter_utils import (
-        parse_single_int,
+        parse_multi_int,
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
-        get_visible_user_filter_data,
+        get_visible_responsible_user_filter_data,
         resolve_scoped_responsible_filter,
         scope_customers_for_responsible_users,
     )
     from master_data.services import SettingsService
 
     search = request.GET.get('search', '').strip()
-    customer_id_int = parse_single_int(request.GET, 'customer_id', 'customer')
-    customer_id = str(customer_id_int) if customer_id_int else ''
+    raw_customer_ids = parse_multi_int(request.GET, 'customer_id', 'customer')
+    customer_id = str(raw_customer_ids[0]) if len(raw_customer_ids) == 1 else ''
 
     # Multi-value account_type parsing (identical to customer_transactions_list)
     raw_account_types = request.GET.getlist('account_type') or request.GET.getlist('account_type[]')
@@ -1671,7 +1709,7 @@ def _apply_accounting_customers_filters(request, qs):
 
     active_filters = []
 
-    _, visible_users_map, user_options, can_filter_users = get_visible_user_filter_data(
+    _, visible_users_map, user_options, can_filter_users = get_visible_responsible_user_filter_data(
         request.user, 'sales', include_role_label=True
     )
     resp_chip_param = (
@@ -1702,12 +1740,19 @@ def _apply_accounting_customers_filters(request, qs):
         for at in selected_account_types:
             active_filters.append({'label': 'نوع العميل', 'value': at, 'param': 'account_type', 'remove_value': at})
 
-    if customer_id_int:
-        qs = qs.filter(customer_id=customer_id_int)
-        c_acc = qs.first()
-        c_label = c_acc.customer.name if c_acc else customer_id
-        param_name = 'customer_id' if request.GET.get('customer_id') else 'customer'
-        active_filters.append({'label': 'العميل', 'value': c_label, 'param': param_name})
+    selected_customer_ids = []
+    selected_customer_items = []
+    if raw_customer_ids:
+        auth_custs = list(scoped_customers_qs.filter(id__in=raw_customer_ids))
+        if auth_custs:
+            selected_customer_ids = [c.id for c in auth_custs]
+            qs = qs.filter(customer_id__in=selected_customer_ids)
+            param_name = 'customer_id' if (request.GET.getlist('customer_id') or request.GET.getlist('customer_id[]')) else 'customer'
+            for c_obj in auth_custs:
+                selected_customer_items.append({'value': str(c_obj.id), 'label': c_obj.name})
+                active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': param_name, 'remove_value': str(c_obj.id)})
+        else:
+            qs = qs.none()
 
     if main_area_ids:
         qs = qs.filter(build_contact_area_q(main_area_ids, prefix='customer', include_addresses=False))
@@ -1727,6 +1772,8 @@ def _apply_accounting_customers_filters(request, qs):
     return qs, {
         'search': search,
         'customer_id': customer_id,
+        'selected_customer_ids': [str(x) for x in selected_customer_ids],
+        'selected_customer_items': selected_customer_items,
         'area_id': area_id,
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
@@ -1905,6 +1952,8 @@ def accounting_customers_list(request):
         'paginator': paginator,
         'customers': customers,
         'selected_customer_id': f_state['customer_id'],
+        'selected_customer_ids': f_state['selected_customer_ids'],
+        'selected_customer_items': f_state['selected_customer_items'],
         'selected_area_id': f_state['area_id'],
         'selected_main_areas_chips': f_state['selected_main_areas_chips'],
         'selected_bricks_chips': f_state['selected_bricks_chips'],
@@ -2093,19 +2142,19 @@ def customer_transactions_list(request):
     Customer Ledger Transactions (عمليات العملاء).
     """
     from master_data.filter_utils import (
-        parse_single_int,
+        parse_multi_int,
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
-        get_visible_user_filter_data,
+        get_visible_responsible_user_filter_data,
         resolve_scoped_responsible_filter,
         scope_customers_for_responsible_users,
     )
     from master_data.date_filter_utils import resolve_date_range
     from master_data.services import SettingsService
 
-    customer_id_int = parse_single_int(request.GET, 'customer_id', 'customer')
-    customer_id = str(customer_id_int) if customer_id_int else ''
+    raw_customer_ids = parse_multi_int(request.GET, 'customer_id', 'customer')
+    customer_id = str(raw_customer_ids[0]) if len(raw_customer_ids) == 1 else ''
     tx_type = request.GET.get('type')
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
@@ -2129,17 +2178,26 @@ def customer_transactions_list(request):
 
     active_filters = []
 
-    if customer_id_int:
-        qs = qs.filter(account__customer_id=customer_id_int)
-        c_obj = scoped_contacts.filter(id=customer_id_int).first()
-        active_filters.append({'label': 'العميل', 'value': c_obj.name if c_obj else customer_id, 'param': 'customer_id'})
+    selected_customer_ids = []
+    selected_customer_items = []
+    if raw_customer_ids:
+        auth_custs = list(scoped_contacts.filter(id__in=raw_customer_ids))
+        if auth_custs:
+            selected_customer_ids = [c.id for c in auth_custs]
+            qs = qs.filter(account__customer_id__in=selected_customer_ids)
+            param_name = 'customer_id' if (request.GET.getlist('customer_id') or request.GET.getlist('customer_id[]')) else 'customer'
+            for c_obj in auth_custs:
+                selected_customer_items.append({'value': str(c_obj.id), 'label': c_obj.name})
+                active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': param_name, 'remove_value': str(c_obj.id)})
+        else:
+            qs = qs.none()
 
     if tx_type in ['debit', 'credit']:
         qs = qs.filter(transaction_type=tx_type)
         tx_label = 'مدين (فاتورة)' if tx_type == 'debit' else 'دائن (تحصيل / مرتجع)'
         active_filters.append({'label': 'النوع', 'value': tx_label, 'param': 'type'})
 
-    _, visible_users_map, user_options, can_filter_users = get_visible_user_filter_data(
+    _, visible_users_map, user_options, can_filter_users = get_visible_responsible_user_filter_data(
         request.user, 'sales', include_role_label=True
     )
     resp_chip_param = 'responsible_user' if request.GET.getlist('responsible_user') else (
@@ -2235,6 +2293,8 @@ def customer_transactions_list(request):
         'paginator': paginator,
         'customers': customers,
         'selected_customer_id': customer_id,
+        'selected_customer_ids': [str(x) for x in selected_customer_ids],
+        'selected_customer_items': selected_customer_items,
         'selected_type': tx_type,
         'can_filter_users': can_filter_users,
         'user_options': user_options,
@@ -2261,16 +2321,16 @@ def customer_transactions_list(request):
 def customer_transactions_export(request):
     """Export Customer Ledger Transactions to Excel (exact filter parity with list view)."""
     from master_data.filter_utils import (
-        parse_single_int,
+        parse_multi_int,
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
-        get_visible_user_filter_data,
+        get_visible_responsible_user_filter_data,
         resolve_scoped_responsible_filter,
     )
     from master_data.date_filter_utils import resolve_date_range
 
-    customer_id_int = parse_single_int(request.GET, 'customer_id', 'customer')
+    raw_customer_ids = parse_multi_int(request.GET, 'customer_id', 'customer')
     tx_type = request.GET.get('type')
     reason_filter = request.GET.get('reason', '').strip()
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
@@ -2296,14 +2356,16 @@ def customer_transactions_export(request):
         'customertransaction',
     )
 
-    if customer_id_int:
-        qs = qs.filter(account__customer_id=customer_id_int)
+    if raw_customer_ids:
+        scoped_contacts = get_scoped_queryset(Contact.objects.all(), request.user, 'contact')
+        auth_ids = list(scoped_contacts.filter(id__in=raw_customer_ids).values_list('id', flat=True))
+        qs = qs.filter(account__customer_id__in=auth_ids) if auth_ids else qs.none()
     if tx_type in ['debit', 'credit']:
         qs = qs.filter(transaction_type=tx_type)
     if reason_filter and reason_filter != 'all':
         qs = qs.filter(reason=reason_filter)
 
-    _, visible_users_map, user_options, _ = get_visible_user_filter_data(
+    _, visible_users_map, user_options, _ = get_visible_responsible_user_filter_data(
         request.user, 'sales', include_role_label=True
     )
     qs, _, _, _, _ = resolve_scoped_responsible_filter(
@@ -2422,20 +2484,22 @@ def _apply_sales_returns_list_filters(request, qs):
     """
     from master_data.filter_utils import (
         apply_account_type_filter,
+        parse_multi_int,
         parse_multi_str,
         parse_single_int,
         resolve_scoped_area_brick_filters,
         build_contact_area_q,
         build_contact_brick_q,
         get_visible_user_filter_data,
+        get_visible_responsible_user_filter_data,
         resolve_scoped_creator_filter,
         resolve_scoped_responsible_filter,
         scope_customers_for_responsible_users,
     )
     from master_data.date_filter_utils import resolve_date_range
 
-    customer_id_int = parse_single_int(request.GET, 'customer')
-    customer_filter = str(customer_id_int) if customer_id_int else ''
+    raw_customer_ids = parse_multi_int(request.GET, 'customer', 'customer_id')
+    customer_filter = str(raw_customer_ids[0]) if len(raw_customer_ids) == 1 else ''
     status_choices_dict = dict(SalesReturnOrder.STATUS_CHOICES)
     selected_statuses = [s for s in parse_multi_str(request.GET, 'status') if s in status_choices_dict]
     search = request.GET.get('search', '').strip()
@@ -2446,6 +2510,9 @@ def _apply_sales_returns_list_filters(request, qs):
     active_filters = []
 
     visible_users, visible_map, user_options, can_filter_users = get_visible_user_filter_data(
+        request.user, 'sales'
+    )
+    _, resp_visible_map, responsible_options, can_filter_responsible = get_visible_responsible_user_filter_data(
         request.user, 'sales'
     )
     qs, selected_creator_ids, selected_creator_items, creator_chips = resolve_scoped_creator_filter(
@@ -2465,8 +2532,8 @@ def _apply_sales_returns_list_filters(request, qs):
         'salesreturnorder',
         param_names=('responsible_user',),
         chip_label='المسؤول',
-        visible_users_map=visible_map,
-        user_options=user_options,
+        visible_users_map=resp_visible_map,
+        user_options=responsible_options,
     )
 
     scoped_customers_qs = ScopeResolutionService.get_scoped_choices(request.user, 'customers', 'sales')
@@ -2477,11 +2544,16 @@ def _apply_sales_returns_list_filters(request, qs):
         for s in selected_statuses:
             active_filters.append({'label': 'الحالة', 'value': status_choices_dict.get(s, s), 'param': 'status', 'remove_value': s})
 
-    if customer_id_int:
-        c_obj = scoped_customers_qs.filter(id=customer_id_int).first()
-        if c_obj:
-            qs = qs.filter(customer_id=customer_id_int)
-            active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer'})
+    selected_customer_ids = []
+    selected_customer_items = []
+    if raw_customer_ids:
+        auth_custs = list(scoped_customers_qs.filter(id__in=raw_customer_ids))
+        if auth_custs:
+            selected_customer_ids = [c.id for c in auth_custs]
+            qs = qs.filter(customer_id__in=selected_customer_ids)
+            for c_obj in auth_custs:
+                selected_customer_items.append({'value': str(c_obj.id), 'label': c_obj.name})
+                active_filters.append({'label': 'العميل', 'value': c_obj.name, 'param': 'customer', 'remove_value': str(c_obj.id)})
         else:
             qs = qs.none()
 
@@ -2539,6 +2611,8 @@ def _apply_sales_returns_list_filters(request, qs):
 
     return qs, {
         'customer_filter': customer_filter,
+        'selected_customer_ids': [str(x) for x in selected_customer_ids],
+        'selected_customer_items': selected_customer_items,
         'selected_statuses': selected_statuses,
         'search': search,
         'active_preset': active_preset,
@@ -2549,7 +2623,9 @@ def _apply_sales_returns_list_filters(request, qs):
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
         'user_options': user_options,
+        'responsible_options': responsible_options,
         'can_filter_users': can_filter_users,
+        'can_filter_responsible': can_filter_responsible,
         'selected_creator_ids': selected_creator_ids,
         'selected_creator_items': selected_creator_items,
         'selected_responsible_ids': selected_responsible_ids,
@@ -2610,13 +2686,17 @@ def sales_return_orders_list(request):
         'selected_main_areas_chips': selected_main_areas_chips,
         'selected_bricks_chips': selected_bricks_chips,
         'user_options': f_state['user_options'],
+        'responsible_options': f_state['responsible_options'],
         'can_filter_users': f_state['can_filter_users'],
+        'can_filter_responsible': f_state['can_filter_responsible'],
         'selected_creator_ids': f_state['selected_creator_ids'],
         'selected_creator_items': f_state['selected_creator_items'],
         'selected_responsible_ids': f_state['selected_responsible_ids'],
         'selected_responsible_items': f_state['selected_responsible_items'],
         'active_preset': active_preset,
         'selected_customer': customer_filter,
+        'selected_customer_ids': f_state['selected_customer_ids'],
+        'selected_customer_items': f_state['selected_customer_items'],
         'account_types': SettingsService.get_account_type_names(request=request),
         'selected_account_types': f_state['selected_account_types'],
         'selected_date_from': date_from,
@@ -3298,7 +3378,7 @@ def sales_customers_search_api(request):
     from master_data.filter_utils import (
         parse_multi_str,
         parse_multi_int,
-        get_visible_user_filter_data,
+        get_visible_responsible_user_filter_data,
         scope_customers_for_responsible_users,
     )
 
@@ -3319,7 +3399,7 @@ def sales_customers_search_api(request):
     raw_resp_tokens = parse_multi_str(request.GET, 'responsible_user')
     if raw_resp_tokens:
         raw_resp_ids = parse_multi_int(request.GET, 'responsible_user')
-        _, visible_map, _, _ = get_visible_user_filter_data(request.user, 'sales')
+        _, visible_map, _, _ = get_visible_responsible_user_filter_data(request.user, 'sales')
         auth_resp_users = [visible_map[uid] for uid in raw_resp_ids if uid in visible_map]
         if not auth_resp_users:
             return JsonResponse({'results': [], 'count': 0, 'total_count': 0})

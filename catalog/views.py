@@ -414,16 +414,17 @@ from django.db import transaction
 
 @require_permission('catalog:products/export')
 def products_export(request):
+    from master_data.filter_utils import parse_multi_int
     search = request.GET.get('search', '').strip()
-    category_id = request.GET.get('category')
+    selected_category_ids = parse_multi_int(request.GET, 'category')
     sellable_filter = request.GET.get('sellable')
     min_price = request.GET.get('min_price', '').strip()
     max_price = request.GET.get('max_price', '').strip()
 
     qs = Product.objects.select_related('category').all().order_by('name')
 
-    if category_id:
-        qs = qs.filter(category_id=category_id)
+    if selected_category_ids:
+        qs = qs.filter(category_id__in=selected_category_ids)
     if sellable_filter in ['true', '1']:
         qs = qs.filter(sellable=True)
     elif sellable_filter in ['false', '0']:

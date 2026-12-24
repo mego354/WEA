@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load erp_tags %}
 {% block title %}كشف حساب مورد — {{ stmt.supplier.name }}{% endblock %}
 {% block content %}
 <div class="space-y-4">
@@ -9,7 +10,7 @@
     </div>
     <div class="erp-hero-actions">
       {% if can_export %}
-      <a href="?preset={{ date_preset|urlencode }}&start_date={{ start_date|urlencode }}&end_date={{ end_date|urlencode }}&reason={{ selected_reason|urlencode }}&search={{ search|urlencode }}&export=excel" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">تصدير Excel</a>
+      <a href="?{% if request.GET %}{{ request.GET.urlencode }}&{% endif %}export=excel" class="px-3.5 py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">تصدير Excel</a>
       {% endif %}
       <a href="{% url 'accounting_dashboard' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold">عودة للمالية</a>
     </div>
@@ -34,7 +35,7 @@
         {% if date_preset and date_preset != 'all_time' %}<input type="hidden" name="preset" value="{{ date_preset }}">{% endif %}
         {% if start_date %}<input type="hidden" name="start_date" value="{{ start_date }}">{% endif %}
         {% if end_date %}<input type="hidden" name="end_date" value="{{ end_date }}">{% endif %}
-        {% if selected_reason %}<input type="hidden" name="reason" value="{{ selected_reason }}">{% endif %}
+        {% for r in selected_reasons %}<input type="hidden" name="reason" value="{{ r }}">{% endfor %}
         <input name="search" value="{{ search }}" class="w-full h-10 pr-9 pl-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs" placeholder="بحث برقم فاتورة أو بيان...">
         <span class="material-symbols-outlined absolute right-2.5 top-2 text-slate-400 text-lg">search</span>
       </form>
@@ -62,13 +63,8 @@
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
         {% include 'components/date_range_filter.html' with preset_name='preset' from_name='start_date' to_name='end_date' active_preset=date_preset|default:'all_time' date_from=start_date date_to=end_date allow_all_time=True include_quarter=True label='الفترة الزمنية' %}
-        <div>
-          <label class="mat-like-label">نوع المستند</label>
-          <select name="reason" class="mat-like-control">
-            <option value="">الكل</option>
-            {% for v, l in reason_choices %}<option value="{{ v }}" {% if selected_reason == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
-          </select>
-        </div>
+        {% make_choice_options reason_choices selected_reasons as ss_reason_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='sup_stmt_reason' field_name='reason' label='نوع المستند (اختيار متعدد)' options=ss_reason_ms.options selected_items=ss_reason_ms.selected_items selected_values=selected_reasons placeholder='الكل...' %}
       </div>
       <div class="p-4 border-t border-slate-100 bg-white flex items-center gap-2 shrink-0">
         <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">تطبيق الفلتر</button>

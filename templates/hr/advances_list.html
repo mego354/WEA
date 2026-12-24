@@ -1,6 +1,40 @@
 {% extends 'layouts/base.html' %}
+{% load erp_tags %}
 {% load l10n %}
-{% block title %}سلف وقروض الموظفين{% endblock %}
+{% block title %}سلف وقروض الموظفين{% if can_delete %}
+<div id="advanceDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-rose-700">تأكيد حذف سلفة وعكس آثارها المالية</h3>
+      <button type="button" onclick="document.getElementById('advanceDeleteModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+    </div>
+    <p id="advDelSummary" class="text-slate-600 leading-relaxed"></p>
+    <form method="post" id="advDelForm" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" id="advDelNext" value="">
+      <div>
+        <label class="mat-like-label">سبب الحذف <span class="text-rose-500">*</span></label>
+        <input type="text" name="reason" id="advDelReason" required placeholder="اذكر سبب حذف السلفة..." class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('advanceDeleteModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تأكيد الحذف النهائي</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function openAdvanceDeleteModal(actionUrl, advNumber, empName, amount, repaid, vaultName, nextUrl) {
+  document.getElementById('advDelForm').action = actionUrl;
+  document.getElementById('advDelNext').value = nextUrl || '';
+  document.getElementById('advDelReason').value = '';
+  document.getElementById('advDelSummary').textContent =
+    'سيتم حذف السلفة (' + advNumber + ') للموظف (' + empName + ') بقيمة ' + amount + ' ج.م (المسدد نقداً: ' + repaid + ' ج.م — الخزنة: ' + vaultName + '). سيتم تلقائياً رد مبلغ الصرف وعكس كافة حركات السداد النقدي والقيود المحاسبية المرتبطة في عملية ذرية واحدة مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.';
+  document.getElementById('advanceDeleteModal').classList.remove('hidden');
+}
+</script>
+{% endif %}
+{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <div class="erp-page-hero">
@@ -22,8 +56,12 @@
   <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-3">
     <div class="flex flex-wrap items-center justify-between gap-2.5">
       <form method="GET" action="{% url 'hr_advances_list' %}" class="flex-1 min-w-[200px] sm:max-w-md relative">
-        {% if selected_emp %}<input type="hidden" name="employee" value="{{ selected_emp }}">{% endif %}
-        {% if selected_status %}<input type="hidden" name="status" value="{{ selected_status }}">{% endif %}
+        {% for eid in selected_emp_ids %}<input type="hidden" name="employee" value="{{ eid }}">{% endfor %}
+        {% for st in selected_statuses %}<input type="hidden" name="status" value="{{ st }}">{% endfor %}
+        {% if selected_payout_mode %}<input type="hidden" name="payout_mode" value="{{ selected_payout_mode }}">{% endif %}
+        {% if date_preset and date_preset != 'all_time' %}<input type="hidden" name="preset" value="{{ date_preset }}">{% endif %}
+        {% if date_from %}<input type="hidden" name="date_from" value="{{ date_from }}">{% endif %}
+        {% if date_to %}<input type="hidden" name="date_to" value="{{ date_to }}">{% endif %}
         <input type="text" name="search" value="{{ search }}" data-smart-search-module="hr_advances" placeholder="بحث برقم السلفة أو اسم الموظف أو السبب..."
                class="w-full h-10 pr-9 pl-4 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
@@ -54,20 +92,10 @@
     <form method="GET" action="{% url 'hr_advances_list' %}" class="flex-1 flex flex-col overflow-hidden text-xs">
       <div class="flex-1 overflow-y-auto p-5 space-y-4">
         {% if search %}<input type="hidden" name="search" value="{{ search }}">{% endif %}
-        <div>
-          <label class="mat-like-label">الموظف</label>
-          <select name="employee" data-smart-select="true" class="mat-like-control">
-            <option value="">كل الموظفين</option>
-            {% for e in employees %}<option value="{{ e.id }}" {% if selected_emp == e.id|stringformat:'s' %}selected{% endif %}>{{ e.full_name }}</option>{% endfor %}
-          </select>
-        </div>
-        <div>
-          <label class="mat-like-label">الحالة</label>
-          <select name="status" class="mat-like-control">
-            <option value="">الكل</option>
-            {% for v, l in status_choices %}<option value="{{ v }}" {% if selected_status == v %}selected{% endif %}>{{ l }}</option>{% endfor %}
-          </select>
-        </div>
+        {% make_choice_options emp_options selected_emp_ids as adv_emp_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_adv_emp' field_name='employee' label='الموظف (اختيار متعدد)' options=adv_emp_ms.options selected_items=adv_emp_ms.selected_items selected_values=selected_emp_ids placeholder='كل الموظفين...' %}
+        {% make_choice_options status_choices selected_statuses as adv_st_ms %}
+        {% include 'components/choice_multiselect.html' with component_id='hr_adv_status' field_name='status' label='الحالة (اختيار متعدد)' options=adv_st_ms.options selected_items=adv_st_ms.selected_items selected_values=selected_statuses placeholder='الكل...' %}
         <div>
           <label class="mat-like-label">طريقة الصرف</label>
           <select name="payout_mode" class="mat-like-control">
@@ -132,6 +160,13 @@
               {% if adv.can_cancel_row %}
               <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', next: '{{ request.get_full_path|escapejs }}'})" class="px-2 py-1 border border-slate-200 text-slate-500 rounded text-[11px] hover:text-rose-600">إلغاء</button>
               {% endif %}
+              {% if adv.can_delete_row %}
+                {% if adv.status in 'pending,approved,rejected,cancelled' %}
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_delete' adv.pk %}', title: 'حذف السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد حذف السلفة ({{ adv.advance_number|escapejs }}) للموظف ({{ adv.employee.full_name|escapejs }}) نهائياً؟', submitText: 'حذف السلفة', next: '{{ request.get_full_path|escapejs }}'})" class="px-2 py-1 bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 rounded text-[11px] font-bold">حذف</button>
+                {% else %}
+                <button type="button" onclick="openAdvanceDeleteModal('{% url 'hr_advance_delete' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.employee.full_name|escapejs }}', '{{ adv.amount|floatformat:2 }}', '{{ adv.repaid_amount|floatformat:2 }}', '{{ adv.vault.name|default:'—'|escapejs }}', '{{ request.get_full_path|escapejs }}')" class="px-2 py-1 bg-rose-50 border border-rose-200 text-rose-700 hover:bg-rose-100 rounded text-[11px] font-bold">حذف</button>
+                {% endif %}
+              {% endif %}
             </div>
           </td>
         </tr>
@@ -180,8 +215,18 @@
         {% if adv.can_reverse_row %}
         <button type="button" onclick="openAdvanceReverseModal('{% url 'hr_advance_reverse' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}')" class="px-2.5 py-1 bg-rose-600 text-white rounded-lg font-bold">عكس الصرف</button>
         {% endif %}
+        {% if adv.can_reverse_repayment_row and adv.latest_repay_tx %}
+        <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} ج.م للسلفة ({{ adv.advance_number|escapejs }})؟ سيتم خصم المبلغ من الخزنة وإعادة رصيد الأقساط والقيد المحاسبي.', submitText: 'تأكيد العكس', next: '{{ request.get_full_path|escapejs }}'})" class="px-2.5 py-1 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg font-bold">عكس سداد ({{ adv.latest_repay_tx.amount|floatformat:0 }})</button>
+        {% endif %}
         {% if adv.can_cancel_row %}
         <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', next: '{{ request.get_full_path|escapejs }}'})" class="px-2.5 py-1 border border-slate-200 text-slate-600 rounded-lg font-bold">إلغاء</button>
+        {% endif %}
+        {% if adv.can_delete_row %}
+          {% if adv.status in 'pending,approved,rejected,cancelled' %}
+          <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_delete' adv.pk %}', title: 'حذف السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد حذف السلفة ({{ adv.advance_number|escapejs }}) للموظف ({{ adv.employee.full_name|escapejs }}) نهائياً؟', submitText: 'حذف السلفة', next: '{{ request.get_full_path|escapejs }}'})" class="px-2.5 py-1 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg font-bold">حذف</button>
+          {% else %}
+          <button type="button" onclick="openAdvanceDeleteModal('{% url 'hr_advance_delete' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.employee.full_name|escapejs }}', '{{ adv.amount|floatformat:2 }}', '{{ adv.repaid_amount|floatformat:2 }}', '{{ adv.vault.name|default:'—'|escapejs }}', '{{ request.get_full_path|escapejs }}')" class="px-2.5 py-1 bg-rose-50 border border-rose-200 text-rose-700 rounded-lg font-bold">حذف</button>
+          {% endif %}
         {% endif %}
       </div>
     </div>
@@ -216,6 +261,39 @@ function openAdvanceReverseModal(actionUrl, advNumber, amount) {
   document.getElementById('advRevForm').action = actionUrl;
   document.getElementById('advRevSummary').textContent = 'سيتم عكس صرف السلفة (' + advNumber + ') بقيمة ' + amount + ' ج.م وإعادة المبلغ إلى الخزنة وعكس القيد المحاسبي المرتبط (متاح فقط لعدم وجود سداد أو استقطاع).';
   document.getElementById('advanceReverseModal').classList.remove('hidden');
+}
+</script>
+{% endif %}
+{% if can_delete %}
+<div id="advanceDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-extrabold text-sm text-rose-700">تأكيد حذف سلفة وعكس آثارها المالية</h3>
+      <button type="button" onclick="document.getElementById('advanceDeleteModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+    </div>
+    <p id="advDelSummary" class="text-slate-600 leading-relaxed"></p>
+    <form method="post" id="advDelForm" class="space-y-3">
+      {% csrf_token %}
+      <input type="hidden" name="next" id="advDelNext" value="">
+      <div>
+        <label class="mat-like-label">سبب الحذف <span class="text-rose-500">*</span></label>
+        <input type="text" name="reason" id="advDelReason" required placeholder="اذكر سبب حذف السلفة..." class="mat-like-control">
+      </div>
+      <div class="flex justify-end gap-2 pt-2">
+        <button type="button" onclick="document.getElementById('advanceDeleteModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تأكيد الحذف النهائي</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function openAdvanceDeleteModal(actionUrl, advNumber, empName, amount, repaid, vaultName, nextUrl) {
+  document.getElementById('advDelForm').action = actionUrl;
+  document.getElementById('advDelNext').value = nextUrl || '';
+  document.getElementById('advDelReason').value = '';
+  document.getElementById('advDelSummary').textContent =
+    'سيتم حذف السلفة (' + advNumber + ') للموظف (' + empName + ') بقيمة ' + amount + ' ج.م (المسدد نقداً: ' + repaid + ' ج.م — الخزنة: ' + vaultName + '). سيتم تلقائياً رد مبلغ الصرف وعكس كافة حركات السداد النقدي والقيود المحاسبية المرتبطة في عملية ذرية واحدة مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.';
+  document.getElementById('advanceDeleteModal').classList.remove('hidden');
 }
 </script>
 {% endif %}
