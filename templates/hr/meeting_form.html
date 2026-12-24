@@ -18,7 +18,13 @@
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
       <div><label class="mat-like-label">فترة السماح (دقيقة)</label><input type="number" min="0" name="grace_minutes" value="{% if meeting %}{{ meeting.grace_minutes|unlocalize }}{% else %}{{ hr_cfg.default_meeting_grace_minutes|unlocalize }}{% endif %}" class="mat-like-control"></div>
       <div><label class="mat-like-label">فتح التسجيل قبل البداية (د)</label><input type="number" min="0" name="checkin_open_before_minutes" value="{% if meeting %}{{ meeting.checkin_open_before_minutes|unlocalize }}{% else %}{{ hr_cfg.default_meeting_checkin_open_before_minutes|unlocalize }}{% endif %}" class="mat-like-control"></div>
-      <div><label class="mat-like-label">إغلاق التسجيل بعد البداية (اختياري)</label><input type="number" min="1" name="checkin_close_after_minutes" value="{{ meeting.checkin_close_after_minutes|unlocalize|default:'' }}" placeholder="حتى نهاية الاجتماع" class="mat-like-control"></div>
+      <div>
+        <label class="mat-like-label">إغلاق التسجيل بعد البداية (اختياري)</label>
+        <input type="number" min="1" name="checkin_close_after_minutes" value="{{ meeting.checkin_close_after_minutes|unlocalize|default:'' }}" placeholder="حتى نهاية الاجتماع" class="mat-like-control">
+        {% if hr_cfg.meeting_allow_checkin_full_duration %}
+        <div class="text-[10px] text-sky-700 mt-1">ملاحظة: إعدادات الموارد البشرية تتيح حالياً تسجيل الحضور طوال مدة الاجتماع حتى وقت النهاية.</div>
+        {% endif %}
+      </div>
     </div>
 
     <div class="p-3.5 rounded-xl bg-slate-50 border border-slate-200 space-y-3">

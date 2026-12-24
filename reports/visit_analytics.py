@@ -1277,12 +1277,29 @@ class VisitAnalyticsService:
             ):
                 last_visit_map[row['contact_id']] = row['last_d']
 
-        # Batch O(1) brick-based responsible representative resolution (Role.is_rep=True + DataScope)
-        from contacts.responsibility_service import resolve_responsible_map_for_contacts
-        responsible_map = resolve_responsible_map_for_contacts(
+        # Batch O(1) brick-based responsible representative resolution with per-responsible visit counts
+        from contacts.responsibility_service import (
+            format_responsible_with_visit_counts,
+            resolve_responsible_users_map_for_contacts,
+        )
+        responsible_users_map = resolve_responsible_users_map_for_contacts(
             contact_rows,
             viewer=user,
             module='contacts',
+        )
+        # Single flat GROUP BY: qualifying completed visits per (contact_id, owner_id) in active period
+        resp_visit_counts = {}
+        for row in (
+            visits_clean_qs.filter(COMPLETED_VISIT_Q, owner_id__isnull=False)
+            .order_by()
+            .values('contact_id', 'owner_id')
+            .annotate(cnt=Count('id'))
+        ):
+            if row['contact_id'] is not None and row['owner_id'] is not None:
+                resp_visit_counts[(row['contact_id'], row['owner_id'])] = int(row['cnt'] or 0)
+        responsible_map = format_responsible_with_visit_counts(
+            responsible_users_map,
+            resp_visit_counts,
             empty_value='—',
         )
 

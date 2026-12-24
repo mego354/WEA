@@ -37,11 +37,11 @@
       <div class="space-y-1">
         <div class="flex items-center gap-2 flex-wrap">
           <span class="text-sm font-extrabold text-slate-900">حضورك في الاجتماع</span>
-          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold {% if checkin_state.state_code == 'ready' %}bg-emerald-50 text-emerald-700 border border-emerald-200{% elif checkin_state.state_code == 'already_checked_in' %}bg-emerald-100 text-emerald-800{% elif checkin_state.state_code == 'before_window' %}bg-amber-50 text-amber-800 border border-amber-200{% elif checkin_state.state_code == 'window_closed' or checkin_state.state_code == 'overridden_absent' or checkin_state.state_code == 'cancelled' %}bg-rose-50 text-rose-700 border border-rose-200{% elif checkin_state.state_code == 'excused' %}bg-sky-50 text-sky-700 border border-sky-200{% else %}bg-slate-100 text-slate-600{% endif %}">
+          <span class="px-2.5 py-0.5 rounded-full text-[11px] font-bold {% if checkin_state.state_code == 'ready' and checkin_state.expected_status == 'late' %}bg-amber-50 text-amber-800 border border-amber-200{% elif checkin_state.state_code == 'ready' %}bg-emerald-50 text-emerald-700 border border-emerald-200{% elif checkin_state.state_code == 'already_checked_in' %}bg-emerald-100 text-emerald-800{% elif checkin_state.state_code == 'before_window' %}bg-amber-50 text-amber-800 border border-amber-200{% elif checkin_state.state_code == 'window_closed' or checkin_state.state_code == 'overridden_absent' or checkin_state.state_code == 'cancelled' %}bg-rose-50 text-rose-700 border border-rose-200{% elif checkin_state.state_code == 'excused' %}bg-sky-50 text-sky-700 border border-sky-200{% else %}bg-slate-100 text-slate-600{% endif %}">
             {{ checkin_state.status_label_ar }}
           </span>
         </div>
-        <div class="text-xs text-slate-600">{{ checkin_state.reason_ar }}</div>
+        <div class="text-xs {% if checkin_state.state_code == 'ready' and checkin_state.expected_status == 'late' %}text-amber-800 font-semibold{% else %}text-slate-600{% endif %}">{{ checkin_state.reason_ar }}</div>
         {% if my_att and my_att.is_manual_override and my_att.override_by %}
         <div class="text-[11px] text-slate-500">تم التعديل بواسطة: <strong>{{ my_att.override_by.name|default:my_att.override_by.username }}</strong></div>
         {% endif %}
@@ -50,7 +50,7 @@
       {% if checkin_state.button_visible %}
       <div class="w-full sm:w-auto">
         {% if checkin_state.can_submit %}
-        <button id="mtgCheckinBtn" type="button" onclick="performMeetingCheckin(false)" class="w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold min-h-[48px] inline-flex items-center justify-center gap-1.5 shadow-xs">
+        <button id="mtgCheckinBtn" type="button" onclick="performMeetingCheckin(false)" class="w-full sm:w-auto px-6 py-3 rounded-xl {% if checkin_state.expected_status == 'late' %}bg-amber-600 hover:bg-amber-700{% else %}bg-emerald-600 hover:bg-emerald-700{% endif %} text-white text-sm font-bold min-h-[48px] inline-flex items-center justify-center gap-1.5 shadow-xs">
           <span class="material-symbols-outlined">how_to_reg</span>
           <span>تسجيل الحضور الآن</span>
         </button>

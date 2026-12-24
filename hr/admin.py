@@ -87,9 +87,10 @@ class EmployeeWorkScheduleHistoryAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 @admin.register(HRSettings)
 class HRSettingsAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
     list_display = (
-        'id', 'employee_code_prefix', 'use_custom_working_period',
-        'working_period_start_day', 'auto_absence_detection_enabled',
-        'auto_penalties_enabled', 'quotas_confirmed', 'attendance_policy_confirmed',
+        'id', 'employee_code_prefix', 'meeting_allow_checkin_full_duration',
+        'shift_enforce_checkin_window', 'late_minutes_calculation_mode',
+        'use_custom_working_period', 'working_period_start_day',
+        'auto_absence_detection_enabled', 'auto_penalties_enabled',
     )
     readonly_fields = ('employee_code_seq', 'updated_at')
 

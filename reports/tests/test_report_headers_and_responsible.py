@@ -77,6 +77,8 @@ class ReportHeadersAndResponsibleColumnTests(TestCase):
         cls.mgr.assigned_areas.add(cls.cairo)
         cls.rep = User.objects.create_user(username='rh_rep', password='p', name='أحمد المندوب', role=cls.rep_role)
         cls.rep.assigned_areas.add(cls.nasr)
+        cls.rep2 = User.objects.create_user(username='rh_rep2', password='p', name='سارة الدعاية', role=cls.rep_role)
+        cls.rep2.assigned_areas.add(cls.nasr)
 
         cls.contact = Contact.objects.create(
             name='صيدلية التقارير', area=cls.cairo, brick=cls.nasr,
@@ -94,6 +96,18 @@ class ReportHeadersAndResponsibleColumnTests(TestCase):
             approval_status='approved',
             is_planned=False,
         )
+        # Rep 1 conducts 2 qualifying visits; Rep 2 conducts 0 visits
+        for _ in range(2):
+            Visit.objects.create(
+                contact=cls.contact,
+                owner=cls.rep,
+                created_by=cls.rep,
+                template=cls.tpl,
+                date=timezone.localdate(),
+                status='finished',
+                approval_status='approved',
+                is_planned=False,
+            )
         cls.custom_report = ReportDefinition.objects.create(
             slug='custom-test-report',
             name='تقرير مخصص للاختبار',
@@ -170,7 +184,7 @@ class ReportHeadersAndResponsibleColumnTests(TestCase):
         client = Client()
         client.force_login(self.admin)
 
-        # Performance overview screen + accounts API
+        # Performance overview screen + accounts API shows per-responsible visit counts
         ov_resp = client.get(reverse('performance_overview'))
         self.assertEqual(ov_resp.status_code, 200)
         api_resp = client.get(reverse('performance_overview_accounts_api'), {'tab': 'all'})
@@ -178,13 +192,20 @@ class ReportHeadersAndResponsibleColumnTests(TestCase):
         rows = api_resp.json()['rows']
         c_row = next((r for r in rows if r['id'] == self.contact.id), None)
         self.assertIsNotNone(c_row)
-        self.assertEqual(c_row['responsible_name'], 'أحمد المندوب')
+        self.assertEqual(c_row['responsible_name'], 'أحمد المندوب (2)، سارة الدعاية (0)')
 
-        # Visit history keeps visit.owner in المندوب (مدير الزيارة) AND brick مسؤول (أحمد المندوب) separately
+        # Coverage list section (used by account-status, user-performance, Overview export) shows per-responsible visit counts
         from django.test import RequestFactory
-        req = RequestFactory().get('/reports/user-performance/')
+        req = RequestFactory().get('/reports/account-status/')
         req.user = self.admin
         rf = resolve_performance_filters(req, default_preset='this_month')
+        cov = execute_section('coverage_list', self.admin, rf, {})
+        cov_rows = [r for g in cov['groups'] for r in g['rows']]
+        cov_c = next((r for r in cov_rows if r['id'] == self.contact.id), None)
+        self.assertIsNotNone(cov_c)
+        self.assertEqual(cov_c['responsible_name'], 'أحمد المندوب (2)، سارة الدعاية (0)')
+
+        # Visit history keeps visit.owner in المندوب (مدير الزيارة) AND brick مسؤول separately
         vh = execute_section('visit_history', self.admin, rf, {})
         col_headers = [c['header'] for c in vh['columns']]
         self.assertIn('المندوب', col_headers)
@@ -192,12 +213,17 @@ class ReportHeadersAndResponsibleColumnTests(TestCase):
         v_row = next((r for r in vh['rows'] if r['id'] == self.visit.id), None)
         self.assertIsNotNone(v_row)
         self.assertEqual(v_row['rep_name'], 'مدير الزيارة')
-        self.assertEqual(v_row['responsible_name'], 'أحمد المندوب')
+        self.assertEqual(v_row['responsible_name'], 'أحمد المندوب، سارة الدعاية')
 
-        # Customer profile uses brick-based مسؤول
+        # Customer profile with visit sections shows per-responsible visit counts; without visit sections shows names only
         rf['selected_contact'] = self.contact
         rf['contact_id'] = self.contact.id
-        cp = execute_section('customer_profile', self.admin, rf, {})
-        resp_item = next((i for i in cp['items'] if i['label'] == 'مسؤول'), None)
-        self.assertIsNotNone(resp_item)
-        self.assertEqual(resp_item['value'], 'أحمد المندوب')
+        cp_visits = execute_section('customer_profile', self.admin, rf, {'has_visit_sections': True})
+        resp_item_v = next((i for i in cp_visits['items'] if i['label'] == 'مسؤول'), None)
+        self.assertIsNotNone(resp_item_v)
+        self.assertEqual(resp_item_v['value'], 'أحمد المندوب (2)، سارة الدعاية (0)')
+
+        cp_fin = execute_section('customer_profile', self.admin, rf, {'has_visit_sections': False})
+        resp_item_f = next((i for i in cp_fin['items'] if i['label'] == 'مسؤول'), None)
+        self.assertIsNotNone(resp_item_f)
+        self.assertEqual(resp_item_f['value'], 'أحمد المندوب، سارة الدعاية')

@@ -133,6 +133,11 @@ def execute_report(request, report_def):
             'selected_export_groups': selected_export_groups,
         }
         enabled_list = list(report_def.enabled_sections or [])
+        visit_sec_keys = {
+            'visit_kpis', 'planned_vs_unplanned', 'account_groups', 'daily_activity',
+            'coverage_list', 'visit_history', 'unsuccessful_visits', 'top_detailed_products',
+        }
+        ctx['has_visit_sections'] = any(k in visit_sec_keys for k in enabled_list)
         for sec_key in enabled_list:
             if sec_key not in SECTION_MAP:
                 continue
@@ -141,8 +146,8 @@ def execute_report(request, report_def):
                 sections_out.append(sec_data)
 
         # Auto-inject Per-Representative Visit Statistics whenever report has visit/coverage sections and >1 rep
-        visit_sec_keys = {'visit_kpis', 'account_groups', 'coverage_list', 'visit_history', 'unsuccessful_visits'}
-        if any(k in visit_sec_keys for k in enabled_list):
+        per_rep_visit_keys = {'visit_kpis', 'account_groups', 'coverage_list', 'visit_history', 'unsuccessful_visits'}
+        if any(k in per_rep_visit_keys for k in enabled_list):
             an_cached = ctx.get('analytics')
             overall_kpis = None
             if an_cached:

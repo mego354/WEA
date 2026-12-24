@@ -247,8 +247,27 @@ def _handle_customer_profile(user, rf, ctx):
     area_name = contact.area.name if contact.area else (contact.brick.parent.name if (contact.brick and contact.brick.parent) else '—')
     brick_name = contact.brick.name if contact.brick else '—'
     status_ar = 'عميل فعلي' if contact.status == 'customer' else ('عميل محتمل' if contact.status == 'lead' else contact.status)
-    from contacts.responsibility_service import resolve_responsible_map_for_contacts
-    responsible_map = resolve_responsible_map_for_contacts([contact], viewer=user, module='contacts', empty_value='—')
+    from contacts.responsibility_service import (
+        format_responsible_with_visit_counts,
+        resolve_responsible_map_for_contacts,
+        resolve_responsible_users_map_for_contacts,
+    )
+    if ctx.get('has_visit_sections'):
+        _, period_visits, _, _ = _get_scoped_cached(user, rf, ctx)
+        resp_users_map = resolve_responsible_users_map_for_contacts([contact], viewer=user, module='contacts')
+        resp_visit_counts = {}
+        for row in (
+            period_visits.filter(COMPLETED_VISIT_Q, contact_id=contact.id, owner_id__isnull=False)
+            .order_by()
+            .values('contact_id', 'owner_id')
+            .annotate(cnt=Count('id'))
+        ):
+            resp_visit_counts[(row['contact_id'], row['owner_id'])] = int(row['cnt'] or 0)
+        responsible_map = format_responsible_with_visit_counts(
+            resp_users_map, resp_visit_counts, empty_value='—'
+        )
+    else:
+        responsible_map = resolve_responsible_map_for_contacts([contact], viewer=user, module='contacts', empty_value='—')
     responsible_name = responsible_map.get(contact.id, '—')
     return {
         'key': 'customer_profile',

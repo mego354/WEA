@@ -120,11 +120,37 @@ def _serialize_account_row(c, responsible_name='—'):
     }
 
 
-def _serialize_accounts_batch(contacts_list, viewer):
-    from contacts.responsibility_service import resolve_responsible_map_for_contacts
-    resp_map = resolve_responsible_map_for_contacts(
-        contacts_list, viewer=viewer, module='contacts', empty_value='—'
+def _serialize_accounts_batch(contacts_list, viewer, rf=None):
+    from django.db.models import Count
+    from contacts.responsibility_service import (
+        format_responsible_with_visit_counts,
+        resolve_responsible_map_for_contacts,
+        resolve_responsible_users_map_for_contacts,
     )
+    from reports.visit_analytics import COMPLETED_VISIT_Q, VisitAnalyticsService
+
+    if rf is not None and contacts_list:
+        cids = [c.id for c in contacts_list if getattr(c, 'id', None) is not None]
+        resp_users_map = resolve_responsible_users_map_for_contacts(
+            contacts_list, viewer=viewer, module='contacts'
+        )
+        _, period_visits_qs, _, _ = VisitAnalyticsService.build_scoped_querysets(viewer, rf)
+        resp_visit_counts = {}
+        if cids:
+            for row in (
+                period_visits_qs.filter(COMPLETED_VISIT_Q, contact_id__in=cids, owner_id__isnull=False)
+                .order_by()
+                .values('contact_id', 'owner_id')
+                .annotate(cnt=Count('id'))
+            ):
+                resp_visit_counts[(row['contact_id'], row['owner_id'])] = int(row['cnt'] or 0)
+        resp_map = format_responsible_with_visit_counts(
+            resp_users_map, resp_visit_counts, empty_value='—'
+        )
+    else:
+        resp_map = resolve_responsible_map_for_contacts(
+            contacts_list, viewer=viewer, module='contacts', empty_value='—'
+        )
     return [_serialize_account_row(c, responsible_name=resp_map.get(c.id, '—')) for c in contacts_list]
 
 
@@ -175,7 +201,7 @@ def performance_overview(request):
             request.user, rf, tab=initial_tab
         )
         acc_paginator, acc_page = paginate_queryset(request, initial_accounts_qs, default_per_page=15, max_per_page=100)
-        initial_accounts = _serialize_accounts_batch(list(acc_page.object_list), request.user)
+        initial_accounts = _serialize_accounts_batch(list(acc_page.object_list), request.user, rf=rf)
         initial_unsuccessful_visits = []
 
     can_view_orders = has_perm_or_admin(request.user, 'sales:orders/list') or has_perm_or_admin(request.user, 'sales:orders/view')
@@ -306,7 +332,7 @@ def performance_overview_accounts_api(request):
         request.user, rf, tab=tab, search_q=search_q, sort_by=sort_by
     )
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=15, max_per_page=100)
-    rows = _serialize_accounts_batch(list(page_obj.object_list), request.user)
+    rows = _serialize_accounts_batch(list(page_obj.object_list), request.user, rf=rf)
 
     return JsonResponse({
         'success': True,

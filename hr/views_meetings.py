@@ -472,9 +472,12 @@ def meeting_checkin(request, pk):
             bypass_reason=(request.POST.get('bypass_reason') or '').strip(),
             request=request,
         )
-        msg = f"تم تسجيل حضورك للاجتماع بنجاح ({att.get_status_display()})."
+        if att.late_minutes > 0:
+            msg = f"تم تسجيل حضورك للاجتماع بنجاح ({att.get_status_display()} — تأخير {att.late_minutes} دقيقة)."
+        else:
+            msg = f"تم تسجيل حضورك للاجتماع بنجاح ({att.get_status_display()})."
         if is_ajax:
-            return JsonResponse({'ok': True, 'status': att.status, 'message': msg})
+            return JsonResponse({'ok': True, 'status': att.status, 'late_minutes': att.late_minutes, 'message': msg})
         messages.success(request, msg)
     except ValidationError as exc:
         msg = ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)

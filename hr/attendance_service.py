@@ -1,5 +1,6 @@
+import math
 from datetime import date, datetime, timedelta
-from typing import Dict, Optional
+from typing import Dict, Optional, Tuple
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
@@ -208,6 +209,91 @@ class AttendanceService:
         return rec
 
     @classmethod
+    def get_shift_window_bounds(
+        cls,
+        employee: Employee,
+        schedule: WorkSchedule,
+        work_date: date,
+        hr_cfg: Optional[HRSettings] = None,
+    ) -> Tuple[datetime, datetime, datetime, datetime]:
+        """
+        Returns aware (open_dt, start_dt, grace_dt, end_dt) in current timezone for `work_date`,
+        accounting for overnight shifts and approved half-day leaves.
+        """
+        if hr_cfg is None:
+            hr_cfg = HRSettings.get_settings()
+        tz = timezone.get_current_timezone()
+        is_overnight = bool(schedule.is_overnight or schedule.end_time <= schedule.start_time)
+        start_dt = timezone.make_aware(datetime.combine(work_date, schedule.start_time), tz)
+        end_date = work_date + timedelta(days=1) if is_overnight else work_date
+        end_dt = timezone.make_aware(datetime.combine(end_date, schedule.end_time), tz)
+
+        half_leave = LeaveRequest.objects.filter(
+            employee=employee,
+            status='approved',
+            is_half_day=True,
+            start_date=work_date,
+            end_date=work_date,
+        ).only('half_day_period').first()
+        if half_leave:
+            half_span = (end_dt - start_dt) / 2
+            if half_leave.half_day_period == 'first_half':
+                start_dt = start_dt + half_span
+            elif half_leave.half_day_period == 'second_half':
+                end_dt = start_dt + half_span
+
+        open_before = int(getattr(hr_cfg, 'shift_checkin_open_before_minutes', 0) or 0)
+        open_dt = start_dt - timedelta(minutes=open_before)
+        grace_dt = start_dt + timedelta(minutes=int(schedule.grace_minutes or 0))
+        return open_dt, start_dt, grace_dt, end_dt
+
+    @classmethod
+    def compute_late_minutes(
+        cls,
+        *,
+        actual_dt: datetime,
+        start_dt: datetime,
+        grace_dt: datetime,
+        hr_cfg: Optional[HRSettings] = None,
+    ) -> int:
+        """
+        Shared exact grace-boundary lateness computation:
+          - actual_dt <= grace_dt -> 0 (present)
+          - actual_dt > grace_dt  -> ceil minutes from start_dt (default) or after grace_dt per HRSettings
+        """
+        if actual_dt <= grace_dt:
+            return 0
+        if hr_cfg is None:
+            hr_cfg = HRSettings.get_settings()
+        mode = getattr(hr_cfg, 'late_minutes_calculation_mode', 'from_start') or 'from_start'
+        ref_dt = grace_dt if mode == 'after_grace' else start_dt
+        return max(1, int(math.ceil((actual_dt - ref_dt).total_seconds() / 60.0)))
+
+    @classmethod
+    def resolve_checkin_work_date(cls, employee: Employee, now_ts: Optional[datetime] = None) -> date:
+        """
+        Resolves the authoritative work_date for a new check-in:
+        if the employee is currently inside yesterday's active overnight shift and has not yet
+        checked in for yesterday (and isn't on full-day leave yesterday), attach the check-in
+        to yesterday's shift so late post-midnight arrivals are evaluated accurately.
+        """
+        now_ts = now_ts or timezone.now()
+        today = timezone.localdate(now_ts)
+        yesterday = today - timedelta(days=1)
+        prev_sched = cls.get_schedule_for_employee(employee, work_date=yesterday)
+        if prev_sched and (prev_sched.is_overnight or prev_sched.end_time <= prev_sched.start_time):
+            _, y_start, _, y_end = cls.get_shift_window_bounds(employee, prev_sched, yesterday)
+            if y_start <= now_ts <= y_end:
+                prev_rec = AttendanceRecord.objects.filter(employee=employee, work_date=yesterday).only('check_in_at').first()
+                on_leave_yest = LeaveRequest.objects.filter(
+                    employee=employee, status='approved', is_half_day=False,
+                    start_date__lte=yesterday, end_date__gte=yesterday,
+                ).exists()
+                if (not prev_rec or prev_rec.check_in_at is None) and not on_leave_yest:
+                    return yesterday
+        return today
+
+    @classmethod
     def get_shift_attendance_state(cls, user, now_ts: Optional[datetime] = None) -> Dict:
         """
         Deterministic backend state evaluator for an employee's shift attendance card.
@@ -219,6 +305,8 @@ class AttendanceService:
         can_perm = has_perm_or_admin(user, 'hr:attendance/checkin')
         can_bypass = has_perm_or_admin(user, 'hr:attendance/bypass_gps')
         can_exc = has_perm_or_admin(user, 'hr:attendance/request_exception')
+        window_enforced = bool(getattr(hr_cfg, 'shift_enforce_checkin_window', False))
+        auto_penalties_enabled = bool(getattr(hr_cfg, 'auto_penalties_enabled', False))
 
         if not emp:
             return {
@@ -230,6 +318,16 @@ class AttendanceService:
                 'reason_ar': 'حسابك غير مرتبط بملف موظف لتسجيل الحضور والانصراف.',
                 'active_record': None,
                 'schedule': None,
+                'shift_open_dt': None,
+                'shift_start_dt': None,
+                'shift_grace_dt': None,
+                'shift_end_dt': None,
+                'grace_minutes': 0,
+                'window_enforced': window_enforced,
+                'expected_status': None,
+                'expected_late_minutes': 0,
+                'expected_penalty_preview': None,
+                'auto_penalties_enabled': auto_penalties_enabled,
                 'gps_required': False,
                 'gps_mode': '',
                 'target_location_name': '',
@@ -240,8 +338,20 @@ class AttendanceService:
             }
 
         active_rec = cls.get_active_attendance_record(emp, now_ts=now_ts)
-        work_date = active_rec.work_date if active_rec else today
+        if active_rec and active_rec.check_in_at:
+            work_date = active_rec.work_date
+        else:
+            work_date = cls.resolve_checkin_work_date(emp, now_ts=now_ts)
+            if work_date != today:
+                active_rec = AttendanceRecord.objects.filter(employee=emp, work_date=work_date).select_related('schedule').first()
         schedule = (active_rec.schedule if active_rec else None) or cls.get_schedule_for_employee(emp, work_date=work_date)
+        shift_open_dt = shift_start_dt = shift_grace_dt = shift_end_dt = None
+        grace_minutes = int(schedule.grace_minutes or 0) if schedule else 0
+        if schedule:
+            shift_open_dt, shift_start_dt, shift_grace_dt, shift_end_dt = cls.get_shift_window_bounds(
+                emp, schedule, work_date, hr_cfg=hr_cfg
+            )
+
         mode = getattr(emp, 'attendance_gps_mode', 'branch_required') or 'branch_required'
         branches = list(cls.get_authorized_branches(emp, hr_cfg=hr_cfg))
         gps_required = bool(
@@ -266,6 +376,9 @@ class AttendanceService:
             allowed_radius_m = int(hr_cfg.default_attendance_gps_tolerance_m or 150)
 
         is_overnight_open = bool(active_rec and active_rec.work_date < today and active_rec.check_in_at and not active_rec.check_out_at)
+        expected_status = None
+        expected_late_minutes = 0
+        expected_penalty_preview = None
 
         if not can_perm:
             state_code, can_submit, action_type = 'no_permission', False, None
@@ -280,8 +393,8 @@ class AttendanceService:
                 employee=emp,
                 status='approved',
                 is_half_day=False,
-                start_date__lte=today,
-                end_date__gte=today,
+                start_date__lte=work_date,
+                end_date__gte=work_date,
             ).only('request_number').first()
             if approved_full_leave:
                 state_code, can_submit, action_type = 'on_approved_leave', False, None
@@ -289,10 +402,54 @@ class AttendanceService:
                 reason_ar = (
                     f"لا يمكن تسجيل الحضور اليوم لوجود إجازة معتمدة ({approved_full_leave.request_number})."
                 )
+            elif window_enforced and schedule and shift_open_dt and now_ts < shift_open_dt:
+                state_code, can_submit, action_type = 'before_window', False, None
+                open_str = timezone.localtime(shift_open_dt).strftime('%H:%M')
+                end_str = timezone.localtime(shift_end_dt).strftime('%H:%M')
+                status_label_ar = f'لم تفتح نافذة الوردية بعد (تفتح {open_str})'
+                reason_ar = f"تسجيل حضور الوردية يفتح الساعة {open_str} ويستمر طوال الوردية حتى الساعة {end_str}."
+            elif window_enforced and schedule and shift_end_dt and now_ts > shift_end_dt:
+                state_code, can_submit, action_type = 'window_closed', False, None
+                end_str = timezone.localtime(shift_end_dt).strftime('%H:%M')
+                status_label_ar = 'انتهت مدة الوردية'
+                reason_ar = f"انتهت مدة الوردية الساعة {end_str}. يرجى تقديم طلب استثناء أو التواصل مع الإدارة."
             else:
                 state_code, can_submit, action_type = 'ready', True, 'in'
-                status_label_ar = 'جاهز لتسجيل الحضور'
-                reason_ar = ''
+                if schedule and shift_start_dt and shift_grace_dt and shift_end_dt:
+                    expected_late_minutes = cls.compute_late_minutes(
+                        actual_dt=now_ts, start_dt=shift_start_dt, grace_dt=shift_grace_dt, hr_cfg=hr_cfg
+                    )
+                    grace_str = timezone.localtime(shift_grace_dt).strftime('%H:%M')
+                    end_str = timezone.localtime(shift_end_dt).strftime('%H:%M')
+                    if expected_late_minutes > 0:
+                        expected_status = 'late'
+                        from hr.penalty_service import PenaltyEvaluationService
+                        expected_penalty_preview = PenaltyEvaluationService.preview_lateness_penalty(
+                            employee=emp,
+                            category='attendance_late',
+                            eff_date=work_date,
+                            late_minutes=expected_late_minutes,
+                            schedule=schedule,
+                            hr_cfg=hr_cfg,
+                        )
+                        status_label_ar = f'جاهز لتسجيل الحضور (متأخر {expected_late_minutes} د)'
+                        pen_txt = ''
+                        if expected_penalty_preview:
+                            if expected_penalty_preview['is_warning']:
+                                pen_txt = f" — قاعدة الجزاء: إنذار ({expected_penalty_preview['rule_name']})."
+                            else:
+                                pen_txt = f" — الجزاء التلقائي المتوقع: {expected_penalty_preview['amount']:,.2f} ج.م ({expected_penalty_preview['rule_name']})."
+                        reason_ar = (
+                            f"انتهت فترة السماح ({grace_str}) — لا يزال التسجيل متاحاً طوال الوردية حتى {end_str} "
+                            f"وسيُسجَّل حضورك كـ (متأخر {expected_late_minutes} دقيقة){pen_txt}"
+                        )
+                    else:
+                        expected_status = 'present'
+                        status_label_ar = 'جاهز لتسجيل الحضور (داخل فترة السماح)'
+                        reason_ar = f"التسجيل قبل الساعة {grace_str} يُسجَّل (حضور منتظم) بدون جزاء — والتسجيل متاح طوال الوردية حتى {end_str}."
+                else:
+                    status_label_ar = 'جاهز لتسجيل الحضور'
+                    reason_ar = ''
         elif not active_rec.check_out_at:
             state_code, can_submit, action_type = 'checked_in_awaiting_checkout', True, 'out'
             status_label_ar = 'وردية ليلية مفتوحة — بانتظار الانصراف' if is_overnight_open else 'تم تسجيل الحضور — بانتظار الانصراف'
@@ -311,6 +468,16 @@ class AttendanceService:
             'reason_ar': reason_ar,
             'active_record': active_rec,
             'schedule': schedule,
+            'shift_open_dt': shift_open_dt,
+            'shift_start_dt': shift_start_dt,
+            'shift_grace_dt': shift_grace_dt,
+            'shift_end_dt': shift_end_dt,
+            'grace_minutes': grace_minutes,
+            'window_enforced': window_enforced,
+            'expected_status': expected_status,
+            'expected_late_minutes': expected_late_minutes,
+            'expected_penalty_preview': expected_penalty_preview,
+            'auto_penalties_enabled': auto_penalties_enabled,
             'gps_required': gps_required,
             'gps_mode': mode,
             'target_location_name': target_location_name,
@@ -809,9 +976,12 @@ class AttendanceService:
             eff_break_min = 0
             eff_min_half_min = max(60, eff_min_half_min // 2)
 
-        late_sec = (ci_local - sched_start).total_seconds()
-        late_min = max(0, int(late_sec // 60))
-        record.late_minutes = late_min if late_min > (grace_min or 0) else 0
+        grace_dt = sched_start + timedelta(minutes=int(grace_min or 0))
+        record.late_minutes = cls.compute_late_minutes(
+            actual_dt=ci_local,
+            start_dt=sched_start,
+            grace_dt=grace_dt,
+        )
 
         if record.check_out_at:
             co_local = timezone.localtime(record.check_out_at, tz)
@@ -861,7 +1031,8 @@ class AttendanceService:
     ) -> AttendanceRecord:
         if employee.employment_status in ('dismissed', 'resigned'):
             raise ValidationError("لا يمكن تسجيل حضور لموظف منتهي خدمته.")
-        w_date = work_date or timezone.localdate()
+        now_ts = timestamp or timezone.now()
+        w_date = work_date or cls.resolve_checkin_work_date(employee, now_ts=now_ts)
         cls._assert_payroll_not_locked(employee, w_date)
         # Prevent full-day check-in when employee is on an approved full-day leave
         approved_full_leave = LeaveRequest.objects.filter(
@@ -876,8 +1047,20 @@ class AttendanceService:
                 f"لا يمكن تسجيل الحضور بتاريخ {w_date} لوجود إجازة معتمدة ({approved_full_leave.request_number}). "
                 "يرجى تعديل أو إلغاء الإجازة أولاً."
             )
-        now_ts = timestamp or timezone.now()
         schedule = cls.get_schedule_for_employee(employee, work_date=w_date)
+
+        # Optional HR Settings shift window enforcement (always remains open throughout the whole shift)
+        hr_cfg = HRSettings.get_settings()
+        if from_exception is None and getattr(hr_cfg, 'shift_enforce_checkin_window', False) and schedule is not None:
+            open_dt, _, _, end_dt = cls.get_shift_window_bounds(employee, schedule, w_date, hr_cfg=hr_cfg)
+            if now_ts < open_dt:
+                raise ValidationError(
+                    f"لم تفتح نافذة تسجيل حضور الوردية بعد (تفتح الساعة {timezone.localtime(open_dt).strftime('%H:%M')})."
+                )
+            if now_ts > end_dt:
+                raise ValidationError(
+                    f"انتهت مدة الوردية الساعة {timezone.localtime(end_dt).strftime('%H:%M')}. يرجى تقديم طلب استثناء أو التواصل مع الإدارة."
+                )
 
         existing = AttendanceRecord.objects.select_for_update().filter(employee=employee, work_date=w_date).first()
         if existing and existing.check_in_at is not None:

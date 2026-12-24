@@ -209,6 +209,70 @@ class PenaltyEvaluationService:
         return _q2(max(Decimal('0.00'), amt))
 
     @classmethod
+    def preview_lateness_penalty(
+        cls,
+        *,
+        employee: Optional[Employee],
+        category: str,
+        eff_date: date,
+        late_minutes: int,
+        schedule=None,
+        hr_cfg: Optional[HRSettings] = None,
+    ) -> Optional[Dict]:
+        """
+        Read-only preview of the automatic lateness penalty rule that would apply
+        right now for `employee` at `late_minutes` on `eff_date`. Never mutates DB.
+        """
+        if not employee or (late_minutes or 0) <= 0:
+            return None
+        if hr_cfg is None:
+            hr_cfg = HRSettings.get_settings()
+        if not hr_cfg.auto_penalties_enabled:
+            return None
+        if category == 'attendance_late':
+            from hr.schedule_service import WorkScheduleService
+            if not WorkScheduleService.is_working_day_for_employee(employee, eff_date, schedule=schedule):
+                return None
+            if PublicHoliday.objects.filter(date=eff_date).exists():
+                return None
+            if LeaveRequest.objects.filter(
+                employee=employee, status='approved', is_half_day=False,
+                start_date__lte=eff_date, end_date__gte=eff_date,
+            ).exists():
+                return None
+
+        _, _, p_start, p_end = WorkingPeriodService.resolve_period_for_date(eff_date, hr_cfg=hr_cfg)
+        occ_num = cls._count_period_occurrences(employee, category, p_start, p_end)
+        rule = cls._select_matching_rule(
+            employee=employee,
+            category=category,
+            eff_date=eff_date,
+            late_minutes=int(late_minutes),
+            occurrence_num=occ_num,
+        )
+        if not rule:
+            return None
+        daily_rate = cls._get_daily_salary_basis(employee, eff_date, hr_cfg)
+        amount = cls._compute_penalty_amount(
+            rule,
+            daily_rate=daily_rate,
+            late_minutes=int(late_minutes),
+            employee=employee,
+            eff_date=eff_date,
+            p_start=p_start,
+            p_end=p_end,
+            hr_cfg=hr_cfg,
+        )
+        return {
+            'rule_name': rule.name,
+            'calc_type': rule.calc_type,
+            'calc_type_display': rule.get_calc_type_display(),
+            'amount': amount,
+            'is_warning': amount <= Decimal('0.00'),
+            'occurrence': occ_num,
+        }
+
+    @classmethod
     @transaction.atomic
     def _create_auto_penalty(
         cls,

@@ -2595,7 +2595,10 @@ def attendance_punch(request, action):
                 force_bypass=force_bypass, bypass_reason=bypass_reason,
                 notes=request.POST.get('notes', ''), request=request,
             )
-            msg = "تم تسجيل الحضور بنجاح."
+            if rec.late_minutes > 0:
+                msg = f"تم تسجيل الحضور بنجاح ({rec.get_status_display()} — تأخير {rec.late_minutes} دقيقة)."
+            else:
+                msg = f"تم تسجيل الحضور بنجاح ({rec.get_status_display()})."
         elif action == 'out':
             rec = AttendanceService.check_out(
                 employee=emp, actor=request.user, lat=lat, lng=lng,
@@ -2616,6 +2619,7 @@ def attendance_punch(request, action):
                 'ok': True,
                 'message': msg,
                 'status': rec.status,
+                'late_minutes': rec.late_minutes,
                 'verification_status': rec.gps_verification_status,
             })
         messages.success(request, msg)

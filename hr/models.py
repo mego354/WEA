@@ -227,12 +227,37 @@ class HRSettings(models.Model):
     default_meeting_checkin_open_before_minutes = models.PositiveSmallIntegerField(
         default=15, verbose_name="فتح تسجيل حضور الاجتماع قبل الموعد بـ (دقيقة)"
     )
+    meeting_allow_checkin_full_duration = models.BooleanField(
+        default=True, verbose_name="إتاحة تسجيل حضور الاجتماع طوال مدة الاجتماع (حتى وقت النهاية)"
+    )
+    default_meeting_checkin_close_after_minutes = models.PositiveSmallIntegerField(
+        null=True, blank=True,
+        verbose_name="إغلاق تسجيل حضور الاجتماع افتراضياً بعد البداية بـ (دقيقة — عند إلغاء الإتاحة الكاملة)"
+    )
     default_meeting_location_mode = models.CharField(
         max_length=20, choices=MEETING_LOCATION_MODES, default='branch',
         verbose_name="وضع التحقق الجغرافي الافتراضي للاجتماعات"
     )
     default_meeting_reminder_minutes = models.PositiveSmallIntegerField(
         default=15, verbose_name="التذكير قبل موعد الاجتماع بـ (دقيقة)"
+    )
+
+    # Shift Attendance Window & Shared Grace/Lateness Policy
+    LATE_MINUTES_CALC_MODES = [
+        ('from_start', 'من وقت بداية الوردية/الاجتماع (عند تجاوز فترة السماح)'),
+        ('after_grace', 'الدقائق الزائدة بعد انتهاء فترة السماح فقط'),
+    ]
+    shift_enforce_checkin_window = models.BooleanField(
+        default=False,
+        verbose_name="تقييد تسجيل حضور الوردية بنافذة الوردية فقط (من الفتح المسبق حتى نهاية الوردية)"
+    )
+    shift_checkin_open_before_minutes = models.PositiveSmallIntegerField(
+        default=0,
+        verbose_name="فتح تسجيل حضور الوردية قبل بدايتها بـ (دقيقة — 0 = متاح قبل البداية)"
+    )
+    late_minutes_calculation_mode = models.CharField(
+        max_length=20, choices=LATE_MINUTES_CALC_MODES, default='from_start',
+        verbose_name="طريقة احتساب دقائق التأخير بعد تجاوز فترة السماح"
     )
 
     # Configurable Working Period / Payroll Cycle (defaults preserve calendar-month behavior)

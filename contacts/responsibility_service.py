@@ -8,7 +8,8 @@ Single source of truth for:
 - Resolving contact -> authoritative brick (`Contact.brick`, falling back ONLY to
   `ContactAddress(is_main=True).brick` when `Contact.brick` is empty).
 - Batch O(1) mapping of contacts to their responsible representative display names
-  within the requesting viewer's DataScope (zero N+1 queries, zero peer-rep leakage).
+  within the requesting viewer's DataScope (zero N+1 queries, zero peer-rep leakage),
+  with optional per-responsible qualifying visit counts for visit/coverage reports.
 """
 
 from collections import defaultdict
@@ -43,11 +44,6 @@ def get_eligible_responsible_users_queryset(
     """
     Return active Users holding an active Role with `is_rep=True`, strictly
     bounded by `viewer`'s authorized DataScope when `viewer` is supplied.
-
-    - SuperAdmin or `view_scope == 'all'`: all active eligible reps.
-    - `view_scope == 'area'`: active eligible reps in viewer's managed areas (+ self if eligible).
-    - `view_scope in ('own', 'brick')`: only `[viewer]` if viewer itself is an active eligible rep,
-      otherwise empty (strictly preventing peer-rep leakage).
     """
     base_qs = (
         User.objects.filter(
@@ -101,16 +97,14 @@ def _extract_contact_info(item) -> Tuple[Optional[int], Optional[int], Optional[
     return cid, brick_id, None, False
 
 
-def resolve_responsible_map_for_contacts(
+def resolve_responsible_users_map_for_contacts(
     contacts: Iterable,
     *,
     viewer=None,
     module: str = 'contacts',
-    empty_value: str = '',
-    separator: str = '، ',
-) -> Dict[int, str]:
+) -> Dict[int, List[Tuple[int, str]]]:
     """
-    Resolve `{contact_id: "اسم المندوب 1، اسم المندوب 2"}` in constant O(1) queries
+    Resolve `{contact_id: [(user_id, display_name), ...]}` in constant O(1) queries
     with respect to contact count (chunked for SQLite parameter limits).
 
     Rules:
@@ -123,8 +117,7 @@ def resolve_responsible_map_for_contacts(
        mirroring `ScopeResolutionService.get_user_brick_ids()`.
     4. When `viewer` is provided, restrict candidate users to `viewer`'s authorized DataScope
        so OWN/BRICK-scoped representatives never see peer representatives.
-    5. Deduplicate users, sort deterministically by display name then user ID, and join with
-       `separator`. Contacts with no brick or no eligible users map to `empty_value`.
+    5. Deduplicate users and sort deterministically by display name then user ID.
     """
     contact_list = list(contacts or [])
     if not contact_list:
@@ -166,7 +159,7 @@ def resolve_responsible_map_for_contacts(
 
     resolved_brick_ids: Set[int] = {bid for bid in contact_brick_map.values() if bid is not None}
     if not resolved_brick_ids:
-        return {cid: empty_value for cid in contact_brick_map}
+        return {cid: [] for cid in contact_brick_map}
 
     # 2. Fetch parent governorate IDs for resolved bricks (1 query)
     brick_parent_map: Dict[int, Optional[int]] = {}
@@ -182,7 +175,7 @@ def resolve_responsible_map_for_contacts(
     viewer_allowed_user_ids: Optional[Set[int]] = None
     if viewer is not None:
         if not getattr(viewer, 'is_authenticated', False) or not getattr(viewer, 'is_active', False):
-            return {cid: empty_value for cid in contact_brick_map}
+            return {cid: [] for cid in contact_brick_map}
         is_super = bool(getattr(viewer, 'is_superuser', False) or getattr(viewer, 'is_super_admin', False))
         if not is_super:
             view_scope = ScopeResolutionService.get_user_scope(viewer, module, 'view')
@@ -191,7 +184,7 @@ def resolve_responsible_map_for_contacts(
                     get_visible_assignees_queryset(viewer, module=module).values_list('id', flat=True)
                 )
                 if not viewer_allowed_user_ids:
-                    return {cid: empty_value for cid in contact_brick_map}
+                    return {cid: [] for cid in contact_brick_map}
 
     # 4. Single batch M2M query for eligible active reps assigned to target bricks / parent govs
     through_model = User.assigned_areas.through
@@ -234,8 +227,8 @@ def resolve_responsible_map_for_contacts(
                 ).values_list('user_id', flat=True)
             )
 
-    # 6. Build deterministic formatted label per brick_id
-    brick_label_cache: Dict[int, str] = {}
+    # 6. Build deterministic sorted [(uid, display_name), ...] per brick_id
+    brick_users_cache: Dict[int, List[Tuple[int, str]]] = {}
     for bid in resolved_brick_ids:
         matched: Dict[int, str] = {}
         for uid, display in direct_brick_users.get(bid, ()):
@@ -245,24 +238,59 @@ def resolve_responsible_map_for_contacts(
             for uid, display in gov_users_candidates.get(parent_id, ()):
                 if uid not in users_with_specific_bricks:
                     matched[uid] = display
-        else:
-            # Edge-case safeguard if legacy/dirty Contact.brick points to a root area
-            for uid, display in gov_users_candidates.get(bid, ()):
-                if uid not in users_with_specific_bricks:
-                    matched[uid] = display
         if matched:
-            sorted_names = [
-                name
-                for _, name in sorted(
-                    matched.items(),
-                    key=lambda kv: (kv[1].casefold(), kv[1], kv[0]),
-                )
-            ]
-            brick_label_cache[bid] = separator.join(sorted_names)
+            brick_users_cache[bid] = sorted(
+                matched.items(),
+                key=lambda kv: (kv[1].casefold(), kv[1], kv[0]),
+            )
         else:
-            brick_label_cache[bid] = empty_value
+            brick_users_cache[bid] = []
 
     return {
-        cid: (brick_label_cache.get(bid, empty_value) if bid is not None else empty_value)
+        cid: (brick_users_cache.get(bid, []) if bid is not None else [])
         for cid, bid in contact_brick_map.items()
     }
+
+
+def resolve_responsible_map_for_contacts(
+    contacts: Iterable,
+    *,
+    viewer=None,
+    module: str = 'contacts',
+    empty_value: str = '',
+    separator: str = '، ',
+) -> Dict[int, str]:
+    """
+    Resolve `{contact_id: "اسم المندوب 1، اسم المندوب 2"}` in constant O(1) queries.
+    """
+    users_map = resolve_responsible_users_map_for_contacts(
+        contacts, viewer=viewer, module=module
+    )
+    return {
+        cid: (separator.join(name for _, name in users) if users else empty_value)
+        for cid, users in users_map.items()
+    }
+
+
+def format_responsible_with_visit_counts(
+    responsible_users_map: Dict[int, List[Tuple[int, str]]],
+    visit_counts_by_contact_user: Dict[Tuple[int, int], int],
+    *,
+    empty_value: str = '—',
+    separator: str = '، ',
+) -> Dict[int, str]:
+    """
+    Format each contact's eligible responsible users with their qualifying completed
+    visit counts for that contact in the active report period:
+        e.g. "أحمد علي (3)، سارة محمد (1)" or "أحمد علي (0)"
+    """
+    out: Dict[int, str] = {}
+    for cid, users in responsible_users_map.items():
+        if not users:
+            out[cid] = empty_value
+        else:
+            out[cid] = separator.join(
+                f"{name} ({int(visit_counts_by_contact_user.get((cid, uid), 0))})"
+                for uid, name in users
+            )
+    return out

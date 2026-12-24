@@ -39,15 +39,74 @@
       <div><label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى للسلفة (% من الراتب الشهري)</label><input type="number" step="0.01" min="1" max="500" name="max_advance_percentage_of_salary" value="{{ hr_cfg.max_advance_percentage_of_salary|unlocalize }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono"></div>
       <div><label class="block text-xs font-bold text-slate-700 mb-1.5">سياسة تغير شريحة سنوات الخبرة خلال السنة</label><select name="bracket_change_policy" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">{% for v, l in hr_cfg.BRACKET_CHANGE_POLICIES %}<option value="{{ v }}" {% if hr_cfg.bracket_change_policy == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
       <div><label class="block text-xs font-bold text-slate-700 mb-1.5">تقريب الرصيد النسبي</label><select name="proration_rounding" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">{% for v, l in hr_cfg.PRORATION_ROUNDING_CHOICES %}<option value="{{ v }}" {% if hr_cfg.proration_rounding == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">فترة سماح الاجتماعات (دقيقة)</label><input type="number" min="0" name="default_meeting_grace_minutes" value="{{ hr_cfg.default_meeting_grace_minutes|unlocalize }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono"></div>
-      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">فتح تسجيل حضور الاجتماع قبل الموعد (د)</label><input type="number" min="0" name="default_meeting_checkin_open_before_minutes" value="{{ hr_cfg.default_meeting_checkin_open_before_minutes|unlocalize }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono"></div>
-      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">وضع GPS الافتراضي للاجتماعات</label><select name="default_meeting_location_mode" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">{% for v, l in hr_cfg.MEETING_LOCATION_MODES %}<option value="{{ v }}" {% if hr_cfg.default_meeting_location_mode == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></div>
-      <div><label class="block text-xs font-bold text-slate-700 mb-1.5">التذكير قبل الاجتماع (دقيقة)</label><input type="number" min="1" name="default_meeting_reminder_minutes" value="{{ hr_cfg.default_meeting_reminder_minutes|unlocalize }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono"></div>
     </div>
     <div class="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-3 border-t border-slate-100 text-slate-700 font-medium">
       <label class="flex items-center gap-2 font-bold text-slate-900 cursor-pointer"><input type="checkbox" name="attendance_gps_verification_enabled" {% if hr_cfg.attendance_gps_verification_enabled %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> تفعيل التحقق الإلزامي من GPS للحضور</label>
       <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="attendance_gps_bypass_reason_mandatory" {% if hr_cfg.attendance_gps_bypass_reason_mandatory %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> إلزام سبب عند تجاوز GPS للحضور</label>
       <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" name="allow_multiple_active_advances" {% if hr_cfg.allow_multiple_active_advances %}checked{% endif %} class="rounded border-slate-300 text-brand-600"> السماح بأكثر من سلفة نشطة في نفس الوقت</label>
+    </div>
+
+    <!-- Shift & Meeting Attendance Timing, Grace Period & Penalty Controls -->
+    <div class="p-4 rounded-2xl bg-sky-50/60 border border-sky-200/80 space-y-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h3 class="font-extrabold text-sm text-sky-950">سياسات حضور الورديات والاجتماعات وفترة السماح والجزاءات</h3>
+          <p class="text-[11px] text-sky-800/85">يتحكم في إتاحة تسجيل الحضور طوال مدة الوردية والاجتماع، تغيير الحالة تلقائياً بعد فترة السماح (حاضر ← متأخر)، واحتساب التأخير والجزاءات.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-1.5 text-[11px]">
+          <a href="?tab=schedules" class="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-sky-800 font-bold hover:bg-sky-50">جداول العمل وفترة سماح الورديات ←</a>
+          <a href="?tab=penalties" class="px-2.5 py-1 rounded-lg bg-white border border-sky-200 text-sky-800 font-bold hover:bg-sky-50">
+            الجزاءات التلقائية:
+            {% if hr_cfg.auto_penalties_enabled %}<span class="text-emerald-700">مفعّلة ({{ active_penalty_rules_count }} قاعدة)</span>{% else %}<span class="text-slate-500">معطّلة</span>{% endif %}
+          </a>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">فترة السماح الافتراضية للاجتماعات (دقيقة)</label>
+          <input type="number" min="0" name="default_meeting_grace_minutes" value="{{ hr_cfg.default_meeting_grace_minutes|unlocalize }}" dir="ltr" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">فتح تسجيل حضور الاجتماع قبل الموعد (دقيقة)</label>
+          <input type="number" min="0" name="default_meeting_checkin_open_before_minutes" value="{{ hr_cfg.default_meeting_checkin_open_before_minutes|unlocalize }}" dir="ltr" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">إغلاق تسجيل الاجتماع بعد البداية (عند إلغاء الإتاحة الكاملة)</label>
+          <input type="number" min="1" name="default_meeting_checkin_close_after_minutes" id="mtgDefaultCloseInput" value="{{ hr_cfg.default_meeting_checkin_close_after_minutes|unlocalize|default:'' }}" placeholder="فارغ = حتى نهاية الاجتماع" dir="ltr" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono {% if hr_cfg.meeting_allow_checkin_full_duration %}opacity-60{% endif %}">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">وضع GPS الافتراضي للاجتماعات</label>
+          <select name="default_meeting_location_mode" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-medium">{% for v, l in hr_cfg.MEETING_LOCATION_MODES %}<option value="{{ v }}" {% if hr_cfg.default_meeting_location_mode == v %}selected{% endif %}>{{ l }}</option>{% endfor %}</select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">التذكير قبل الاجتماع (دقيقة)</label>
+          <input type="number" min="1" name="default_meeting_reminder_minutes" value="{{ hr_cfg.default_meeting_reminder_minutes|unlocalize }}" dir="ltr" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">طريقة احتساب دقائق التأخير (للورديات والاجتماعات)</label>
+          <select name="late_minutes_calculation_mode" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-xs font-bold">
+            {% for v, l in hr_cfg.LATE_MINUTES_CALC_MODES %}
+            <option value="{{ v }}" {% if hr_cfg.late_minutes_calculation_mode == v %}selected{% endif %}>{{ l }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div>
+          <label class="block text-xs font-bold text-slate-700 mb-1">فتح تسجيل حضور الوردية قبل البداية (دقيقة)</label>
+          <input type="number" min="0" name="shift_checkin_open_before_minutes" value="{{ hr_cfg.shift_checkin_open_before_minutes|unlocalize }}" dir="ltr" class="w-full px-3.5 py-2 bg-white border border-slate-200 rounded-xl text-sm font-mono">
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2 border-t border-sky-200/60 text-slate-800 font-medium">
+        <label class="flex items-start gap-2 cursor-pointer">
+          <input type="checkbox" name="meeting_allow_checkin_full_duration" {% if hr_cfg.meeting_allow_checkin_full_duration %}checked{% endif %} onchange="document.getElementById('mtgDefaultCloseInput').classList.toggle('opacity-60', this.checked)" class="mt-0.5 rounded border-sky-400 text-brand-600">
+          <span><strong class="block text-slate-900">إتاحة تسجيل حضور الاجتماع طوال مدة الاجتماع (حتى وقت النهاية)</strong><span class="text-[11px] text-slate-500">يضمن عدم إغلاق تسجيل الحضور مبكراً أثناء انعقاد الاجتماع؛ يتغير الوضع تلقائياً إلى (متأخر) بعد فترة السماح ويُطبّق الجزاء إن وُجد.</span></span>
+        </label>
+        <label class="flex items-start gap-2 cursor-pointer">
+          <input type="checkbox" name="shift_enforce_checkin_window" {% if hr_cfg.shift_enforce_checkin_window %}checked{% endif %} class="mt-0.5 rounded border-sky-400 text-brand-600">
+          <span><strong class="block text-slate-900">تقييد تسجيل حضور الوردية بنافذة الوردية فقط</strong><span class="text-[11px] text-slate-500">عند التفعيل: يفتح التسجيل قبل الوردية حسب الدقائق أعلاه ويستمر طوال الوردية حتى وقت النهاية فقط. عند التعطيل: متاح طوال اليوم والوردية.</span></span>
+        </label>
+      </div>
     </div>
 
     <!-- Global Configurable Vacation Policies -->
@@ -283,7 +342,7 @@
     <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
       <table class="w-full text-right text-xs">
         <thead class="bg-slate-50 border-b text-slate-500">
-          <tr><th class="p-3">الجدول</th><th class="p-3">المواعيد</th><th class="p-3">أيام العمل</th><th class="p-3">الراحة / القياسي</th><th class="p-3">الحالة</th><th class="p-3">إجراءات</th></tr>
+          <tr><th class="p-3">الجدول</th><th class="p-3">المواعيد</th><th class="p-3">فترة السماح</th><th class="p-3">أيام العمل</th><th class="p-3">الراحة / القياسي</th><th class="p-3">الحالة</th><th class="p-3">إجراءات</th></tr>
         </thead>
         <tbody class="divide-y divide-slate-100">
           {% for s in schedules %}
@@ -297,6 +356,10 @@
               </div>
             </td>
             <td class="p-3 font-mono" dir="ltr">{{ s.start_time|time:'H:i' }} — {{ s.end_time|time:'H:i' }}</td>
+            <td class="p-3 text-slate-700">
+              <span class="font-mono font-bold text-sky-700">{{ s.grace_minutes }} د</span> تأخير
+              <div class="text-[10px] text-slate-400">انصراف مبكر: {{ s.early_departure_grace_minutes }} د</div>
+            </td>
             <td class="p-3 text-slate-600">{{ s.working_days_display_ar }}</td>
             <td class="p-3 text-slate-600">راحة {{ s.break_minutes }} د • قياسي {{ s.standard_work_hours }} س</td>
             <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if s.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">{% if s.is_active %}مفعل{% else %}معطل{% endif %}</span></td>
@@ -309,7 +372,7 @@
             </td>
           </tr>
           {% empty %}
-          <tr><td colspan="6" class="p-6 text-center text-slate-400">لا توجد جداول عمل مسجلة.</td></tr>
+          <tr><td colspan="7" class="p-6 text-center text-slate-400">لا توجد جداول عمل مسجلة.</td></tr>
           {% endfor %}
         </tbody>
       </table>
@@ -561,6 +624,14 @@
     </form>
 
     <!-- Penalty Rules Table -->
+    <div class="p-3 rounded-xl bg-sky-50 border border-sky-200/80 text-xs text-sky-900 flex flex-wrap items-center justify-between gap-2">
+      <span>تُطبّق شرائح التأخير تلقائياً عند تجاوز فترة السماح للوردية أو الاجتماع حسب طريقة الحساب الحالية: <strong>{{ hr_cfg.get_late_minutes_calculation_mode_display }}</strong>.</span>
+      <div class="flex items-center gap-2 text-[11px] font-bold">
+        <a href="?tab=general" class="text-sky-700 hover:underline">تعديل طريقة الحساب وسماح الاجتماعات</a>
+        <span class="text-sky-300">|</span>
+        <a href="?tab=schedules" class="text-sky-700 hover:underline">فترة سماح الورديات</a>
+      </div>
+    </div>
     <div class="flex flex-wrap items-center justify-between gap-2">
       <p class="text-xs text-slate-500">قواعد وشرائح الجزاءات التلقائية لغياب وتأخير الحضور اليومي والاجتماعات.</p>
       <a href="{% url 'hr_settings_item_create' 'penalty_rules' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs">

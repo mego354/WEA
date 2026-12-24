@@ -109,8 +109,24 @@ def hr_settings_view(request):
                 hr_cfg.default_meeting_checkin_open_before_minutes = max(
                     0, int(request.POST.get('default_meeting_checkin_open_before_minutes') or 15)
                 )
+                hr_cfg.meeting_allow_checkin_full_duration = request.POST.get('meeting_allow_checkin_full_duration') == 'on'
+                mtg_close_raw = (request.POST.get('default_meeting_checkin_close_after_minutes') or '').strip()
+                if mtg_close_raw:
+                    mtg_close_val = int(mtg_close_raw)
+                    if mtg_close_val < 1:
+                        raise ValidationError("مدة إغلاق تسجيل حضور الاجتماع بعد البداية يجب أن تكون دقيقة واحدة على الأقل.")
+                    hr_cfg.default_meeting_checkin_close_after_minutes = mtg_close_val
+                else:
+                    hr_cfg.default_meeting_checkin_close_after_minutes = None
                 hr_cfg.default_meeting_location_mode = request.POST.get('default_meeting_location_mode', 'branch')
                 hr_cfg.default_meeting_reminder_minutes = max(1, int(request.POST.get('default_meeting_reminder_minutes') or 15))
+                # Shift Attendance Window & Shared Grace/Lateness Calculation Mode
+                hr_cfg.shift_enforce_checkin_window = request.POST.get('shift_enforce_checkin_window') == 'on'
+                shift_open_raw = (request.POST.get('shift_checkin_open_before_minutes') or '').strip()
+                hr_cfg.shift_checkin_open_before_minutes = max(0, int(shift_open_raw)) if shift_open_raw else 0
+                late_calc_mode = request.POST.get('late_minutes_calculation_mode', 'from_start')
+                if late_calc_mode in dict(HRSettings.LATE_MINUTES_CALC_MODES):
+                    hr_cfg.late_minutes_calculation_mode = late_calc_mode
                 # Configurable HR Working Period / Payroll Cycle
                 use_custom_wp = request.POST.get('use_custom_working_period') == 'on'
                 wp_start = int(request.POST.get('working_period_start_day') or 1)
@@ -150,6 +166,12 @@ def hr_settings_view(request):
                         'working_period_start_day': hr_cfg.working_period_start_day,
                         'working_period_label_mode': hr_cfg.working_period_label_mode,
                         'auto_absence_detection_enabled': hr_cfg.auto_absence_detection_enabled,
+                        'meeting_allow_checkin_full_duration': hr_cfg.meeting_allow_checkin_full_duration,
+                        'default_meeting_grace_minutes': hr_cfg.default_meeting_grace_minutes,
+                        'default_meeting_checkin_close_after_minutes': hr_cfg.default_meeting_checkin_close_after_minutes,
+                        'shift_enforce_checkin_window': hr_cfg.shift_enforce_checkin_window,
+                        'shift_checkin_open_before_minutes': hr_cfg.shift_checkin_open_before_minutes,
+                        'late_minutes_calculation_mode': hr_cfg.late_minutes_calculation_mode,
                     },
                     description='تحديث إعدادات الموارد البشرية العامة وسياسات الإجازات والحضور وفترة العمل',
                     request=request,
@@ -1295,6 +1317,7 @@ def hr_settings_view(request):
         'role_salaries': RoleSalaryDefault.objects.select_related('role').order_by('role__display_name'),
         'target_rules': RoleSalesTargetRule.objects.select_related('role').order_by('role__display_name', '-effective_from'),
         'penalty_rules': AttendancePenaltyRule.objects.prefetch_related('applies_to_roles').order_by('category', '-priority', 'min_late_minutes'),
+        'active_penalty_rules_count': AttendancePenaltyRule.objects.filter(is_active=True).count(),
         'penalty_categories': AttendancePenaltyRule.CATEGORY_CHOICES,
         'penalty_calc_types': AttendancePenaltyRule.CALC_TYPE_CHOICES,
         'metric_modes': RoleSalesTargetRule.METRIC_MODES,

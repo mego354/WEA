@@ -16,10 +16,12 @@ from hr.meeting_service import MeetingService
 from hr.models import (
     Administration,
     AttendanceExceptionRequest,
+    AttendancePenaltyRule,
     AttendanceRecord,
     CompanyBranch,
     Department,
     Employee,
+    EmployeeAdjustment,
     HRSettings,
     LeaveRequest,
     LeaveType,
@@ -448,3 +450,272 @@ class AttendanceAndMeetingUXTests(TestCase):
         self.assertTrue(r_default.is_enabled)
         self.assertFalse(r_custom.is_enabled)
         self.assertEqual(r_custom.delivery_mode, 'specific_users')
+
+    def test_meeting_whole_duration_availability_grace_status_penalty_and_settings_control(self):
+        """Meeting check-in stays open for the entire meeting by default; status & penalty change after grace."""
+        tz = timezone.get_current_timezone()
+        m_date = date(2026, 12, 6)  # Sunday
+        cfg = HRSettings.get_settings()
+        cfg.meeting_allow_checkin_full_duration = True
+        cfg.late_minutes_calculation_mode = 'from_start'
+        cfg.auto_penalties_enabled = True
+        cfg.auto_penalty_default_status = 'pending'
+        cfg.save()
+
+        AttendancePenaltyRule.objects.create(
+            name='تأخير اجتماع 15+ د',
+            category='meeting_late',
+            min_late_minutes=15,
+            calc_type='fixed_amount',
+            value=Decimal('80.00'),
+            effective_from=date(2026, 1, 1),
+            is_active=True,
+        )
+
+        # Even when an organizer sets checkin_close_after_minutes=20, full-duration setting keeps it open till end_time
+        mtg = MeetingService.create_meeting(
+            title='اجتماع المدة الكاملة',
+            meeting_date=m_date,
+            start_time=time(10, 0),
+            end_time=time(12, 0),
+            grace_minutes=10,
+            checkin_open_before_minutes=15,
+            checkin_close_after_minutes=20,
+            participant_ids=[self.emp.pk, self.other_emp.pk],
+            actor=self.admin,
+            location_mode='no_gps',
+        )
+
+        # At exact grace boundary (10:10:00) -> present, 0 late, no penalty
+        st_grace = MeetingService.get_participant_checkin_state(
+            mtg, self.emp_user, now_ts=timezone.make_aware(datetime(2026, 12, 6, 10, 10, 0), tz)
+        )
+        self.assertEqual(st_grace['state_code'], 'ready')
+        self.assertTrue(st_grace['can_submit'])
+        self.assertEqual(st_grace['expected_status'], 'present')
+        self.assertEqual(st_grace['expected_late_minutes'], 0)
+
+        att_on_time = MeetingService.check_in_participant(
+            meeting=mtg,
+            employee=self.emp,
+            actor=self.emp_user,
+            timestamp=timezone.make_aware(datetime(2026, 12, 6, 10, 10, 0), tz),
+        )
+        self.assertEqual(att_on_time.status, 'present')
+        self.assertEqual(att_on_time.late_minutes, 0)
+        self.assertFalse(EmployeeAdjustment.objects.filter(employee=self.emp, source_category='meeting_late').exists())
+
+        # Near end of meeting (11:55:00 — way past 20m close_after) -> STILL open, late=115m, penalty applied!
+        st_late = MeetingService.get_participant_checkin_state(
+            mtg, self.other_user, now_ts=timezone.make_aware(datetime(2026, 12, 6, 11, 55, 0), tz)
+        )
+        self.assertEqual(st_late['state_code'], 'ready')
+        self.assertTrue(st_late['can_submit'])
+        self.assertEqual(st_late['expected_status'], 'late')
+        self.assertEqual(st_late['expected_late_minutes'], 115)
+        self.assertIsNotNone(st_late['expected_penalty_preview'])
+        self.assertEqual(st_late['expected_penalty_preview']['amount'], Decimal('80.00'))
+
+        att_late = MeetingService.check_in_participant(
+            meeting=mtg,
+            employee=self.other_emp,
+            actor=self.other_user,
+            timestamp=timezone.make_aware(datetime(2026, 12, 6, 11, 55, 0), tz),
+        )
+        self.assertEqual(att_late.status, 'late')
+        self.assertEqual(att_late.late_minutes, 115)
+        pen = EmployeeAdjustment.objects.filter(employee=self.other_emp, source_category='meeting_late').first()
+        self.assertIsNotNone(pen)
+        self.assertEqual(pen.amount, Decimal('80.00'))
+
+        # After meeting ends (12:01:00) -> window closed
+        st_after = MeetingService.get_participant_checkin_state(
+            mtg, self.bypass_user,
+            my_att=MeetingAttendance(meeting=mtg, employee=self.bypass_emp, status='invited'),
+            now_ts=timezone.make_aware(datetime(2026, 12, 6, 12, 1, 0), tz),
+        )
+        self.assertEqual(st_after['state_code'], 'window_closed')
+        self.assertFalse(st_after['can_submit'])
+
+        # When full-duration toggle is disabled in HRSettings, per-meeting checkin_close_after_minutes takes effect
+        cfg.meeting_allow_checkin_full_duration = False
+        cfg.save(update_fields=['meeting_allow_checkin_full_duration'])
+        st_closed_early = MeetingService.get_participant_checkin_state(
+            mtg, self.bypass_user,
+            my_att=MeetingAttendance(meeting=mtg, employee=self.bypass_emp, status='invited'),
+            now_ts=timezone.make_aware(datetime(2026, 12, 6, 10, 25, 0), tz),
+        )
+        self.assertEqual(st_closed_early['state_code'], 'window_closed')
+        self.assertFalse(st_closed_early['can_submit'])
+
+    def test_shift_whole_duration_grace_penalty_after_grace_mode_and_window_settings(self):
+        """Shift check-in stays open during the whole shift; grace, calculation mode, window & penalties controlled from Settings."""
+        from django.core.exceptions import ValidationError
+
+        tz = timezone.get_current_timezone()
+        day_sched = WorkSchedule.objects.create(
+            name='صباحي اختبار 09-17',
+            start_time=time(9, 0),
+            end_time=time(17, 0),
+            working_days=[6, 0, 1, 2, 3],
+            grace_minutes=15,
+            require_gps=False,
+            is_active=True,
+        )
+        self.other_emp.work_schedule = day_sched
+        self.other_emp.attendance_gps_mode = 'exempt'
+        self.other_emp.save()
+
+        cfg = HRSettings.get_settings()
+        cfg.auto_penalties_enabled = True
+        cfg.auto_penalty_default_status = 'pending'
+        cfg.late_minutes_calculation_mode = 'from_start'
+        cfg.shift_enforce_checkin_window = False
+        cfg.save()
+
+        AttendancePenaltyRule.objects.create(
+            name='تأخير وردية 1-30 د',
+            category='attendance_late',
+            min_late_minutes=1,
+            max_late_minutes=30,
+            calc_type='fixed_amount',
+            value=Decimal('50.00'),
+            effective_from=date(2026, 1, 1),
+            is_active=True,
+        )
+        AttendancePenaltyRule.objects.create(
+            name='تأخير وردية >30 د',
+            category='attendance_late',
+            min_late_minutes=31,
+            calc_type='fixed_amount',
+            value=Decimal('120.00'),
+            effective_from=date(2026, 1, 1),
+            is_active=True,
+        )
+
+        # Day 1: inside grace (09:15:00) -> present, 0 late, no penalty
+        d1 = date(2026, 12, 6)  # Sunday
+        rec1 = AttendanceService.check_in(
+            employee=self.other_emp, actor=self.other_user, work_date=d1,
+            timestamp=timezone.make_aware(datetime(2026, 12, 6, 9, 15, 0), tz),
+        )
+        self.assertEqual(rec1.status, 'present')
+        self.assertEqual(rec1.late_minutes, 0)
+        self.assertFalse(EmployeeAdjustment.objects.filter(employee=self.other_emp, effective_date=d1).exists())
+
+        # Day 2: near end of shift (16:50:00) -> STILL allowed, status=late, 470m late, 120 EGP penalty
+        d2 = date(2026, 12, 7)  # Monday
+        rec2 = AttendanceService.check_in(
+            employee=self.other_emp, actor=self.other_user, work_date=d2,
+            timestamp=timezone.make_aware(datetime(2026, 12, 7, 16, 50, 0), tz),
+        )
+        self.assertEqual(rec2.status, 'late')
+        self.assertEqual(rec2.late_minutes, 470)
+        pen2 = EmployeeAdjustment.objects.get(employee=self.other_emp, effective_date=d2, source_category='attendance_late')
+        self.assertEqual(pen2.amount, Decimal('120.00'))
+
+        # Day 3: switch to after_grace calculation mode -> 09:35 (20m past 09:15 grace, 35m past 09:00 start) = 20m -> 50 EGP tier!
+        cfg.late_minutes_calculation_mode = 'after_grace'
+        cfg.save(update_fields=['late_minutes_calculation_mode'])
+        d3 = date(2026, 12, 8)  # Tuesday
+        rec3 = AttendanceService.check_in(
+            employee=self.other_emp, actor=self.other_user, work_date=d3,
+            timestamp=timezone.make_aware(datetime(2026, 12, 8, 9, 35, 0), tz),
+        )
+        self.assertEqual(rec3.status, 'late')
+        self.assertEqual(rec3.late_minutes, 20)
+        pen3 = EmployeeAdjustment.objects.get(employee=self.other_emp, effective_date=d3, source_category='attendance_late')
+        self.assertEqual(pen3.amount, Decimal('50.00'))
+
+        # Enable shift window enforcement (30m before start -> shift end)
+        cfg.shift_enforce_checkin_window = True
+        cfg.shift_checkin_open_before_minutes = 30
+        cfg.save(update_fields=['shift_enforce_checkin_window', 'shift_checkin_open_before_minutes'])
+        d4 = date(2026, 12, 9)  # Wednesday
+
+        # Before window (08:00) -> blocked
+        st_before = AttendanceService.get_shift_attendance_state(
+            self.other_user, now_ts=timezone.make_aware(datetime(2026, 12, 9, 8, 0, 0), tz)
+        )
+        self.assertEqual(st_before['state_code'], 'before_window')
+        self.assertFalse(st_before['can_submit'])
+        with self.assertRaises(ValidationError):
+            AttendanceService.check_in(
+                employee=self.other_emp, actor=self.other_user, work_date=d4,
+                timestamp=timezone.make_aware(datetime(2026, 12, 9, 8, 0, 0), tz),
+            )
+
+        # After shift end (17:05) -> blocked
+        st_after = AttendanceService.get_shift_attendance_state(
+            self.other_user, now_ts=timezone.make_aware(datetime(2026, 12, 9, 17, 5, 0), tz)
+        )
+        self.assertEqual(st_after['state_code'], 'window_closed')
+        self.assertFalse(st_after['can_submit'])
+        with self.assertRaises(ValidationError):
+            AttendanceService.check_in(
+                employee=self.other_emp, actor=self.other_user, work_date=d4,
+                timestamp=timezone.make_aware(datetime(2026, 12, 9, 17, 5, 0), tz),
+            )
+
+        # Anytime during the shift (16:59) -> ALLOWED!
+        st_in = AttendanceService.get_shift_attendance_state(
+            self.other_user, now_ts=timezone.make_aware(datetime(2026, 12, 9, 16, 59, 0), tz)
+        )
+        self.assertEqual(st_in['state_code'], 'ready')
+        self.assertTrue(st_in['can_submit'])
+        self.assertEqual(st_in['expected_status'], 'late')
+
+    def test_overnight_shift_post_midnight_late_checkin_attaches_to_ongoing_shift(self):
+        """Late post-midnight check-in during an active overnight shift attaches to yesterday's shift."""
+        tz = timezone.get_current_timezone()
+        self.emp.attendance_gps_mode = 'exempt'
+        self.emp.save(update_fields=['attendance_gps_mode'])
+        # night_sched is 22:00 -> 06:00 (grace 15m). Arriving at 00:30 AM Monday is 150 min late for Sunday's shift.
+        ts_mon = timezone.make_aware(datetime(2026, 12, 7, 0, 30, 0), tz)
+        resolved = AttendanceService.resolve_checkin_work_date(self.emp, now_ts=ts_mon)
+        self.assertEqual(resolved, date(2026, 12, 6))
+
+        rec = AttendanceService.check_in(employee=self.emp, actor=self.emp_user, timestamp=ts_mon)
+        self.assertEqual(rec.work_date, date(2026, 12, 6))
+        self.assertEqual(rec.status, 'late')
+        self.assertEqual(rec.late_minutes, 150)
+
+    def test_hr_settings_persists_attendance_timing_and_grace_controls(self):
+        """Admin can control full-duration meeting, shift window, grace, and late-calc mode from /settings/hr/."""
+        c_admin = Client()
+        c_admin.force_login(self.admin)
+
+        resp = c_admin.post(reverse('hr_settings'), {
+            'section': 'general',
+            'weekend_days': ['4', '5'],
+            'attendance_branch_validation_policy': 'assigned_branch_only',
+            'default_attendance_gps_tolerance_m': '150',
+            'max_advance_percentage_of_salary': '100.00',
+            'bracket_change_policy': 'prorated_mid_year',
+            'proration_rounding': '0.5',
+            'default_meeting_grace_minutes': '12',
+            'default_meeting_checkin_open_before_minutes': '20',
+            'meeting_allow_checkin_full_duration': 'on',
+            'default_meeting_checkin_close_after_minutes': '',
+            'default_meeting_location_mode': 'branch',
+            'default_meeting_reminder_minutes': '15',
+            'shift_enforce_checkin_window': 'on',
+            'shift_checkin_open_before_minutes': '45',
+            'late_minutes_calculation_mode': 'after_grace',
+            'working_period_start_day': '1',
+            'working_period_label_mode': 'end_month',
+            'auto_absence_grace_hours_after_shift': '2',
+        })
+        self.assertEqual(resp.status_code, 302)
+        cfg = HRSettings.get_settings()
+        self.assertTrue(cfg.meeting_allow_checkin_full_duration)
+        self.assertEqual(cfg.default_meeting_grace_minutes, 12)
+        self.assertEqual(cfg.default_meeting_checkin_open_before_minutes, 20)
+        self.assertTrue(cfg.shift_enforce_checkin_window)
+        self.assertEqual(cfg.shift_checkin_open_before_minutes, 45)
+        self.assertEqual(cfg.late_minutes_calculation_mode, 'after_grace')
+
+        # All 3 connected HR settings tabs render cleanly
+        for tab_name in ('general', 'schedules', 'penalties'):
+            r_tab = c_admin.get(reverse('hr_settings'), {'tab': tab_name})
+            self.assertEqual(r_tab.status_code, 200)

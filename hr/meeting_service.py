@@ -55,15 +55,21 @@ def _emit_meeting_notification(event_code: str, target_obj, actor, title: str, b
 
 class MeetingService:
     @classmethod
-    def get_window_bounds(cls, meeting: Meeting) -> Tuple[datetime, datetime, datetime, datetime]:
+    def get_window_bounds(cls, meeting: Meeting, hr_cfg: Optional[HRSettings] = None) -> Tuple[datetime, datetime, datetime, datetime]:
         """Returns aware (open_dt, start_dt, grace_dt, close_dt) in current timezone."""
+        if hr_cfg is None:
+            hr_cfg = HRSettings.get_settings()
         tz = timezone.get_current_timezone()
         start_dt = timezone.make_aware(datetime.combine(meeting.meeting_date, meeting.start_time), tz)
         end_dt = timezone.make_aware(datetime.combine(meeting.meeting_date, meeting.end_time), tz)
         open_dt = start_dt - timedelta(minutes=int(meeting.checkin_open_before_minutes or 0))
         grace_dt = start_dt + timedelta(minutes=int(meeting.grace_minutes or 0))
-        if meeting.checkin_close_after_minutes is not None:
-            close_dt = start_dt + timedelta(minutes=int(meeting.checkin_close_after_minutes))
+        if getattr(hr_cfg, 'meeting_allow_checkin_full_duration', True):
+            close_dt = end_dt
+        elif meeting.checkin_close_after_minutes is not None:
+            close_dt = min(end_dt, start_dt + timedelta(minutes=int(meeting.checkin_close_after_minutes)))
+        elif getattr(hr_cfg, 'default_meeting_checkin_close_after_minutes', None) is not None:
+            close_dt = min(end_dt, start_dt + timedelta(minutes=int(hr_cfg.default_meeting_checkin_close_after_minutes)))
         else:
             close_dt = end_dt
         return open_dt, start_dt, grace_dt, close_dt
@@ -468,7 +474,8 @@ class MeetingService:
         meetings never silently hide the attendance card.
         """
         now_ts = now_ts or timezone.now()
-        open_dt, start_dt, grace_dt, close_dt = cls.get_window_bounds(meeting)
+        hr_cfg = HRSettings.get_settings()
+        open_dt, start_dt, grace_dt, close_dt = cls.get_window_bounds(meeting, hr_cfg=hr_cfg)
         gps_cfg = cls.get_effective_gps_config(meeting)
         can_perm = has_perm_or_admin(user, 'hr:meetings/checkin')
         can_bypass = has_perm_or_admin(user, 'hr:attendance/bypass_gps')
@@ -484,6 +491,12 @@ class MeetingService:
             'start_dt': start_dt,
             'grace_dt': grace_dt,
             'close_dt': close_dt,
+            'grace_minutes': int(meeting.grace_minutes or 0),
+            'full_duration_enabled': bool(getattr(hr_cfg, 'meeting_allow_checkin_full_duration', True)),
+            'auto_penalties_enabled': bool(getattr(hr_cfg, 'auto_penalties_enabled', False)),
+            'expected_status': None,
+            'expected_late_minutes': 0,
+            'expected_penalty_preview': None,
             'gps_required': gps_cfg['gps_required'],
             'target_location_name': gps_cfg['target_location_name'],
             'allowed_radius_m': gps_cfg['allowed_radius_m'],
@@ -588,13 +601,53 @@ class MeetingService:
                 'reason_ar': f"انتهت نافذة تسجيل الحضور الساعة {close_local}. يرجى التواصل مع منظم الاجتماع.",
             }
 
+        close_str = timezone.localtime(close_dt).strftime('%H:%M')
+        grace_str = timezone.localtime(grace_dt).strftime('%H:%M')
+        from hr.attendance_service import AttendanceService
+        expected_late_min = AttendanceService.compute_late_minutes(
+            actual_dt=now_ts, start_dt=start_dt, grace_dt=grace_dt, hr_cfg=hr_cfg
+        )
+        if expected_late_min > 0:
+            from hr.penalty_service import PenaltyEvaluationService
+            pen_preview = PenaltyEvaluationService.preview_lateness_penalty(
+                employee=my_emp,
+                category='meeting_late',
+                eff_date=meeting.meeting_date,
+                late_minutes=expected_late_min,
+                hr_cfg=hr_cfg,
+            )
+            pen_txt = ''
+            if pen_preview:
+                if pen_preview['is_warning']:
+                    pen_txt = f" — قاعدة الجزاء: إنذار ({pen_preview['rule_name']})."
+                else:
+                    pen_txt = f" — الجزاء التلقائي المتوقع: {pen_preview['amount']:,.2f} ج.م ({pen_preview['rule_name']})."
+            return {
+                **base,
+                'state_code': 'ready',
+                'can_submit': True,
+                'button_visible': True,
+                'expected_status': 'late',
+                'expected_late_minutes': expected_late_min,
+                'expected_penalty_preview': pen_preview,
+                'status_label_ar': f'نافذة التسجيل مفتوحة (متأخر {expected_late_min} د)',
+                'reason_ar': (
+                    f"الاجتماع متاح للتسجيل حتى الساعة {close_str}. انتهت فترة السماح ({grace_str}) — "
+                    f"سيُسجَّل حضورك كـ (متأخر {expected_late_min} دقيقة){pen_txt}"
+                ),
+                'retry_eligible': True,
+            }
+
         return {
             **base,
             'state_code': 'ready',
             'can_submit': True,
             'button_visible': True,
-            'status_label_ar': 'نافذة التسجيل مفتوحة الآن',
-            'reason_ar': f"مفتوحة حتى الساعة {timezone.localtime(close_dt).strftime('%H:%M')} (فترة السماح حتى {timezone.localtime(grace_dt).strftime('%H:%M')}).",
+            'expected_status': 'present',
+            'expected_late_minutes': 0,
+            'expected_penalty_preview': None,
+            'status_label_ar': 'نافذة التسجيل مفتوحة الآن (داخل فترة السماح)',
+            'reason_ar': f"التسجيل متاح طوال الاجتماع حتى {close_str} — الحضور قبل {grace_str} يُسجَّل (حاضر في الموعد) بدون جزاء.",
             'retry_eligible': True,
         }
 
@@ -776,7 +829,8 @@ class MeetingService:
             raise ValidationError(f"تم تعديل حالة حضورك يدوياً إلى غائب ({att.override_reason or 'بقرار إداري'}).")
 
         now_ts = timestamp or timezone.now()
-        open_dt, start_dt, grace_dt, close_dt = cls.get_window_bounds(mtg)
+        hr_cfg = HRSettings.get_settings()
+        open_dt, start_dt, grace_dt, close_dt = cls.get_window_bounds(mtg, hr_cfg=hr_cfg)
 
         if now_ts < open_dt:
             raise ValidationError(
@@ -786,7 +840,6 @@ class MeetingService:
             raise ValidationError("انتهت نافذة تسجيل الحضور لهذا الاجتماع. يرجى التواصل مع منظم الاجتماع.")
 
         # GPS validation according to meeting.location_mode (reusing accuracy + hr:attendance/bypass_gps)
-        hr_cfg = HRSettings.get_settings()
         lat_d, lng_d, dist_m, acc_val = (None, None, None, parse_optional_accuracy(accuracy_m))
         ver_status = 'unverified'
         integrity = {'status': 'undetermined', 'signals': []}
@@ -859,13 +912,17 @@ class MeetingService:
         else:
             ver_status = 'exempt'
 
-        # Exact boundary rule: <= grace_dt is 'present', > grace_dt is 'late'
-        if now_ts <= grace_dt:
+        # Exact boundary rule: <= grace_dt is 'present', > grace_dt is 'late' (calc mode from HRSettings)
+        from hr.attendance_service import AttendanceService
+        late_min = AttendanceService.compute_late_minutes(
+            actual_dt=now_ts, start_dt=start_dt, grace_dt=grace_dt, hr_cfg=hr_cfg
+        )
+        if late_min <= 0:
             att.status = 'present'
             att.late_minutes = 0
         else:
             att.status = 'late'
-            att.late_minutes = max(1, int(math.ceil((now_ts - start_dt).total_seconds() / 60.0)))
+            att.late_minutes = late_min
 
         att.checked_in_at = now_ts
         att.latitude = lat_d

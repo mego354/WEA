@@ -48,8 +48,17 @@
           {% if shift_state.is_overnight_open %}
           <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">وردية ليلية مفتوحة ({{ my_today.work_date|date:'Y-m-d' }})</span>
           {% endif %}
+          {% if shift_state.action_type == 'in' and shift_state.expected_status == 'present' %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">داخل فترة السماح — حضور منتظم</span>
+          {% elif shift_state.action_type == 'in' and shift_state.expected_status == 'late' %}
+          <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-800 border border-amber-200">متأخر ({{ shift_state.expected_late_minutes }} دقيقة)</span>
+          {% endif %}
         </div>
         <div class="text-xs text-slate-500">
+          {% if shift_state.schedule %}
+            الوردية: <strong class="font-mono" dir="ltr">{{ shift_state.schedule.start_time|time:'H:i' }} — {{ shift_state.schedule.end_time|time:'H:i' }}</strong>
+            (سماح: <strong>{{ shift_state.grace_minutes }} د</strong>) &bull;
+          {% endif %}
           وضع GPS: <strong>{{ my_emp.get_attendance_gps_mode_display }}</strong> &bull;
           {% if my_today %}
             الحضور: <strong class="font-mono">{{ my_today.check_in_at|date:'H:i'|default:'-' }}</strong> &bull;
@@ -62,20 +71,24 @@
       </div>
       <div class="flex flex-wrap gap-2 w-full sm:w-auto">
         {% if shift_state.action_type == 'in' %}
-        <button type="button" onclick="performGpsPunch('in')" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold min-h-[48px]">
+        <button type="button" onclick="performGpsPunch('in')" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-6 py-3 rounded-xl {% if shift_state.expected_status == 'late' %}bg-amber-600 hover:bg-amber-700{% else %}bg-emerald-600 hover:bg-emerald-700{% endif %} text-white text-sm font-bold min-h-[48px]">
           <span class="material-symbols-outlined text-lg">my_location</span> تسجيل حضور
         </button>
         {% elif shift_state.action_type == 'out' %}
         <button type="button" onclick="performGpsPunch('out')" class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-6 py-3 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-sm font-bold min-h-[48px]">
           <span class="material-symbols-outlined text-lg">logout</span> تسجيل انصراف
         </button>
+        {% elif shift_state.state_code == 'before_window' or shift_state.state_code == 'window_closed' %}
+        <button type="button" disabled class="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 px-5 py-3 rounded-xl bg-slate-100 text-slate-500 border border-slate-200 text-xs font-bold min-h-[48px] cursor-not-allowed">
+          <span class="material-symbols-outlined text-base">schedule</span> {{ shift_state.status_label_ar }}
+        </button>
         {% else %}
         <span class="px-3 py-2 rounded-xl {% if shift_state.state_code == 'on_approved_leave' or shift_state.state_code == 'employment_ended' %}bg-amber-50 text-amber-800 border border-amber-200{% else %}bg-emerald-50 text-emerald-700{% endif %} text-xs font-bold">{{ shift_state.status_label_ar }}</span>
         {% endif %}
       </div>
     </div>
-    {% if not shift_state.can_submit and shift_state.reason_ar %}
-    <div class="p-2.5 rounded-xl bg-amber-50/80 border border-amber-200 text-amber-900 text-xs font-semibold">{{ shift_state.reason_ar }}</div>
+    {% if shift_state.reason_ar %}
+    <div class="p-2.5 rounded-xl {% if not shift_state.can_submit or shift_state.expected_status == 'late' %}bg-amber-50/80 border border-amber-200 text-amber-900{% else %}bg-emerald-50/70 border border-emerald-200 text-emerald-900{% endif %} text-xs font-semibold">{{ shift_state.reason_ar }}</div>
     {% endif %}
     {% if shift_state.can_submit and shift_state.gps_required %}
       {% url 'hr_attendance_gps_preview' as shift_gps_preview_url %}
