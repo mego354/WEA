@@ -1,0 +1,105 @@
+# ==============================================================================
+# Standalone Commercial ERP/CRM — Docker Compose Stack
+# Independent single-company deployment: App (Gunicorn) + MariaDB 10.11 + Nginx + Cron
+# Compatible with both MySQL 8.0+ and MariaDB 10.6+
+# ==============================================================================
+
+services:
+  db:
+    image: mariadb:10.11
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: ${DB_NAME:-erp_company_db}
+      MARIADB_USER: ${DB_USER:-erp_app_user}
+      MARIADB_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD must be set in .env}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD:-${DB_PASSWORD}}
+      TZ: ${TIME_ZONE:-Africa/Cairo}
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --sql-mode=STRICT_TRANS_TABLES,NO_ENGINE_SUBSTITUTION
+    volumes:
+      - db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "healthcheck.sh --connect --innodb_initialized || mysqladmin ping -h 127.0.0.1 -u$$MARIADB_USER -p$$MARIADB_PASSWORD"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    profiles: ["redis"]
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      STATIC_ROOT: /app/staticfiles
+      MEDIA_ROOT: /app/media
+      DB_BACKUP_DIR: /app/backups/db
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - static_data:/app/staticfiles
+      - media_data:/app/media
+      - backup_data:/app/backups/db
+    expose:
+      - "8000"
+
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    depends_on:
+      app:
+        condition: service_healthy
+    ports:
+      - "${HTTP_PORT:-80}:80"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      - static_data:/var/www/static:ro
+      - media_data:/var/www/media:ro
+
+  cron:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - .env
+    environment:
+      DB_HOST: db
+      DB_PORT: "3306"
+      MEDIA_ROOT: /app/media
+      DB_BACKUP_DIR: /app/backups/db
+    depends_on:
+      db:
+        condition: service_healthy
+    volumes:
+      - media_data:/app/media
+      - backup_data:/app/backups/db
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >
+        while true; do
+          python manage.py hr_detect_absences || true;
+          python manage.py finalize_meeting_attendance || true;
+          if [ "${ENABLE_PUSH_NOTIFICATIONS:-False}" = "True" ]; then
+            python manage.py process_push_queue --max-batches 5 || true;
+          fi;
+          sleep 300;
+        done
+
+volumes:
+  db_data:
+  static_data:
+  media_data:
+  backup_data:

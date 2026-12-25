@@ -293,8 +293,9 @@ def _serve_protected_attachment(request, attachment_id, *, as_download=False):
 
     record_r2_operation(class_b_ops=1)
 
-    if getattr(settings, 'R2_ENABLED', False):
-        # Redirect to short-lived presigned R2 URL for both view and download (zero WSGI RAM buffering)
+    storage_mode = str(getattr(settings, 'MEDIA_STORAGE_MODE', 'local_dev') or '').lower()
+    if getattr(settings, 'R2_ENABLED', False) and storage_mode in ('r2', 'r2_strict', 's3'):
+        # Redirect to short-lived presigned R2/S3 URL for both view and download (zero WSGI RAM buffering)
         try:
             signed_url = default_storage.url(
                 key,
@@ -311,11 +312,25 @@ def _serve_protected_attachment(request, attachment_id, *, as_download=False):
             )
 
     from urllib.parse import quote
-    f = default_storage.open(key, 'rb')
-    resp = FileResponse(f, content_type=att.mime_type or 'application/octet-stream')
     disp = 'attachment' if as_download else 'inline'
     safe_name = (att.original_filename or 'attachment').replace('"', '').replace('\r', '').replace('\n', '')
-    resp['Content-Disposition'] = f'{disp}; filename="{safe_name}"; filename*=UTF-8\'\'{quote(safe_name)}'
+    content_type = att.mime_type or 'application/octet-stream'
+    content_disposition = f'{disp}; filename="{safe_name}"; filename*=UTF-8\'\'{quote(safe_name)}'
+
+    nginx_prefix = str(getattr(settings, 'NGINX_INTERNAL_MEDIA_PREFIX', '') or '').strip().rstrip('/')
+    if nginx_prefix:
+        normalized_key = key.lstrip('/').replace('\\', '/')
+        if '..' in normalized_key.split('/'):
+            raise Http404("مسار ملف غير صالح.")
+        resp = HttpResponse(content_type=content_type)
+        resp['X-Accel-Redirect'] = f"{nginx_prefix}/{quote(normalized_key, safe='/')}"
+        resp['Content-Disposition'] = content_disposition
+        resp['X-Content-Type-Options'] = 'nosniff'
+        return resp
+
+    f = default_storage.open(key, 'rb')
+    resp = FileResponse(f, content_type=content_type)
+    resp['Content-Disposition'] = content_disposition
     resp['X-Content-Type-Options'] = 'nosniff'
     return resp
 

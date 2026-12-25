@@ -188,6 +188,13 @@ class HRSettings(models.Model):
         verbose_name="تقريب الرصيد النسبي للإجازات"
     )
 
+    # Configurable National ID / Identity validation regex (blank = accept any non-empty ID for international staff)
+    national_id_regex = models.CharField(
+        max_length=120,
+        blank=True,
+        default=r'^[23]\d{13}$',
+        verbose_name="نمط التحقق من الرقم القومي / الهوية (Regex)",
+    )
     # Attendance GPS & Exception Defaults
     attendance_gps_verification_enabled = models.BooleanField(
         default=False, verbose_name="تفعيل التحقق الجغرافي GPS للحضور والانصراف"
@@ -409,7 +416,7 @@ class Employee(models.Model):
     # Basic Information
     full_name = models.CharField(max_length=200, verbose_name="الاسم الكامل")
     full_name_en = models.CharField(max_length=200, blank=True, default='', verbose_name="الاسم بالإنجليزية")
-    national_id = models.CharField(max_length=14, blank=True, default='', db_index=True, verbose_name="الرقم القومي")
+    national_id = models.CharField(max_length=32, blank=True, default='', db_index=True, verbose_name="الرقم القومي / الهوية")
     mobile = models.CharField(max_length=30, blank=True, default='', verbose_name="رقم الموبايل")
     address = models.TextField(blank=True, default='', verbose_name="العنوان")
     date_of_birth = models.DateField(null=True, blank=True, verbose_name="تاريخ الميلاد")
@@ -515,8 +522,21 @@ class Employee(models.Model):
         super().clean()
         nid = (self.national_id or '').strip()
         if nid:
-            if not EGYPT_NID_RE.match(nid):
-                raise ValidationError({'national_id': "الرقم القومي المصري يجب أن يتكون من 14 رقماً ويبدأ بـ 2 أو 3."})
+            try:
+                hr_cfg = HRSettings.objects.filter(id=1).first()
+                nid_pattern = (hr_cfg.national_id_regex if hr_cfg is not None else r'^[23]\d{13}$') or ''
+            except Exception:
+                nid_pattern = r'^[23]\d{13}$'
+            nid_pattern = nid_pattern.strip()
+            if nid_pattern:
+                try:
+                    compiled_re = re.compile(nid_pattern)
+                except re.error:
+                    compiled_re = EGYPT_NID_RE
+                if not compiled_re.match(nid):
+                    if nid_pattern in (r'^[23]\d{13}$', r'^\d{14}$'):
+                        raise ValidationError({'national_id': "الرقم القومي المصري يجب أن يتكون من 14 رقماً ويبدأ بـ 2 أو 3."})
+                    raise ValidationError({'national_id': "صيغة رقم الهوية / الرقم القومي غير مطابقة للنمط المعتمد في إعدادات الموارد البشرية."})
             dup_qs = Employee.objects.filter(national_id=nid)
             if self.pk:
                 dup_qs = dup_qs.exclude(pk=self.pk)

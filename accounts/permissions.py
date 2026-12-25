@@ -43,6 +43,9 @@ def has_explicit_role_permission(user, perm_codename: str) -> bool:
         return False
     if isinstance(perm_codename, (list, tuple, set)):
         return any(has_explicit_role_permission(user, p) for p in perm_codename)
+    from master_data.module_registry import is_module_enabled, resolve_module_for_permission
+    if not is_module_enabled(resolve_module_for_permission(perm_codename)):
+        return False
     if hasattr(user, '_has_explicit_role_permission'):
         return user._has_explicit_role_permission(perm_codename)
     return False
@@ -52,6 +55,8 @@ def has_perm_or_admin(user, perm_codename: str) -> bool:
     """
     Checks if a user has a specific permission codename,
     with SuperAdmin automatic override and module inheritance.
+    Module entitlements (`is_module_enabled`) are ALWAYS enforced first — even for
+    SuperAdmin/superuser — so disabled commercial modules are strictly inaccessible.
     Permissions in EXPLICIT_ROLE_ONLY_PERMISSIONS are NEVER auto-bypassed
     for SuperAdmin/superuser and are always resolved strictly via Role Settings.
     """
@@ -59,6 +64,10 @@ def has_perm_or_admin(user, perm_codename: str) -> bool:
         return False
     if isinstance(perm_codename, (list, tuple, set)):
         return any(has_perm_or_admin(user, p) for p in perm_codename)
+
+    from master_data.module_registry import is_module_enabled, resolve_module_for_permission
+    if not is_module_enabled(resolve_module_for_permission(perm_codename)):
+        return False
 
     from accounts.permission_registry import EXPLICIT_ROLE_ONLY_PERMISSIONS
     if perm_codename in EXPLICIT_ROLE_ONLY_PERMISSIONS:
@@ -106,9 +115,13 @@ def has_perm_or_admin(user, perm_codename: str) -> bool:
 def can_user_access_module(user, module_key: str) -> bool:
     """
     Checks if a user has access to a top-level module (e.g. 'purchases', 'sales').
-    Strictly enforced via Role module root permission (e.g. 'module:sales')
-    plus enabled system settings flags.
+    Enforces server-side Module Entitlements FIRST (even for SuperAdmin), then
+    Role module root permission (e.g. 'module:sales') plus enabled system settings flags.
     """
+    from master_data.module_registry import is_module_enabled
+    if not is_module_enabled(module_key):
+        return False
+
     if has_perm_or_admin(user, f"module:{module_key}"):
         return True
 
@@ -336,11 +349,11 @@ def is_representative(user) -> bool:
         return True
     name_l = (role.name or '').lower()
     disp_l = (role.display_name or '').lower()
-    return name_l in ['rep', 'medical_rep'] or 'rep' in name_l or 'مندوب' in disp_l
+    return 'rep' in name_l or 'مندوب' in disp_l
 
 
 def is_rep(user) -> bool:
-    """Returns True specifically if user is a standard sales representative ('rep')."""
+    """Returns True if user holds a field/sales representative role (`role.is_rep`)."""
     if not user or not user.is_authenticated or not user.is_active:
         return False
     if user.is_superuser or getattr(user, 'is_super_admin', False):
@@ -349,11 +362,16 @@ def is_rep(user) -> bool:
     if not role or not role.is_active:
         return False
     name_l = (role.name or '').lower()
-    return name_l == 'rep' or (getattr(role, 'is_rep', False) and name_l != 'medical_rep')
+    if getattr(role, 'is_rep', False):
+        return name_l != 'medical_rep'
+    return name_l == 'rep'
 
 
 def is_medical_rep(user) -> bool:
-    """Returns True specifically if user is a medical representative ('medical_rep')."""
+    """
+    Backward-compatible helper for detailing-only rep roles (legacy `medical_rep`
+    or `is_rep=True` roles without commercial sales order creation permission).
+    """
     if not user or not user.is_authenticated or not user.is_active:
         return False
     if user.is_superuser or getattr(user, 'is_super_admin', False):
@@ -361,8 +379,9 @@ def is_medical_rep(user) -> bool:
     role = getattr(user, 'role', None)
     if not role or not role.is_active:
         return False
-    name_l = (role.name or '').lower()
-    return name_l == 'medical_rep'
+    if (role.name or '').lower() == 'medical_rep':
+        return True
+    return bool(getattr(role, 'is_rep', False) and not getattr(role, 'is_sales_team', False))
 
 
 def is_manager_eligible_for_user(manager, target_user) -> bool:

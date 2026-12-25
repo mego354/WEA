@@ -1342,7 +1342,8 @@ class VisitWorkflowsAndPermissionsComprehensiveTestCase(TestCase):
         self.tmpl_coaching = VisitTemplate.objects.create(
             name='coaching_visit',
             display_name_ar='زيارة مرافقة وتدريب',
-                        active=True
+            enable_product_detailing=False,
+            active=True
         )
 
     # -------------------------------------------------------------------------

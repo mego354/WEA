@@ -232,19 +232,10 @@ class VisitTemplate(models.Model):
 
         contact_type = _canon_key(getattr(contact, 'account_type', ''))
         if not contact_type:
-            name_l = (getattr(contact, 'name', '') or '').lower()
-            if getattr(contact, 'specialty', None) or any(d in name_l for d in ['د.', 'دكتور', 'طبيب', 'dr.', 'dr ']):
-                contact_type = 'clinic'
-            elif any(p in name_l for p in ['صيدلية', 'صيدليه', 'pharmacy']):
-                contact_type = 'pharmacy'
-            elif any(h in name_l for h in ['مستشفى', 'hospital']):
-                contact_type = 'hospital'
-            elif any(s in name_l for s in ['مخزن', 'store']):
-                contact_type = 'drug store'
-            elif any(c in name_l for c in ['مركز', 'عيادة', 'clinic']):
-                contact_type = 'clinic'
-            else:
+            cust_cat = _canon_key(getattr(contact, 'customer_category', ''))
+            if cust_cat and cust_cat in allowed:
                 return True
+            return True
 
         if contact_type in allowed:
             return True
@@ -279,42 +270,10 @@ class VisitTemplate(models.Model):
 
     def is_product_detailing_supported(self):
         """
-        Business Rule (Requirement 8):
-        The 'المنتجات المشروحة' field or section must appear only in these visit templates:
-        1. single visit — doctor/DR visit
-        2. single visit — pharmacy visit
-        3. healthy day
+        Product detailing support is strictly data-driven via the template's
+        `enable_product_detailing` flag (no hardcoded pharma template-name heuristics).
         """
-        norm_name = (self.name or '').strip().lower()
-        norm_ar = (self.display_name_ar or '').strip().lower()
-        norm_en = (self.display_name_en or '').strip().lower()
-
-        # Doctor / DR single visit
-        is_dr_single = (
-            ('single' in norm_name or 'فردية' in norm_ar) and 
-            ('dr' in norm_name or 'dr' in norm_en or 'doctor' in norm_name or 'طبيب' in norm_ar)
-        ) or norm_name in ['single_visit_dr', 'single visit (dr)', 'single_visit_doctor']
-
-        # Pharmacy single visit
-        is_pharm_single = (
-            ('single' in norm_name or 'فردية' in norm_ar) and 
-            ('pharmacy' in norm_name or 'pharmacy' in norm_en or 'صيدلية' in norm_ar)
-        ) or norm_name in ['single_visit_pharmacy', 'single visit (pharmacy)']
-
-        # Healthy day
-        is_healthy_day = (
-            'healthy' in norm_name or 'healthy' in norm_en or 'صحي' in norm_ar
-        ) or norm_name in ['healthy_day', 'healthy day']
-
-        # Explicit exclusion: Coaching visits are NOT single visits
-        if 'coach' in norm_name or 'تدريب' in norm_ar or 'مزدوج' in norm_ar or 'مرافقة' in norm_ar or 'coaching' in norm_en:
-            return False
-
-        # Explicit exclusion: Store & Distributor visits
-        if 'store' in norm_name or 'distributor' in norm_name or 'مخزن' in norm_ar or 'موزع' in norm_ar:
-            return False
-
-        return bool(is_dr_single or is_pharm_single or is_healthy_day)
+        return bool(self.enable_product_detailing)
 
     @property
     def supports_product_detailing(self):

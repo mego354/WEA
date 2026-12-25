@@ -194,7 +194,8 @@
             </div>
 
             <!-- Conditional Customer Fields -->
-            <div id="customer-fields-container" class="grid grid-cols-1 md:grid-cols-3 gap-5 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200 {% if not contact.is_customer %}hidden{% endif %}">
+            <div id="customer-fields-container" class="grid grid-cols-1 {% if company.enable_pharma_fields %}md:grid-cols-3{% else %}md:grid-cols-1{% endif %} gap-5 mb-5 p-4 rounded-xl bg-slate-50 border border-slate-200 {% if not contact.is_customer %}hidden{% endif %}">
+                {% if company.enable_pharma_fields %}
                 <!-- تصنيف العميل -->
                 <div>
                     <label class="custom-input-label">تصنيف العميل</label>
@@ -222,6 +223,7 @@
                         {% endfor %}
                     </select>
                 </div>
+                {% endif %}
 
                 <!-- نوع الاكونت -->
                 <div>
@@ -606,7 +608,8 @@
                 </div>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-5 mb-5">
+            <div class="grid grid-cols-1 {% if company.enable_pharma_fields %}md:grid-cols-3{% else %}md:grid-cols-2{% endif %} gap-5 mb-5">
+                {% if company.enable_pharma_fields %}
                 <div>
                     <label class="custom-input-label">KOL</label>
                     <select name="is_kol" class="mat-like-select">
@@ -614,6 +617,7 @@
                         <option value="نعم" {% if contact.is_kol %}selected{% endif %}>نعم</option>
                     </select>
                 </div>
+                {% endif %}
                 <div>
                     <label class="custom-input-label">حد الائتمان ({{ currency_symbol }})</label>
                     <input type="number" step="0.01" name="credit_limit" value="{{ contact.credit_limit|unlocalize }}" class="mat-like-input font-mono">

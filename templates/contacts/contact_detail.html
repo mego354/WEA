@@ -164,12 +164,12 @@
 
                         <!-- Customer Specific Badges -->
                         {% if contact.is_customer %}
-                            {% if contact.customer_category %}
+                            {% if company.enable_pharma_fields and contact.customer_category %}
                             <span class="erp-chip font-bold">
                                 {{ contact.customer_category }}
                             </span>
                             {% endif %}
-                            {% if contact.specialty %}
+                            {% if company.enable_pharma_fields and contact.specialty %}
                             <span class="erp-chip">
                                 {{ contact.specialty }}
                             </span>
@@ -424,6 +424,7 @@
                         <a href="{% url 'contact_edit' contact.id %}" class="erp-detail-action-link">اختر...</a>
                         {% endif %}
                     </div>
+                    {% if company.enable_pharma_fields %}
                     <!-- KOL -->
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">KOL</span>
@@ -433,6 +434,7 @@
                         <a href="{% url 'contact_edit' contact.id %}" class="erp-detail-action-link">اختر...</a>
                         {% endif %}
                     </div>
+                    {% endif %}
                     <!-- GPS Coordinates & Location -->
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">الموقع الجغرافي (GPS)</span>

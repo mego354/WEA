@@ -73,11 +73,16 @@ def ensure_representative_resources(user, create_warehouse=None, create_treasury
     if not is_representative(user):
         return None, None, False, False
 
+    from master_data.module_registry import is_module_enabled
     settings = SettingsService.get_user_settings()
     if create_warehouse is None:
         create_warehouse = settings.auto_create_rep_warehouse
     if create_treasury is None:
         create_treasury = settings.auto_create_rep_treasury
+    if not is_module_enabled('inventory'):
+        create_warehouse = False
+    if not is_module_enabled('treasury'):
+        create_treasury = False
 
     wh = None
     created_wh = False

@@ -19,12 +19,15 @@ def company_context(request):
     brand_initials = profile.get_brand_initials() if profile else 'ERP'
     currency_symbol = (getattr(profile, 'currency_symbol', '') or '').strip() or DEFAULT_CURRENCY_SYMBOL
     currency_code = (getattr(profile, 'currency', '') or '').strip() or DEFAULT_CURRENCY_CODE
+    from .module_registry import get_enabled_modules
+    enabled_modules = get_enabled_modules(request=request)
     return {
         'company': profile,
         'brand_palette': brand_palette,
         'brand_initials': brand_initials,
         'currency_symbol': currency_symbol,
         'currency_code': currency_code,
+        'enabled_modules': enabled_modules,
         'google_maps_api_key': getattr(settings, 'GOOGLE_MAPS_API_KEY', '') if is_auth else '',
     }
 

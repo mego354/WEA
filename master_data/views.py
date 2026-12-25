@@ -227,16 +227,19 @@ def _build_reps_sunburst(amount_field='current_balance', user=None, base_qs=None
 
 def _get_dashboard_visible_modules(user):
     from accounts.permissions import has_perm_or_admin
+    from master_data.module_registry import is_module_enabled
     mods = []
-    if has_perm_or_admin(user, ['sales:orders/list', 'sales:orders/view', 'sales:collections/list']):
+    if is_module_enabled('sales') and has_perm_or_admin(user, ['sales:orders/list', 'sales:orders/view', 'sales:collections/list']):
         mods.append('sales')
-    if has_perm_or_admin(user, ['activities:visits/list', 'activities:visits/view']):
+    if is_module_enabled('activities') and has_perm_or_admin(user, ['activities:visits/list', 'activities:visits/view']):
         mods.append('activities')
-    if has_perm_or_admin(user, ['purchases:orders/list', 'purchases:orders/view']):
+    if is_module_enabled('purchases') and has_perm_or_admin(user, ['purchases:orders/list', 'purchases:orders/view']):
         mods.append('purchases')
-    if has_perm_or_admin(user, ['contacts:contacts/list', 'contacts:contacts/view']):
+    if is_module_enabled('contacts') and has_perm_or_admin(user, ['contacts:contacts/list', 'contacts:contacts/view']):
         mods.append('contacts')
-    return mods or ['contacts']
+    if is_module_enabled('hr') and has_perm_or_admin(user, ['hr:employees/list', 'hr:employees/view']):
+        mods.append('hr')
+    return mods or (['contacts'] if is_module_enabled('contacts') else ['accounts'])
 
 
 def _get_dashboard_scoped_geo_querysets(user):
@@ -336,12 +339,18 @@ def home_view(request):
     can_view_activities = has_perm_or_admin(user, ['activities:visits/list', 'activities:visits/view'])
 
     # Scope-governed representative selection
+    from master_data.module_registry import is_module_enabled
     eligible_reps = []
     selected_rep = None
     if can_select_team_reps:
         if is_super:
+            rep_q = Q(role__is_rep=True)
+            if is_module_enabled('inventory'):
+                rep_q |= Q(assigned_warehouses__isnull=False)
+            if is_module_enabled('treasury'):
+                rep_q |= Q(assigned_vaults__isnull=False)
             eligible_reps = list(UserModel.objects.filter(is_active=True).filter(
-                Q(role__is_rep=True) | Q(assigned_warehouses__isnull=False) | Q(assigned_vaults__isnull=False)
+                rep_q
             ).distinct().select_related('role').order_by('name'))
         else:
             eligible_reps = list(ScopeResolutionService.get_user_managed_subordinates(user, 'sales').filter(
@@ -804,6 +813,7 @@ def branding_settings_view(request):
                 'primary_color': request.POST.get('primary_color', ''),
                 'export_prefix': request.POST.get('export_prefix', ''),
                 'login_domain_suffix': request.POST.get('login_domain_suffix', ''),
+                'enable_pharma_fields': request.POST.get('enable_pharma_fields') in ('1', 'on', 'true', 'True'),
                 'default_branch_id': request.POST.get('default_branch_id', ''),
                 'default_branch_address': request.POST.get('default_branch_address', ''),
                 'default_branch_lat': request.POST.get('default_branch_lat', ''),
@@ -1343,14 +1353,19 @@ def geocoding_search_api(request):
     # 1. Try Google Maps Geocoding if key configured
     if google_key:
         try:
-            params = urllib.parse.urlencode({
-                'address': f"{query}, Egypt",
-                'components': 'country:EG',
+            from master_data.formatting import get_company_profile_safe
+            _prof_g = get_company_profile_safe()
+            _cc_g = (getattr(_prof_g, 'country_code', '') or 'EG').strip().upper()
+            g_params = {
+                'address': query,
                 'key': google_key,
-                'language': 'ar'
-            })
+                'language': 'ar',
+            }
+            if _cc_g:
+                g_params['components'] = f'country:{_cc_g}'
+            params = urllib.parse.urlencode(g_params)
             url = f"https://maps.googleapis.com/maps/api/geocode/json?{params}"
-            req = urllib.request.Request(url, headers={'User-Agent': 'WEAPharma-ERP/1.0'})
+            req = urllib.request.Request(url, headers={'User-Agent': 'ERP-Core-Geocoder/1.0'})
             with urllib.request.urlopen(req, timeout=2.5) as response:
                 data = json.loads(response.read().decode('utf-8'))
                 if data.get('status') == 'OK' and data.get('results'):
@@ -1370,23 +1385,28 @@ def geocoding_search_api(request):
         except Exception:
             pass  # Fallback to OSM
 
-    # 2. Fallback to OpenStreetMap Nominatim with strict Egyptian parameters
+    # 2. Fallback to OpenStreetMap Nominatim scoped to CompanyProfile.country_code
     try:
-        # Egypt viewbox: 24.7 (west), 31.7 (north), 36.9 (east), 22.0 (south)
-        params = urllib.parse.urlencode({
+        from master_data.formatting import get_company_profile_safe
+        prof = get_company_profile_safe()
+        cc = (getattr(prof, 'country_code', '') or 'eg').strip().lower()
+        nom_params = {
             'q': query,
             'format': 'json',
             'limit': 8,
-            'countrycodes': 'eg',
-            'viewbox': '24.7,31.7,36.9,22.0',
-            'bounded': '0',
             'addressdetails': '1',
-            'accept-language': 'ar,en'
-        })
+            'accept-language': 'ar,en',
+        }
+        if cc:
+            nom_params['countrycodes'] = cc
+        if cc == 'eg':
+            nom_params['viewbox'] = '24.7,31.7,36.9,22.0'
+            nom_params['bounded'] = '0'
+        params = urllib.parse.urlencode(nom_params)
         url = f"https://nominatim.openstreetmap.org/search?{params}"
         req = urllib.request.Request(
             url,
-            headers={'User-Agent': 'WEAPharma-ERP/1.0 (contact: admin@weapharma.com)'}
+            headers={'User-Agent': 'ERP-Core-Geocoder/1.0'}
         )
         with urllib.request.urlopen(req, timeout=2.5) as response:
             data = json.loads(response.read().decode('utf-8'))
@@ -1412,7 +1432,7 @@ def geocoding_search_api(request):
             'lang': 'default'
         })
         url = f"https://photon.komoot.io/api/?{params}"
-        req = urllib.request.Request(url, headers={'User-Agent': 'WEAPharma-ERP/1.0'})
+        req = urllib.request.Request(url, headers={'User-Agent': 'ERP-Core-Geocoder/1.0'})
         with urllib.request.urlopen(req, timeout=2.5) as response:
             p_data = json.loads(response.read().decode('utf-8'))
             features = p_data.get('features', [])
@@ -1543,41 +1563,50 @@ def geocoding_reverse_api(request):
         try:
             params = urllib.parse.urlencode({'latlng': f"{lat},{lng}", 'key': google_key, 'language': 'ar'})
             url = f"https://maps.googleapis.com/maps/api/geocode/json?{params}"
-            req = urllib.request.Request(url, headers={'User-Agent': 'WEAPharma-ERP/1.0'})
+            req = urllib.request.Request(url, headers={'User-Agent': 'ERP-Core-Geocoder/1.0'})
             with urllib.request.urlopen(req, timeout=5) as response:
                 data = json.loads(response.read().decode('utf-8'))
                 if data.get('status') == 'OK' and data.get('results'):
                     first_res = data['results'][0]
-                    return JsonResponse({
+                    payload = {
                         'display_name': first_res.get('formatted_address', ''),
                         'address': {
                             'road': first_res.get('formatted_address', '').split(',')[0],
-                        }
-                    })
+                        },
+                    }
+                    cache.set(cache_key, payload, 86400)
+                    return JsonResponse(payload)
         except Exception:
             pass  # Fallback to OSM
 
-    # 2. Fallback to OpenStreetMap Nominatim with valid enterprise User-Agent
+    # 2. Fallback to OpenStreetMap Nominatim scoped to CompanyProfile.country_code
     try:
-        params = urllib.parse.urlencode({
+        from master_data.formatting import get_company_profile_safe
+        prof = get_company_profile_safe()
+        cc = (getattr(prof, 'country_code', '') or 'eg').strip().lower()
+        rev_params = {
             'lat': lat,
             'lon': lng,
             'format': 'json',
-            'countrycodes': 'eg',
             'addressdetails': '1',
-            'accept-language': 'ar,en'
-        })
+            'accept-language': 'ar,en',
+        }
+        if cc:
+            rev_params['countrycodes'] = cc
+        params = urllib.parse.urlencode(rev_params)
         url = f"https://nominatim.openstreetmap.org/reverse?{params}"
         req = urllib.request.Request(
             url,
-            headers={'User-Agent': 'WEAPharma-ERP/1.0 (contact: admin@weapharma.com)'}
+            headers={'User-Agent': 'ERP-Core-Geocoder/1.0'}
         )
         with urllib.request.urlopen(req, timeout=5) as response:
             data = json.loads(response.read().decode('utf-8'))
-            return JsonResponse({
+            payload = {
                 'display_name': data.get('display_name', ''),
-                'address': data.get('address', {})
-            })
+                'address': data.get('address', {}),
+            }
+            cache.set(cache_key, payload, 86400)
+            return JsonResponse(payload)
     except Exception:
         return JsonResponse({'display_name': '', 'address': {}})
 

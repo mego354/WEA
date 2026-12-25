@@ -44,7 +44,29 @@ def reports_hub(request):
     """
     Display active global report shortcuts (built-in + admin-created custom reports).
     """
-    active_defs = list(ReportDefinition.objects.filter(is_active=True).order_by('display_order', 'id'))
+    from master_data.module_registry import is_module_enabled
+    visit_sec_keys = {
+        'visit_kpis', 'planned_vs_unplanned', 'account_groups', 'daily_activity',
+        'coverage_list', 'visit_history', 'unsuccessful_visits', 'top_detailed_products',
+    }
+    sales_sec_keys = {'sales_and_returns', 'collections_summary', 'account_balance', 'credit_info'}
+
+    def _report_has_enabled_section(rdef):
+        secs = list(rdef.enabled_sections or [])
+        if not secs:
+            return True
+        for sk in secs:
+            if sk in visit_sec_keys and not is_module_enabled('activities'):
+                continue
+            if sk in sales_sec_keys and not is_module_enabled('sales'):
+                continue
+            return True
+        return False
+
+    active_defs = [
+        r for r in ReportDefinition.objects.filter(is_active=True).order_by('display_order', 'id')
+        if _report_has_enabled_section(r)
+    ]
     builtin_reports = [r for r in active_defs if r.is_builtin]
     custom_reports = [r for r in active_defs if not r.is_builtin]
 

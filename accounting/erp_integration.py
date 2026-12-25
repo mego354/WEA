@@ -23,6 +23,9 @@ def _q2(val) -> Decimal:
 
 
 def _auto_post_enabled(entry_date=None) -> bool:
+    from master_data.module_registry import is_module_enabled
+    if not is_module_enabled('accounting'):
+        return False
     return AccountingPostingService.should_auto_post_operational(entry_date=entry_date)
 
 

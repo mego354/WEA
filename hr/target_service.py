@@ -189,9 +189,10 @@ class TargetIncentiveService:
 
         # Two single-pass SQL aggregations scoped strictly by eligible HR employees' user_ids
         # (HR Managers with hr:targets/view do NOT need sales module view scope to calculate HR incentives)
+        from master_data.module_registry import is_module_enabled
         orders_map: Dict[int, Dict] = {}
         returns_map: Dict[int, Decimal] = {}
-        if user_ids:
+        if user_ids and is_module_enabled('sales'):
             so_qs = SalesOrder.objects.exclude(status__in=['cancelled', 'rejected']).filter(
                 order_date__gte=period_start,
                 order_date__lte=period_end,

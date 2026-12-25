@@ -304,6 +304,10 @@ class User(AbstractUser):
         if isinstance(perm_codename, (list, tuple, set)):
             return any(self.has_permission(p) for p in perm_codename)
 
+        from master_data.module_registry import is_module_enabled, resolve_module_for_permission
+        if not is_module_enabled(resolve_module_for_permission(perm_codename)):
+            return False
+
         # Normalize redundant alias codenames via single authoritative helper
         from .permission_registry import EXPLICIT_ROLE_ONLY_PERMISSIONS, normalize_permission_codename
         perm_codename = normalize_permission_codename(perm_codename)

@@ -130,6 +130,15 @@
                                placeholder="company.com (اتركه فارغاً لتسجيل الدخول بالبريد أو اسم المستخدم مباشرة)"
                                class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent">
                     </div>
+                    <div class="md:col-span-3 pt-2">
+                        <input type="hidden" name="enable_pharma_fields_present" value="1">
+                        <label class="inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
+                            <input type="checkbox" id="id_enable_pharma_fields" name="enable_pharma_fields" value="1"
+                                   {% if form_values %}{% if form_values.enable_pharma_fields %}checked{% endif %}{% elif profile.enable_pharma_fields %}checked{% endif %}
+                                   class="w-4 h-4 rounded text-brand-600 focus:ring-brand-500 border-slate-300">
+                            <span class="text-xs font-bold text-slate-700">تفعيل الحقول الطبية / الدوائية للعملاء (التخصص، KOL، تصنيف HH–LL)</span>
+                        </label>
+                    </div>
                 </div>
             </div>
 

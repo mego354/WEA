@@ -81,8 +81,55 @@ def _sanitize_label(label: str) -> str:
     return cleaned or 'manual'
 
 
+def is_mariadb_mysqldump(mysqldump_bin: str) -> bool:
+    """
+    Detect whether the `mysqldump` client binary is MariaDB (which does not support
+    MySQL's `--set-gtid-purged=OFF` option).
+    """
+    try:
+        res = subprocess.run(
+            [mysqldump_bin, '--version'],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            check=False,
+        )
+        version_text = f"{res.stdout or ''} {res.stderr or ''}".lower()
+        return 'mariadb' in version_text
+    except Exception:
+        return False
+
+
+def build_mysqldump_command(
+    mysqldump_bin: str,
+    db_cfg: dict[str, Any],
+    *,
+    is_mariadb: bool | None = None,
+) -> list[str]:
+    """Build portable mysqldump CLI args for both MySQL 8.0+ and MariaDB 10.6+."""
+    if is_mariadb is None:
+        is_mariadb = is_mariadb_mysqldump(mysqldump_bin)
+    cmd = [
+        mysqldump_bin,
+        '--single-transaction',
+        '--routines',
+        '--triggers',
+        '--hex-blob',
+        '--quick',
+        '--default-character-set=utf8mb4',
+        '-h', str(db_cfg.get('HOST') or '127.0.0.1'),
+        '-P', str(db_cfg.get('PORT') or '3306'),
+        '-u', str(db_cfg.get('USER') or ''),
+        str(db_cfg.get('NAME') or ''),
+    ]
+    if not is_mariadb:
+        # Avoid GTID warnings on MySQL servers without GTID privileges; omitted on MariaDB.
+        cmd.insert(1, '--set-gtid-purged=OFF')
+    return cmd
+
+
 def create_backup(label: str = 'manual', output_dir: str | Path | None = None) -> dict[str, Any]:
-    """Create a verified, consistent backup of the active database (MySQL or SQLite)."""
+    """Create a verified, consistent backup of the active database (MySQL/MariaDB or SQLite)."""
     bdir = get_backup_dir(output_dir)
     safe_label = _sanitize_label(label)
     ts = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
@@ -92,21 +139,7 @@ def create_backup(label: str = 'manual', output_dir: str | Path | None = None) -
     if vendor == 'mysql':
         mysqldump_bin = _resolve_binary('mysqldump')
         out_path = bdir / f"mysql_{safe_label}_{ts}.sql.gz"
-        cmd = [
-            mysqldump_bin,
-            '--single-transaction',
-            '--routines',
-            '--triggers',
-            '--hex-blob',
-            '--quick',
-            '--default-character-set=utf8mb4',
-            '-h', str(db_cfg.get('HOST') or '127.0.0.1'),
-            '-P', str(db_cfg.get('PORT') or '3306'),
-            '-u', str(db_cfg.get('USER') or ''),
-            str(db_cfg.get('NAME') or ''),
-        ]
-        # Avoid GTID warnings on servers without GTID privileges (e.g. PythonAnywhere)
-        cmd.insert(1, '--set-gtid-purged=OFF')
+        cmd = build_mysqldump_command(mysqldump_bin, db_cfg)
 
         child_env = os.environ.copy()
         if db_cfg.get('PASSWORD'):

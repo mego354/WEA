@@ -324,18 +324,21 @@ class EmployeeService:
         rep_vault_name = ''
         warehouse_stock_qty = Decimal('0.00')
         warehouse_name = ''
+        from master_data.module_registry import is_module_enabled
         if emp.user_id:
-            vault = Vault.objects.filter(assigned_user_id=emp.user_id, is_active=True).first()
-            if vault:
-                rep_vault_balance = vault.current_balance
-                rep_vault_name = vault.name
-            wh = Warehouse.objects.filter(assigned_user_id=emp.user_id, is_active=True).first()
-            if wh:
-                warehouse_name = wh.name
-                warehouse_stock_qty = (
-                    InventoryStock.objects.filter(warehouse=wh).aggregate(q=Sum('qty_on_hand'))['q']
-                    or Decimal('0.00')
-                )
+            if is_module_enabled('treasury'):
+                vault = Vault.objects.filter(assigned_user_id=emp.user_id, is_active=True).first()
+                if vault:
+                    rep_vault_balance = vault.current_balance
+                    rep_vault_name = vault.name
+            if is_module_enabled('inventory'):
+                wh = Warehouse.objects.filter(assigned_user_id=emp.user_id, is_active=True).first()
+                if wh:
+                    warehouse_name = wh.name
+                    warehouse_stock_qty = (
+                        InventoryStock.objects.filter(warehouse=wh).aggregate(q=Sum('qty_on_hand'))['q']
+                        or Decimal('0.00')
+                    )
         has_blockers = (
             open_advances > 0
             or rep_vault_balance != 0

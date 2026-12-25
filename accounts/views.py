@@ -985,8 +985,11 @@ def get_grouped_permissions():
             db_perms[c].name = reg['name'][:255]
             db_perms[c].save(update_fields=['name'])
 
+    from master_data.module_registry import is_module_enabled
     modules_tree = []
     for mod_key, mod_info in ERP_PERMISSIONS_CATALOG.items():
+        if not is_module_enabled(mod_key):
+            continue
         root_perm = db_perms.get(mod_info['root_perm'])
 
         pages_list = []
@@ -1239,8 +1242,11 @@ def _build_role_notification_context(role):
         for r in RoleNotificationRule.objects.filter(role=role).prefetch_related('specific_users'):
             existing[r.event_code] = r
 
+    from master_data.module_registry import is_module_enabled
     groups = []
     for grp in get_grouped_notification_events():
+        if not is_module_enabled(grp['code']):
+            continue
         rows = []
         for ev in grp['events']:
             rule = existing.get(ev['code'])

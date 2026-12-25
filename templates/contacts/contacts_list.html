@@ -304,7 +304,7 @@
 
                             <!-- Card Middle: Category, Specialty, Area -->
                             <div class="space-y-1.5 text-[11px] text-slate-600 border-t border-slate-100 pt-2.5 mb-2.5">
-                                {% if c.customer_category or c.specialty %}
+                                {% if company.enable_pharma_fields %}{% if c.customer_category or c.specialty %}
                                 <div class="flex items-center justify-between text-[11px]">
                                     <span class="text-slate-400">التصنيف/التخصص:</span>
                                     <span class="font-bold text-slate-700 truncate max-w-[130px]">
@@ -313,7 +313,7 @@
                                         {{ c.specialty|default:"" }}
                                     </span>
                                 </div>
-                                {% endif %}
+                                {% endif %}{% endif %}
 
                                 <div class="flex items-center justify-between text-[11px]">
                                     <span class="text-slate-400">المنطقة:</span>

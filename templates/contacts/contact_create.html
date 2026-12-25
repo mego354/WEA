@@ -272,7 +272,8 @@
                     <span class="material-symbols-outlined text-sm">badge</span>
                     <span>بيانات تصنيف العميل والحساب المالي</span>
                 </div>
-                <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div class="grid grid-cols-1 {% if company.enable_pharma_fields %}md:grid-cols-3{% else %}md:grid-cols-1{% endif %} gap-4">
+                    {% if company.enable_pharma_fields %}
                     <!-- تصنيف العميل* -->
                     <div>
                         <label class="custom-input-label" for="customer_category">
@@ -306,6 +307,7 @@
                             <span>هذا الحقل مطلوب</span>
                         </div>
                     </div>
+                    {% endif %}
 
                     <!-- نوع الاكونت* -->
                     <div>
@@ -580,6 +582,7 @@
                         <label class="custom-input-label" for="job_title">المسمي الوظيفي</label>
                         <input type="text" name="job_title" id="job_title" class="mat-like-input" placeholder="">
                     </div>
+                    {% if company.enable_pharma_fields %}
                     <div>
                         <label class="custom-input-label" for="is_kol">KOL</label>
                         <select name="is_kol" id="is_kol" class="mat-like-select">
@@ -588,6 +591,7 @@
                             <option value="لا">لا</option>
                         </select>
                     </div>
+                    {% endif %}
                     {% if can_manage_gold %}
                     <div class="md:col-span-2">
                         <label class="inline-flex items-center gap-2.5 px-3.5 py-2.5 rounded-xl bg-amber-50/70 border border-amber-200 cursor-pointer min-h-[44px]">
@@ -939,31 +943,37 @@
                 const specErr = document.getElementById('specialty-error');
                 const accErr = document.getElementById('account_type-error');
 
-                if (!cat.value) {
-                    cat.classList.add('has-error');
-                    catErr.classList.remove('hidden');
-                    isValid = false;
-                } else {
-                    cat.classList.remove('has-error');
-                    catErr.classList.add('hidden');
+                if (cat) {
+                    if (!cat.value) {
+                        cat.classList.add('has-error');
+                        if (catErr) catErr.classList.remove('hidden');
+                        isValid = false;
+                    } else {
+                        cat.classList.remove('has-error');
+                        if (catErr) catErr.classList.add('hidden');
+                    }
                 }
 
-                if (!spec.value) {
-                    spec.classList.add('has-error');
-                    specErr.classList.remove('hidden');
-                    isValid = false;
-                } else {
-                    spec.classList.remove('has-error');
-                    specErr.classList.add('hidden');
+                if (spec) {
+                    if (!spec.value) {
+                        spec.classList.add('has-error');
+                        if (specErr) specErr.classList.remove('hidden');
+                        isValid = false;
+                    } else {
+                        spec.classList.remove('has-error');
+                        if (specErr) specErr.classList.add('hidden');
+                    }
                 }
 
-                if (!acc.value) {
-                    acc.classList.add('has-error');
-                    accErr.classList.remove('hidden');
-                    isValid = false;
-                } else {
-                    acc.classList.remove('has-error');
-                    accErr.classList.add('hidden');
+                if (acc) {
+                    if (!acc.value) {
+                        acc.classList.add('has-error');
+                        if (accErr) accErr.classList.remove('hidden');
+                        isValid = false;
+                    } else {
+                        acc.classList.remove('has-error');
+                        if (accErr) accErr.classList.add('hidden');
+                    }
                 }
             }
 

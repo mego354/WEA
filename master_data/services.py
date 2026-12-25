@@ -74,6 +74,9 @@ class SettingsService:
                 _thread_locals.settings_cache.pop(key, None)
             else:
                 _thread_locals.settings_cache.clear()
+        if key == 'module_entitlement':
+            from master_data.module_registry import clear_module_entitlement_cache
+            clear_module_entitlement_cache()
 
     # --------------------------------------------------------------------------
     # 1. READ / ACCESS METHODS
@@ -295,6 +298,12 @@ class SettingsService:
         if 'default_timezone' in data:
             tz_val = (data.get('default_timezone') or '').strip()[:64] or 'Africa/Cairo'
             profile.default_timezone = tz_val
+        if 'enable_pharma_fields_present' in data or 'enable_pharma_fields' in data:
+            raw_pharma = data.get('enable_pharma_fields', '')
+            if isinstance(raw_pharma, bool):
+                profile.enable_pharma_fields = raw_pharma
+            else:
+                profile.enable_pharma_fields = str(raw_pharma).strip().lower() in ('1', 'true', 'on', 'yes')
 
         if files and 'logo' in files:
             from master_data.media_service import replace_model_file
@@ -758,6 +767,7 @@ def _on_settings_model_changed(sender, **kwargs):
     SettingsService.clear_cache()
 
 
+from master_data.models import ModuleEntitlement as _ModuleEntitlementModel
 for _model_cls in (
     CompanyProfile,
     LocationSettings,
@@ -767,6 +777,7 @@ for _model_cls in (
     AccountTypeReportGroup,
     ContactSpecialty,
     ContactAccountType,
+    _ModuleEntitlementModel,
 ):
     post_save.connect(_on_settings_model_changed, sender=_model_cls)
     post_delete.connect(_on_settings_model_changed, sender=_model_cls)

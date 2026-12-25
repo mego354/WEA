@@ -10,11 +10,23 @@ from notifications.fcm_provider import FCMProvider
 
 
 class Command(BaseCommand):
-    help = "Run pre-deployment production readiness checks (DB, migrations, Firebase FCM, R2 media, security, backups)."
+    help = "Run pre-deployment production readiness checks (DB, migrations, optional FCM, media storage, security, backups)."
+
+    def add_arguments(self, parser):
+        parser.add_argument(
+            '--allow-sqlite',
+            action='store_true',
+            default=False,
+            help='Permit SQLite database vendor when testing production checks in an isolated test suite.',
+        )
 
     def handle(self, *args, **options):
+        from pathlib import Path
+        from master_data.module_registry import is_module_enabled
+
         errors = []
         warnings = []
+        allow_sqlite = bool(options.get('allow_sqlite', False))
         status = get_db_status_dict()
         is_prod = status['django_env'] == 'production'
 
@@ -22,10 +34,10 @@ class Command(BaseCommand):
 
         # 1. Environment & Database Connectivity
         if not is_prod:
-            warnings.append(f"DJANGO_ENV is {status['django_env']!r} (expected 'production' on PythonAnywhere).")
+            warnings.append(f"DJANGO_ENV is {status['django_env']!r} (expected 'production' in live deployments).")
         if not status.get('connected'):
             errors.append(f"Database connectivity check failed: {status.get('error') or 'unable to connect'}")
-        if is_prod and status['vendor'] != 'mysql':
+        if is_prod and status['vendor'] != 'mysql' and not allow_sqlite:
             errors.append(f"Database vendor is {status['vendor']!r} (expected 'mysql' in production).")
 
         # 2. Pending Migrations Check
@@ -54,72 +66,93 @@ class Command(BaseCommand):
         if settings.DEBUG:
             warnings.append("DEBUG=True is currently enabled. Remember to set DEBUG=False before final hardening.")
 
-        # 4. Firebase Cloud Messaging (FCM HTTP v1) Configuration & Dependency Validation
-        fcm_diag = FCMProvider.validate_configuration()
-        self.stdout.write(
-            f"  Firebase FCM  : {'CONFIGURED' if fcm_diag['fcm_configured'] else 'UNCONFIGURED'} "
-            f"(project={fcm_diag['firebase_project_id'] or '-'}, source={fcm_diag['credentials_source']}, "
-            f"google-auth={'ok' if fcm_diag['google_auth_available'] else 'MISSING'})"
-        )
-        if not fcm_diag['fcm_configured']:
-            for fcm_err in fcm_diag['errors']:
-                if is_prod:
-                    errors.append(f"Firebase FCM: {fcm_err}")
-                else:
-                    warnings.append(f"Firebase FCM (optional locally): {fcm_err}")
+        # 4. Optional Firebase Cloud Messaging (FCM HTTP v1) Configuration & Dependency Validation
+        push_enabled = bool(getattr(settings, 'ENABLE_PUSH_NOTIFICATIONS', False)) and is_module_enabled('push_notifications')
+        if not push_enabled:
+            self.stdout.write("  Firebase FCM  : DISABLED (ENABLE_PUSH_NOTIFICATIONS=False or push module disabled)")
+            self.stdout.write("  Push Queue    : SKIPPED (push notifications disabled)")
+        else:
+            fcm_diag = FCMProvider.validate_configuration()
+            self.stdout.write(
+                f"  Firebase FCM  : {'CONFIGURED' if fcm_diag['fcm_configured'] else 'UNCONFIGURED'} "
+                f"(project={fcm_diag['firebase_project_id'] or '-'}, source={fcm_diag['credentials_source']}, "
+                f"google-auth={'ok' if fcm_diag['google_auth_available'] else 'MISSING'})"
+            )
+            if not fcm_diag['fcm_configured']:
+                for fcm_err in fcm_diag['errors']:
+                    if is_prod:
+                        errors.append(f"Firebase FCM: {fcm_err}")
+                    else:
+                        warnings.append(f"Firebase FCM (optional locally): {fcm_err}")
 
-        # 4b. Push Queue Health Check (read-only; emits warnings only when FCM is configured)
-        if status.get('connected'):
-            try:
-                from notifications.services import NotificationService
-                pq_health = NotificationService.get_push_queue_health(stale_minutes=15)
-                if pq_health['fcm_configured']:
-                    pq_label = 'OK' if pq_health['is_healthy'] else 'DEGRADED'
-                    self.stdout.write(
-                        f"  Push Queue    : {pq_label} "
-                        f"(pending={pq_health['pending_count']}, retrying={pq_health['retrying_count']}, "
-                        f"stale_pending={pq_health['stale_pending_count']}, dead_letter_24h={pq_health['dead_letter_24h']})"
-                    )
-                    for pq_warn in pq_health['warnings']:
-                        warnings.append(pq_warn)
-                else:
-                    self.stdout.write("  Push Queue    : SKIPPED (FCM unconfigured)")
-            except Exception as exc:
-                warnings.append(f"Push queue health check skipped: {exc}")
+            # 4b. Push Queue Health Check (read-only; emits warnings only when FCM is configured)
+            if status.get('connected'):
+                try:
+                    from notifications.services import NotificationService
+                    pq_health = NotificationService.get_push_queue_health(stale_minutes=15)
+                    if pq_health['fcm_configured']:
+                        pq_label = 'OK' if pq_health['is_healthy'] else 'DEGRADED'
+                        self.stdout.write(
+                            f"  Push Queue    : {pq_label} "
+                            f"(pending={pq_health['pending_count']}, retrying={pq_health['retrying_count']}, "
+                            f"stale_pending={pq_health['stale_pending_count']}, dead_letter_24h={pq_health['dead_letter_24h']})"
+                        )
+                        for pq_warn in pq_health['warnings']:
+                            warnings.append(pq_warn)
+                    else:
+                        self.stdout.write("  Push Queue    : SKIPPED (FCM unconfigured)")
+                except Exception as exc:
+                    warnings.append(f"Push queue health check skipped: {exc}")
 
-        # 5. Cloudflare R2 Media Storage Validation
+        # 5. Media Storage Validation (Portable: local_protected OR r2 / r2_strict / s3)
         default_backend = settings.STORAGES.get('default', {}).get('BACKEND', '')
         r2_enabled = bool(getattr(settings, 'R2_ENABLED', False))
-        storage_mode = getattr(settings, 'MEDIA_STORAGE_MODE', 'local_dev' if not r2_enabled else 'r2_strict')
+        storage_mode = str(getattr(settings, 'MEDIA_STORAGE_MODE', 'local_dev' if not r2_enabled else 'r2_strict') or '').lower()
         self.stdout.write(
             f"  Media Storage : mode={storage_mode}, r2_enabled={r2_enabled}, backend={default_backend}"
         )
         if is_prod:
-            if not r2_enabled or 'CloudflareR2Storage' not in default_backend:
-                errors.append(
-                    "Cloudflare R2 is NOT active in production. "
-                    "Set CLOUDFLARE_R2_ACCESS_KEY, CLOUDFLARE_R2_SECRET_KEY, "
-                    "CLOUDFLARE_R2_BUCKET_NAME, and CLOUDFLARE_R2_ENDPOINT_URL."
-                )
-            else:
-                from django.core.files.storage import default_storage
-                check_fn = getattr(default_storage, 'check_connection', None)
-                if callable(check_fn):
-                    try:
-                        res = check_fn()
-                        if isinstance(res, tuple) and len(res) >= 2:
-                            r2_ok, r2_msg = bool(res[0]), str(res[1])
-                        else:
-                            r2_ok = bool(res)
-                            r2_msg = f"bucket={getattr(default_storage, 'bucket_name', '') or 'ok'}"
-                    except Exception as exc:
-                        r2_ok, r2_msg = False, str(exc)
-                    if r2_ok:
-                        self.stdout.write(f"  R2 Health     : OK ({r2_msg})")
+            if storage_mode == 'local_protected':
+                media_root = Path(str(getattr(settings, 'MEDIA_ROOT', ''))).resolve()
+                static_root = Path(str(getattr(settings, 'STATIC_ROOT', ''))).resolve()
+                try:
+                    media_root.mkdir(parents=True, exist_ok=True)
+                    is_inside_static = (media_root == static_root) or (static_root in media_root.parents)
+                    if is_inside_static:
+                        errors.append(f"MEDIA_ROOT ({media_root}) must NOT be inside STATIC_ROOT ({static_root}).")
                     else:
-                        errors.append(f"Cloudflare R2 connectivity check FAILED: {r2_msg}")
-        elif not r2_enabled:
-            warnings.append("Cloudflare R2 is not enabled locally (using local dev media mode).")
+                        self.stdout.write(f"  Local Media   : OK (protected mode, MEDIA_ROOT={media_root})")
+                except OSError as exc:
+                    errors.append(f"MEDIA_ROOT ({media_root}) is not writable: {exc}")
+            elif storage_mode in ('r2', 'r2_strict', 's3'):
+                if not r2_enabled or 'CloudflareR2Storage' not in default_backend:
+                    errors.append(
+                        f"Object storage is NOT active for MEDIA_STORAGE_MODE={storage_mode!r}. "
+                        "Set CLOUDFLARE_R2_ACCESS_KEY, CLOUDFLARE_R2_SECRET_KEY, "
+                        "CLOUDFLARE_R2_BUCKET_NAME, and CLOUDFLARE_R2_ENDPOINT_URL, "
+                        "or set MEDIA_STORAGE_MODE=local_protected."
+                    )
+                else:
+                    from django.core.files.storage import default_storage
+                    check_fn = getattr(default_storage, 'check_connection', None)
+                    if callable(check_fn):
+                        try:
+                            res = check_fn()
+                            if isinstance(res, tuple) and len(res) >= 2:
+                                r2_ok, r2_msg = bool(res[0]), str(res[1])
+                            else:
+                                r2_ok = bool(res)
+                                r2_msg = f"bucket={getattr(default_storage, 'bucket_name', '') or 'ok'}"
+                        except Exception as exc:
+                            r2_ok, r2_msg = False, str(exc)
+                        if r2_ok:
+                            self.stdout.write(f"  R2 Health     : OK ({r2_msg})")
+                        else:
+                            errors.append(f"Object storage connectivity check FAILED: {r2_msg}")
+            else:
+                errors.append(f"MEDIA_STORAGE_MODE={storage_mode!r} is not allowed in production.")
+        elif not r2_enabled and storage_mode != 'local_protected':
+            warnings.append("Object storage is not enabled locally (using local dev media mode).")
 
         # 6. Backups
         backups = list_backups()
@@ -203,13 +236,18 @@ class Command(BaseCommand):
 
         # C. Core singleton settings integrity (strictly read-only; never calls get_or_create)
         from accounting.models import Account, AccountingSettings
-        singleton_specs = [
-            ('CompanyProfile', CompanyProfile),
-            ('LocationSettings', LocationSettings),
-            ('SalesSettings', SalesSettings),
-            ('PurchaseSettings', PurchaseSettings),
-            ('AccountingSettings', AccountingSettings),
-        ]
+        from master_data.module_registry import is_module_enabled
+
+        singleton_specs = [('CompanyProfile', CompanyProfile)]
+        if is_module_enabled('activities'):
+            singleton_specs.append(('LocationSettings', LocationSettings))
+        if is_module_enabled('sales'):
+            singleton_specs.append(('SalesSettings', SalesSettings))
+        if is_module_enabled('purchases'):
+            singleton_specs.append(('PurchaseSettings', PurchaseSettings))
+        if is_module_enabled('accounting'):
+            singleton_specs.append(('AccountingSettings', AccountingSettings))
+
         missing_singletons = []
         for label, model_cls in singleton_specs:
             try:
@@ -228,45 +266,47 @@ class Command(BaseCommand):
                 f"  Core Settings : OK ({', '.join(lbl for lbl, _ in singleton_specs)})"
             )
 
-        # D. Chart of Accounts seeded check (strictly read-only)
-        try:
-            coa_count = Account.objects.count()
-            if coa_count == 0:
-                warnings.append("Accounting Chart of Accounts is empty (0 accounts).")
-            else:
-                acc_cfg = AccountingSettings.objects.filter(id=1).first()
-                gl_mode = 'ON' if (acc_cfg and acc_cfg.auto_post_operational_entries) else 'OFF (safe default)'
-                self.stdout.write(
-                    f"  Accounting COA: OK ({coa_count} accounts, auto_post_operational_entries={gl_mode})"
-                )
-        except Exception as exc:
-            errors.append(f"Failed to verify Accounting Chart of Accounts: {exc}")
+        # D. Chart of Accounts seeded check (strictly read-only; only when accounting enabled)
+        if is_module_enabled('accounting'):
+            try:
+                coa_count = Account.objects.count()
+                if coa_count == 0:
+                    warnings.append("Accounting Chart of Accounts is empty (0 accounts).")
+                else:
+                    acc_cfg = AccountingSettings.objects.filter(id=1).first()
+                    gl_mode = 'ON' if (acc_cfg and acc_cfg.auto_post_operational_entries) else 'OFF (safe default)'
+                    self.stdout.write(
+                        f"  Accounting COA: OK ({coa_count} accounts, auto_post_operational_entries={gl_mode})"
+                    )
+            except Exception as exc:
+                errors.append(f"Failed to verify Accounting Chart of Accounts: {exc}")
 
         # E. Open Visit MySQL Sentinel Integrity (activities.0034 pre/post-migration audit)
-        try:
-            from django.db.models import Count
-            from activities.models import Visit
+        if is_module_enabled('activities'):
+            try:
+                from django.db.models import Count
+                from activities.models import Visit
 
-            dup_open_owners = (
-                Visit.objects.filter(status='started', ended_at__isnull=True, owner_id__isnull=False)
-                .values('owner_id')
-                .annotate(cnt=Count('id'))
-                .filter(cnt__gt=1)
-                .count()
-            )
-            unindexed_open_visits = Visit.objects.filter(
-                status='started',
-                ended_at__isnull=True,
-                owner_id__isnull=False,
-                active_open_owner_id__isnull=True,
-            ).count()
-            if dup_open_owners > 0 or unindexed_open_visits > 0:
-                warnings.append(
-                    f"Open-visit sentinel anomaly detected: {dup_open_owners} owner(s) with >1 open visit, "
-                    f"{unindexed_open_visits} open visit(s) with active_open_owner_id=NULL. "
-                    "Resolve duplicate open visits before relying on MySQL unique sentinel enforcement."
+                dup_open_owners = (
+                    Visit.objects.filter(status='started', ended_at__isnull=True, owner_id__isnull=False)
+                    .values('owner_id')
+                    .annotate(cnt=Count('id'))
+                    .filter(cnt__gt=1)
+                    .count()
                 )
-            else:
-                self.stdout.write("  Open Visits   : OK (0 duplicate open owners, 0 unindexed open visits)")
-        except Exception as exc:
-            warnings.append(f"Open-visit sentinel check skipped: {exc}")
+                unindexed_open_visits = Visit.objects.filter(
+                    status='started',
+                    ended_at__isnull=True,
+                    owner_id__isnull=False,
+                    active_open_owner_id__isnull=True,
+                ).count()
+                if dup_open_owners > 0 or unindexed_open_visits > 0:
+                    warnings.append(
+                        f"Open-visit sentinel anomaly detected: {dup_open_owners} owner(s) with >1 open visit, "
+                        f"{unindexed_open_visits} open visit(s) with active_open_owner_id=NULL. "
+                        "Resolve duplicate open visits before relying on MySQL unique sentinel enforcement."
+                    )
+                else:
+                    self.stdout.write("  Open Visits   : OK (0 duplicate open owners, 0 unindexed open visits)")
+            except Exception as exc:
+                warnings.append(f"Open-visit sentinel check skipped: {exc}")

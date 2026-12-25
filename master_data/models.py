@@ -72,6 +72,10 @@ class CompanyProfile(models.Model):
         verbose_name="يوم بداية الأسبوع",
     )
     default_timezone = models.CharField(max_length=64, default="Africa/Cairo", verbose_name="المنطقة الزمنية الافتراضية")
+    enable_pharma_fields = models.BooleanField(
+        default=True,
+        verbose_name="تفعيل حقول القطاع الدوائي والطبي (التخصص، KOL، تصنيف العملاء)",
+    )
     default_branch = models.ForeignKey(
         'hr.CompanyBranch',
         on_delete=models.SET_NULL,
@@ -1073,6 +1077,71 @@ class DocumentSequence(models.Model):
     def __str__(self):
         scope_label = f" [{self.scope_key}]" if self.scope_key else ""
         return f"{self.doc_type}{scope_label}: prefix={self.prefix!r}, next={self.next_number}"
+
+
+class ModuleEntitlement(models.Model):
+    """
+    Singleton (`id=1`) server-side Commercial Module Entitlement configuration (`P1-02`).
+    Defaults all 12 canonical modules to True so existing installations remain 100%
+    unaffected on upgrade; new installations set exact purchased modules via
+    `bootstrap_company --package=...` or env lock `ENABLED_MODULES`.
+    """
+    PACKAGE_CHOICES = [
+        ('crm_field_force', 'حزمة إدارة العملاء والعمل الميداني (CRM & Field Force)'),
+        ('commercial_trading', 'حزمة التجارة والمبيعات والمخازن (Commercial Trading ERP)'),
+        ('complete_distribution', 'حزمة التوزيع المتكاملة (Complete Distribution ERP)'),
+        ('hr_finance', 'حزمة الموارد البشرية والإدارة المالية (HR & Financial Management)'),
+        ('complete_erp', 'النظام المتكامل الشامل (Complete ERP + CRM)'),
+        ('custom', 'باقة مخصصة'),
+    ]
+
+    active_package = models.CharField(
+        max_length=40,
+        choices=PACKAGE_CHOICES,
+        default='complete_erp',
+        verbose_name="الباقة المفعلة",
+    )
+    contacts = models.BooleanField(default=True, verbose_name="وحدة جهات الاتصال (CRM)")
+    activities = models.BooleanField(default=True, verbose_name="وحدة الزيارات والعمل الميداني")
+    catalog = models.BooleanField(default=True, verbose_name="وحدة كتالوج المنتجات")
+    inventory = models.BooleanField(default=True, verbose_name="وحدة المخازن والمخزون")
+    treasury = models.BooleanField(default=True, verbose_name="وحدة الخزينة والمدفوعات")
+    sales = models.BooleanField(default=True, verbose_name="وحدة المبيعات والتحصيلات")
+    purchases = models.BooleanField(default=True, verbose_name="وحدة المشتريات والموردين")
+    accounting = models.BooleanField(default=True, verbose_name="وحدة المحاسبة العامة والمالية")
+    hr = models.BooleanField(default=True, verbose_name="وحدة الموارد البشرية والرواتب")
+    reports = models.BooleanField(default=True, verbose_name="وحدة التقارير والتحليلات")
+    push_notifications = models.BooleanField(default=True, verbose_name="وحدة إشعارات الدفع (Push / FCM)")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="آخر تحديث")
+
+    class Meta:
+        verbose_name = "ترخيص وتفعيل وحدات النظام"
+        verbose_name_plural = "ترخيص وتفعيل وحدات النظام"
+
+    def __str__(self):
+        return f"ModuleEntitlement ({self.active_package})"
+
+    def apply_module_set(self, module_keys, package_key: str = 'custom', save: bool = True):
+        from master_data.module_registry import (
+            OPTIONAL_MODULE_KEYS,
+            clear_module_entitlement_cache,
+            resolve_enabled_modules_with_dependencies,
+        )
+        resolved = resolve_enabled_modules_with_dependencies(module_keys)
+        for key in OPTIONAL_MODULE_KEYS:
+            setattr(self, key, key in resolved)
+        if package_key:
+            self.active_package = package_key
+        if save:
+            self.save()
+            clear_module_entitlement_cache()
+        return resolved
+
+    @classmethod
+    def get_settings(cls):
+        obj, _ = cls.objects.get_or_create(id=1)
+        return obj
+
 
 
 

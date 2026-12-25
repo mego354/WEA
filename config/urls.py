@@ -115,8 +115,11 @@ def _serve_public_media(request, path):
     normalized = (path or '').lstrip('/').replace('\\', '/')
     if '..' in normalized.split('/'):
         return HttpResponseForbidden("Invalid media path.")
-    if getattr(settings, 'IS_PRODUCTION', False) or getattr(settings, 'R2_ENABLED', False):
-        raise Http404("Local media serving is disabled when Cloudflare R2 storage is active.")
+    storage_mode = str(getattr(settings, 'MEDIA_STORAGE_MODE', 'local_dev') or '').lower()
+    if getattr(settings, 'R2_ENABLED', False) or storage_mode in ('r2', 'r2_strict', 's3'):
+        raise Http404("Local media serving is disabled when object storage is active.")
+    if getattr(settings, 'IS_PRODUCTION', False) and storage_mode != 'local_protected':
+        raise Http404("Local media serving is disabled.")
     if not normalized.startswith(_LOCAL_PUBLIC_MEDIA_PREFIXES):
         return HttpResponseForbidden("Private media requires authenticated access.")
     return serve(request, normalized, document_root=settings.MEDIA_ROOT)

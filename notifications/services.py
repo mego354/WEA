@@ -154,10 +154,15 @@ class NotificationService:
             logger.warning("NotificationService.emit called with unregistered event_code=%s", event_code)
             return 0
 
+        from master_data.module_registry import is_module_enabled
+        ev_module = (ev_def['module'] or 'general')[:40]
+        if not is_module_enabled(ev_module):
+            return 0
+
         final_title = (title or ev_def['name_ar'])[:200]
         final_body = (body or '')[:2000]
         final_severity = (severity or ev_def.get('default_severity', 'info'))[:20]
-        final_module = (ev_def['module'] or 'general')[:40]
+        final_module = ev_module
         final_route_key = ((route_key or '').strip() or get_default_route_key(event_code))[:80]
         final_metadata = dict(metadata or {})
         actor_id = getattr(actor, 'pk', None) if actor else None
@@ -417,15 +422,24 @@ class NotificationService:
         if not to_create:
             return 0
 
+        from django.conf import settings as _dj_settings
+        from master_data.module_registry import is_module_enabled
+        push_allowed = bool(
+            getattr(_dj_settings, 'ENABLE_PUSH_NOTIFICATIONS', True)
+            and is_module_enabled('push_notifications')
+        )
         in_app_count = 0
         for channel in ACTIVE_CHANNELS:
-            if channel.is_enabled:
-                try:
-                    count = channel.deliver(to_create)
-                    if channel.channel_name == 'in_app_db':
-                        in_app_count = count
-                except Exception:
-                    logger.exception("Channel %s failed cleanly during notification delivery", channel.channel_name)
+            if not channel.is_enabled:
+                continue
+            if channel.channel_name == 'external_push' and not push_allowed:
+                continue
+            try:
+                count = channel.deliver(to_create)
+                if channel.channel_name == 'in_app_db':
+                    in_app_count = count
+            except Exception:
+                logger.exception("Channel %s failed cleanly during notification delivery", channel.channel_name)
         return in_app_count
 
     @classmethod

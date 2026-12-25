@@ -20,6 +20,14 @@ LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1', ''}
 PROD_HOST_MARKER = 'pythonanywhere-services.com'
 
 
+def get_prod_host_markers() -> tuple[str, ...]:
+    configured = getattr(settings, 'PROD_DB_HOST_MARKERS', None)
+    if configured:
+        return tuple(str(m).strip().lower() for m in configured if str(m).strip())
+    raw = os.environ.get('PROD_DB_HOST_MARKERS', PROD_HOST_MARKER).strip()
+    return tuple(m.strip().lower() for m in raw.split(',') if m.strip())
+
+
 def is_production_env() -> bool:
     """Return True when the active environment is production (based on DJANGO_ENV, never DEBUG)."""
     return (
@@ -43,7 +51,7 @@ def assert_not_production_command(command_name: str) -> None:
 
 def is_local_mysql_host(host: str) -> bool:
     h = (host or '').strip().lower()
-    return h in LOCAL_HOSTS and PROD_HOST_MARKER not in h
+    return h in LOCAL_HOSTS and not any(m in h for m in get_prod_host_markers())
 
 
 def assert_local_only_target(operation_name: str) -> dict[str, Any]:
@@ -63,13 +71,19 @@ def assert_local_only_target(operation_name: str) -> dict[str, Any]:
             f"(current DJANGO_ENV={env!r}). Production restores must follow the explicit recovery runbook."
         )
     if 'mysql' in engine:
-        if not is_local_mysql_host(host) or PROD_HOST_MARKER in host.lower():
+        markers = get_prod_host_markers()
+        if not is_local_mysql_host(host) or any(m in host.lower() for m in markers):
             raise RuntimeError(
                 f"SAFETY BLOCK: '{operation_name}' refused non-local MySQL host {host!r}."
             )
-        if '$' in name and name.lower().startswith('projecting$'):
+        prod_name_prefixes = tuple(
+            p.strip().lower()
+            for p in os.environ.get('PROD_DB_NAME_PREFIXES', '').split(',')
+            if p.strip()
+        )
+        if any(name.lower().startswith(p) for p in prod_name_prefixes):
             raise RuntimeError(
-                f"SAFETY BLOCK: '{operation_name}' refused production database name {name!r}."
+                f"SAFETY BLOCK: '{operation_name}' refused protected production database name {name!r}."
             )
     return {
         'env': env,
