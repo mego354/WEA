@@ -23,7 +23,7 @@
     <div class="bg-white rounded-2xl max-w-2xl w-full shadow-2xl border border-slate-200 overflow-hidden" onclick="event.stopPropagation()">
         <div class="p-4 border-b border-slate-100 flex items-center justify-between">
             <h3 id="erp-att-modal-title" class="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">attach_file</span>
+                <span class="material-symbols-outlined text-brand-500">attach_file</span>
                 <span>المرفقات</span>
             </h3>
             <button type="button" onclick="closeAttachmentsModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
@@ -36,8 +36,8 @@
                     {% csrf_token %}
                     <div class="flex flex-wrap items-center justify-between gap-2">
                         <div class="flex flex-wrap items-center gap-2">
-                            <label class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-[#27bebe] text-slate-700 text-xs font-bold rounded-lg cursor-pointer transition-colors">
-                                <span class="material-symbols-outlined text-sm text-[#27bebe]">upload_file</span>
+                            <label class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-brand-500 text-slate-700 text-xs font-bold rounded-lg cursor-pointer transition-colors">
+                                <span class="material-symbols-outlined text-sm text-brand-500">upload_file</span>
                                 <span>اختيار ملف / معرض</span>
                                 <input type="file" name="attachments" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf" data-erp-file-input="1" class="hidden">
                             </label>
@@ -49,7 +49,7 @@
                             </button>
                             <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment" data-erp-camera-input="1" class="hidden">
                         </div>
-                        <button type="submit" class="px-3.5 py-1.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-lg transition-colors">رفع</button>
+                        <button type="submit" class="px-3.5 py-1.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-lg transition-colors">رفع</button>
                     </div>
                     <div class="attachment-preview-list flex flex-wrap gap-1.5"></div>
                 </form>
@@ -166,7 +166,7 @@ async function openAttachmentsModal(modelKey, objectId, titleText) {
             if (a.is_image) {
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                btn.className = 'p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-white';
+                btn.className = 'p-1.5 rounded-lg text-slate-500 hover:text-brand-500 hover:bg-white';
                 btn.title = 'معاينة';
                 btn.innerHTML = '<span class="material-symbols-outlined text-base">visibility</span>';
                 btn.addEventListener('click', () => openAttachmentImagePreview(a.view_url, a.filename));
@@ -176,7 +176,7 @@ async function openAttachmentsModal(modelKey, objectId, titleText) {
                 link.href = a.view_url;
                 link.target = '_blank';
                 link.rel = 'noopener noreferrer';
-                link.className = 'p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-white';
+                link.className = 'p-1.5 rounded-lg text-slate-500 hover:text-brand-500 hover:bg-white';
                 link.title = 'فتح';
                 link.innerHTML = '<span class="material-symbols-outlined text-base">open_in_new</span>';
                 actions.appendChild(link);

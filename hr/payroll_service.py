@@ -1,4 +1,5 @@
 import calendar
+from master_data.formatting import get_currency_symbol as _curr
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -189,7 +190,7 @@ class EmployeeAdvanceService:
             max_allowed = _q2(monthly_pkg * (max_pct / Decimal('100.00')))
             if amount > max_allowed and not (allow_limit_override and can_approve_now):
                 raise ValidationError(
-                    f"قيمة السلفة ({amount:,.2f} ج.م) تتجاوز الحد المسموح ({max_pct:.0f}% من الراتب الشهري = {max_allowed:,.2f} ج.م)."
+                    f"قيمة السلفة ({amount:,.2f} {_curr()}) تتجاوز الحد المسموح ({max_pct:.0f}% من الراتب الشهري = {max_allowed:,.2f} {_curr()})."
                 )
 
         adv_date = advance_date or timezone.localdate()
@@ -234,7 +235,7 @@ class EmployeeAdvanceService:
                 'payout_mode': payout_mode,
                 'status': adv.status,
             },
-            description=f"طلب سلفة {adv.advance_number} للموظف {employee.full_name} بقيمة {amount:,.2f} ج.م",
+            description=f"طلب سلفة {adv.advance_number} للموظف {employee.full_name} بقيمة {amount:,.2f} {_curr()}",
             request=request,
         )
         if can_approve_now:
@@ -243,7 +244,7 @@ class EmployeeAdvanceService:
                 adv,
                 actor,
                 title=f"تم اعتماد السلفة ({adv.advance_number})",
-                body=f"تم اعتماد سلفة بقيمة {amount:,.2f} ج.م للموظف {employee.full_name} على {installments_count} قسط.",
+                body=f"تم اعتماد سلفة بقيمة {amount:,.2f} {_curr()} للموظف {employee.full_name} على {installments_count} قسط.",
             )
         else:
             cls._emit_advance_notification(
@@ -251,7 +252,7 @@ class EmployeeAdvanceService:
                 adv,
                 actor,
                 title=f"طلب سلفة جديد ({adv.advance_number})",
-                body=f"قدم {employee.full_name} طلب سلفة بقيمة {amount:,.2f} ج.م بانتظار الاعتماد.",
+                body=f"قدم {employee.full_name} طلب سلفة بقيمة {amount:,.2f} {_curr()} بانتظار الاعتماد.",
             )
         return adv
 
@@ -287,7 +288,7 @@ class EmployeeAdvanceService:
             adv,
             actor,
             title=f"تم اعتماد طلب السلفة ({adv.advance_number})",
-            body=f"تم اعتماد طلب السلفة بقيمة {adv.amount:,.2f} ج.م.",
+            body=f"تم اعتماد طلب السلفة بقيمة {adv.amount:,.2f} {_curr()}.",
         )
         return adv
 
@@ -322,7 +323,7 @@ class EmployeeAdvanceService:
             adv,
             actor,
             title=f"تم رفض طلب السلفة ({adv.advance_number})",
-            body=f"تم رفض طلب السلفة بقيمة {adv.amount:,.2f} ج.م. {adv.decision_notes}".strip(),
+            body=f"تم رفض طلب السلفة بقيمة {adv.amount:,.2f} {_curr()}. {adv.decision_notes}".strip(),
         )
         return adv
 
@@ -607,7 +608,7 @@ class EmployeeAdvanceService:
             raise ValidationError("قيمة السلفة يجب أن تكون أكبر من صفر.")
         if new_amt < repaid_amt:
             raise ValidationError(
-                f"لا يمكن تخفيض قيمة السلفة ({new_amt:,.2f} ج.م) عن المبلغ المسدد بالفعل ({repaid_amt:,.2f} ج.م)."
+                f"لا يمكن تخفيض قيمة السلفة ({new_amt:,.2f} {_curr()}) عن المبلغ المسدد بالفعل ({repaid_amt:,.2f} {_curr()})."
             )
         new_inst = int(installments_count) if installments_count is not None else adv.installments_count
         if new_inst < 1 or new_inst > 60:
@@ -632,7 +633,7 @@ class EmployeeAdvanceService:
             max_allowed = _q2(monthly_pkg * (max_pct / Decimal('100.00')))
             if new_amt > max_allowed and not (allow_limit_override and can_mgr):
                 raise ValidationError(
-                    f"قيمة السلفة ({new_amt:,.2f} ج.م) تتجاوز الحد المسموح ({max_pct:.0f}% من الراتب الشهري = {max_allowed:,.2f} ج.م)."
+                    f"قيمة السلفة ({new_amt:,.2f} {_curr()}) تتجاوز الحد المسموح ({max_pct:.0f}% من الراتب الشهري = {max_allowed:,.2f} {_curr()})."
                 )
 
         old_amt = _q2(adv.amount)
@@ -709,7 +710,7 @@ class EmployeeAdvanceService:
                         raise ValidationError("الخزنة الجديدة خارج نطاق صلاحياتك.")
                     vault_exceeded = _validate_hr_vault_balance(
                         new_v, new_amt, actor, allow_negative_vault_balance,
-                        f"رصيد الخزنة ({new_v.name}: {new_v.current_balance:,.2f} ج.م) لا يكفي لصرف السلفة ({new_amt:,.2f} ج.م).",
+                        f"رصيد الخزنة ({new_v.name}: {new_v.current_balance:,.2f} {_curr()}) لا يكفي لصرف السلفة ({new_amt:,.2f} {_curr()}).",
                     )
                     old_prev = old_v.current_balance
                     old_v.current_balance = _q2(old_prev + old_amt)
@@ -794,7 +795,7 @@ class EmployeeAdvanceService:
                     if delta_amt > Decimal('0.00'):
                         vault_exceeded = _validate_hr_vault_balance(
                             v_locked, abs_delta, actor, allow_negative_vault_balance,
-                            f"رصيد الخزنة ({v_locked.name}: {v_locked.current_balance:,.2f} ج.م) لا يكفي لزيادة السلفة بمبلغ ({abs_delta:,.2f} ج.م).",
+                            f"رصيد الخزنة ({v_locked.name}: {v_locked.current_balance:,.2f} {_curr()}) لا يكفي لزيادة السلفة بمبلغ ({abs_delta:,.2f} {_curr()}).",
                         )
                         v_locked.current_balance = _q2(prev_bal - abs_delta)
                         v_locked.save(update_fields=['current_balance'])
@@ -938,7 +939,7 @@ class EmployeeAdvanceService:
             adv,
             actor,
             title=f"تم تعديل السلفة ({adv.advance_number})",
-            body=f"تم تعديل السلفة {adv.advance_number} للموظف {adv.employee.full_name} — المبلغ: {adv.amount:,.2f} ج.م، المتبقي: {adv.remaining_amount:,.2f} ج.م.",
+            body=f"تم تعديل السلفة {adv.advance_number} للموظف {adv.employee.full_name} — المبلغ: {adv.amount:,.2f} {_curr()}، المتبقي: {adv.remaining_amount:,.2f} {_curr()}.",
         )
         return adv
 
@@ -1073,7 +1074,7 @@ class EmployeeAdvanceService:
                     amt,
                     actor,
                     allow_negative_vault_balance,
-                    f"رصيد الخزنة ({v.name}: {v.current_balance:,.2f} ج.م) لا يكفي لعكس حركة السداد ({amt:,.2f} ج.م).",
+                    f"رصيد الخزنة ({v.name}: {v.current_balance:,.2f} {_curr()}) لا يكفي لعكس حركة السداد ({amt:,.2f} {_curr()}).",
                 )
                 prev_bal = v.current_balance
                 v.current_balance = _q2(prev_bal - amt)
@@ -1140,7 +1141,7 @@ class EmployeeAdvanceService:
             adv,
             actor,
             title=f"تم حذف السلفة ({adv_number})",
-            body=f"تم حذف السلفة {adv_number} للموظف {emp_ref.full_name} بمبلغ {adv_amt:,.2f} ج.م وعكس آثارها المالية. السبب: {clean_reason or 'غير محدد'}.",
+            body=f"تم حذف السلفة {adv_number} للموظف {emp_ref.full_name} بمبلغ {adv_amt:,.2f} {_curr()} وعكس آثارها المالية. السبب: {clean_reason or 'غير محدد'}.",
         )
 
         adv.delete()
@@ -1155,7 +1156,7 @@ class EmployeeAdvanceService:
             record_name=adv_number,
             previous_values=snapshot,
             reason=clean_reason,
-            description=f"حذف السلفة {adv_number} ({snapshot['status']}) للموظف {emp_ref.full_name} بمبلغ {adv_amt:,.2f} ج.م",
+            description=f"حذف السلفة {adv_number} ({snapshot['status']}) للموظف {emp_ref.full_name} بمبلغ {adv_amt:,.2f} {_curr()}",
             request=request,
         )
         return snapshot
@@ -1260,7 +1261,7 @@ class EmployeeAdvanceService:
                 'reversal_journal': rev_je.entry_number if rev_je else None,
             },
             reason=clean_reason,
-            description=f"عكس صرف سلفة {adv.advance_number} للموظف {adv.employee.full_name} بمبلغ {adv.amount:,.2f} ج.م",
+            description=f"عكس صرف سلفة {adv.advance_number} للموظف {adv.employee.full_name} بمبلغ {adv.amount:,.2f} {_curr()}",
             request=request,
         )
         cls._emit_advance_notification(
@@ -1268,7 +1269,7 @@ class EmployeeAdvanceService:
             adv,
             actor,
             title=f"تم عكس صرف السلفة ({adv.advance_number})",
-            body=f"تم عكس صرف سلفة بقيمة {adv.amount:,.2f} ج.م للموظف {adv.employee.full_name}.",
+            body=f"تم عكس صرف سلفة بقيمة {adv.amount:,.2f} {_curr()} للموظف {adv.employee.full_name}.",
         )
         return adv
 
@@ -1304,7 +1305,7 @@ class EmployeeAdvanceService:
             adv.amount,
             actor,
             allow_negative_vault_balance,
-            f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} ج.م) لا يكفي لصرف السلفة ({adv.amount:,.2f} ج.م).",
+            f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} {_curr()}) لا يكفي لصرف السلفة ({adv.amount:,.2f} {_curr()}).",
         )
 
         prev_bal = vault.current_balance
@@ -1383,7 +1384,7 @@ class EmployeeAdvanceService:
             description=(
                 f"اعتماد وصرف سلفة {adv.advance_number} للموظف {adv.employee.full_name}"
                 + (
-                    f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_bal:,.2f} إلى {vault.current_balance:,.2f} ج.م]"
+                    f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_bal:,.2f} إلى {vault.current_balance:,.2f} {_curr()}]"
                     if vault_exceeded else ""
                 )
             ),
@@ -1394,7 +1395,7 @@ class EmployeeAdvanceService:
             adv,
             actor,
             title=f"تم صرف السلفة ({adv.advance_number})",
-            body=f"تم صرف سلفة بقيمة {adv.amount:,.2f} ج.م للموظف {adv.employee.full_name} من ({vault.name}).",
+            body=f"تم صرف سلفة بقيمة {adv.amount:,.2f} {_curr()} للموظف {adv.employee.full_name} من ({vault.name}).",
         )
         return adv
 
@@ -1420,7 +1421,7 @@ class EmployeeAdvanceService:
             raise ValidationError("لا يمكن سداد سلفة غير مصروفة أو مسددة بالكامل.")
         amount = _q2(amount)
         if amount <= Decimal('0.00') or amount > adv.remaining_amount:
-            raise ValidationError(f"قيمة السداد يجب أن تكون بين 0.01 و {adv.remaining_amount:,.2f} ج.م.")
+            raise ValidationError(f"قيمة السداد يجب أن تكون بين 0.01 و {adv.remaining_amount:,.2f} {_curr()}.")
         p_date = payment_date or timezone.localdate()
         FiscalPeriodService.assert_period_open(p_date)
 
@@ -1494,7 +1495,7 @@ class EmployeeAdvanceService:
             record_name=adv.advance_number,
             new_values={'cash_repayment': str(amount), 'remaining_amount': str(adv.remaining_amount), 'vault': vault.name},
             reason=notes,
-            description=f"سداد نقدي لسلفة {adv.advance_number} للموظف {adv.employee.full_name} بمبلغ {amount:,.2f} ج.م",
+            description=f"سداد نقدي لسلفة {adv.advance_number} للموظف {adv.employee.full_name} بمبلغ {amount:,.2f} {_curr()}",
             request=request,
         )
         cls._emit_advance_notification(
@@ -1502,7 +1503,7 @@ class EmployeeAdvanceService:
             adv,
             actor,
             title=f"تم تسجيل سداد نقدي للسلفة ({adv.advance_number})",
-            body=f"تم تحصيل سداد نقدي بمبلغ {amount:,.2f} ج.م لسلفة {adv.employee.full_name} في ({vault.name}). المتبقي: {adv.remaining_amount:,.2f} ج.م.",
+            body=f"تم تحصيل سداد نقدي بمبلغ {amount:,.2f} {_curr()} لسلفة {adv.employee.full_name} في ({vault.name}). المتبقي: {adv.remaining_amount:,.2f} {_curr()}.",
         )
         return adv
 
@@ -1548,7 +1549,7 @@ class EmployeeAdvanceService:
             amt,
             actor,
             allow_negative_vault_balance,
-            f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} ج.م) لا يكفي لعكس حركة السداد ({amt:,.2f} ج.م).",
+            f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} {_curr()}) لا يكفي لعكس حركة السداد ({amt:,.2f} {_curr()}).",
         )
 
         prev_bal = vault.current_balance
@@ -1621,9 +1622,9 @@ class EmployeeAdvanceService:
             },
             reason=reason,
             description=(
-                f"عكس سداد نقدي لسلفة {adv.advance_number} بمبلغ {amt:,.2f} ج.م"
+                f"عكس سداد نقدي لسلفة {adv.advance_number} بمبلغ {amt:,.2f} {_curr()}"
                 + (
-                    f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_bal:,.2f} إلى {vault.current_balance:,.2f} ج.م]"
+                    f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_bal:,.2f} إلى {vault.current_balance:,.2f} {_curr()}]"
                     if vault_exceeded else ""
                 )
             ),
@@ -1634,7 +1635,7 @@ class EmployeeAdvanceService:
             adv,
             actor,
             title=f"تم عكس سداد نقدي للسلفة ({adv.advance_number})",
-            body=f"تم عكس سداد نقدي بقيمة {amt:,.2f} ج.م لسلفة {adv.employee.full_name}.",
+            body=f"تم عكس سداد نقدي بقيمة {amt:,.2f} {_curr()} لسلفة {adv.employee.full_name}.",
         )
         return adv
 
@@ -2367,7 +2368,7 @@ class PayrollService:
             record_id=run.pk,
             record_name=run.run_code,
             new_values={'total_gross': str(run.total_gross), 'total_net': str(run.total_net), 'journal': je.entry_number if je else None},
-            description=f"اعتماد وترحيل كشف المرتبات {run.run_code} بصافي {run.total_net:,.2f} ج.م",
+            description=f"اعتماد وترحيل كشف المرتبات {run.run_code} بصافي {run.total_net:,.2f} {_curr()}",
             request=request,
         )
         try:
@@ -2377,7 +2378,7 @@ class PayrollService:
                 target_obj=run,
                 actor=actor,
                 title=f"اعتماد كشف المرتبات ({run.run_code})",
-                body=f"تم اعتماد وترحيل كشف المرتبات {run.run_code} بإجمالي صافي {run.total_net:,.2f} ج.م.",
+                body=f"تم اعتماد وترحيل كشف المرتبات {run.run_code} بإجمالي صافي {run.total_net:,.2f} {_curr()}.",
                 dedupe_key=f"hr.payroll_approved:payrollrun:{run.pk}",
             )
         except Exception:
@@ -2500,9 +2501,9 @@ class PayrollService:
                 **_vault_overdraft_audit_meta(prev_bal, vault.current_balance, vault_exceeded),
             },
             description=(
-                f"صرف راتب {entry.employee.full_name} بمبلغ {amount:,.2f} ج.م من {vault.name}"
+                f"صرف راتب {entry.employee.full_name} بمبلغ {amount:,.2f} {_curr()} من {vault.name}"
                 + (
-                    f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_bal:,.2f} إلى {vault.current_balance:,.2f} ج.م]"
+                    f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_bal:,.2f} إلى {vault.current_balance:,.2f} {_curr()}]"
                     if vault_exceeded else ""
                 )
             ),
@@ -2515,7 +2516,7 @@ class PayrollService:
                 target_obj=disb,
                 actor=actor,
                 title=f"تم صرف راتبك ({run.run_code})",
-                body=f"تم صرف مبلغ {amount:,.2f} ج.م من مستحقاتك في كشف المرتبات {run.run_code}.",
+                body=f"تم صرف مبلغ {amount:,.2f} {_curr()} من مستحقاتك في كشف المرتبات {run.run_code}.",
                 dedupe_key=f"hr.payroll_paid:payrolldisbursement:{disb.pk}",
             )
         except Exception:
@@ -2593,7 +2594,7 @@ class PayrollService:
             record_name=f"{run.run_code} - {entry.employee.employee_code}",
             reason=reason,
             new_values={'reversed_disbursement_amount': str(disb.amount), 'vault': vault.name},
-            description=f"عكس سند صرف راتب {entry.employee.full_name} بمبلغ {disb.amount:,.2f} ج.م",
+            description=f"عكس سند صرف راتب {entry.employee.full_name} بمبلغ {disb.amount:,.2f} {_curr()}",
             request=request,
         )
         if emit_notification:
@@ -2604,7 +2605,7 @@ class PayrollService:
                     target_obj=disb,
                     actor=actor,
                     title=f"تم عكس سند صرف راتب ({run.run_code})",
-                    body=f"تم عكس سند صرف راتب الموظف {entry.employee.full_name} بمبلغ {disb.amount:,.2f} ج.م ({vault.name}).",
+                    body=f"تم عكس سند صرف راتب الموظف {entry.employee.full_name} بمبلغ {disb.amount:,.2f} {_curr()} ({vault.name}).",
                     dedupe_key=f"hr.disbursement_reversed:payrolldisbursement:{disb.pk}",
                 )
             except Exception:

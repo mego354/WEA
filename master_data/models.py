@@ -1,5 +1,5 @@
 from django.db import models
-from django.core.validators import MinValueValidator, MaxValueValidator
+from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
 
 
 def default_duplicate_visit_account_types():
@@ -45,14 +45,33 @@ class Area(models.Model):
 
 
 class CompanyProfile(models.Model):
-    company_name = models.CharField(max_length=200, default="WEA Pharma", verbose_name="اسم الشركة")
+    company_name = models.CharField(max_length=200, default="اسم الشركة", verbose_name="اسم الشركة")
+    short_name = models.CharField(max_length=60, blank=True, default="", verbose_name="الاسم المختصر")
+    tagline = models.CharField(max_length=200, blank=True, default="", verbose_name="الشعار الوصفي للنظام")
     logo = models.ImageField(upload_to="branding/", null=True, blank=True, verbose_name="شعار الشركة")
-    commercial_registry = models.CharField(max_length=100, default="سجل تجاري 184791", verbose_name="السجل التجاري")
-    tax_id = models.CharField(max_length=100, default="بطاقة ضريبية 978-339-684", verbose_name="البطاقة الضريبية")
-    phone = models.CharField(max_length=100, default="01111787179 - 01024070412", verbose_name="أرقام الهاتف")
-    address = models.TextField(default="173 ز - البوابة الأولى- حدائق الأهرام", verbose_name="العنوان الرئيسي")
-    email = models.EmailField(default="wea.pharm2020@gmail.com", verbose_name="البريد الإلكتروني الرسمي")
+    commercial_registry = models.CharField(max_length=100, blank=True, default="", verbose_name="السجل التجاري")
+    tax_id = models.CharField(max_length=100, blank=True, default="", verbose_name="البطاقة الضريبية")
+    phone = models.CharField(max_length=100, blank=True, default="", verbose_name="أرقام الهاتف")
+    address = models.TextField(blank=True, default="", verbose_name="العنوان الرئيسي")
+    email = models.EmailField(blank=True, default="", verbose_name="البريد الإلكتروني الرسمي")
     currency = models.CharField(max_length=10, default="EGP", verbose_name="العملة الرسمية")
+    currency_symbol = models.CharField(max_length=16, default="ج.م", verbose_name="رمز العملة")
+    primary_color = models.CharField(
+        max_length=7,
+        default="#0d9488",
+        validators=[RegexValidator(r'^#[0-9A-Fa-f]{6}$', message="يرجى إدخال لون صالح بصيغة #RRGGBB.")],
+        verbose_name="اللون الرئيسي للنظام",
+    )
+    export_prefix = models.CharField(max_length=30, default="ERP", verbose_name="بادئة ملفات التصدير")
+    country_code = models.CharField(max_length=4, default="EG", verbose_name="كود الدولة")
+    phone_country_code = models.CharField(max_length=8, default="+20", verbose_name="مفتاح الهاتف الدولي")
+    login_domain_suffix = models.CharField(max_length=100, blank=True, default="", verbose_name="نطاق البريد التلقائي لتسجيل الدخول")
+    week_start_day = models.PositiveSmallIntegerField(
+        default=5,
+        validators=[MinValueValidator(0), MaxValueValidator(6)],
+        verbose_name="يوم بداية الأسبوع",
+    )
+    default_timezone = models.CharField(max_length=64, default="Africa/Cairo", verbose_name="المنطقة الزمنية الافتراضية")
     default_branch = models.ForeignKey(
         'hr.CompanyBranch',
         on_delete=models.SET_NULL,
@@ -98,6 +117,23 @@ class CompanyProfile(models.Model):
 
     def __str__(self):
         return self.company_name
+
+    def get_brand_initials(self) -> str:
+        """Return a short neutral monogram derived from short_name or company_name."""
+        short = (self.short_name or "").strip()
+        if short:
+            return short[:3].upper() if short.isascii() else short[:2]
+        name = (self.company_name or "").strip()
+        if not name:
+            return "ERP"
+        words = [w for w in name.split() if w]
+        if len(words) >= 2 and all(w[0].isascii() for w in words[:2]):
+            return (words[0][0] + words[1][0]).upper()
+        return name[:2].upper() if name[0].isascii() else name[:1]
+
+    def get_brand_palette(self) -> dict:
+        from .formatting import build_brand_palette
+        return build_brand_palette(self.primary_color)
 
     @classmethod
     def get_settings(cls):
@@ -541,7 +577,7 @@ class DataSyncConfig(models.Model):
     sync_type = models.CharField(max_length=50, unique=True, choices=SYNC_TYPES, verbose_name="نوع المزامنة")
     title = models.CharField(max_length=100, verbose_name="العنوان")
     google_sheet_url = models.URLField(blank=True, verbose_name="رابط جدول جوجل")
-    service_account_email = models.CharField(max_length=200, default='gsheets-sync@mandoby-app.iam.gserviceaccount.com', verbose_name="البريد الإلكتروني للخدمة")
+    service_account_email = models.CharField(max_length=200, blank=True, default='', verbose_name="البريد الإلكتروني للخدمة")
     last_synced_at = models.DateTimeField(null=True, blank=True, verbose_name="آخر مزامنة")
     status = models.CharField(max_length=50, default='idle', verbose_name="الحالة")
 

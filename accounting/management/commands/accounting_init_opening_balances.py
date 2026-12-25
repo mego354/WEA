@@ -107,8 +107,8 @@ class Command(BaseCommand):
         if ar_drift != Decimal('0.00'):
             warnings.append(
                 f"AR subledger drift detected: SUM(CustomerAccount.current_balance)={ar_raw:,.2f} vs "
-                f"authoritative ledger net={ar_ledger_net:,.2f} (diff={ar_drift:,.2f} EGP). "
-                "Run `python manage.py reconstruct_wea_financials` before cutover."
+                f"authoritative ledger net={ar_ledger_net:,.2f} (diff={ar_drift:,.2f}). "
+                "Reconcile customer subledger balances before cutover."
             )
 
         ap_accounts = list(VendorAccount.objects.all())
@@ -119,8 +119,8 @@ class Command(BaseCommand):
         if ap_drift != Decimal('0.00'):
             warnings.append(
                 f"AP subledger drift detected: SUM(VendorAccount.current_balance)={ap_raw:,.2f} vs "
-                f"authoritative ledger net={ap_ledger_net:,.2f} (diff={ap_drift:,.2f} EGP). "
-                "Run `python manage.py reconstruct_wea_financials` before cutover."
+                f"authoritative ledger net={ap_ledger_net:,.2f} (diff={ap_drift:,.2f}). "
+                "Reconcile vendor subledger balances before cutover."
             )
 
         # 4. Inventory valuation sanity (negative qty or positive qty with zero cost)
@@ -282,16 +282,18 @@ class Command(BaseCommand):
         elif equity_plug < 0:
             lines_data.append({'account': eq_code, 'debit': abs(equity_plug), 'credit': Decimal('0.00'), 'description': 'متمم أرصدة افتتاحية (يُصنف بواسطة المحاسب)'})
 
-        self.stdout.write(f"\n=== WEA Opening Balance Preview ({cutoff.isoformat()}) ===")
-        self.stdout.write(f"  {cash_code} Cash Vaults        : {cash_vaults:>14,.2f} EGP")
-        self.stdout.write(f"  {bank_code} Bank & Wallets     : {bank_vaults:>14,.2f} EGP")
-        self.stdout.write(f"  {rep_code} Rep Custody Vaults : {rep_custody:>14,.2f} EGP")
-        self.stdout.write(f"  {ar_code} Accounts Receivable: {ar_total:>14,.2f} EGP")
-        self.stdout.write(f"  {inv_code} Inventory (WAC)    : {inv_total:>14,.2f} EGP")
-        self.stdout.write(f"  {adv_code} Employee Advances  : {adv_total:>14,.2f} EGP")
-        self.stdout.write(f"  {ap_code} Accounts Payable   : {ap_total:>14,.2f} EGP (Credit)")
-        self.stdout.write(f"  {sal_code} Salaries Payable   : {sal_pay_total:>14,.2f} EGP (Credit)")
-        self.stdout.write(f"  {eq_code} Opening Equity Plug: {equity_plug:>14,.2f} EGP")
+        from master_data.models import CompanyProfile
+        curr_code = getattr(CompanyProfile.get_settings(), 'currency', '') or 'EGP'
+        self.stdout.write(f"\n=== Opening Balance Preview ({cutoff.isoformat()}) ===")
+        self.stdout.write(f"  {cash_code} Cash Vaults        : {cash_vaults:>14,.2f} {curr_code}")
+        self.stdout.write(f"  {bank_code} Bank & Wallets     : {bank_vaults:>14,.2f} {curr_code}")
+        self.stdout.write(f"  {rep_code} Rep Custody Vaults : {rep_custody:>14,.2f} {curr_code}")
+        self.stdout.write(f"  {ar_code} Accounts Receivable: {ar_total:>14,.2f} {curr_code}")
+        self.stdout.write(f"  {inv_code} Inventory (WAC)    : {inv_total:>14,.2f} {curr_code}")
+        self.stdout.write(f"  {adv_code} Employee Advances  : {adv_total:>14,.2f} {curr_code}")
+        self.stdout.write(f"  {ap_code} Accounts Payable   : {ap_total:>14,.2f} {curr_code} (Credit)")
+        self.stdout.write(f"  {sal_code} Salaries Payable   : {sal_pay_total:>14,.2f} {curr_code} (Credit)")
+        self.stdout.write(f"  {eq_code} Opening Equity Plug: {equity_plug:>14,.2f} {curr_code}")
         self.stdout.write(f"  Journal Lines Count     : {len(lines_data)}")
         self.stdout.write(f"  Auto-Post Operational   : {'ON' if auto_post_now else 'OFF (safe default — unchanged by this command)'}")
 

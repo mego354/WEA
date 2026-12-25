@@ -2,18 +2,18 @@
 <div class="bg-white rounded-2xl border border-slate-200/80 p-4 sm:p-5 shadow-xs space-y-3" data-erp-uploader="1" data-max-mb="10">
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
         <h3 class="text-xs sm:text-sm font-bold text-slate-900 flex items-center gap-2">
-            <span class="material-symbols-outlined text-[#27bebe] text-lg">attach_file</span>
+            <span class="material-symbols-outlined text-brand-500 text-lg">attach_file</span>
             <span>{{ title|default:"المرفقات والمستندات (صور / PDF)" }}</span>
         </h3>
         <span class="text-[11px] text-slate-400 font-medium">JPG, PNG, WEBP, PDF • بحد أقصى 10 MB للملف</span>
     </div>
 
-    <div data-erp-dropzone="1" class="flex flex-col items-center justify-center gap-3 p-4 border-2 border-dashed border-slate-300 hover:border-[#27bebe] rounded-xl bg-slate-50/70 transition-colors text-center">
-        <span class="material-symbols-outlined text-2xl text-[#27bebe]">cloud_upload</span>
+    <div data-erp-dropzone="1" class="flex flex-col items-center justify-center gap-3 p-4 border-2 border-dashed border-slate-300 hover:border-brand-500 rounded-xl bg-slate-50/70 transition-colors text-center">
+        <span class="material-symbols-outlined text-2xl text-brand-500">cloud_upload</span>
         <span class="text-xs font-semibold text-slate-600">اسحب الملفات هنا أو اختر من جهازك أو التقط صورة مباشرة بالكاميرا</span>
         <div class="flex flex-wrap items-center justify-center gap-2">
-            <label class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-[#27bebe] text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs min-h-[38px]">
-                <span class="material-symbols-outlined text-base text-[#27bebe]">upload_file</span>
+            <label class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-brand-500 text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs min-h-[38px]">
+                <span class="material-symbols-outlined text-base text-brand-500">upload_file</span>
                 <span>اختيار ملف / معرض</span>
                 <input type="file"
                        name="{{ input_name|default:'attachments' }}"
@@ -24,7 +24,7 @@
             </label>
             <button type="button"
                     data-erp-camera-trigger="1"
-                    class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs min-h-[38px]">
+                    class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs min-h-[38px]">
                 <span class="material-symbols-outlined text-base">photo_camera</span>
                 <span>التقاط بالكاميرا</span>
             </button>

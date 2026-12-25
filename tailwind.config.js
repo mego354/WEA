@@ -1,0 +1,65 @@
+/** @type {import('tailwindcss').Config} */
+module.exports = {
+  content: [
+    './templates/**/*.html',
+    './static/js/**/*.js',
+    './accounts/**/*.py',
+    './accounting/**/*.py',
+    './activities/**/*.py',
+    './catalog/**/*.py',
+    './contacts/**/*.py',
+    './hr/**/*.py',
+    './inventory/**/*.py',
+    './master_data/**/*.py',
+    './notifications/**/*.py',
+    './purchases/**/*.py',
+    './reports/**/*.py',
+    './sales/**/*.py',
+    './treasury/**/*.py',
+  ],
+  theme: {
+    extend: {
+      colors: {
+        brand: {
+          50: 'rgb(var(--brand-50-rgb, 240 253 250) / <alpha-value>)',
+          100: 'rgb(var(--brand-100-rgb, 204 251 241) / <alpha-value>)',
+          200: 'rgb(var(--brand-200-rgb, 153 246 228) / <alpha-value>)',
+          300: 'rgb(var(--brand-300-rgb, 94 234 212) / <alpha-value>)',
+          400: 'rgb(var(--brand-400-rgb, 45 212 191) / <alpha-value>)',
+          500: 'rgb(var(--brand-500-rgb, 13 148 136) / <alpha-value>)',
+          600: 'rgb(var(--brand-600-rgb, 15 118 110) / <alpha-value>)',
+          700: 'rgb(var(--brand-700-rgb, 17 94 89) / <alpha-value>)',
+          800: 'rgb(var(--brand-800-rgb, 19 78 74) / <alpha-value>)',
+          900: 'rgb(var(--brand-900-rgb, 19 63 60) / <alpha-value>)',
+        },
+      },
+      fontFamily: {
+        sans: ['Cairo', 'system-ui', '-apple-system', 'Segoe UI', 'Roboto', 'sans-serif'],
+      },
+      boxShadow: {
+        xs: '0 1px 2px 0 rgb(0 0 0 / 0.05)',
+      },
+      backdropBlur: {
+        xs: '2px',
+      },
+    },
+  },
+  safelist: [
+    'bg-brand-50',
+    'bg-brand-100',
+    'bg-brand-500',
+    'bg-brand-600',
+    'bg-brand-700',
+    'text-brand-500',
+    'text-brand-600',
+    'text-brand-700',
+    'text-brand-800',
+    'border-brand-200',
+    'border-brand-500',
+    'ring-brand-500',
+    'hover:bg-brand-600',
+    'hover:bg-brand-700',
+    'hover:text-brand-600',
+  ],
+  plugins: [],
+};

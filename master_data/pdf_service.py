@@ -448,13 +448,15 @@ def generate_account_statement_pdf(
         ],
     )
 
+    from master_data.formatting import get_currency_symbol
+    curr_ar = ar(get_currency_symbol())
     # Financial Summary Box
     sum_rows = [
         [
-            Paragraph(f"{fmt_money(closing_balance)} {ar('ج.م')}", styles["td_bold_c"]),
-            Paragraph(f"{fmt_money(total_credit)} {ar('ج.م')}", styles["td_c"]),
-            Paragraph(f"{fmt_money(total_debit)} {ar('ج.م')}", styles["td_c"]),
-            Paragraph(f"{fmt_money(opening_balance)} {ar('ج.م')}", styles["td_bold_c"]),
+            Paragraph(f"{fmt_money(closing_balance)} {curr_ar}", styles["td_bold_c"]),
+            Paragraph(f"{fmt_money(total_credit)} {curr_ar}", styles["td_c"]),
+            Paragraph(f"{fmt_money(total_debit)} {curr_ar}", styles["td_c"]),
+            Paragraph(f"{fmt_money(opening_balance)} {curr_ar}", styles["td_bold_c"]),
         ],
         [
             Paragraph(ar("الرصيد الختامي"), styles["th"]),

@@ -14,7 +14,6 @@ from master_data.search_utils import normalize_arabic_text
 
 logger = logging.getLogger(__name__)
 
-FROZEN_CONTACT_SERIALS = (6489,)
 _GENERIC_ADDRESS_TITLES = frozenset({'العنوان الرئيسي', 'عنوان رئيسي', 'main address', 'main'})
 _GPS_MATCH_EPSILON = Decimal('0.0001')
 
@@ -402,7 +401,6 @@ def merge_missing_addresses(
 ) -> dict:
     """
     Compare `incoming_addresses` against `contact`'s existing `ContactAddress` records:
-    - Explicitly skips Contact #6489 (frozen).
     - Adds only genuinely missing addresses (preserving existing PKs and main address).
     - Enriches existing addresses with missing GPS in place without overwriting valid GPS.
     - Idempotent across repeated calls/imports; writes `SecurityAuditLog` only on actual changes.
@@ -411,15 +409,6 @@ def merge_missing_addresses(
     from contacts.models import ContactAddress
 
     incoming_list = list(incoming_addresses or [])
-    if getattr(contact, 'serial_num', None) in FROZEN_CONTACT_SERIALS:
-        return {
-            'contact_id': contact.pk,
-            'protected_skipped': True,
-            'existing_count': contact.addresses.count() if contact.pk else 0,
-            'added_ids': [],
-            'enriched_ids': [],
-            'skipped_count': len(incoming_list),
-        }
 
     if not incoming_list:
         return {

@@ -1,0 +1,14 @@
+{
+  "name": "erp-core-frontend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Local compiled Tailwind CSS build toolchain for the ERP/CRM web application (zero runtime CDN dependencies).",
+  "scripts": {
+    "build:css": "tailwindcss -i ./static/css/src/app.css -o ./static/css/app.min.css --minify",
+    "watch:css": "tailwindcss -i ./static/css/src/app.css -o ./static/css/app.min.css --watch",
+    "test": "node --test static/js/tests/*.mjs"
+  },
+  "devDependencies": {
+    "tailwindcss": "^3.4.17"
+  }
+}

@@ -536,8 +536,8 @@
   <div class="space-y-4">
     {% if can_view_salary %}
     <div class="erp-stat-grid">
-      <div class="erp-stat-card"><span class="text-xs text-slate-500">الراتب الأساسي</span><span class="erp-stat-value font-extrabold" dir="ltr">{{ emp.basic_salary|floatformat:2 }} ج.م</span></div>
-      <div class="erp-stat-card"><span class="text-xs text-slate-500">البدلات الافتراضية</span><span class="erp-stat-value font-bold" dir="ltr">{{ emp.default_allowances|floatformat:2 }} ج.م</span></div>
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">الراتب الأساسي</span><span class="erp-stat-value font-extrabold" dir="ltr">{{ emp.basic_salary|floatformat:2 }} {{ currency_symbol }}</span></div>
+      <div class="erp-stat-card"><span class="text-xs text-slate-500">البدلات الافتراضية</span><span class="erp-stat-value font-bold" dir="ltr">{{ emp.default_allowances|floatformat:2 }} {{ currency_symbol }}</span></div>
       <div class="erp-stat-card"><span class="text-xs text-slate-500">موبايل / تأمينات</span><span class="erp-stat-value font-bold text-rose-600 text-sm" dir="ltr">{{ emp.default_mobile_deduction|floatformat:2 }} / {{ emp.default_insurance_deduction|floatformat:2 }}</span></div>
       <div class="erp-stat-card"><span class="text-xs text-slate-500">طريقة الصرف</span><span class="erp-stat-value font-bold text-sm text-brand-700">{{ emp.get_payout_method_display }}</span></div>
     </div>
@@ -587,7 +587,7 @@
                   <button type="button" onclick="openEmpAdvReverseModal('{% url 'hr_advance_reverse' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}')" class="px-2 py-0.5 rounded bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">عكس</button>
                   {% endif %}
                   {% if adv.can_reverse_repayment_row and adv.latest_repay_tx %}
-                  <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} ج.م للسلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد العكس', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">عكس سداد</button>
+                  <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} {{ currency_symbol }} للسلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد العكس', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2 py-0.5 rounded bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">عكس سداد</button>
                   {% endif %}
                   {% if adv.can_delete_row %}
                     {% if adv.status in 'pending,approved,rejected,cancelled' %}
@@ -625,7 +625,7 @@
               {% if adv.can_repay_row %}<button type="button" onclick="openEmpAdvRepayModal('{% url 'hr_advance_repay' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.remaining_amount|stringformat:'.2f' }}')" class="px-2.5 py-1 rounded-lg bg-sky-600 text-white text-[11px] font-bold">سداد</button>{% endif %}
               {% if adv.can_cancel_row %}<button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 text-[11px] font-bold">إلغاء</button>{% endif %}
               {% if adv.can_reverse_row %}<button type="button" onclick="openEmpAdvReverseModal('{% url 'hr_advance_reverse' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">عكس</button>{% endif %}
-              {% if adv.can_reverse_repayment_row and adv.latest_repay_tx %}<button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} ج.م للسلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد العكس', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">عكس سداد</button>{% endif %}
+              {% if adv.can_reverse_repayment_row and adv.latest_repay_tx %}<button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} {{ currency_symbol }} للسلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد العكس', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[11px] font-bold">عكس سداد</button>{% endif %}
               {% if adv.can_delete_row %}
                 {% if adv.status in 'pending,approved,rejected,cancelled' %}
                 <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_delete' adv.pk %}', title: 'حذف السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد حذف السلفة ({{ adv.advance_number|escapejs }}) نهائياً؟', submitText: 'حذف السلفة', extraInputs: {next: '{% url 'hr_employee_detail' emp.pk %}?tab=financials'}})" class="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold">حذف</button>
@@ -782,7 +782,7 @@
       <div><div class="text-slate-500">قاعدة الهدف النشطة</div><div class="font-bold text-slate-900 mt-0.5">{{ target_row.rule.name }}</div></div>
       <div><div class="text-slate-500">عدد الطلبات (الشهر الحالي)</div><div class="font-extrabold text-slate-900 mt-0.5">{{ target_row.orders_count }} / {{ target_row.rule.target_orders_count }}</div></div>
       <div><div class="text-slate-500">صافي المبيعات</div><div class="font-extrabold text-brand-700 mt-0.5">{{ target_row.net_orders_value|floatformat:2 }} / {{ target_row.rule.target_orders_value|floatformat:0 }}</div></div>
-      <div><div class="text-slate-500">نسبة الإنجاز / الحافز</div><div class="font-extrabold text-emerald-700 mt-0.5">{{ target_row.achievement_pct|floatformat:1 }}% ({{ target_row.incentive_amount|floatformat:2 }} ج.م)</div></div>
+      <div><div class="text-slate-500">نسبة الإنجاز / الحافز</div><div class="font-extrabold text-emerald-700 mt-0.5">{{ target_row.achievement_pct|floatformat:1 }}% ({{ target_row.incentive_amount|floatformat:2 }} {{ currency_symbol }})</div></div>
     </div>
     {% else %}
     <div class="bg-white rounded-2xl border border-slate-200 p-6 text-center text-xs text-slate-400">لا توجد قاعدة هدف مبيعات نشطة مطابقة لدور هذا الموظف حالياً.</div>
@@ -1016,12 +1016,12 @@
           <span class="text-[10px] text-slate-400">JPG, PNG, WEBP, PDF • بحد أقصى 10 MB</span>
         </div>
         <div class="flex flex-wrap items-center gap-2">
-          <label class="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-[#27bebe] text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition-colors min-h-[38px]">
-            <span class="material-symbols-outlined text-base text-[#27bebe]">upload_file</span>
+          <label class="inline-flex items-center gap-1.5 px-3 py-2 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-brand-500 text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition-colors min-h-[38px]">
+            <span class="material-symbols-outlined text-base text-brand-500">upload_file</span>
             <span>اختيار ملف / معرض</span>
             <input type="file" name="file" id="empDocFileInput" accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf" data-erp-file-input="1" class="hidden">
           </label>
-          <button type="button" data-erp-camera-trigger="1" class="inline-flex items-center gap-1.5 px-3 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs min-h-[38px]">
+          <button type="button" data-erp-camera-trigger="1" class="inline-flex items-center gap-1.5 px-3 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs min-h-[38px]">
             <span class="material-symbols-outlined text-base">photo_camera</span>
             <span>التقاط بالكاميرا</span>
           </button>
@@ -1302,7 +1302,7 @@ function openEmpAttCorrectModal(actionUrl, workDate, ci, co, statusVal) {
         <label class="mat-like-label">الخزنة / البنك <span class="text-rose-500">*</span></label>
         <select name="vault" required class="mat-like-control">
           <option value="">-- اختر الخزنة --</option>
-          {% for v in advance_vaults %}<option value="{{ v.id }}">{{ v.name }} ({{ v.current_balance|floatformat:2 }} ج.م)</option>{% endfor %}
+          {% for v in advance_vaults %}<option value="{{ v.id }}">{{ v.name }} ({{ v.current_balance|floatformat:2 }} {{ currency_symbol }})</option>{% endfor %}
         </select>
       </div>
       <div class="flex justify-end gap-2 pt-2">
@@ -1326,11 +1326,11 @@ function openEmpAttCorrectModal(actionUrl, workDate, ci, co, statusVal) {
         <label class="mat-like-label">الخزنة المستلمة <span class="text-rose-500">*</span></label>
         <select name="vault" required class="mat-like-control">
           <option value="">-- اختر الخزنة --</option>
-          {% for v in advance_vaults %}<option value="{{ v.id }}">{{ v.name }} ({{ v.current_balance|floatformat:2 }} ج.م)</option>{% endfor %}
+          {% for v in advance_vaults %}<option value="{{ v.id }}">{{ v.name }} ({{ v.current_balance|floatformat:2 }} {{ currency_symbol }})</option>{% endfor %}
         </select>
       </div>
       <div>
-        <label class="mat-like-label">مبلغ السداد (ج.م) <span class="text-rose-500">*</span></label>
+        <label class="mat-like-label">مبلغ السداد ({{ currency_symbol }}) <span class="text-rose-500">*</span></label>
         <input type="number" step="0.01" min="0.01" name="amount" id="empAdvRepayAmount" required dir="ltr" class="mat-like-control font-mono">
       </div>
       <div>
@@ -1413,7 +1413,7 @@ function openEmpAdvDeleteModal(actionUrl, advNum, amt, repaid) {
   if (!f) return;
   f.action = actionUrl;
   document.getElementById('empAdvDeleteTitle').textContent = 'حذف السلفة ' + advNum;
-  document.getElementById('empAdvDeleteHint').textContent = 'سيتم حذف السلفة (' + advNum + ') بقيمة ' + amt + ' ج.م (المسدد: ' + repaid + ' ج.م) وعكس كافة حركات الخزينة والقيود المحاسبية المرتبطة تلقائياً.';
+  document.getElementById('empAdvDeleteHint').textContent = 'سيتم حذف السلفة (' + advNum + ') بقيمة ' + amt + ' {{ currency_symbol|escapejs }} (المسدد: ' + repaid + ' {{ currency_symbol|escapejs }}) وعكس كافة حركات الخزينة والقيود المحاسبية المرتبطة تلقائياً.';
   document.getElementById('empAdvDeleteReason').value = '';
   document.getElementById('empAdvDeleteModal').classList.remove('hidden');
 }
@@ -1430,7 +1430,7 @@ function openEmpAdvDisburseModal(actionUrl, advNum, amt) {
   var f = document.getElementById('empAdvDisburseForm');
   if (!f) return;
   f.action = actionUrl;
-  document.getElementById('empAdvDisburseTitle').textContent = 'صرف سلفة ' + advNum + ' (' + amt + ' ج.م)';
+  document.getElementById('empAdvDisburseTitle').textContent = 'صرف سلفة ' + advNum + ' (' + amt + ' {{ currency_symbol|escapejs }})';
   document.getElementById('empAdvDisburseModal').classList.remove('hidden');
 }
 function openEmpAdvRepayModal(actionUrl, advNum, remAmt) {
@@ -1446,7 +1446,7 @@ function openEmpAdvReverseModal(actionUrl, advNum, amt) {
   if (!f) return;
   f.action = actionUrl;
   document.getElementById('empAdvReverseTitle').textContent = 'عكس صرف السلفة ' + advNum;
-  document.getElementById('empAdvReverseHint').textContent = 'سيتم رد مبلغ (' + amt + ' ج.م) للخزنة وعكس القيد المحاسبي وإلغاء السلفة.';
+  document.getElementById('empAdvReverseHint').textContent = 'سيتم رد مبلغ (' + amt + ' {{ currency_symbol|escapejs }}) للخزنة وعكس القيد المحاسبي وإلغاء السلفة.';
   document.getElementById('empAdvReverseReason').value = '';
   document.getElementById('empAdvReverseModal').classList.remove('hidden');
 }

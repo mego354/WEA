@@ -173,9 +173,9 @@
     }
 
     .action-btn:hover {
-        background: #27bebe;
+        background: var(--brand-primary);
         color: #ffffff !important;
-        border-color: #27bebe;
+        border-color: var(--brand-primary);
         transform: translateY(-1px);
         box-shadow: 0 4px 6px -1px rgba(39, 190, 190, 0.25);
     }
@@ -186,8 +186,8 @@
         border-color: #0f766e;
     }
     .action-btn-primary:hover {
-        background: #27bebe !important;
-        border-color: #27bebe !important;
+        background: var(--brand-primary) !important;
+        border-color: var(--brand-primary) !important;
     }
 
     /* Activity Grid (Responsive — no mobile overflow) */
@@ -316,7 +316,7 @@
     <!-- 1. Hero Executive Banner -->
     <div class="hero-banner">
         <div class="hero-title">
-            <h2>لوحة التحكم والإدارة المركزية — WEA Pharma ERP</h2>
+            <h2>لوحة التحكم والإدارة المركزية — {{ company.company_name|default:"نظام إدارة الموارد المؤسسي" }}</h2>
             <p>مرحباً بك، <strong>{{ request.user.name|default:request.user.username }}</strong> &bull; متابعة العمليات الميدانية، المبيعات، المخزون، والاعتمادات التنفيذية بشكل فوري</p>
         </div>
         <div class="hero-stats-pill">
@@ -352,7 +352,7 @@
             <div class="kpi-card-header">
                 <div>
                     <div class="kpi-title">أوامر المبيعات</div>
-                    <div class="kpi-value">{{ m.sales.volume|floatformat:0 }} <span style="font-size: 0.9rem; font-weight: 500;">ج.م</span></div>
+                    <div class="kpi-value">{{ m.sales.volume|floatformat:0 }} <span style="font-size: 0.9rem; font-weight: 500;">{{ currency_symbol }}</span></div>
                 </div>
                 <div class="kpi-icon kpi-icon-emerald">
                     <span class="material-symbols-outlined">point_of_sale</span>
@@ -369,7 +369,7 @@
             <div class="kpi-card-header">
                 <div>
                     <div class="kpi-title">أوامر المشتريات والتوريد</div>
-                    <div class="kpi-value">{{ m.purchases.volume|floatformat:0 }} <span style="font-size: 0.9rem; font-weight: 500;">ج.م</span></div>
+                    <div class="kpi-value">{{ m.purchases.volume|floatformat:0 }} <span style="font-size: 0.9rem; font-weight: 500;">{{ currency_symbol }}</span></div>
                 </div>
                 <div class="kpi-icon kpi-icon-indigo">
                     <span class="material-symbols-outlined">shopping_bag</span>
@@ -386,7 +386,7 @@
             <div class="kpi-card-header">
                 <div>
                     <div class="kpi-title">سيولة الخزن والنقدية</div>
-                    <div class="kpi-value">{{ m.treasury.liquidity|floatformat:0 }} <span style="font-size: 0.9rem; font-weight: 500;">ج.م</span></div>
+                    <div class="kpi-value">{{ m.treasury.liquidity|floatformat:0 }} <span style="font-size: 0.9rem; font-weight: 500;">{{ currency_symbol }}</span></div>
                 </div>
                 <div class="kpi-icon kpi-icon-teal">
                     <span class="material-symbols-outlined">account_balance</span>
@@ -590,7 +590,7 @@
                     <tr>
                         <td><a href="{% url 'admin:sales_salesorder_change' so.id %}" style="font-weight: 700; color: #059669;">{{ so.order_number }}</a></td>
                         <td>{{ so.customer.name|truncatechars:24 }}</td>
-                        <td style="font-weight: 700;">{{ so.grand_total|floatformat:2 }} ج.م</td>
+                        <td style="font-weight: 700;">{{ so.grand_total|floatformat:2 }} {{ currency_symbol }}</td>
                         <td>{% if so.created_by %}{{ so.created_by.name|default:so.created_by.username }}{% else %}—{% endif %}</td>
                         <td>
                             {% if so.status == 'approved' %}

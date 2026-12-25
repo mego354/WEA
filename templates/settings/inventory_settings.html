@@ -24,7 +24,7 @@
             <!-- Policies Section -->
             <div class="space-y-4">
                 <h2 class="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100 flex items-center gap-2">
-                    <span class="material-symbols-outlined text-[#27bebe]">policy</span>
+                    <span class="material-symbols-outlined text-brand-500">policy</span>
                     <span>سياسات الصلاحية والتشغيلات</span>
                 </h2>
 
@@ -32,13 +32,13 @@
                     <label class="flex items-center justify-between cursor-pointer p-3.5 bg-slate-50/70 border border-slate-200/80 rounded-xl">
                         <span class="text-xs font-bold text-slate-700">تاريخ الصلاحية إلزامي</span>
                         <input type="checkbox" name="is_expiry_mandatory" {% if profile.is_expiry_mandatory %}checked{% endif %} class="sr-only peer">
-                        <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                        <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
                     </label>
 
                     <label class="flex items-center justify-between cursor-pointer p-3.5 bg-slate-50/70 border border-slate-200/80 rounded-xl">
                         <span class="text-xs font-bold text-slate-700">رقم التشغيل إلزامي</span>
                         <input type="checkbox" name="is_batch_mandatory" {% if profile.is_batch_mandatory %}checked{% endif %} class="sr-only peer">
-                        <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                        <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
                     </label>
                 </div>
             </div>
@@ -46,10 +46,10 @@
             {% if request.user|is_super_admin %}
             <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600">
                 <span class="inline-flex items-center gap-1.5">
-                    <span class="material-symbols-outlined text-base text-[#27bebe]">shield_person</span>
+                    <span class="material-symbols-outlined text-base text-brand-500">shield_person</span>
                     <span>صلاحيات أذونات المخازن والتحويلات تُدار حصراً من شاشة الأدوار والصلاحيات.</span>
                 </span>
-                <a href="{% url 'roles_list' %}" class="font-bold text-[#27bebe] hover:underline">إدارة الأدوار</a>
+                <a href="{% url 'roles_list' %}" class="font-bold text-brand-500 hover:underline">إدارة الأدوار</a>
             </div>
             {% endif %}
 

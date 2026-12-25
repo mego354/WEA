@@ -61,11 +61,14 @@ def localize_contact_status(status: Optional[str]) -> str:
     return CONTACT_STATUS_LABELS_AR.get(key, 'Customer')
 
 
+def format_currency(amount: Any) -> str:
+    from master_data.formatting import format_money
+    return format_money(amount, include_symbol=True)
+
+
 def format_egp(amount: Any) -> str:
-    try:
-        return f"{Decimal(str(amount or 0)):,.2f} ج.م"
-    except Exception:
-        return "0.00 ج.م"
+    """Backward-compatible alias delegating to dynamic `CompanyProfile.currency_symbol`."""
+    return format_currency(amount)
 
 
 def actor_label(actor) -> str:

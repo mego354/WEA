@@ -174,7 +174,7 @@
                     row.className = `ab-suggestion-item w-full text-right px-2.5 py-2 hover:bg-teal-50/70 cursor-pointer flex items-center justify-between text-slate-700 transition-colors min-h-[36px] ${isSelected ? 'bg-teal-50/60 font-bold text-teal-900' : ''}`;
                     row.innerHTML = `
                         <span class="flex items-center gap-2 min-w-0">
-                            <input type="checkbox" tabindex="-1" ${isSelected ? 'checked' : ''} class="pointer-events-none w-3.5 h-3.5 rounded border-slate-300 text-[#27bebe]">
+                            <input type="checkbox" tabindex="-1" ${isSelected ? 'checked' : ''} class="pointer-events-none w-3.5 h-3.5 rounded border-slate-300 text-brand-500">
                             <span class="truncate text-xs">${escapeHtml(r.name)}</span>
                         </span>
                         ${r.code ? `<span class="text-[10px] text-slate-400 font-mono shrink-0 ms-2">${escapeHtml(r.code)}</span>` : ''}
@@ -244,7 +244,7 @@
                     row.className = `ab-suggestion-item w-full text-right px-2.5 py-2 hover:bg-teal-50/70 cursor-pointer flex items-center justify-between text-slate-700 transition-colors min-h-[36px] ${isSelected ? 'bg-teal-50/60 font-bold text-teal-900' : ''}`;
                     row.innerHTML = `
                         <span class="flex items-center gap-2 min-w-0">
-                            <input type="checkbox" tabindex="-1" ${isSelected ? 'checked' : ''} class="pointer-events-none w-3.5 h-3.5 rounded border-slate-300 text-[#27bebe] shrink-0">
+                            <input type="checkbox" tabindex="-1" ${isSelected ? 'checked' : ''} class="pointer-events-none w-3.5 h-3.5 rounded border-slate-300 text-brand-500 shrink-0">
                             <span class="min-w-0 truncate text-xs">
                                 ${escapeHtml(r.name)}
                                 ${r.parent_name ? `<span class="text-[10px] text-slate-400 font-normal"> (${escapeHtml(r.parent_name)})</span>` : ''}

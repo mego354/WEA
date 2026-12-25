@@ -8,33 +8,33 @@
             <div>
                 <span class="block text-[11px] text-slate-400 font-semibold">الرصيد المستحق</span>
                 <span class="text-sm font-black font-mono {% if kpis.customer_balance.is_exceeded %}text-rose-600{% else %}text-slate-900{% endif %}">
-                    {{ kpis.customer_balance.current_balance|floatformat:2|intcomma }} ج.م
+                    {{ kpis.customer_balance.current_balance|floatformat:2|intcomma }} {{ currency_symbol }}
                 </span>
             </div>
             <div>
                 <span class="block text-[11px] text-slate-400 font-semibold">المستحق هذا الشهر</span>
-                <span class="text-sm font-bold font-mono text-amber-700">{{ kpis.customer_balance.due_this_month_balance|floatformat:2|intcomma }} ج.م</span>
+                <span class="text-sm font-bold font-mono text-amber-700">{{ kpis.customer_balance.due_this_month_balance|floatformat:2|intcomma }} {{ currency_symbol }}</span>
             </div>
             <div>
                 <span class="block text-[11px] text-slate-400 font-semibold">حد الائتمان</span>
-                <span class="text-sm font-bold font-mono text-slate-700">{{ kpis.customer_balance.credit_limit|floatformat:2|intcomma }} ج.م</span>
+                <span class="text-sm font-bold font-mono text-slate-700">{{ kpis.customer_balance.credit_limit|floatformat:2|intcomma }} {{ currency_symbol }}</span>
             </div>
             {% if kpis.sales %}
             <div>
                 <span class="block text-[11px] text-slate-400 font-semibold">صافي المبيعات</span>
-                <span class="text-sm font-bold font-mono text-emerald-700">{{ kpis.sales.net_sales|floatformat:2|intcomma }} ج.م</span>
+                <span class="text-sm font-bold font-mono text-emerald-700">{{ kpis.sales.net_sales|floatformat:2|intcomma }} {{ currency_symbol }}</span>
             </div>
             {% endif %}
         </div>
         <div class="flex items-center gap-2 shrink-0 flex-wrap">
             {% if can_view_customer_transactions %}
             <a href="{% url 'customer_transactions_list' %}?customer_id={{ contact.id }}" class="px-3 py-1.5 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-bold text-slate-700 inline-flex items-center gap-1">
-                <span class="material-symbols-outlined text-sm text-[#27bebe]">receipt_long</span>
+                <span class="material-symbols-outlined text-sm text-brand-500">receipt_long</span>
                 <span>كشف الحركات</span>
             </a>
             {% endif %}
             {% if can_view_customer_statement_pdf %}
-            <button type="button" onclick="openStatementPdfModal('{% url 'customer_statement_pdf' contact.id %}', '{{ contact.name|escapejs }}')" class="px-3 py-1.5 rounded-lg bg-[#27bebe] hover:bg-[#209e9e] text-white text-xs font-bold inline-flex items-center gap-1">
+            <button type="button" onclick="openStatementPdfModal('{% url 'customer_statement_pdf' contact.id %}', '{{ contact.name|escapejs }}')" class="px-3 py-1.5 rounded-lg bg-brand-500 hover:bg-[#209e9e] text-white text-xs font-bold inline-flex items-center gap-1">
                 <span class="material-symbols-outlined text-sm">picture_as_pdf</span>
                 <span>كشف حساب PDF</span>
             </button>
@@ -73,7 +73,7 @@
                     <tr class="hover:bg-slate-50">
                         <td class="py-2.5 px-3 font-bold font-mono">
                             {% if can_view_sales_order_detail %}
-                            <a href="{% url 'sales_order_detail' so.id %}" class="text-[#27bebe] hover:underline">#{{ so.order_number }}</a>
+                            <a href="{% url 'sales_order_detail' so.id %}" class="text-brand-500 hover:underline">#{{ so.order_number }}</a>
                             {% else %}
                             <span class="text-slate-700">#{{ so.order_number }}</span>
                             {% endif %}
@@ -83,10 +83,10 @@
                         <td class="py-2.5 px-3">
                             <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">{{ so.get_status_display }}</span>
                         </td>
-                        <td class="py-2.5 px-3 font-bold font-mono text-slate-900">{{ so.grand_total|floatformat:2|intcomma }} ج.م</td>
-                        <td class="py-2.5 px-3 font-mono text-emerald-700">{{ so.total_paid|default:0|floatformat:2|intcomma }} ج.م</td>
+                        <td class="py-2.5 px-3 font-bold font-mono text-slate-900">{{ so.grand_total|floatformat:2|intcomma }} {{ currency_symbol }}</td>
+                        <td class="py-2.5 px-3 font-mono text-emerald-700">{{ so.total_paid|default:0|floatformat:2|intcomma }} {{ currency_symbol }}</td>
                         <td class="py-2.5 px-3 font-bold font-mono {% if so.remaining_balance > 0 %}text-amber-700{% else %}text-slate-400{% endif %}">
-                            {{ so.remaining_balance|default:0|floatformat:2|intcomma }} ج.م
+                            {{ so.remaining_balance|default:0|floatformat:2|intcomma }} {{ currency_symbol }}
                         </td>
                     </tr>
                     {% empty %}
@@ -134,7 +134,7 @@
                         <td class="py-2.5 px-3 font-bold text-slate-800">{{ item.product__name }}</td>
                         <td class="py-2.5 px-3 font-mono text-slate-600">{{ item.order_count }}</td>
                         <td class="py-2.5 px-3 font-bold font-mono text-slate-800">{{ item.total_qty|floatformat:0|intcomma }}</td>
-                        <td class="py-2.5 px-3 font-bold font-mono text-emerald-700">{{ item.net_value|floatformat:2|intcomma }} ج.م</td>
+                        <td class="py-2.5 px-3 font-bold font-mono text-emerald-700">{{ item.net_value|floatformat:2|intcomma }} {{ currency_symbol }}</td>
                         <td class="py-2.5 px-3 font-mono text-slate-500">{{ item.last_order_date|date:"d/m/Y" }}</td>
                     </tr>
                     {% endfor %}
@@ -171,7 +171,7 @@
                     <tr class="hover:bg-slate-50">
                         <td class="py-2.5 px-3 font-bold font-mono">
                             {% if can_view_sales_return_detail %}
-                            <a href="{% url 'sales_return_order_detail' sr.id %}" class="text-[#27bebe] hover:underline">#{{ sr.order_number }}</a>
+                            <a href="{% url 'sales_return_order_detail' sr.id %}" class="text-brand-500 hover:underline">#{{ sr.order_number }}</a>
                             {% else %}
                             <span>#{{ sr.order_number }}</span>
                             {% endif %}
@@ -185,7 +185,7 @@
                             {% else %}—{% endif %}
                         </td>
                         <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700">{{ sr.get_status_display }}</span></td>
-                        <td class="py-2.5 px-3 font-bold font-mono text-rose-700">{{ sr.grand_total|floatformat:2|intcomma }} ج.م</td>
+                        <td class="py-2.5 px-3 font-bold font-mono text-rose-700">{{ sr.grand_total|floatformat:2|intcomma }} {{ currency_symbol }}</td>
                     </tr>
                     {% empty %}
                     <tr><td colspan="5" class="py-6 text-center text-slate-400">لا توجد مرتجعات بيع مسجلة.</td></tr>
@@ -220,7 +220,7 @@
                 <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200/70 text-slate-700">{{ collections_page.paginator.count }}</span>
                 {% endif %}
             </div>
-            <a href="{% url 'collections_list' %}?search={{ contact.name|urlencode }}" class="text-xs font-bold text-[#27bebe] hover:underline">عرض كل التحصيلات</a>
+            <a href="{% url 'collections_list' %}?search={{ contact.name|urlencode }}" class="text-xs font-bold text-brand-500 hover:underline">عرض كل التحصيلات</a>
         </div>
         <div class="divide-y divide-slate-100">
             {% for col in collections_page %}
@@ -228,10 +228,10 @@
                 <div class="min-w-0">
                     <div class="flex items-center gap-2 flex-wrap">
                         {% if col.sales_order_id and can_view_sales_order_detail %}
-                        <a href="{% url 'sales_order_detail' col.sales_order_id %}" class="font-bold font-mono text-[#27bebe] hover:underline">سند #{{ col.serial_num }}</a>
+                        <a href="{% url 'sales_order_detail' col.sales_order_id %}" class="font-bold font-mono text-brand-500 hover:underline">سند #{{ col.serial_num }}</a>
                         <span class="text-[11px] text-slate-500">(أمر #{{ col.sales_order.order_number }})</span>
                         {% else %}
-                        <a href="{% url 'collections_list' %}?search={{ col.serial_num }}" class="font-bold font-mono text-slate-800 hover:text-[#27bebe] hover:underline">سند #{{ col.serial_num }}</a>
+                        <a href="{% url 'collections_list' %}?search={{ col.serial_num }}" class="font-bold font-mono text-slate-800 hover:text-brand-500 hover:underline">سند #{{ col.serial_num }}</a>
                         {% endif %}
                         <span class="text-slate-500">{{ col.get_payment_method_display }}</span>
                         {% if col.is_reversed %}
@@ -241,7 +241,7 @@
                     <div class="text-[11px] text-slate-400 mt-0.5">{{ col.collection_date|date:"d/m/Y" }} • {{ col.created_by.name|default:"—" }}</div>
                 </div>
                 <span class="font-bold font-mono whitespace-nowrap {% if col.is_reversed %}line-through text-slate-400{% else %}text-emerald-700{% endif %}">
-                    {{ col.amount|floatformat:2|intcomma }} ج.م
+                    {{ col.amount|floatformat:2|intcomma }} {{ currency_symbol }}
                 </span>
             </div>
             {% empty %}

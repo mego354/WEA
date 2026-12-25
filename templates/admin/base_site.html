@@ -1,19 +1,17 @@
 {% extends "admin/base.html" %}
 {% load static %}
 
-{% block title %}{{ title }} | {{ site_title|default:_('إدارة نظام WEA Pharma ERP') }}{% endblock %}
+{% block title %}{{ title }} | {{ company.company_name|default:site_title|default:_('بوابة إدارة النظام') }}{% endblock %}
 
 {% block extrahead %}
 {{ block.super }}
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200" />
+<link rel="stylesheet" href="{% static 'css/fonts.css' %}" />
+{% include 'components/brand_theme_vars.html' %}
 <style>
     :root {
-        --primary-accent: #27bebe;
-        --primary-hover: #0f766e;
-        --secondary-accent: #0f766e;
+        --primary-accent: var(--brand-primary, #0d9488);
+        --primary-hover: var(--brand-700, #115e59);
+        --secondary-accent: var(--brand-700, #115e59);
         --surface-dark: #0f172a;
         --surface-card: #ffffff;
         --border-color: #e2e8f0;
@@ -29,9 +27,9 @@
     }
 
     #header {
-        background: linear-gradient(135deg, #0f766e 0%, #0f172a 100%) !important;
+        background: linear-gradient(135deg, var(--brand-700, #115e59) 0%, #0f172a 100%) !important;
         color: #ffffff !important;
-        border-bottom: 2px solid #27bebe !important;
+        border-bottom: 2px solid var(--brand-primary, #0d9488) !important;
         box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -1px rgba(0, 0, 0, 0.06);
         padding: 12px 24px !important;
         flex-wrap: wrap;
@@ -58,9 +56,9 @@
     }
 
     .admin-erp-badge {
-        background: rgba(39, 190, 190, 0.2);
-        border: 1px solid rgba(39, 190, 190, 0.55);
-        color: #99f6e4;
+        background: rgb(var(--brand-500-rgb, 13 148 136) / 0.22);
+        border: 1px solid rgb(var(--brand-500-rgb, 13 148 136) / 0.55);
+        color: var(--brand-200, #99f6e4);
         font-size: 0.72rem;
         padding: 2px 10px;
         border-radius: 9999px;
@@ -92,9 +90,9 @@
     }
 
     .admin-quick-nav a:hover {
-        background: #27bebe !important;
+        background: var(--brand-primary, #0d9488) !important;
         color: #ffffff !important;
-        border-color: #27bebe !important;
+        border-color: var(--brand-primary, #0d9488) !important;
         transform: translateY(-1px);
     }
 
@@ -114,7 +112,7 @@
     }
 
     #user-tools a:hover {
-        background: rgba(39, 190, 190, 0.2);
+        background: rgb(var(--brand-500-rgb, 13 148 136) / 0.2);
         color: #ffffff !important;
     }
 
@@ -127,18 +125,18 @@
     }
 
     div.breadcrumbs a {
-        color: #0f766e !important;
+        color: var(--brand-700, #115e59) !important;
         font-weight: 700;
         text-decoration: none !important;
     }
 
     div.breadcrumbs a:hover {
-        color: #27bebe !important;
+        color: var(--brand-primary, #0d9488) !important;
         text-decoration: underline !important;
     }
 
     .button, input[type=submit], input[type=button], .submit-row input, a.button {
-        background: #27bebe !important;
+        background: var(--brand-primary, #0d9488) !important;
         border-radius: 8px !important;
         font-family: inherit !important;
         font-weight: 700 !important;
@@ -149,16 +147,16 @@
     }
 
     .button:hover, input[type=submit]:hover, input[type=button]:hover, a.button:hover {
-        background: #0f766e !important;
-        box-shadow: 0 4px 6px -1px rgba(15, 118, 110, 0.2) !important;
+        background: var(--brand-600, #0f766e) !important;
+        box-shadow: 0 4px 6px -1px rgb(var(--brand-600-rgb, 15 118 110) / 0.2) !important;
     }
 
     .button.default, input[type=submit].default, .submit-row input.default {
-        background: #0f766e !important;
+        background: var(--brand-600, #0f766e) !important;
     }
 
     .button.default:hover, input[type=submit].default:hover {
-        background: #115e59 !important;
+        background: var(--brand-700, #115e59) !important;
     }
 
     /* Badges in changelist */
@@ -204,10 +202,14 @@
 <div id="branding">
     <h1 id="site-name">
         <a href="{% url 'admin:index' %}">
-            <span class="material-symbols-outlined" style="font-size: 1.5rem; color: #5eead4;">local_hospital</span>
-            <span>{{ site_header|default:_('إدارة WEA Pharma ERP') }}</span>
+            {% if company and company.logo %}
+            <img src="{{ company.logo.url }}" alt="{{ company.company_name }}" style="height: 28px; width: auto; border-radius: 6px; background: #ffffff; padding: 2px;">
+            {% else %}
+            <span class="material-symbols-outlined" style="font-size: 1.5rem; color: var(--brand-300, #5eead4);">apartment</span>
+            {% endif %}
+            <span>{{ company.company_name|default:site_header|default:_('بوابة إدارة النظام') }}</span>
         </a>
-        <span class="admin-erp-badge">WEA Pharma ERP</span>
+        <span class="admin-erp-badge">{{ company.short_name|default:company.company_name|default:"ERP" }}</span>
 
         <div class="admin-quick-nav">
             <a href="{% url 'home' %}" title="الانتقال إلى الواجهة الرئيسية للنظام">

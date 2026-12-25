@@ -3167,7 +3167,7 @@ class Phase2SafeUserDeletionAndExportsTests(TestCase):
         delete_user_safely(self.rep_giza, self.superadmin)
 
         self.assertFalse(User.objects.filter(pk=deleted_id).exists())
-        archive_user = User.objects.get(email='historical_archive@wea.com')
+        archive_user = User.objects.get(email='archive@system.local')
         visit.refresh_from_db()
         self.assertEqual(visit.owner, archive_user)
         self.assertTrue(SecurityAuditLog.objects.filter(action_type='USER_DELETED').exists())

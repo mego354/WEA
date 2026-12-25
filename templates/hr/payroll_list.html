@@ -145,7 +145,7 @@ function openPayrollListDeleteModal(actionUrl, runCode, statusLabel, netAmt, pai
   document.getElementById('prDelForm').action = actionUrl;
   document.getElementById('prDelReason').value = '';
   document.getElementById('prDelSummary').textContent =
-    'سيتم حذف كشف المرتبات (' + runCode + ' — الحالة: ' + statusLabel + '، صافي: ' + netAmt + ' ج.م، منصرف: ' + paidAmt + ' ج.م). سيتم تلقائياً عكس كافة سندات الصرف النشطة، ورد الخزائن، واستعادة عهد التحصيلات وأقساط السلف والبدلات والجزاءات وحوافز الأهداف، وعكس القيود المحاسبية مع الاحتفاظ بسجل التدقيق والقيود العكسية.';
+    'سيتم حذف كشف المرتبات (' + runCode + ' — الحالة: ' + statusLabel + '، صافي: ' + netAmt + ' {{ currency_symbol|escapejs }}، منصرف: ' + paidAmt + ' {{ currency_symbol|escapejs }}). سيتم تلقائياً عكس كافة سندات الصرف النشطة، ورد الخزائن، واستعادة عهد التحصيلات وأقساط السلف والبدلات والجزاءات وحوافز الأهداف، وعكس القيود المحاسبية مع الاحتفاظ بسجل التدقيق والقيود العكسية.';
   document.getElementById('payrollListDeleteModal').classList.remove('hidden');
 }
 </script>

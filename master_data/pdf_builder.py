@@ -1,5 +1,5 @@
 """
-Unified Declarative PDF Report Generator for WEA Pharma ERP.
+Unified Declarative PDF Report Generator for the ERP system.
 
 Built on ReportLab + Arabic RTL primitives from `master_data.pdf_core`.
 Accepts structured content blocks (KPI grids, key-value metadata, tables,
@@ -46,9 +46,10 @@ from master_data.pdf_core import (
     ar,
     fmt_money,
     fmt_qty,
+    get_brand_colors,
     rtl_kv_paragraph,
-    ar,
 )
+from master_data.formatting import build_export_filename, get_company_profile_safe
 
 
 DEFAULT_MAX_PDF_ROWS = 2500
@@ -133,6 +134,7 @@ class ERPReportPDFBuilder:
         self.margin_bottom = 17 * mm
         self.content_width = self.pagesize[0] - (2 * self.margin_x)
 
+        self.brand_color, self.brand_dark, self.brand_soft = get_brand_colors()
         self.styles = _get_styles()
         self.story = []
         self._init_header()
@@ -162,8 +164,8 @@ class ERPReportPDFBuilder:
             t = Table([[badge_p, title_p]], colWidths=[36 * mm, self.content_width - 36 * mm])
             t.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, -1), SLATE_100),
-                ("BACKGROUND", (0, 0), (0, 0), TEAL_SOFT),
-                ("LINEAFTER", (1, 0), (1, 0), 3, TEAL_BRAND),
+                ("BACKGROUND", (0, 0), (0, 0), self.brand_soft),
+                ("LINEAFTER", (1, 0), (1, 0), 3, self.brand_color),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("TOPPADDING", (0, 0), (-1, -1), 5),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
@@ -174,7 +176,7 @@ class ERPReportPDFBuilder:
             t = Table([[title_p]], colWidths=[self.content_width])
             t.setStyle(TableStyle([
                 ("BACKGROUND", (0, 0), (-1, -1), SLATE_100),
-                ("LINEAFTER", (0, 0), (0, 0), 3, TEAL_BRAND),
+                ("LINEAFTER", (0, 0), (0, 0), 3, self.brand_color),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("TOPPADDING", (0, 0), (-1, -1), 5),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
@@ -397,8 +399,8 @@ class ERPReportPDFBuilder:
             style_cmds.append(("ALIGN", (ci, 1), (ci, body_end_row), rl_align))
         if has_summary:
             style_cmds.extend([
-                ("BACKGROUND", (0, -1), (-1, -1), TEAL_SOFT),
-                ("LINEABOVE", (0, -1), (-1, -1), 1.2, TEAL_DARK),
+                ("BACKGROUND", (0, -1), (-1, -1), self.brand_soft),
+                ("LINEABOVE", (0, -1), (-1, -1), 1.2, self.brand_dark),
             ])
         tbl.setStyle(TableStyle(style_cmds))
         return tbl, truncated
@@ -458,8 +460,8 @@ class ERPReportPDFBuilder:
             sub_w = min(self.content_width * 0.52, max(62 * mm, self.content_width * 0.45))
             grp_banner = Table([[sub_p, name_p]], colWidths=[sub_w, self.content_width - sub_w])
             grp_banner.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, -1), TEAL_SOFT),
-                ("BOX", (0, 0), (-1, -1), 0.5, TEAL_BRAND),
+                ("BACKGROUND", (0, 0), (-1, -1), self.brand_soft),
+                ("BOX", (0, 0), (-1, -1), 0.5, self.brand_color),
                 ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
                 ("TOPPADDING", (0, 0), (-1, -1), 4),
                 ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
@@ -611,8 +613,10 @@ def render_report_payload_to_pdf(payload, user=None, orientation="auto", include
                 max_cols = len(cols)
         resolved_orient = "landscape" if max_cols > 7 else "portrait"
 
+    prof = get_company_profile_safe()
+    default_title = f"تقرير {prof.company_name}" if prof and prof.company_name else "تقرير النظام"
     builder = ERPReportPDFBuilder(
-        title=payload.get("title") or "تقرير WEA Pharma ERP",
+        title=payload.get("title") or default_title,
         subtitle=payload.get("subtitle") or "",
         period_label=payload.get("period_label") or "",
         filter_summary=payload.get("filter_summary") or "",
@@ -626,7 +630,7 @@ def render_report_payload_to_pdf(payload, user=None, orientation="auto", include
     pdf_bytes = builder.build_bytes()
     slug = payload.get("filename_prefix") or payload.get("slug") or "report"
     today_s = timezone.localdate().strftime("%Y%m%d")
-    return pdf_bytes, f"{slug}_{today_s}.pdf"
+    return pdf_bytes, build_export_filename(f"{slug}_{today_s}", ext="pdf", company=prof)
 
 
 def pdf_http_response(request, pdf_bytes, filename):

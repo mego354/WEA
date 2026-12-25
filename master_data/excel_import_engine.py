@@ -1,5 +1,5 @@
 """
-Reusable File-Backed Global Excel Import Engine for WEA Pharma ERP.
+Reusable File-Backed Global Excel Import Engine for the ERP system.
 - Zero session bloat & zero DB schema changes: stages parsed batches as JSON under MEDIA_ROOT/tmp_imports/ (24h TTL).
 - Generates styled RTL 2-sheet .xlsx templates (Sheet 1: البيانات, Sheet 2: التعليمات).
 - Validates file format, size, headers, field types, duplicates, FKs, and ScopeResolutionService DataScope.
@@ -60,7 +60,9 @@ def parse_decimal_val(raw: Any, field_label: str, allow_negative: bool = False, 
     if raw is None or str(raw).strip() == '':
         return default, None
     try:
-        cleaned = str(raw).strip().replace(',', '').replace('ج.م', '').replace('EGP', '').strip()
+        from master_data.formatting import get_currency_symbol
+        curr_sym = get_currency_symbol()
+        cleaned = str(raw).strip().replace(',', '').replace(curr_sym, '').replace('ج.م', '').replace('EGP', '').strip()
         val = Decimal(cleaned)
         if not val.is_finite():
             return None, f"القيمة في '{field_label}' غير صالحة."
@@ -125,7 +127,7 @@ class ImportBatchStore:
         if configured:
             target = Path(configured)
         else:
-            target = Path(tempfile.gettempdir()) / 'wea_tmp_imports'
+            target = Path(tempfile.gettempdir()) / 'erp_tmp_imports'
         target.mkdir(parents=True, exist_ok=True)
         return target
 
@@ -230,8 +232,12 @@ class BaseExcelImporter:
         ws.title = 'البيانات'
         ws.sheet_view.rightToLeft = True
 
-        header_fill = PatternFill(start_color='FF27BEBE', end_color='FF27BEBE', fill_type='solid')
-        req_fill = PatternFill(start_color='FF0F766E', end_color='FF0F766E', fill_type='solid')
+        from master_data.formatting import build_brand_palette, get_company_profile_safe
+        pal = build_brand_palette(getattr(get_company_profile_safe(), 'primary_color', None))
+        hex_primary = 'FF' + pal['primary'].lstrip('#').upper()
+        hex_dark = 'FF' + pal['dark'].lstrip('#').upper()
+        header_fill = PatternFill(start_color=hex_primary, end_color=hex_primary, fill_type='solid')
+        req_fill = PatternFill(start_color=hex_dark, end_color=hex_dark, fill_type='solid')
         header_font = Font(name='Cairo', size=11, bold=True, color='FFFFFFFF')
         sample_font = Font(name='Cairo', size=10, color='FF334155')
         sample_fill = PatternFill(start_color='FFF8FAFC', end_color='FFF8FAFC', fill_type='solid')

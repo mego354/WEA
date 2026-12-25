@@ -51,7 +51,7 @@
                 <span class="p-1.5 sm:p-2 bg-teal-50 text-teal-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">payments</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black text-brand-600 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_value|stat_number }} ج.م">{{ stats.total_value|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-brand-600 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_value|stat_number }} {{ currency_symbol }}">{{ stats.total_value|stat_number }} <span class="text-[10px] sm:text-xs font-normal">{{ currency_symbol }}</span></span>
                 <span class="text-[10px] sm:text-xs text-brand-600 font-semibold block leading-tight mt-0.5">إجمالي القيمة</span>
             </div>
         </div>
@@ -63,8 +63,8 @@
                 <span class="p-1.5 sm:p-2 bg-emerald-50 text-emerald-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">account_balance_wallet</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black text-emerald-700 font-mono tracking-tight break-words leading-snug block">{{ stats.total_collected|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
-                <span class="text-[10px] sm:text-xs text-amber-600 font-semibold block leading-tight mt-0.5">مرتجعات: {{ stats.total_returned|stat_number }} ج.م</span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-emerald-700 font-mono tracking-tight break-words leading-snug block">{{ stats.total_collected|stat_number }} <span class="text-[10px] sm:text-xs font-normal">{{ currency_symbol }}</span></span>
+                <span class="text-[10px] sm:text-xs text-amber-600 font-semibold block leading-tight mt-0.5">مرتجعات: {{ stats.total_returned|stat_number }} {{ currency_symbol }}</span>
             </div>
         </div>
 
@@ -75,7 +75,7 @@
                 <span class="p-1.5 sm:p-2 bg-amber-50 text-amber-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">pending_actions</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black text-slate-900 font-mono tracking-tight break-words leading-snug block">{{ stats.total_remaining|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-slate-900 font-mono tracking-tight break-words leading-snug block">{{ stats.total_remaining|stat_number }} <span class="text-[10px] sm:text-xs font-normal">{{ currency_symbol }}</span></span>
                 <span class="text-[10px] sm:text-xs text-slate-400 font-semibold block leading-tight mt-0.5">صافي المتبقي على الطلبات</span>
             </div>
         </div>
@@ -170,14 +170,14 @@
                             {% if order.created_by %}{{ order.created_by.name|default:order.created_by.username }}{% else %}—{% endif %}
                         </td>
                         <td data-col="total" class="py-3.5 px-4 text-left font-mono font-bold text-slate-900 whitespace-nowrap">
-                            {{ order.grand_total|floatformat:2 }} ج.م
+                            {{ order.grand_total|floatformat:2 }} {{ currency_symbol }}
                             {% if order.total_returned > 0 %}
                             <span class="block text-[10px] text-amber-600 font-semibold">مرتجع: {{ order.total_returned|floatformat:2 }}</span>
                             {% endif %}
                         </td>
                         <td data-col="remaining" class="py-3.5 px-4 text-left font-mono whitespace-nowrap">
                             <span class="font-bold {% if order.outstanding_balance > 0 %}text-[#1d9696]{% else %}text-emerald-600{% endif %}">
-                                {{ order.outstanding_balance|floatformat:2 }} ج.م
+                                {{ order.outstanding_balance|floatformat:2 }} {{ currency_symbol }}
                             </span>
                             {% if not order.has_linked_payments and order.outstanding_balance > 0 %}
                             <span class="block text-[10px] text-slate-400" title="لا توجد دفعات مرتبطة مباشرة بهذا الطلب">بدون دفعات مرتبطة</span>
@@ -211,8 +211,8 @@
                                         <span>عرض التفاصيل</span>
                                     </a>
                                     {% if request.user|has_permission:'sales:orders/pdf' %}
-                                    <button type="button" onclick="openOrderPdfModal('{% url 'sales_order_pdf' order.pk %}', '{{ order.order_number|escapejs }}', 'salesorder')" class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#27bebe] flex items-center gap-2">
-                                        <span class="material-symbols-outlined text-base text-[#27bebe]">picture_as_pdf</span>
+                                    <button type="button" onclick="openOrderPdfModal('{% url 'sales_order_pdf' order.pk %}', '{{ order.order_number|escapejs }}', 'salesorder')" class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-brand-500 flex items-center gap-2">
+                                        <span class="material-symbols-outlined text-base text-brand-500">picture_as_pdf</span>
                                         <span>تصدير PDF</span>
                                     </button>
                                     {% endif %}
@@ -304,7 +304,7 @@
 
             <!-- Financial Total Range -->
             <div>
-                <label class="block font-bold text-slate-700 mb-2">النطاق المالي لقيمة الطلب (ج.م)</label>
+                <label class="block font-bold text-slate-700 mb-2">النطاق المالي لقيمة الطلب ({{ currency_symbol }})</label>
                 <div class="grid grid-cols-2 gap-2">
                     <div>
                         <input type="number" step="0.01" name="total_min" value="{{ selected_total_min|default:'' }}" placeholder="من قيمة..."
@@ -330,7 +330,7 @@
 
             <!-- Remaining Balance Range -->
             <div>
-                <label class="block font-bold text-slate-700 mb-2">نطاق المبلغ المتبقي (ج.م)</label>
+                <label class="block font-bold text-slate-700 mb-2">نطاق المبلغ المتبقي ({{ currency_symbol }})</label>
                 <div class="grid grid-cols-2 gap-2">
                     <div>
                         <input type="number" step="0.01" name="remaining_min" value="{{ selected_remaining_min|default:'' }}" placeholder="من متبقي..."

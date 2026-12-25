@@ -11,7 +11,7 @@
             <span>إلى</span>
             <span class="font-bold text-slate-900">{{ page_obj.end_index }}</span>
             <span>من أصل</span>
-            <span class="font-bold text-[#27bebe]">{{ page_obj.paginator.count }}</span>
+            <span class="font-bold text-brand-500">{{ page_obj.paginator.count }}</span>
             <span>سجل</span>
         </div>
 
@@ -20,7 +20,7 @@
             <label for="per_page_select" class="text-slate-400 hidden sm:inline">لكل صفحة:</label>
             <select id="per_page_select"
                     onchange="location.href=this.value;"
-                    class="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-700 hover:border-slate-300 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] cursor-pointer">
+                    class="h-8 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs font-semibold text-slate-700 hover:border-slate-300 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 cursor-pointer">
                 <option value="{% url_replace per_page=15 page=1 %}" {% if page_obj.paginator.per_page == 15 %}selected{% endif %}>15</option>
                 <option value="{% url_replace per_page=25 page=1 %}" {% if page_obj.paginator.per_page == 25 %}selected{% endif %}>25</option>
                 <option value="{% url_replace per_page=50 page=1 %}" {% if page_obj.paginator.per_page == 50 %}selected{% endif %}>50</option>
@@ -67,7 +67,7 @@
                 {% if p == '...' %}
                 <span class="min-w-[32px] h-9 flex items-center justify-center text-slate-400 font-bold px-1 select-none">...</span>
                 {% elif p == page_obj.number %}
-                <span class="min-w-[36px] h-9 flex items-center justify-center rounded-lg bg-[#27bebe] text-white font-bold px-3 shadow-sm shadow-teal-500/20 select-none" aria-current="page">
+                <span class="min-w-[36px] h-9 flex items-center justify-center rounded-lg bg-brand-500 text-white font-bold px-3 shadow-sm shadow-teal-500/20 select-none" aria-current="page">
                     {{ p }}
                 </span>
                 {% else %}
@@ -82,7 +82,7 @@
         <!-- Compact Page Indicator (Mobile) -->
         <div class="sm:hidden px-2 text-xs font-semibold text-slate-700">
             <span>صفحة</span>
-            <span class="font-bold text-[#27bebe]">{{ page_obj.number }}</span>
+            <span class="font-bold text-brand-500">{{ page_obj.number }}</span>
             <span>من</span>
             <span>{{ page_obj.paginator.num_pages }}</span>
         </div>

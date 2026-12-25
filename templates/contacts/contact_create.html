@@ -7,7 +7,7 @@
 <style>
     /* Styling to match reference ERP Angular Material / Bricks ERP UI */
     .form-section-title {
-        color: #27bebe;
+        color: var(--brand-primary);
         font-size: 1.05rem;
         font-weight: 700;
         margin-bottom: 1.25rem;
@@ -39,7 +39,7 @@
         outline: none;
     }
     .mat-like-input:focus, .mat-like-select:focus {
-        border-color: #27bebe;
+        border-color: var(--brand-primary);
         box-shadow: 0 0 0 2px rgba(39, 190, 190, 0.25);
     }
     .mat-like-input.has-error, .mat-like-select.has-error {
@@ -74,7 +74,7 @@
         transition: all 0.2s ease-in-out;
     }
     .phone-split-container:focus-within {
-        border-color: #27bebe;
+        border-color: var(--brand-primary);
         box-shadow: 0 0 0 2px rgba(39, 190, 190, 0.25);
     }
     .phone-country-select {
@@ -119,7 +119,7 @@
         user-select: none;
     }
     .relation-trigger:focus {
-        border-color: #27bebe;
+        border-color: var(--brand-primary);
         box-shadow: 0 0 0 2px rgba(39, 190, 190, 0.25);
     }
     .relation-menu {
@@ -154,7 +154,7 @@
         display: inline-flex;
         align-items: center;
         background-color: #f0fdfd;
-        color: #1a8b8b;
+        color: var(--brand-700);
         border: 1px solid #99f6f6;
         border-radius: 6px;
         padding: 0.15rem 0.5rem;
@@ -328,7 +328,7 @@
                 <!-- Financial Fields: Credit Limit & Credit Period -->
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t border-slate-200">
                     <div>
-                        <label class="custom-input-label" for="credit_limit">حد الائتمان (ج.م)</label>
+                        <label class="custom-input-label" for="credit_limit">حد الائتمان ({{ currency_symbol }})</label>
                         <input type="number" step="0.01" min="0" name="credit_limit" id="credit_limit" class="mat-like-input font-mono" placeholder="0.00">
                     </div>
                     <div>
@@ -492,7 +492,7 @@
                 <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-4 sm:p-5">
                     <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
                         <div class="flex items-center gap-2">
-                            <span class="material-symbols-outlined text-[#27bebe]">pin_drop</span>
+                            <span class="material-symbols-outlined text-brand-500">pin_drop</span>
                             <h3 class="text-sm font-bold text-slate-800" id="createAddressGpsModalTitle">تحديد الموقع الجغرافي للعنوان</h3>
                         </div>
                         <button type="button" onclick="closeCreateAddressGpsModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
@@ -502,7 +502,7 @@
                     {% include 'components/location_picker.html' with picker_id='contact_create_addr_gps' lat_name='_modal_addr_lat' lng_name='_modal_addr_lng' initial_lat=30.0444 initial_lng=31.2357 has_saved_location=False marker_label='موقع العنوان' map_height='h-72 sm:h-80' %}
                     <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
                         <button type="button" onclick="closeCreateAddressGpsModal()" class="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200">إلغاء</button>
-                        <button type="button" onclick="applyCreateAddressGpsModal()" class="px-4 py-2 rounded-lg text-xs font-bold text-white bg-[#27bebe] hover:bg-[#1fa3a3] flex items-center gap-1">
+                        <button type="button" onclick="applyCreateAddressGpsModal()" class="px-4 py-2 rounded-lg text-xs font-bold text-white bg-brand-500 hover:bg-[#1fa3a3] flex items-center gap-1">
                             <span class="material-symbols-outlined text-sm">check</span>
                             <span>اعتماد الموقع لهذا العنوان</span>
                         </button>

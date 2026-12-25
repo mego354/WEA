@@ -11,7 +11,7 @@
     <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-5 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <!-- Identification & Customer Tag -->
         <div class="flex items-center gap-3.5 flex-wrap">
-            <span class="text-xs font-bold px-2.5 py-1 bg-teal-50 text-[#27bebe] border border-teal-200 rounded-md">
+            <span class="text-xs font-bold px-2.5 py-1 bg-teal-50 text-brand-500 border border-teal-200 rounded-md">
                 مرتجع مبيعات
             </span>
             <span class="text-xs font-bold px-2.5 py-1 rounded-md border {{ return_order.status_badge_class }}">
@@ -25,10 +25,10 @@
 
             <!-- Customer Badge & Name -->
             <div class="flex items-center gap-2">
-                <div class="w-8 h-8 rounded-full bg-teal-50 border border-teal-200 text-[#27bebe] font-bold text-xs flex items-center justify-center">
+                <div class="w-8 h-8 rounded-full bg-teal-50 border border-teal-200 text-brand-500 font-bold text-xs flex items-center justify-center">
                     {{ return_order.customer.name|slice:":2" }}
                 </div>
-                <a href="{% url 'contact_detail' return_order.customer.id %}" class="text-sm font-bold text-slate-900 hover:text-[#27bebe] transition-colors">
+                <a href="{% url 'contact_detail' return_order.customer.id %}" class="text-sm font-bold text-slate-900 hover:text-brand-500 transition-colors">
                     {{ return_order.customer.name }}
                 </a>
             </div>
@@ -62,8 +62,8 @@
                 <div class="detail-action-dropdown hidden fixed sm:absolute left-0 mt-1.5 w-52 rounded-xl bg-white border border-slate-200 shadow-xl py-1.5 z-[90] text-xs font-semibold text-slate-700">
                     {% if request.user|has_permission:'sales:returns/pdf' %}
                     <button type="button" onclick="openOrderPdfModal('{% url 'sales_return_order_pdf' return_order.id %}', '{{ return_order.order_number|escapejs }}', 'salesreturnorder')"
-                            class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#27bebe] flex items-center gap-2">
-                        <span class="material-symbols-outlined text-base text-[#27bebe]">picture_as_pdf</span>
+                            class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-brand-500 flex items-center gap-2">
+                        <span class="material-symbols-outlined text-base text-brand-500">picture_as_pdf</span>
                         <span>تصدير PDF مخصص</span>
                     </button>
                     {% endif %}
@@ -125,7 +125,7 @@
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
                     <h2 class="text-sm font-bold text-slate-900 flex items-center gap-2">
-                        <span class="material-symbols-outlined text-[#27bebe] text-lg">format_list_bulleted</span>
+                        <span class="material-symbols-outlined text-brand-500 text-lg">format_list_bulleted</span>
                         <span>الأصناف المرتجعة ({{ items.count }})</span>
                     </h2>
                 </div>
@@ -171,19 +171,19 @@
                                     {{ item.quantity|floatformat:0 }}
                                 </td>
                                 <td class="py-3 px-4 font-mono text-slate-700">
-                                    {{ item.unit_price|floatformat:2 }} ج.م
+                                    {{ item.unit_price|floatformat:2 }} {{ currency_symbol }}
                                 </td>
                                 <td class="py-3 px-4 font-mono text-slate-600">
-                                    {{ item.discount_amount|floatformat:2 }} ج.م
+                                    {{ item.discount_amount|floatformat:2 }} {{ currency_symbol }}
                                     {% if item.discount_percentage > 0 %}
                                     <span class="text-[10px] text-slate-400">({{ item.discount_percentage }}%)</span>
                                     {% endif %}
                                 </td>
                                 <td class="py-3 px-4 font-mono text-slate-600">
-                                    {{ item.tax_amount|floatformat:2 }} ج.م
+                                    {{ item.tax_amount|floatformat:2 }} {{ currency_symbol }}
                                 </td>
                                 <td class="py-3 px-4 text-left font-mono font-bold text-emerald-700">
-                                    {{ item.total|floatformat:2 }} ج.م
+                                    {{ item.total|floatformat:2 }} {{ currency_symbol }}
                                 </td>
                             </tr>
                             {% empty %}
@@ -195,9 +195,9 @@
                         <tfoot class="bg-slate-50/80 font-bold border-t border-slate-200 text-slate-900">
                             <tr>
                                 <td colspan="3" class="py-3 px-4 text-left">الإجمالي:</td>
-                                <td class="py-3 px-4 text-center font-mono text-[#27bebe] font-black">{{ return_order.items_quantity|floatformat:0 }}</td>
+                                <td class="py-3 px-4 text-center font-mono text-brand-500 font-black">{{ return_order.items_quantity|floatformat:0 }}</td>
                                 <td colspan="3"></td>
-                                <td class="py-3 px-4 text-left font-mono font-black text-emerald-700">{{ return_order.grand_total|stat_number }} ج.م</td>
+                                <td class="py-3 px-4 text-left font-mono font-black text-emerald-700">{{ return_order.grand_total|stat_number }} {{ currency_symbol }}</td>
                             </tr>
                         </tfoot>
                     </table>
@@ -217,7 +217,7 @@
                     </span>
                 </div>
                 <p class="text-slate-600">
-                    تم إثبات دائنية لصالح العميل <strong class="text-slate-900">{{ return_order.customer.name }}</strong> بقيمة <strong class="text-emerald-700 font-mono">{{ return_order.grand_total|stat_number }} ج.م</strong> وتخفيض مديونيته في الحسابات العامة بتاريخ <span class="font-mono font-bold">{{ return_order.settled_at|date:"d/m/Y h:i A" }}</span>.
+                    تم إثبات دائنية لصالح العميل <strong class="text-slate-900">{{ return_order.customer.name }}</strong> بقيمة <strong class="text-emerald-700 font-mono">{{ return_order.grand_total|stat_number }} {{ currency_symbol }}</strong> وتخفيض مديونيته في الحسابات العامة بتاريخ <span class="font-mono font-bold">{{ return_order.settled_at|date:"d/m/Y h:i A" }}</span>.
                 </p>
             </div>
             {% endif %}
@@ -225,7 +225,7 @@
             <!-- Timeline -->
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-5">
                 <h3 class="font-bold text-slate-900 text-xs pb-3 mb-4 border-b border-slate-100 flex items-center gap-2">
-                    <span class="material-symbols-outlined text-[#27bebe] text-base">history</span>
+                    <span class="material-symbols-outlined text-brand-500 text-base">history</span>
                     <span>سجل الإجراءات والتدقيق</span>
                 </h3>
 
@@ -259,7 +259,7 @@
                             {% if event.changes %}
                             <ul class="mt-1.5 space-y-1 text-[11px] text-slate-600 bg-white rounded-lg p-2 border border-slate-200/60">
                                 {% for ch in event.changes %}
-                                <li><span class="font-bold text-slate-800">{{ ch.field }}:</span> {{ ch.old }} <span class="text-slate-400">←</span> <span class="font-bold text-[#27bebe]">{{ ch.new }}</span></li>
+                                <li><span class="font-bold text-slate-800">{{ ch.field }}:</span> {{ ch.old }} <span class="text-slate-400">←</span> <span class="font-bold text-brand-500">{{ ch.new }}</span></li>
                                 {% endfor %}
                             </ul>
                             {% endif %}
@@ -279,7 +279,7 @@
             <!-- Basic Details Card -->
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-5 space-y-4 text-xs">
                 <h3 class="font-bold text-slate-900 pb-2 border-b border-slate-100 flex items-center gap-2">
-                    <span class="material-symbols-outlined text-[#27bebe] text-base">info</span>
+                    <span class="material-symbols-outlined text-brand-500 text-base">info</span>
                     <span>تفاصيل المرتجع</span>
                 </h3>
 
@@ -295,17 +295,17 @@
                     {% if return_order.sales_order %}
                     <div class="flex items-center justify-between">
                         <span class="text-slate-500">أمر البيع الأصلي:</span>
-                        <a href="{% url 'sales_order_detail' return_order.sales_order.id %}" class="font-mono font-bold text-[#27bebe] hover:underline">
+                        <a href="{% url 'sales_order_detail' return_order.sales_order.id %}" class="font-mono font-bold text-brand-500 hover:underline">
                             {{ return_order.sales_order.order_number }}
                         </a>
                     </div>
                     <div class="flex items-center justify-between">
                         <span class="text-slate-500">إجمالي أمر البيع:</span>
-                        <span class="font-mono font-bold text-slate-700">{{ return_order.sales_order.grand_total|floatformat:2 }} ج.م</span>
+                        <span class="font-mono font-bold text-slate-700">{{ return_order.sales_order.grand_total|floatformat:2 }} {{ currency_symbol }}</span>
                     </div>
                     <div class="flex items-center justify-between">
                         <span class="text-slate-500">المتبقي على أمر البيع:</span>
-                        <span class="font-mono font-bold text-[#1d9696]">{{ return_order.sales_order.outstanding_balance|floatformat:2 }} ج.م</span>
+                        <span class="font-mono font-bold text-[#1d9696]">{{ return_order.sales_order.outstanding_balance|floatformat:2 }} {{ currency_symbol }}</span>
                     </div>
                     {% endif %}
                     {% if return_order.memo %}
@@ -341,7 +341,7 @@
             <!-- Customer Profile Card -->
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-5 space-y-4 text-xs">
                 <h3 class="font-bold text-slate-900 pb-2 border-b border-slate-100 flex items-center gap-2">
-                    <span class="material-symbols-outlined text-[#27bebe] text-base">person</span>
+                    <span class="material-symbols-outlined text-brand-500 text-base">person</span>
                     <span>بيانات العميل</span>
                 </h3>
                 <div class="space-y-2">
@@ -360,7 +360,7 @@
                 </div>
                 {% if request.user|has_permission:'sales:customers/accounting' %}
                 <div class="pt-2 border-t border-slate-100">
-                    <a href="{% url 'accounting_customers_list' %}?customer={{ return_order.customer.id }}" class="text-[#27bebe] hover:underline font-bold text-xs inline-flex items-center gap-1">
+                    <a href="{% url 'accounting_customers_list' %}?customer={{ return_order.customer.id }}" class="text-brand-500 hover:underline font-bold text-xs inline-flex items-center gap-1">
                         <span>معاينة كشف حساب العميل</span>
                         <span class="material-symbols-outlined text-sm">chevron_left</span>
                     </a>

@@ -23,7 +23,7 @@
         <!-- Card 1: سماحية الموقع والتحقق -->
         <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 sm:p-6 space-y-4">
             <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe] text-lg">verified</span>
+                <span class="material-symbols-outlined text-brand-500 text-lg">verified</span>
                 <span>التحقق الجغرافي وسماحية المسافة</span>
             </h2>
 
@@ -39,7 +39,7 @@
 
                 <div>
                     <label for="id_verify_visits" class="block text-xs font-semibold text-slate-600 mb-1.5">حالة التحقق الجغرافي للزيارات</label>
-                    <select id="id_verify_visits" name="verify_visits" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe]">
+                    <select id="id_verify_visits" name="verify_visits" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500">
                         <option value="1" {% if settings.verify_visits %}selected{% endif %}>مفعّل</option>
                         <option value="0" {% if not settings.verify_visits %}selected{% endif %}>معطّل</option>
                     </select>
@@ -50,7 +50,7 @@
         <!-- Card 2: قواعد التحقق والاعتماد -->
         <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 sm:p-6 space-y-4">
             <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe] text-lg">social_distance</span>
+                <span class="material-symbols-outlined text-brand-500 text-lg">social_distance</span>
                 <span>قواعد الزيارات والاتفاقيات</span>
             </h2>
 
@@ -61,7 +61,7 @@
                         <span class="text-[11px] text-slate-400">استخدام المسافة المحددة داخل قالب الزيارة بدلاً من السماحية الافتراضية</span>
                     </div>
                     <input type="checkbox" name="allow_template_distance_override" {% if settings.allow_template_distance_override %}checked{% endif %} class="sr-only peer">
-                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
                 </label>
 
                 <label class="flex items-center justify-between gap-3 cursor-pointer py-3">
@@ -70,7 +70,7 @@
                         <span class="text-[11px] text-slate-400">إلزام الزيارات الحرة بالتحقق الجغرافي عند البدء</span>
                     </div>
                     <input type="checkbox" name="verify_unplanned_visit_distance" {% if settings.verify_unplanned_visit_distance %}checked{% endif %} class="sr-only peer">
-                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
                 </label>
 
                 <label class="flex items-center justify-between gap-3 cursor-pointer py-3">
@@ -79,7 +79,7 @@
                         <span class="text-[11px] text-slate-400">مطابقة موقع المندوب عند إنهاء الزيارة المخططة أو غير المخططة</span>
                     </div>
                     <input type="checkbox" name="verify_end_visit_distance" {% if settings.verify_end_visit_distance %}checked{% endif %} class="sr-only peer">
-                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
                 </label>
 
                 <label class="flex items-center justify-between gap-3 cursor-pointer py-3">
@@ -88,7 +88,7 @@
                         <span class="text-[11px] text-slate-400">اشتراط إدخال سبب واضح عند استخدام صلاحية تجاوز قيد المسافة</span>
                     </div>
                     <input type="checkbox" name="bypass_reason_mandatory" {% if settings.bypass_reason_mandatory %}checked{% endif %} class="sr-only peer">
-                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
                 </label>
 
                 <label class="flex items-center justify-between gap-3 cursor-pointer py-3">
@@ -97,17 +97,17 @@
                         <span class="text-[11px] text-slate-400">تبقى الاتفاقية قيد الاعتماد إذا أنشأها مستخدم دون رتبة مدير</span>
                     </div>
                     <input type="checkbox" name="require_manager_approval_for_agreements" {% if settings.require_manager_approval_for_agreements %}checked{% endif %} class="sr-only peer">
-                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
                 </label>
             </div>
 
             {% if request.user|is_super_admin %}
             <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-600">
                 <span class="inline-flex items-center gap-1.5">
-                    <span class="material-symbols-outlined text-base text-[#27bebe]">shield_person</span>
+                    <span class="material-symbols-outlined text-base text-brand-500">shield_person</span>
                     <span>صلاحية تجاوز قيد المسافة تُدار حصراً من شاشة الأدوار والصلاحيات.</span>
                 </span>
-                <a href="{% url 'roles_list' %}" class="font-bold text-[#27bebe] hover:underline">إدارة الأدوار</a>
+                <a href="{% url 'roles_list' %}" class="font-bold text-brand-500 hover:underline">إدارة الأدوار</a>
             </div>
             {% endif %}
         </div>
@@ -115,7 +115,7 @@
         <!-- Card 3: إشعارات تجاوز GPS -->
         <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 sm:p-6 space-y-4">
             <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe] text-lg">notifications_active</span>
+                <span class="material-symbols-outlined text-brand-500 text-lg">notifications_active</span>
                 <span>إشعارات القادة عند تجاوز قيد GPS</span>
             </h2>
             <div class="divide-y divide-slate-100">
@@ -125,7 +125,7 @@
                         <span class="text-[11px] text-slate-400">مفعّل افتراضياً — يرسل إشعاراً للقادة في نفس النطاق عند إنهاء الزيارة بتجاوز المسافة</span>
                     </div>
                     <input type="checkbox" name="notify_on_gps_bypass_end" {% if settings.notify_on_gps_bypass_end %}checked{% endif %} class="sr-only peer">
-                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
                 </label>
 
                 <label class="flex items-center justify-between gap-3 cursor-pointer py-3">
@@ -134,7 +134,7 @@
                         <span class="text-[11px] text-slate-400">معطّل افتراضياً — يرسل إشعاراً للقادة عند بدء زيارة حرة بتجاوز المسافة</span>
                     </div>
                     <input type="checkbox" name="notify_on_gps_bypass_start_unplanned" {% if settings.notify_on_gps_bypass_start_unplanned %}checked{% endif %} class="sr-only peer">
-                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
                 </label>
 
                 <label class="flex items-center justify-between gap-3 cursor-pointer py-3">
@@ -143,7 +143,7 @@
                         <span class="text-[11px] text-slate-400">معطّل افتراضياً — يرسل إشعاراً للقادة عند بدء زيارة مخططة بتجاوز المسافة</span>
                     </div>
                     <input type="checkbox" name="notify_on_gps_bypass_start_planned" {% if settings.notify_on_gps_bypass_start_planned %}checked{% endif %} class="sr-only peer">
-                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                    <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
                 </label>
             </div>
         </div>
@@ -152,14 +152,14 @@
         <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs p-5 sm:p-6 space-y-4">
             <input type="hidden" name="duplicate_visit_settings_submitted" value="1">
             <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe] text-lg">content_copy</span>
+                <span class="material-symbols-outlined text-brand-500 text-lg">content_copy</span>
                 <span>إعدادات تأكيد الزيارة المكررة</span>
             </h2>
             <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div>
                     <label for="id_duplicate_visit_window_days" class="block text-xs font-semibold text-slate-600 mb-1.5">فترة الكشف الخلفية (أيام)</label>
                     <input id="id_duplicate_visit_window_days" type="number" name="duplicate_visit_window_days" min="1" max="365" value="{{ settings.duplicate_visit_window_days|default:7 }}" required
-                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe]">
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500">
                     <span class="text-[11px] text-slate-400 mt-1 block">افتراضياً 7 أيام شاملة يوم الزيارة للزيارات المنتهية لنفس المندوب</span>
                 </div>
                 <div>
@@ -172,12 +172,12 @@
                     <span class="text-[11px] text-slate-400">مفعّل افتراضياً — يرسل إشعاراً للقادة بعد تأكيد المندوب ومتابعة إنشاء الزيارة المكررة</span>
                 </div>
                 <input type="checkbox" name="notify_on_duplicate_visit_confirmed" {% if settings.notify_on_duplicate_visit_confirmed %}checked{% endif %} class="sr-only peer">
-                <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#27bebe] relative shrink-0"></div>
+                <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
             </label>
 
             <!-- Save Button -->
             <div class="pt-3 flex items-center justify-end border-t border-slate-100">
-                <button type="submit" class="px-7 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-sm font-bold rounded-xl shadow-xs transition-all flex items-center gap-2 min-h-[44px]">
+                <button type="submit" class="px-7 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-sm font-bold rounded-xl shadow-xs transition-all flex items-center gap-2 min-h-[44px]">
                     <span class="material-symbols-outlined text-lg">save</span>
                     <span>حفظ الإعدادات</span>
                 </button>

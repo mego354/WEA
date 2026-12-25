@@ -1,4 +1,5 @@
 from decimal import Decimal
+from master_data.formatting import get_currency_symbol as _curr
 from django.db import transaction
 from django.utils import timezone
 from django.core.exceptions import ValidationError
@@ -253,7 +254,7 @@ class TreasuryService:
             record_id=account.id,
             record_name=f"حساب المورد: {supplier.name}",
             description=(
-                f"تصفير رصيد حساب المورد {supplier.name} من {previous_balance:,.2f} ج.م إلى 0.00 ج.م "
+                f"تصفير رصيد حساب المورد {supplier.name} من {previous_balance:,.2f} {_curr()} إلى 0.00 {_curr()} "
                 f"(قيد تسوية #{tx.serial} - بدون تأثير على الخزن) - السبب: {clean_reason}"
             ),
             previous_values={'current_balance': str(previous_balance)},
@@ -270,7 +271,7 @@ class TreasuryService:
                 target_obj=account,
                 actor=user,
                 title=f"تصفير رصيد حساب المورد {supplier.name}",
-                body=f"تم تصفير الرصيد من {previous_balance:,.2f} ج.م إلى 0.00 ج.م (تسوية غير نقدية) - {clean_reason}",
+                body=f"تم تصفير الرصيد من {previous_balance:,.2f} {_curr()} إلى 0.00 {_curr()} (تسوية غير نقدية) - {clean_reason}",
                 action_url=f"{reverse('vendor_transactions_list')}?vendor_id={supplier.id}",
                 dedupe_key=f"treasury.vendor_balance_zeroed:{tx.serial}",
             )
@@ -364,7 +365,7 @@ class TreasuryService:
             record_name=f"تسوية حساب مورد #{tx.serial} ({supplier.name})",
             description=(
                 f"تسجيل تسوية حساب غير نقدية للمورد {supplier.name} ({'مدين / تخفيض' if direction == 'debit' else 'دائن / زيادة'}) "
-                f"بمبلغ {amount:,.2f} ج.م — الرصيد من {previous_balance:,.2f} إلى {new_balance:,.2f} ج.م (بدون تأثير على الخزن) - {clean_reason}"
+                f"بمبلغ {amount:,.2f} {_curr()} — الرصيد من {previous_balance:,.2f} إلى {new_balance:,.2f} {_curr()} (بدون تأثير على الخزن) - {clean_reason}"
             ),
             previous_values={'current_balance': str(previous_balance)},
             new_values={
@@ -447,7 +448,7 @@ class TreasuryService:
             record_id=tx.id,
             record_name=f"عكس تسوية مورد #{tx.serial}",
             description=(
-                f"عكس تسوية حساب المورد {account.supplier.name} #{tx.serial} بمبلغ {amount:,.2f} ج.م "
+                f"عكس تسوية حساب المورد {account.supplier.name} #{tx.serial} بمبلغ {amount:,.2f} {_curr()} "
                 f"(قيد العكس #{rev_tx.serial} — بدون تأثير على الخزن)"
             ),
             previous_values={'current_balance': str(previous_balance), 'is_reversed': False},
@@ -495,7 +496,7 @@ class TreasuryService:
         vault_locked.save(update_fields=['current_balance'])
 
         bal_dir_label = "عجز" if previous_balance < Decimal('0.00') else "رصيد"
-        desc = f"تسوية تصفير رصيد الخزنة (من {previous_balance:,.2f} ج.م {bal_dir_label} إلى 0.00 ج.م) - {clean_reason}"[:255]
+        desc = f"تسوية تصفير رصيد الخزنة (من {previous_balance:,.2f} {_curr()} {bal_dir_label} إلى 0.00 {_curr()}) - {clean_reason}"[:255]
 
         tx = VaultTransaction.objects.create(
             vault=vault_locked,
@@ -518,7 +519,7 @@ class TreasuryService:
             record_name=f"خزنة: {vault_locked.name}",
             description=(
                 f"تصفير رصيد الخزنة {vault_locked.name} (#{vault_locked.serial_num}) "
-                f"من {previous_balance:,.2f} ج.م إلى 0.00 ج.م (حركة تسوية #{tx.id}) - السبب: {clean_reason}"
+                f"من {previous_balance:,.2f} {_curr()} إلى 0.00 {_curr()} (حركة تسوية #{tx.id}) - السبب: {clean_reason}"
             ),
             previous_values={'current_balance': str(previous_balance)},
             new_values={
@@ -543,7 +544,7 @@ class TreasuryService:
                 actor=user,
                 title=f"تصفير رصيد خزنة {vault_locked.name}",
                 body=(
-                    f"تم تصفير رصيد خزنة {vault_locked.name} من {previous_balance:,.2f} ج.م إلى 0.00 ج.م "
+                    f"تم تصفير رصيد خزنة {vault_locked.name} من {previous_balance:,.2f} {_curr()} إلى 0.00 {_curr()} "
                     f"(تسوية رصيد #{tx.id}) - السبب: {clean_reason}"
                 ),
                 route_key='treasury.vault_detail',
@@ -592,7 +593,7 @@ class TreasuryService:
                 and has_explicit_role_permission(user, TreasuryService.VAULT_BALANCE_EXCEEDING_PERM)
             ):
                 raise ValidationError(
-                    f"رصيد الخزنة ({vault_locked.name}: {vault_locked.current_balance:,.2f} ج.م) غير كافٍ لسداد {amount:,.2f} ج.م."
+                    f"رصيد الخزنة ({vault_locked.name}: {vault_locked.current_balance:,.2f} {_curr()}) غير كافٍ لسداد {amount:,.2f} {_curr()}."
                 )
 
         # If linked to a purchase order, lock and validate ownership, status & authoritative remaining balance
@@ -615,8 +616,8 @@ class TreasuryService:
             order_remaining = max(Decimal('0.00'), (purchase_order.grand_total or Decimal('0.00')) - paid_so_far - returned_so_far)
             if amount > order_remaining:
                 raise ValidationError(
-                    f"مبلغ السداد ({amount:,.2f} ج.م) يتجاوز المبلغ المتبقي على أمر الشراء "
-                    f"{purchase_order.order_number} ({order_remaining:,.2f} ج.م)."
+                    f"مبلغ السداد ({amount:,.2f} {_curr()}) يتجاوز المبلغ المتبقي على أمر الشراء "
+                    f"{purchase_order.order_number} ({order_remaining:,.2f} {_curr()})."
                 )
 
         account = VendorAccount.get_or_create_for_supplier(supplier)
@@ -742,13 +743,13 @@ class TreasuryService:
             else Decimal('0.00')
         )
         audit_desc = (
-            f"تسجيل سند صرف للمورد {supplier.name} بمبلغ {amount:,.2f} ج.م من خزنة {vault_locked.name}"
+            f"تسجيل سند صرف للمورد {supplier.name} بمبلغ {amount:,.2f} {_curr()} من خزنة {vault_locked.name}"
             + (f" لأمر الشراء {purchase_order.order_number}" if purchase_order else "")
         )
         if vault_balance_exceeded:
             audit_desc += (
                 f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {previous_vault_balance:,.2f} "
-                f"إلى {vault_locked.current_balance:,.2f} ج.م]"
+                f"إلى {vault_locked.current_balance:,.2f} {_curr()}]"
             )
         AuditLogService.log(
             action_type='VENDOR_PAYMENT_CREATED',
@@ -960,8 +961,8 @@ class TreasuryService:
             max_allowed = max(Decimal('0.00'), (new_po.grand_total or Decimal('0.00')) - other_paid - returned_so_far)
             if new_amount > max_allowed:
                 raise ValidationError(
-                    f"مبلغ السداد الجديد ({new_amount:,.2f} ج.م) يتجاوز الحد الأقصى المتبقي على أمر الشراء "
-                    f"{new_po.order_number} ({max_allowed:,.2f} ج.م)."
+                    f"مبلغ السداد الجديد ({new_amount:,.2f} {_curr()}) يتجاوز الحد الأقصى المتبقي على أمر الشراء "
+                    f"{new_po.order_number} ({max_allowed:,.2f} {_curr()})."
                 )
 
         account = VendorAccount.get_or_create_for_supplier(payment.supplier)
@@ -983,8 +984,8 @@ class TreasuryService:
                 if new_vault.current_balance < amount_delta:
                     if not can_exceed_vault:
                         raise ValidationError(
-                            f"رصيد الخزنة ({new_vault.name}: {new_vault.current_balance:,.2f} ج.م) غير كافٍ "
-                            f"لزيادة مبلغ السند بمقدار {amount_delta:,.2f} ج.م."
+                            f"رصيد الخزنة ({new_vault.name}: {new_vault.current_balance:,.2f} {_curr()}) غير كافٍ "
+                            f"لزيادة مبلغ السند بمقدار {amount_delta:,.2f} {_curr()}."
                         )
                     vault_balance_exceeded = True
                 new_vault.current_balance -= amount_delta
@@ -998,7 +999,7 @@ class TreasuryService:
                     reference_id=payment.serial_num,
                     description=(
                         f"تعديل سند صرف مورد #{payment.serial_num} ({payment.supplier.name}) — "
-                        f"زيادة من {old_amount:,.2f} إلى {new_amount:,.2f} ج.م{reason_suffix}"
+                        f"زيادة من {old_amount:,.2f} إلى {new_amount:,.2f} {_curr()}{reason_suffix}"
                     )[:255],
                     created_by=user,
                 )
@@ -1015,7 +1016,7 @@ class TreasuryService:
                     reference_id=payment.serial_num,
                     description=(
                         f"تعديل سند صرف مورد #{payment.serial_num} ({payment.supplier.name}) — "
-                        f"تخفيض من {old_amount:,.2f} إلى {new_amount:,.2f} ج.م{reason_suffix}"
+                        f"تخفيض من {old_amount:,.2f} إلى {new_amount:,.2f} {_curr()}{reason_suffix}"
                     )[:255],
                     created_by=user,
                 )
@@ -1039,8 +1040,8 @@ class TreasuryService:
             if new_vault.current_balance < new_amount:
                 if not can_exceed_vault:
                     raise ValidationError(
-                        f"رصيد الخزنة الجديدة ({new_vault.name}: {new_vault.current_balance:,.2f} ج.م) غير كافٍ "
-                        f"لمبلغ السند {new_amount:,.2f} ج.م."
+                        f"رصيد الخزنة الجديدة ({new_vault.name}: {new_vault.current_balance:,.2f} {_curr()}) غير كافٍ "
+                        f"لمبلغ السند {new_amount:,.2f} {_curr()}."
                     )
                 vault_balance_exceeded = True
             new_vault.current_balance -= new_amount
@@ -1210,7 +1211,7 @@ class TreasuryService:
             record_name=f"سند صرف #{payment.serial_num} ({payment.supplier.name})",
             description=(
                 f"تعديل سند صرف مورد #{payment.serial_num} ({payment.supplier.name}) "
-                f"(المبلغ: {old_amount:,.2f} ← {new_amount:,.2f} ج.م | الخزنة: {old_vault_name} ← {new_vault.name}"
+                f"(المبلغ: {old_amount:,.2f} ← {new_amount:,.2f} {_curr()} | الخزنة: {old_vault_name} ← {new_vault.name}"
                 + (
                     f" | أمر الشراء: {old_po_number or 'سداد حر'} ← {new_po.order_number if new_po else 'سداد حر'}"
                     if old_po_id != new_po_id
@@ -1374,7 +1375,7 @@ class TreasuryService:
             actor=user,
             record_id=payment.serial_num,
             record_name=f"سند صرف #{payment.serial_num} ({payment.supplier.name})",
-            description=f"عكس سند صرف مورد #{payment.serial_num} بقيمة {payment.amount:,.2f} ج.م: {clean_reason}",
+            description=f"عكس سند صرف مورد #{payment.serial_num} بقيمة {payment.amount:,.2f} {_curr()}: {clean_reason}",
             reason=clean_reason,
             new_values={
                 'serial_num': payment.serial_num,
@@ -1424,7 +1425,7 @@ class TreasuryService:
 
         if src_locked.current_balance < amount:
             raise ValidationError(
-                f"رصيد الخزنة المصدر ({src_locked.name}: {src_locked.current_balance:,.2f} ج.م) غير كافٍ لتحويل {amount:,.2f} ج.م."
+                f"رصيد الخزنة المصدر ({src_locked.name}: {src_locked.current_balance:,.2f} {_curr()}) غير كافٍ لتحويل {amount:,.2f} {_curr()}."
             )
 
         # 1. Deduct from source
@@ -1467,7 +1468,7 @@ class TreasuryService:
             actor=user,
             record_id=outflow_tx.id,
             record_name=f"تحويل نقدي #{outflow_tx.id}",
-            description=f"تحويل مبلغ {amount:,.2f} ج.م من خزنة {src_locked.name} إلى خزنة {dst_locked.name}",
+            description=f"تحويل مبلغ {amount:,.2f} {_curr()} من خزنة {src_locked.name} إلى خزنة {dst_locked.name}",
             new_values={
                 'source_vault': src_locked.name,
                 'destination_vault': dst_locked.name,
@@ -1542,7 +1543,7 @@ class TreasuryService:
                 running_balance=restored_balance,
                 reference_type='settlement_reversal',
                 reference_id=tx.id,
-                description=(f"عكس تسوية تصفير رصيد #{tx.id} (استعادة الرصيد إلى {restored_balance:,.2f} ج.م)" + (f" [السبب: {reason}]" if reason else ""))[:255],
+                description=(f"عكس تسوية تصفير رصيد #{tx.id} (استعادة الرصيد إلى {restored_balance:,.2f} {_curr()})" + (f" [السبب: {reason}]" if reason else ""))[:255],
                 created_by=user,
             )
 
@@ -1563,7 +1564,7 @@ class TreasuryService:
                 record_name=f"عكس تسوية خزنة #{tx.id}",
                 description=(
                     f"عكس تسوية تصفير رصيد خزنة {vault_locked.name} (#{tx.id}) "
-                    f"— الرصيد من {current_before:,.2f} ج.م إلى {restored_balance:,.2f} ج.م (حركة العكس #{reversal_tx.id})"
+                    f"— الرصيد من {current_before:,.2f} {_curr()} إلى {restored_balance:,.2f} {_curr()} (حركة العكس #{reversal_tx.id})"
                 ),
                 previous_values={'current_balance': str(current_before), 'is_reversed': False},
                 new_values={
@@ -1583,7 +1584,7 @@ class TreasuryService:
             # Reversing an inflow requires deducting the amount from vault
             if vault_locked.current_balance < tx.amount:
                 raise ValidationError(
-                    f"رصيد الخزنة الحالي ({vault_locked.current_balance:,.2f} ج.م) غير كافٍ لعكس هذا الإيداع بقيمة {tx.amount:,.2f} ج.م."
+                    f"رصيد الخزنة الحالي ({vault_locked.current_balance:,.2f} {_curr()}) غير كافٍ لعكس هذا الإيداع بقيمة {tx.amount:,.2f} {_curr()}."
                 )
             reversal_type = 'outflow'
             vault_locked.current_balance -= tx.amount
@@ -1619,7 +1620,7 @@ class TreasuryService:
             actor=user,
             record_id=tx.id,
             record_name=f"عكس حركة #{tx.id}",
-            description=f"عكس حركة خزينة #{tx.id} ({tx.description}) بمبلغ {tx.amount:,.2f} ج.م. حركة العكس #{reversal_tx.id}",
+            description=f"عكس حركة خزينة #{tx.id} ({tx.description}) بمبلغ {tx.amount:,.2f} {_curr()}. حركة العكس #{reversal_tx.id}",
             new_values={
                 'original_tx_id': tx.id,
                 'reversal_tx_id': reversal_tx.id,
@@ -1652,7 +1653,7 @@ class TreasuryService:
 
         if tx_type == 'outflow' and vault_locked.current_balance < amount:
             raise ValidationError(
-                f"رصيد الخزنة ({vault_locked.name}: {vault_locked.current_balance:,.2f} ج.م) غير كافٍ لصرف {amount:,.2f} ج.م."
+                f"رصيد الخزنة ({vault_locked.name}: {vault_locked.current_balance:,.2f} {_curr()}) غير كافٍ لصرف {amount:,.2f} {_curr()}."
             )
 
         if tx_type == 'inflow':
@@ -1678,7 +1679,7 @@ class TreasuryService:
             actor=user,
             record_id=tx.id,
             record_name=f"حركة خزينة #{tx.id}",
-            description=f"تسجيل حركة {tx.get_transaction_type_display()} بمبلغ {amount:,.2f} ج.م في خزنة {vault_locked.name}",
+            description=f"تسجيل حركة {tx.get_transaction_type_display()} بمبلغ {amount:,.2f} {_curr()} في خزنة {vault_locked.name}",
             new_values={
                 'tx_id': tx.id,
                 'vault': vault_locked.name,
@@ -1741,7 +1742,7 @@ class TreasuryService:
             actor=user,
             record_id=tx.id,
             record_name=f"إيداع نقدي #{tx.id}",
-            description=f"إيداع مبلغ {amount:,.2f} ج.م في خزنة {vault_locked.name} - {description}",
+            description=f"إيداع مبلغ {amount:,.2f} {_curr()} في خزنة {vault_locked.name} - {description}",
             new_values={
                 'tx_id': tx.id,
                 'vault': vault_locked.name,
@@ -1776,7 +1777,7 @@ class TreasuryService:
 
         if vault_locked.current_balance < amount:
             raise ValidationError(
-                f"رصيد الخزنة ({vault_locked.name}: {vault_locked.current_balance:,.2f} ج.م) غير كافٍ لصرف {amount:,.2f} ج.م."
+                f"رصيد الخزنة ({vault_locked.name}: {vault_locked.current_balance:,.2f} {_curr()}) غير كافٍ لصرف {amount:,.2f} {_curr()}."
             )
 
         vault_locked.current_balance -= amount
@@ -1807,7 +1808,7 @@ class TreasuryService:
             actor=user,
             record_id=tx.id,
             record_name=f"صرف نقدي #{tx.id}",
-            description=f"صرف مبلغ {amount:,.2f} ج.م من خزنة {vault_locked.name} - {description}",
+            description=f"صرف مبلغ {amount:,.2f} {_curr()} من خزنة {vault_locked.name} - {description}",
             new_values={
                 'tx_id': tx.id,
                 'vault': vault_locked.name,
@@ -1901,7 +1902,7 @@ class VaultService:
                 actor=user,
                 record_id=opening_tx.id,
                 record_name=f"رصيد افتتاحي {vault.name}",
-                description=f"تسجيل قيد رصيد افتتاحي بمبلغ {init_bal:,.2f} ج.م لخزنة {vault.name}",
+                description=f"تسجيل قيد رصيد افتتاحي بمبلغ {init_bal:,.2f} {_curr()} لخزنة {vault.name}",
                 new_values={'vault': vault.name, 'amount': str(init_bal), 'tx_id': opening_tx.id},
                 request=request
             )
@@ -1912,7 +1913,7 @@ class VaultService:
             actor=user,
             record_id=vault.id,
             record_name=vault.name,
-            description=f"إنشاء خزنة جديدة: {vault.name} برقم مسلسل #{vault.serial_num} ورصيد افتتاحي {init_bal:,.2f} ج.م",
+            description=f"إنشاء خزنة جديدة: {vault.name} برقم مسلسل #{vault.serial_num} ورصيد افتتاحي {init_bal:,.2f} {_curr()}",
             new_values={
                 'name': vault.name,
                 'serial_num': vault.serial_num,
@@ -2002,7 +2003,7 @@ class VaultService:
 
         # 2. Balance check
         if vault.current_balance != Decimal('0.00'):
-            raise ValidationError(f"لا يمكن حذف الخزنة لوجود رصيد حالي بها ({vault.current_balance:,.2f} ج.م). يجب تصفية الرصيد أولاً.")
+            raise ValidationError(f"لا يمكن حذف الخزنة لوجود رصيد حالي بها ({vault.current_balance:,.2f} {_curr()}). يجب تصفية الرصيد أولاً.")
 
         # 3. Vendor payments check
         if VendorPayment.objects.filter(vault=vault).exists():

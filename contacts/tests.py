@@ -1447,20 +1447,6 @@ class DuplicateContactAddressMergeTests(TestCase):
         self.assertEqual(res_again['enriched_ids'], [])
         self.assertEqual(SecurityAuditLog.objects.count(), audit_before)
 
-    def test_contact_6489_completely_frozen_during_address_merge(self):
-        c6489 = Contact.objects.create(serial_num=6489, name='شيماء البقشيشى', code='W0749', is_customer=True, area=self.gov1, brick=self.brick1)
-        a = ContactAddress.objects.create(contact=c6489, title='أصلي', area=self.gov1, brick=self.brick1, is_main=True)
-        res = self.merge_fn(c6489, [
-            {'title': 'أصلي', 'area': self.gov1, 'brick': self.brick1, 'latitude': '30.05', 'longitude': '31.33'},
-            {'title': 'فرع جديد', 'area': self.gov2, 'brick': self.brick2, 'street_address': 'شارع جديد'},
-        ])
-        self.assertTrue(res['protected_skipped'])
-        self.assertEqual(res['added_ids'], [])
-        self.assertEqual(res['enriched_ids'], [])
-        self.assertEqual(c6489.addresses.count(), 1)
-        a.refresh_from_db()
-        self.assertIsNone(a.latitude)
-
     def test_rollback_on_failure(self):
         from unittest.mock import patch
         c = Contact.objects.create(serial_num=91005, name='عميل رولباك', is_customer=True, area=self.gov1, brick=self.brick1)

@@ -9,7 +9,7 @@
         <div class="inline-block align-bottom bg-white rounded-2xl text-right overflow-hidden shadow-2xl transform transition-all sm:my-8 sm:align-middle sm:max-w-lg sm:w-full border border-slate-100">
             
             <!-- Modal Header -->
-            <div class="bg-[#27bebe] px-6 py-4 flex items-center justify-between text-white">
+            <div class="bg-brand-500 px-6 py-4 flex items-center justify-between text-white">
                 <div class="flex items-center gap-2.5">
                     <span class="material-symbols-outlined text-xl" id="modal-header-icon">room</span>
                     <h3 class="text-base font-bold" id="customer-selection-modal-title">زيارة خارج الخطة</h3>
@@ -31,7 +31,7 @@
                 <div class="space-y-2">
                     <div class="flex items-center justify-between">
                         <label class="block text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                            <span class="material-symbols-outlined text-sm text-[#27bebe]">person_search</span>
+                            <span class="material-symbols-outlined text-sm text-brand-500">person_search</span>
                             <span>عميل *</span>
                         </label>
                         <span class="text-[11px] text-slate-400">اختر العميل بالاسم أو الكود</span>
@@ -44,10 +44,10 @@
                                oninput="handleUnifiedCustomerSearch(event)"
                                onfocus="openUnifiedSearchResults()"
                                placeholder="بحث بالاسم أو الكود..."
-                               class="w-full rounded-xl border border-slate-200 pl-10 pr-4 py-2.5 text-xs font-medium text-slate-900 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] placeholder:text-slate-400 transition-colors">
+                               class="w-full rounded-xl border border-slate-200 pl-10 pr-4 py-2.5 text-xs font-medium text-slate-900 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 placeholder:text-slate-400 transition-colors">
                         
                         <div class="absolute left-3 top-2.5 flex items-center gap-1.5 text-slate-400">
-                            <span id="unified-search-spinner" class="hidden animate-spin material-symbols-outlined text-sm text-[#27bebe]">progress_activity</span>
+                            <span id="unified-search-spinner" class="hidden animate-spin material-symbols-outlined text-sm text-brand-500">progress_activity</span>
                             <button type="button" onclick="clearUnifiedSearchInput()" class="hover:text-slate-600">
                                 <span class="material-symbols-outlined text-base">clear</span>
                             </button>
@@ -65,14 +65,14 @@
                     <div id="unified-selected-customer-card" class="hidden bg-slate-50/90 border border-teal-200 rounded-xl p-3.5 space-y-3">
                         <div class="flex items-start justify-between gap-3">
                             <div class="flex items-center gap-3">
-                                <div class="w-10 h-10 rounded-full bg-[#27bebe] text-white font-black text-sm flex items-center justify-center shrink-0 shadow-xs" id="unified-card-avatar">
+                                <div class="w-10 h-10 rounded-full bg-brand-500 text-white font-black text-sm flex items-center justify-center shrink-0 shadow-xs" id="unified-card-avatar">
                                     CL
                                 </div>
                                 <div>
                                     <div class="flex items-center gap-2 flex-wrap">
                                         <h4 class="text-xs font-black text-slate-900" id="unified-card-name">--</h4>
                                         <span id="unified-card-type-badge" class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-slate-200 text-slate-700">شخص</span>
-                                        <span id="unified-card-category-badge" class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-100 text-[#1a8b8b]">عميل</span>
+                                        <span id="unified-card-category-badge" class="px-1.5 py-0.5 rounded text-[10px] font-bold bg-teal-100 text-brand-700">عميل</span>
                                     </div>
                                     <div class="flex items-center gap-2 text-[11px] text-slate-500 mt-1">
                                         <span id="unified-card-specialty">التخصص: عام</span>
@@ -93,8 +93,8 @@
                                 <!-- Populated dynamically -->
                             </div>
                             <div class="flex items-center gap-1.5">
-                                <a id="unified-card-directions-btn" href="#" target="_blank" class="hidden inline-flex items-center gap-1 px-2 py-1 rounded bg-white hover:bg-teal-50 border border-slate-200 text-slate-700 hover:text-[#27bebe] text-[11px] font-bold transition-colors" title="الاتجاهات عبر خرائط جوجل">
-                                    <span class="material-symbols-outlined text-xs text-[#27bebe]">directions</span>
+                                <a id="unified-card-directions-btn" href="#" target="_blank" class="hidden inline-flex items-center gap-1 px-2 py-1 rounded bg-white hover:bg-teal-50 border border-slate-200 text-slate-700 hover:text-brand-500 text-[11px] font-bold transition-colors" title="الاتجاهات عبر خرائط جوجل">
+                                    <span class="material-symbols-outlined text-xs text-brand-500">directions</span>
                                     <span>الاتجاهات</span>
                                 </a>
                                 <a id="unified-card-preview-btn" href="#" target="_blank" class="inline-flex items-center gap-1 px-2 py-1 rounded bg-white hover:bg-slate-100 border border-slate-200 text-slate-700 text-[11px] font-bold transition-colors" title="معاينة ملف العميل">
@@ -109,10 +109,10 @@
                 <!-- STEP 2: TEMPLATE SELECTION (قالب الزيارة) -->
                 <div class="space-y-1.5">
                     <label class="block text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                        <span class="material-symbols-outlined text-sm text-[#27bebe]">dashboard_customize</span>
+                        <span class="material-symbols-outlined text-sm text-brand-500">dashboard_customize</span>
                         <span>قالب الزيارة</span>
                     </label>
-                    <select id="unified-template-select" name="template_id" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">
+                    <select id="unified-template-select" name="template_id" class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500">
                         <option value="">اختر قالب الزيارة</option>
                         <!-- Populated dynamically or via context -->
                     </select>
@@ -126,7 +126,7 @@
                     </div>
                     <div>
                         <label class="block text-xs font-bold text-slate-700 mb-1">ملاحظات التخطيط</label>
-                        <input type="text" id="unified-plan-notes" name="notes" placeholder="مثال: متابعة كتابات الصنف ومستحقات التحصيل..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">
+                        <input type="text" id="unified-plan-notes" name="notes" placeholder="مثال: متابعة كتابات الصنف ومستحقات التحصيل..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-medium focus:border-brand-500 focus:ring-1 focus:ring-brand-500">
                     </div>
                 </div>
 
@@ -138,7 +138,7 @@
 
                 <!-- Modal Actions -->
                 <div class="pt-4 flex gap-2 border-t border-slate-100">
-                    <button type="submit" id="unified-modal-submit-btn" class="flex-1 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center justify-center gap-1.5">
+                    <button type="submit" id="unified-modal-submit-btn" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors flex items-center justify-center gap-1.5">
                         <span class="material-symbols-outlined text-base" id="unified-submit-icon">check</span>
                         <span id="unified-submit-text">تسجيل الزيارة</span>
                     </button>
@@ -331,7 +331,7 @@
             <div onclick="selectUnifiedCustomerById('${_esc(c.id)}')"
                  class="flex items-center justify-between p-2.5 rounded-xl hover:bg-teal-50/60 cursor-pointer transition-colors">
                 <div class="flex items-center gap-3 min-w-0">
-                    <div class="w-8 h-8 rounded-full bg-[#27bebe] text-white font-bold text-xs flex items-center justify-center shrink-0">
+                    <div class="w-8 h-8 rounded-full bg-brand-500 text-white font-bold text-xs flex items-center justify-center shrink-0">
                         ${_esc(c.initials || (c.name ? c.name.substring(0, 2) : 'CL'))}
                     </div>
                     <div class="min-w-0">

@@ -6,6 +6,7 @@ using a bounded top-K merge without requiring a denormalized timeline table or m
 """
 
 from datetime import datetime, time
+from master_data.formatting import get_currency_symbol as _curr
 from urllib.parse import urlencode
 
 from django.db.models import Q
@@ -343,7 +344,7 @@ def build_contact_timeline(
                 type_label='أمر بيع',
                 source_module='sales',
                 title=f"أمر بيع #{so.order_number}",
-                notes=f"الإجمالي: {so.grand_total:.2f} ج.م",
+                notes=f"الإجمالي: {so.grand_total:.2f} {_curr()}",
                 performed_by=_actor_name(so.created_by),
                 timestamp=so.created_at,
                 status=so.status,
@@ -380,7 +381,7 @@ def build_contact_timeline(
                 type_label='مرتجع بيع',
                 source_module='sales',
                 title=f"مرتجع بيع #{sr.order_number}",
-                notes=f"الإجمالي: {sr.grand_total:.2f} ج.م",
+                notes=f"الإجمالي: {sr.grand_total:.2f} {_curr()}",
                 performed_by=_actor_name(sr.created_by),
                 timestamp=sr.created_at,
                 status=sr.status,
@@ -423,7 +424,7 @@ def build_contact_timeline(
                 type_label='سند تحصيل',
                 source_module='sales',
                 title=f"تحصيل #{col.serial_num}{rev_note}",
-                notes=f"{col.amount:.2f} ج.م • {col.get_payment_method_display()}",
+                notes=f"{col.amount:.2f} {_curr()} • {col.get_payment_method_display()}",
                 performed_by=_actor_name(col.created_by),
                 timestamp=col.created_at,
                 status='reversed' if col.is_reversed else 'active',
@@ -460,7 +461,7 @@ def build_contact_timeline(
                 type_label='أمر شراء',
                 source_module='purchases',
                 title=f"أمر شراء #{po.order_number}",
-                notes=f"الإجمالي: {po.grand_total:.2f} ج.م",
+                notes=f"الإجمالي: {po.grand_total:.2f} {_curr()}",
                 performed_by=_actor_name(po.created_by),
                 timestamp=po.created_at,
                 status=po.status,
@@ -497,7 +498,7 @@ def build_contact_timeline(
                 type_label='مرتجع شراء',
                 source_module='purchases',
                 title=f"مرتجع شراء #{pr.order_number}",
-                notes=f"الإجمالي: {pr.grand_total:.2f} ج.م",
+                notes=f"الإجمالي: {pr.grand_total:.2f} {_curr()}",
                 performed_by=_actor_name(pr.created_by),
                 timestamp=pr.created_at,
                 status=pr.status,
@@ -540,7 +541,7 @@ def build_contact_timeline(
                 type_label='دفعة مورد',
                 source_module='treasury',
                 title=f"دفعة مورد #{vp.serial_num}{rev_note}",
-                notes=f"{vp.amount:.2f} ج.م",
+                notes=f"{vp.amount:.2f} {_curr()}",
                 performed_by=_actor_name(vp.created_by),
                 timestamp=vp.created_at,
                 status='reversed' if vp.is_reversed else 'active',

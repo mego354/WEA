@@ -281,10 +281,10 @@
                 row.setAttribute('data-label', item.label);
                 row.innerHTML = `
                     <span class="flex items-center gap-2 min-w-0">
-                        <input type="checkbox" tabindex="-1" class="pointer-events-none w-3.5 h-3.5 rounded border-slate-300 text-[#27bebe] shrink-0 choice-ms-cb">
+                        <input type="checkbox" tabindex="-1" class="pointer-events-none w-3.5 h-3.5 rounded border-slate-300 text-brand-500 shrink-0 choice-ms-cb">
                         <span class="font-medium text-slate-800 truncate">${escapeHtml(item.label)}</span>
                     </span>
-                    <span class="material-symbols-outlined text-sm text-[#27bebe] hidden option-check shrink-0">check</span>
+                    <span class="material-symbols-outlined text-sm text-brand-500 hidden option-check shrink-0">check</span>
                 `;
                 optionsList.appendChild(row);
             });

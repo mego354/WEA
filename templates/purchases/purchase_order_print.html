@@ -1,11 +1,12 @@
-{% load humanize %}
+{% load humanize static %}
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
     <title>فاتورة أمر شراء {{ order.order_number }}</title>
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="{% static 'css/fonts.css' %}" />
+    <link rel="stylesheet" href="{% static 'css/app.min.css' %}" />
+    {% include 'components/brand_theme_vars.html' %}
     <style>
         body { font-family: 'Cairo', sans-serif; }
         @media print {
@@ -17,7 +18,7 @@
 <body class="bg-slate-100 p-6 text-slate-800">
 
     <div class="max-w-3xl mx-auto mb-4 no-print flex justify-end gap-3">
-        <button onclick="window.print()" class="px-4 py-2 bg-teal-600 text-white font-bold text-xs rounded-lg shadow">
+        <button onclick="window.print()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs rounded-lg shadow">
             طباعة الفاتورة
         </button>
         <button onclick="window.close()" class="px-4 py-2 bg-slate-200 text-slate-700 font-bold text-xs rounded-lg">
@@ -29,13 +30,15 @@
         <!-- Header -->
         <div class="flex items-center justify-between border-b pb-4 mb-6">
             <div>
-                <h1 class="text-xl font-black text-slate-900">{{ company.company_name|default:"WEA Pharma" }}</h1>
-                <p class="text-slate-500">{{ company.address|default:"173 ز - البوابة الأولى- حدائق الأهرام" }}</p>
-                <p class="text-slate-500">{{ company.commercial_registry|default:"سجل تجاري 184791" }} | {{ company.tax_id|default:"بطاقة ضريبية 978-339-684" }}</p>
-                <p class="text-slate-500">هاتف: {{ company.phone|default:"01111787179 - 01024070412" }}</p>
+                <h1 class="text-xl font-black text-slate-900">{{ company.company_name }}</h1>
+                {% if company.address %}<p class="text-slate-500">{{ company.address }}</p>{% endif %}
+                {% if company.commercial_registry or company.tax_id %}
+                <p class="text-slate-500">{{ company.commercial_registry }}{% if company.commercial_registry and company.tax_id %} | {% endif %}{{ company.tax_id }}</p>
+                {% endif %}
+                {% if company.phone %}<p class="text-slate-500">هاتف: <span dir="ltr" class="inline-block font-mono">{{ company.phone }}</span></p>{% endif %}
             </div>
             <div class="text-left">
-                <h2 class="text-lg font-bold text-teal-700">أمر توريد / فاتورة شراء</h2>
+                <h2 class="text-lg font-bold text-brand-700">أمر توريد / فاتورة شراء</h2>
                 <p class="font-mono font-bold text-slate-900 text-sm">{{ order.order_number }}</p>
                 <p class="text-slate-500">التاريخ: {{ order.order_date|date:"Y-m-d" }}</p>
                 <p class="text-slate-500">الحالة: {{ order.status_label_ar|default:order.get_status_display }}</p>
@@ -82,10 +85,10 @@
                     <td class="py-2 px-2 font-mono">{{ itm.product.sku_code }}</td>
                     <td class="py-2 px-2 font-bold">{{ itm.product.name }}</td>
                     <td class="py-2 px-2 font-bold">{{ itm.quantity }}</td>
-                    <td class="py-2 px-2 font-mono">{{ itm.unit_price }} ج.م</td>
+                    <td class="py-2 px-2 font-mono">{{ itm.unit_price }} {{ currency_symbol }}</td>
                     <td class="py-2 px-2 font-mono">{{ itm.product_batch_number|default:"-" }}</td>
                     <td class="py-2 px-2 font-mono">{{ itm.product_expiry_date|date:"Y-m-d"|default:"-" }}</td>
-                    <td class="py-2 px-2 font-mono font-bold text-left">{{ itm.total_price }} ج.م</td>
+                    <td class="py-2 px-2 font-mono font-bold text-left">{{ itm.total_price }} {{ currency_symbol }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
@@ -95,29 +98,29 @@
         <div class="w-64 mr-auto space-y-1.5 border-t pt-2 mb-8">
             <div class="flex justify-between">
                 <span>المجموع الفرعي:</span>
-                <span class="font-bold">{{ order.subtotal }} ج.م</span>
+                <span class="font-bold">{{ order.subtotal }} {{ currency_symbol }}</span>
             </div>
             {% if order.items_discount_total > 0 %}
             <div class="flex justify-between text-red-600">
                 <span>خصم الأصناف:</span>
-                <span>- {{ order.items_discount_total }} ج.م</span>
+                <span>- {{ order.items_discount_total }} {{ currency_symbol }}</span>
             </div>
             {% endif %}
             {% if order.custom_discount_amount > 0 %}
             <div class="flex justify-between text-red-600">
                 <span>خصم إضافي:</span>
-                <span>- {{ order.custom_discount_amount }} ج.م</span>
+                <span>- {{ order.custom_discount_amount }} {{ currency_symbol }}</span>
             </div>
             {% endif %}
             {% if order.shipping_fees > 0 %}
             <div class="flex justify-between">
                 <span>مصاريف الشحن:</span>
-                <span>+ {{ order.shipping_fees }} ج.م</span>
+                <span>+ {{ order.shipping_fees }} {{ currency_symbol }}</span>
             </div>
             {% endif %}
             <div class="flex justify-between font-black text-sm border-t pt-1.5 text-teal-800">
                 <span>الإجمالي النهائي:</span>
-                <span>{{ order.grand_total }} ج.م</span>
+                <span>{{ order.grand_total }} {{ currency_symbol }}</span>
             </div>
         </div>
 

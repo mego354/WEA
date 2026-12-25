@@ -55,7 +55,7 @@
           <input type="number" name="target_orders_count" value="{{ rule.target_orders_count|unlocalize|default:0 }}" min="0" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">الهدف (قيمة المبيعات ج.م)</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الهدف (قيمة المبيعات {{ currency_symbol }})</label>
           <input type="number" step="0.01" name="target_orders_value" value="{{ rule.target_orders_value|unlocalize|default:0 }}" min="0" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
         </div>
         <div>

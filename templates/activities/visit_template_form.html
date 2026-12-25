@@ -533,7 +533,7 @@
             <div id="questionProductRestrictionBox" class="hidden space-y-3 pt-2 border-t border-slate-100">
                 <div class="flex items-center justify-between gap-2">
                     <label class="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-                        <span class="material-symbols-outlined text-base text-[#27bebe]">inventory_2</span>
+                        <span class="material-symbols-outlined text-base text-brand-500">inventory_2</span>
                         <span>تقييد المنتجات لهذا السؤال</span>
                     </label>
                     <span id="qRestrictedCountBadge" class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-slate-100 text-slate-600">
@@ -543,14 +543,14 @@
 
                 <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-slate-50 cursor-pointer min-h-[42px]">
-                        <input type="radio" name="restrict_products" id="modal_restrict_products_0" value="0" checked onchange="onQuestionRestrictModeChanged(false)" class="text-[#27bebe] focus:ring-[#27bebe]">
+                        <input type="radio" name="restrict_products" id="modal_restrict_products_0" value="0" checked onchange="onQuestionRestrictModeChanged(false)" class="text-brand-500 focus:ring-brand-500">
                         <div class="min-w-0">
                             <span class="block text-xs font-bold text-slate-800">غير مقيّد</span>
                             <span class="block text-[10px] text-slate-500">يستخدم افتراضي القالب</span>
                         </div>
                     </label>
                     <label class="flex items-center gap-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50/60 hover:bg-slate-50 cursor-pointer min-h-[42px]">
-                        <input type="radio" name="restrict_products" id="modal_restrict_products_1" value="1" onchange="onQuestionRestrictModeChanged(true)" class="text-[#27bebe] focus:ring-[#27bebe]">
+                        <input type="radio" name="restrict_products" id="modal_restrict_products_1" value="1" onchange="onQuestionRestrictModeChanged(true)" class="text-brand-500 focus:ring-brand-500">
                         <div class="min-w-0">
                             <span class="block text-xs font-bold text-slate-800">مقيّد بمنتجات محددة</span>
                             <span class="block text-[10px] text-slate-500">يقتصر على المختار أدناه فقط</span>
@@ -569,12 +569,12 @@
                         <span class="material-symbols-outlined text-slate-400 text-base absolute right-2.5 top-2 pointer-events-none">search</span>
                         <input type="search" id="qProductSearchInput" oninput="debouncedSearchQuestionProducts()"
                                placeholder="ابحث بالاسم أو الكود لإضافة منتجات..."
-                               class="w-full pr-8 pl-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 placeholder-slate-400 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] min-h-[38px]">
+                               class="w-full pr-8 pl-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs text-slate-800 placeholder-slate-400 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 min-h-[38px]">
                     </div>
 
                     <!-- Paginated search results -->
                     <div id="qProductSearchResults" class="space-y-1 max-h-44 overflow-y-auto pr-0.5"></div>
-                    <button type="button" id="qProductLoadMoreBtn" onclick="loadMoreQuestionProducts()" class="hidden w-full py-1.5 rounded-lg text-[11px] font-bold text-[#27bebe] bg-white border border-teal-200 hover:bg-teal-50 transition-colors min-h-[36px]">
+                    <button type="button" id="qProductLoadMoreBtn" onclick="loadMoreQuestionProducts()" class="hidden w-full py-1.5 rounded-lg text-[11px] font-bold text-brand-500 bg-white border border-teal-200 hover:bg-teal-50 transition-colors min-h-[36px]">
                         تحميل المزيد من المنتجات
                     </button>
                 </div>
@@ -765,7 +765,7 @@ async function fetchQuestionProducts(reset) {
                 row.className = 'flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border border-slate-200 bg-white hover:border-teal-300 hover:bg-teal-50/30 cursor-pointer text-xs min-h-[42px]';
                 row.innerHTML = `
                     <div class="flex items-center gap-2 min-w-0 flex-1">
-                        <input type="checkbox" data-qprod-id="${esc(idStr)}" ${checked} class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe] shrink-0">
+                        <input type="checkbox" data-qprod-id="${esc(idStr)}" ${checked} class="w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500 shrink-0">
                         <span class="font-bold text-slate-800 truncate">${esc(p.name)}</span>
                     </div>
                     ${p.sku_code ? `<span class="text-[10px] font-mono text-slate-400 shrink-0">${esc(p.sku_code)}</span>` : ''}

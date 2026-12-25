@@ -22,7 +22,7 @@
 
         <!-- Customer Info -->
         <div class="flex items-start gap-3">
-            <div class="w-10 h-10 rounded-full bg-teal-50 border border-teal-200 text-[#27bebe] font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
+            <div class="w-10 h-10 rounded-full bg-teal-50 border border-teal-200 text-brand-500 font-bold text-xs flex items-center justify-center shrink-0 mt-0.5">
                 {{ item.contact.name|slice:":2" }}
             </div>
             <div class="flex-1 min-w-0">
@@ -37,7 +37,7 @@
                 <div class="flex items-center gap-2 text-xs text-slate-500 mt-0.5 flex-wrap">
                     {% if item.visit and item.visit.resolved_address_title %}
                     <span class="flex items-center gap-0.5 text-teal-700 font-medium">
-                        <span class="material-symbols-outlined text-[13px] text-[#27bebe]">location_on</span>
+                        <span class="material-symbols-outlined text-[13px] text-brand-500">location_on</span>
                         <span>{{ item.visit.resolved_address_title }}</span>
                     </span>
                     {% elif item.contact.area %}
@@ -65,7 +65,7 @@
     <!-- Action Button Footer -->
     <div class="pt-3 border-t border-slate-100 flex items-center justify-between gap-2 flex-wrap">
         {% if item.detail_url %}
-        <a href="{{ item.detail_url }}" class="text-xs text-[#27bebe] font-bold hover:underline flex items-center gap-1">
+        <a href="{{ item.detail_url }}" class="text-xs text-brand-500 font-bold hover:underline flex items-center gap-1">
             <span class="material-symbols-outlined text-base">visibility</span>
             <span>عرض تفاصيل الزيارة</span>
         </a>
@@ -94,13 +94,13 @@
             {% if item.status == 'planned' and item.can_start %}
             <button type="button"
                     onclick="openAgendaStartModal('{{ item.visit.id }}', '{{ item.visit.serial_num }}', '{{ item.contact.name|escapejs }}', '{{ item.contact.latitude|default:''|stringformat:'s' }}', '{{ item.contact.longitude|default:''|stringformat:'s' }}', '{{ item.effective_allowed_distance|stringformat:'s' }}', '{{ item.contact.id }}', '{{ item.contact.area_id|default:'' }}', '{{ item.contact.brick_id|default:'' }}')"
-                    class="px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-2xs flex items-center gap-1.5 min-h-[38px] bg-[#27bebe] hover:bg-[#20a3a3] text-white">
+                    class="px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-2xs flex items-center gap-1.5 min-h-[38px] bg-brand-500 hover:bg-[#20a3a3] text-white">
                 <span class="material-symbols-outlined text-base">play_arrow</span>
                 <span>بدء الزيارة</span>
             </button>
             {% else %}
             <a href="{{ item.action_url }}"
-               class="px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-2xs flex items-center gap-1.5 min-h-[38px] {% if item.status == 'planned' %}bg-[#27bebe] hover:bg-[#20a3a3] text-white{% elif item.status == 'started' %}bg-amber-500 hover:bg-amber-600 text-white{% else %}bg-slate-100 hover:bg-slate-200 text-slate-700{% endif %}">
+               class="px-4 py-2 text-xs font-bold rounded-xl transition-all shadow-2xs flex items-center gap-1.5 min-h-[38px] {% if item.status == 'planned' %}bg-brand-500 hover:bg-[#20a3a3] text-white{% elif item.status == 'started' %}bg-amber-500 hover:bg-amber-600 text-white{% else %}bg-slate-100 hover:bg-slate-200 text-slate-700{% endif %}">
                 {% if item.status == 'planned' %}
                 <span class="material-symbols-outlined text-base">play_arrow</span>
                 {% elif item.status == 'started' %}
@@ -125,7 +125,7 @@
             <div class="flex flex-wrap gap-2 pt-1">
                 {% for opt in q.options %}
                 <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-teal-50/50 cursor-pointer text-xs font-medium text-slate-700">
-                    <input type="radio" name="question_{{ q.id }}" value="{{ opt.value|default:opt.text_ar }}" {% if q.is_required %}required{% endif %} class="text-[#27bebe] focus:ring-[#27bebe]">
+                    <input type="radio" name="question_{{ q.id }}" value="{{ opt.value|default:opt.text_ar }}" {% if q.is_required %}required{% endif %} class="text-brand-500 focus:ring-brand-500">
                     <span>{{ opt.text_ar }}</span>
                 </label>
                 {% endfor %}
@@ -134,15 +134,15 @@
             <div class="flex flex-wrap gap-2 pt-1">
                 {% for opt in q.options %}
                 <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-teal-50/50 cursor-pointer text-xs font-medium text-slate-700">
-                    <input type="checkbox" name="question_{{ q.id }}" value="{{ opt.value|default:opt.text_ar }}" class="text-[#27bebe] rounded focus:ring-[#27bebe]">
+                    <input type="checkbox" name="question_{{ q.id }}" value="{{ opt.value|default:opt.text_ar }}" class="text-brand-500 rounded focus:ring-brand-500">
                     <span>{{ opt.text_ar }}</span>
                 </label>
                 {% endfor %}
             </div>
             {% elif q.question_type == 'textarea' %}
-            <textarea name="question_{{ q.id }}" rows="2" {% if q.is_required %}required{% endif %} placeholder="اكتب الإجابة هنا..." class="w-full rounded-xl border border-slate-200 p-2.5 text-xs text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] bg-white"></textarea>
+            <textarea name="question_{{ q.id }}" rows="2" {% if q.is_required %}required{% endif %} placeholder="اكتب الإجابة هنا..." class="w-full rounded-xl border border-slate-200 p-2.5 text-xs text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 bg-white"></textarea>
             {% else %}
-            <input type="text" name="question_{{ q.id }}" {% if q.is_required %}required{% endif %} placeholder="اكتب الإجابة هنا..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] bg-white">
+            <input type="text" name="question_{{ q.id }}" {% if q.is_required %}required{% endif %} placeholder="اكتب الإجابة هنا..." class="w-full rounded-xl border border-slate-200 px-3 py-2 text-xs text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 bg-white">
             {% endif %}
         </div>
         {% endfor %}

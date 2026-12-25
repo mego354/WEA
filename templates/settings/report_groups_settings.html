@@ -10,7 +10,7 @@
     <!-- Compact Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div class="flex items-center gap-2.5">
-            <div class="w-10 h-10 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+            <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-500 flex items-center justify-center shrink-0">
                 <span class="material-symbols-outlined text-xl">workspaces</span>
             </div>
             <div>
@@ -21,11 +21,11 @@
         <div class="flex items-center gap-2">
             <a href="{% url 'performance_overview' %}"
                 class="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[40px] transition-colors">
-                <span class="material-symbols-outlined text-base text-[#27bebe]">speed</span>
+                <span class="material-symbols-outlined text-base text-brand-500">speed</span>
                 <span>تقارير الأداء</span>
             </a>
             <button type="button" onclick="openNewGroupModal()"
-                class="px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px] transition-colors">
+                class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px] transition-colors">
                 <span class="material-symbols-outlined text-base">add</span>
                 <span>مجموعة جديدة</span>
             </button>
@@ -41,7 +41,7 @@
                 <!-- Right Info -->
                 <div class="flex items-start gap-3 min-w-0 flex-1">
                     <div
-                        class="w-10 h-10 rounded-xl {% if g.is_active %}bg-teal-50 text-[#27bebe]{% else %}bg-slate-100 text-slate-400{% endif %} flex items-center justify-center shrink-0">
+                        class="w-10 h-10 rounded-xl {% if g.is_active %}bg-teal-50 text-brand-500{% else %}bg-slate-100 text-slate-400{% endif %} flex items-center justify-center shrink-0">
                         <span class="material-symbols-outlined text-xl">{{ g.icon }}</span>
                     </div>
                     <div class="min-w-0 flex-1">
@@ -84,7 +84,7 @@
                         {% csrf_token %}
                         <input type="hidden" name="direction" value="up">
                         <button type="submit" {% if forloop.first %}disabled{% endif %}
-                            class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[36px] min-h-[36px] inline-flex items-center justify-center"
+                            class="p-1.5 rounded-lg text-slate-500 hover:text-brand-500 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[36px] min-h-[36px] inline-flex items-center justify-center"
                             title="تحريك لأعلى">
                             <span class="material-symbols-outlined text-lg">arrow_upward</span>
                         </button>
@@ -94,7 +94,7 @@
                         {% csrf_token %}
                         <input type="hidden" name="direction" value="down">
                         <button type="submit" {% if forloop.last %}disabled{% endif %}
-                            class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[36px] min-h-[36px] inline-flex items-center justify-center"
+                            class="p-1.5 rounded-lg text-slate-500 hover:text-brand-500 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[36px] min-h-[36px] inline-flex items-center justify-center"
                             title="تحريك لأسفل">
                             <span class="material-symbols-outlined text-lg">arrow_downward</span>
                         </button>
@@ -110,7 +110,7 @@
                     </form>
                     <!-- Edit -->
                     <button type="button" onclick="openEditGroupModal({{ g.id }})"
-                        class="p-1.5 rounded-lg text-slate-600 hover:text-[#27bebe] hover:bg-teal-50 min-w-[36px] min-h-[36px] inline-flex items-center justify-center"
+                        class="p-1.5 rounded-lg text-slate-600 hover:text-brand-500 hover:bg-teal-50 min-w-[36px] min-h-[36px] inline-flex items-center justify-center"
                         title="تعديل">
                         <span class="material-symbols-outlined text-lg">edit</span>
                     </button>
@@ -214,12 +214,12 @@
                             class="text-rose-500">*</span></label>
                     <input type="text" name="name" id="groupNameInput" required
                         placeholder="مثال: الصيدليات، المنشآت الطبية"
-                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white">
+                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
                 </div>
                 <div>
                     <label for="groupOrderInput" class="block text-xs font-bold text-slate-700 mb-1">ترتيب العرض</label>
                     <input type="number" name="display_order" id="groupOrderInput" min="1" value="{{ next_order }}"
-                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white">
+                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
                 </div>
             </div>
 
@@ -227,7 +227,7 @@
                 <div>
                     <label for="groupIconSelect" class="block text-xs font-bold text-slate-700 mb-1">الأيقونة</label>
                     <select name="icon" id="groupIconSelect"
-                        class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white">
+                        class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
                         {% for ic_val, ic_lbl in icon_choices %}
                         <option value="{{ ic_val }}">{{ ic_lbl }}</option>
                         {% endfor %}
@@ -236,12 +236,12 @@
                 <div class="flex flex-col gap-2 pt-3">
                     <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
                         <input type="checkbox" name="is_active" id="groupActiveInput" checked
-                            class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                            class="w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500">
                         <span class="text-xs font-bold text-slate-700">تفعيل المجموعة بالتقارير</span>
                     </label>
                     <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
                         <input type="checkbox" name="default_selected" id="groupDefaultSelectedInput" checked
-                            class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                            class="w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500">
                         <span class="text-xs font-bold text-slate-700">محددة افتراضياً عند فتح التقرير</span>
                     </label>
                 </div>
@@ -253,18 +253,18 @@
                             class="text-rose-500">*</span></label>
                     <input type="text" id="typeSearchInput" placeholder="بحث عن نوع..."
                         oninput="filterAccountTypeCheckboxes(this.value)"
-                        class="px-2.5 py-1 text-[11px] bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-[#27bebe] w-36">
+                        class="px-2.5 py-1 text-[11px] bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:ring-1 focus:ring-brand-500 w-36">
                 </div>
                 <div id="accountTypesGrid"
                     class="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-56 overflow-y-auto p-2.5 rounded-xl border border-slate-200 bg-slate-50/60">
                     {% for item in available_type_items %}
                     <label
-                        class="group-type-option flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white border border-slate-200/80 hover:border-[#27bebe] cursor-pointer text-xs transition-colors"
+                        class="group-type-option flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-white border border-slate-200/80 hover:border-brand-500 cursor-pointer text-xs transition-colors"
                         data-type-name="{{ item.name|lower }}"
                         data-assigned-group-id="{{ item.assigned_group_id|default:'' }}">
                         <span class="flex items-center gap-2 min-w-0">
                             <input type="checkbox" name="account_types" value="{{ item.name }}"
-                                class="group-type-cb w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe] shrink-0">
+                                class="group-type-cb w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500 shrink-0">
                             <span class="font-bold text-slate-800 truncate">{{ item.name }}</span>
                         </span>
                         <span class="flex items-center gap-1 shrink-0">
@@ -288,7 +288,7 @@
                 {% load erp_tags %}
                 {% if request.user|has_permission:'settings:contactClassifications/manage' %}
                 <a href="{% url 'contact_classifications_settings' %}?tab=account_type"
-                    class="text-[#27bebe] hover:underline font-bold whitespace-nowrap">إدارة أنواع الحسابات</a>
+                    class="text-brand-500 hover:underline font-bold whitespace-nowrap">إدارة أنواع الحسابات</a>
                 {% endif %}
             </div>
 
@@ -296,7 +296,7 @@
                 <button type="button" onclick="closeGroupModal()"
                     class="px-4 py-2 text-slate-600 hover:text-slate-800 text-xs font-bold rounded-xl min-h-[40px]">إلغاء</button>
                 <button type="submit"
-                    class="px-6 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">حفظ
+                    class="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">حفظ
                     المجموعة</button>
             </div>
         </form>

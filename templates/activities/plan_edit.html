@@ -13,7 +13,7 @@
             <div class="space-y-1.5">
                 <div class="flex items-center gap-2 flex-wrap">
                     <h1 class="text-xl font-black text-slate-900 flex items-center gap-2">
-                        <span class="material-symbols-outlined text-[#27bebe]">edit_calendar</span>
+                        <span class="material-symbols-outlined text-brand-500">edit_calendar</span>
                         <span>تعديل خطة الزيارات</span>
                     </h1>
                     <span class="px-2.5 py-0.5 rounded-lg bg-teal-50 text-teal-800 border border-teal-200 text-xs font-bold font-mono">{{ plan.plan_id }}</span>
@@ -87,9 +87,9 @@
             <div class="flex-1">
                 <label for="edit_plan_comment" class="block text-xs font-bold text-slate-700 mb-1">ملاحظات الخطة (Start) *</label>
                 <textarea id="edit_plan_comment" name="comment" rows="2" required
-                          class="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">{{ plan.comment }}</textarea>
+                          class="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500">{{ plan.comment }}</textarea>
             </div>
-            <button type="submit" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px] shrink-0">
+            <button type="submit" class="inline-flex items-center justify-center gap-1.5 px-4 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors min-h-[40px] shrink-0">
                 <span class="material-symbols-outlined text-base">save</span>
                 <span>حفظ الملاحظات</span>
             </button>
@@ -104,7 +104,7 @@
     <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 shadow-2xs space-y-3">
         <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
             <h2 class="text-sm font-black text-slate-900 flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-[#27bebe] text-lg">fact_check</span>
+                <span class="material-symbols-outlined text-brand-500 text-lg">fact_check</span>
                 <span>زيارات الخطة ({{ visible_count }} من {{ total_plan_count }})</span>
             </h2>
             <div class="flex items-center gap-1.5 flex-wrap">
@@ -145,7 +145,7 @@
         {% if rows %}
         <div id="plan-edit-items-container" class="space-y-2">
             {% for r in rows %}
-            <div class="plan-edit-row flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/80 hover:border-[#27bebe]/50 transition-colors"
+            <div class="plan-edit-row flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl bg-slate-50/70 border border-slate-200/80 hover:border-brand-500/50 transition-colors"
                  data-item-id="{{ r.item_id }}">
                 <div class="flex items-center gap-3 min-w-0">
                     {% if r.can_remove %}
@@ -175,7 +175,7 @@
                             <span>{{ r.account_type }}</span>
                             {% if r.area_name %}• <span>{{ r.area_name }}</span>{% endif %}
                             {% if r.brick_name %}• <span>{{ r.brick_name }}</span>{% endif %}
-                            {% if r.template_name %}• <span class="text-[#27bebe] font-medium">{{ r.template_name }}</span>{% endif %}
+                            {% if r.template_name %}• <span class="text-brand-500 font-medium">{{ r.template_name }}</span>{% endif %}
                         </div>
                     </div>
                 </div>
@@ -228,7 +228,7 @@
         <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-lg w-full p-5 space-y-4 relative z-10 max-h-[90vh] overflow-y-auto">
             <div class="flex items-center justify-between pb-3 border-b border-slate-100">
                 <div class="flex items-center gap-2">
-                    <span class="w-9 h-9 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center material-symbols-outlined">person_add</span>
+                    <span class="w-9 h-9 rounded-xl bg-teal-50 text-brand-500 flex items-center justify-center material-symbols-outlined">person_add</span>
                     <h3 id="addPlanCustTitle" class="text-sm font-black text-slate-900">إضافة عملاء جدد إلى الخطة {{ plan.plan_id }}</h3>
                 </div>
                 <button type="button" onclick="closeAddPlanCustomerModal()" class="p-1 text-slate-400 hover:text-slate-600 rounded-lg" aria-label="إغلاق">
@@ -239,7 +239,7 @@
             <div class="flex gap-2">
                 <input type="text" id="add-modal-search-input" placeholder="ابحث عن عميل مؤهل بالاسم أو الكود..."
                        oninput="searchAddableContacts()"
-                       class="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]">
+                       class="flex-1 rounded-xl border border-slate-200 px-3 py-2 text-xs focus:border-brand-500 focus:ring-1 focus:ring-brand-500">
                 <select id="add-modal-gold-filter" onchange="searchAddableContacts()" class="rounded-xl border border-slate-200 px-2.5 py-2 text-xs bg-white">
                     <option value="">الكل</option>
                     <option value="yes">Gold فقط</option>
@@ -256,7 +256,7 @@
             <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                 <button type="button" onclick="closeAddPlanCustomerModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl">إلغاء</button>
                 <button type="button" id="add-modal-submit-btn" onclick="submitAddCustomersToPlan()" disabled
-                        class="px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] disabled:opacity-40 text-white text-xs font-bold rounded-xl shadow-xs">
+                        class="px-4 py-2 bg-brand-500 hover:bg-brand-600 disabled:opacity-40 text-white text-xs font-bold rounded-xl shadow-xs">
                     إضافة المحددين إلى الخطة
                 </button>
             </div>
@@ -424,7 +424,7 @@ function searchAddableContacts() {
                 return `
                     <label class="flex items-center gap-2.5 p-2 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-teal-50/40 cursor-pointer text-xs">
                         <input type="checkbox" value="${esc(c.id)}" ${checked} onchange="toggleAddModalContact(this)"
-                               class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                               class="w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500">
                         <div class="min-w-0 flex-1">
                             <div class="flex items-center gap-1.5">
                                 <span class="font-bold text-slate-800 truncate">${esc(c.name)}</span>

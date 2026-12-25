@@ -1,4 +1,5 @@
 import csv
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
@@ -101,7 +102,7 @@ def purchase_orders_list(request):
         try:
             val_min = Decimal(total_min)
             qs = qs.filter(grand_total__gte=val_min)
-            active_filters.append({'label': f'الحد الأدنى للقيمة: {val_min:,.2f} ج.م', 'param': 'total_min'})
+            active_filters.append({'label': f'الحد الأدنى للقيمة: {val_min:,.2f} {_curr()}', 'param': 'total_min'})
         except Exception:
             total_min = ''
 
@@ -109,7 +110,7 @@ def purchase_orders_list(request):
         try:
             val_max = Decimal(total_max)
             qs = qs.filter(grand_total__lte=val_max)
-            active_filters.append({'label': f'الحد الأقصى للقيمة: {val_max:,.2f} ج.م', 'param': 'total_max'})
+            active_filters.append({'label': f'الحد الأقصى للقيمة: {val_max:,.2f} {_curr()}', 'param': 'total_max'})
         except Exception:
             total_max = ''
 
@@ -127,7 +128,7 @@ def purchase_orders_list(request):
         try:
             rem_min = Decimal(remaining_min)
             qs = qs.filter(_annotated_remaining__gte=rem_min)
-            active_filters.append({'label': f'الحد الأدنى للمتبقي: {rem_min:,.2f} ج.م', 'param': 'remaining_min'})
+            active_filters.append({'label': f'الحد الأدنى للمتبقي: {rem_min:,.2f} {_curr()}', 'param': 'remaining_min'})
         except Exception:
             remaining_min = ''
 
@@ -135,7 +136,7 @@ def purchase_orders_list(request):
         try:
             rem_max = Decimal(remaining_max)
             qs = qs.filter(_annotated_remaining__lte=rem_max)
-            active_filters.append({'label': f'الحد الأقصى للمتبقي: {rem_max:,.2f} ج.م', 'param': 'remaining_max'})
+            active_filters.append({'label': f'الحد الأقصى للمتبقي: {rem_max:,.2f} {_curr()}', 'param': 'remaining_max'})
         except Exception:
             remaining_max = ''
 
@@ -430,7 +431,7 @@ def purchase_order_create(request):
                 from master_data.media_service import store_attachments_from_request_safe
                 store_attachments_from_request_safe(order, request)
 
-            messages.success(request, f"تم إنشاء أمر الشراء بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} ج.م.")
+            messages.success(request, f"تم إنشاء أمر الشراء بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} {_curr()}.")
             return redirect('purchase_order_detail', pk=order.pk)
         except ValidationError as e:
             return render_po_create_error(str(e.message if hasattr(e, 'message') else e))
@@ -658,7 +659,7 @@ def purchase_order_edit(request, pk):
                 from master_data.media_service import store_attachments_from_request_safe
                 store_attachments_from_request_safe(order, request)
 
-            messages.success(request, f"تم تعديل أمر الشراء بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} ج.م.")
+            messages.success(request, f"تم تعديل أمر الشراء بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} {_curr()}.")
             return redirect('purchase_order_detail', pk=order.pk)
         except ValidationError as e:
             return render_po_edit_error(str(e.message if hasattr(e, 'message') else e))
@@ -1284,7 +1285,7 @@ def purchase_return_orders_list(request):
         try:
             val_min = Decimal(total_min)
             qs = qs.filter(grand_total__gte=val_min)
-            active_filters.append({'label': f'الحد الأدنى للقيمة: {val_min:,.2f} ج.م', 'param': 'total_min'})
+            active_filters.append({'label': f'الحد الأدنى للقيمة: {val_min:,.2f} {_curr()}', 'param': 'total_min'})
         except Exception:
             total_min = ''
 
@@ -1292,7 +1293,7 @@ def purchase_return_orders_list(request):
         try:
             val_max = Decimal(total_max)
             qs = qs.filter(grand_total__lte=val_max)
-            active_filters.append({'label': f'الحد الأقصى للقيمة: {val_max:,.2f} ج.م', 'param': 'total_max'})
+            active_filters.append({'label': f'الحد الأقصى للقيمة: {val_max:,.2f} {_curr()}', 'param': 'total_max'})
         except Exception:
             total_max = ''
 
@@ -2113,13 +2114,13 @@ def purchases_orders_search_api(request):
             'due_date': due_str,
             'warehouse_id': o.target_warehouse_id,
             'text': (
-                f"أمر شراء {o.order_number} — الإجمالي: {o.grand_total:,.2f} ج.م — المتاح للسداد: {eff_rem:,.2f} ج.م{due_part}"
+                f"أمر شراء {o.order_number} — الإجمالي: {o.grand_total:,.2f} {_curr()} — المتاح للسداد: {eff_rem:,.2f} {_curr()}{due_part}"
                 if unsettled
                 else f"{o.order_number} — {o.supplier.name} ({order_date_str})"
             ),
             'subtext': (
-                f"{o.status_label_ar} | الإجمالي: {o.grand_total:,.2f} ج.م | المخزن: {o.target_warehouse.name if o.target_warehouse else '—'}"
-                + (f" | متاح: {eff_rem:,.2f} ج.م" if unsettled else "")
+                f"{o.status_label_ar} | الإجمالي: {o.grand_total:,.2f} {_curr()} | المخزن: {o.target_warehouse.name if o.target_warehouse else '—'}"
+                + (f" | متاح: {eff_rem:,.2f} {_curr()}" if unsettled else "")
             ),
         }
 

@@ -1,4 +1,5 @@
 import os
+from master_data.formatting import get_currency_symbol as _curr
 import uuid
 import math
 from decimal import Decimal
@@ -2340,13 +2341,13 @@ def build_agreement_timeline(agreement):
         'color': 'teal',
         'details': (
             f"تم إنشاء الاتفاقية للعميل «{agreement.customer.name if agreement.customer else '-'}» "
-            f"بقيمة {agreement.amount} ج.م ونوع «{agreement.type.name if agreement.type else '-'}»."
+            f"بقيمة {agreement.amount} {_curr()} ونوع «{agreement.type.name if agreement.type else '-'}»."
         ),
         'previous_values': None,
         'new_values': {
             'العميل': agreement.customer.name if agreement.customer else '-',
             'العنوان': agreement.title,
-            'المبلغ': f"{agreement.amount} ج.م",
+            'المبلغ': f"{agreement.amount} {_curr()}",
             'التاريخ': agreement.date.strftime('%Y-%m-%d') if agreement.date else '-',
             'الحالة': agreement.status_display_ar,
         },

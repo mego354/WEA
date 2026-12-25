@@ -5,6 +5,7 @@ pending edits, approve/reject/cancel workflows, bulk approval, and payroll locki
 """
 
 from datetime import date
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal, ROUND_HALF_UP
 from typing import List, Tuple
 
@@ -182,7 +183,7 @@ class AdjustmentService:
                 'target_payroll_month': tm,
                 'status': adj.status,
             },
-            description=f"تسجيل {adj.get_adjustment_type_display()} ({adj.adjustment_number}) للموظف {employee.full_name} بقيمة {amt:,.2f} ج.م",
+            description=f"تسجيل {adj.get_adjustment_type_display()} ({adj.adjustment_number}) للموظف {employee.full_name} بقيمة {amt:,.2f} {_curr()}",
             request=request,
         )
 
@@ -192,7 +193,7 @@ class AdjustmentService:
                 adj,
                 actor,
                 title=f"تم اعتماد {adj.get_adjustment_type_display()} ({adj.adjustment_number})",
-                body=f"تم تسجيل واعتماد {adj.get_adjustment_type_display()} بقيمة {amt:,.2f} ج.م بتاريخ {eff_date}. السبب: {reason_clean}",
+                body=f"تم تسجيل واعتماد {adj.get_adjustment_type_display()} بقيمة {amt:,.2f} {_curr()} بتاريخ {eff_date}. السبب: {reason_clean}",
             )
         else:
             _emit_adj_notification(
@@ -200,7 +201,7 @@ class AdjustmentService:
                 adj,
                 actor,
                 title=f"{adj.get_adjustment_type_display()} بانتظار الاعتماد ({adj.adjustment_number})",
-                body=f"تم تسجيل {adj.get_adjustment_type_display()} للموظف {employee.full_name} بقيمة {amt:,.2f} ج.م بانتظار الاعتماد.",
+                body=f"تم تسجيل {adj.get_adjustment_type_display()} للموظف {employee.full_name} بقيمة {amt:,.2f} {_curr()} بانتظار الاعتماد.",
             )
         return adj
 
@@ -405,7 +406,7 @@ class AdjustmentService:
             adj,
             actor,
             title=f"تم اعتماد {adj.get_adjustment_type_display()} ({adj.adjustment_number})",
-            body=f"تم اعتماد {adj.get_adjustment_type_display()} بقيمة {adj.amount:,.2f} ج.م لإدراجه في كشف المرتبات.",
+            body=f"تم اعتماد {adj.get_adjustment_type_display()} بقيمة {adj.amount:,.2f} {_curr()} لإدراجه في كشف المرتبات.",
         )
         return adj
 
@@ -454,7 +455,7 @@ class AdjustmentService:
             adj,
             actor,
             title=f"تم رفض {adj.get_adjustment_type_display()} ({adj.adjustment_number})",
-            body=f"تم رفض {adj.get_adjustment_type_display()} بقيمة {adj.amount:,.2f} ج.م. {adj.decision_notes}",
+            body=f"تم رفض {adj.get_adjustment_type_display()} بقيمة {adj.amount:,.2f} {_curr()}. {adj.decision_notes}",
         )
         return adj
 

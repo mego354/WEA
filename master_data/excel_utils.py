@@ -1,5 +1,5 @@
 """
-Reusable Excel Import & Export Utilities for WEA Pharma ERP.
+Reusable Excel Import & Export Utilities for the ERP system.
 Using openpyxl for production-grade, secure, styled XLSX generation, template creation, and parsing.
 """
 
@@ -75,8 +75,13 @@ def export_to_excel_response(
 
     # Load CompanyProfile dynamically (never hardcode company info)
     from master_data.models import CompanyProfile
+    from master_data.formatting import build_brand_palette
     profile = CompanyProfile.get_settings()
-    company_name = getattr(profile, 'company_name', '') or 'WEA Pharma'
+    company_name = getattr(profile, 'company_name', '') or 'اسم الشركة'
+    pal = build_brand_palette(getattr(profile, 'primary_color', None))
+    hex_primary = "FF" + pal['primary'].lstrip('#').upper()
+    hex_dark = "FF" + pal['dark'].lstrip('#').upper()
+    hex_soft = "FF" + pal['soft'].lstrip('#').upper()
     if include_company_legal_info:
         reg_info = " | ".join(
             part for part in [
@@ -97,12 +102,12 @@ def export_to_excel_response(
     num_cols = max(1, len(columns))
     last_col_letter = get_column_letter(num_cols)
 
-    # Styling Palettes (WEA Brand Teal #27BEBE)
-    brand_banner_fill = PatternFill(start_color="FFF0FDFD", end_color="FFF0FDFD", fill_type="solid")
-    title_font = Font(name="Cairo", size=13, bold=True, color="FF0F766E")
+    # Dynamic Company Brand Palette
+    brand_banner_fill = PatternFill(start_color=hex_soft, end_color=hex_soft, fill_type="solid")
+    title_font = Font(name="Cairo", size=13, bold=True, color=hex_dark)
     meta_font = Font(name="Cairo", size=9, color="FF475569")
 
-    header_fill = PatternFill(start_color="FF27BEBE", end_color="FF27BEBE", fill_type="solid")
+    header_fill = PatternFill(start_color=hex_primary, end_color=hex_primary, fill_type="solid")
     header_font = Font(name="Cairo", size=11, bold=True, color="FFFFFFFF")
     header_alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
@@ -375,8 +380,14 @@ def export_multisheet_excel_response(
     wb.remove(wb.active)
 
     from master_data.models import CompanyProfile
+    from master_data.formatting import build_brand_palette
     profile = CompanyProfile.get_settings()
-    company_name = getattr(profile, 'company_name', '') or 'WEA Pharma'
+    company_name = getattr(profile, 'company_name', '') or 'اسم الشركة'
+    pal = build_brand_palette(getattr(profile, 'primary_color', None))
+    hex_primary = "FF" + pal['primary'].lstrip('#').upper()
+    hex_dark = "FF" + pal['dark'].lstrip('#').upper()
+    hex_soft = "FF" + pal['soft'].lstrip('#').upper()
+    hex_100 = "FF" + pal['100'].lstrip('#').upper()
     if include_company_legal_info:
         reg_info = " | ".join(
             part for part in [
@@ -392,28 +403,28 @@ def export_multisheet_excel_response(
     if user and getattr(user, 'is_authenticated', False):
         actor_name = getattr(user, 'name', '') or getattr(user, 'username', '')
 
-    # Brand & Semantic Palette (WEA Brand Teal #27BEBE)
-    brand_banner_fill = PatternFill(start_color="FFF0FDFD", end_color="FFF0FDFD", fill_type="solid")
+    # Dynamic Brand & Semantic Palette
+    brand_banner_fill = PatternFill(start_color=hex_soft, end_color=hex_soft, fill_type="solid")
     filter_banner_fill = PatternFill(start_color="FFF8FAFC", end_color="FFF8FAFC", fill_type="solid")
-    kpi_ribbon_fill = PatternFill(start_color="FFE6F7F7", end_color="FFE6F7F7", fill_type="solid")
-    group_banner_fill = PatternFill(start_color="FFE6F7F7", end_color="FFE6F7F7", fill_type="solid")
+    kpi_ribbon_fill = PatternFill(start_color=hex_soft, end_color=hex_soft, fill_type="solid")
+    group_banner_fill = PatternFill(start_color=hex_soft, end_color=hex_soft, fill_type="solid")
     subtotal_fill = PatternFill(start_color="FFF1F5F9", end_color="FFF1F5F9", fill_type="solid")
-    summary_fill = PatternFill(start_color="FFCCFBF1", end_color="FFCCFBF1", fill_type="solid")
+    summary_fill = PatternFill(start_color=hex_100, end_color=hex_100, fill_type="solid")
     callout_fill = PatternFill(start_color="FFF8FAFC", end_color="FFF8FAFC", fill_type="solid")
     empty_fill = PatternFill(start_color="FFF8FAFC", end_color="FFF8FAFC", fill_type="solid")
     subtable_header_fill = PatternFill(start_color="FF0F172A", end_color="FF0F172A", fill_type="solid")
 
-    title_font = Font(name="Cairo", size=13, bold=True, color="FF0F766E")
+    title_font = Font(name="Cairo", size=13, bold=True, color=hex_dark)
     meta_font = Font(name="Cairo", size=9, color="FF64748B")
     filter_font = Font(name="Cairo", size=9.5, bold=True, color="FF334155")
-    kpi_ribbon_font = Font(name="Cairo", size=10, bold=True, color="FF0F766E")
-    group_banner_font = Font(name="Cairo", size=10.5, bold=True, color="FF0F766E")
+    kpi_ribbon_font = Font(name="Cairo", size=10, bold=True, color=hex_dark)
+    group_banner_font = Font(name="Cairo", size=10.5, bold=True, color=hex_dark)
     subtotal_font = Font(name="Cairo", size=10, bold=True, color="FF1E293B")
     summary_font = Font(name="Cairo", size=10.5, bold=True, color="FF0F172A")
     empty_font = Font(name="Cairo", size=10, italic=True, color="FF64748B")
     subtable_header_font = Font(name="Cairo", size=10, bold=True, color="FFFFFFFF")
 
-    header_fill = PatternFill(start_color="FF27BEBE", end_color="FF27BEBE", fill_type="solid")
+    header_fill = PatternFill(start_color=hex_primary, end_color=hex_primary, fill_type="solid")
     header_font = Font(name="Cairo", size=10.5, bold=True, color="FFFFFFFF")
     header_alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
@@ -422,7 +433,7 @@ def export_multisheet_excel_response(
     key_col_fill = PatternFill(start_color="FFF1F5F9", end_color="FFF1F5F9", fill_type="solid")
 
     thin_side = Side(border_style="thin", color="FFCBD5E1")
-    teal_med_side = Side(border_style="medium", color="FF0F766E")
+    teal_med_side = Side(border_style="medium", color=hex_dark)
     slate_med_side = Side(border_style="thin", color="FF94A3B8")
     cell_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
     header_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=teal_med_side)
@@ -941,12 +952,18 @@ def generate_excel_template_response(columns, sample_rows=None, filename="templa
     ws.title = str(sheet_title)[:31]
     ws.sheet_view.rightToLeft = True
 
-    header_fill = PatternFill(start_color="FF27BEBE", end_color="FF27BEBE", fill_type="solid")
+    from master_data.formatting import build_brand_palette, get_company_profile_safe
+    pal = build_brand_palette(getattr(get_company_profile_safe(), 'primary_color', None))
+    hex_primary = "FF" + pal['primary'].lstrip('#').upper()
+    hex_dark = "FF" + pal['dark'].lstrip('#').upper()
+    hex_soft = "FF" + pal['soft'].lstrip('#').upper()
+
+    header_fill = PatternFill(start_color=hex_primary, end_color=hex_primary, fill_type="solid")
     header_font = Font(name="Cairo", size=11, bold=True, color="FFFFFFFF")
     header_alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
 
-    sample_fill = PatternFill(start_color="FFF0FDFD", end_color="FFF0FDFD", fill_type="solid")
-    sample_font = Font(name="Cairo", size=10, italic=True, color="FF0F766E")
+    sample_fill = PatternFill(start_color=hex_soft, end_color=hex_soft, fill_type="solid")
+    sample_font = Font(name="Cairo", size=10, italic=True, color=hex_dark)
 
     thin_border_side = Side(border_style="thin", color="FFE2E8F0")
     cell_border = Border(left=thin_border_side, right=thin_border_side, top=thin_border_side, bottom=thin_border_side)
@@ -1426,13 +1443,16 @@ def export_structured_report_excel(payload, filename=None, user=None, include_co
             'stacked_sections': summary_specs,
         })
 
+    from master_data.formatting import build_export_filename, get_company_profile_safe
+    prof = get_company_profile_safe()
     slug = filename or payload.get('filename_prefix') or payload.get('slug') or 'report'
     today_s = timezone.localdate().strftime('%Y%m%d')
-    out_name = slug if slug.endswith('.xlsx') else f"{slug}_{today_s}.xlsx"
+    out_name = slug if slug.endswith('.xlsx') else build_export_filename(f"{slug}_{today_s}", ext='xlsx', company=prof)
+    default_title = f"تقرير {prof.company_name}" if prof and prof.company_name else "تقرير النظام"
     return export_multisheet_excel_response(
         sheets_spec=sheets_spec,
         filename=out_name,
-        report_title=payload.get('title') or 'تقرير WEA Pharma ERP',
+        report_title=payload.get('title') or default_title,
         user=user,
         filter_summary=payload.get('filter_summary') or '',
         period_label=payload.get('period_label') or '',

@@ -9,6 +9,7 @@ Produces:
 """
 
 import calendar
+from master_data.formatting import get_currency_symbol as _curr
 from datetime import date
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -1178,15 +1179,15 @@ class FinancialReportingService:
         warnings = []
         if payroll_disbursements_total > ZERO and salary_voucher_expenses_total > ZERO:
             warnings.append(
-                f"تنبيه عدم ازدواجية: يوجد صرف مرتبات نقدي عبر كشوف المرتبات ({payroll_disbursements_total:,.2f} ج.م) "
-                f"وكذلك سندات مصروفات تحت بند المرتبات/الحوافز ({salary_voucher_expenses_total:,.2f} ج.م) في نفس الفترة. "
+                f"تنبيه عدم ازدواجية: يوجد صرف مرتبات نقدي عبر كشوف المرتبات ({payroll_disbursements_total:,.2f} {_curr()}) "
+                f"وكذلك سندات مصروفات تحت بند المرتبات/الحوافز ({salary_voucher_expenses_total:,.2f} {_curr()}) في نفس الفترة. "
                 f"يرجى مراجعة البنود للتأكد من عدم تكرار صرف نفس المرتب أو المكافأة."
             )
         if hr_rewards_unapplied > ZERO:
             warnings.append(
-                f"ملاحظة مكافآت HR: يوجد مكافآت معتمدة غير مدرجة في كشف مرتبات بقيمة ({hr_rewards_unapplied:,.2f} ج.م / "
+                f"ملاحظة مكافآت HR: يوجد مكافآت معتمدة غير مدرجة في كشف مرتبات بقيمة ({hr_rewards_unapplied:,.2f} {_curr()} / "
                 f"{hr_rewards_unapplied_count} حركة). تظهر كمؤشر استحقاق منفصل فقط ولم تُخصم نقدياً لتجنب الازدواجية مع "
-                f"سندات المرتبات والحوافز ({salary_voucher_expenses_total:,.2f} ج.م)."
+                f"سندات المرتبات والحوافز ({salary_voucher_expenses_total:,.2f} {_curr()})."
             )
 
         return {

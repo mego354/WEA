@@ -3,7 +3,7 @@
 <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-2xs space-y-3">
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
         <div class="flex items-center gap-2 flex-wrap">
-            <span class="material-symbols-outlined text-[#27bebe] text-lg">tune</span>
+            <span class="material-symbols-outlined text-brand-500 text-lg">tune</span>
             <h2 class="text-xs font-black text-slate-900">{{ filter_title|default:'تنقية عملاء الخطة' }}</h2>
             <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-teal-50 text-teal-800 border border-teal-200 font-mono">
                 في الخطة: {{ total_plan_count }}
@@ -33,7 +33,7 @@
                 <label for="plan_filter_search" class="block text-[11px] font-bold text-slate-600 mb-1">بحث ضمن عملاء الخطة</label>
                 <input type="text" id="plan_filter_search" name="contact_search" value="{{ filter_state.contact_search }}"
                        placeholder="ابحث بالاسم أو الكود أو الهاتف..."
-                       class="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] min-h-[38px]">
+                       class="w-full rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 min-h-[38px]">
             </div>
 
             <div>
@@ -56,7 +56,7 @@
             <div>
                 <label for="plan_filter_gold" class="block text-[11px] font-bold text-slate-600 mb-1">التصنيف الذهبي (Gold)</label>
                 <select id="plan_filter_gold" name="is_gold"
-                        class="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#27bebe] min-h-[38px]">
+                        class="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-brand-500 min-h-[38px]">
                     <option value="">الكل</option>
                     <option value="yes" {% if filter_state.is_gold == 'yes' %}selected{% endif %}>Gold فقط</option>
                     <option value="no" {% if filter_state.is_gold == 'no' %}selected{% endif %}>غير Gold</option>
@@ -66,7 +66,7 @@
             <div>
                 <label for="plan_filter_status" class="block text-[11px] font-bold text-slate-600 mb-1">حالة العميل</label>
                 <select id="plan_filter_status" name="contact_status"
-                        class="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-[#27bebe] min-h-[38px]">
+                        class="w-full rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-800 focus:border-brand-500 min-h-[38px]">
                     <option value="">الكل (Customer / Lead)</option>
                     <option value="customer" {% if filter_state.contact_status == 'customer' %}selected{% endif %}>Customer</option>
                     <option value="lead" {% if filter_state.contact_status == 'lead' %}selected{% endif %}>Lead</option>
@@ -74,7 +74,7 @@
             </div>
 
             <div class="flex items-end pt-4">
-                <button type="submit" class="w-full py-2 px-3 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-2xs transition-colors flex items-center justify-center gap-1.5 min-h-[38px]">
+                <button type="submit" class="w-full py-2 px-3 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-2xs transition-colors flex items-center justify-center gap-1.5 min-h-[38px]">
                     <span class="material-symbols-outlined text-sm">filter_alt</span>
                     <span>تطبيق الفلتر</span>
                 </button>

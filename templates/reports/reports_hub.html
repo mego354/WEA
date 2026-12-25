@@ -9,7 +9,7 @@
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-4">
         <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+            <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-500 flex items-center justify-center shrink-0">
                 <span class="material-symbols-outlined text-2xl">bar_chart</span>
             </div>
             <div>
@@ -22,13 +22,13 @@
             {% if can_view_performance %}
             <a href="{% url 'performance_overview' %}"
                class="px-3 py-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-700 text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[38px]">
-                <span class="material-symbols-outlined text-base text-[#27bebe]">speed</span>
+                <span class="material-symbols-outlined text-base text-brand-500">speed</span>
                 <span>الأداء الميداني</span>
             </a>
             {% endif %}
             {% if can_manage_reports %}
             <a href="{% url 'reports_settings_list' %}"
-               class="px-3 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[38px] shadow-xs">
+               class="px-3 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl inline-flex items-center gap-1.5 min-h-[38px] shadow-xs">
                 <span class="material-symbols-outlined text-base">tune</span>
                 <span>إعدادات التقارير</span>
             </a>
@@ -41,7 +41,7 @@
     <div class="relative max-w-md">
         <span class="material-symbols-outlined text-slate-400 text-lg absolute right-3 top-1/2 -translate-y-1/2 pointer-events-none">search</span>
         <input type="text" id="reportsHubSearch" oninput="filterReportCards(this.value)" placeholder="ابحث عن تقرير..."
-               class="w-full pr-10 pl-3 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[42px]">
+               class="w-full pr-10 pl-3 py-2.5 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 focus:ring-2 focus:ring-brand-500 min-h-[42px]">
     </div>
     {% endif %}
 
@@ -49,16 +49,16 @@
     {% if builtin_reports %}
     <section class="space-y-3">
         <h2 class="text-xs font-black text-slate-700 flex items-center gap-1.5">
-            <span class="material-symbols-outlined text-[#27bebe] text-lg">bolt</span>
+            <span class="material-symbols-outlined text-brand-500 text-lg">bolt</span>
             <span>التقارير الأساسية</span>
         </h2>
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
             {% for rep in builtin_reports %}
             <a href="{% url 'report_detail' rep.slug %}" data-report-card data-search="{{ rep.name }} {{ rep.description }}"
-               class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs hover:border-[#27bebe] hover:shadow-sm transition-all group flex flex-col justify-between gap-3">
+               class="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-2xs hover:border-brand-500 hover:shadow-sm transition-all group flex flex-col justify-between gap-3">
                 <div>
                     <div class="flex items-center justify-between gap-2 mb-2.5">
-                        <div class="w-10 h-10 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+                        <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-500 flex items-center justify-center shrink-0">
                             <span class="material-symbols-outlined text-xl">{{ rep.icon|default:'summarize' }}</span>
                         </div>
                         {% if can_export_reports %}
@@ -68,12 +68,12 @@
                         </div>
                         {% endif %}
                     </div>
-                    <h3 class="text-sm font-black text-slate-900 group-hover:text-[#27bebe] transition-colors">{{ rep.name }}</h3>
+                    <h3 class="text-sm font-black text-slate-900 group-hover:text-brand-500 transition-colors">{{ rep.name }}</h3>
                     {% if rep.description %}
                     <p class="text-[11px] text-slate-500 mt-1 leading-relaxed">{{ rep.description }}</p>
                     {% endif %}
                 </div>
-                <div class="flex items-center justify-between text-[11px] font-bold text-[#27bebe] pt-2 border-t border-slate-100">
+                <div class="flex items-center justify-between text-[11px] font-bold text-brand-500 pt-2 border-t border-slate-100">
                     <span>فتح التقرير</span>
                     <span class="material-symbols-outlined text-sm group-hover:-translate-x-0.5 transition-transform">arrow_back</span>
                 </div>
@@ -126,7 +126,7 @@
         <span class="material-symbols-outlined text-4xl text-slate-300">bar_chart</span>
         <p class="text-sm font-bold text-slate-700">لا توجد تقارير مفعلة حالياً.</p>
         {% if can_manage_reports %}
-        <a href="{% url 'reports_settings_list' %}" class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#27bebe] text-white text-xs font-bold rounded-xl mt-2">
+        <a href="{% url 'reports_settings_list' %}" class="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-500 text-white text-xs font-bold rounded-xl mt-2">
             <span class="material-symbols-outlined text-base">add</span>
             <span>إدارة وإضافة التقارير</span>
         </a>

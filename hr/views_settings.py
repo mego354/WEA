@@ -9,6 +9,7 @@ Web-based HR Settings Hub (`/settings/hr/`):
 """
 
 from datetime import date, time
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal
 
 from django.contrib import messages
@@ -889,7 +890,7 @@ def hr_settings_view(request):
                     action_type='ROLE_SALARY_DEFAULT_UPDATED', module='hr', actor=request.user,
                     record_id=rsd.pk, record_name=role.name,
                     new_values={'basic': str(basic_val), 'allowances': str(allow_val)},
-                    description=f"تحديث الراتب الافتراضي لدور ({role.display_name}): أساسي {basic_val:,.2f} ج.م",
+                    description=f"تحديث الراتب الافتراضي لدور ({role.display_name}): أساسي {basic_val:,.2f} {_curr()}",
                     request=request,
                 )
                 messages.success(request, f"تم حفظ الراتب الافتراضي لدور ({role.display_name}) دون تعديل رواتب الموظفين الحاليين أو الكشوف السابقة.")

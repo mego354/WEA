@@ -22,6 +22,7 @@ Key Financial & Data Integrity Guarantees:
 """
 
 from datetime import date
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, Iterable, List, Optional
 
@@ -423,13 +424,13 @@ class PenaltyEvaluationService:
                 'occurrence': occ_num,
                 'source_event_key': source_event_key,
             },
-            description=f"توليد جزاء تلقائي ({adj.adjustment_number}) للموظف {employee.full_name}: {amount:,.2f} ج.م ({rule.name})",
+            description=f"توليد جزاء تلقائي ({adj.adjustment_number}) للموظف {employee.full_name}: {amount:,.2f} {_curr()} ({rule.name})",
             request=request,
         )
         notif_title = f"جزاء تلقائي جديد ({adj.adjustment_number})"
         notif_body = (
             f"تم تسجيل جزاء تلقائي ({rule.name}) للموظف {employee.full_name} "
-            f"بقيمة {amount:,.2f} ج.م بتاريخ {eff_date} ({adj.get_status_display()})."
+            f"بقيمة {amount:,.2f} {_curr()} بتاريخ {eff_date} ({adj.get_status_display()})."
         )
         transaction.on_commit(lambda: _emit_penalty_notification(adj, actor, title=notif_title, body=notif_body))
         return adj

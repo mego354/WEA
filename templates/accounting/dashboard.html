@@ -63,7 +63,7 @@
           <span>التدفقات النقدية الداخلة</span>
           <span class="material-symbols-outlined text-base">arrow_downward</span>
         </div>
-        <div class="text-xl font-extrabold text-emerald-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_inflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-xl font-extrabold text-emerald-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_inflows|floatformat:2 }} <span class="text-xs font-sans font-normal">{{ currency_symbol }}</span></div>
         <div class="text-[10px] text-slate-500 mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
           {% if 'collections' in effective_sources %}<a href="{% url 'collections_list' %}?{{ collections_drilldown_qs }}" class="hover:text-brand-600 underline decoration-dotted">تحصيلات: <span class="font-mono" dir="ltr">{{ kpis.cash_in_collections|floatformat:2 }}</span></a>{% endif %}
           {% if 'payrolls' in effective_sources and kpis.has_advances_perm %}<a href="{% url 'hr_advances_list' %}{% if advances_repayments_drilldown_qs %}?{{ advances_repayments_drilldown_qs }}{% endif %}" class="hover:text-brand-600 underline decoration-dotted">سداد سلف: <span class="font-mono" dir="ltr">{{ kpis.cash_in_advance_repayments|floatformat:2 }}</span></a>{% endif %}
@@ -75,7 +75,7 @@
           <span>التدفقات النقدية الخارجة</span>
           <span class="material-symbols-outlined text-base">arrow_upward</span>
         </div>
-        <div class="text-xl font-extrabold text-rose-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_outflows|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-xl font-extrabold text-rose-700 mt-1 font-mono" dir="ltr">{{ kpis.actual_cash_outflows|floatformat:2 }} <span class="text-xs font-sans font-normal">{{ currency_symbol }}</span></div>
         <div class="text-[10px] text-slate-500 mt-1 flex flex-wrap gap-x-2 gap-y-0.5">
           {% if 'vendor_payments' in effective_sources %}<a href="{% url 'vendor_payments_list' %}?{{ vendor_payments_drilldown_qs }}" class="hover:text-brand-600 underline decoration-dotted">موردين: <span class="font-mono" dir="ltr">{{ kpis.cash_out_vendor_payments|floatformat:2 }}</span></a>{% endif %}
           {% if 'expenses' in effective_sources %}<a href="{% url 'accounting_expenses_list' %}?{{ expenses_drilldown_base }}&status=posted&payment_mode=paid_vault" class="hover:text-brand-600 underline decoration-dotted">مصروفات: <span class="font-mono" dir="ltr">{{ kpis.cash_out_expenses|floatformat:2 }}</span></a>{% endif %}
@@ -89,7 +89,7 @@
           <span>صافي التدفق النقدي</span>
           <span class="material-symbols-outlined text-base">account_balance_wallet</span>
         </div>
-        <div class="text-xl font-extrabold mt-1 font-mono {% if kpis.net_cash_flow < 0 %}text-rose-700{% else %}text-brand-700{% endif %}" dir="ltr">{{ kpis.net_cash_flow|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-xl font-extrabold mt-1 font-mono {% if kpis.net_cash_flow < 0 %}text-rose-700{% else %}text-brand-700{% endif %}" dir="ltr">{{ kpis.net_cash_flow|floatformat:2 }} <span class="text-xs font-sans font-normal">{{ currency_symbol }}</span></div>
         <div class="text-[10px] text-slate-500 mt-1">يشمل سلف الخزنة واستردادها</div>
       </div>
 
@@ -98,7 +98,7 @@
           <span>الفائض التشغيلي وهامش الربح</span>
           <span class="material-symbols-outlined text-base">trending_up</span>
         </div>
-        <div class="text-xl font-extrabold mt-1 font-mono {% if kpis.operating_cash_surplus < 0 %}text-rose-700{% else %}text-teal-700{% endif %}" dir="ltr">{{ kpis.operating_cash_surplus|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-xl font-extrabold mt-1 font-mono {% if kpis.operating_cash_surplus < 0 %}text-rose-700{% else %}text-teal-700{% endif %}" dir="ltr">{{ kpis.operating_cash_surplus|floatformat:2 }} <span class="text-xs font-sans font-normal">{{ currency_symbol }}</span></div>
         <div class="text-[10px] text-slate-500 mt-1">هامش الفائض التشغيلي: <strong class="font-mono text-teal-700" dir="ltr">{{ kpis.operating_margin_pct }}%</strong></div>
       </div>
 
@@ -114,7 +114,7 @@
           {% endif %}
           <span class="px-1.5 py-0.5 rounded bg-slate-100 text-[9px] font-bold text-slate-500">رصيد لحظي</span>
         </div>
-        <div class="text-xl font-extrabold mt-1 font-mono {% if kpis.vault_total_liquidity < 0 %}text-rose-700{% else %}text-slate-900{% endif %}" dir="ltr">{{ kpis.vault_total_liquidity|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-xl font-extrabold mt-1 font-mono {% if kpis.vault_total_liquidity < 0 %}text-rose-700{% else %}text-slate-900{% endif %}" dir="ltr">{{ kpis.vault_total_liquidity|floatformat:2 }} <span class="text-xs font-sans font-normal">{{ currency_symbol }}</span></div>
         <div class="text-[10px] text-slate-500 mt-1">استحقاقات غير نقدية: <strong class="font-mono text-amber-700" dir="ltr">{{ kpis.total_non_cash_accruals|floatformat:2 }}</strong></div>
       </div>
     </div>
@@ -168,7 +168,7 @@
             <span>إجمالي المصروفات التشغيلية المرحّلة</span>
             <span class="material-symbols-outlined text-sm text-brand-600">open_in_new</span>
           </a>
-          <span class="font-mono text-base font-extrabold text-emerald-700" dir="ltr">{{ kpis.total_operating_expenses|floatformat:2 }} <span class="text-[10px] font-sans font-normal">ج.م</span></span>
+          <span class="font-mono text-base font-extrabold text-emerald-700" dir="ltr">{{ kpis.total_operating_expenses|floatformat:2 }} <span class="text-[10px] font-sans font-normal">{{ currency_symbol }}</span></span>
         </div>
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
           <span>مدفوعة من خزنة: <strong class="font-mono" dir="ltr">{{ kpis.cash_out_expenses|floatformat:2 }}</strong></span>
@@ -192,7 +192,7 @@
             <span>التعديلات الوظيفية (غير نقدية — عبر المرتبات)</span>
             <span class="material-symbols-outlined text-sm text-violet-600">open_in_new</span>
           </a>
-          <span class="font-mono text-base font-extrabold {% if kpis.hr_adj_approved_net < 0 %}text-emerald-700{% else %}text-violet-700{% endif %}" dir="ltr" title="صافي التعديلات المعتمدة غير المدرجة بكشف مرتبات">{{ kpis.hr_adj_approved_net|floatformat:2 }} <span class="text-[10px] font-sans font-normal">ج.م</span></span>
+          <span class="font-mono text-base font-extrabold {% if kpis.hr_adj_approved_net < 0 %}text-emerald-700{% else %}text-violet-700{% endif %}" dir="ltr" title="صافي التعديلات المعتمدة غير المدرجة بكشف مرتبات">{{ kpis.hr_adj_approved_net|floatformat:2 }} <span class="text-[10px] font-sans font-normal">{{ currency_symbol }}</span></span>
         </div>
         <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-600">
           <span class="font-bold text-slate-700">معتمد (غير مدرج براتب):</span>
@@ -606,7 +606,7 @@ function toggleFinStats() {
 }
 
 const FIN_PIE_PALETTE = [
-  '#27bebe', '#f43f5e', '#6366f1', '#f59e0b', '#10b981', '#0ea5e9',
+  (window.ERP_BRAND_COLOR || '#0d9488'), '#f43f5e', '#6366f1', '#f59e0b', '#10b981', '#0ea5e9',
   '#ec4899', '#8b5cf6', '#14b8a6', '#f97316', '#64748b', '#84cc16', '#94a3b8'
 ];
 
@@ -664,7 +664,7 @@ function initFinCharts() {
             items.forEach(function (it) {
               html += '<div style="display:flex;justify-content:space-between;gap:10px;">'
                 + '<span>' + it.marker + ' ' + esc(it.seriesName) + '</span>'
-                + '<strong dir="ltr" style="font-family:monospace;">' + fmt(it.value) + ' ج.م</strong></div>';
+                + '<strong dir="ltr" style="font-family:monospace;">' + fmt(it.value) + ' {{ currency_symbol|escapejs }}</strong></div>';
             });
             html += '<div style="margin-top:4px;padding-top:3px;border-top:1px solid #e2e8f0;font-size:10px;color:#0f766e;">اضغط للتصفية بهذه الفترة</div></div>';
             return html;
@@ -761,13 +761,13 @@ function initFinCharts() {
               : '';
             return '<div style="direction:rtl;text-align:right;font-family:Cairo,sans-serif;font-size:12px;">'
               + '<div style="font-weight:800;color:#0f172a;margin-bottom:2px;">' + esc(d.name || params.name) + '</div>'
-              + '<div dir="ltr" style="font-family:monospace;font-weight:700;color:#be123c;">' + fmt(d.value) + ' ج.م (' + pctStr + '%)</div>'
+              + '<div dir="ltr" style="font-family:monospace;font-weight:700;color:#be123c;">' + fmt(d.value) + ' {{ currency_symbol|escapejs }} (' + pctStr + '%)</div>'
               + navHint + '</div>';
           }
         },
         title: {
           text: fmt(totalCashExp, 0),
-          subtext: 'إجمالي النقدي (ج.م)',
+          subtext: 'إجمالي النقدي ({{ currency_symbol|escapejs }})',
           left: 'center',
           top: '39%',
           textStyle: { fontSize: isMobile ? 13 : 14, fontWeight: 800, color: '#0f172a', fontFamily: 'monospace' },

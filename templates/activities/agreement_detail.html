@@ -76,7 +76,7 @@
             <!-- Customer & Terms Card -->
             <div class="bg-white border border-slate-200 rounded-xl p-6 shadow-xs space-y-4">
                 <h2 class="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2">
-                    <span class="material-symbols-outlined text-[#27bebe]">description</span>
+                    <span class="material-symbols-outlined text-brand-500">description</span>
                     <span>تفاصيل الاتفاقية</span>
                 </h2>
 
@@ -93,8 +93,8 @@
                     </div>
                     <div>
                         <span class="text-slate-400 block mb-1">المبلغ المالي</span>
-                        <div class="font-black text-slate-900 text-base font-mono text-[#27bebe]">
-                            {{ agreement.amount|intcomma }} ج.م
+                        <div class="font-black text-slate-900 text-base font-mono text-brand-500">
+                            {{ agreement.amount|intcomma }} {{ currency_symbol }}
                         </div>
                     </div>
                     <div>
@@ -166,7 +166,7 @@
     <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
         <div class="p-4 sm:p-5 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
             <div class="flex items-center gap-2.5">
-                <div class="w-9 h-9 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center border border-teal-100">
+                <div class="w-9 h-9 rounded-xl bg-teal-50 text-brand-500 flex items-center justify-center border border-teal-100">
                     <span class="material-symbols-outlined text-lg">timeline</span>
                 </div>
                 <div>
@@ -174,7 +174,7 @@
                     <p class="text-[11px] text-slate-500">سجل زمني موحد لجميع مراحل الاتفاقية: الإنشاء، التعديلات، القرارات الإدارية، وتغيير الحالات</p>
                 </div>
             </div>
-            <span class="px-2.5 py-1 rounded-full bg-teal-50 text-[#1a8b8b] border border-teal-200 text-xs font-bold font-mono">
+            <span class="px-2.5 py-1 rounded-full bg-teal-50 text-brand-700 border border-teal-200 text-xs font-bold font-mono">
                 {{ timeline_events|length }} حدث
             </span>
         </div>
@@ -190,7 +190,7 @@
                         {% elif ev.color == 'amber' %}bg-amber-500 text-white
                         {% elif ev.color == 'purple' %}bg-purple-500 text-white
                         {% elif ev.color == 'blue' or ev.color == 'sky' %}bg-blue-500 text-white
-                        {% elif ev.color == 'teal' %}bg-[#27bebe] text-white
+                        {% elif ev.color == 'teal' %}bg-brand-500 text-white
                         {% else %}bg-slate-500 text-white{% endif %}">
                         <span class="material-symbols-outlined text-[13px]">{{ ev.icon|default:"circle" }}</span>
                     </div>
@@ -199,7 +199,7 @@
                             <span class="font-black text-slate-900">{{ ev.title }}</span>
                             <div class="flex items-center gap-2 text-[11px] text-slate-500">
                                 <span class="inline-flex items-center gap-1 font-bold text-slate-700 bg-white px-2 py-0.5 rounded border border-slate-200">
-                                    <span class="material-symbols-outlined text-xs text-[#27bebe]">person</span>
+                                    <span class="material-symbols-outlined text-xs text-brand-500">person</span>
                                     <span>{{ ev.actor }}</span>
                                 </span>
                                 {% if ev.timestamp %}

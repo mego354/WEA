@@ -1,4 +1,5 @@
 import re
+from master_data.formatting import get_currency_symbol as _curr
 from datetime import date as _date, datetime as _datetime
 from decimal import Decimal
 from django.db import transaction
@@ -416,7 +417,7 @@ class CustomerAccountService:
             record_id=account.id,
             record_name=f"حساب العميل: {customer.name}",
             description=(
-                f"تصفير رصيد حساب العميل {customer.name} من {previous_balance:,.2f} ج.م إلى 0.00 ج.م "
+                f"تصفير رصيد حساب العميل {customer.name} من {previous_balance:,.2f} {_curr()} إلى 0.00 {_curr()} "
                 f"(قيد تسوية #{tx.serial} - بدون تأثير على الخزن) - السبب: {clean_reason}"
             ),
             previous_values={'current_balance': str(previous_balance)},
@@ -433,7 +434,7 @@ class CustomerAccountService:
                 target_obj=account,
                 actor=user,
                 title=f"تصفير رصيد حساب العميل {customer.name}",
-                body=f"تم تصفير الرصيد من {previous_balance:,.2f} ج.م إلى 0.00 ج.م (تسوية غير نقدية) - {clean_reason}",
+                body=f"تم تصفير الرصيد من {previous_balance:,.2f} {_curr()} إلى 0.00 {_curr()} (تسوية غير نقدية) - {clean_reason}",
                 action_url=f"{reverse('customer_transactions_list')}?customer_id={customer.id}",
                 dedupe_key=f"sales.customer_balance_zeroed:{tx.serial}",
             )
@@ -527,7 +528,7 @@ class CustomerAccountService:
             record_name=f"تسوية حساب عميل #{tx.serial} ({customer.name})",
             description=(
                 f"تسجيل تسوية حساب غير نقدية للعميل {customer.name} ({'دائن / تخفيض' if direction == 'credit' else 'مدين / زيادة'}) "
-                f"بمبلغ {amount:,.2f} ج.م — الرصيد من {previous_balance:,.2f} إلى {new_balance:,.2f} ج.م (بدون تأثير على الخزن) - {clean_reason}"
+                f"بمبلغ {amount:,.2f} {_curr()} — الرصيد من {previous_balance:,.2f} إلى {new_balance:,.2f} {_curr()} (بدون تأثير على الخزن) - {clean_reason}"
             ),
             previous_values={'current_balance': str(previous_balance)},
             new_values={
@@ -606,7 +607,7 @@ class CustomerAccountService:
             record_id=tx.id,
             record_name=f"عكس تسوية عميل #{tx.serial}",
             description=(
-                f"عكس تسوية حساب العميل {account.customer.name} #{tx.serial} بمبلغ {amount:,.2f} ج.م "
+                f"عكس تسوية حساب العميل {account.customer.name} #{tx.serial} بمبلغ {amount:,.2f} {_curr()} "
                 f"(قيد العكس #{rev_tx.serial} — بدون تأثير على الخزن)"
             ),
             previous_values={'current_balance': str(previous_balance), 'is_reversed': False},
@@ -733,7 +734,7 @@ class SalesOrderService:
 
         if disc_mode == 'amount' and custom_disc_amt > est_after_items_disc:
             raise ValidationError(
-                f"قيمة الخصم الإضافي ({custom_disc_amt:,.2f} ج.م) لا يمكن أن تتجاوز صافي قيمة الأصناف ({est_after_items_disc:,.2f} ج.م)."
+                f"قيمة الخصم الإضافي ({custom_disc_amt:,.2f} {_curr()}) لا يمكن أن تتجاوز صافي قيمة الأصناف ({est_after_items_disc:,.2f} {_curr()})."
             )
 
         if validate_stock:
@@ -969,7 +970,7 @@ class SalesOrderService:
 
         if disc_mode == 'amount' and custom_disc_amt > est_after_items_disc:
             raise ValidationError(
-                f"قيمة الخصم الإضافي ({custom_disc_amt:,.2f} ج.م) لا يمكن أن تتجاوز صافي قيمة الأصناف ({est_after_items_disc:,.2f} ج.م)."
+                f"قيمة الخصم الإضافي ({custom_disc_amt:,.2f} {_curr()}) لا يمكن أن تتجاوز صافي قيمة الأصناف ({est_after_items_disc:,.2f} {_curr()})."
             )
 
         # Check already-returned quantities per product (cannot reduce below returned qty)
@@ -1127,8 +1128,8 @@ class SalesOrderService:
             net_collectible = max(Decimal('0.00'), order.grand_total - total_returned)
             if net_collectible < total_paid:
                 raise ValidationError(
-                    f"لا يمكن تقليل صافي قيمة الطلب ({net_collectible:,.2f} ج.م بعد المرتجعات) "
-                    f"عن إجمالي التحصيلات المسجلة عليه بالفعل ({total_paid:,.2f} ج.م)."
+                    f"لا يمكن تقليل صافي قيمة الطلب ({net_collectible:,.2f} {_curr()} بعد المرتجعات) "
+                    f"عن إجمالي التحصيلات المسجلة عليه بالفعل ({total_paid:,.2f} {_curr()})."
                 )
 
         # Apply net-delta stock / reservation reconciliation
@@ -1273,7 +1274,7 @@ class SalesOrderService:
         if old_shipping != shipping:
             changes.append({'field': 'مصاريف الشحن', 'old': f"{old_shipping:,.2f}", 'new': f"{shipping:,.2f}"})
         if old_grand_total != order.grand_total:
-            changes.append({'field': 'الإجمالي النهائي', 'old': f"{old_grand_total:,.2f} ج.م", 'new': f"{order.grand_total:,.2f} ج.م"})
+            changes.append({'field': 'الإجمالي النهائي', 'old': f"{old_grand_total:,.2f} {_curr()}", 'new': f"{order.grand_total:,.2f} {_curr()}"})
         if old_notes != (notes or ''):
             changes.append({'field': 'الملاحظات', 'old': old_notes or '—', 'new': notes or '—'})
         new_price_by_prod = {it['product'].id: it['unit_price'] for it in normalized_items}
@@ -2091,7 +2092,7 @@ class SalesOrderService:
             actor=user,
             record_id=order.id,
             record_name=f"Sales Order #{order_num}",
-            description=f"حذف أمر بيع رقم {order_num} للعميل {customer_name} وإعادة المخزون وعكس القيد المالي ({grand_total} ج.م)",
+            description=f"حذف أمر بيع رقم {order_num} للعميل {customer_name} وإعادة المخزون وعكس القيد المالي ({grand_total} {_curr()})",
             status='SUCCESS'
         )
 
@@ -2142,8 +2143,8 @@ class CollectionService:
             order_remaining = max(Decimal('0.00'), (sales_order.grand_total or Decimal('0.00')) - paid_so_far - returned_so_far)
             if amount > order_remaining:
                 raise ValidationError(
-                    f"مبلغ التحصيل ({amount:,.2f} ج.م) يتجاوز المبلغ المتبقي على أمر البيع "
-                    f"{sales_order.order_number} ({order_remaining:,.2f} ج.م)."
+                    f"مبلغ التحصيل ({amount:,.2f} {_curr()}) يتجاوز المبلغ المتبقي على أمر البيع "
+                    f"{sales_order.order_number} ({order_remaining:,.2f} {_curr()})."
                 )
 
         # Concurrency lock on Vault and CustomerAccount
@@ -2327,8 +2328,8 @@ class CollectionService:
             max_allowed = max(Decimal('0.00'), (sales_order.grand_total or Decimal('0.00')) - other_paid - returned_so_far)
             if new_amount > max_allowed:
                 raise ValidationError(
-                    f"مبلغ التحصيل الجديد ({new_amount:,.2f} ج.م) يتجاوز الحد الأقصى المتبقي على أمر البيع "
-                    f"{sales_order.order_number} ({max_allowed:,.2f} ج.م)."
+                    f"مبلغ التحصيل الجديد ({new_amount:,.2f} {_curr()}) يتجاوز الحد الأقصى المتبقي على أمر البيع "
+                    f"{sales_order.order_number} ({max_allowed:,.2f} {_curr()})."
                 )
 
         # Deterministic lock on affected Vault(s) in ascending PK order
@@ -2354,8 +2355,8 @@ class CollectionService:
         if vault_changed:
             if old_vault.current_balance < old_amount:
                 raise ValidationError(
-                    f"رصيد الخزنة السابقة ({old_vault.name}: {old_vault.current_balance:,.2f} ج.م) "
-                    f"غير كافٍ لسحب مبلغ التحصيل الأصلي ({old_amount:,.2f} ج.م) عند تغيير الخزنة."
+                    f"رصيد الخزنة السابقة ({old_vault.name}: {old_vault.current_balance:,.2f} {_curr()}) "
+                    f"غير كافٍ لسحب مبلغ التحصيل الأصلي ({old_amount:,.2f} {_curr()}) عند تغيير الخزنة."
                 )
             old_vault.current_balance -= old_amount
             old_vault.save(update_fields=['current_balance'])
@@ -2391,8 +2392,8 @@ class CollectionService:
         elif amount_delta != Decimal('0.00'):
             if amount_delta < Decimal('0.00') and old_vault.current_balance < abs(amount_delta):
                 raise ValidationError(
-                    f"رصيد الخزنة ({old_vault.name}: {old_vault.current_balance:,.2f} ج.م) "
-                    f"غير كافٍ لتخفيض مبلغ التحصيل بمقدار {abs(amount_delta):,.2f} ج.م."
+                    f"رصيد الخزنة ({old_vault.name}: {old_vault.current_balance:,.2f} {_curr()}) "
+                    f"غير كافٍ لتخفيض مبلغ التحصيل بمقدار {abs(amount_delta):,.2f} {_curr()}."
                 )
             old_vault.current_balance += amount_delta
             old_vault.save(update_fields=['current_balance'])
@@ -2405,7 +2406,7 @@ class CollectionService:
                 reference_id=collection.serial_num,
                 description=(
                     f"تعديل مبلغ سند تحصيل #{collection.serial_num} ({collection.customer.name}) "
-                    f"من {old_amount:,.2f} إلى {new_amount:,.2f} ج.م{reason_suffix}"
+                    f"من {old_amount:,.2f} إلى {new_amount:,.2f} {_curr()}{reason_suffix}"
                 )[:255],
                 created_by=user,
             )
@@ -2424,7 +2425,7 @@ class CollectionService:
                     credit=amount_delta,
                     running_balance=new_cust_balance,
                     description=(
-                        f"تعديل سند تحصيل #{collection.serial_num} (زيادة المبلغ من {old_amount:,.2f} إلى {new_amount:,.2f} ج.م){reason_suffix}"
+                        f"تعديل سند تحصيل #{collection.serial_num} (زيادة المبلغ من {old_amount:,.2f} إلى {new_amount:,.2f} {_curr()}){reason_suffix}"
                     )[:255],
                     created_by=user,
                 )
@@ -2438,7 +2439,7 @@ class CollectionService:
                     credit=Decimal('0.00'),
                     running_balance=new_cust_balance,
                     description=(
-                        f"تعديل سند تحصيل #{collection.serial_num} (تخفيض المبلغ من {old_amount:,.2f} إلى {new_amount:,.2f} ج.م){reason_suffix}"
+                        f"تعديل سند تحصيل #{collection.serial_num} (تخفيض المبلغ من {old_amount:,.2f} إلى {new_amount:,.2f} {_curr()}){reason_suffix}"
                     )[:255],
                     created_by=user,
                 )
@@ -2477,7 +2478,7 @@ class CollectionService:
             record_name=f"Collection #{collection.serial_num}",
             description=(
                 f"تعديل سند التحصيل #{collection.serial_num} للعميل {collection.customer.name} "
-                f"(المبلغ: {old_amount:,.2f} ← {new_amount:,.2f} ج.م | الخزنة: {old_vault_name} ← {new_vault.name}){reason_suffix}"
+                f"(المبلغ: {old_amount:,.2f} ← {new_amount:,.2f} {_curr()} | الخزنة: {old_vault_name} ← {new_vault.name}){reason_suffix}"
             ),
             previous_values={
                 'amount': str(old_amount),
@@ -2528,8 +2529,8 @@ class CollectionService:
         vault = Vault.objects.select_for_update().get(pk=collection.vault_id)
         if vault.current_balance < collection.amount:
             raise ValidationError(
-                f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} ج.م) غير كافٍ لعكس سند التحصيل "
-                f"بقيمة {collection.amount:,.2f} ج.م."
+                f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} {_curr()}) غير كافٍ لعكس سند التحصيل "
+                f"بقيمة {collection.amount:,.2f} {_curr()}."
             )
 
         account = CustomerAccount.get_or_create_for_customer(collection.customer)
@@ -2590,7 +2591,7 @@ class CollectionService:
             actor=user,
             record_id=collection.id,
             record_name=f"Collection #{collection.serial_num}",
-            description=f"{action_verb} سند تحصيل #{collection.serial_num} بقيمة {collection.amount:,.2f} ج.م للعميل {collection.customer.name}: {clean_reason}",
+            description=f"{action_verb} سند تحصيل #{collection.serial_num} بقيمة {collection.amount:,.2f} {_curr()} للعميل {collection.customer.name}: {clean_reason}",
             reason=clean_reason,
             new_values={
                 'serial_num': collection.serial_num,
@@ -2749,7 +2750,7 @@ class SalesReturnOrderService:
             actor=user,
             record_id=return_order.id,
             record_name=f"{return_order.order_number} ({return_order.customer.name})",
-            description=f"إنشاء مرتجع مبيعات {return_order.order_number} لأمر البيع {parent_order.order_number} بمبلغ {return_order.grand_total:,.2f} ج.م",
+            description=f"إنشاء مرتجع مبيعات {return_order.order_number} لأمر البيع {parent_order.order_number} بمبلغ {return_order.grand_total:,.2f} {_curr()}",
             new_values={
                 'order_number': return_order.order_number,
                 'sales_order': parent_order.order_number,
@@ -3004,7 +3005,7 @@ class SalesReturnOrderService:
         if old_wh and old_wh.id != new_wh.id:
             changes.append({'field': 'مخزن الاستلام', 'old': old_wh.name, 'new': new_wh.name})
         if old_grand_total != return_order.grand_total:
-            changes.append({'field': 'إجمالي المرتجع', 'old': f"{old_grand_total:,.2f} ج.م", 'new': f"{return_order.grand_total:,.2f} ج.م"})
+            changes.append({'field': 'إجمالي المرتجع', 'old': f"{old_grand_total:,.2f} {_curr()}", 'new': f"{return_order.grand_total:,.2f} {_curr()}"})
         for pid in sorted(set(old_qty_by_prod.keys()) | set(new_qty_by_prod.keys())):
             oq = old_qty_by_prod.get(pid, Decimal('0.00'))
             nq = new_qty_by_prod.get(pid, Decimal('0.00'))
@@ -3030,7 +3031,7 @@ class SalesReturnOrderService:
             actor=user,
             record_id=return_order.id,
             record_name=f"{return_order.order_number} ({return_order.customer.name})",
-            description=f"تعديل مرتجع مبيعات {return_order.order_number} بإجمالي {return_order.grand_total:,.2f} ج.م",
+            description=f"تعديل مرتجع مبيعات {return_order.order_number} بإجمالي {return_order.grand_total:,.2f} {_curr()}",
             previous_values={'grand_total': str(old_grand_total)},
             new_values={'grand_total': str(return_order.grand_total), 'changes': changes},
         )
@@ -3147,7 +3148,7 @@ class SalesReturnOrderService:
             actor=user,
             record_id=return_order.id,
             record_name=f"Sales Return #{order_num}",
-            description=f"حذف مرتجع مبيعات رقم {order_num} للعميل {customer_name} وعكس المخزون والقيد المالي ({grand_total} ج.م)",
+            description=f"حذف مرتجع مبيعات رقم {order_num} للعميل {customer_name} وعكس المخزون والقيد المالي ({grand_total} {_curr()})",
             status='SUCCESS'
         )
 
@@ -3568,7 +3569,7 @@ class SalesReturnOrderService:
             actor=user,
             status_before='delivered',
             status_after='settled',
-            reason=f"ترحيل مرتجع المبيعات للحسابات (إشعار دائن #{tx.serial} بمبلغ {locked_order.grand_total:,.2f} ج.م)",
+            reason=f"ترحيل مرتجع المبيعات للحسابات (إشعار دائن #{tx.serial} بمبلغ {locked_order.grand_total:,.2f} {_curr()})",
             changes=[{'field': 'الحالة', 'old': 'مستلم بالمخزن', 'new': 'تم الترحيل للحسابات'}],
         )
 
@@ -3578,7 +3579,7 @@ class SalesReturnOrderService:
             actor=user,
             record_id=locked_order.id,
             record_name=f"{locked_order.order_number} ({locked_order.customer.name})",
-            description=f"ترحيل مرتجع مبيعات {locked_order.order_number} للحسابات (إشعار دائن #{tx.serial} بمبلغ {locked_order.grand_total:,.2f} ج.م)",
+            description=f"ترحيل مرتجع مبيعات {locked_order.order_number} للحسابات (إشعار دائن #{tx.serial} بمبلغ {locked_order.grand_total:,.2f} {_curr()})",
             previous_values={'status': 'delivered'},
             new_values={'status': 'settled', 'transaction_serial': tx.serial, 'customer_balance': str(new_balance)}
         )
@@ -3639,7 +3640,7 @@ def build_sales_order_timeline(order):
             'actor': order.created_by,
             'icon': 'add_shopping_cart',
             'color': 'brand',
-            'details': f"إجمالي الطلب: {order.grand_total:,.2f} ج.م",
+            'details': f"إجمالي الطلب: {order.grand_total:,.2f} {_curr()}",
             'changes': [],
         })
 

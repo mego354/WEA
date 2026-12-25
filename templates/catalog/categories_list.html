@@ -10,8 +10,8 @@
     <!-- Header Bar -->
     <div class="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-4 mb-4">
         <div class="flex items-center gap-3">
-            <h1 class="text-2xl font-black text-[#27bebe] tracking-tight">التصنيفات</h1>
-            <span class="text-xs px-2.5 py-1 bg-teal-50 text-[#27bebe] font-bold rounded-full border border-teal-200">
+            <h1 class="text-2xl font-black text-brand-500 tracking-tight">التصنيفات</h1>
+            <span class="text-xs px-2.5 py-1 bg-teal-50 text-brand-500 font-bold rounded-full border border-teal-200">
                 {{ paginator.count|default:categories|length }} تصنيف
             </span>
         </div>
@@ -21,7 +21,7 @@
             <form method="GET" action="{% url 'categories_list' %}" class="relative flex-1 sm:w-64 min-w-[180px]">
                 <input type="text" name="search" value="{{ search_query }}" placeholder="بحث بالاسم أو الكود..."
                        data-smart-search-module="categories"
-                       class="w-full py-2 pr-9 pl-4 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent min-h-[40px]">
+                       class="w-full py-2 pr-9 pl-4 bg-white border border-slate-200 rounded-xl text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent min-h-[40px]">
                 <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-lg">search</span>
             </form>
 
@@ -32,7 +32,7 @@
 
             {% if request.user|has_permission:'catalog:categories/create' or request.user|has_permission:'catalog:categories/edit' %}
             <button type="button" onclick="openModal('create-cat-modal')"
-                    class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#27bebe] hover:bg-[#20a3a3] text-white text-xs font-bold rounded-xl shadow-md shadow-[#27bebe]/20 transition-all min-h-[40px]">
+                    class="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-500 hover:bg-[#20a3a3] text-white text-xs font-bold rounded-xl shadow-md shadow-brand-500/20 transition-all min-h-[40px]">
                 <span class="material-symbols-outlined text-base">add</span>
                 <span>إنشاء تصنيف</span>
             </button>
@@ -135,24 +135,24 @@
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">اسم التصنيف <span class="text-red-500">*</span></label>
                     <input type="text" name="name" required placeholder="مثال: أدوية بشرية أو مستلزمات"
-                           class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#27bebe] focus:bg-white text-slate-900">
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500 focus:bg-white text-slate-900">
                 </div>
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">الكود <span class="text-red-500">*</span></label>
                     <input type="text" name="code" required placeholder="مثال: MED أو PACK"
-                           class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-[#27bebe] focus:bg-white text-slate-900">
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-brand-500 focus:bg-white text-slate-900">
                 </div>
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">التوصيف</label>
                     <textarea name="description" rows="3" placeholder="وصف التصنيف والمنتجات التابعة له..."
-                              class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#27bebe] focus:bg-white text-slate-900"></textarea>
+                              class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500 focus:bg-white text-slate-900"></textarea>
                 </div>
 
                 <div class="pt-4 border-t border-slate-100 flex items-center justify-end gap-2">
                     <button type="button" onclick="closeModal('create-cat-modal')" class="px-4 py-2 border border-slate-200 rounded-lg text-slate-600 font-bold hover:bg-slate-50">
                         إلغاء
                     </button>
-                    <button type="submit" class="px-5 py-2 bg-[#27bebe] hover:bg-[#20a3a3] text-white font-bold rounded-lg shadow-sm">
+                    <button type="submit" class="px-5 py-2 bg-brand-500 hover:bg-[#20a3a3] text-white font-bold rounded-lg shadow-sm">
                         حفظ
                     </button>
                 </div>
@@ -175,24 +175,24 @@
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">اسم التصنيف <span class="text-red-500">*</span></label>
                     <input type="text" id="edit-cat-name" name="name" required
-                           class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#27bebe] focus:bg-white text-slate-900">
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500 focus:bg-white text-slate-900">
                 </div>
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">الكود <span class="text-red-500">*</span></label>
                     <input type="text" id="edit-cat-code" name="code" required
-                           class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-[#27bebe] focus:bg-white text-slate-900">
+                           class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono focus:outline-none focus:border-brand-500 focus:bg-white text-slate-900">
                 </div>
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">التوصيف</label>
                     <textarea id="edit-cat-desc" name="description" rows="3"
-                              class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-[#27bebe] focus:bg-white text-slate-900"></textarea>
+                              class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-brand-500 focus:bg-white text-slate-900"></textarea>
                 </div>
 
                 <div class="pt-4 border-t border-slate-100 flex items-center justify-end gap-2">
                     <button type="button" onclick="closeModal('edit-cat-modal')" class="px-4 py-2 border border-slate-200 rounded-lg text-slate-600 font-bold hover:bg-slate-50">
                         إلغاء
                     </button>
-                    <button type="submit" class="px-5 py-2 bg-[#27bebe] hover:bg-[#20a3a3] text-white font-bold rounded-lg shadow-sm">
+                    <button type="submit" class="px-5 py-2 bg-brand-500 hover:bg-[#20a3a3] text-white font-bold rounded-lg shadow-sm">
                         تحديث
                     </button>
                 </div>

@@ -12,7 +12,7 @@
     <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-4 sm:p-6 flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
             <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe] text-2xl">view_agenda</span>
+                <span class="material-symbols-outlined text-brand-500 text-2xl">view_agenda</span>
                 <h1 class="text-xl font-black text-slate-900">جدول الاعمال</h1>
                 <span class="text-xs px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold">
                     {{ weekday_ar }}، {{ display_date }}
@@ -29,7 +29,7 @@
                 <input type="hidden" name="tab" value="{{ current_tab }}">
                 <div class="relative">
                     <select name="assignee" onchange="this.form.submit()"
-                            class="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 pr-8 font-bold text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white shadow-2xs">
+                            class="text-xs bg-slate-50 border border-slate-200 rounded-xl px-3 py-2 pr-8 font-bold text-slate-800 focus:outline-none focus:border-brand-500 focus:bg-white shadow-2xs">
                         {% for rep in available_reps %}
                         <option value="{{ rep.id }}" {% if rep.id == selected_rep.id %}selected{% endif %}>
                             {{ rep.get_full_name|default:rep.username }} {% if rep.role %}({{ rep.role.name }}){% endif %}
@@ -41,14 +41,14 @@
             </form>
             {% else %}
             <div class="flex items-center gap-2 text-xs text-slate-600 bg-slate-50 border border-slate-200/80 px-3 py-1.5 rounded-xl">
-                <span class="material-symbols-outlined text-sm text-[#27bebe]">person</span>
+                <span class="material-symbols-outlined text-sm text-brand-500">person</span>
                 <span class="font-bold">{{ selected_rep.get_full_name|default:selected_rep.username }}</span>
             </div>
             {% endif %}
 
             <!-- Today shortcut -->
             <a href="?date={{ today_date }}&assignee={{ selected_rep.id }}&tab={{ current_tab }}"
-               class="px-3 py-2 rounded-xl text-xs font-bold transition-all {% if is_today %}bg-[#27bebe] text-white shadow-xs{% else %}bg-slate-100 hover:bg-slate-200 text-slate-700{% endif %} flex items-center gap-1 min-h-[38px]">
+               class="px-3 py-2 rounded-xl text-xs font-bold transition-all {% if is_today %}bg-brand-500 text-white shadow-xs{% else %}bg-slate-100 hover:bg-slate-200 text-slate-700{% endif %} flex items-center gap-1 min-h-[38px]">
                 <span class="material-symbols-outlined text-base">today</span>
                 <span>اليوم</span>
             </a>
@@ -60,31 +60,31 @@
         <div class="grid grid-cols-2 text-center text-sm font-bold border-b border-slate-200">
             <!-- المهام اليومية Tab (preserves tab=todos URL param) -->
             <a href="?date={{ formatted_date }}&assignee={{ selected_rep.id }}&tab=todos"
-               class="py-3.5 px-4 flex items-center justify-center gap-2 transition-colors relative {% if current_tab == 'todos' %}text-[#27bebe] bg-teal-50/30{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50/50{% endif %}">
-                <span class="material-symbols-outlined text-xl {% if current_tab == 'todos' %}text-[#27bebe]{% endif %}">checklist</span>
+               class="py-3.5 px-4 flex items-center justify-center gap-2 transition-colors relative {% if current_tab == 'todos' %}text-brand-500 bg-teal-50/30{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50/50{% endif %}">
+                <span class="material-symbols-outlined text-xl {% if current_tab == 'todos' %}text-brand-500{% endif %}">checklist</span>
                 <span>المهام اليومية</span>
                 {% if todos_count > 0 %}
-                <span class="px-2 py-0.5 text-[11px] rounded-full {% if current_tab == 'todos' %}bg-[#27bebe] text-white{% else %}bg-slate-100 text-slate-700{% endif %}">
+                <span class="px-2 py-0.5 text-[11px] rounded-full {% if current_tab == 'todos' %}bg-brand-500 text-white{% else %}bg-slate-100 text-slate-700{% endif %}">
                     {{ todos_count }}
                 </span>
                 {% endif %}
                 {% if current_tab == 'todos' %}
-                <span class="absolute bottom-0 left-0 right-0 h-0.5 bg-[#27bebe]"></span>
+                <span class="absolute bottom-0 left-0 right-0 h-0.5 bg-brand-500"></span>
                 {% endif %}
             </a>
 
             <!-- Visits Tab (Default) -->
             <a href="?date={{ formatted_date }}&assignee={{ selected_rep.id }}&tab=visits"
-               class="py-3.5 px-4 flex items-center justify-center gap-2 transition-colors relative {% if current_tab != 'todos' %}text-[#27bebe] bg-teal-50/30{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50/50{% endif %}">
-                <span class="material-symbols-outlined text-xl {% if current_tab != 'todos' %}text-[#27bebe]{% endif %}">location_on</span>
+               class="py-3.5 px-4 flex items-center justify-center gap-2 transition-colors relative {% if current_tab != 'todos' %}text-brand-500 bg-teal-50/30{% else %}text-slate-600 hover:text-slate-900 hover:bg-slate-50/50{% endif %}">
+                <span class="material-symbols-outlined text-xl {% if current_tab != 'todos' %}text-brand-500{% endif %}">location_on</span>
                 <span>الزيارات</span>
                 {% if total_visits_count > 0 %}
-                <span class="px-2 py-0.5 text-[11px] rounded-full {% if current_tab != 'todos' %}bg-[#27bebe] text-white{% else %}bg-slate-100 text-slate-700{% endif %}">
+                <span class="px-2 py-0.5 text-[11px] rounded-full {% if current_tab != 'todos' %}bg-brand-500 text-white{% else %}bg-slate-100 text-slate-700{% endif %}">
                     {{ total_visits_count }}
                 </span>
                 {% endif %}
                 {% if current_tab != 'todos' %}
-                <span class="absolute bottom-0 left-0 right-0 h-0.5 bg-[#27bebe]"></span>
+                <span class="absolute bottom-0 left-0 right-0 h-0.5 bg-brand-500"></span>
                 {% endif %}
             </a>
         </div>
@@ -93,7 +93,7 @@
         <div class="p-4 sm:p-5 bg-slate-50/60 flex items-center justify-between gap-3">
             <!-- Next Day Arrow (In RTL, Next is right chevron or chronological arrow) -->
             <a href="?date={{ prev_date }}&assignee={{ selected_rep.id }}&tab={{ current_tab }}"
-               class="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-[#27bebe] hover:border-[#27bebe] shadow-2xs transition-all"
+               class="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-brand-500 hover:border-brand-500 shadow-2xs transition-all"
                title="اليوم السابق">
                 <span class="material-symbols-outlined">chevron_right</span>
             </a>
@@ -105,12 +105,12 @@
                 <div class="relative">
                     <span class="material-symbols-outlined absolute right-3.5 top-2.5 text-slate-400 text-lg pointer-events-none">calendar_month</span>
                     <input type="date" name="date" value="{{ formatted_date }}" onchange="this.form.submit()"
-                           class="w-full bg-white border border-slate-200 rounded-xl py-2 px-10 text-center text-sm font-bold text-slate-900 shadow-2xs focus:outline-none focus:border-[#27bebe]">
+                           class="w-full bg-white border border-slate-200 rounded-xl py-2 px-10 text-center text-sm font-bold text-slate-900 shadow-2xs focus:outline-none focus:border-brand-500">
                 </div>
             </form>
 
             <a href="?date={{ next_date }}&assignee={{ selected_rep.id }}&tab={{ current_tab }}"
-               class="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-[#27bebe] hover:border-[#27bebe] shadow-2xs transition-all"
+               class="w-10 h-10 rounded-xl bg-white border border-slate-200 flex items-center justify-center text-slate-600 hover:text-brand-500 hover:border-brand-500 shadow-2xs transition-all"
                title="اليوم التالي">
                 <span class="material-symbols-outlined">chevron_left</span>
             </a>
@@ -141,7 +141,7 @@
         <section id="agenda-today-visits-section" class="space-y-4">
             <div class="flex items-center justify-between gap-2">
                 <h2 class="text-base font-black text-slate-800 flex items-center gap-2">
-                    <span class="material-symbols-outlined text-[#27bebe] text-xl">schedule</span>
+                    <span class="material-symbols-outlined text-brand-500 text-xl">schedule</span>
                     <span>زيارات اليوم</span>
                     <span class="text-xs font-mono font-bold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">{{ today_visits_count }}</span>
                 </h2>
@@ -155,7 +155,7 @@
                     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
                         <div class="flex items-center gap-2 flex-wrap">
                             <span class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 text-teal-800 border border-teal-200 text-xs font-bold font-mono">
-                                <span class="material-symbols-outlined text-xs text-[#27bebe]">assignment</span>
+                                <span class="material-symbols-outlined text-xs text-brand-500">assignment</span>
                                 <span>{{ pl_group.plan_id }}</span>
                             </span>
                             {% if pl_group.assignee %}
@@ -200,7 +200,7 @@
 
                     {% if pl_group.comment %}
                     <div class="flex items-start gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-slate-700">
-                        <span class="material-symbols-outlined text-sm text-[#27bebe] mt-0.5 shrink-0">notes</span>
+                        <span class="material-symbols-outlined text-sm text-brand-500 mt-0.5 shrink-0">notes</span>
                         <div class="space-y-0.5">
                             <span class="font-bold text-[11px] text-slate-500 block">:Start</span>
                             <p class="leading-relaxed">{{ pl_group.comment }}</p>
@@ -283,7 +283,7 @@
                     <!-- Sleeping character -->
                     <ellipse cx="102" cy="167" rx="12" ry="10" fill="#1e293b"/>
                     <!-- Teal sleeping cap -->
-                    <path d="M 94 163 C 94 153, 108 153, 110 163 Z" fill="#27bebe"/>
+                    <path d="M 94 163 C 94 153, 108 153, 110 163 Z" fill="var(--brand-primary)"/>
                     <!-- Zzz sleeping marks -->
                     <text x="120" y="145" font-size="10" fill="#94a3b8" font-family="sans-serif">z</text>
                     <text x="125" y="135" font-size="12" fill="#94a3b8" font-family="sans-serif">z</text>
@@ -318,7 +318,7 @@
             </h2>
 
             <button type="button" onclick="openAddTodoModal()"
-                    class="px-4 py-2 border border-slate-200 hover:border-[#27bebe] text-[#27bebe] bg-white hover:bg-teal-50/30 text-xs font-bold rounded-xl shadow-2xs transition-all flex items-center gap-1.5 min-h-[40px]">
+                    class="px-4 py-2 border border-slate-200 hover:border-brand-500 text-brand-500 bg-white hover:bg-teal-50/30 text-xs font-bold rounded-xl shadow-2xs transition-all flex items-center gap-1.5 min-h-[40px]">
                 <span class="material-symbols-outlined text-base">add</span>
                 <span>إضافة مهمة جديدة</span>
             </button>
@@ -332,7 +332,7 @@
                     <form method="POST" action="{% url 'agenda_todo_toggle' todo.id %}" class="shrink-0">
                         {% csrf_token %}
                         <input type="checkbox" onchange="this.form.submit()" {% if todo.is_completed %}checked{% endif %}
-                               class="w-5 h-5 rounded-md border-slate-300 text-[#27bebe] focus:ring-[#27bebe] cursor-pointer">
+                               class="w-5 h-5 rounded-md border-slate-300 text-brand-500 focus:ring-brand-500 cursor-pointer">
                     </form>
                     <span class="text-sm font-bold text-slate-800 truncate {% if todo.is_completed %}line-through text-slate-400{% endif %}">
                         {{ todo.title }}
@@ -350,13 +350,13 @@
         </div>
         {% else %}
         <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-12 text-center flex flex-col items-center justify-center space-y-3">
-            <div class="w-14 h-14 rounded-full bg-teal-50 text-[#27bebe] flex items-center justify-center mb-1">
+            <div class="w-14 h-14 rounded-full bg-teal-50 text-brand-500 flex items-center justify-center mb-1">
                 <span class="material-symbols-outlined text-3xl">task_alt</span>
             </div>
             <h3 class="text-base font-bold text-slate-800">لا توجد مهام مسجلة لهذا اليوم</h3>
             <p class="text-xs text-slate-400">يمكنك جدولة ومتابعة مهامك اليومية وتنفيذها خطوة بخطوة.</p>
             <button type="button" onclick="openAddTodoModal()"
-                    class="mt-2 px-4 py-2 bg-[#27bebe] hover:bg-[#20a3a3] text-white text-xs font-bold rounded-xl shadow-xs transition-colors">
+                    class="mt-2 px-4 py-2 bg-brand-500 hover:bg-[#20a3a3] text-white text-xs font-bold rounded-xl shadow-xs transition-colors">
                 اضف مهمتك الأولى
             </button>
         </div>
@@ -371,7 +371,7 @@
     <div class="bg-white rounded-2xl max-w-md w-full shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-150">
         <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/60">
             <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">checklist</span>
+                <span class="material-symbols-outlined text-brand-500">checklist</span>
                 <h3 class="font-bold text-slate-900 text-sm">إضافة مهمة جديدة</h3>
             </div>
             <button type="button" onclick="closeAddTodoModal()" class="text-slate-400 hover:text-slate-600">
@@ -387,14 +387,14 @@
             <div>
                 <label class="block font-bold text-slate-700 mb-1.5">عنوان المهمة <span class="text-rose-500">*</span></label>
                 <input type="text" name="title" required placeholder="مثال: متابعة تحصيل شيك صيدلية الأمل..."
-                       class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white shadow-2xs">
+                       class="w-full p-3 bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 focus:outline-none focus:border-brand-500 focus:bg-white shadow-2xs">
             </div>
 
             <div class="pt-2 flex items-center justify-end gap-2">
                 <button type="button" onclick="closeAddTodoModal()" class="px-4 py-2 border border-slate-200 rounded-xl text-slate-600 font-bold hover:bg-slate-50">
                     إلغاء
                 </button>
-                <button type="submit" class="px-5 py-2.5 bg-[#27bebe] hover:bg-[#20a3a3] text-white font-bold rounded-xl shadow-xs transition-colors">
+                <button type="submit" class="px-5 py-2.5 bg-brand-500 hover:bg-[#20a3a3] text-white font-bold rounded-xl shadow-xs transition-colors">
                     حفظ المهمة
                 </button>
             </div>
@@ -537,7 +537,7 @@ function renderAgendaAddressSelector(visitId, fallbackLat, fallbackLng) {
         wrap.classList.remove('hidden');
         const addBtnHtml = (canAddContactAddressAgenda && currentAgendaContactId)
             ? `<button type="button" onclick="openAgendaAddAddressModal()"
-                       class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-[11px] font-bold shadow-xs transition-colors shrink-0">
+                       class="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-[11px] font-bold shadow-xs transition-colors shrink-0">
                    <span class="material-symbols-outlined text-sm">add_location_alt</span>
                    <span>إضافة عنوان بالموقع الحالي</span>
                </button>`
@@ -590,7 +590,7 @@ function renderAgendaAddressSelector(visitId, fallbackLat, fallbackLng) {
     slot.textContent = '';
     const selectEl = document.createElement('select');
     selectEl.id = 'agenda-start-address-select';
-    selectEl.className = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-[#27bebe] focus:outline-none';
+    selectEl.className = 'w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-800 focus:border-brand-500 focus:outline-none';
     selectEl.addEventListener('change', (e) => onAgendaAddressChange(e.target.value));
     currentAgendaAddresses.forEach((a, idx) => {
         const opt = document.createElement('option');
@@ -837,7 +837,7 @@ function handleAgendaStartSubmit(e) {
 <div id="agenda-start-modal" class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 hidden">
     <div class="bg-white rounded-2xl max-w-lg w-full p-6 space-y-5 shadow-2xl border border-slate-200 animate-in fade-in zoom-in duration-150">
         <div class="flex items-center justify-between border-b border-slate-100 pb-3">
-            <div class="flex items-center gap-2.5 text-[#27bebe]">
+            <div class="flex items-center gap-2.5 text-brand-500">
                 <span class="material-symbols-outlined text-2xl">play_circle</span>
                 <div>
                     <h3 class="font-black text-slate-900 text-sm">بدء الزيارة وتسجيل الحضور</h3>
@@ -877,7 +877,7 @@ function handleAgendaStartSubmit(e) {
                 <div class="p-3 bg-slate-50 rounded-xl border border-slate-200/80 space-y-1">
                     <div class="flex items-center justify-between text-[11px] text-slate-500">
                         <span id="agenda-start-tolerance-label">المسافة الفعلية / المسموح بها:</span>
-                        <span class="material-symbols-outlined text-xs text-[#27bebe]">straighten</span>
+                        <span class="material-symbols-outlined text-xs text-brand-500">straighten</span>
                     </div>
                     <div class="flex items-center justify-between pt-0.5">
                         <span id="agenda-start-distance-display" class="text-sm font-black text-slate-900">—</span>
@@ -924,7 +924,7 @@ function handleAgendaStartSubmit(e) {
             <!-- Dynamic check-in questions slot -->
             <div id="agenda-modal-questions-slot" class="space-y-3 pt-2 border-t border-slate-100 hidden">
                 <h4 class="font-bold text-slate-800 text-xs flex items-center gap-1.5">
-                    <span class="material-symbols-outlined text-sm text-[#27bebe]">quiz</span>
+                    <span class="material-symbols-outlined text-sm text-brand-500">quiz</span>
                     <span>أسئلة بداية الزيارة الإلزامية *</span>
                 </h4>
                 <div id="agenda-modal-questions-content" class="space-y-3"></div>
@@ -934,7 +934,7 @@ function handleAgendaStartSubmit(e) {
                 <button type="button" onclick="closeAgendaStartModal()" class="px-4 py-2.5 rounded-xl text-slate-600 hover:bg-slate-100 font-bold text-xs transition-colors">
                     إلغاء
                 </button>
-                <button type="submit" id="agenda-start-submit-btn" class="px-6 py-2.5 bg-gradient-to-r from-teal-500 to-[#27bebe] hover:from-teal-600 hover:to-[#20a3a3] text-white font-bold rounded-xl shadow-md text-xs transition-all flex items-center gap-1.5 min-h-[40px]">
+                <button type="submit" id="agenda-start-submit-btn" class="px-6 py-2.5 bg-gradient-to-r from-teal-500 to-brand-500 hover:from-teal-600 hover:to-[#20a3a3] text-white font-bold rounded-xl shadow-md text-xs transition-all flex items-center gap-1.5 min-h-[40px]">
                     <span class="material-symbols-outlined text-base">play_arrow</span>
                     <span>تأكيد وبدء الزيارة الآن</span>
                 </button>

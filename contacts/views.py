@@ -412,8 +412,8 @@ def contacts_list(request):
             'subtitle': 'Customer',
             'icon': 'verified',
             'border_color': 'border-teal-200',
-            'badge_bg': 'bg-teal-100 text-[#196e6e]',
-            'count_bg': 'bg-[#27bebe] text-white',
+            'badge_bg': 'bg-brand-100 text-brand-800',
+            'count_bg': 'bg-brand-500 text-white',
             'col_bg': 'bg-teal-50/40',
         },
         {

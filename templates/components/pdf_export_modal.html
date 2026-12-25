@@ -3,7 +3,7 @@
     <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
         <div class="flex items-center justify-between border-b border-slate-100 pb-3">
             <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">picture_as_pdf</span>
+                <span class="material-symbols-outlined text-brand-500">picture_as_pdf</span>
                 <span id="orderPdfModalTitle">خيارات تصدير PDF</span>
             </h3>
             <button type="button" onclick="closeOrderPdfModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
@@ -14,35 +14,35 @@
         <form id="orderPdfForm" method="GET" target="_blank" class="space-y-3 text-xs">
             <div class="grid grid-cols-2 gap-2.5">
                 <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
-                    <input type="checkbox" name="include_company_info" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <input type="checkbox" name="include_company_info" value="1" checked class="rounded text-brand-500 focus:ring-brand-500">
                     <span class="font-bold text-slate-700">بيانات الشركة</span>
                 </label>
                 <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
-                    <input type="checkbox" name="include_party_info" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <input type="checkbox" name="include_party_info" value="1" checked class="rounded text-brand-500 focus:ring-brand-500">
                     <span class="font-bold text-slate-700">بيانات العميل / المورد</span>
                 </label>
                 <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
-                    <input type="checkbox" name="include_items" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <input type="checkbox" name="include_items" value="1" checked class="rounded text-brand-500 focus:ring-brand-500">
                     <span class="font-bold text-slate-700">جدول الأصناف</span>
                 </label>
                 <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
-                    <input type="checkbox" name="include_totals" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <input type="checkbox" name="include_totals" value="1" checked class="rounded text-brand-500 focus:ring-brand-500">
                     <span class="font-bold text-slate-700">الإجماليات والضرائب</span>
                 </label>
                 <label id="optPaymentsWrap" class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
-                    <input type="checkbox" name="include_payments" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <input type="checkbox" name="include_payments" value="1" checked class="rounded text-brand-500 focus:ring-brand-500">
                     <span class="font-bold text-slate-700">الدفعات / التحصيلات</span>
                 </label>
                 <label id="optReturnsWrap" class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
-                    <input type="checkbox" name="include_returns" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <input type="checkbox" name="include_returns" value="1" checked class="rounded text-brand-500 focus:ring-brand-500">
                     <span class="font-bold text-slate-700">المرتجعات المرتبطة</span>
                 </label>
                 <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
-                    <input type="checkbox" name="include_notes" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <input type="checkbox" name="include_notes" value="1" checked class="rounded text-brand-500 focus:ring-brand-500">
                     <span class="font-bold text-slate-700">الملاحظات</span>
                 </label>
                 <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
-                    <input type="checkbox" name="include_signatures" value="1" class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <input type="checkbox" name="include_signatures" value="1" class="rounded text-brand-500 focus:ring-brand-500">
                     <span class="font-bold text-slate-700">خانات التوقيعات</span>
                 </label>
             </div>
@@ -52,7 +52,7 @@
                     <span class="material-symbols-outlined text-base">download</span>
                     <span>تحميل مباشر</span>
                 </button>
-                <button type="button" onclick="submitOrderPdf(false)" class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white font-bold rounded-xl shadow-xs transition-colors">
+                <button type="button" onclick="submitOrderPdf(false)" class="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl shadow-xs transition-colors">
                     <span class="material-symbols-outlined text-base">open_in_new</span>
                     <span>معاينة PDF</span>
                 </button>
@@ -66,7 +66,7 @@
     <div class="bg-white rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
         <div class="flex items-center justify-between border-b border-slate-100 pb-3">
             <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">receipt_long</span>
+                <span class="material-symbols-outlined text-brand-500">receipt_long</span>
                 <span id="statementPdfModalTitle">كشف حساب PDF</span>
             </h3>
             <button type="button" onclick="closeStatementPdfModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
@@ -98,7 +98,7 @@
             </div>
 
             <label class="flex items-center gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer">
-                <input type="checkbox" name="include_line_details" value="1" class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                <input type="checkbox" name="include_line_details" value="1" class="rounded text-brand-500 focus:ring-brand-500">
                 <span class="font-bold text-slate-700">إظهار تفاصيل أصناف الفواتير داخل كشف الحساب</span>
             </label>
 
@@ -107,7 +107,7 @@
                     <span class="material-symbols-outlined text-base">download</span>
                     <span>تحميل PDF</span>
                 </button>
-                <button type="button" onclick="submitStatementPdf(false)" class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white font-bold rounded-xl shadow-xs transition-colors">
+                <button type="button" onclick="submitStatementPdf(false)" class="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl shadow-xs transition-colors">
                     <span class="material-symbols-outlined text-base">open_in_new</span>
                     <span>معاينة PDF</span>
                 </button>

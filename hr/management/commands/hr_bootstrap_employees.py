@@ -94,12 +94,12 @@ DEFAULT_WORK_SCHEDULES = [
 
 # Dynamic mapping of workbook job titles -> (administration_code, admin_name, dept_code, dept_name, is_field, canonical_role)
 JOB_ORG_RULES = {
-    'ceo': ('WEA-EXEC', 'الإدارة العليا', 'DEPT-EXEC', 'الإدارة التنفيذية', False, 'superadmin'),
-    'office manager': ('WEA-ADMIN', 'الإدارة والشؤون المالية', 'DEPT-ADMIN', 'الشؤون الإدارية والمكتب', False, 'accountant'),
-    'office assistant': ('WEA-ADMIN', 'الإدارة والشؤون المالية', 'DEPT-ADMIN', 'الشؤون الإدارية والمكتب', False, None),
-    'district manager': ('WEA-COMM', 'العمليات التجارية والدعاية', 'DEPT-MED', 'الدعاية الطبية', True, 'manager'),
-    'sales representative': ('WEA-COMM', 'العمليات التجارية والدعاية', 'DEPT-SALES', 'المبيعات التجارية', True, 'rep'),
-    'medical representative': ('WEA-COMM', 'العمليات التجارية والدعاية', 'DEPT-MED', 'الدعاية الطبية', True, 'medical_rep'),
+    'ceo': ('ORG-EXEC', 'الإدارة العليا', 'DEPT-EXEC', 'الإدارة التنفيذية', False, 'superadmin'),
+    'office manager': ('ORG-ADMIN', 'الإدارة والشؤون المالية', 'DEPT-ADMIN', 'الشؤون الإدارية والمكتب', False, 'accountant'),
+    'office assistant': ('ORG-ADMIN', 'الإدارة والشؤون المالية', 'DEPT-ADMIN', 'الشؤون الإدارية والمكتب', False, None),
+    'district manager': ('ORG-COMM', 'العمليات التجارية والدعاية', 'DEPT-MED', 'الدعاية الطبية', True, 'manager'),
+    'sales representative': ('ORG-COMM', 'العمليات التجارية والدعاية', 'DEPT-SALES', 'المبيعات التجارية', True, 'rep'),
+    'medical representative': ('ORG-COMM', 'العمليات التجارية والدعاية', 'DEPT-MED', 'الدعاية الطبية', True, 'medical_rep'),
 }
 
 
@@ -210,8 +210,8 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             '--sheet',
-            default='مرتبات 2027',
-            help='Worksheet name inside the workbook (default: "مرتبات 2027").',
+            default='',
+            help='Worksheet name inside the workbook (defaults to the active/first sheet when omitted).',
         )
         parser.add_argument(
             '--branch-code',
@@ -220,18 +220,23 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             '--branch-name',
-            default='المقر الرئيسي - حدائق الأهرام',
+            default='المقر الرئيسي',
             help='Display name for the primary company branch.',
         )
         parser.add_argument(
+            '--branch-address',
+            default='',
+            help='Optional address for the primary company branch (falls back to CompanyProfile.address).',
+        )
+        parser.add_argument(
             '--branch-lat',
-            default='29.979200',
-            help='Latitude for the primary company branch (default: 29.979200).',
+            default='30.044400',
+            help='Latitude for the primary company branch (override via CLI for your office coordinates).',
         )
         parser.add_argument(
             '--branch-lng',
-            default='31.096800',
-            help='Longitude for the primary company branch (default: 31.096800).',
+            default='31.235700',
+            help='Longitude for the primary company branch (override via CLI for your office coordinates).',
         )
         parser.add_argument(
             '--branch-tolerance',
@@ -273,11 +278,13 @@ class Command(BaseCommand):
 
         import openpyxl
         wb = openpyxl.load_workbook(wb_path, data_only=True)
-        sheet_name = options['sheet']
-        if sheet_name not in wb.sheetnames:
-            raise CommandError(f"Sheet '{sheet_name}' not found in workbook.")
-
-        ws = wb[sheet_name]
+        sheet_name = (options.get('sheet') or '').strip()
+        if sheet_name:
+            if sheet_name not in wb.sheetnames:
+                raise CommandError(f"Sheet '{sheet_name}' not found in workbook.")
+            ws = wb[sheet_name]
+        else:
+            ws = wb.active
         rows = _parse_month1_employee_rows(ws)
 
         excluded_set = {
@@ -380,8 +387,8 @@ class Command(BaseCommand):
 
             # 2. Company Branch (prefer active CompanyProfile.default_branch; else idempotent get_or_create by code)
             profile = CompanyProfile.objects.select_related('default_branch').first()
-            branch_addr = (getattr(profile, 'address', '') or '').strip() or '173 ز - البوابة الأولى - حدائق الأهرام - الجيزة'
-            giza_area = Area.objects.filter(parent__isnull=True, name__icontains='الجيزة').first()
+            branch_addr = (options.get('branch_address') or '').strip() or (getattr(profile, 'address', '') or '').strip()
+            default_area = Area.objects.filter(parent__isnull=True, is_company_area=False).order_by('id').first()
             if profile and profile.default_branch_id and profile.default_branch and profile.default_branch.is_active:
                 hq_branch = profile.default_branch
                 branch_created = False
@@ -390,7 +397,7 @@ class Command(BaseCommand):
                     code=options['branch_code'],
                     defaults={
                         'name': options['branch_name'],
-                        'area': giza_area,
+                        'area': default_area,
                         'address': branch_addr,
                         'latitude': Decimal(str(options['branch_lat'])),
                         'longitude': Decimal(str(options['branch_lng'])),

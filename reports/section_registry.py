@@ -9,6 +9,7 @@ Every section declares:
 """
 
 from decimal import Decimal
+from master_data.formatting import get_currency_symbol as _curr
 from django.db.models import Count, Q, Sum
 from django.urls import reverse
 
@@ -203,14 +204,14 @@ def build_financial_per_rep_breakdown(user, rf):
     if can_orders:
         columns.extend([
             {'header': 'عدد أوامر البيع', 'key': 'orders_count', 'width': 15, 'align': 'center', 'format': '#,##0'},
-            {'header': 'إجمالي المبيعات (ج.م)', 'key': 'orders_total', 'width': 20, 'align': 'center', 'format': '#,##0.00'},
+            {'header': f'إجمالي المبيعات ({_curr()})', 'key': 'orders_total', 'width': 20, 'align': 'center', 'format': '#,##0.00'},
         ])
         summary_row['orders_count'] = tot_orders_cnt
         summary_row['orders_total'] = float(tot_orders_val)
     if can_collections:
         columns.extend([
             {'header': 'عدد التحصيلات', 'key': 'collections_count', 'width': 15, 'align': 'center', 'format': '#,##0'},
-            {'header': 'إجمالي التحصيلات (ج.م)', 'key': 'collections_total', 'width': 20, 'align': 'center', 'format': '#,##0.00'},
+            {'header': f'إجمالي التحصيلات ({_curr()})', 'key': 'collections_total', 'width': 20, 'align': 'center', 'format': '#,##0.00'},
         ])
         summary_row['collections_count'] = tot_colls_cnt
         summary_row['collections_total'] = float(tot_colls_val)
@@ -746,7 +747,7 @@ def _handle_sales_and_returns(user, rf, ctx):
         'key': 'sales_and_returns',
         'sheet_title': 'المبيعات والمرتجعات',
         'kind': 'table',
-        'title': f"المبيعات والمرتجعات (صافي: {net_sales:,.2f} ج.م)",
+        'title': f"المبيعات والمرتجعات (صافي: {net_sales:,.2f} {_curr()})",
         'columns': [
             {'header': 'النوع', 'key': 'doc_type', 'width': 15, 'align': 'center'},
             {'header': 'رقم المستند', 'key': 'order_number', 'width': 16, 'align': 'center'},
@@ -754,7 +755,7 @@ def _handle_sales_and_returns(user, rf, ctx):
             {'header': 'العميل', 'key': 'customer_name', 'width': 28, 'align': 'right'},
             {'header': 'مسؤول', 'key': 'responsible_name', 'width': 20, 'align': 'right'},
             {'header': 'الحالة', 'key': 'status', 'width': 15, 'align': 'center'},
-            {'header': 'القيمة (ج.م)', 'key': 'amount', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'القيمة ({_curr()})', 'key': 'amount', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
         ],
         'rows': rows,
         'summary_row': {
@@ -805,14 +806,14 @@ def _handle_collections_summary(user, rf, ctx):
         'key': 'collections_summary',
         'sheet_title': 'التحصيلات',
         'kind': 'table',
-        'title': f"التحصيلات النقدية والبنكية (الإجمالي: {total_col:,.2f} ج.م)",
+        'title': f"التحصيلات النقدية والبنكية (الإجمالي: {total_col:,.2f} {_curr()})",
         'columns': [
             {'header': 'التاريخ', 'key': 'collection_date', 'width': 14, 'align': 'center'},
             {'header': 'العميل', 'key': 'customer_name', 'width': 28, 'align': 'right'},
             {'header': 'مسؤول', 'key': 'responsible_name', 'width': 20, 'align': 'right'},
             {'header': 'الخزينة / الحساب', 'key': 'vault_name', 'width': 22, 'align': 'right'},
             {'header': 'طريقة السداد', 'key': 'payment_method', 'width': 16, 'align': 'center'},
-            {'header': 'المبلغ (ج.م)', 'key': 'amount', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'المبلغ ({_curr()})', 'key': 'amount', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
         ],
         'rows': rows,
         'summary_row': {
@@ -848,10 +849,10 @@ def _handle_account_balance(user, rf, ctx):
         'title': 'ملخص الرصيد والمديونية القائمة',
         'cols': 4,
         'cards': [
-            {'label': 'إجمالي الرصيد القائم (ج.م)', 'value': float(bal), 'format': 'money', 'sub': f"{cnt} حساب", 'tone': 'teal'},
-            {'label': 'الرصيد المتأخر (ج.م)', 'value': float(ovd), 'format': 'money', 'sub': f"نسبة المتأخرات: {ovd_pct}%", 'tone': 'rose'},
-            {'label': 'مستحق خلال الشهر (ج.م)', 'value': float(due_m), 'format': 'money', 'sub': 'استحقاق الشهر الحالي', 'tone': 'amber'},
-            {'label': 'الرصيد غير المتأخر (ج.م)', 'value': float(max(Decimal('0.00'), bal - ovd)), 'format': 'money', 'sub': 'ضمن فترة الائتمان', 'tone': 'emerald'},
+            {'label': f'إجمالي الرصيد القائم ({_curr()})', 'value': float(bal), 'format': 'money', 'sub': f"{cnt} حساب", 'tone': 'teal'},
+            {'label': f'الرصيد المتأخر ({_curr()})', 'value': float(ovd), 'format': 'money', 'sub': f"نسبة المتأخرات: {ovd_pct}%", 'tone': 'rose'},
+            {'label': f'مستحق خلال الشهر ({_curr()})', 'value': float(due_m), 'format': 'money', 'sub': 'استحقاق الشهر الحالي', 'tone': 'amber'},
+            {'label': f'الرصيد غير المتأخر ({_curr()})', 'value': float(max(Decimal('0.00'), bal - ovd)), 'format': 'money', 'sub': 'ضمن فترة الائتمان', 'tone': 'emerald'},
         ],
     }
 
@@ -895,8 +896,8 @@ def _handle_credit_info(user, rf, ctx):
         'title': 'بيانات الائتمان وفترة السداد',
         'cols': 2,
         'items': [
-            {'label': 'الحد الائتماني المعتمد (ج.م)', 'value': float(limit_val), 'format': 'money'},
-            {'label': 'المتاح من الحد الائتماني (ج.م)', 'value': float(available), 'format': 'money'},
+            {'label': f'الحد الائتماني المعتمد ({_curr()})', 'value': float(limit_val), 'format': 'money'},
+            {'label': f'المتاح من الحد الائتماني ({_curr()})', 'value': float(available), 'format': 'money'},
             {'label': 'نسبة استهلاك الحد الائتماني', 'value': f"{util_pct}%"},
             {'label': 'فترة الائتمان المسموحة', 'value': f"{acc.credit_period_days} يوم"},
             {'label': 'آخر حركة على الحساب', 'value': acc.last_transaction_date.isoformat() if acc.last_transaction_date else '—'},

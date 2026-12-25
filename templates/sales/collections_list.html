@@ -56,7 +56,7 @@
                 <span class="p-1.5 sm:p-2 bg-emerald-50 text-emerald-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">payments</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black text-emerald-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_amount|stat_number }} ج.م">{{ stats.total_amount|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-emerald-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_amount|stat_number }} {{ currency_symbol }}">{{ stats.total_amount|stat_number }} <span class="text-[10px] sm:text-xs font-normal">{{ currency_symbol }}</span></span>
                 <span class="text-[10px] sm:text-xs text-emerald-600 font-semibold block leading-tight mt-0.5">إجمالي المحصل</span>
             </div>
         </div>
@@ -68,7 +68,7 @@
                 <span class="p-1.5 sm:p-2 bg-teal-50 text-teal-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">calendar_month</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black text-teal-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.month_amount|stat_number }} ج.م">{{ stats.month_amount|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-teal-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.month_amount|stat_number }} {{ currency_symbol }}">{{ stats.month_amount|stat_number }} <span class="text-[10px] sm:text-xs font-normal">{{ currency_symbol }}</span></span>
                 <span class="text-[10px] sm:text-xs text-teal-600 font-semibold block leading-tight mt-0.5">الشهر الحالي</span>
             </div>
         </div>
@@ -103,7 +103,7 @@
                 <span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg">search</span>
                 <input type="text" name="search" value="{{ search_query }}" placeholder="البحث برقم السند، العميل، الملاحظات..."
                        data-smart-search-module="collections"
-                       class="w-full pl-4 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white transition-all">
+                       class="w-full pl-4 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all">
             </form>
             <div class="flex items-center gap-2">
                 {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
@@ -155,7 +155,7 @@
                 {% include 'components/date_range_filter.html' with date_from=date_from date_to=date_to active_preset=active_preset|default:'all_time' include_quarter=True %}
             </div>
             <div class="pt-4 border-t border-slate-100 flex items-center gap-2">
-                <button type="submit" class="flex-1 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors">تطبيق</button>
+                <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors">تطبيق</button>
                 <a href="{% url 'collections_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-colors">إعادة تعيين</a>
             </div>
         </form>
@@ -227,7 +227,7 @@
                             {{ col.created_by|default:"—" }}
                         </td>
                         <td data-col="amount" class="py-3.5 px-4 text-left font-mono font-bold {% if col.is_reversed %}text-slate-400 line-through{% else %}text-emerald-700{% endif %} text-base">
-                            +{{ col.amount|floatformat:2 }} ج.م
+                            +{{ col.amount|floatformat:2 }} {{ currency_symbol }}
                             {% if col.is_reversed %}
                             <span class="block text-[10px] font-sans no-underline text-rose-600 font-bold">معكوس</span>
                             {% endif %}
@@ -240,8 +240,8 @@
                                 </button>
                                 <template class="row-menu-items">
                                     <button type="button" onclick="openAttachmentsModal('collection', {{ col.id }}, 'سند تحصيل #{{ col.serial_num|default:col.id }}')"
-                                            class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#27bebe] flex items-center gap-2">
-                                        <span class="material-symbols-outlined text-base text-[#27bebe]">attach_file</span>
+                                            class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-brand-500 flex items-center gap-2">
+                                        <span class="material-symbols-outlined text-base text-brand-500">attach_file</span>
                                         <span>عرض المرفقات</span>
                                     </button>
                                     {% if col.sales_order %}
@@ -252,8 +252,8 @@
                                     {% endif %}
                                     {% if not col.is_reversed %}
                                         {% if request.user|has_permission:'sales:collections/edit' %}
-                                        <a href="{% url 'collection_edit' col.id %}" class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#178c8c] flex items-center gap-2">
-                                            <span class="material-symbols-outlined text-base text-[#27bebe]">edit</span>
+                                        <a href="{% url 'collection_edit' col.id %}" class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-brand-700 flex items-center gap-2">
+                                            <span class="material-symbols-outlined text-base text-brand-500">edit</span>
                                             <span>تعديل السند</span>
                                         </a>
                                         {% endif %}
@@ -297,7 +297,7 @@
             <h3 class="text-base font-bold text-slate-900">حذف وعكس سند التحصيل <span id="delColLabel" class="font-mono text-rose-600"></span></h3>
         </div>
         <p class="text-xs text-slate-600 leading-relaxed">
-            سيتم خصم مبلغ <strong id="delColAmount" class="font-mono text-slate-900"></strong> ج.م من الخزنة وإعادة المبلغ لحساب العميل ورصيد أمر البيع المرتبط (إن وجد) وإعادة احتساب المديونية المتأخرة، مع الاحتفاظ بالسجل لأغراض التدقيق المالي.
+            سيتم خصم مبلغ <strong id="delColAmount" class="font-mono text-slate-900"></strong> {{ currency_symbol }} من الخزنة وإعادة المبلغ لحساب العميل ورصيد أمر البيع المرتبط (إن وجد) وإعادة احتساب المديونية المتأخرة، مع الاحتفاظ بالسجل لأغراض التدقيق المالي.
         </p>
         <form id="deleteCollectionForm" method="POST" action="" class="space-y-4" onsubmit="return submitDeleteCollectionForm(this)">
             {% csrf_token %}

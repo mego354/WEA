@@ -10,6 +10,7 @@ Implements exact boundary conditions:
 """
 
 import math
+from master_data.formatting import get_currency_symbol as _curr
 from datetime import date, datetime, time, timedelta
 from typing import Dict, Iterable, Optional, Tuple
 
@@ -621,7 +622,7 @@ class MeetingService:
                 if pen_preview['is_warning']:
                     pen_txt = f" — قاعدة الجزاء: إنذار ({pen_preview['rule_name']})."
                 else:
-                    pen_txt = f" — الجزاء التلقائي المتوقع: {pen_preview['amount']:,.2f} ج.م ({pen_preview['rule_name']})."
+                    pen_txt = f" — الجزاء التلقائي المتوقع: {pen_preview['amount']:,.2f} {_curr()} ({pen_preview['rule_name']})."
             return {
                 **base,
                 'state_code': 'ready',

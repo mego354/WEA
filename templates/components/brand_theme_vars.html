@@ -1,0 +1,35 @@
+<style id="erp-brand-theme-vars">
+    :root {
+        --brand-primary: {{ brand_palette.primary|default:'#0d9488' }};
+        --brand-hover: {{ brand_palette.hover|default:'#0f766e' }};
+        --brand-dark: {{ brand_palette.dark|default:'#115e59' }};
+        --brand-soft: {{ brand_palette.soft|default:'#f0fdfa' }};
+        --brand-border: {{ brand_palette.border|default:'#99f6e4' }};
+        --brand-ring: {{ brand_palette.ring|default:'#0d9488' }};
+        --brand-50: {{ brand_palette.50|default:'#f0fdfa' }};
+        --brand-100: {{ brand_palette.100|default:'#ccfbf1' }};
+        --brand-200: {{ brand_palette.200|default:'#99f6e4' }};
+        --brand-300: {{ brand_palette.300|default:'#5eead4' }};
+        --brand-400: {{ brand_palette.400|default:'#2dd4bf' }};
+        --brand-500: {{ brand_palette.500|default:'#0d9488' }};
+        --brand-600: {{ brand_palette.600|default:'#0f766e' }};
+        --brand-700: {{ brand_palette.700|default:'#115e59' }};
+        --brand-800: {{ brand_palette.800|default:'#134e4a' }};
+        --brand-900: {{ brand_palette.900|default:'#133f3c' }};
+        --brand-50-rgb: {{ brand_palette.rgb_50|default:'240 253 250' }};
+        --brand-100-rgb: {{ brand_palette.rgb_100|default:'204 251 241' }};
+        --brand-200-rgb: {{ brand_palette.rgb_200|default:'153 246 228' }};
+        --brand-300-rgb: {{ brand_palette.rgb_300|default:'94 234 212' }};
+        --brand-400-rgb: {{ brand_palette.rgb_400|default:'45 212 191' }};
+        --brand-500-rgb: {{ brand_palette.rgb_500|default:'13 148 136' }};
+        --brand-600-rgb: {{ brand_palette.rgb_600|default:'15 118 110' }};
+        --brand-700-rgb: {{ brand_palette.rgb_700|default:'17 94 89' }};
+        --brand-800-rgb: {{ brand_palette.rgb_800|default:'19 78 74' }};
+        --brand-900-rgb: {{ brand_palette.rgb_900|default:'19 63 60' }};
+    }
+</style>
+<script>
+    window.ERP_BRAND_COLOR = "{{ brand_palette.primary|default:'#0d9488'|escapejs }}";
+    window.ERP_CURRENCY_SYMBOL = "{{ currency_symbol|default:'ج.م'|escapejs }}";
+    window.ERP_CURRENCY_CODE = "{{ currency_code|default:'EGP'|escapejs }}";
+</script>

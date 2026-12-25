@@ -273,17 +273,21 @@ class AuditLogService:
             return None
 
 
+_SYSTEM_ARCHIVE_USERNAMES = ('archive@system.local', 'historical_archive@wea.com')
+
+
 def _get_or_create_archive_user():
     """Returns the inactive system archive account used to preserve historical attribution."""
     from django.contrib.auth import get_user_model
     UserModel = get_user_model()
-    archive = UserModel.objects.filter(username='historical_archive@wea.com').first()
-    if not archive:
-        archive = UserModel.objects.filter(email='historical_archive@wea.com').first()
+    archive = (
+        UserModel.objects.filter(username__in=_SYSTEM_ARCHIVE_USERNAMES).order_by('id').first()
+        or UserModel.objects.filter(email__in=_SYSTEM_ARCHIVE_USERNAMES).order_by('id').first()
+    )
     if not archive:
         archive = UserModel.objects.create(
-            username='historical_archive@wea.com',
-            email='historical_archive@wea.com',
+            username='archive@system.local',
+            email='archive@system.local',
             name='أرشيف المستخدمين المحذوفين',
             is_active=False,
         )
@@ -318,7 +322,7 @@ def delete_user_safely(target_user, actor, request=None):
     3. Revokes all active sessions for the target user.
     4. If the user has zero historical records, hard-deletes the user and empty auto-provisioned resources.
     5. If the user has historical records (Visits, Orders, Collections, Transfers, Targets, Calls, Coaching),
-       transfers ownership to the inactive archive account (`historical_archive@wea.com`) before deleting
+       transfers ownership to the inactive archive account (`archive@system.local`) before deleting
        the user account, preserving complete financial/audit integrity and recording original identity in SecurityAuditLog.
     """
     from django.core.exceptions import ValidationError
@@ -336,7 +340,7 @@ def delete_user_safely(target_user, actor, request=None):
     if target_user.pk == actor.pk:
         raise ValidationError("لا يمكنك حذف حسابك الشخصي.")
 
-    if target_user.username == 'historical_archive@wea.com':
+    if target_user.username in _SYSTEM_ARCHIVE_USERNAMES:
         raise ValidationError("لا يمكن حذف حساب الأرشيف النظامي.")
 
     actor_is_super = bool(actor.is_superuser or getattr(actor, 'is_super_admin', False))

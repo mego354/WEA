@@ -168,7 +168,7 @@ class HRAuditRemediationTests(TestCase):
         self.assertContains(r_list, 'مندوب دعاية طبية')
         r_exp = self.client.get(reverse('hr_employees_export'))
         self.assertEqual(r_exp.status_code, 200)
-        self.assertIn('WEA_Employees_', r_exp['Content-Disposition'])
+        self.assertIn('ERP_Employees_', r_exp['Content-Disposition'])
 
         # 2. Employee Detail renders JobTitle.title, edit link, and clearance alert (rep_vault has 2500)
         r_det = self.client.get(reverse('hr_employee_detail', args=[self.emp.pk]))
@@ -316,7 +316,7 @@ class HRAuditRemediationTests(TestCase):
         self.assertEqual(r_abs.status_code, 302)
         r_aexp = self.client.get(reverse('hr_attendance_export') + f'?employee={self.emp.pk}')
         self.assertEqual(r_aexp.status_code, 200)
-        self.assertIn('WEA_Attendance_', r_aexp['Content-Disposition'])
+        self.assertIn('ERP_Attendance_', r_aexp['Content-Disposition'])
 
         # Advance cash repayment UI
         adv = EmployeeAdvanceService.create_advance(

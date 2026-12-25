@@ -102,7 +102,13 @@ def login_view(request):
             if '@' in login_input:
                 variants.append(login_input.split('@')[0])
             else:
-                variants.append(f"{login_input}@wea.com")
+                try:
+                    from master_data.models import CompanyProfile
+                    domain_suffix = (getattr(CompanyProfile.get_settings(), 'login_domain_suffix', '') or '').strip().lstrip('@')
+                except Exception:
+                    domain_suffix = ''
+                if domain_suffix:
+                    variants.append(f"{login_input}@{domain_suffix}")
 
             user_obj = User.objects.filter(
                 Q(email__in=variants) | Q(username__in=variants)

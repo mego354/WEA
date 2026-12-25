@@ -11,12 +11,12 @@
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-4 border-b border-slate-200">
         <div class="flex items-center gap-3">
-            <div class="w-11 h-11 rounded-2xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+            <div class="w-11 h-11 rounded-2xl bg-teal-50 text-brand-500 flex items-center justify-center shrink-0">
                 <span class="material-symbols-outlined text-2xl">edit_note</span>
             </div>
             <div>
                 <h1 class="text-xl sm:text-2xl font-black text-slate-900 tracking-tight">
-                    تعديل سند الصرف <span class="font-mono text-[#27bebe]">#{{ payment.serial_num }}</span>
+                    تعديل سند الصرف <span class="font-mono text-brand-500">#{{ payment.serial_num }}</span>
                 </h1>
                 <p class="text-xs text-slate-500 mt-0.5">إعادة تسوية الخزنة وحساب المورد والأقساط وأمر الشراء المرتبط بشكل ذري</p>
             </div>
@@ -42,13 +42,13 @@
         <div class="bg-white rounded-xl border border-slate-200/80 p-3">
             <span class="text-[10px] font-bold text-slate-400 block">رصيد حساب المورد</span>
             <p class="font-black {% if vendor_balance > 0 %}text-rose-700{% elif vendor_balance < 0 %}text-emerald-700{% else %}text-slate-700{% endif %} text-sm mt-1 font-mono" dir="ltr">
-                {{ vendor_balance|floatformat:2|intcomma }} ج.م
+                {{ vendor_balance|floatformat:2|intcomma }} {{ currency_symbol }}
             </p>
-            <p class="text-[11px] text-slate-500 mt-0.5">متأخرات: <span class="font-mono font-bold">{{ vendor_overdue|floatformat:2|intcomma }}</span> ج.م</p>
+            <p class="text-[11px] text-slate-500 mt-0.5">متأخرات: <span class="font-mono font-bold">{{ vendor_overdue|floatformat:2|intcomma }}</span> {{ currency_symbol }}</p>
         </div>
         <div class="bg-white rounded-xl border border-slate-200/80 p-3">
             <span class="text-[10px] font-bold text-slate-400 block">القيمة والخزنة الحالية</span>
-            <p class="font-black text-slate-900 text-sm mt-1 font-mono">{{ payment.amount|floatformat:2|intcomma }} ج.م</p>
+            <p class="font-black text-slate-900 text-sm mt-1 font-mono">{{ payment.amount|floatformat:2|intcomma }} {{ currency_symbol }}</p>
             <p class="text-[11px] text-slate-500 mt-0.5 truncate">{{ payment.vault.name }}</p>
         </div>
     </div>
@@ -81,7 +81,7 @@
                         data-returned="{{ current_po_info.total_returned|stringformat:'.2f' }}"
                         data-outstanding="{{ current_po_info.effective_remaining|stringformat:'.2f' }}"
                         selected>
-                    أمر شراء {{ current_po_info.order_number }} — الإجمالي: {{ current_po_info.grand_total|floatformat:2 }} ج.م — المتاح للسداد: {{ current_po_info.effective_remaining|floatformat:2 }} ج.م{% if current_po_info.due_date %} • استحقاق: {{ current_po_info.due_date }}{% endif %}
+                    أمر شراء {{ current_po_info.order_number }} — الإجمالي: {{ current_po_info.grand_total|floatformat:2 }} {{ currency_symbol }} — المتاح للسداد: {{ current_po_info.effective_remaining|floatformat:2 }} {{ currency_symbol }}{% if current_po_info.due_date %} • استحقاق: {{ current_po_info.due_date }}{% endif %}
                 </option>
                 {% endif %}
             </select>
@@ -100,8 +100,8 @@
                     <span id="poReturnedVal" class="font-mono font-black text-amber-700">{% if current_po_info %}{{ current_po_info.total_returned|floatformat:2 }}{% else %}0.00{% endif %}</span>
                 </div>
                 <div class="bg-white rounded-lg p-2 border border-teal-200">
-                    <span class="block text-[10px] text-[#178c8c] font-bold">الحد الأقصى المتاح</span>
-                    <span id="poMaxAllowedVal" class="font-mono font-black text-[#178c8c]">{% if current_po_info %}{{ current_po_info.effective_remaining|floatformat:2 }}{% else %}0.00{% endif %}</span>
+                    <span class="block text-[10px] text-brand-700 font-bold">الحد الأقصى المتاح</span>
+                    <span id="poMaxAllowedVal" class="font-mono font-black text-brand-700">{% if current_po_info %}{{ current_po_info.effective_remaining|floatformat:2 }}{% else %}0.00{% endif %}</span>
                 </div>
             </div>
             <p id="poAmountError" class="hidden mt-1.5 text-[11px] font-bold text-rose-600"></p>
@@ -111,12 +111,12 @@
             <!-- Amount -->
             <div>
                 <label for="vp_amount" class="block font-bold text-slate-700 mb-1.5">
-                    مبلغ السداد (ج.م) <span class="text-rose-500">*</span>
+                    مبلغ السداد ({{ currency_symbol }}) <span class="text-rose-500">*</span>
                 </label>
                 <input type="number" step="0.01" min="0.01" id="vp_amount" name="amount"
                        value="{{ payment.amount|stringformat:'.2f' }}" required dir="ltr"
                        oninput="validateEditAmountAndVault()"
-                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-black text-slate-900 text-right focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[44px]">
+                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-mono font-black text-slate-900 text-right focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 min-h-[44px]">
             </div>
 
             <!-- Payment Date -->
@@ -125,7 +125,7 @@
                     تاريخ السداد <span class="text-rose-500">*</span>
                 </label>
                 <input type="date" id="vp_date" name="payment_date" value="{{ payment.payment_date|date:'Y-m-d' }}" required dir="ltr"
-                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-800 text-right focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[44px]">
+                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono font-bold text-slate-800 text-right focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 min-h-[44px]">
             </div>
 
             <!-- Vault -->
@@ -137,10 +137,10 @@
                         data-smart-select="true"
                         data-search-url="{% url 'purchases_vaults_search_api' %}"
                         data-search-placeholder="ابحث باسم الخزنة أو الرقم..."
-                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[44px]">
+                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 min-h-[44px]">
                     {% for v in vaults %}
                     <option value="{{ v.id }}" data-balance="{{ v.current_balance|stringformat:'.2f' }}" {% if v.id == payment.vault_id %}selected{% endif %}>
-                        {{ v.name }} (الرصيد: {{ v.current_balance|floatformat:2|intcomma }} ج.م{% if v.current_balance < 0 %} — عجز{% endif %})
+                        {{ v.name }} (الرصيد: {{ v.current_balance|floatformat:2|intcomma }} {{ currency_symbol }}{% if v.current_balance < 0 %} — عجز{% endif %})
                     </option>
                     {% endfor %}
                 </select>
@@ -152,7 +152,7 @@
                     طريقة السداد <span class="text-rose-500">*</span>
                 </label>
                 <select id="vp_pm" name="payment_method" required
-                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[44px]">
+                        class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 min-h-[44px]">
                     {% for key, label in payment_methods %}
                     <option value="{{ key }}" {% if key == payment.payment_method %}selected{% endif %}>{{ label }}</option>
                     {% endfor %}
@@ -171,19 +171,19 @@
                 <label for="vp_ref" class="block font-bold text-slate-700 mb-1.5">رقم المرجع / الشيك / التحويل</label>
                 <input type="text" id="vp_ref" name="reference_number" value="{{ payment.reference_number|default:'' }}"
                        placeholder="اختياري..."
-                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[44px]">
+                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 min-h-[44px]">
             </div>
             <div>
                 <label for="vp_reason" class="block font-bold text-slate-700 mb-1.5">سبب التعديل (للتدقيق)</label>
                 <input type="text" id="vp_reason" name="reason" placeholder="اختياري — يوثق في سجل التدقيق"
-                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe] min-h-[44px]">
+                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500 min-h-[44px]">
             </div>
         </div>
 
         <div>
             <label for="vp_notes" class="block font-bold text-slate-700 mb-1.5">ملاحظات السند</label>
             <textarea id="vp_notes" name="notes" rows="2" placeholder="ملاحظات إضافية..."
-                      class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#27bebe]">{{ payment.notes|default:'' }}</textarea>
+                      class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:outline-none focus:ring-2 focus:ring-brand-500">{{ payment.notes|default:'' }}</textarea>
         </div>
 
         <!-- Optional New Attachments -->
@@ -195,7 +195,7 @@
                 إلغاء
             </a>
             <button type="submit" id="vpEditSubmitBtn"
-                    class="px-6 py-2.5 min-h-[44px] bg-[#27bebe] hover:bg-[#1fa3a3] text-white font-black rounded-xl shadow-sm inline-flex items-center justify-center gap-2 transition-colors">
+                    class="px-6 py-2.5 min-h-[44px] bg-brand-500 hover:bg-[#1fa3a3] text-white font-black rounded-xl shadow-sm inline-flex items-center justify-center gap-2 transition-colors">
                 <span class="material-symbols-outlined text-base">save</span>
                 <span>حفظ التعديلات</span>
             </button>
@@ -280,7 +280,7 @@ function validateEditAmountAndVault() {
     let ok = true;
 
     if (poVal && poMetaCache[poVal] && amt > poMetaCache[poVal].effective_remaining + 0.001) {
-        poErr.textContent = `مبلغ السداد (${amt.toFixed(2)} ج.م) يتجاوز الحد الأقصى المتاح لأمر الشراء (${poMetaCache[poVal].effective_remaining.toFixed(2)} ج.م).`;
+        poErr.textContent = `مبلغ السداد (${amt.toFixed(2)} {{ currency_symbol|escapejs }}) يتجاوز الحد الأقصى المتاح لأمر الشراء (${poMetaCache[poVal].effective_remaining.toFixed(2)} {{ currency_symbol|escapejs }}).`;
         poErr.classList.remove('hidden');
         ok = false;
     } else {
@@ -298,9 +298,9 @@ function validateEditAmountAndVault() {
             const afterBal = (currBal - needed).toFixed(2);
             warnBox.classList.remove('hidden');
             if (CAN_EXCEED_VAULT) {
-                warnMsg.textContent = `تنبيه: سيصبح رصيد الخزنة سالباً (${afterBal} ج.م عجز) باستخدام صلاحية تجاوز رصيد الخزنة.`;
+                warnMsg.textContent = `تنبيه: سيصبح رصيد الخزنة سالباً (${afterBal} {{ currency_symbol|escapejs }} عجز) باستخدام صلاحية تجاوز رصيد الخزنة.`;
             } else {
-                warnMsg.textContent = `رصيد الخزنة الحالي (${currBal.toFixed(2)} ج.م) غير كافٍ للفرق المطلوب (${needed.toFixed(2)} ج.م).`;
+                warnMsg.textContent = `رصيد الخزنة الحالي (${currBal.toFixed(2)} {{ currency_symbol|escapejs }}) غير كافٍ للفرق المطلوب (${needed.toFixed(2)} {{ currency_symbol|escapejs }}).`;
                 ok = false;
             }
         } else {

@@ -1,3 +1,46 @@
+I have added the Stage 1D regression tests covering all nine findings (REV-001–REV-008, REV-010) in tests_stage_1b_security.py and tests_stage_1c.py, and refined accounting/services.py so ExpenseService.update_expense persists scope-defining fields atomically before evaluating can_user_access_object. Focused checks, migration verification, JS tests, and the Stage 1B/1C/1D suites are running now on isolated in-memory SQLite.
+
+Focused verification passed with zero issues (python manage.py check, makemigrations --check --dry-run reporting no changes, 15/15 JS tests passing, and 43/43 tests passing across tests_stage_1b_security.py and tests_stage_1c.py). The full isolated in-memory SQLite Django suite (1,268 tests) is running now; once it completes I will compile the Stage 1D hardening report.
+
+Stage 1D pre-Stage-2 hardening is complete. All nine confirmed independent review findings (REV-001–REV-008, REV-010) are resolved with dedicated regression tests, and the complete report has been written to PHASE_2_STAGE_1D_HARDENING_REPORT.md.
+
+Summary of Fixes
+REV-002 (High — Open-visit sentinel sync): accounts/services.py (delete_user_safely) now blocks deleting a user who owns an active open visit (status='started', ended_at__isnull=True) and explicitly sets active_open_owner_id=None when archiving closed visits.
+REV-001 (High — InnoDB deadlock prevention): treasury/services.py (TreasuryService.reverse_vendor_payment) now locks Vault strictly before PurchaseOrder, unifying lock acquisition order across record_vendor_payment, update_vendor_payment, and reverse_vendor_payment.
+REV-003 (Medium — EOS validation): hr/payroll_service.py (EndOfServiceService.create_and_pay_settlement) rejects actor=None / unauthenticated actors and negative values across all six monetary inputs.
+REV-004 (Medium — Backdated ledger & GL date sync):
+sales/services.py: SalesOrderService.update_order reverses/reposts active so:cogs: journals alongside so:fin: on order_date edits; SalesReturnOrderService.create_return_order replaces UTC timezone.now().date() with _coerce_local_date(order_date).
+purchases/services.py: PurchaseOrderService.update_order syncs VendorTransaction.transaction_date, recalculates monotonic VendorAccount.last_transaction_date, and reverses/reposts active po:fin: GL journals on order_date changes.
+REV-006 (Medium — GL line contact protection): contacts/services.py (delete_contact_safely) blocks deletion when a contact is referenced by accounting.JournalEntryLine.
+REV-007 (Medium — Future-proof historical migrations): sync_permissions.py, setup_permissions.py, 0005_seed_erp_permissions.py, and 0011_seed_phase2_permissions.py now resolve Permission, ContentType, Role, and RoleModuleScope strictly through historical apps.get_model() with concrete-field filtering while preserving the CLI production SAFETY BLOCK.
+REV-008 (Medium — Purchase AJAX invoice authorization): purchases/views.py (purchase_order_update_status_ajax) now requires purchases:orders/invoice + manage scope whenever pending -> picked or pending -> settled invokes approve_order() (while preserving stock-only approved -> picked).
+REV-010 (Low — Post-update expense approval scope): accounting/services.py (ExpenseService.update_expense) updates and atomically persists area/brick/responsible_user (clearing stale cross-governorate brick on area change) before evaluating can_user_access_object(user, voucher, 'approve').
+REV-005 (Pre-deploy check): db_deploy_check.py adds a read-only open-visit sentinel integrity audit (duplicate open owners and active_open_owner_id IS NULL).
+Regression tests added: tests_stage_1b_security.py (+4 tests) and tests_stage_1c.py (+4 new tests, 2 extended tests).
+Empirical Verification (Isolated In-Memory SQLite)
+
+Executed strictly with DB_ENGINE=sqlite, SQLITE_DB_PATH=:memory:, ALLOW_LOCAL_MEDIA_DEV=1:
+
+python manage.py check — 0 issues (0 silenced)
+python manage.py makemigrations --check --dry-run — No changes detected
+node --test static/js/tests/*.mjs — 15 / 15 passed
+python manage.py test accounts.tests_stage_1b_security master_data.tests_stage_1c --verbosity=2 — 43 / 43 passed in 22.254s
+python manage.py test --verbosity=1 — 1,268 / 1,268 passed in 741.921s (0 failures, 0 errors)
+Frozen Boundaries Confirmed
+Tax-After-Order-Discount and GRNI (2150) remain untouched pending Owner + CPA sign-off.
+config/settings.py, wea_local, and production (Projecting$WEA) remain untouched.
+No Git commits or history operations were executed automatically; the multi-threaded InnoDB concurrency paths (Stage1CConcurrencyTransactionTests) remain gated on connection.vendor != 'sqlite' for pre-deploy MySQL 8 validation.
+Recommended Git Commands to Lock the Stage 1A–1D P0 Baseline
+powershell
+git status
+git checkout -b feat/p0-hardening-baseline
+git add -A
+git diff --cached --stat
+git commit -m "feat(p0): complete Stages 1A-1D baseline stabilization, security, financial & MySQL concurrency hardening"
+git status
+git log -n 2 --oneline
+
+
 # Phase 2B — Stage 1D Pre-Stage-2 Hardening Micro-Patch Report
 
 - **Date:** 2026-12-25

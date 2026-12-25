@@ -1,11 +1,12 @@
-{% load humanize erp_tags %}
+{% load humanize erp_tags static %}
 <!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
     <title>{{ invoice.doc_title }} - {{ invoice.order_number }}</title>
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="{% static 'css/fonts.css' %}" />
+    <link rel="stylesheet" href="{% static 'css/app.min.css' %}" />
+    {% include 'components/brand_theme_vars.html' %}
     <style>
         body { font-family: 'Cairo', sans-serif; }
         @media print {
@@ -17,7 +18,7 @@
 <body class="bg-slate-100 p-4 sm:p-6 text-slate-800">
 
     <div class="max-w-4xl mx-auto mb-4 no-print flex justify-end gap-3">
-        <button onclick="window.print()" class="px-4 py-2 bg-teal-600 hover:bg-teal-700 text-white font-bold text-xs rounded-lg shadow">
+        <button onclick="window.print()" class="px-4 py-2 bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs rounded-lg shadow">
             طباعة الفاتورة
         </button>
         <button onclick="window.close()" class="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 font-bold text-xs rounded-lg">
@@ -29,15 +30,17 @@
         <!-- Header -->
         <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-4">
             <div class="space-y-0.5">
-                <h1 class="text-xl font-black text-slate-900">{{ invoice.company.company_name|default:"WEA Pharma" }}</h1>
+                <h1 class="text-xl font-black text-slate-900">{{ invoice.company.company_name }}</h1>
                 {% if invoice.company.address %}<p class="text-slate-500">{{ invoice.company.address }}</p>{% endif %}
+                {% if invoice.company.commercial_registry or invoice.company.tax_id %}
                 <p class="text-slate-500">
-                    {{ invoice.company.commercial_registry }} {% if invoice.company.tax_id %}| {{ invoice.company.tax_id }}{% endif %}
+                    {{ invoice.company.commercial_registry }}{% if invoice.company.commercial_registry and invoice.company.tax_id %} | {% endif %}{{ invoice.company.tax_id }}
                 </p>
+                {% endif %}
                 {% if invoice.company.phone %}<p class="text-slate-500">هاتف: <span dir="ltr" class="inline-block font-mono">{{ invoice.company.phone }}</span></p>{% endif %}
             </div>
             <div class="sm:text-left space-y-0.5">
-                <h2 class="text-lg font-extrabold text-teal-700">{{ invoice.doc_title }}</h2>
+                <h2 class="text-lg font-extrabold text-brand-700">{{ invoice.doc_title }}</h2>
                 <p class="font-bold text-slate-900 text-sm">الرقم: <span dir="ltr" class="inline-block font-mono">{{ invoice.order_number }}</span></p>
                 <p class="text-slate-600">التاريخ: <span dir="ltr" class="inline-block font-mono">{{ invoice.order_date_str }}</span></p>
                 <p class="text-slate-600">الحالة: <span class="font-bold text-slate-900">{{ invoice.status_ar }}</span></p>
@@ -104,7 +107,7 @@
                             <span dir="ltr">{{ ln.tax_amount|floatformat:2|intcomma }}</span>
                             {% if ln.tax_percentage %}<span class="block text-[10px] text-slate-400" dir="ltr">({{ ln.tax_percentage|floatformat:2 }}%)</span>{% endif %}
                         </td>
-                        <td class="p-2 text-left font-mono font-bold text-slate-900"><span dir="ltr">{{ ln.net_total|floatformat:2|intcomma }}</span> ج.م</td>
+                        <td class="p-2 text-left font-mono font-bold text-slate-900"><span dir="ltr">{{ ln.net_total|floatformat:2|intcomma }}</span> {{ currency_symbol }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -116,50 +119,50 @@
             <div class="w-full sm:w-80 bg-slate-50 rounded-xl border border-slate-200 p-3.5 space-y-1.5">
                 <div class="flex justify-between">
                     <span class="text-slate-600">الإجمالي قبل الخصم:</span>
-                    <span class="font-mono font-bold"><span dir="ltr">{{ invoice.subtotal|floatformat:2|intcomma }}</span> ج.م</span>
+                    <span class="font-mono font-bold"><span dir="ltr">{{ invoice.subtotal|floatformat:2|intcomma }}</span> {{ currency_symbol }}</span>
                 </div>
                 {% if invoice.items_discount_total %}
                 <div class="flex justify-between text-rose-700">
                     <span>خصم الأصناف:</span>
-                    <span class="font-mono font-bold"><span dir="ltr">-{{ invoice.items_discount_total|floatformat:2|intcomma }}</span> ج.م</span>
+                    <span class="font-mono font-bold"><span dir="ltr">-{{ invoice.items_discount_total|floatformat:2|intcomma }}</span> {{ currency_symbol }}</span>
                 </div>
                 {% endif %}
                 {% if invoice.custom_discount_amount %}
                 <div class="flex justify-between text-rose-700">
                     <span>خصم إضافي{% if invoice.custom_discount_percentage %} ({{ invoice.custom_discount_percentage|floatformat:2 }}%){% endif %}:</span>
-                    <span class="font-mono font-bold"><span dir="ltr">-{{ invoice.custom_discount_amount|floatformat:2|intcomma }}</span> ج.م</span>
+                    <span class="font-mono font-bold"><span dir="ltr">-{{ invoice.custom_discount_amount|floatformat:2|intcomma }}</span> {{ currency_symbol }}</span>
                 </div>
                 {% endif %}
                 {% if invoice.tax_amount %}
                 <div class="flex justify-between">
                     <span class="text-slate-600">إجمالي الضريبة:</span>
-                    <span class="font-mono font-bold"><span dir="ltr">+{{ invoice.tax_amount|floatformat:2|intcomma }}</span> ج.م</span>
+                    <span class="font-mono font-bold"><span dir="ltr">+{{ invoice.tax_amount|floatformat:2|intcomma }}</span> {{ currency_symbol }}</span>
                 </div>
                 {% endif %}
                 {% if invoice.shipping_fees %}
                 <div class="flex justify-between">
                     <span class="text-slate-600">مصاريف الشحن:</span>
-                    <span class="font-mono font-bold"><span dir="ltr">+{{ invoice.shipping_fees|floatformat:2|intcomma }}</span> ج.م</span>
+                    <span class="font-mono font-bold"><span dir="ltr">+{{ invoice.shipping_fees|floatformat:2|intcomma }}</span> {{ currency_symbol }}</span>
                 </div>
                 {% endif %}
                 <div class="flex justify-between pt-2 border-t border-slate-300 text-sm font-black text-teal-800">
                     <span>الإجمالي النهائي:</span>
-                    <span class="font-mono"><span dir="ltr">{{ invoice.grand_total|floatformat:2|intcomma }}</span> ج.م</span>
+                    <span class="font-mono"><span dir="ltr">{{ invoice.grand_total|floatformat:2|intcomma }}</span> {{ currency_symbol }}</span>
                 </div>
                 {% if invoice.has_payment_tracking %}
                 <div class="flex justify-between pt-1.5 border-t border-slate-200 text-emerald-700">
                     <span>إجمالي المسدد / المحصل:</span>
-                    <span class="font-mono font-bold"><span dir="ltr">{{ invoice.total_paid|floatformat:2|intcomma }}</span> ج.م</span>
+                    <span class="font-mono font-bold"><span dir="ltr">{{ invoice.total_paid|floatformat:2|intcomma }}</span> {{ currency_symbol }}</span>
                 </div>
                 {% if invoice.total_returned %}
                 <div class="flex justify-between text-amber-700">
                     <span>إجمالي المرتجعات:</span>
-                    <span class="font-mono font-bold"><span dir="ltr">{{ invoice.total_returned|floatformat:2|intcomma }}</span> ج.م</span>
+                    <span class="font-mono font-bold"><span dir="ltr">{{ invoice.total_returned|floatformat:2|intcomma }}</span> {{ currency_symbol }}</span>
                 </div>
                 {% endif %}
                 <div class="flex justify-between font-extrabold text-slate-900">
                     <span>المتبقي المستحق على الطلب:</span>
-                    <span class="font-mono"><span dir="ltr">{{ invoice.remaining_due|floatformat:2|intcomma }}</span> ج.م</span>
+                    <span class="font-mono"><span dir="ltr">{{ invoice.remaining_due|floatformat:2|intcomma }}</span> {{ currency_symbol }}</span>
                 </div>
                 {% endif %}
             </div>
@@ -185,7 +188,7 @@
                         <td class="p-2 font-mono" dir="ltr">{{ p.date_str }}</td>
                         <td class="p-2">{{ p.vault_name }}</td>
                         <td class="p-2">{{ p.method_ar }}</td>
-                        <td class="p-2 text-left font-mono font-bold"><span dir="ltr">{{ p.amount|floatformat:2|intcomma }}</span> ج.م</td>
+                        <td class="p-2 text-left font-mono font-bold"><span dir="ltr">{{ p.amount|floatformat:2|intcomma }}</span> {{ currency_symbol }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>

@@ -24,7 +24,7 @@
             <!-- Create Purchase Order Button -->
             {% if request.user|has_permission:'purchases:orders/create' %}
             <a href="{% url 'purchase_order_create' %}"
-               class="inline-flex items-center gap-1.5 px-4 py-2 bg-[#27bebe] hover:bg-[#20a3a3] text-white text-xs font-bold rounded-xl shadow-md shadow-[#27bebe]/20 transition-all min-h-[40px]">
+               class="inline-flex items-center gap-1.5 px-4 py-2 bg-brand-500 hover:bg-[#20a3a3] text-white text-xs font-bold rounded-xl shadow-md shadow-brand-500/20 transition-all min-h-[40px]">
                 <span class="material-symbols-outlined text-base">add</span>
                 <span>أمر مشتريات جديد</span>
             </a>
@@ -53,7 +53,7 @@
                 <span class="p-1.5 sm:p-2 bg-teal-50 text-teal-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">payments</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black text-[#27bebe] font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_value|stat_number }} ج.م">{{ stats.total_value|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-brand-500 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_value|stat_number }} {{ currency_symbol }}">{{ stats.total_value|stat_number }} <span class="text-[10px] sm:text-xs font-normal">{{ currency_symbol }}</span></span>
                 <span class="text-[10px] sm:text-xs text-teal-600 font-semibold block leading-tight mt-0.5">إجمالي القيمة</span>
             </div>
         </div>
@@ -65,8 +65,8 @@
                 <span class="p-1.5 sm:p-2 bg-emerald-50 text-emerald-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">account_balance_wallet</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black text-emerald-700 font-mono tracking-tight break-words leading-snug block">{{ stats.total_paid|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
-                <span class="text-[10px] sm:text-xs text-amber-600 font-semibold block leading-tight mt-0.5">مرتجعات: {{ stats.total_returned|stat_number }} ج.م</span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-emerald-700 font-mono tracking-tight break-words leading-snug block">{{ stats.total_paid|stat_number }} <span class="text-[10px] sm:text-xs font-normal">{{ currency_symbol }}</span></span>
+                <span class="text-[10px] sm:text-xs text-amber-600 font-semibold block leading-tight mt-0.5">مرتجعات: {{ stats.total_returned|stat_number }} {{ currency_symbol }}</span>
             </div>
         </div>
 
@@ -77,7 +77,7 @@
                 <span class="p-1.5 sm:p-2 bg-amber-50 text-amber-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">pending_actions</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black text-slate-900 font-mono tracking-tight break-words leading-snug block">{{ stats.total_remaining|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-slate-900 font-mono tracking-tight break-words leading-snug block">{{ stats.total_remaining|stat_number }} <span class="text-[10px] sm:text-xs font-normal">{{ currency_symbol }}</span></span>
                 <span class="text-[10px] sm:text-xs text-slate-400 font-semibold block leading-tight mt-0.5">صافي المتبقي للسداد</span>
             </div>
         </div>
@@ -101,7 +101,7 @@
                 {% if selected_has_returns %}<input type="hidden" name="has_returns" value="{{ selected_has_returns }}">{% endif %}
                 <input type="text" name="search" value="{{ search_query }}" placeholder="بحث بالمورد أو رقم الأمر أو المنطقة..."
                        data-smart-search-module="purchase_orders"
-                       class="w-full pr-9 pl-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] focus:bg-white min-h-[38px]">
+                       class="w-full pr-9 pl-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 placeholder-slate-400 focus:outline-none focus:border-brand-500 focus:ring-1 focus:ring-brand-500 focus:bg-white min-h-[38px]">
                 <span class="material-symbols-outlined absolute right-2.5 top-2 text-slate-400 text-lg">search</span>
             </form>
 
@@ -142,14 +142,14 @@
                     <tr class="hover:bg-slate-50/80 transition-colors group">
                         <!-- Serial Number -->
                         <td data-col="serial" class="py-3.5 px-4 font-mono font-bold text-slate-900 whitespace-nowrap">
-                            <a href="{% url 'purchase_order_detail' o.id %}" class="hover:text-[#27bebe] transition-colors">
+                            <a href="{% url 'purchase_order_detail' o.id %}" class="hover:text-brand-500 transition-colors">
                                 {{ o.order_number }}
                             </a>
                         </td>
 
                         <!-- Supplier Name -->
                         <td data-col="supplier" class="py-3.5 px-4">
-                            <a href="{% url 'purchase_order_detail' o.id %}" class="font-bold text-slate-900 hover:text-[#27bebe] transition-colors">
+                            <a href="{% url 'purchase_order_detail' o.id %}" class="font-bold text-slate-900 hover:text-brand-500 transition-colors">
                                 {{ o.supplier.name }}
                             </a>
                         </td>
@@ -179,7 +179,7 @@
 
                         <!-- Grand Total -->
                         <td data-col="total" class="py-3.5 px-4 font-bold text-slate-900 font-mono whitespace-nowrap">
-                            {{ o.grand_total|intcomma }} ج.م
+                            {{ o.grand_total|intcomma }} {{ currency_symbol }}
                             {% if o.total_returned > 0 %}
                             <span class="block text-[10px] text-amber-600 font-semibold">مرتجع: {{ o.total_returned|floatformat:2 }}</span>
                             {% endif %}
@@ -188,7 +188,7 @@
                         <!-- Remaining Payable -->
                         <td data-col="remaining" class="py-3.5 px-4 font-mono whitespace-nowrap">
                             <span class="font-bold {% if o.outstanding_balance > 0 %}text-[#1d9696]{% else %}text-emerald-600{% endif %}">
-                                {{ o.outstanding_balance|floatformat:2 }} ج.م
+                                {{ o.outstanding_balance|floatformat:2 }} {{ currency_symbol }}
                             </span>
                             {% if not o.has_linked_payments and o.outstanding_balance > 0 %}
                             <span class="block text-[10px] text-slate-400" title="لا توجد دفعات مرتبطة مباشرة بهذا الأمر">بدون دفعات مرتبطة</span>
@@ -220,8 +220,8 @@
                                         <span>عرض التفاصيل</span>
                                     </a>
                                     {% if request.user|has_permission:'purchases:orders/pdf' %}
-                                    <button type="button" onclick="openOrderPdfModal('{% url 'purchase_order_pdf' o.id %}', '{{ o.order_number|escapejs }}', 'purchaseorder')" class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#27bebe] flex items-center gap-2">
-                                        <span class="material-symbols-outlined text-base text-[#27bebe]">picture_as_pdf</span>
+                                    <button type="button" onclick="openOrderPdfModal('{% url 'purchase_order_pdf' o.id %}', '{{ o.order_number|escapejs }}', 'purchaseorder')" class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-brand-500 flex items-center gap-2">
+                                        <span class="material-symbols-outlined text-base text-brand-500">picture_as_pdf</span>
                                         <span>تصدير PDF</span>
                                     </button>
                                     {% endif %}
@@ -280,15 +280,15 @@
 
             <!-- Financial Total Range -->
             <div>
-                <label class="block font-bold text-slate-700 mb-2">النطاق المالي لقيمة الطلب (ج.م)</label>
+                <label class="block font-bold text-slate-700 mb-2">النطاق المالي لقيمة الطلب ({{ currency_symbol }})</label>
                 <div class="grid grid-cols-2 gap-2">
                     <div>
                         <input type="number" step="0.01" name="total_min" value="{{ selected_total_min|default:'' }}" placeholder="من قيمة..."
-                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-[#27bebe]">
+                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-brand-500">
                     </div>
                     <div>
                         <input type="number" step="0.01" name="total_max" value="{{ selected_total_max|default:'' }}" placeholder="إلى قيمة..."
-                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-[#27bebe]">
+                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-brand-500">
                     </div>
                 </div>
             </div>
@@ -297,7 +297,7 @@
             {% include 'components/choice_multiselect.html' with component_id='po_fin_status' field_name='financial_status' label='حالة السداد المحسوبة (اختيار متعدد)' options=fin_status_options selected_items=selected_fin_status_items selected_values=selected_financial_statuses placeholder='اختر حالة السداد المحسوبة...' %}
             <div>
                 <label class="block font-bold text-slate-700 mb-1.5">المرتجعات</label>
-                <select name="has_returns" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-[#27bebe]">
+                <select name="has_returns" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-brand-500">
                     <option value="">الكل</option>
                     <option value="yes" {% if selected_has_returns == 'yes' %}selected{% endif %}>بها مرتجعات</option>
                     <option value="no" {% if selected_has_returns == 'no' %}selected{% endif %}>بدون مرتجعات</option>
@@ -306,15 +306,15 @@
 
             <!-- Remaining Payable Range -->
             <div>
-                <label class="block font-bold text-slate-700 mb-2">نطاق المبلغ المتبقي للسداد (ج.م)</label>
+                <label class="block font-bold text-slate-700 mb-2">نطاق المبلغ المتبقي للسداد ({{ currency_symbol }})</label>
                 <div class="grid grid-cols-2 gap-2">
                     <div>
                         <input type="number" step="0.01" name="remaining_min" value="{{ selected_remaining_min|default:'' }}" placeholder="من متبقي..."
-                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-[#27bebe]">
+                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-brand-500">
                     </div>
                     <div>
                         <input type="number" step="0.01" name="remaining_max" value="{{ selected_remaining_max|default:'' }}" placeholder="إلى متبقي..."
-                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-[#27bebe]">
+                               class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg text-xs font-medium text-slate-800 focus:outline-none focus:border-brand-500">
                     </div>
                 </div>
             </div>
@@ -331,7 +331,7 @@
                     إعادة تعيين
                 </a>
                 <button type="submit"
-                        class="px-4 py-2.5 bg-[#27bebe] hover:bg-[#20a3a3] text-white font-bold rounded-xl shadow-sm flex-1">
+                        class="px-4 py-2.5 bg-brand-500 hover:bg-[#20a3a3] text-white font-bold rounded-xl shadow-sm flex-1">
                     تطبيق الفلتر
                 </button>
             </div>

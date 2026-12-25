@@ -29,7 +29,7 @@ function openAdvanceDeleteModal(actionUrl, advNumber, empName, amount, repaid, v
   document.getElementById('advDelNext').value = nextUrl || '';
   document.getElementById('advDelReason').value = '';
   document.getElementById('advDelSummary').textContent =
-    'سيتم حذف السلفة (' + advNumber + ') للموظف (' + empName + ') بقيمة ' + amount + ' ج.م (المسدد نقداً: ' + repaid + ' ج.م — الخزنة: ' + vaultName + '). سيتم تلقائياً رد مبلغ الصرف وعكس كافة حركات السداد النقدي والقيود المحاسبية المرتبطة في عملية ذرية واحدة مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.';
+    'سيتم حذف السلفة (' + advNumber + ') للموظف (' + empName + ') بقيمة ' + amount + ' {{ currency_symbol|escapejs }} (المسدد نقداً: ' + repaid + ' {{ currency_symbol|escapejs }} — الخزنة: ' + vaultName + '). سيتم تلقائياً رد مبلغ الصرف وعكس كافة حركات السداد النقدي والقيود المحاسبية المرتبطة في عملية ذرية واحدة مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.';
   document.getElementById('advanceDeleteModal').classList.remove('hidden');
 }
 </script>
@@ -121,12 +121,12 @@ function openAdvanceDeleteModal(actionUrl, advNumber, empName, amount, repaid, v
         <tr class="hover:bg-slate-50">
           <td class="p-3 font-mono font-bold">{{ adv.advance_number }}</td>
           <td class="p-3 font-bold"><a href="{% url 'hr_employee_detail' adv.employee_id %}?tab=financials" class="text-brand-700 hover:underline">{{ adv.employee.full_name }}</a></td>
-          <td class="p-3 font-mono" dir="ltr">{{ adv.amount|floatformat:2 }} ج.م</td>
+          <td class="p-3 font-mono" dir="ltr">{{ adv.amount|floatformat:2 }} {{ currency_symbol }}</td>
           <td class="p-3">
             <div>{{ adv.get_payout_mode_display }}</div>
             <div class="text-[10px] text-slate-400">{{ adv.installments_count }} قسط ({{ adv.monthly_installment|floatformat:2 }})</div>
           </td>
-          <td class="p-3 font-mono font-bold text-rose-600" dir="ltr">{{ adv.remaining_amount|floatformat:2 }} ج.م</td>
+          <td class="p-3 font-mono font-bold text-rose-600" dir="ltr">{{ adv.remaining_amount|floatformat:2 }} {{ currency_symbol }}</td>
           <td class="p-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if adv.status == 'repaid' %}bg-emerald-50 text-emerald-700{% elif adv.status == 'pending' %}bg-amber-50 text-amber-700{% elif adv.status == 'approved' %}bg-indigo-50 text-indigo-700{% elif adv.status in 'rejected,cancelled' %}bg-rose-50 text-rose-700{% else %}bg-sky-50 text-sky-700{% endif %}">{{ adv.get_status_display }}</span></td>
           <td class="p-3">
             <div class="flex flex-wrap items-center gap-1">
@@ -155,7 +155,7 @@ function openAdvanceDeleteModal(actionUrl, advNumber, empName, amount, repaid, v
               <button type="button" onclick="openAdvanceReverseModal('{% url 'hr_advance_reverse' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}')" class="px-2 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded text-[11px] font-bold">عكس الصرف</button>
               {% endif %}
               {% if adv.can_reverse_repayment_row and adv.latest_repay_tx %}
-              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} ج.م للسلفة ({{ adv.advance_number|escapejs }})؟ سيتم خصم المبلغ من الخزنة وإعادة رصيد الأقساط والقيد المحاسبي.', submitText: 'تأكيد العكس', next: '{{ request.get_full_path|escapejs }}'})" class="px-2 py-1 bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 rounded text-[11px] font-bold">عكس سداد ({{ adv.latest_repay_tx.amount|floatformat:0 }})</button>
+              <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} {{ currency_symbol }} للسلفة ({{ adv.advance_number|escapejs }})؟ سيتم خصم المبلغ من الخزنة وإعادة رصيد الأقساط والقيد المحاسبي.', submitText: 'تأكيد العكس', next: '{{ request.get_full_path|escapejs }}'})" class="px-2 py-1 bg-amber-50 border border-amber-200 text-amber-800 hover:bg-amber-100 rounded text-[11px] font-bold">عكس سداد ({{ adv.latest_repay_tx.amount|floatformat:0 }})</button>
               {% endif %}
               {% if adv.can_cancel_row %}
               <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', next: '{{ request.get_full_path|escapejs }}'})" class="px-2 py-1 border border-slate-200 text-slate-500 rounded text-[11px] hover:text-rose-600">إلغاء</button>
@@ -216,7 +216,7 @@ function openAdvanceDeleteModal(actionUrl, advNumber, empName, amount, repaid, v
         <button type="button" onclick="openAdvanceReverseModal('{% url 'hr_advance_reverse' adv.pk %}', '{{ adv.advance_number|escapejs }}', '{{ adv.amount|floatformat:2 }}')" class="px-2.5 py-1 bg-rose-600 text-white rounded-lg font-bold">عكس الصرف</button>
         {% endif %}
         {% if adv.can_reverse_repayment_row and adv.latest_repay_tx %}
-        <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} ج.م للسلفة ({{ adv.advance_number|escapejs }})؟ سيتم خصم المبلغ من الخزنة وإعادة رصيد الأقساط والقيد المحاسبي.', submitText: 'تأكيد العكس', next: '{{ request.get_full_path|escapejs }}'})" class="px-2.5 py-1 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg font-bold">عكس سداد ({{ adv.latest_repay_tx.amount|floatformat:0 }})</button>
+        <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_repayment_reverse' adv.pk adv.latest_repay_tx.pk %}', title: 'عكس آخر سداد نقدي', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد عكس السداد النقدي بمبلغ {{ adv.latest_repay_tx.amount|floatformat:2 }} {{ currency_symbol }} للسلفة ({{ adv.advance_number|escapejs }})؟ سيتم خصم المبلغ من الخزنة وإعادة رصيد الأقساط والقيد المحاسبي.', submitText: 'تأكيد العكس', next: '{{ request.get_full_path|escapejs }}'})" class="px-2.5 py-1 bg-amber-50 border border-amber-200 text-amber-800 rounded-lg font-bold">عكس سداد ({{ adv.latest_repay_tx.amount|floatformat:0 }})</button>
         {% endif %}
         {% if adv.can_cancel_row %}
         <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_advance_action' adv.pk 'cancel' %}', title: 'إلغاء السلفة', itemName: '{{ adv.advance_number|escapejs }}', message: 'تأكيد إلغاء السلفة ({{ adv.advance_number|escapejs }})؟', submitText: 'تأكيد الإلغاء', next: '{{ request.get_full_path|escapejs }}'})" class="px-2.5 py-1 border border-slate-200 text-slate-600 rounded-lg font-bold">إلغاء</button>
@@ -259,7 +259,7 @@ function openAdvanceDeleteModal(actionUrl, advNumber, empName, amount, repaid, v
 <script>
 function openAdvanceReverseModal(actionUrl, advNumber, amount) {
   document.getElementById('advRevForm').action = actionUrl;
-  document.getElementById('advRevSummary').textContent = 'سيتم عكس صرف السلفة (' + advNumber + ') بقيمة ' + amount + ' ج.م وإعادة المبلغ إلى الخزنة وعكس القيد المحاسبي المرتبط (متاح فقط لعدم وجود سداد أو استقطاع).';
+  document.getElementById('advRevSummary').textContent = 'سيتم عكس صرف السلفة (' + advNumber + ') بقيمة ' + amount + ' {{ currency_symbol|escapejs }} وإعادة المبلغ إلى الخزنة وعكس القيد المحاسبي المرتبط (متاح فقط لعدم وجود سداد أو استقطاع).';
   document.getElementById('advanceReverseModal').classList.remove('hidden');
 }
 </script>
@@ -292,7 +292,7 @@ function openAdvanceDeleteModal(actionUrl, advNumber, empName, amount, repaid, v
   document.getElementById('advDelNext').value = nextUrl || '';
   document.getElementById('advDelReason').value = '';
   document.getElementById('advDelSummary').textContent =
-    'سيتم حذف السلفة (' + advNumber + ') للموظف (' + empName + ') بقيمة ' + amount + ' ج.م (المسدد نقداً: ' + repaid + ' ج.م — الخزنة: ' + vaultName + '). سيتم تلقائياً رد مبلغ الصرف وعكس كافة حركات السداد النقدي والقيود المحاسبية المرتبطة في عملية ذرية واحدة مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.';
+    'سيتم حذف السلفة (' + advNumber + ') للموظف (' + empName + ') بقيمة ' + amount + ' {{ currency_symbol|escapejs }} (المسدد نقداً: ' + repaid + ' {{ currency_symbol|escapejs }} — الخزنة: ' + vaultName + '). سيتم تلقائياً رد مبلغ الصرف وعكس كافة حركات السداد النقدي والقيود المحاسبية المرتبطة في عملية ذرية واحدة مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.';
   document.getElementById('advanceDeleteModal').classList.remove('hidden');
 }
 </script>

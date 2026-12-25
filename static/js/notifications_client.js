@@ -69,9 +69,18 @@
         _getOrCreateDeviceUid(meta = {}) {
             const fromNative = String(meta.deviceUid || meta.device_uid || meta.installationId || meta.installation_id || '').trim();
             if (fromNative) return fromNative.slice(0, 128);
-            const storageKey = 'wea_erp_device_uid_v1';
+            const storageKey = 'erp_device_uid_v1';
+            const legacyKey = 'wea_erp_device_uid_v1';
             try {
                 let uid = global.localStorage.getItem(storageKey);
+                if (!uid) {
+                    const legacyUid = global.localStorage.getItem(legacyKey);
+                    if (legacyUid) {
+                        uid = legacyUid;
+                        global.localStorage.setItem(storageKey, uid);
+                        global.localStorage.removeItem(legacyKey);
+                    }
+                }
                 if (!uid) {
                     uid = (global.crypto && typeof global.crypto.randomUUID === 'function')
                         ? global.crypto.randomUUID()
@@ -251,12 +260,13 @@
             this.state.nativePush.lastError = null;
             try {
                 if (global.sessionStorage) {
-                    global.sessionStorage.setItem('wea_erp_push_reg_v1', JSON.stringify({
+                    global.sessionStorage.setItem('erp_push_reg_v1', JSON.stringify({
                         userId: this.userId,
                         token: cleanToken,
                         deviceUid: deviceUid || this._getOrCreateDeviceUid(),
                         ts: Date.now(),
                     }));
+                    global.sessionStorage.removeItem('wea_erp_push_reg_v1');
                 }
             } catch (e) {}
             this._notify();
@@ -371,7 +381,10 @@
                     // Skip redundant POST /devices/register/ on every page navigation when the exact
                     // same (userId, token, deviceUid) was already registered in this browser session.
                     try {
-                        const cachedRaw = global.sessionStorage && global.sessionStorage.getItem('wea_erp_push_reg_v1');
+                        const cachedRaw = global.sessionStorage && (
+                            global.sessionStorage.getItem('erp_push_reg_v1')
+                            || global.sessionStorage.getItem('wea_erp_push_reg_v1')
+                        );
                         if (cachedRaw) {
                             const cached = JSON.parse(cachedRaw);
                             if (
@@ -544,7 +557,7 @@
                 'z-index:99999',
                 'background:#0f172a',
                 'color:#f8fafc',
-                'border:1px solid #27bebe',
+                'border:1px solid var(--brand-primary, #0d9488)',
                 'border-radius:16px',
                 'padding:14px 16px',
                 'box-shadow:0 20px 35px -10px rgba(0,0,0,0.45)',
@@ -557,7 +570,7 @@
             ].join(';');
 
             const iconDiv = document.createElement('div');
-            iconDiv.style.cssText = 'width:38px;height:38px;border-radius:12px;background:rgba(39,190,190,0.18);color:#27bebe;display:flex;align-items:center;justify-content:center;flex-shrink:0;font-weight:bold;';
+            iconDiv.style.cssText = 'width:38px;height:38px;border-radius:12px;background:rgb(var(--brand-500-rgb, 13 148 136) / 0.18);color:var(--brand-primary, #0d9488);display:flex;align-items:center;justify-content:center;flex-shrink:0;font-weight:bold;';
             iconDiv.textContent = '🔔';
 
             const contentDiv = document.createElement('div');
@@ -572,7 +585,7 @@
             bodyEl.textContent = body;
 
             const hintEl = document.createElement('div');
-            hintEl.style.cssText = 'font-size:11px;color:#27bebe;font-weight:700;margin-top:5px;';
+            hintEl.style.cssText = 'font-size:11px;color:var(--brand-primary, #0d9488);font-weight:700;margin-top:5px;';
             hintEl.textContent = 'اضغط لفتح الصفحة المرتبطة ←';
 
             contentDiv.appendChild(titleEl);
@@ -625,6 +638,7 @@
                 try {
                     this.stopPolling();
                     if (global.sessionStorage) {
+                        global.sessionStorage.removeItem('erp_push_reg_v1');
                         global.sessionStorage.removeItem('wea_erp_push_reg_v1');
                     }
                     if (global.AndroidPush && typeof global.AndroidPush.clearSessionSyncState === 'function') {

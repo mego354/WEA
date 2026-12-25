@@ -41,7 +41,7 @@
 
         <div class="flex flex-wrap items-center gap-2">
             {% if can_edit_memo %}
-            <a href="{% url 'inventory_memo_edit' memo.pk %}" class="px-3.5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl transition-all min-h-[40px] inline-flex items-center justify-center gap-1.5 shadow-xs">
+            <a href="{% url 'inventory_memo_edit' memo.pk %}" class="px-3.5 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl transition-all min-h-[40px] inline-flex items-center justify-center gap-1.5 shadow-xs">
                 <span class="material-symbols-outlined text-base">edit</span>
                 <span>تعديل الإذن</span>
             </a>
@@ -95,7 +95,7 @@
     <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div class="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm">
             <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-base text-[#27bebe]">warehouse</span>
+                <span class="material-symbols-outlined text-base text-brand-500">warehouse</span>
                 <span>المخزن المنفذ</span>
             </h3>
             <p class="font-bold text-slate-900 text-sm">{{ memo.warehouse.name }}</p>
@@ -105,7 +105,7 @@
 
         <div class="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm">
             <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-base text-[#27bebe]">description</span>
+                <span class="material-symbols-outlined text-base text-brand-500">description</span>
                 <span>البيان والسبب</span>
             </h3>
             <p class="font-bold text-slate-900 text-xs">{{ memo.statement }}</p>
@@ -116,7 +116,7 @@
 
         <div class="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-sm">
             <h3 class="text-xs font-bold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-base text-[#27bebe]">schedule</span>
+                <span class="material-symbols-outlined text-base text-brand-500">schedule</span>
                 <span>التنفيذ والتاريخ</span>
             </h3>
             <p class="font-bold text-slate-900 text-xs font-mono">تاريخ التنفيذ: {{ memo.applied_at|date:"Y-m-d H:i"|default:memo.created_at|date:"Y-m-d H:i" }}</p>
@@ -128,7 +128,7 @@
     <div class="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
         <div class="p-5 border-b border-slate-100 flex items-center justify-between">
             <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">format_list_bulleted</span>
+                <span class="material-symbols-outlined text-brand-500">format_list_bulleted</span>
                 <span>بنود الأصناف المنفذة بموجب الإذن</span>
             </h3>
             <span class="text-xs font-bold text-slate-500">{{ items.count }} صنف</span>
@@ -157,7 +157,7 @@
                         <td class="py-3 px-4 font-bold text-slate-900">{{ item.product.name }}</td>
                         <td class="py-3 px-3 text-center font-mono font-bold text-slate-900">{{ item.quantity|floatformat:0 }}</td>
                         {% if memo.memo_type == 'inward' %}
-                        <td class="py-3 px-3 text-center font-mono text-slate-800">{{ item.unit_cost|floatformat:2 }} ج.م</td>
+                        <td class="py-3 px-3 text-center font-mono text-slate-800">{{ item.unit_cost|floatformat:2 }} {{ currency_symbol }}</td>
                         {% endif %}
                         <td class="py-3 px-3 text-center font-mono text-slate-600">{{ item.batch_number|default:"—" }}</td>
                         <td class="py-3 px-3 text-center font-mono text-slate-600">{{ item.expiry_date|date:"Y-m-d"|default:"—" }}</td>

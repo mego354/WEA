@@ -581,5 +581,5 @@ class Stage1BApplicationSecurityP06Tests(TestCase):
 
         self.assertFalse(User.objects.filter(pk=open_rep.pk).exists())
         visit.refresh_from_db()
-        self.assertEqual(visit.owner.username, 'historical_archive@wea.com')
+        self.assertEqual(visit.owner.username, 'archive@system.local')
         self.assertIsNone(visit.active_open_owner_id)

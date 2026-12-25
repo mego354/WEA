@@ -7,7 +7,7 @@
     Leaflet assets are loaded by this component if the page has not loaded them.
 {% endcomment %}
 
-{% load l10n %}
+{% load l10n static %}
 {% with pid=picker_id|default:'loc_picker' %}
 <div id="{{ pid }}_wrapper" class="space-y-2.5">
     {% if can_edit|default:True %}
@@ -17,9 +17,9 @@
                    id="{{ pid }}_search_input"
                    placeholder="ابحث بالاسم، الشارع، المدينة، أو المعلم..."
                    autocomplete="off"
-                   class="w-full pl-9 pr-9 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all shadow-sm">
+                   class="w-full pl-9 pr-9 py-2 bg-white border border-slate-200 rounded-xl text-xs text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all shadow-sm">
             <span class="material-symbols-outlined absolute right-3 top-2.5 text-slate-400 text-base">search</span>
-            <span id="{{ pid }}_spinner" class="material-symbols-outlined absolute left-3 top-2.5 text-[#27bebe] text-base animate-spin hidden">progress_activity</span>
+            <span id="{{ pid }}_spinner" class="material-symbols-outlined absolute left-3 top-2.5 text-brand-500 text-base animate-spin hidden">progress_activity</span>
             <div id="{{ pid }}_results"
                  class="absolute right-0 left-0 top-full mt-1.5 bg-white border border-slate-200 rounded-xl shadow-xl z-[1000] max-h-60 overflow-y-auto divide-y divide-slate-100 hidden"></div>
         </div>
@@ -27,8 +27,8 @@
         <div class="flex gap-2">
             <button type="button" id="{{ pid }}_locate_btn" data-no-loader="true"
                     title="تحديد موقعي الحالي بالـ GPS"
-                    class="flex-1 sm:flex-none px-3 py-2 bg-white hover:bg-teal-50 border border-slate-200 text-slate-700 hover:text-[#27bebe] text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap">
-                <span class="material-symbols-outlined text-base text-[#27bebe]">my_location</span>
+                    class="flex-1 sm:flex-none px-3 py-2 bg-white hover:bg-teal-50 border border-slate-200 text-slate-700 hover:text-brand-500 text-xs font-bold rounded-xl transition-all flex items-center justify-center gap-1.5 shadow-sm whitespace-nowrap">
+                <span class="material-symbols-outlined text-base text-brand-500">my_location</span>
                 <span>موقعي الحالي</span>
             </button>
             <button type="button" id="{{ pid }}_toggle_manual_btn" data-no-loader="true"
@@ -42,24 +42,24 @@
 
     <div id="{{ pid }}_manual_drawer" class="p-3 bg-slate-50 rounded-xl border border-slate-200 space-y-2 hidden">
         <p class="text-[11px] font-bold text-slate-700 flex items-center gap-1">
-            <span class="material-symbols-outlined text-sm text-[#27bebe]">edit_location_alt</span>
+            <span class="material-symbols-outlined text-sm text-brand-500">edit_location_alt</span>
             <span>إدخال الإحداثيات الجغرافية يدوياً:</span>
         </p>
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
             <div>
                 <label for="{{ pid }}_manual_lat" class="block text-[10px] text-slate-500 font-semibold mb-1">خط العرض (Latitude)</label>
                 <input type="number" step="any" id="{{ pid }}_manual_lat" dir="ltr" placeholder="30.044400"
-                       class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#27bebe]">
+                       class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand-500">
             </div>
             <div>
                 <label for="{{ pid }}_manual_lng" class="block text-[10px] text-slate-500 font-semibold mb-1">خط الطول (Longitude)</label>
                 <input type="number" step="any" id="{{ pid }}_manual_lng" dir="ltr" placeholder="31.235700"
-                       class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:ring-1 focus:ring-[#27bebe]">
+                       class="w-full px-2.5 py-1.5 bg-white border border-slate-300 rounded-lg text-xs font-mono text-slate-800 focus:outline-none focus:ring-1 focus:ring-brand-500">
             </div>
         </div>
         <div class="flex justify-end">
             <button type="button" id="{{ pid }}_apply_manual_btn" data-no-loader="true"
-                    class="px-3 py-1.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-lg shadow-sm transition-all">
+                    class="px-3 py-1.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-lg shadow-sm transition-all">
                 تطبيق الإحداثيات على الخريطة
             </button>
         </div>
@@ -77,7 +77,7 @@
             <div class="max-w-sm">
                 <p class="font-bold text-sm text-slate-800">تعذر تحميل الخريطة</p>
                 <p class="text-xs text-slate-600 mt-1">تحقق من اتصال الإنترنت أو من حظر ملفات الخرائط، ثم أعد تحميل الصفحة.</p>
-                <button type="button" id="{{ pid }}_retry_btn" class="mt-3 px-3 py-1.5 rounded-lg bg-[#27bebe] text-white text-xs font-bold">إعادة المحاولة</button>
+                <button type="button" id="{{ pid }}_retry_btn" class="mt-3 px-3 py-1.5 rounded-lg bg-brand-500 text-white text-xs font-bold">إعادة المحاولة</button>
             </div>
         </div>
     </div>
@@ -172,7 +172,7 @@
             !document.querySelector('link[href*="leaflet.css"]')) {
             const link = document.createElement("link");
             link.rel = "stylesheet";
-            link.href = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.css";
+            link.href = "{% static 'libs/leaflet/leaflet.css' %}";
             link.dataset.locationPickerLeaflet = "true";
             document.head.appendChild(link);
         }
@@ -189,7 +189,7 @@
                 return;
             }
             script = document.createElement("script");
-            script.src = "https://unpkg.com/leaflet@1.9.4/dist/leaflet.js";
+            script.src = "{% static 'libs/leaflet/leaflet.js' %}";
             script.async = true;
             script.onload = () => window.L ? resolve(window.L) : reject(new Error("Leaflet did not initialize"));
             script.onerror = () => reject(new Error("Leaflet script failed to load"));
@@ -367,7 +367,7 @@
         row.type = "button";
         row.className = "w-full text-right p-2.5 hover:bg-slate-50 cursor-pointer text-xs text-slate-700 flex items-start gap-2 transition-colors";
         const icon = document.createElement("span");
-        icon.className = "material-symbols-outlined text-sm text-[#27bebe] mt-0.5";
+        icon.className = "material-symbols-outlined text-sm text-brand-500 mt-0.5";
         icon.textContent = "location_on";
         const content = document.createElement("span");
         content.className = "flex-1 overflow-hidden";

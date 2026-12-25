@@ -1,4 +1,5 @@
 import json
+from master_data.formatting import get_currency_symbol as _curr
 
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
@@ -483,12 +484,12 @@ def build_performance_overview_export_payload(
             _srow('متوسط مدة الزيارة (دقيقة)', analytics['avg_visit_duration_mins'], prior_an.get('avg_visit_duration_mins', 0.0), f"متوسط ساعات اليوم: {analytics['avg_working_hours']} س"),
             _srow('الزيارات المزدوجة', analytics['double_visits'], prior_an.get('double_visits', 0), f"{analytics['double_visits_pct']}%"),
             _srow('مرات شرح المنتجات (Detailing)', cur['detailing_count'], prior['detailing_count'], f"متوسط: {cur['avg_detailing']}"),
-            _srow('المصروفات الميدانية (ج.م)', float(cur['expenses_total']), float(prior['expenses_total']), 'إجمالي نفقات الزيارات'),
+            _srow(f'المصروفات الميدانية ({_curr()})', float(cur['expenses_total']), float(prior['expenses_total']), 'إجمالي نفقات الزيارات'),
         ]
         if has_perm_or_admin(user, 'sales:orders/list'):
-            summary_rows.append(_srow('قيمة أوامر البيع (ج.م)', float(cur['sales_total']), float(prior['sales_total']), f"{cur['sales_count']} أمر بيع"))
+            summary_rows.append(_srow(f'قيمة أوامر البيع ({_curr()})', float(cur['sales_total']), float(prior['sales_total']), f"{cur['sales_count']} أمر بيع"))
         if has_perm_or_admin(user, 'sales:collections/list'):
-            summary_rows.append(_srow('إجمالي التحصيلات (ج.م)', float(cur['collections_total']), float(prior['collections_total']), f"{cur['collections_count']} سند تحصيل"))
+            summary_rows.append(_srow(f'إجمالي التحصيلات ({_curr()})', float(cur['collections_total']), float(prior['collections_total']), f"{cur['collections_count']} سند تحصيل"))
 
         sections_payload.append({
             'key': 'summary',

@@ -1,45 +1,30 @@
-<!DOCTYPE html>
+{% load static %}<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>تسجيل الدخول - WEA Pharma ERP</title>
+    <title>تسجيل الدخول - {{ company.company_name|default:"نظام إدارة الموارد المؤسسي" }}</title>
 
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@24,400,0,0" />
-
-    <script src="https://cdn.tailwindcss.com"></script>
-    <script>
-        tailwind.config = {
-            theme: {
-                extend: {
-                    colors: {
-                        brand: {
-                            500: '#27bebe',
-                            600: '#1fa8a8',
-                            700: '#1a8b8b'
-                        }
-                    },
-                    fontFamily: {
-                        sans: ['Cairo', 'sans-serif'],
-                    }
-                }
-            }
-        }
-    </script>
+    <link rel="stylesheet" href="{% static 'css/fonts.css' %}" />
+    <link rel="stylesheet" href="{% static 'css/app.min.css' %}" />
+    {% include 'components/brand_theme_vars.html' %}
 </head>
 <body class="bg-slate-50 min-h-screen flex items-center justify-center p-4 antialiased selection:bg-brand-500 selection:text-white">
 
     <div class="w-full max-w-md">
         <!-- Logo & Brand Header -->
         <div class="text-center mb-8">
-            <div class="w-16 h-16 rounded-2xl bg-gradient-to-tr from-brand-600 to-brand-500 mx-auto flex items-center justify-center text-white shadow-lg shadow-brand-500/25 mb-4 text-3xl font-extrabold">
-                W
+            {% if company and company.logo %}
+            <div class="w-20 h-20 rounded-2xl bg-white border border-slate-200 mx-auto flex items-center justify-center overflow-hidden p-2 shadow-lg shadow-slate-200/60 mb-4">
+                <img src="{{ company.logo.url }}" alt="{{ company.company_name }}" class="max-h-full max-w-full object-contain">
             </div>
-            <h1 class="text-2xl font-bold text-slate-900 tracking-tight">WEA PHARMA</h1>
-            <p class="text-sm text-slate-500 mt-1">نظام إدارة الموارد المؤسسي والعمليات الدوائية</p>
+            {% else %}
+            <div class="w-16 h-16 rounded-2xl bg-gradient-to-tr from-brand-600 to-brand-500 mx-auto flex items-center justify-center text-white shadow-lg shadow-brand-500/25 mb-4 text-2xl font-extrabold">
+                {{ brand_initials|default:"ERP" }}
+            </div>
+            {% endif %}
+            <h1 class="text-2xl font-bold text-slate-900 tracking-tight">{{ company.company_name|default:"نظام إدارة الموارد المؤسسي" }}</h1>
+            <p class="text-sm text-slate-500 mt-1">{{ company.tagline|default:"نظام إدارة الموارد المؤسسي المتكامل" }}</p>
         </div>
 
         <!-- Login Card -->
@@ -67,7 +52,7 @@
                     <div class="relative">
                         <input type="text" id="email" name="email" value="{{ login_input|default:'' }}" dir="ltr" autocomplete="username" required
                                class="w-full pr-10 pl-4 py-3 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all text-slate-900 min-h-[46px]"
-                               placeholder="user@wea.com أو اسم المستخدم">
+                               placeholder="{% if company and company.login_domain_suffix %}user@{{ company.login_domain_suffix }} أو اسم المستخدم{% else %}البريد الإلكتروني أو اسم المستخدم{% endif %}">
                         <span class="material-symbols-outlined absolute right-3 top-3 text-slate-400 text-lg">mail</span>
                     </div>
                 </div>
@@ -96,7 +81,7 @@
         </div>
 
         <p class="text-center text-xs text-slate-400 mt-6">
-            &copy; 2026 WEA Pharma. جميع الحقوق محفوظة.
+            &copy; {% now "Y" %} {{ company.company_name|default:"نظام إدارة الموارد المؤسسي" }}. جميع الحقوق محفوظة.
         </p>
     </div>
 

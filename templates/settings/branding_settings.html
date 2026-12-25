@@ -25,14 +25,30 @@
                 <div>
                     <label for="id_company_name" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">اسم الشركة</label>
                     <input id="id_company_name" type="text" name="company_name" value="{{ form_values.company_name|default:profile.company_name }}" required
-                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all">
+                </div>
+
+                <!-- الاسم المختصر -->
+                <div>
+                    <label for="id_short_name" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">الاسم المختصر / الشارة</label>
+                    <input id="id_short_name" type="text" name="short_name" value="{{ form_values.short_name|default:profile.short_name }}" maxlength="60"
+                           placeholder="مثال: النخبة أو ERP"
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all">
+                </div>
+
+                <!-- الشعار الوصفي -->
+                <div class="md:col-span-2">
+                    <label for="id_tagline" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">الشعار الوصفي للنظام</label>
+                    <input id="id_tagline" type="text" name="tagline" value="{{ form_values.tagline|default:profile.tagline }}" maxlength="200"
+                           placeholder="نظام إدارة الموارد المؤسسي"
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all">
                 </div>
 
                 <!-- تليفون -->
                 <div>
                     <label for="id_phone" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">الهاتف</label>
                     <input id="id_phone" type="text" name="phone" value="{{ form_values.phone|default:profile.phone }}" dir="ltr"
-                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all">
                 </div>
 
                 <!-- السجل التجاري -->
@@ -40,14 +56,14 @@
                     <label for="id_commercial_registry" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">السجل التجاري</label>
                     <input id="id_commercial_registry" type="text" name="commercial_registry" value="{{ form_values.commercial_registry|default:profile.commercial_registry }}" dir="ltr"
                            placeholder="مثال: 123456"
-                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all">
                 </div>
 
                 <!-- المعرف الضريبي -->
                 <div>
                     <label for="id_tax_id" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">الرقم الضريبي</label>
                     <input id="id_tax_id" type="text" name="tax_id" value="{{ form_values.tax_id|default:profile.tax_id }}" dir="ltr"
-                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all">
                 </div>
 
                 <!-- البريد الإلكتروني -->
@@ -55,14 +71,65 @@
                     <label for="id_email" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">البريد الإلكتروني</label>
                     <input id="id_email" type="email" name="email" value="{{ form_values.email|default:profile.email }}" dir="ltr"
                            placeholder="info@company.com"
-                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all">
                 </div>
 
                 <!-- العنوان -->
                 <div>
                     <label for="id_address" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">العنوان</label>
                     <input id="id_address" type="text" name="address" value="{{ form_values.address|default:profile.address }}"
-                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:border-transparent transition-all">
+                           class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent transition-all">
+                </div>
+            </div>
+
+            <!-- White-Label Theme, Currency & Export Identity -->
+            <div class="pt-5 border-t border-slate-200/80 space-y-4">
+                <div class="flex items-center gap-2">
+                    <span class="w-8 h-8 rounded-lg bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+                        <span class="material-symbols-outlined text-lg">palette</span>
+                    </span>
+                    <div>
+                        <h2 class="text-sm font-extrabold text-slate-900">الهوية البصرية والعملة والتصدير</h2>
+                        <p class="text-[11px] text-slate-500">تُطبق هذه الإعدادات تلقائياً على الواجهات، الفواتير، تقارير PDF/Excel، والإشعارات.</p>
+                    </div>
+                </div>
+                <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                    <div>
+                        <label for="id_currency" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">كود العملة (ISO)</label>
+                        <input id="id_currency" type="text" name="currency" value="{{ form_values.currency|default:profile.currency }}" maxlength="10" dir="ltr"
+                               placeholder="EGP"
+                               class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 font-mono uppercase focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent">
+                    </div>
+                    <div>
+                        <label for="id_currency_symbol" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">رمز العملة المعروض</label>
+                        <input id="id_currency_symbol" type="text" name="currency_symbol" value="{{ form_values.currency_symbol|default:profile.currency_symbol }}" maxlength="16"
+                               placeholder="ج.م"
+                               class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent">
+                    </div>
+                    <div>
+                        <label for="id_primary_color" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">اللون الرئيسي للنظام</label>
+                        <div class="flex items-center gap-2">
+                            <input id="id_primary_color_picker" type="color" value="{{ form_values.primary_color|default:profile.primary_color|default:'#0d9488' }}"
+                                   oninput="document.getElementById('id_primary_color').value = this.value"
+                                   class="h-10 w-12 rounded-lg border border-slate-300 bg-white p-1 cursor-pointer shrink-0">
+                            <input id="id_primary_color" type="text" name="primary_color" value="{{ form_values.primary_color|default:profile.primary_color|default:'#0d9488' }}" maxlength="7" dir="ltr"
+                                   pattern="^#[0-9A-Fa-f]{6}$"
+                                   oninput="if(/^#[0-9A-Fa-f]{6}$/.test(this.value)){document.getElementById('id_primary_color_picker').value=this.value;}"
+                                   class="flex-1 px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent">
+                        </div>
+                    </div>
+                    <div>
+                        <label for="id_export_prefix" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">بادئة ملفات التصدير</label>
+                        <input id="id_export_prefix" type="text" name="export_prefix" value="{{ form_values.export_prefix|default:profile.export_prefix }}" maxlength="30" dir="ltr"
+                               placeholder="ERP"
+                               class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent">
+                    </div>
+                    <div class="md:col-span-2">
+                        <label for="id_login_domain_suffix" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">نطاق البريد التلقائي لتسجيل الدخول (اختياري)</label>
+                        <input id="id_login_domain_suffix" type="text" name="login_domain_suffix" value="{{ form_values.login_domain_suffix|default:profile.login_domain_suffix }}" maxlength="100" dir="ltr"
+                               placeholder="company.com (اتركه فارغاً لتسجيل الدخول بالبريد أو اسم المستخدم مباشرة)"
+                               class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm font-mono text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:border-transparent">
+                    </div>
                 </div>
             </div>
 
@@ -94,7 +161,7 @@
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
                     <div>
                         <label for="id_default_branch" class="block text-xs font-bold text-slate-600 mb-1.5 text-right">الفرع الافتراضي للشركة</label>
-                        <select id="id_default_branch" name="default_branch_id" data-smart-select="true" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe]">
+                        <select id="id_default_branch" name="default_branch_id" data-smart-select="true" class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500">
                             <option value="">-- بدون فرع افتراضي --</option>
                             {% for br in branches %}
                             <option value="{{ br.pk }}"
@@ -110,7 +177,7 @@
                         <input id="id_default_branch_tolerance_m" type="number" min="10" max="50000" name="default_branch_tolerance_m"
                                value="{% if form_values %}{{ form_values.default_branch_tolerance_m }}{% elif selected_branch and selected_branch.gps_tolerance_meters != None %}{{ selected_branch.gps_tolerance_meters|unlocalize }}{% endif %}"
                                placeholder="افتراضي النظام: {{ default_attendance_tolerance_m }} متر" dir="ltr"
-                               class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right font-mono focus:outline-none focus:ring-2 focus:ring-[#27bebe]">
+                               class="w-full px-4 py-2.5 bg-slate-50 border border-slate-300 rounded-lg text-sm text-slate-800 text-right font-mono focus:outline-none focus:ring-2 focus:ring-brand-500">
                     </div>
                 </div>
 
@@ -120,7 +187,7 @@
                         <input id="id_default_branch_address" type="text" name="default_branch_address"
                                value="{% if form_values %}{{ form_values.default_branch_address }}{% elif selected_branch %}{{ selected_branch.address|default:'' }}{% endif %}"
                                placeholder="ابحث على الخريطة أو أدخل عنوان الفرع التفصيلي..."
-                               class="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-[#27bebe]">
+                               class="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-lg text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500">
                     </div>
 
                     <div class="space-y-1.5">
@@ -138,7 +205,7 @@
                             <input id="id_default_branch_maps_url" type="url" name="default_branch_maps_url"
                                    value="{% if form_values %}{{ form_values.default_branch_maps_url }}{% endif %}"
                                    dir="ltr" placeholder="https://www.google.com/maps/@30.0444,31.2357,17z"
-                                   class="flex-1 px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 font-mono focus:outline-none focus:ring-2 focus:ring-[#27bebe]">
+                                   class="flex-1 px-3.5 py-2 bg-white border border-slate-300 rounded-lg text-xs text-slate-800 font-mono focus:outline-none focus:ring-2 focus:ring-brand-500">
                             <button type="button" onclick="extractBrandingGoogleMapsCoords()"
                                     class="px-3.5 py-2 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shrink-0">
                                 استخراج وتطبيق على الخريطة
@@ -168,8 +235,8 @@
                     {% else %}
                     <img id="companyLogoPreview" src="" alt="{{ profile.company_name }}" class="hidden max-h-full max-w-full object-contain p-2">
                     <div id="companyLogoPlaceholder" class="text-center p-4">
-                        <span class="text-3xl font-extrabold text-brand-600">WEA</span>
-                        <span class="block text-[11px] text-slate-500 font-bold mt-1">WEA Pharma</span>
+                        <span class="text-3xl font-extrabold text-brand-600">{{ profile.get_brand_initials }}</span>
+                        <span class="block text-[11px] text-slate-500 font-bold mt-1">{{ profile.company_name }}</span>
                     </div>
                     {% endif %}
                     <label for="logo_input" class="absolute inset-0 bg-slate-900/35 opacity-0 group-hover:opacity-100 flex items-center justify-center cursor-pointer transition-opacity">

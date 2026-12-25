@@ -67,8 +67,8 @@
                 <div class="detail-action-dropdown hidden fixed z-[110] min-w-[200px] max-w-[260px] rounded-xl bg-white border border-slate-200 shadow-2xl py-1.5 text-xs font-semibold text-slate-700">
                     {% if request.user|has_permission:'sales:orders/pdf' %}
                     <button type="button" onclick="openOrderPdfModal('{% url 'sales_order_pdf' order.pk %}', '{{ order.order_number|escapejs }}', 'salesorder')"
-                            class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#27bebe] flex items-center gap-2">
-                        <span class="material-symbols-outlined text-base text-[#27bebe]">picture_as_pdf</span>
+                            class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-brand-500 flex items-center gap-2">
+                        <span class="material-symbols-outlined text-base text-brand-500">picture_as_pdf</span>
                         <span>تصدير PDF</span>
                     </button>
                     {% endif %}
@@ -203,35 +203,35 @@
             </h3>
             <div class="flex justify-between items-center text-xs">
                 <span class="text-slate-500">إجمالي البنود:</span>
-                <span class="font-bold font-mono text-slate-900">{{ order.subtotal|floatformat:2 }} ج.م</span>
+                <span class="font-bold font-mono text-slate-900">{{ order.subtotal|floatformat:2 }} {{ currency_symbol }}</span>
             </div>
             {% if order.items_discount_total > 0 %}
             <div class="flex justify-between items-center text-xs">
                 <span class="text-slate-500">خصم البنود:</span>
-                <span class="font-bold font-mono text-rose-600">- {{ order.items_discount_total|floatformat:2 }} ج.م</span>
+                <span class="font-bold font-mono text-rose-600">- {{ order.items_discount_total|floatformat:2 }} {{ currency_symbol }}</span>
             </div>
             {% endif %}
             {% if order.custom_discount_amount > 0 or order.custom_discount_percentage > 0 %}
             <div class="flex justify-between items-center text-xs">
                 <span class="text-slate-500">خصم إضافي{% if order.custom_discount_percentage > 0 %} ({{ order.custom_discount_percentage|floatformat:2 }}%){% endif %}:</span>
-                <span class="font-bold font-mono text-rose-600">- {{ order.custom_discount_amount|floatformat:2 }} ج.م</span>
+                <span class="font-bold font-mono text-rose-600">- {{ order.custom_discount_amount|floatformat:2 }} {{ currency_symbol }}</span>
             </div>
             {% endif %}
             {% if order.tax_amount > 0 %}
             <div class="flex justify-between items-center text-xs">
                 <span class="text-slate-500">إجمالي الضريبة:</span>
-                <span class="font-bold font-mono text-slate-900">+ {{ order.tax_amount|floatformat:2 }} ج.م</span>
+                <span class="font-bold font-mono text-slate-900">+ {{ order.tax_amount|floatformat:2 }} {{ currency_symbol }}</span>
             </div>
             {% endif %}
             {% if order.shipping_fees > 0 %}
             <div class="flex justify-between items-center text-xs">
                 <span class="text-slate-500">مصاريف الشحن:</span>
-                <span class="font-bold font-mono text-slate-900">+ {{ order.shipping_fees|floatformat:2 }} ج.م</span>
+                <span class="font-bold font-mono text-slate-900">+ {{ order.shipping_fees|floatformat:2 }} {{ currency_symbol }}</span>
             </div>
             {% endif %}
             <div class="flex justify-between items-center text-xs pt-1.5 border-t border-slate-100">
                 <span class="text-slate-900 font-black">الإجمالي النهائي:</span>
-                <span class="font-black font-mono text-brand-700 text-sm">{{ order.grand_total|floatformat:2 }} ج.م</span>
+                <span class="font-black font-mono text-brand-700 text-sm">{{ order.grand_total|floatformat:2 }} {{ currency_symbol }}</span>
             </div>
             <div class="grid grid-cols-3 gap-1.5 pt-2 border-t border-slate-100 text-center">
                 <div class="bg-emerald-50/70 rounded-lg px-2 py-1.5 border border-emerald-100">
@@ -300,12 +300,12 @@
                         <td class="py-3.5 px-4 font-mono font-bold text-xs text-brand-700">{{ item.product.sku_code }}</td>
                         <td class="py-3.5 px-4 font-bold text-slate-900">{{ item.product.name }}</td>
                         <td class="py-3.5 px-4 text-center font-bold text-slate-900">{{ item.quantity|floatformat:0 }}</td>
-                        <td class="py-3.5 px-4 text-center font-mono text-xs">{{ item.unit_price|floatformat:2 }} ج.م</td>
+                        <td class="py-3.5 px-4 text-center font-mono text-xs">{{ item.unit_price|floatformat:2 }} {{ currency_symbol }}</td>
                         <td class="py-3.5 px-4 text-center font-mono text-xs">{% if item.discount_percentage %}{{ item.discount_percentage|floatformat:2 }}%{% else %}0%{% endif %}</td>
-                        <td class="py-3.5 px-4 text-left font-mono font-bold text-slate-900">{{ item.subtotal_after_discount|floatformat:2 }} ج.م</td>
+                        <td class="py-3.5 px-4 text-left font-mono font-bold text-slate-900">{{ item.subtotal_after_discount|floatformat:2 }} {{ currency_symbol }}</td>
                         {% if order.tax_amount > 0 %}
-                        <td class="py-3.5 px-4 text-center font-mono text-xs">{{ item.tax_amount|floatformat:2 }} ج.م</td>
-                        <td class="py-3.5 px-4 text-left font-mono font-bold text-brand-700">{{ item.net_total|floatformat:2 }} ج.م</td>
+                        <td class="py-3.5 px-4 text-center font-mono text-xs">{{ item.tax_amount|floatformat:2 }} {{ currency_symbol }}</td>
+                        <td class="py-3.5 px-4 text-left font-mono font-bold text-brand-700">{{ item.net_total|floatformat:2 }} {{ currency_symbol }}</td>
                         {% endif %}
                     </tr>
                     {% endfor %}
@@ -322,11 +322,11 @@
                 <span>التحصيلات والموقف المالي لأمر البيع</span>
             </h3>
             <div class="flex flex-wrap items-center gap-2 text-xs">
-                <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-100 font-bold font-mono">المحصل: {{ order.total_paid|floatformat:2 }} ج.م</span>
+                <span class="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 border border-emerald-100 font-bold font-mono">المحصل: {{ order.total_paid|floatformat:2 }} {{ currency_symbol }}</span>
                 {% if order.total_returned > 0 %}
-                <span class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-100 font-bold font-mono">المرتجع: {{ order.total_returned|floatformat:2 }} ج.م</span>
+                <span class="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-700 border border-amber-100 font-bold font-mono">المرتجع: {{ order.total_returned|floatformat:2 }} {{ currency_symbol }}</span>
                 {% endif %}
-                <span class="px-2.5 py-1 rounded-lg bg-teal-50 text-[#1d9696] border border-teal-200 font-black font-mono">المتبقي: {{ order.outstanding_balance|floatformat:2 }} ج.م</span>
+                <span class="px-2.5 py-1 rounded-lg bg-teal-50 text-[#1d9696] border border-teal-200 font-black font-mono">المتبقي: {{ order.outstanding_balance|floatformat:2 }} {{ currency_symbol }}</span>
             </div>
         </div>
         {% if order.collections.all %}
@@ -353,7 +353,7 @@
                         <td class="py-3.5 px-4 font-bold text-slate-900">{{ col.vault.name }}</td>
                         <td class="py-3.5 px-4 text-xs font-mono text-slate-500">{{ col.collection_date|date:"Y-m-d" }}</td>
                         <td class="py-3.5 px-4 text-xs text-slate-600">{{ col.get_payment_method_display }}</td>
-                        <td class="py-3.5 px-4 text-left font-mono font-bold {% if col.is_reversed %}line-through text-rose-500{% else %}text-emerald-600{% endif %}">{{ col.amount|floatformat:2 }} ج.م</td>
+                        <td class="py-3.5 px-4 text-left font-mono font-bold {% if col.is_reversed %}line-through text-rose-500{% else %}text-emerald-600{% endif %}">{{ col.amount|floatformat:2 }} {{ currency_symbol }}</td>
                     </tr>
                     {% endfor %}
                 </tbody>
@@ -373,7 +373,7 @@
     <div class="bg-white rounded-2xl border border-slate-200/80 shadow-xs overflow-hidden">
         <div class="p-4 border-b border-slate-100 flex items-center justify-between">
             <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">history</span>
+                <span class="material-symbols-outlined text-brand-500">history</span>
                 <h3 class="text-sm font-bold text-slate-900">السجل الزمني وتعديلات أمر البيع</h3>
             </div>
             <span class="text-xs text-slate-400 font-mono">{{ timeline|length }} حركات مسجلة</span>
@@ -399,7 +399,7 @@
                     {% if ev.changes %}
                     <ul class="mt-1.5 space-y-1 text-[11px] text-slate-600 bg-white rounded-lg p-2 border border-slate-200/60">
                         {% for ch in ev.changes %}
-                        <li><span class="font-bold text-slate-800">{{ ch.field }}:</span> {{ ch.old }} <span class="text-slate-400">←</span> <span class="font-bold text-[#27bebe]">{{ ch.new }}</span></li>
+                        <li><span class="font-bold text-slate-800">{{ ch.field }}:</span> {{ ch.old }} <span class="text-slate-400">←</span> <span class="font-bold text-brand-500">{{ ch.new }}</span></li>
                         {% endfor %}
                     </ul>
                     {% endif %}

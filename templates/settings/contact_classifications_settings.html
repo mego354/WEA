@@ -10,7 +10,7 @@
     <!-- Compact Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div class="flex items-center gap-2.5">
-            <div class="w-10 h-10 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+            <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-500 flex items-center justify-center shrink-0">
                 <span class="material-symbols-outlined text-xl">category</span>
             </div>
             <div>
@@ -19,7 +19,7 @@
             </div>
         </div>
         <button type="button" onclick="openAddClassificationModal()"
-                class="px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs inline-flex items-center justify-center gap-1.5 min-h-[40px] transition-colors">
+                class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs inline-flex items-center justify-center gap-1.5 min-h-[40px] transition-colors">
             <span class="material-symbols-outlined text-base">add</span>
             <span id="addBtnLabel">{% if active_classification_tab == 'account_type' %}إضافة نوع حساب{% else %}إضافة تخصص{% endif %}</span>
         </button>
@@ -29,13 +29,13 @@
     <div class="bg-white rounded-2xl border border-slate-200/80 shadow-2xs p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div class="flex items-center gap-1.5">
             <button type="button" id="tabBtn-specialty" onclick="switchClassificationTab('specialty')"
-                    class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] {% if active_classification_tab == 'specialty' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50{% endif %}">
+                    class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] {% if active_classification_tab == 'specialty' %}bg-brand-500 text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50{% endif %}">
                 <span class="material-symbols-outlined text-base">medical_information</span>
                 <span>التخصصات</span>
                 <span class="px-1.5 py-0.5 rounded-md text-[10px] font-mono {% if active_classification_tab == 'specialty' %}bg-white/20 text-white{% else %}bg-slate-100 text-slate-600{% endif %}">{{ active_specialties_count }}/{{ total_specialties_count }}</span>
             </button>
             <button type="button" id="tabBtn-account_type" onclick="switchClassificationTab('account_type')"
-                    class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] {% if active_classification_tab == 'account_type' %}bg-[#27bebe] text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50{% endif %}">
+                    class="flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] {% if active_classification_tab == 'account_type' %}bg-brand-500 text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50{% endif %}">
                 <span class="material-symbols-outlined text-base">storefront</span>
                 <span>أنواع الحسابات</span>
                 <span class="px-1.5 py-0.5 rounded-md text-[10px] font-mono {% if active_classification_tab == 'account_type' %}bg-white/20 text-white{% else %}bg-slate-100 text-slate-600{% endif %}">{{ active_account_types_count }}/{{ total_account_types_count }}</span>
@@ -46,7 +46,7 @@
             <span class="material-symbols-outlined text-base text-slate-400 absolute start-3 top-2.5 pointer-events-none">search</span>
             <input type="text" id="classificationSearchInput" oninput="filterClassificationCards(this.value)"
                    placeholder="بحث بالاسم..."
-                   class="w-full ps-9 pe-3 py-2 min-h-[40px] bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white">
+                   class="w-full ps-9 pe-3 py-2 min-h-[40px] bg-slate-50 border border-slate-200 rounded-xl text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
         </div>
     </div>
 
@@ -91,7 +91,7 @@
                         {% csrf_token %}
                         <input type="hidden" name="direction" value="up">
                         <button type="submit" {% if forloop.first %}disabled{% endif %}
-                                class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأعلى">
+                                class="p-1.5 rounded-lg text-slate-500 hover:text-brand-500 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأعلى">
                             <span class="material-symbols-outlined text-lg">arrow_upward</span>
                         </button>
                     </form>
@@ -99,7 +99,7 @@
                         {% csrf_token %}
                         <input type="hidden" name="direction" value="down">
                         <button type="submit" {% if forloop.last %}disabled{% endif %}
-                                class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأسفل">
+                                class="p-1.5 rounded-lg text-slate-500 hover:text-brand-500 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأسفل">
                             <span class="material-symbols-outlined text-lg">arrow_downward</span>
                         </button>
                     </form>
@@ -112,7 +112,7 @@
                         </button>
                     </form>
                     <button type="button" onclick="openEditClassificationModal('specialty', {{ item.id }})"
-                            class="p-1.5 rounded-lg text-slate-600 hover:text-[#27bebe] hover:bg-teal-50 min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تعديل / إعادة تسمية">
+                            class="p-1.5 rounded-lg text-slate-600 hover:text-brand-500 hover:bg-teal-50 min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تعديل / إعادة تسمية">
                         <span class="material-symbols-outlined text-lg">edit</span>
                     </button>
                     {% if item.total_refs > 0 %}
@@ -186,7 +186,7 @@
                         {% csrf_token %}
                         <input type="hidden" name="direction" value="up">
                         <button type="submit" {% if forloop.first %}disabled{% endif %}
-                                class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأعلى">
+                                class="p-1.5 rounded-lg text-slate-500 hover:text-brand-500 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأعلى">
                             <span class="material-symbols-outlined text-lg">arrow_upward</span>
                         </button>
                     </form>
@@ -194,7 +194,7 @@
                         {% csrf_token %}
                         <input type="hidden" name="direction" value="down">
                         <button type="submit" {% if forloop.last %}disabled{% endif %}
-                                class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأسفل">
+                                class="p-1.5 rounded-lg text-slate-500 hover:text-brand-500 hover:bg-slate-100 disabled:opacity-30 disabled:cursor-not-allowed min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تحريك لأسفل">
                             <span class="material-symbols-outlined text-lg">arrow_downward</span>
                         </button>
                     </form>
@@ -207,7 +207,7 @@
                         </button>
                     </form>
                     <button type="button" onclick="openEditClassificationModal('account_type', {{ item.id }})"
-                            class="p-1.5 rounded-lg text-slate-600 hover:text-[#27bebe] hover:bg-teal-50 min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تعديل / إعادة تسمية">
+                            class="p-1.5 rounded-lg text-slate-600 hover:text-brand-500 hover:bg-teal-50 min-w-[38px] min-h-[38px] inline-flex items-center justify-center" title="تعديل / إعادة تسمية">
                         <span class="material-symbols-outlined text-lg">edit</span>
                     </button>
                     {% if item.total_refs > 0 %}
@@ -252,7 +252,7 @@
             <div>
                 <label for="clsNameInput" class="block text-xs font-bold text-slate-700 mb-1">الاسم المعتمد <span class="text-rose-500">*</span></label>
                 <input type="text" name="name" id="clsNameInput" required dir="ltr" placeholder="e.g. Clinic, Pediatrics"
-                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white">
+                       class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
             </div>
 
             <div id="renameImpactNotice" class="hidden rounded-xl bg-amber-50 border border-amber-200 px-3 py-2.5 text-[11px] text-amber-900 flex items-start gap-2">
@@ -264,24 +264,24 @@
                 <div class="sm:col-span-2">
                     <label for="clsNameArInput" class="block text-xs font-bold text-slate-700 mb-1">الاسم بالعربية (اختياري)</label>
                     <input type="text" name="display_name_ar" id="clsNameArInput" placeholder="مثال: عيادة، أطفال"
-                           class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white">
+                           class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
                 </div>
                 <div>
                     <label for="clsOrderInput" class="block text-xs font-bold text-slate-700 mb-1">الترتيب</label>
                     <input type="number" name="display_order" id="clsOrderInput" min="1" value="1"
-                           class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white">
+                           class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm text-slate-900 font-mono focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
                 </div>
             </div>
 
             <label class="inline-flex items-center gap-2.5 cursor-pointer select-none">
                 <input type="checkbox" name="is_active" id="clsActiveInput" checked
-                       class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                       class="w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500">
                 <span class="text-xs font-bold text-slate-700">مفعل (متاح للاختيار في النماذج والفلاتر)</span>
             </label>
 
             <div class="pt-3 flex items-center justify-end gap-2 border-t border-slate-100 sticky bottom-0 bg-white">
                 <button type="button" onclick="closeClassificationModal()" class="px-4 py-2 text-slate-600 hover:text-slate-800 text-xs font-bold rounded-xl min-h-[40px]">إلغاء</button>
-                <button type="submit" class="px-6 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">حفظ</button>
+                <button type="submit" class="px-6 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">حفظ</button>
             </div>
         </form>
     </div>
@@ -309,7 +309,7 @@
             const active = (k === tab);
             panel.classList.toggle('hidden', !active);
             btn.className = active
-                ? 'flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] bg-[#27bebe] text-white shadow-xs'
+                ? 'flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] bg-brand-500 text-white shadow-xs'
                 : 'flex-1 sm:flex-initial inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] text-slate-600 hover:bg-slate-50';
         });
         document.getElementById('addBtnLabel').textContent = tab === 'account_type' ? 'إضافة نوع حساب' : 'إضافة تخصص';

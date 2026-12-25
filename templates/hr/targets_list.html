@@ -99,7 +99,7 @@
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-3.5">
       <div class="text-[11px] text-slate-500">إجمالي الحوافز المستحقة</div>
-      <div class="text-lg font-extrabold text-indigo-700 mt-0.5 font-mono" dir="ltr">{{ calc.total_eligible_incentive|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+      <div class="text-lg font-extrabold text-indigo-700 mt-0.5 font-mono" dir="ltr">{{ calc.total_eligible_incentive|floatformat:2 }} <span class="text-xs font-sans font-normal">{{ currency_symbol }}</span></div>
     </div>
   </div>
 
@@ -162,7 +162,7 @@
                 {{ r.achievement_pct|floatformat:1 }}%
               </span>
             </td>
-            <td class="p-3 font-mono font-extrabold text-indigo-700" dir="ltr">{{ r.incentive_amount|floatformat:2 }} ج.م</td>
+            <td class="p-3 font-mono font-extrabold text-indigo-700" dir="ltr">{{ r.incentive_amount|floatformat:2 }} {{ currency_symbol }}</td>
             <td class="p-3">
               {% if r.already_awarded %}
               <span class="px-2 py-0.5 rounded-full text-[11px] font-bold bg-blue-100 text-blue-800">تم الإدراج سابقاً</span>
@@ -262,7 +262,7 @@
             <td class="p-2.5 font-bold text-slate-800">{{ aw.employee.full_name }}</td>
             <td class="p-2.5 font-mono text-slate-500">{{ aw.period_start|date:"Y-m-d" }} ← {{ aw.period_end|date:"Y-m-d" }}</td>
             <td class="p-2.5 font-mono">{{ aw.payroll_year }}-{{ aw.payroll_month|stringformat:"02d" }}</td>
-            <td class="p-2.5 font-mono font-extrabold text-emerald-700" dir="ltr">{{ aw.incentive_amount|floatformat:2 }} ج.م</td>
+            <td class="p-2.5 font-mono font-extrabold text-emerald-700" dir="ltr">{{ aw.incentive_amount|floatformat:2 }} {{ currency_symbol }}</td>
             <td class="p-2.5">{{ aw.get_status_display }}</td>
             {% if can_apply_payroll %}
             <td class="p-2.5 text-center">

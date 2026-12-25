@@ -16,7 +16,7 @@ Required context:
     <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-xl w-full shadow-2xl border border-slate-100 max-h-[92dvh] flex flex-col overflow-hidden">
         <div class="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
             <div class="flex items-center gap-2 min-w-0">
-                <div class="w-8 h-8 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+                <div class="w-8 h-8 rounded-xl bg-teal-50 text-brand-500 flex items-center justify-center shrink-0">
                     <span class="material-symbols-outlined text-lg">add_location_alt</span>
                 </div>
                 <div class="min-w-0">
@@ -39,13 +39,13 @@ Required context:
             <div class="p-3 rounded-xl bg-teal-50/70 border border-teal-200/80 flex flex-wrap items-center justify-between gap-2">
                 <div class="min-w-0">
                     <div class="text-xs font-bold text-teal-900 flex items-center gap-1.5">
-                        <span class="material-symbols-outlined text-base text-[#27bebe]">my_location</span>
+                        <span class="material-symbols-outlined text-base text-brand-500">my_location</span>
                         <span>تحديد الموقع الحالي (GPS)</span>
                     </div>
                     <p id="visitAddAddressGpsStatus" class="text-[11px] text-teal-700 mt-0.5">اضغط لالتقاط إحداثيات موقعك الحالي وتعيينها على الخريطة.</p>
                 </div>
                 <button type="button" id="visitAddAddressCaptureGpsBtn"
-                        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold shadow-xs transition-colors min-h-[38px] shrink-0">
+                        class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold shadow-xs transition-colors min-h-[38px] shrink-0">
                     <span class="material-symbols-outlined text-base">gps_fixed</span>
                     <span>التقاط موقعي الحالي</span>
                 </button>
@@ -54,14 +54,14 @@ Required context:
             <div>
                 <label for="visitAddAddrTitleInput" class="block font-bold text-slate-700 mb-1">اسم العنوان / الفرع</label>
                 <input type="text" name="title" id="visitAddAddrTitleInput" placeholder="مثال: العنوان الرئيسي / العيادة / الصيدلية..."
-                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-brand-500 min-h-[40px]">
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                     <label for="visitAddAddrAreaSelect" class="block font-bold text-slate-700 mb-1">المحافظة / المنطقة</label>
                     <select name="area_id" id="visitAddAddrAreaSelect" data-smart-select="true"
-                            class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                            class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-brand-500 min-h-[40px]">
                         <option value="">اختر المحافظة...</option>
                         {% for g in contact_address_governorates %}
                         <option value="{{ g.id }}">{{ g.name }}</option>
@@ -71,7 +71,7 @@ Required context:
                 <div>
                     <label for="visitAddAddrBrickSelect" class="block font-bold text-slate-700 mb-1">الخط الجغرافي (Brick)</label>
                     <select name="brick_id" id="visitAddAddrBrickSelect" data-smart-select="true" disabled
-                            class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] disabled:opacity-60 min-h-[40px]">
+                            class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-brand-500 disabled:opacity-60 min-h-[40px]">
                         <option value="">اختر المحافظة أولاً...</option>
                     </select>
                 </div>
@@ -80,12 +80,12 @@ Required context:
             <div>
                 <label for="visitAddAddrStreetInput" class="block font-bold text-slate-700 mb-1">العنوان التفصيلي</label>
                 <input type="text" name="street_address" id="visitAddAddrStreetInput" placeholder="الشارع، رقم المبنى، الدور، أقرب معلم..."
-                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-brand-500 min-h-[40px]">
             </div>
 
             <label class="inline-flex items-center gap-2 cursor-pointer select-none">
                 <input type="checkbox" name="is_main" id="visitAddAddrIsMainCheckbox" value="1" checked
-                       class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                       class="w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500">
                 <span class="font-bold text-slate-700">تعيين كعنوان رئيسي للحساب</span>
             </label>
 
@@ -98,7 +98,7 @@ Required context:
                 <button type="button" onclick="window.ERPVisitAddAddressModal && window.ERPVisitAddAddressModal.close()"
                         class="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 rounded-xl min-h-[40px]">إلغاء</button>
                 <button type="submit" id="visitAddAddressSubmitBtn"
-                        class="px-5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px]">
+                        class="px-5 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px]">
                     <span class="material-symbols-outlined text-base">check</span>
                     <span id="visitAddAddressSubmitLabel">حفظ العنوان ومتابعة الزيارة</span>
                 </button>

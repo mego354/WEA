@@ -17,10 +17,10 @@
   </div>
 
   <div class="erp-stat-grid">
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">رصيد سابق (افتتاحي)</span><span class="erp-stat-value font-bold" dir="ltr">{{ stmt.opening_balance|floatformat:2 }} ج.م</span></div>
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي الفواتير (دائن)</span><span class="erp-stat-value font-bold text-rose-600" dir="ltr">{{ stmt.total_credit|floatformat:2 }} ج.م</span></div>
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي السداد والمرتجع (مدين)</span><span class="erp-stat-value font-bold text-emerald-700" dir="ltr">{{ stmt.total_debit|floatformat:2 }} ج.م</span></div>
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">الرصيد الحالي للمورد</span><span class="erp-stat-value font-extrabold text-brand-700" dir="ltr">{{ stmt.current_balance|floatformat:2 }} ج.م</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">رصيد سابق (افتتاحي)</span><span class="erp-stat-value font-bold" dir="ltr">{{ stmt.opening_balance|floatformat:2 }} {{ currency_symbol }}</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي الفواتير (دائن)</span><span class="erp-stat-value font-bold text-rose-600" dir="ltr">{{ stmt.total_credit|floatformat:2 }} {{ currency_symbol }}</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي السداد والمرتجع (مدين)</span><span class="erp-stat-value font-bold text-emerald-700" dir="ltr">{{ stmt.total_debit|floatformat:2 }} {{ currency_symbol }}</span></div>
+    <div class="erp-stat-card"><span class="text-xs text-slate-500">الرصيد الحالي للمورد</span><span class="erp-stat-value font-extrabold text-brand-700" dir="ltr">{{ stmt.current_balance|floatformat:2 }} {{ currency_symbol }}</span></div>
   </div>
 
   <!-- Compact Toolbar + Unified Filter Drawer Trigger -->
@@ -82,7 +82,7 @@
           <th class="p-3 font-bold">البيان</th>
           <th class="p-3 font-bold">حركة دائن (فواتير)</th>
           <th class="p-3 font-bold">حركة مدين (سداد/مرتجع)</th>
-          <th class="p-3 font-bold">الرصيد المتحرك (ج.م)</th>
+          <th class="p-3 font-bold">الرصيد المتحرك ({{ currency_symbol }})</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-slate-100">

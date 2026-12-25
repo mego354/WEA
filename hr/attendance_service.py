@@ -1,4 +1,5 @@
 import math
+from master_data.formatting import get_currency_symbol as _curr
 from datetime import date, datetime, timedelta
 from typing import Dict, Optional, Tuple
 
@@ -438,7 +439,7 @@ class AttendanceService:
                             if expected_penalty_preview['is_warning']:
                                 pen_txt = f" — قاعدة الجزاء: إنذار ({expected_penalty_preview['rule_name']})."
                             else:
-                                pen_txt = f" — الجزاء التلقائي المتوقع: {expected_penalty_preview['amount']:,.2f} ج.م ({expected_penalty_preview['rule_name']})."
+                                pen_txt = f" — الجزاء التلقائي المتوقع: {expected_penalty_preview['amount']:,.2f} {_curr()} ({expected_penalty_preview['rule_name']})."
                         reason_ar = (
                             f"انتهت فترة السماح ({grace_str}) — لا يزال التسجيل متاحاً طوال الوردية حتى {end_str} "
                             f"وسيُسجَّل حضورك كـ (متأخر {expected_late_minutes} دقيقة){pen_txt}"

@@ -792,11 +792,18 @@ def branding_settings_view(request):
             messages.error(request, msg)
             form_values = {
                 'company_name': request.POST.get('company_name', ''),
+                'short_name': request.POST.get('short_name', ''),
+                'tagline': request.POST.get('tagline', ''),
                 'commercial_registry': request.POST.get('commercial_registry', ''),
                 'tax_id': request.POST.get('tax_id', ''),
                 'phone': request.POST.get('phone', ''),
                 'address': request.POST.get('address', ''),
                 'email': request.POST.get('email', ''),
+                'currency': request.POST.get('currency', ''),
+                'currency_symbol': request.POST.get('currency_symbol', ''),
+                'primary_color': request.POST.get('primary_color', ''),
+                'export_prefix': request.POST.get('export_prefix', ''),
+                'login_domain_suffix': request.POST.get('login_domain_suffix', ''),
                 'default_branch_id': request.POST.get('default_branch_id', ''),
                 'default_branch_address': request.POST.get('default_branch_address', ''),
                 'default_branch_lat': request.POST.get('default_branch_lat', ''),

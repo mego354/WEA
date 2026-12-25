@@ -27,6 +27,7 @@ Every source is independently gated by its module RBAC permission + `ScopeResolu
 """
 
 from datetime import date, datetime, time, timedelta
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal
 
 from django.core.paginator import Paginator
@@ -78,7 +79,7 @@ EXPORT_TABLE_COLUMNS = [
     {'header': 'المسؤول', 'key': 'responsible', 'col_code': 'responsible', 'width': 16, 'pdf_weight': 1.2, 'required': False, 'align': 'right'},
     {'header': 'الخزنة / الطريقة', 'key': 'vault_or_method', 'col_code': 'vault', 'width': 16, 'pdf_weight': 1.2, 'required': False, 'align': 'right'},
     {'header': 'الحالة', 'key': 'status_label', 'col_code': 'status', 'width': 14, 'pdf_weight': 1.0, 'required': False, 'align': 'center'},
-    {'header': 'المبلغ (ج.م)', 'key': 'amount', 'col_code': 'amount', 'width': 15, 'pdf_weight': 1.2, 'required': True, 'align': 'center', 'format': 'money'},
+    {'header': 'المبلغ', 'key': 'amount', 'col_code': 'amount', 'width': 15, 'pdf_weight': 1.2, 'required': True, 'align': 'center', 'format': 'money'},
 ]
 
 
@@ -1274,7 +1275,7 @@ class FinancialDashboardService:
                 'code': 'payroll_salary_overlap',
                 'tone': 'amber',
                 'title': 'تنبيه تداخل محتمل بين صرف المرتبات وسندات مصروفات الرواتب',
-                'detail': f"تم تسجيل صرف مرتبات ({cash_out_payroll:,.2f} ج.م) وسندات مصروفات رواتب ({salary_voucher_overlap_total:,.2f} ج.م) في نفس الفترة — يرجى المراجعة لتجنب الازدواج.",
+                'detail': f"تم تسجيل صرف مرتبات ({cash_out_payroll:,.2f} {_curr()}) وسندات مصروفات رواتب ({salary_voucher_overlap_total:,.2f} {_curr()}) في نفس الفترة — يرجى المراجعة لتجنب الازدواج.",
                 'url': _safe_url('accounting_expenses_list', qs_str=f"start_date={sd.isoformat()}&end_date={ed.isoformat()}&status=posted&payment_mode=paid_vault"),
                 'url_label': 'مراجعة سندات المصروفات',
             })
@@ -1283,7 +1284,7 @@ class FinancialDashboardService:
                 'code': 'pending_expenses',
                 'tone': 'sky',
                 'title': f"سندات مصروفات بانتظار الاعتماد ({pending_expenses_count})",
-                'detail': f"إجمالي {pending_expenses_total:,.2f} ج.م غير مدرجة في التدفقات النقدية الخارجة حتى اعتمادها.",
+                'detail': f"إجمالي {pending_expenses_total:,.2f} {_curr()} غير مدرجة في التدفقات النقدية الخارجة حتى اعتمادها.",
                 'url': _safe_url('accounting_expenses_list', qs_str=f"start_date={sd.isoformat()}&end_date={ed.isoformat()}&status=pending_approval"),
                 'url_label': 'مراجعة واعتماد المصروفات',
             })
@@ -1534,7 +1535,10 @@ class FinancialDashboardService:
             'kind': 'table',
             'title': 'سجل الحركات المالية الموحد',
             'sheet_title': 'الحركات المالية الموحدة',
-            'columns': EXPORT_TABLE_COLUMNS,
+            'columns': [
+                {**c, 'header': f"المبلغ ({_curr()})"} if c.get('key') == 'amount' else c
+                for c in EXPORT_TABLE_COLUMNS
+            ],
             'rows': rows,
             'summary_row': summary_row,
         })
@@ -1571,7 +1575,7 @@ class FinancialDashboardService:
                 'columns': [
                     {'key': 'name', 'header': 'فئة المصروف', 'align': 'right', 'width': 26},
                     {'key': 'count', 'header': 'عدد السندات', 'align': 'center', 'width': 14},
-                    {'key': 'amount', 'header': 'الإجمالي (ج.م)', 'format': 'money', 'align': 'right', 'width': 18},
+                    {'key': 'amount', 'header': f'الإجمالي ({_curr()})', 'format': 'money', 'align': 'right', 'width': 18},
                     {'key': 'pct', 'header': 'النسبة %', 'align': 'center', 'width': 12},
                 ],
                 'rows': data['expense_category_rows'],
@@ -1583,12 +1587,13 @@ class FinancialDashboardService:
                 },
             })
 
+        from master_data.formatting import get_export_prefix
         payload = {
             'title': 'تقرير لوحة المعلومات المالية الموحدة',
             'subtitle': 'الفصل المحاسبي الكامل بين التدفقات النقدية الفعلية والاستحقاقات غير النقدية والمؤشرات التعاقدية',
             'period_label': f"{f['start_date'].isoformat()} ← {f['end_date'].isoformat()}",
             'filter_summary': filter_summary,
-            'filename_prefix': 'WEA_Unified_Financials',
+            'filename_prefix': f'{get_export_prefix()}_Unified_Financials',
             'sections': sections,
         }
         if selected_col_keys:

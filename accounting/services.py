@@ -1,4 +1,5 @@
 from datetime import date
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal, ROUND_HALF_UP
 
 from django.core.exceptions import ValidationError
@@ -88,7 +89,7 @@ class ExpenseService:
                 and has_explicit_role_permission(user, cls.VAULT_BALANCE_EXCEEDING_PERM)
             ):
                 raise ValidationError(
-                    f"رصيد الخزنة ({vault_locked.name}: {vault_locked.current_balance:,.2f} ج.م) لا يكفي لصرف المصروف ({amount:,.2f} ج.م)."
+                    f"رصيد الخزنة ({vault_locked.name}: {vault_locked.current_balance:,.2f} {_curr()}) لا يكفي لصرف المصروف ({amount:,.2f} {_curr()})."
                 )
         return vault_balance_exceeded
 
@@ -210,7 +211,7 @@ class ExpenseService:
                     'supplier': supplier.name if supplier else '',
                     'customer': customer.name if customer else '',
                 },
-                description=f"تسجيل مصروف {voucher.voucher_number} بانتظار الاعتماد بقيمة {amount:,.2f} ج.م",
+                description=f"تسجيل مصروف {voucher.voucher_number} بانتظار الاعتماد بقيمة {amount:,.2f} {_curr()}",
                 request=request,
             )
             _emit_accounting_notification(
@@ -218,7 +219,7 @@ class ExpenseService:
                 voucher,
                 user,
                 title=f"سند مصروف بانتظار الاعتماد ({voucher.voucher_number})",
-                body=f"سند مصروف ({expense_type.name}) بقيمة {amount:,.2f} ج.م بانتظار الاعتماد.",
+                body=f"سند مصروف ({expense_type.name}) بقيمة {amount:,.2f} {_curr()} بانتظار الاعتماد.",
             )
         return voucher
 
@@ -310,10 +311,10 @@ class ExpenseService:
         voucher.approved_at = timezone.now()
         voucher.save(update_fields=['vault_transaction', 'journal_entry', 'status', 'approved_by', 'approved_at', 'updated_at'])
 
-        audit_desc = f"ترحيل سند مصروف {voucher.voucher_number} بقيمة {voucher.amount:,.2f} ج.م"
+        audit_desc = f"ترحيل سند مصروف {voucher.voucher_number} بقيمة {voucher.amount:,.2f} {_curr()}"
         if vault_balance_exceeded and prev_bal is not None and new_vault_bal is not None:
             audit_desc += (
-                f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_bal:,.2f} إلى {new_vault_bal:,.2f} ج.م]"
+                f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_bal:,.2f} إلى {new_vault_bal:,.2f} {_curr()}]"
             )
         audit_new_values = {
             'amount': str(voucher.amount),
@@ -342,7 +343,7 @@ class ExpenseService:
             voucher,
             user,
             title=f"ترحيل سند مصروف ({voucher.voucher_number})",
-            body=f"تم ترحيل سند مصروف ({voucher.expense_type.name}) بقيمة {voucher.amount:,.2f} ج.م.",
+            body=f"تم ترحيل سند مصروف ({voucher.expense_type.name}) بقيمة {voucher.amount:,.2f} {_curr()}.",
         )
         return voucher
 
@@ -493,7 +494,7 @@ class ExpenseService:
         if threshold > Decimal('0.00') and voucher.amount > threshold and not can_approve:
             if was_posted:
                 raise ValidationError(
-                    f"لا يمكن تعديل سند مصروف مرحّل لتتجاوز قيمته حد الاعتماد ({threshold:,.2f} ج.م) بدون صلاحية اعتماد المصروفات."
+                    f"لا يمكن تعديل سند مصروف مرحّل لتتجاوز قيمته حد الاعتماد ({threshold:,.2f} {_curr()}) بدون صلاحية اعتماد المصروفات."
                 )
             voucher.status = 'pending_approval'
 
@@ -554,7 +555,7 @@ class ExpenseService:
                     running_balance=new_vault.current_balance,
                     reference_type='expense_voucher_edit',
                     reference_id=voucher.pk,
-                    description=f"تعديل زيادة سند مصروف {voucher.voucher_number} ({old_amount:,.2f} -> {voucher.amount:,.2f} ج.م)",
+                    description=f"تعديل زيادة سند مصروف {voucher.voucher_number} ({old_amount:,.2f} -> {voucher.amount:,.2f} {_curr()})",
                     created_by=user,
                 )
             elif amount_delta < Decimal('0.00'):
@@ -569,7 +570,7 @@ class ExpenseService:
                     running_balance=new_vault.current_balance,
                     reference_type='expense_voucher_edit',
                     reference_id=voucher.pk,
-                    description=f"تعديل تخفيض سند مصروف {voucher.voucher_number} ({old_amount:,.2f} -> {voucher.amount:,.2f} ج.م)",
+                    description=f"تعديل تخفيض سند مصروف {voucher.voucher_number} ({old_amount:,.2f} -> {voucher.amount:,.2f} {_curr()})",
                     created_by=user,
                 )
             new_vault_bal = new_vault.current_balance
@@ -683,10 +684,10 @@ class ExpenseService:
 
         voucher.save()
 
-        audit_desc = f"تعديل سند مصروف مرحّل {voucher.voucher_number} ({old_amount:,.2f} -> {voucher.amount:,.2f} ج.م)"
+        audit_desc = f"تعديل سند مصروف مرحّل {voucher.voucher_number} ({old_amount:,.2f} -> {voucher.amount:,.2f} {_curr()})"
         if vault_balance_exceeded and prev_vault_bal is not None and new_vault_bal is not None:
             audit_desc += (
-                f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_vault_bal:,.2f} إلى {new_vault_bal:,.2f} ج.م]"
+                f" [تجاوز رصيد الخزنة بصلاحية معتمدة — الرصيد من {prev_vault_bal:,.2f} إلى {new_vault_bal:,.2f} {_curr()}]"
             )
         audit_new_vals = {
             'status': voucher.status,
@@ -822,7 +823,7 @@ class ExpenseService:
             record_name=voucher.voucher_number,
             reason=reason,
             new_values={'status': 'reversed', 'amount': str(voucher.amount)},
-            description=f"عكس سند مصروف {voucher.voucher_number} بقيمة {voucher.amount:,.2f} ج.م",
+            description=f"عكس سند مصروف {voucher.voucher_number} بقيمة {voucher.amount:,.2f} {_curr()}",
             request=request,
         )
         _emit_accounting_notification(
@@ -830,7 +831,7 @@ class ExpenseService:
             voucher,
             user,
             title=f"عكس سند مصروف ({voucher.voucher_number})",
-            body=f"تم عكس سند مصروف ({voucher.expense_type.name}) بقيمة {voucher.amount:,.2f} ج.م.",
+            body=f"تم عكس سند مصروف ({voucher.expense_type.name}) بقيمة {voucher.amount:,.2f} {_curr()}.",
         )
         return voucher
 
@@ -859,7 +860,7 @@ class ExpenseService:
             record_id=v_pk,
             record_name=v_num,
             previous_values={'status': 'reversed', 'amount': str(v_amt), 'expense_type': et_name},
-            description=f"حذف سند مصروف معكوس ({v_num}) بقيمة {v_amt:,.2f} ج.م",
+            description=f"حذف سند مصروف معكوس ({v_num}) بقيمة {v_amt:,.2f} {_curr()}",
             request=request,
         )
         return v_num
@@ -955,7 +956,7 @@ class RevenueService:
             record_id=voucher.pk,
             record_name=voucher.voucher_number,
             new_values={'amount': str(voucher.amount), 'gl_account': voucher.gl_account.code, 'journal': je.entry_number},
-            description=f"ترحيل سند إيراد آخر {voucher.voucher_number} بقيمة {voucher.amount:,.2f} ج.م",
+            description=f"ترحيل سند إيراد آخر {voucher.voucher_number} بقيمة {voucher.amount:,.2f} {_curr()}",
             request=request,
         )
         return voucher
@@ -1135,7 +1136,7 @@ class VendorBillService:
             record_id=bill.pk,
             record_name=bill.bill_number,
             new_values={'supplier_id': supplier.pk, 'amount': str(amount), 'gl_account': target_gl.code, 'journal': je.entry_number},
-            description=f"ترحيل فاتورة خدمات مورد {bill.bill_number} ({supplier.name}) بقيمة {amount:,.2f} ج.م",
+            description=f"ترحيل فاتورة خدمات مورد {bill.bill_number} ({supplier.name}) بقيمة {amount:,.2f} {_curr()}",
             request=request,
         )
         _emit_accounting_notification(
@@ -1143,7 +1144,7 @@ class VendorBillService:
             bill,
             user,
             title=f"ترحيل فاتورة خدمات مورد ({bill.bill_number})",
-            body=f"تم ترحيل فاتورة خدمات المورد ({supplier.name}) بقيمة {amount:,.2f} ج.م.",
+            body=f"تم ترحيل فاتورة خدمات المورد ({supplier.name}) بقيمة {amount:,.2f} {_curr()}.",
         )
         return bill
 

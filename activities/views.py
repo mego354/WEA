@@ -1,4 +1,5 @@
 import datetime
+from master_data.formatting import get_currency_symbol as _curr
 import json
 import mimetypes
 from decimal import Decimal
@@ -261,14 +262,14 @@ def agreements_list(request):
         try:
             amt_min_val = Decimal(amount_min)
             qs = qs.filter(amount__gte=amt_min_val)
-            active_filters.append({'label': 'الحد الأدنى للمبلغ', 'value': f'{amt_min_val:,.2f} ج.م', 'param': 'amount_min'})
+            active_filters.append({'label': 'الحد الأدنى للمبلغ', 'value': f'{amt_min_val:,.2f} {_curr()}', 'param': 'amount_min'})
         except Exception:
             amount_min = ''
     if amount_max:
         try:
             amt_max_val = Decimal(amount_max)
             qs = qs.filter(amount__lte=amt_max_val)
-            active_filters.append({'label': 'الحد الأقصى للمبلغ', 'value': f'{amt_max_val:,.2f} ج.م', 'param': 'amount_max'})
+            active_filters.append({'label': 'الحد الأقصى للمبلغ', 'value': f'{amt_max_val:,.2f} {_curr()}', 'param': 'amount_max'})
         except Exception:
             amount_max = ''
 
@@ -344,7 +345,7 @@ def agreements_list(request):
                 changes=[
                     {'field': 'العنوان', 'old': '-', 'new': agreement.title},
                     {'field': 'العميل', 'old': '-', 'new': agreement.customer.name},
-                    {'field': 'المبلغ', 'old': '-', 'new': f"{agreement.amount} ج.م"},
+                    {'field': 'المبلغ', 'old': '-', 'new': f"{agreement.amount} {_curr()}"},
                     {'field': 'الحالة', 'old': '-', 'new': agreement.status_display_ar},
                 ],
                 ip_address=request.META.get('REMOTE_ADDR'),
@@ -618,7 +619,7 @@ def agreement_create(request):
                 changes=[
                     {'field': 'العنوان', 'old': '-', 'new': agreement.title},
                     {'field': 'العميل', 'old': '-', 'new': agreement.customer.name},
-                    {'field': 'المبلغ', 'old': '-', 'new': f"{agreement.amount} ج.م"},
+                    {'field': 'المبلغ', 'old': '-', 'new': f"{agreement.amount} {_curr()}"},
                     {'field': 'الحالة', 'old': '-', 'new': agreement.status_display_ar},
                 ],
                 ip_address=request.META.get('REMOTE_ADDR'),
@@ -952,7 +953,7 @@ def agreements_export(request):
         {'header': 'كود العميل', 'key': lambda a: a.customer.code if a.customer else '', 'width': 16, 'align': 'center'},
         {'header': 'العنوان', 'key': 'title', 'width': 28, 'align': 'right'},
         {'header': 'النوع', 'key': lambda a: a.type.name if a.type else '', 'width': 18, 'align': 'center'},
-        {'header': 'المبلغ (ج.م)', 'key': lambda a: float(a.amount or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
+        {'header': f'المبلغ ({_curr()})', 'key': lambda a: float(a.amount or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'التاريخ', 'key': lambda a: a.date.strftime('%Y-%m-%d') if a.date else '', 'width': 16, 'align': 'center'},
         {'header': 'المنشئ', 'key': lambda a: a.created_by.get_full_name() or a.created_by.username if a.created_by else '', 'width': 22, 'align': 'right'},
         {'header': 'الحالة', 'key': lambda a: a.status_display_ar, 'width': 16, 'align': 'center'},

@@ -312,19 +312,19 @@
           </select>
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">الراتب الأساسي (ج.م) <span class="text-rose-500">*</span></label>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الراتب الأساسي ({{ currency_symbol }}) <span class="text-rose-500">*</span></label>
           <input type="number" step="0.01" min="0" name="default_basic_salary" value="{{ obj.default_basic_salary|unlocalize|default:'' }}" required dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">البدلات الافتراضية (ج.م)</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">البدلات الافتراضية ({{ currency_symbol }})</label>
           <input type="number" step="0.01" min="0" name="default_allowances" value="{{ obj.default_allowances|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">خصم الموبايل الافتراضي (ج.م)</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">خصم الموبايل الافتراضي ({{ currency_symbol }})</label>
           <input type="number" step="0.01" min="0" name="default_mobile_deduction" value="{{ obj.default_mobile_deduction|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">خصم التأمينات الافتراضي (ج.م)</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">خصم التأمينات الافتراضي ({{ currency_symbol }})</label>
           <input type="number" step="0.01" min="0" name="default_insurance_deduction" value="{{ obj.default_insurance_deduction|unlocalize|default:'0' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
         </div>
       </div>
@@ -436,11 +436,11 @@
           </select>
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">القيمة (مبلغ / نسبة يوم / ج.م لكل دقيقة أو ساعة)</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">القيمة (مبلغ / نسبة يوم / {{ currency_symbol }} لكل دقيقة أو ساعة)</label>
           <input type="number" step="0.01" min="0" name="value" value="{% if form_data %}{{ form_data.value|default:'0' }}{% else %}{{ obj.value|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono font-bold">
         </div>
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى لمبلغ القاعدة (ج.م — اختياري)</label>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">الحد الأقصى لمبلغ القاعدة ({{ currency_symbol }} — اختياري)</label>
           <input type="number" step="0.01" min="0" name="max_amount" value="{% if form_data %}{{ form_data.max_amount|default:'' }}{% else %}{{ obj.max_amount|unlocalize|default:'' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-mono">
         </div>
         <div>

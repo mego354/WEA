@@ -1,4 +1,5 @@
 import json
+from master_data.formatting import get_currency_symbol as _curr
 from datetime import date, datetime
 from decimal import Decimal
 
@@ -262,10 +263,11 @@ def employees_export(request):
         description=f"تصدير دليل الموظفين ({len(rows)} سجل)",
         request=request,
     )
+    from master_data.formatting import get_export_prefix
     return _export_excel_rows(
         headers=headers,
         rows=rows,
-        filename=f"WEA_Employees_{timezone.localdate()}",
+        filename=f"{get_export_prefix()}_Employees_{timezone.localdate()}",
         title="دليل الموظفين",
         user=request.user,
     )
@@ -1628,10 +1630,11 @@ def leaves_export(request):
         description=f"تصدير سجل الإجازات ({len(rows)} سجل)",
         request=request,
     )
+    from master_data.formatting import get_export_prefix
     return _export_excel_rows(
         headers=headers,
         rows=rows,
-        filename=f"WEA_Leaves_{timezone.localdate()}",
+        filename=f"{get_export_prefix()}_Leaves_{timezone.localdate()}",
         title="سجل طلبات الإجازات",
         user=request.user,
     )
@@ -2478,9 +2481,10 @@ def attendance_export(request):
         description=f"تصدير سجل الحضور والانصراف ({len(rows)} سجل)",
         request=request,
     )
+    from master_data.formatting import get_export_prefix
     return _export_excel_rows(
         headers=headers, rows=rows,
-        filename=f"WEA_Attendance_{timezone.localdate()}",
+        filename=f"{get_export_prefix()}_Attendance_{timezone.localdate()}",
         title="سجل الحضور والانصراف",
         user=request.user,
     )
@@ -3166,7 +3170,7 @@ def advance_repay(request, pk):
             adv, vault=vault, amount=amount, actor=request.user,
             payment_date=p_date, notes=request.POST.get('notes', ''), request=request,
         )
-        messages.success(request, f"تم تسجيل سداد نقدي للسلفة {adv.advance_number} بمبلغ {amount:,.2f} ج.م.")
+        messages.success(request, f"تم تسجيل سداد نقدي للسلفة {adv.advance_number} بمبلغ {amount:,.2f} {_curr()}.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return _safe_redirect(request, request.POST.get('next', ''), 'hr_advances_list')
@@ -3675,7 +3679,7 @@ def payroll_disburse_entry(request, entry_id):
             allow_negative_vault_balance=can_exceed_vault,
             request=request,
         )
-        messages.success(request, f"تم صرف راتب {entry.employee.full_name} بمبلغ {amount:,.2f} ج.م.")
+        messages.success(request, f"تم صرف راتب {entry.employee.full_name} بمبلغ {amount:,.2f} {_curr()}.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return redirect('hr_payroll_detail', pk=entry.payroll_run_id)
@@ -3721,7 +3725,7 @@ def payroll_disbursement_reverse(request, disb_id):
     disb = get_object_or_404(scoped_disbs, pk=disb_id)
     try:
         PayrollService.reverse_disbursement(disb, actor=request.user, reason=request.POST.get('reason', ''), request=request)
-        messages.success(request, f"تم عكس سند الصرف بقيمة {disb.amount:,.2f} ج.م بنجاح.")
+        messages.success(request, f"تم عكس سند الصرف بقيمة {disb.amount:,.2f} {_curr()} بنجاح.")
     except ValidationError as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return redirect('hr_payroll_entry_payslip', entry_id=disb.payroll_entry_id)
@@ -3772,10 +3776,11 @@ def payroll_export_excel(request, pk):
         description=f"تصدير كشف المرتبات {run.run_code} ({len(rows)} موظف)",
         request=request,
     )
+    from master_data.formatting import get_export_prefix
     return _export_excel_rows(
         headers=headers,
         rows=rows,
-        filename=f"WEA_Payroll_{run.run_code}",
+        filename=f"{get_export_prefix()}_Payroll_{run.run_code}",
         title=f"كشف المرتبات الشهري - {run.run_code}",
         user=request.user,
     )

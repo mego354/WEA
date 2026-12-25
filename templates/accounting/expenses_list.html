@@ -30,23 +30,23 @@
   <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
     <div class="bg-white rounded-2xl border border-emerald-200/80 p-3.5 flex flex-col justify-between gap-1">
       <span class="font-bold text-slate-600">إجمالي المصروفات المرحّلة (ضمن الفلتر)</span>
-      <span class="font-mono text-lg font-extrabold text-emerald-700" dir="ltr">{{ total_posted|floatformat:2 }} ج.م</span>
+      <span class="font-mono text-lg font-extrabold text-emerald-700" dir="ltr">{{ total_posted|floatformat:2 }} {{ currency_symbol }}</span>
     </div>
     <div class="bg-white rounded-2xl border border-indigo-200/80 p-3.5 flex flex-col justify-between gap-1">
       <span class="font-bold text-slate-600">مصروفات مرتبطة بموردين</span>
-      <span class="font-mono text-base font-extrabold text-indigo-700" dir="ltr">{{ total_posted_supplier|floatformat:2 }} ج.م</span>
+      <span class="font-mono text-base font-extrabold text-indigo-700" dir="ltr">{{ total_posted_supplier|floatformat:2 }} {{ currency_symbol }}</span>
     </div>
     <div class="bg-white rounded-2xl border border-sky-200/80 p-3.5 flex flex-col justify-between gap-1">
       <span class="font-bold text-slate-600">مصروفات مرتبطة بعملاء</span>
-      <span class="font-mono text-base font-extrabold text-sky-700" dir="ltr">{{ total_posted_customer|floatformat:2 }} ج.م</span>
+      <span class="font-mono text-base font-extrabold text-sky-700" dir="ltr">{{ total_posted_customer|floatformat:2 }} {{ currency_symbol }}</span>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200/80 p-3.5 flex flex-col justify-between gap-1">
       <span class="font-bold text-slate-600">مصروفات عامة (بدون جهة)</span>
-      <span class="font-mono text-base font-extrabold text-slate-700" dir="ltr">{{ total_posted_general|floatformat:2 }} ج.م</span>
+      <span class="font-mono text-base font-extrabold text-slate-700" dir="ltr">{{ total_posted_general|floatformat:2 }} {{ currency_symbol }}</span>
     </div>
     <div class="bg-white rounded-2xl border border-amber-200/80 p-3.5 flex flex-col justify-between gap-1">
       <span class="font-bold text-slate-600">بانتظار الاعتماد</span>
-      <span class="font-mono text-lg font-extrabold text-amber-700" dir="ltr">{{ total_pending|floatformat:2 }} ج.م</span>
+      <span class="font-mono text-lg font-extrabold text-amber-700" dir="ltr">{{ total_pending|floatformat:2 }} {{ currency_symbol }}</span>
     </div>
   </div>
 
@@ -227,7 +227,7 @@
       </div>
       <div class="flex items-center justify-between">
         <span class="font-bold text-slate-800">{{ v.expense_type.name }}</span>
-        <span class="font-mono font-extrabold text-slate-900" dir="ltr">{{ v.amount|floatformat:2 }} ج.م</span>
+        <span class="font-mono font-extrabold text-slate-900" dir="ltr">{{ v.amount|floatformat:2 }} {{ currency_symbol }}</span>
       </div>
       <p class="text-slate-600">{{ v.description }}</p>
       {% if v.supplier or v.customer %}

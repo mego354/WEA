@@ -70,7 +70,7 @@ class BrandingDefaultBranchTests(TestCase):
         )
         cls.br_second = CompanyBranch.objects.create(
             code='BR-GIZA', name='فرع الجيزة', area=cls.giza,
-            address='حدائق الأهرام - الجيزة',
+            address='الحي الأول - الجيزة',
             latitude=Decimal('29.979200'), longitude=Decimal('31.096800'),
             gps_tolerance_meters=300, is_active=True,
         )

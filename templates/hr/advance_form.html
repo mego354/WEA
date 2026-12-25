@@ -41,16 +41,16 @@
       {% if is_edit and is_posted_edit %}
       <div class="rounded-xl border border-sky-200 bg-sky-50/70 p-3.5 text-xs text-sky-900 space-y-1">
         <div class="font-extrabold">تعديل سلفة مصروفة / مسددة ({{ adv.get_status_display }})</div>
-        <div>المبلغ الحالي: <strong class="font-mono" dir="ltr">{{ adv.amount|floatformat:2 }} ج.م</strong> &bull; المسدد: <strong class="font-mono" dir="ltr">{{ adv.repaid_amount|floatformat:2 }} ج.م</strong> &bull; المتبقي: <strong class="font-mono" dir="ltr">{{ adv.remaining_amount|floatformat:2 }} ج.م</strong></div>
+        <div>المبلغ الحالي: <strong class="font-mono" dir="ltr">{{ adv.amount|floatformat:2 }} {{ currency_symbol }}</strong> &bull; المسدد: <strong class="font-mono" dir="ltr">{{ adv.repaid_amount|floatformat:2 }} {{ currency_symbol }}</strong> &bull; المتبقي: <strong class="font-mono" dir="ltr">{{ adv.remaining_amount|floatformat:2 }} {{ currency_symbol }}</strong></div>
         <div class="text-[11px] text-sky-800">أي تعديل في قيمة السلفة يتم تسويته آلياً بحركة خزينة وقيد فروق محاسبي مع الحفاظ على الأقساط المسددة مسبقاً.</div>
       </div>
       {% endif %}
 
       <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <div>
-          <label class="block text-xs font-bold text-slate-700 mb-1.5">مبلغ السلفة (ج.م) <span class="text-rose-500">*</span></label>
+          <label class="block text-xs font-bold text-slate-700 mb-1.5">مبلغ السلفة ({{ currency_symbol }}) <span class="text-rose-500">*</span></label>
           <input type="number" step="0.01" min="{% if is_edit and is_repaid_locked %}{{ adv.repaid_amount|unlocalize }}{% else %}1{% endif %}" name="amount" value="{% if adv %}{{ adv.amount|unlocalize }}{% endif %}" required placeholder="0.00" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
-          {% if is_edit and is_repaid_locked %}<p class="text-[11px] text-slate-500 mt-1">الحد الأدنى للمبلغ هو المسدد بالفعل (<span class="font-mono" dir="ltr">{{ adv.repaid_amount|floatformat:2 }}</span> ج.م).</p>{% endif %}
+          {% if is_edit and is_repaid_locked %}<p class="text-[11px] text-slate-500 mt-1">الحد الأدنى للمبلغ هو المسدد بالفعل (<span class="font-mono" dir="ltr">{{ adv.repaid_amount|floatformat:2 }}</span> {{ currency_symbol }}).</p>{% endif %}
         </div>
         <div>
           <label class="block text-xs font-bold text-slate-700 mb-1.5">عدد الأقساط الشهرية <span class="text-rose-500">*</span></label>
@@ -92,7 +92,7 @@
         <label class="block text-xs font-bold text-slate-700 mb-1.5">خزنة الصرف</label>
         <select name="vault" data-smart-select="true" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
           {% for v in vaults %}
-          <option value="{{ v.id }}" {% if adv.vault_id == v.id %}selected{% endif %}>{{ v.name }} ({{ v.current_balance|floatformat:2 }} ج.م)</option>
+          <option value="{{ v.id }}" {% if adv.vault_id == v.id %}selected{% endif %}>{{ v.name }} ({{ v.current_balance|floatformat:2 }} {{ currency_symbol }})</option>
           {% endfor %}
         </select>
       </div>

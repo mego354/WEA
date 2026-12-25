@@ -4,7 +4,7 @@
 <div id="payrollDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
   <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
     <div class="flex items-center justify-between border-b pb-2"><h3 class="font-extrabold text-sm text-rose-700">تأكيد حذف كشف المرتبات ({{ run.run_code }})</h3><button type="button" onclick="document.getElementById('payrollDeleteModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button></div>
-    <p class="text-slate-600 leading-relaxed">سيتم عكس كافة سندات الصرف النشطة (المنصرف: <strong class="font-mono" dir="ltr">{{ run.total_paid|floatformat:2 }} ج.م</strong>)، واستعادة أرصدة الخزائن وعهد المناديب وأقساط السلف والتعديلات والحوافز، وعكس القيود المحاسبية ثم حذف كشف المرتبات نهائياً مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.</p>
+    <p class="text-slate-600 leading-relaxed">سيتم عكس كافة سندات الصرف النشطة (المنصرف: <strong class="font-mono" dir="ltr">{{ run.total_paid|floatformat:2 }} {{ currency_symbol }}</strong>)، واستعادة أرصدة الخزائن وعهد المناديب وأقساط السلف والتعديلات والحوافز، وعكس القيود المحاسبية ثم حذف كشف المرتبات نهائياً مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.</p>
     <form method="post" action="{% url 'hr_payroll_delete' run.pk %}" class="space-y-3">
       {% csrf_token %}
       <div><label class="mat-like-label">سبب الحذف <span class="text-rose-500">*</span></label><input type="text" name="reason" required placeholder="اذكر سبب حذف كشف المرتبات..." class="mat-like-control"></div>
@@ -241,7 +241,7 @@ function openPayrollEditModal(id, name, b, al, ot, inc, mob, ins, oth, cust, adv
 <div id="payrollDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
   <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
     <div class="flex items-center justify-between border-b pb-2"><h3 class="font-extrabold text-sm text-rose-700">تأكيد حذف كشف المرتبات ({{ run.run_code }})</h3><button type="button" onclick="document.getElementById('payrollDeleteModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button></div>
-    <p class="text-slate-600 leading-relaxed">سيتم عكس كافة سندات الصرف النشطة (المنصرف: <strong class="font-mono" dir="ltr">{{ run.total_paid|floatformat:2 }} ج.م</strong>)، واستعادة أرصدة الخزائن وعهد المناديب وأقساط السلف والتعديلات والحوافز، وعكس القيود المحاسبية ثم حذف كشف المرتبات نهائياً مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.</p>
+    <p class="text-slate-600 leading-relaxed">سيتم عكس كافة سندات الصرف النشطة (المنصرف: <strong class="font-mono" dir="ltr">{{ run.total_paid|floatformat:2 }} {{ currency_symbol }}</strong>)، واستعادة أرصدة الخزائن وعهد المناديب وأقساط السلف والتعديلات والحوافز، وعكس القيود المحاسبية ثم حذف كشف المرتبات نهائياً مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.</p>
     <form method="post" action="{% url 'hr_payroll_delete' run.pk %}" class="space-y-3">
       {% csrf_token %}
       <div><label class="mat-like-label">سبب الحذف <span class="text-rose-500">*</span></label><input type="text" name="reason" required placeholder="اذكر سبب حذف كشف المرتبات..." class="mat-like-control"></div>

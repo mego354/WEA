@@ -1,4 +1,5 @@
 import re
+from master_data.formatting import get_currency_symbol as _curr
 from datetime import date as _date, datetime as _datetime
 from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
@@ -205,7 +206,7 @@ class PurchaseOrderService:
         if disc_mode == 'amount':
             if custom_discount_amount > after_items_disc:
                 raise ValidationError(
-                    f"قيمة الخصم الإضافي ({custom_discount_amount:,.2f} ج.م) لا يمكن أن تتجاوز صافي قيمة الأصناف ({after_items_disc:,.2f} ج.م)."
+                    f"قيمة الخصم الإضافي ({custom_discount_amount:,.2f} {_curr()}) لا يمكن أن تتجاوز صافي قيمة الأصناف ({after_items_disc:,.2f} {_curr()})."
                 )
             custom_disc_amt = custom_discount_amount.quantize(Decimal('0.01'))
         else:
@@ -215,8 +216,8 @@ class PurchaseOrderService:
         if account.credit_limit and account.credit_limit > Decimal('0.00'):
             if (account.current_balance + est_grand_total) > account.credit_limit:
                 raise ValidationError(
-                    f"لا يمكن إنشاء أمر الشراء لتجاوز حد الائتمان المسموح للمورد ({account.credit_limit:,.2f} ج.م). "
-                    f"الرصيد الحالي: {account.current_balance:,.2f} ج.م، وقيمة الطلب: {est_grand_total:,.2f} ج.م."
+                    f"لا يمكن إنشاء أمر الشراء لتجاوز حد الائتمان المسموح للمورد ({account.credit_limit:,.2f} {_curr()}). "
+                    f"الرصيد الحالي: {account.current_balance:,.2f} {_curr()}، وقيمة الطلب: {est_grand_total:,.2f} {_curr()}."
                 )
 
         from master_data.models import PurchaseSettings
@@ -301,7 +302,7 @@ class PurchaseOrderService:
             actor=user,
             record_id=order.id,
             record_name=f"{order.order_number} ({order.supplier.name})",
-            description=f"إنشاء أمر مشتريات {order.order_number} للمورد {order.supplier.name} بإجمالي {order.grand_total:,.2f} ج.م",
+            description=f"إنشاء أمر مشتريات {order.order_number} للمورد {order.supplier.name} بإجمالي {order.grand_total:,.2f} {_curr()}",
             new_values={
                 'order_number': order.order_number,
                 'supplier': order.supplier.name,
@@ -417,7 +418,7 @@ class PurchaseOrderService:
 
         if disc_mode == 'amount' and custom_discount_amount > est_after_items_disc:
             raise ValidationError(
-                f"قيمة الخصم الإضافي ({custom_discount_amount:,.2f} ج.م) لا يمكن أن تتجاوز صافي قيمة الأصناف ({est_after_items_disc:,.2f} ج.م)."
+                f"قيمة الخصم الإضافي ({custom_discount_amount:,.2f} {_curr()}) لا يمكن أن تتجاوز صافي قيمة الأصناف ({est_after_items_disc:,.2f} {_curr()})."
             )
 
         # Validate new quantities >= already returned quantities
@@ -567,8 +568,8 @@ class PurchaseOrderService:
             net_payable = max(Decimal('0.00'), order.grand_total - total_returned)
             if net_payable < total_paid:
                 raise ValidationError(
-                    f"لا يمكن تقليل صافي قيمة أمر الشراء ({net_payable:,.2f} ج.م بعد المرتجعات) "
-                    f"عن إجمالي المدفوعات المسددة عليه بالفعل ({total_paid:,.2f} ج.م)."
+                    f"لا يمكن تقليل صافي قيمة أمر الشراء ({net_payable:,.2f} {_curr()} بعد المرتجعات) "
+                    f"عن إجمالي المدفوعات المسددة عليه بالفعل ({total_paid:,.2f} {_curr()})."
                 )
 
         # 2. Apply net-delta stock & lot updates ONLY if previously stocked
@@ -730,7 +731,7 @@ class PurchaseOrderService:
         if old_shipping != shipping_fees:
             changes.append({'field': 'مصاريف الشحن', 'old': f"{old_shipping:,.2f}", 'new': f"{shipping_fees:,.2f}"})
         if old_grand_total != order.grand_total:
-            changes.append({'field': 'الإجمالي النهائي', 'old': f"{old_grand_total:,.2f} ج.م", 'new': f"{order.grand_total:,.2f} ج.م"})
+            changes.append({'field': 'الإجمالي النهائي', 'old': f"{old_grand_total:,.2f} {_curr()}", 'new': f"{order.grand_total:,.2f} {_curr()}"})
         if old_notes != (notes or ''):
             changes.append({'field': 'الملاحظات', 'old': old_notes or '—', 'new': notes or '—'})
         for pid in sorted(set(old_qty_by_prod.keys()) | set(new_qty_by_prod.keys())):
@@ -771,7 +772,7 @@ class PurchaseOrderService:
             actor=user,
             record_id=order.id,
             record_name=f"{order.order_number} ({order.supplier.name})",
-            description=f"تعديل بيانات وبنود أمر المشتريات {order.order_number} (الإجمالي الجديد: {order.grand_total:,.2f} ج.م)",
+            description=f"تعديل بيانات وبنود أمر المشتريات {order.order_number} (الإجمالي الجديد: {order.grand_total:,.2f} {_curr()})",
             previous_values=prev_values,
             new_values=new_values
         )
@@ -901,7 +902,7 @@ class PurchaseOrderService:
             actor=user,
             record_id=order.id,
             record_name=f"{order.order_number} ({order.supplier.name})",
-            description=f"حذف أمر مشتريات رقم {order.order_number} للمورد {order.supplier.name} بقيمة {order.grand_total:,.2f} ج.م وعكس الحركات المخزنية والمالية",
+            description=f"حذف أمر مشتريات رقم {order.order_number} للمورد {order.supplier.name} بقيمة {order.grand_total:,.2f} {_curr()} وعكس الحركات المخزنية والمالية",
             previous_values={'order_number': order.order_number, 'grand_total': str(order.grand_total)}
         )
 
@@ -1537,7 +1538,7 @@ class PurchaseOrderService:
             actor=user,
             record_id=order.id,
             record_name=f"{order.order_number} ({order.supplier.name})",
-            description=f"ترحيل أمر مشتريات {order.order_number} للحسابات (قيد رقم #{tx.serial} بمبلغ {order.grand_total:,.2f} ج.م)",
+            description=f"ترحيل أمر مشتريات {order.order_number} للحسابات (قيد رقم #{tx.serial} بمبلغ {order.grand_total:,.2f} {_curr()})",
             previous_values={'status': 'picked'},
             new_values={'status': 'settled', 'transaction_serial': tx.serial, 'supplier_balance': str(new_balance), 'reused_existing_tx': bool(existing_tx)}
         )
@@ -2160,7 +2161,7 @@ class PurchaseReturnOrderService:
             actor=user,
             record_id=return_order.id,
             record_name=f"{return_order.order_number} ({return_order.supplier.name})",
-            description=f"إنشاء أمر إرجاع مشتريات {return_order.order_number} للمورد {return_order.supplier.name} بقيمة {return_order.grand_total:,.2f} ج.م",
+            description=f"إنشاء أمر إرجاع مشتريات {return_order.order_number} للمورد {return_order.supplier.name} بقيمة {return_order.grand_total:,.2f} {_curr()}",
             new_values={
                 'order_number': return_order.order_number,
                 'supplier': return_order.supplier.name,
@@ -2451,7 +2452,7 @@ class PurchaseReturnOrderService:
         if old_wh and old_wh.id != new_wh.id:
             changes.append({'field': 'المخزن', 'old': old_wh.name, 'new': new_wh.name})
         if old_grand_total != return_order.grand_total:
-            changes.append({'field': 'إجمالي المرتجع', 'old': f"{old_grand_total:,.2f} ج.م", 'new': f"{return_order.grand_total:,.2f} ج.م"})
+            changes.append({'field': 'إجمالي المرتجع', 'old': f"{old_grand_total:,.2f} {_curr()}", 'new': f"{return_order.grand_total:,.2f} {_curr()}"})
         for pid in sorted(set(old_qty_by_prod.keys()) | set(new_qty_by_prod.keys())):
             oq = old_qty_by_prod.get(pid, Decimal('0.00'))
             nq = new_qty_by_prod.get(pid, Decimal('0.00'))
@@ -2476,7 +2477,7 @@ class PurchaseReturnOrderService:
             actor=user,
             record_id=return_order.id,
             record_name=f"{return_order.order_number} ({return_order.supplier.name})",
-            description=f"تعديل أمر إرجاع مشتريات {return_order.order_number} بإجمالي {return_order.grand_total:,.2f} ج.م",
+            description=f"تعديل أمر إرجاع مشتريات {return_order.order_number} بإجمالي {return_order.grand_total:,.2f} {_curr()}",
             previous_values={'grand_total': str(old_grand_total)},
             new_values={'grand_total': str(return_order.grand_total), 'changes': changes},
         )
@@ -2709,7 +2710,7 @@ class PurchaseReturnOrderService:
             actor=user,
             status_before='delivered',
             status_after='settled',
-            reason=f"ترحيل مرتجع المشتريات للحسابات (إشعار خصم #{tx.serial} بمبلغ {return_order.grand_total:,.2f} ج.م)",
+            reason=f"ترحيل مرتجع المشتريات للحسابات (إشعار خصم #{tx.serial} بمبلغ {return_order.grand_total:,.2f} {_curr()})",
             changes=[{'field': 'الحالة', 'old': 'خرج من المخزن', 'new': 'تم الترحيل للحسابات'}],
         )
 
@@ -2719,7 +2720,7 @@ class PurchaseReturnOrderService:
             actor=user,
             record_id=return_order.id,
             record_name=f"{return_order.order_number} ({return_order.supplier.name})",
-            description=f"ترحيل مرتجع مشتريات {return_order.order_number} للحسابات (إشعار خصم #{tx.serial} بمبلغ {return_order.grand_total:,.2f} ج.م)",
+            description=f"ترحيل مرتجع مشتريات {return_order.order_number} للحسابات (إشعار خصم #{tx.serial} بمبلغ {return_order.grand_total:,.2f} {_curr()})",
             previous_values={'status': 'delivered'},
             new_values={'status': 'settled', 'transaction_serial': tx.serial, 'supplier_balance': str(new_balance)}
         )
@@ -2865,7 +2866,7 @@ class PurchaseReturnOrderService:
             actor=user,
             record_id=return_order.id,
             record_name=f"{return_order.order_number} ({return_order.supplier.name})",
-            description=f"حذف أمر إرجاع مشتريات رقم {return_order.order_number} للمورد {return_order.supplier.name} بقيمة {return_order.grand_total:,.2f} ج.م وعكس الحركات المخزنية والمالية",
+            description=f"حذف أمر إرجاع مشتريات رقم {return_order.order_number} للمورد {return_order.supplier.name} بقيمة {return_order.grand_total:,.2f} {_curr()} وعكس الحركات المخزنية والمالية",
             previous_values={'order_number': return_order.order_number, 'grand_total': str(return_order.grand_total)}
         )
 
@@ -2886,7 +2887,7 @@ def build_purchase_order_timeline(order: PurchaseOrder):
             'actor': order.created_by,
             'icon': 'shopping_bag',
             'color': 'brand',
-            'details': f"إجمالي الأمر: {order.grand_total:,.2f} ج.م",
+            'details': f"إجمالي الأمر: {order.grand_total:,.2f} {_curr()}",
             'changes': [],
         })
 
@@ -2926,7 +2927,7 @@ def build_purchase_return_timeline(return_order):
         'actor': creator_name,
         'icon': 'assignment_return',
         'color': 'teal',
-        'details': f"تم تسجيل إرجاع مشتريات للمورد «{return_order.supplier.name}»" + (f" لأمر الشراء #{return_order.purchase_order.order_number}" if return_order.purchase_order else "") + f" بقيمة {return_order.grand_total:,.2f} ج.م.",
+        'details': f"تم تسجيل إرجاع مشتريات للمورد «{return_order.supplier.name}»" + (f" لأمر الشراء #{return_order.purchase_order.order_number}" if return_order.purchase_order else "") + f" بقيمة {return_order.grand_total:,.2f} {_curr()}.",
         'changes': None,
         'approval_required': False,
     })

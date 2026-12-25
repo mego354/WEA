@@ -157,7 +157,7 @@ class FinancialDashboardAndRestructuringTests(TestCase):
         # Excel & PDF exports succeed
         r_xls = self.client.get(reverse('accounting_dashboard_export') + '?start_date=2027-03-01&end_date=2027-03-31&format=excel')
         self.assertEqual(r_xls.status_code, 200)
-        self.assertIn('WEA_Financial_Dashboard_', r_xls['Content-Disposition'])
+        self.assertIn('ERP_Financial_Dashboard_', r_xls['Content-Disposition'])
 
         r_pdf = self.client.get(reverse('accounting_dashboard_export') + '?start_date=2027-03-01&end_date=2027-03-31&format=pdf')
         self.assertEqual(r_pdf.status_code, 200)

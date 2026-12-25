@@ -3,7 +3,7 @@
 <div class="bg-white rounded-2xl border border-slate-200/80 p-5 shadow-xs space-y-4">
     <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2">
-            <span class="material-symbols-outlined text-[#27bebe] text-lg">attach_file</span>
+            <span class="material-symbols-outlined text-brand-500 text-lg">attach_file</span>
             <span>المرفقات والمستندات ({{ erp_attachments|length }})</span>
         </h3>
         {% if can_upload|default:True %}
@@ -11,8 +11,8 @@
             <form method="POST" action="{% url 'erp_attachment_upload' model_key target_obj.pk %}" enctype="multipart/form-data" class="inline-flex items-center">
                 {% csrf_token %}
                 <input type="hidden" name="next" value="{{ request.get_full_path }}">
-                <label class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-[#27bebe] text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs">
-                    <span class="material-symbols-outlined text-sm text-[#27bebe]">upload_file</span>
+                <label class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-brand-500 text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs">
+                    <span class="material-symbols-outlined text-sm text-brand-500">upload_file</span>
                     <span>اختيار ملف / معرض</span>
                     <input type="file" name="attachments" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf" class="hidden" onchange="if(this.files && this.files.length){this.form.submit();}">
                 </label>
@@ -23,7 +23,7 @@
                 <button type="button"
                         data-erp-camera-autosubmit="1"
                         data-max-mb="10"
-                        class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs">
+                        class="inline-flex items-center gap-1.5 px-3 py-1.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs">
                     <span class="material-symbols-outlined text-sm">photo_camera</span>
                     <span>التقاط بالكاميرا</span>
                 </button>
@@ -38,7 +38,7 @@
         {% for att in erp_attachments %}
         <div class="flex items-center justify-between gap-2 p-3 rounded-xl bg-slate-50/80 border border-slate-200 text-xs">
             <div class="flex items-center gap-2.5 min-w-0">
-                <div class="w-9 h-9 rounded-lg {% if att.is_pdf %}bg-rose-50 text-rose-600{% else %}bg-teal-50 text-[#27bebe]{% endif %} flex items-center justify-center shrink-0 border border-slate-200">
+                <div class="w-9 h-9 rounded-lg {% if att.is_pdf %}bg-rose-50 text-rose-600{% else %}bg-teal-50 text-brand-500{% endif %} flex items-center justify-center shrink-0 border border-slate-200">
                     <span class="material-symbols-outlined text-lg">{% if att.is_pdf %}picture_as_pdf{% else %}image{% endif %}</span>
                 </div>
                 <div class="min-w-0">
@@ -49,12 +49,12 @@
             <div class="flex items-center gap-1 shrink-0">
                 {% if att.is_image %}
                 <button type="button" onclick="openAttachmentImagePreview('{% url 'erp_attachment_view' att.pk %}', '{{ att.original_filename|escapejs }}')"
-                        class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-white transition-colors" title="معاينة الصورة">
+                        class="p-1.5 rounded-lg text-slate-500 hover:text-brand-500 hover:bg-white transition-colors" title="معاينة الصورة">
                     <span class="material-symbols-outlined text-base">visibility</span>
                 </button>
                 {% else %}
                 <a href="{% url 'erp_attachment_view' att.pk %}" target="_blank"
-                   class="p-1.5 rounded-lg text-slate-500 hover:text-[#27bebe] hover:bg-white transition-colors" title="فتح المستند">
+                   class="p-1.5 rounded-lg text-slate-500 hover:text-brand-500 hover:bg-white transition-colors" title="فتح المستند">
                     <span class="material-symbols-outlined text-base">open_in_new</span>
                 </a>
                 {% endif %}

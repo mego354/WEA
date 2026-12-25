@@ -48,8 +48,8 @@
                    aria-autocomplete="list"
                    aria-expanded="false"
                    aria-controls="{{ component_id }}_search_choice_dropdown"
-                   class="w-full min-h-[38px] rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 pe-8 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe] transition-colors cursor-pointer">
-            <span id="{{ component_id }}_choice_spinner" class="material-symbols-outlined text-xs text-[#27bebe] animate-spin absolute end-2.5 top-2.5 hidden">progress_activity</span>
+                   class="w-full min-h-[38px] rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 pe-8 text-xs font-medium text-slate-800 placeholder:text-slate-400 focus:border-brand-500 focus:ring-1 focus:ring-brand-500 transition-colors cursor-pointer">
+            <span id="{{ component_id }}_choice_spinner" class="material-symbols-outlined text-xs text-brand-500 animate-spin absolute end-2.5 top-2.5 hidden">progress_activity</span>
             <span id="{{ component_id }}_choice_chevron" class="material-symbols-outlined text-sm text-slate-400 absolute end-2.5 top-2.5 pointer-events-none">expand_more</span>
         </div>
         <div id="{{ component_id }}_search_choice_dropdown"
@@ -58,7 +58,7 @@
              class="absolute z-[70] start-0 end-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-lg max-h-60 overflow-y-auto hidden text-xs">
             {% if not search_url and show_select_all != False %}
             <div id="{{ component_id }}_choice_actions_bar" class="sticky top-0 z-10 bg-slate-50/95 backdrop-blur-xs border-b border-slate-100 px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]">
-                <button type="button" id="{{ component_id }}_choice_select_all_btn" class="font-bold text-[#27bebe] hover:underline">
+                <button type="button" id="{{ component_id }}_choice_select_all_btn" class="font-bold text-brand-500 hover:underline">
                     تحديد الكل
                 </button>
                 <button type="button" id="{{ component_id }}_choice_clear_inline_btn" class="font-bold text-slate-500 hover:text-rose-600 hover:underline">
@@ -73,10 +73,10 @@
                      class="px-2.5 py-2 min-h-[36px] hover:bg-teal-50/60 cursor-pointer flex items-center justify-between gap-2 transition-colors choice-ms-option"
                      data-value="{{ opt.value }}" data-label="{{ opt.label }}">
                     <span class="flex items-center gap-2 min-w-0">
-                        <input type="checkbox" tabindex="-1" class="pointer-events-none w-3.5 h-3.5 rounded border-slate-300 text-[#27bebe] shrink-0 choice-ms-cb">
+                        <input type="checkbox" tabindex="-1" class="pointer-events-none w-3.5 h-3.5 rounded border-slate-300 text-brand-500 shrink-0 choice-ms-cb">
                         <span class="font-medium text-slate-800 truncate">{{ opt.label }}</span>
                     </span>
-                    <span class="material-symbols-outlined text-sm text-[#27bebe] hidden option-check shrink-0">check</span>
+                    <span class="material-symbols-outlined text-sm text-brand-500 hidden option-check shrink-0">check</span>
                 </div>
                 {% endfor %}
             </div>

@@ -84,7 +84,7 @@
                 {% if n.severity == 'danger' %}bg-rose-50 text-rose-600
                 {% elif n.severity == 'warning' %}bg-amber-50 text-amber-600
                 {% elif n.severity == 'success' %}bg-emerald-50 text-emerald-600
-                {% else %}bg-teal-50 text-[#27bebe]{% endif %}">
+                {% else %}bg-teal-50 text-brand-500{% endif %}">
                 <span class="material-symbols-outlined text-lg sm:text-xl">
                     {% if n.severity == 'danger' %}error{% elif n.severity == 'warning' %}warning{% elif n.severity == 'success' %}check_circle{% else %}notifications{% endif %}
                 </span>
@@ -158,7 +158,7 @@ function sendInboxTestPush() {
         box.textContent = 'جاري إرسال الإشعار التجريبي إلى جهازك المسجل...';
     }
     window._erpNotifClient.sendTestPush({
-        title: 'إشعار تجريبي — WEA Pharma',
+        title: 'إشعار تجريبي — {{ company.company_name|default:"نظام إدارة الموارد"|escapejs }}',
         body: 'تم استلام الإشعار بنجاح! اضغط لفتح مركز الإشعارات داخل التطبيق.',
         targetUrl: '/notifications/'
     }).then((res) => {

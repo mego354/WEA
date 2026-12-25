@@ -6,7 +6,7 @@
 {% block extra_head %}
 <style>
     .form-section-title {
-        color: #27bebe;
+        color: var(--brand-primary);
         font-size: 1.05rem;
         font-weight: 700;
         margin-bottom: 1.25rem;
@@ -38,7 +38,7 @@
         outline: none;
     }
     .mat-like-input:focus, .mat-like-select:focus {
-        border-color: #27bebe;
+        border-color: var(--brand-primary);
         box-shadow: 0 0 0 2px rgba(39, 190, 190, 0.25);
     }
     .card-container {
@@ -59,7 +59,7 @@
         overflow: hidden;
     }
     .phone-split-container:focus-within {
-        border-color: #27bebe;
+        border-color: var(--brand-primary);
         box-shadow: 0 0 0 2px rgba(39, 190, 190, 0.25);
     }
     .phone-country-select {
@@ -97,7 +97,7 @@
         background-color: #fbfdfd;
     }
     .btn-teal {
-        background-color: #27bebe;
+        background-color: var(--brand-primary);
         color: #ffffff;
         font-weight: 700;
         padding: 0.65rem 2rem;
@@ -106,7 +106,7 @@
         transition: all 0.2s ease-in-out;
     }
     .btn-teal:hover {
-        background-color: #1fa8a8;
+        background-color: var(--brand-600);
     }
     .btn-cancel {
         background-color: #f1f5f9;
@@ -539,7 +539,7 @@
                 <div class="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[92vh] overflow-y-auto p-4 sm:p-5">
                     <div class="flex items-center justify-between mb-3 pb-2 border-b border-slate-100">
                         <div class="flex items-center gap-2">
-                            <span class="material-symbols-outlined text-[#27bebe]">pin_drop</span>
+                            <span class="material-symbols-outlined text-brand-500">pin_drop</span>
                             <h3 class="text-sm font-bold text-slate-800" id="addressGpsModalTitle">تحديد الموقع الجغرافي للعنوان</h3>
                         </div>
                         <button type="button" onclick="closeAddressGpsModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
@@ -549,7 +549,7 @@
                     {% include 'components/location_picker.html' with picker_id='contact_edit_addr_gps' lat_name='_modal_addr_lat' lng_name='_modal_addr_lng' initial_lat=contact.latitude|default:30.0444|unlocalize initial_lng=contact.longitude|default:31.2357|unlocalize has_saved_location=contact.has_saved_location marker_label=contact.name map_height='h-72 sm:h-80' %}
                     <div class="mt-4 pt-3 border-t border-slate-100 flex items-center justify-end gap-2">
                         <button type="button" onclick="closeAddressGpsModal()" class="px-4 py-2 rounded-lg text-xs font-bold text-slate-600 bg-slate-100 hover:bg-slate-200">إلغاء</button>
-                        <button type="button" onclick="applyAddressGpsModal()" class="px-4 py-2 rounded-lg text-xs font-bold text-white bg-[#27bebe] hover:bg-[#1fa3a3] flex items-center gap-1">
+                        <button type="button" onclick="applyAddressGpsModal()" class="px-4 py-2 rounded-lg text-xs font-bold text-white bg-brand-500 hover:bg-[#1fa3a3] flex items-center gap-1">
                             <span class="material-symbols-outlined text-sm">check</span>
                             <span>اعتماد الموقع لهذا العنوان</span>
                         </button>
@@ -615,7 +615,7 @@
                     </select>
                 </div>
                 <div>
-                    <label class="custom-input-label">حد الائتمان (ج.م)</label>
+                    <label class="custom-input-label">حد الائتمان ({{ currency_symbol }})</label>
                     <input type="number" step="0.01" name="credit_limit" value="{{ contact.credit_limit|unlocalize }}" class="mat-like-input font-mono">
                 </div>
                 <div>

@@ -26,28 +26,28 @@
     <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
       <div>
         <div class="text-xs text-slate-500">المكافآت المعتمدة</div>
-        <div class="text-lg font-extrabold text-emerald-700 mt-0.5 font-mono" dir="ltr">{{ totals.rewards|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-lg font-extrabold text-emerald-700 mt-0.5 font-mono" dir="ltr">{{ totals.rewards|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">{{ currency_symbol }}</span></div>
       </div>
       <span class="w-9 h-9 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center material-symbols-outlined shrink-0">emoji_events</span>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
       <div>
         <div class="text-xs text-slate-500">البدلات المعتمدة</div>
-        <div class="text-lg font-extrabold text-sky-700 mt-0.5 font-mono" dir="ltr">{{ totals.allowances|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-lg font-extrabold text-sky-700 mt-0.5 font-mono" dir="ltr">{{ totals.allowances|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">{{ currency_symbol }}</span></div>
       </div>
       <span class="w-9 h-9 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center material-symbols-outlined shrink-0">card_giftcard</span>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
       <div>
         <div class="text-xs text-slate-500">الجزاءات المعتمدة</div>
-        <div class="text-lg font-extrabold text-rose-700 mt-0.5 font-mono" dir="ltr">{{ totals.penalties|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-lg font-extrabold text-rose-700 mt-0.5 font-mono" dir="ltr">{{ totals.penalties|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">{{ currency_symbol }}</span></div>
       </div>
       <span class="w-9 h-9 rounded-xl bg-rose-50 text-rose-600 flex items-center justify-center material-symbols-outlined shrink-0">gavel</span>
     </div>
     <div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex items-center justify-between">
       <div>
         <div class="text-xs text-slate-500">بانتظار الاعتماد</div>
-        <div class="text-lg font-extrabold text-amber-700 mt-0.5 font-mono" dir="ltr">{{ totals.pending|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">ج.م</span></div>
+        <div class="text-lg font-extrabold text-amber-700 mt-0.5 font-mono" dir="ltr">{{ totals.pending|default:0|floatformat:2 }} <span class="text-xs font-sans font-normal">{{ currency_symbol }}</span></div>
       </div>
       <span class="w-9 h-9 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center material-symbols-outlined shrink-0">pending_actions</span>
     </div>
@@ -162,7 +162,7 @@
             {% endif %}
           </td>
           <td class="p-3 font-mono font-extrabold {% if adj.adjustment_type == 'reward' %}text-emerald-700{% elif adj.adjustment_type == 'allowance' %}text-sky-700{% else %}text-rose-700{% endif %}" dir="ltr">
-            {% if adj.is_positive %}+{% else %}-{% endif %}{{ adj.amount|floatformat:2 }} ج.م
+            {% if adj.is_positive %}+{% else %}-{% endif %}{{ adj.amount|floatformat:2 }} {{ currency_symbol }}
           </td>
           <td class="p-3 font-mono text-slate-600">{{ adj.effective_date|date:"Y-m-d" }}</td>
           <td class="p-3 text-slate-600 max-w-xs truncate" title="{{ adj.reason }}">{{ adj.reason }}</td>
@@ -224,7 +224,7 @@
           </div>
         </div>
         <span class="font-mono font-extrabold text-sm {% if adj.adjustment_type == 'reward' %}text-emerald-700{% elif adj.adjustment_type == 'allowance' %}text-sky-700{% else %}text-rose-700{% endif %}" dir="ltr">
-          {% if adj.is_positive %}+{% else %}-{% endif %}{{ adj.amount|floatformat:2 }} ج.م
+          {% if adj.is_positive %}+{% else %}-{% endif %}{{ adj.amount|floatformat:2 }} {{ currency_symbol }}
         </span>
       </div>
       <p class="text-xs text-slate-600">{{ adj.reason }}</p>

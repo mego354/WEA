@@ -39,7 +39,7 @@
                 <!-- Authoritative Vendor Account Balance Banner -->
                 <div id="vendorBalanceBanner" class="hidden mt-2 px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2">
                     <span id="vendorBalanceLabel" class="font-bold">مستحق للمورد (علينا)</span>
-                    <span id="vendorBalanceVal" class="font-mono font-black text-sm">0.00 ج.م</span>
+                    <span id="vendorBalanceVal" class="font-mono font-black text-sm">0.00 {{ currency_symbol }}</span>
                 </div>
             </div>
 
@@ -55,12 +55,12 @@
                     {% for o in orders %}
                     <option value="{{ o.id }}" data-supplier="{{ o.supplier_id }}" data-outstanding="{{ o.outstanding_balance|stringformat:'.2f' }}" data-due="{{ o.due_date|date:'Y-m-d'|default:'' }}"
                             {% if selected_order_id == o.id %}selected{% endif %}>
-                        أمر شراء #{{ o.order_number }} - الإجمالي: {{ o.grand_total|floatformat:2 }} ج.م - المتبقي: {{ o.outstanding_balance|floatformat:2 }} ج.م {% if o.due_date %}(استحقاق: {{ o.due_date|date:'Y-m-d' }}){% endif %}
+                        أمر شراء #{{ o.order_number }} - الإجمالي: {{ o.grand_total|floatformat:2 }} {{ currency_symbol }} - المتبقي: {{ o.outstanding_balance|floatformat:2 }} {{ currency_symbol }} {% if o.due_date %}(استحقاق: {{ o.due_date|date:'Y-m-d' }}){% endif %}
                     </option>
                     {% endfor %}
                 </select>
                 <div id="orderBalanceNotice" class="hidden mt-1.5 text-xs font-bold text-brand-700 bg-brand-50 px-3 py-1.5 rounded-lg border border-brand-100 flex items-center justify-between">
-                    <span>المبلغ المتبقي المطلوب سداده على هذا الأمر: <span id="orderBalanceVal">0.00</span> ج.م</span>
+                    <span>المبلغ المتبقي المطلوب سداده على هذا الأمر: <span id="orderBalanceVal">0.00</span> {{ currency_symbol }}</span>
                     <button type="button" onclick="fillFullBalance()" class="text-[11px] underline text-brand-800 hover:text-brand-900">سداد كامل المستحق</button>
                 </div>
             </div>
@@ -75,8 +75,8 @@
                             class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:ring-2 focus:ring-brand-500 text-slate-900">
                         <option value="">-- اختر الخزنة --</option>
                         {% for v in vaults %}
-                        <option value="{{ v.id }}" data-balance="{{ v.current_balance|stringformat:'.2f' }}" data-subtext="#{{ v.serial_num }} | {{ v.current_balance|intcomma }} ج.م{% if v.current_balance < 0 %} عجز{% endif %}" data-search="{{ v.serial_num }}">
-                            {{ v.name }} (الرصيد: {{ v.current_balance|intcomma }} ج.م{% if v.current_balance < 0 %} عجز{% endif %})
+                        <option value="{{ v.id }}" data-balance="{{ v.current_balance|stringformat:'.2f' }}" data-subtext="#{{ v.serial_num }} | {{ v.current_balance|intcomma }} {{ currency_symbol }}{% if v.current_balance < 0 %} عجز{% endif %}" data-search="{{ v.serial_num }}">
+                            {{ v.name }} (الرصيد: {{ v.current_balance|intcomma }} {{ currency_symbol }}{% if v.current_balance < 0 %} عجز{% endif %})
                         </option>
                         {% endfor %}
                     </select>
@@ -94,17 +94,17 @@
                     <div class="bg-white rounded-lg p-2 border border-slate-100 min-w-0">
                         <span class="block text-[10px] font-bold text-slate-400">الرصيد الحالي</span>
                         <span id="vaultCurrBalVal" dir="ltr" class="inline-block font-mono font-black text-xs sm:text-sm text-slate-800 mt-0.5">0.00</span>
-                        <span class="text-[10px] text-slate-400">ج.م</span>
+                        <span class="text-[10px] text-slate-400">{{ currency_symbol }}</span>
                     </div>
                     <div class="bg-white rounded-lg p-2 border border-slate-100 min-w-0">
                         <span class="block text-[10px] font-bold text-slate-400">مبلغ الصرف</span>
                         <span id="vaultPayAmtVal" dir="ltr" class="inline-block font-mono font-black text-xs sm:text-sm text-slate-800 mt-0.5">0.00</span>
-                        <span class="text-[10px] text-slate-400">ج.م</span>
+                        <span class="text-[10px] text-slate-400">{{ currency_symbol }}</span>
                     </div>
                     <div class="bg-white rounded-lg p-2 border border-slate-100 min-w-0">
                         <span class="block text-[10px] font-bold text-slate-400">الرصيد بعد الصرف</span>
                         <span id="vaultAfterBalVal" dir="ltr" class="inline-block font-mono font-black text-xs sm:text-sm text-emerald-700 mt-0.5">0.00</span>
-                        <span class="text-[10px] text-slate-400">ج.م</span>
+                        <span class="text-[10px] text-slate-400">{{ currency_symbol }}</span>
                     </div>
                 </div>
                 <div id="vaultOverdraftAlert" class="hidden px-3 py-2 rounded-lg border text-[11px] font-bold flex items-start gap-2">
@@ -115,7 +115,7 @@
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                    <label class="block text-xs font-bold text-slate-700 mb-1">المبلغ المطلوب سداده (ج.م) *</label>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">المبلغ المطلوب سداده ({{ currency_symbol }}) *</label>
                     <input type="number" step="0.01" min="0.01" name="amount" id="amountInput" required placeholder="0.00" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm font-black focus:ring-2 focus:ring-brand-500 text-slate-900 font-mono">
                     <p id="orderAmountCapError" class="hidden text-[11px] font-bold text-rose-600 mt-1"></p>
                 </div>
@@ -168,15 +168,15 @@
         <div class="bg-rose-50/70 border border-rose-200 rounded-xl p-3 mb-4 space-y-1.5 text-right">
             <div class="flex items-center justify-between">
                 <span class="text-slate-600">الرصيد الحالي:</span>
-                <span id="odModalCurrBal" dir="ltr" class="font-mono font-bold text-slate-900">0.00 ج.م</span>
+                <span id="odModalCurrBal" dir="ltr" class="font-mono font-bold text-slate-900">0.00 {{ currency_symbol }}</span>
             </div>
             <div class="flex items-center justify-between">
                 <span class="text-slate-600">مبلغ السداد:</span>
-                <span id="odModalPayAmt" dir="ltr" class="font-mono font-bold text-slate-900">0.00 ج.م</span>
+                <span id="odModalPayAmt" dir="ltr" class="font-mono font-bold text-slate-900">0.00 {{ currency_symbol }}</span>
             </div>
             <div class="flex items-center justify-between pt-1.5 border-t border-rose-200/80">
                 <span class="font-bold text-rose-700">الرصيد المتوقع بعد الصرف:</span>
-                <span id="odModalAfterBal" dir="ltr" class="font-mono font-black text-rose-700">0.00 ج.م</span>
+                <span id="odModalAfterBal" dir="ltr" class="font-mono font-black text-rose-700">0.00 {{ currency_symbol }}</span>
             </div>
         </div>
         <div class="flex items-center justify-center gap-2.5">
@@ -214,7 +214,7 @@ function fetchVendorBalance(suppId) {
         .then(data => {
             if (!data) { banner.classList.add('hidden'); return; }
             const absNum = Number(data.abs_balance || 0);
-            const fmtVal = (window.erpFormatMoney ? window.erpFormatMoney(absNum, '0.00') : absNum.toFixed(2)) + ' ج.م';
+            const fmtVal = (window.erpFormatMoney ? window.erpFormatMoney(absNum, '0.00') : absNum.toFixed(2)) + ' {{ currency_symbol|escapejs }}';
             labelEl.textContent = data.balance_label || 'رصيد حساب المورد';
             valEl.textContent = fmtVal;
             banner.className = 'mt-2 px-3 py-2 rounded-xl border text-xs flex items-center justify-between gap-2 ' + (
@@ -239,7 +239,7 @@ function validateAmountAgainstOrder() {
         const entered = parseFloat(amountInput.value || '0');
         if (!isNaN(maxVal) && !isNaN(entered) && entered > maxVal + 0.0001) {
             if (errEl) {
-                errEl.textContent = `المبلغ المدخل يتجاوز المتبقي على أمر الشراء (${maxVal.toFixed(2)} ج.م).`;
+                errEl.textContent = `المبلغ المدخل يتجاوز المتبقي على أمر الشراء (${maxVal.toFixed(2)} {{ currency_symbol|escapejs }}).`;
                 errEl.classList.remove('hidden');
             }
             return false;
@@ -384,11 +384,11 @@ function updateVaultBalancePreview() {
         if (CAN_EXCEED_VAULT_BALANCE) {
             alertBox.className = 'px-3 py-2 rounded-lg border text-[11px] font-bold flex items-start gap-2 bg-amber-50 border-amber-200 text-amber-800';
             alertIcon.textContent = 'warning';
-            alertMsg.textContent = `تنبيه: سيتجاوز هذا السداد رصيد الخزنة وسيصبح الرصيد سالباً (${fmtMoneySigned(afterBal)} ج.م). سيُطلب تأكيدك قبل الحفظ.`;
+            alertMsg.textContent = `تنبيه: سيتجاوز هذا السداد رصيد الخزنة وسيصبح الرصيد سالباً (${fmtMoneySigned(afterBal)} {{ currency_symbol|escapejs }}). سيُطلب تأكيدك قبل الحفظ.`;
         } else {
             alertBox.className = 'px-3 py-2 rounded-lg border text-[11px] font-bold flex items-start gap-2 bg-rose-50 border-rose-200 text-rose-700';
             alertIcon.textContent = 'error';
-            alertMsg.textContent = `رصيد الخزنة الحالي (${fmtMoneySigned(info.balance)} ج.م) غير كافٍ لسداد ${fmtMoneySigned(payAmt)} ج.م.`;
+            alertMsg.textContent = `رصيد الخزنة الحالي (${fmtMoneySigned(info.balance)} {{ currency_symbol|escapejs }}) غير كافٍ لسداد ${fmtMoneySigned(payAmt)} {{ currency_symbol|escapejs }}.`;
         }
     } else {
         alertBox.classList.add('hidden');
@@ -399,9 +399,9 @@ function openOverdraftModal(info, payAmt, afterBal) {
     const modal = document.getElementById('vaultOverdraftConfirmModal');
     if (!modal) return false;
     document.getElementById('odModalVaultName').textContent = info.name;
-    document.getElementById('odModalCurrBal').textContent = fmtMoneySigned(info.balance) + ' ج.م';
-    document.getElementById('odModalPayAmt').textContent = fmtMoneySigned(payAmt) + ' ج.م';
-    document.getElementById('odModalAfterBal').textContent = fmtMoneySigned(afterBal) + ' ج.م';
+    document.getElementById('odModalCurrBal').textContent = fmtMoneySigned(info.balance) + ' {{ currency_symbol|escapejs }}';
+    document.getElementById('odModalPayAmt').textContent = fmtMoneySigned(payAmt) + ' {{ currency_symbol|escapejs }}';
+    document.getElementById('odModalAfterBal').textContent = fmtMoneySigned(afterBal) + ' {{ currency_symbol|escapejs }}';
     const confirmBtn = document.getElementById('odModalConfirmBtn');
     if (confirmBtn) confirmBtn.disabled = false;
     modal.classList.remove('hidden');

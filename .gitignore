@@ -113,4 +113,8 @@ wea data/
 staticfiles/
 media/
 
+# Frontend build dependencies (compiled static/css/app.min.css IS committed)
+node_modules/
+
+
 

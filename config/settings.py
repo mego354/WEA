@@ -185,9 +185,8 @@ if DB_ENGINE == 'mysql':
             },
         }
     }
-    # MySQL ignores partial UniqueConstraint(condition=...) (models.W036) — enforced via select_for_update() + save().
     # MySQL 8.0/8.4/9.0 InnoDB DYNAMIC row format supports 3072-byte index keys (768 utf8mb4 chars), so mysql.W003 is safe.
-    SILENCED_SYSTEM_CHECKS = ['models.W036', 'mysql.W003']
+    SILENCED_SYSTEM_CHECKS = ['mysql.W003']
 else:
     _sqlite_path_raw = os.getenv('SQLITE_DB_PATH', '').strip()
     _sqlite_path = Path(_sqlite_path_raw) if _sqlite_path_raw else (BASE_DIR / 'db.sqlite3')

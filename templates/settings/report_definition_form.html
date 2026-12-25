@@ -26,11 +26,11 @@
             <div>
                 <label class="block font-bold text-slate-700 mb-1">اسم التقرير <span class="text-rose-500">*</span></label>
                 <input type="text" name="name" required value="{{ report_def.name|default:'' }}" placeholder="مثال: تقرير متابعة الصيدليات"
-                       class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                       class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-brand-500 min-h-[40px]">
             </div>
             <div>
                 <label class="block font-bold text-slate-700 mb-1">الأيقونة</label>
-                <select name="icon" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                <select name="icon" class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-brand-500 min-h-[40px]">
                     {% for ic_val, ic_lbl in icon_choices %}
                     <option value="{{ ic_val }}" {% if report_def.icon == ic_val %}selected{% endif %}>{{ ic_lbl }} ({{ ic_val }})</option>
                     {% endfor %}
@@ -39,7 +39,7 @@
             <div class="sm:col-span-2">
                 <label class="block font-bold text-slate-700 mb-1">وصف مختصر</label>
                 <input type="text" name="description" value="{{ report_def.description|default:'' }}" placeholder="وصف موجز يظهر في بطاقة التقرير..."
-                       class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                       class="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-brand-500 min-h-[40px]">
             </div>
             <div>
                 <label class="block font-bold text-slate-700 mb-1">صيغة التصدير الافتراضية</label>
@@ -78,7 +78,7 @@
                 <div class="flex items-end pb-2">
                     <label class="inline-flex items-center gap-2 cursor-pointer font-bold text-slate-700">
                         <input type="checkbox" name="is_active" value="1" {% if not report_def or report_def.is_active %}checked{% endif %}
-                               class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                               class="w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500">
                         <span>مفعل</span>
                     </label>
                 </div>
@@ -95,7 +95,7 @@
                 <label class="flex items-center gap-2 cursor-pointer min-w-0">
                     <input type="checkbox" name="enabled_filters" value="{{ f.key }}"
                            {% if f.key in enabled_filter_keys %}checked{% endif %}
-                           class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe] shrink-0">
+                           class="w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500 shrink-0">
                     <span class="font-bold text-slate-800 truncate">{{ f.label }}</span>
                 </label>
                 <label class="inline-flex items-center gap-1 text-[11px] font-bold text-rose-600 cursor-pointer shrink-0">
@@ -121,18 +121,18 @@
                 <label class="flex items-center gap-2.5 cursor-pointer min-w-0">
                     <input type="checkbox" name="enabled_sections" value="{{ s.key }}"
                            {% if s.key in selected_sections %}checked{% endif %}
-                           class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe] shrink-0">
-                    <span class="material-symbols-outlined text-base {% if s.category == 'financial' %}text-amber-600{% else %}text-[#27bebe]{% endif %}">{{ s.icon }}</span>
+                           class="w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500 shrink-0">
+                    <span class="material-symbols-outlined text-base {% if s.category == 'financial' %}text-amber-600{% else %}text-brand-500{% endif %}">{{ s.icon }}</span>
                     <div class="min-w-0">
                         <span class="font-bold text-slate-800 block truncate">{{ s.label }}</span>
                         <span class="text-[10px] text-slate-400">{{ s.category_label }}</span>
                     </div>
                 </label>
                 <div class="flex items-center gap-1 shrink-0">
-                    <button type="button" onclick="moveSec(this, -1)" class="p-1 rounded-lg bg-white border border-slate-200 hover:border-[#27bebe] text-slate-600" title="لأعلى">
+                    <button type="button" onclick="moveSec(this, -1)" class="p-1 rounded-lg bg-white border border-slate-200 hover:border-brand-500 text-slate-600" title="لأعلى">
                         <span class="material-symbols-outlined text-sm">arrow_upward</span>
                     </button>
-                    <button type="button" onclick="moveSec(this, 1)" class="p-1 rounded-lg bg-white border border-slate-200 hover:border-[#27bebe] text-slate-600" title="لأسفل">
+                    <button type="button" onclick="moveSec(this, 1)" class="p-1 rounded-lg bg-white border border-slate-200 hover:border-brand-500 text-slate-600" title="لأسفل">
                         <span class="material-symbols-outlined text-sm">arrow_downward</span>
                     </button>
                 </div>
@@ -143,7 +143,7 @@
 
     <div class="flex items-center justify-end gap-2">
         <a href="{% url 'reports_settings_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl">إلغاء</a>
-        <button type="submit" class="px-6 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5">
+        <button type="submit" class="px-6 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5">
             <span class="material-symbols-outlined text-base">save</span>
             <span>حفظ إعدادات التقرير</span>
         </button>

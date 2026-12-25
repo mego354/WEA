@@ -3,6 +3,7 @@ Views for Role-Based Sales Targets & Payroll Incentives (`/hr/targets/*`).
 """
 
 from datetime import date
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal
 
 from django.contrib import messages
@@ -281,7 +282,7 @@ def targets_apply_to_payroll(request):
             total_inc = sum((a.incentive_amount for a in created), Decimal('0.00'))
             messages.success(
                 request,
-                f"تم اعتماد وإدراج {len(created)} حافز بإجمالي {total_inc:,.2f} ج.م لراتب {payroll_year}-{payroll_month:02d}."
+                f"تم اعتماد وإدراج {len(created)} حافز بإجمالي {total_inc:,.2f} {_curr()} لراتب {payroll_year}-{payroll_month:02d}."
             )
         if skipped:
             messages.warning(request, " | ".join(skipped[:5]))

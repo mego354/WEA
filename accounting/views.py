@@ -1,4 +1,5 @@
 from datetime import date
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal
 
 from django.contrib import messages
@@ -329,7 +330,7 @@ def expenses_export(request):
         request.user, 'expensevoucher', 'view'
     )
     qs, _ = _filter_expenses_queryset(request, qs)
-    headers = ['رقم السند', 'التاريخ', 'البند', 'الحساب المحاسبي', 'البيان', 'المورد', 'العميل', 'المحافظة / الخط', 'المسؤول', 'القيمة (ج.م)', 'السداد', 'الخزنة / البنك', 'الحالة']
+    headers = ['رقم السند', 'التاريخ', 'البند', 'الحساب المحاسبي', 'البيان', 'المورد', 'العميل', 'المحافظة / الخط', 'المسؤول', f'القيمة ({_curr()})', 'السداد', 'الخزنة / البنك', 'الحالة']
     rows = [
         [
             v.voucher_number,
@@ -348,17 +349,19 @@ def expenses_export(request):
         ]
         for v in qs
     ]
+    from master_data.formatting import get_export_prefix
+    prefix = get_export_prefix()
     AuditLogService.log(
         action_type='REPORT_EXPORTED',
         module='accounting',
         actor=request.user,
-        record_name='WEA_Expenses',
+        record_name=f'{prefix}_Expenses',
         new_values={'row_count': len(rows)},
         description=f"تصدير سجل المصروفات التشغيلية ({len(rows)} سجل)",
         request=request,
     )
     return _export_excel_rows(
-        filename=f"WEA_Expenses_{timezone.localdate()}",
+        filename=f"{prefix}_Expenses_{timezone.localdate()}",
         headers=headers,
         rows=rows,
         title="سجل المصروفات التشغيلية",
@@ -650,7 +653,7 @@ def supplier_statement(request, supplier_id):
             description=f"تصدير كشف حساب المورد {supplier.name}",
             request=request,
         )
-        headers = ['التاريخ', 'نوع المستند', 'البيان', 'مدين (سداد / مرتجع)', 'دائن (فواتير)', 'الرصيد (ج.م)']
+        headers = ['التاريخ', 'نوع المستند', 'البيان', 'مدين (سداد / مرتجع)', 'دائن (فواتير)', f'الرصيد ({_curr()})']
         rows = [
             [
                 str(r['date']), r['doc_type'], r['tx'].description,
@@ -658,9 +661,10 @@ def supplier_statement(request, supplier_id):
             ]
             for r in stmt['rows']
         ]
+        from master_data.formatting import get_export_prefix
         return _export_excel_rows(
             headers=headers, rows=rows,
-            filename=f"WEA_Supplier_Statement_{supplier.pk}_{timezone.localdate()}",
+            filename=f"{get_export_prefix()}_Supplier_Statement_{supplier.pk}_{timezone.localdate()}",
             title=f"كشف حساب مورد - {supplier.name}",
             user=request.user,
         )

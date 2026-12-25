@@ -13,6 +13,7 @@ Confirmed Business Decision A5:
 """
 
 from datetime import date
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal, ROUND_HALF_UP
 from typing import Dict, List, Optional, Tuple
 
@@ -391,7 +392,7 @@ class TargetIncentiveService:
                     'payroll_period': f"{payroll_year}-{payroll_month:02d}",
                     'incentive_amount': str(award.incentive_amount),
                 },
-                description=f"اعتماد حافز تحقيق هدف ({award.award_number}) للموظف {emp.full_name} بقيمة {award.incentive_amount:,.2f} ج.م لراتب {payroll_year}-{payroll_month:02d}",
+                description=f"اعتماد حافز تحقيق هدف ({award.award_number}) للموظف {emp.full_name} بقيمة {award.incentive_amount:,.2f} {_curr()} لراتب {payroll_year}-{payroll_month:02d}",
                 request=request,
             )
             try:
@@ -401,7 +402,7 @@ class TargetIncentiveService:
                     target_obj=award,
                     actor=actor,
                     title=f"اعتماد حافز تحقيق الهدف ({award.award_number})",
-                    body=f"تم اعتماد حافز مبيعات بقيمة {award.incentive_amount:,.2f} ج.م لإدراجه في كشف مرتبات {payroll_year}-{payroll_month:02d}.",
+                    body=f"تم اعتماد حافز مبيعات بقيمة {award.incentive_amount:,.2f} {_curr()} لإدراجه في كشف مرتبات {payroll_year}-{payroll_month:02d}.",
                     dedupe_key=f"hr.incentive_applied_to_payroll:{award.pk}",
                 )
             except Exception:
@@ -460,7 +461,7 @@ class TargetIncentiveService:
             previous_values={'status': prev_status, 'amount': str(aw.incentive_amount)},
             new_values={'status': 'cancelled'},
             reason=clean_reason,
-            description=f"إلغاء حافز هدف مبيعات ({aw.award_number}) للموظف {aw.employee.full_name} بقيمة {aw.incentive_amount:,.2f} ج.م",
+            description=f"إلغاء حافز هدف مبيعات ({aw.award_number}) للموظف {aw.employee.full_name} بقيمة {aw.incentive_amount:,.2f} {_curr()}",
             request=request,
         )
         return aw

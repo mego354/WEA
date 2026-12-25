@@ -156,7 +156,7 @@
         <h2 class="text-xs font-extrabold text-brand-700 uppercase tracking-wide mb-3">3. الراتب والاستقطاعات وطريقة الصرف</h2>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <div>
-            <label class="block text-xs font-bold text-slate-700 mb-1.5">الراتب الأساسي (ج.م)</label>
+            <label class="block text-xs font-bold text-slate-700 mb-1.5">الراتب الأساسي ({{ currency_symbol }})</label>
             <input type="number" step="0.01" min="0" name="basic_salary" id="emp-basic-salary" value="{% if form_data and form_data.basic_salary != None %}{{ form_data.basic_salary }}{% else %}{{ emp.basic_salary|unlocalize|default:'0' }}{% endif %}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono font-bold">
           </div>
           <div>

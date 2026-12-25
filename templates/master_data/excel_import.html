@@ -9,12 +9,12 @@
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-            <a href="{{ back_url }}" class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-[#27bebe] mb-1">
+            <a href="{{ back_url }}" class="inline-flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-brand-500 mb-1">
                 <span class="material-symbols-outlined text-base">arrow_forward</span>
                 <span>العودة إلى {{ importer.title_ar }}</span>
             </a>
             <h1 class="text-xl sm:text-2xl font-extrabold text-slate-800 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">upload_file</span>
+                <span class="material-symbols-outlined text-brand-500">upload_file</span>
                 <span>استيراد Excel: {{ importer.title_ar }}</span>
             </h1>
         </div>
@@ -28,11 +28,11 @@
 
     <!-- Step Indicator -->
     <div class="grid grid-cols-3 gap-2 bg-white border border-slate-200 rounded-xl p-2.5">
-        <div class="flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold {% if step == 'upload' %}bg-[#27bebe] text-white{% else %}bg-slate-50 text-slate-500{% endif %}">
+        <div class="flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold {% if step == 'upload' %}bg-brand-500 text-white{% else %}bg-slate-50 text-slate-500{% endif %}">
             <span class="material-symbols-outlined text-base">cloud_upload</span>
             <span>1. رفع الملف</span>
         </div>
-        <div class="flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold {% if step == 'preview' %}bg-[#27bebe] text-white{% else %}bg-slate-50 text-slate-500{% endif %}">
+        <div class="flex items-center justify-center gap-2 py-2 rounded-lg text-xs font-bold {% if step == 'preview' %}bg-brand-500 text-white{% else %}bg-slate-50 text-slate-500{% endif %}">
             <span class="material-symbols-outlined text-base">fact_check</span>
             <span>2. المعاينة والتحقق</span>
         </div>
@@ -48,16 +48,16 @@
             {% csrf_token %}
             <input type="hidden" name="action" value="upload">
 
-            <label class="block border-2 border-dashed border-slate-300 hover:border-[#27bebe] rounded-2xl p-8 text-center cursor-pointer bg-slate-50/70 transition-colors">
-                <span class="material-symbols-outlined text-4xl text-[#27bebe] block mb-2">table_view</span>
+            <label class="block border-2 border-dashed border-slate-300 hover:border-brand-500 rounded-2xl p-8 text-center cursor-pointer bg-slate-50/70 transition-colors">
+                <span class="material-symbols-outlined text-4xl text-brand-500 block mb-2">table_view</span>
                 <span class="block text-sm font-bold text-slate-800 mb-1">اختر ملف Excel (.xlsx) للفحص والمعاينة</span>
                 <span class="block text-xs text-slate-500 mb-3">الحد الأقصى 10 ميجابايت / 5,000 صف — لن يتم حفظ أي بيانات قبل تأكيدك في الخطوة التالية</span>
                 <input type="file" name="excel_file" accept=".xlsx" required
-                       class="block mx-auto text-xs text-slate-600 file:ml-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-[#27bebe] file:text-white hover:file:bg-[#20a3a3]">
+                       class="block mx-auto text-xs text-slate-600 file:ml-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-brand-500 file:text-white hover:file:bg-[#20a3a3]">
             </label>
 
             <div class="flex justify-end">
-                <button type="submit" class="w-full sm:w-auto px-6 py-2.5 bg-[#27bebe] hover:bg-[#20a3a3] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 min-h-[44px]">
+                <button type="submit" class="w-full sm:w-auto px-6 py-2.5 bg-brand-500 hover:bg-[#20a3a3] text-white rounded-xl text-sm font-bold flex items-center justify-center gap-2 min-h-[44px]">
                     <span class="material-symbols-outlined text-lg">fact_check</span>
                     <span>فحص ومعاينة البيانات</span>
                 </button>
@@ -67,7 +67,7 @@
         <!-- Columns Reference -->
         <div class="border-t border-slate-100 pt-4">
             <h2 class="text-xs font-extrabold text-slate-700 mb-2.5 flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-base text-[#27bebe]">view_column</span>
+                <span class="material-symbols-outlined text-base text-brand-500">view_column</span>
                 <span>الأعمدة المعتمدة في القالب</span>
             </h2>
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
@@ -124,7 +124,7 @@
     <!-- Filter Tabs -->
     <div class="flex flex-wrap items-center justify-between gap-2">
         <div class="flex items-center gap-1.5">
-            <a href="?batch={{ batch_id }}&filter=all" class="px-3 py-1.5 rounded-lg text-xs font-bold {% if filter_mode == 'all' %}bg-[#27bebe] text-white{% else %}bg-white border border-slate-200 text-slate-600{% endif %}">الكل ({{ batch.total_rows }})</a>
+            <a href="?batch={{ batch_id }}&filter=all" class="px-3 py-1.5 rounded-lg text-xs font-bold {% if filter_mode == 'all' %}bg-brand-500 text-white{% else %}bg-white border border-slate-200 text-slate-600{% endif %}">الكل ({{ batch.total_rows }})</a>
             <a href="?batch={{ batch_id }}&filter=valid" class="px-3 py-1.5 rounded-lg text-xs font-bold {% if filter_mode == 'valid' %}bg-emerald-600 text-white{% else %}bg-white border border-slate-200 text-slate-600{% endif %}">سليمة ({{ batch.valid_count }})</a>
             <a href="?batch={{ batch_id }}&filter=invalid" class="px-3 py-1.5 rounded-lg text-xs font-bold {% if filter_mode == 'invalid' %}bg-rose-600 text-white{% else %}bg-white border border-slate-200 text-slate-600{% endif %}">أخطاء ({{ batch.invalid_count }})</a>
         </div>
@@ -221,7 +221,7 @@
             {% endif %}
         </div>
         <div class="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-            <a href="{{ back_url }}" class="px-5 py-2.5 bg-[#27bebe] text-white rounded-xl text-xs font-bold min-h-[42px] inline-flex items-center gap-1.5">
+            <a href="{{ back_url }}" class="px-5 py-2.5 bg-brand-500 text-white rounded-xl text-xs font-bold min-h-[42px] inline-flex items-center gap-1.5">
                 <span class="material-symbols-outlined text-base">list</span>
                 <span>العودة إلى {{ importer.title_ar }}</span>
             </a>

@@ -1,4 +1,5 @@
 import datetime
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal
 from django.db import models
 from django.db.models import Sum, Count, Max, Min, Q, Avg, F, Case, When, Value, DecimalField, IntegerField
@@ -455,7 +456,7 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
         },
         'expenses_total': {
             'value': float(current['expenses_total']),
-            'unit': 'ج.م',
+            'unit': _curr(),
             'label': 'المصروفات الميدانية',
             'variance': calculate_variance(current['expenses_total'], prior['expenses_total']),
             'icon': 'receipt_long',
@@ -463,7 +464,7 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
         },
         'sales_total': {
             'value': float(current['sales_total']),
-            'unit': 'ج.م',
+            'unit': _curr(),
             'label': 'قيمة أوامر البيع',
             'variance': calculate_variance(current['sales_total'], prior['sales_total']),
             'icon': 'shopping_bag',
@@ -471,7 +472,7 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
         },
         'collections_total': {
             'value': float(current['collections_total']),
-            'unit': 'ج.م',
+            'unit': _curr(),
             'label': 'إجمالي التحصيلات',
             'variance': calculate_variance(current['collections_total'], prior['collections_total']),
             'icon': 'payments',

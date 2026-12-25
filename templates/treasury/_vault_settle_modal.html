@@ -21,20 +21,20 @@
                     <span class="text-slate-600">الرصيد الحالي:</span>
                     <span class="inline-flex items-center gap-1 font-mono font-black">
                         <strong id="vzsCurrentBalance" dir="ltr"></strong>
-                        <span class="font-sans font-bold text-[11px]">ج.م</span>
+                        <span class="font-sans font-bold text-[11px]">{{ currency_symbol }}</span>
                         <span id="vzsDeficitBadge" class="hidden px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-100 text-rose-700 border border-rose-200 font-sans">عجز</span>
                     </span>
                 </div>
                 <div class="flex items-center justify-between gap-2">
                     <span class="text-slate-600">الرصيد بعد التسوية:</span>
-                    <strong class="font-mono text-emerald-700" dir="ltr">0.00 <span class="font-sans text-[11px]">ج.م</span></strong>
+                    <strong class="font-mono text-emerald-700" dir="ltr">0.00 <span class="font-sans text-[11px]">{{ currency_symbol }}</span></strong>
                 </div>
                 <div class="flex items-center justify-between gap-2">
                     <span class="text-slate-600">قيمة التسوية:</span>
                     <strong id="vzsAdjustedAmount" class="font-mono text-indigo-700" dir="ltr"></strong>
                 </div>
                 <p class="pt-1.5 border-t border-amber-200/70 text-[11px] font-bold text-amber-900">
-                    سيتم ضبط رصيد الخزنة إلى 0.00 ج.م مباشرة عبر قيد تسوية مستقل بدون إنشاء إيداع أو صرف نقدي.
+                    سيتم ضبط رصيد الخزنة إلى 0.00 {{ currency_symbol }} مباشرة عبر قيد تسوية مستقل بدون إنشاء إيداع أو صرف نقدي.
                 </p>
             </div>
             <form id="vaultZeroSettleForm" method="POST" action="" class="space-y-3">
@@ -70,7 +70,7 @@ function openVaultZeroSettleModal(actionUrl, vaultName, balanceRaw) {
     if (isNeg) badgeEl.classList.remove('hidden');
     else badgeEl.classList.add('hidden');
     const adj = Math.abs(num);
-    document.getElementById('vzsAdjustedAmount').textContent = (window.erpFormatMoney ? window.erpFormatMoney(adj, '0.00') : adj.toFixed(2)) + ' ج.م';
+    document.getElementById('vzsAdjustedAmount').textContent = (window.erpFormatMoney ? window.erpFormatMoney(adj, '0.00') : adj.toFixed(2)) + ' {{ currency_symbol|escapejs }}';
     document.getElementById('vzsReasonInput').value = '';
     document.getElementById('vaultZeroSettleModal').classList.remove('hidden');
 }

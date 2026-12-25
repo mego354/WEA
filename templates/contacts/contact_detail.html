@@ -5,16 +5,17 @@
 
 
 {% block extra_head %}
+{% include 'components/leaflet_assets.html' %}
 <style>
     /* 100% Faithful styling matching reference ERP Bricks / Angular UI */
     .erp-teal {
-        color: #27bebe;
+        color: var(--brand-primary);
     }
     .erp-bg-teal {
-        background-color: #27bebe;
+        background-color: var(--brand-primary);
     }
     .erp-bg-teal:hover {
-        background-color: #1fa8a8;
+        background-color: var(--brand-600);
     }
     .erp-chip {
         display: inline-flex;
@@ -25,10 +26,10 @@
         font-weight: 600;
         border: 1px solid #ccfbfb;
         background-color: #f0fdfd;
-        color: #1a8b8b;
+        color: var(--brand-700);
     }
     .erp-btn-teal {
-        background-color: #27bebe;
+        background-color: var(--brand-primary);
         color: #ffffff;
         font-weight: 700;
         border-radius: 0.75rem;
@@ -36,7 +37,7 @@
         transition: background-color 0.2s;
     }
     .erp-btn-teal:hover {
-        background-color: #1fa8a8;
+        background-color: var(--brand-600);
     }
     .erp-btn-outline {
         background-color: #ffffff;
@@ -49,7 +50,7 @@
     }
     .erp-btn-outline:hover {
         background-color: #f8fafc;
-        border-color: #27bebe;
+        border-color: var(--brand-primary);
         color: #0f766e;
     }
     .erp-tab-btn {
@@ -63,8 +64,8 @@
         flex-shrink: 0;
     }
     .erp-tab-btn.active {
-        color: #27bebe;
-        border-bottom-color: #27bebe;
+        color: var(--brand-primary);
+        border-bottom-color: var(--brand-primary);
         font-weight: 700;
     }
     .erp-accordion-header {
@@ -107,7 +108,7 @@
         cursor: pointer;
     }
     .erp-detail-action-link:hover {
-        color: #27bebe;
+        color: var(--brand-primary);
         text-decoration: underline;
     }
 </style>
@@ -122,7 +123,7 @@
             
             <!-- Right Side (in RTL): Avatar, Name, Chips -->
             <div class="flex items-center gap-4">
-                <div class="w-16 h-16 rounded-full bg-[#27bebe] text-white flex items-center justify-center font-bold text-2xl shadow-md shrink-0">
+                <div class="w-16 h-16 rounded-full bg-brand-500 text-white flex items-center justify-center font-bold text-2xl shadow-md shrink-0">
                     {{ contact.initials }}
                 </div>
 
@@ -188,7 +189,7 @@
                 <!-- Status Dropdown (Permission + DataScope Gated) -->
                 {% if can_edit_contact %}
                 <div class="relative" id="contactStatusDropdownWrap">
-                    <button type="button" onclick="toggleStatusDropdown(event)" id="statusDropdownBtn" aria-haspopup="true" aria-expanded="false" class="px-3.5 py-2 rounded-xl bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold flex items-center gap-1 shadow-sm transition-colors min-h-[40px]">
+                    <button type="button" onclick="toggleStatusDropdown(event)" id="statusDropdownBtn" aria-haspopup="true" aria-expanded="false" class="px-3.5 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold flex items-center gap-1 shadow-sm transition-colors min-h-[40px]">
                         <span>{{ contact.status_label }}</span>
                         <span class="material-symbols-outlined text-sm">expand_more</span>
                     </button>
@@ -249,7 +250,7 @@
                     </button>
                     <div class="detail-action-dropdown hidden fixed z-[110] min-w-[210px] max-w-[260px] rounded-xl bg-white border border-slate-200 shadow-2xl py-1.5 text-xs font-semibold text-slate-700">
                         {% if contact.is_customer and can_view_customer_statement_pdf %}
-                        <button type="button" onclick="openStatementPdfModal('{% url 'customer_statement_pdf' contact.id %}', '{{ contact.name|escapejs }}')" class="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-[#27bebe] hover:bg-teal-50 text-right">
+                        <button type="button" onclick="openStatementPdfModal('{% url 'customer_statement_pdf' contact.id %}', '{{ contact.name|escapejs }}')" class="w-full flex items-center gap-2.5 px-4 py-2 text-xs font-bold text-brand-500 hover:bg-teal-50 text-right">
                             <span class="material-symbols-outlined text-base">receipt_long</span>
                             <span>كشف حساب عميل PDF</span>
                         </button>
@@ -300,28 +301,28 @@
             {% if kpis.sales %}
             <a href="?tab=sales" class="p-3 rounded-xl bg-slate-50/80 hover:bg-emerald-50/60 border border-slate-200/80 transition-colors block min-w-0">
                 <span class="block text-[10px] font-bold text-slate-500">صافي المبيعات</span>
-                <span class="text-base font-black font-mono text-emerald-700 block mt-0.5 truncate">{{ kpis.sales.net_sales|floatformat:0|intcomma }} ج.م</span>
+                <span class="text-base font-black font-mono text-emerald-700 block mt-0.5 truncate">{{ kpis.sales.net_sales|floatformat:0|intcomma }} {{ currency_symbol }}</span>
                 <span class="text-[10px] text-slate-400 block">{{ kpis.sales.orders_count }} أمر بيع</span>
             </a>
             {% endif %}
             {% if kpis.collections %}
             <a href="?tab=sales" class="p-3 rounded-xl bg-slate-50/80 hover:bg-blue-50/60 border border-slate-200/80 transition-colors block min-w-0">
                 <span class="block text-[10px] font-bold text-slate-500">إجمالي التحصيلات</span>
-                <span class="text-base font-black font-mono text-blue-700 block mt-0.5 truncate">{{ kpis.collections.total|floatformat:0|intcomma }} ج.م</span>
+                <span class="text-base font-black font-mono text-blue-700 block mt-0.5 truncate">{{ kpis.collections.total|floatformat:0|intcomma }} {{ currency_symbol }}</span>
                 <span class="text-[10px] text-slate-400 block">{{ kpis.collections.count }} سند تحصيل</span>
             </a>
             {% endif %}
             {% if kpis.customer_balance %}
             <a href="?tab=sales" class="p-3 rounded-xl bg-slate-50/80 hover:bg-amber-50/60 border border-slate-200/80 transition-colors block min-w-0">
                 <span class="block text-[10px] font-bold text-slate-500">الرصيد المستحق</span>
-                <span class="text-base font-black font-mono {% if kpis.customer_balance.is_exceeded %}text-rose-600{% else %}text-slate-900{% endif %} block mt-0.5 truncate">{{ kpis.customer_balance.current_balance|floatformat:0|intcomma }} ج.م</span>
-                <span class="text-[10px] text-slate-400 block truncate">هذا الشهر: {{ kpis.customer_balance.due_this_month_balance|floatformat:0|intcomma }} ج.م</span>
+                <span class="text-base font-black font-mono {% if kpis.customer_balance.is_exceeded %}text-rose-600{% else %}text-slate-900{% endif %} block mt-0.5 truncate">{{ kpis.customer_balance.current_balance|floatformat:0|intcomma }} {{ currency_symbol }}</span>
+                <span class="text-[10px] text-slate-400 block truncate">هذا الشهر: {{ kpis.customer_balance.due_this_month_balance|floatformat:0|intcomma }} {{ currency_symbol }}</span>
             </a>
             {% endif %}
             {% if kpis.vendor_balance %}
             <a href="?tab=purchases" class="p-3 rounded-xl bg-slate-50/80 hover:bg-purple-50/60 border border-slate-200/80 transition-colors block min-w-0">
                 <span class="block text-[10px] font-bold text-slate-500">رصيد المورد</span>
-                <span class="text-base font-black font-mono text-rose-600 block mt-0.5 truncate">{{ kpis.vendor_balance.current_balance|floatformat:0|intcomma }} ج.م</span>
+                <span class="text-base font-black font-mono text-rose-600 block mt-0.5 truncate">{{ kpis.vendor_balance.current_balance|floatformat:0|intcomma }} {{ currency_symbol }}</span>
                 <span class="text-[10px] text-slate-400 block">حساب المورد</span>
             </a>
             {% endif %}
@@ -438,7 +439,7 @@
                         {% if contact.has_saved_location %}
                         <div class="flex items-center gap-2">
                             <span class="erp-detail-val font-mono text-emerald-700 font-bold">{{ contact.latitude|floatformat:4 }}, {{ contact.longitude|floatformat:4 }}</span>
-                            <button type="button" onclick="openContactMapModal()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-[#27bebe] hover:text-[#1fa8a8] text-xs font-bold transition-colors cursor-pointer" title="عرض على الخريطة">
+                            <button type="button" onclick="openContactMapModal()" class="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-teal-50 hover:bg-teal-100 text-brand-500 hover:text-brand-600 text-xs font-bold transition-colors cursor-pointer" title="عرض على الخريطة">
                                 <span class="material-symbols-outlined text-sm">map</span>
                                 <span>عرض</span>
                             </button>
@@ -538,7 +539,7 @@
                     {% if customer_account and kpis.customer_balance %}
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">حد الائتمان</span>
-                        <span class="erp-detail-val font-bold text-slate-900">{{ kpis.customer_balance.credit_limit|intcomma }} ج.م</span>
+                        <span class="erp-detail-val font-bold text-slate-900">{{ kpis.customer_balance.credit_limit|intcomma }} {{ currency_symbol }}</span>
                     </div>
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">فترة الائتمان</span>
@@ -547,12 +548,12 @@
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">المديونية الحالية</span>
                         <span class="erp-detail-val font-bold {% if kpis.customer_balance.is_exceeded %}text-rose-600{% else %}text-slate-900{% endif %}">
-                            {{ kpis.customer_balance.current_balance|floatformat:2|intcomma }} ج.م
+                            {{ kpis.customer_balance.current_balance|floatformat:2|intcomma }} {{ currency_symbol }}
                         </span>
                     </div>
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">المستحق هذا الشهر</span>
-                        <span class="erp-detail-val font-bold text-amber-700">{{ kpis.customer_balance.due_this_month_balance|floatformat:2|intcomma }} ج.م</span>
+                        <span class="erp-detail-val font-bold text-amber-700">{{ kpis.customer_balance.due_this_month_balance|floatformat:2|intcomma }} {{ currency_symbol }}</span>
                     </div>
                     <div class="erp-detail-row">
                         <span class="erp-detail-label">حالة الائتمان</span>
@@ -582,7 +583,7 @@
                     {% if vendor_account %}
                     <div class="erp-detail-row {% if customer_account %}pt-2 border-t border-slate-100{% endif %}">
                         <span class="erp-detail-label">رصيد المورد القائم</span>
-                        <span class="erp-detail-val font-bold text-rose-600">{{ vendor_account.current_balance|floatformat:2|intcomma }} ج.م</span>
+                        <span class="erp-detail-val font-bold text-rose-600">{{ vendor_account.current_balance|floatformat:2|intcomma }} {{ currency_symbol }}</span>
                     </div>
                     {% if can_view_vendor_transactions %}
                     <div class="pt-1 text-center">
@@ -607,7 +608,7 @@
                     <div class="flex items-center gap-1.5">
                         {% if can_edit_contact %}
                         <button type="button" onclick="event.stopPropagation(); openAddAddressModal();"
-                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-[#178c8c] border border-teal-200 text-[11px] font-bold transition-colors min-h-[28px]">
+                                class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-teal-50 hover:bg-teal-100 text-brand-700 border border-teal-200 text-[11px] font-bold transition-colors min-h-[28px]">
                             <span class="material-symbols-outlined text-sm">add_location_alt</span>
                             <span>إضافة عنوان</span>
                         </button>
@@ -658,7 +659,7 @@
                                 <span>{{ addr.latitude_str }}, {{ addr.longitude_str }}</span>
                             </span>
                             <a href="https://maps.google.com/?q={{ addr.latitude_raw }},{{ addr.longitude_raw }}" target="_blank" rel="noopener"
-                               class="inline-flex items-center gap-1 text-[11px] font-bold text-[#27bebe] hover:underline">
+                               class="inline-flex items-center gap-1 text-[11px] font-bold text-brand-500 hover:underline">
                                 <span class="material-symbols-outlined text-xs">map</span>
                                 <span>فتح في الخرائط</span>
                             </a>
@@ -722,7 +723,7 @@
                     {% for comm in communication_methods %}
                     <div class="flex items-center justify-between p-2 rounded-lg bg-slate-50 border border-slate-100 hover:border-slate-200 transition-colors">
                         <div class="flex items-center gap-2.5 min-w-0">
-                            <div class="w-7 h-7 rounded-lg bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+                            <div class="w-7 h-7 rounded-lg bg-teal-50 text-brand-500 flex items-center justify-center shrink-0">
                                 {% if comm.method_type == 'mobile' %}
                                 <span class="material-symbols-outlined text-base">smartphone</span>
                                 {% elif comm.method_type == 'phone' %}
@@ -845,7 +846,7 @@
 
             <!-- Comments Container -->
             <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
-                <h3 class="text-base font-bold text-[#27bebe] mb-4">التعليقات</h3>
+                <h3 class="text-base font-bold text-brand-500 mb-4">التعليقات</h3>
 
                 {% if can_edit_contact %}
                 <!-- Add Comment Form (Gated by object-scoped can_edit_contact) -->
@@ -892,12 +893,12 @@
             <div id="timeline" class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
                 <div class="flex items-center justify-between mb-4">
                     <div class="flex items-center gap-2">
-                        <span class="material-symbols-outlined text-[#27bebe]">timeline</span>
+                        <span class="material-symbols-outlined text-brand-500">timeline</span>
                         <h3 class="text-base font-bold text-slate-800">تسلسل الأحداث</h3>
                         <span class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">({{ total_timeline_count }})</span>
                     </div>
                     {% if total_timeline_count > 5 %}
-                    <button type="button" onclick="openTimelineModal()" class="text-xs font-bold text-[#27bebe] hover:underline flex items-center gap-1">
+                    <button type="button" onclick="openTimelineModal()" class="text-xs font-bold text-brand-500 hover:underline flex items-center gap-1">
                         <span>عرض الكل ({{ total_timeline_count }})</span>
                         <span class="material-symbols-outlined text-sm">arrow_back</span>
                     </button>
@@ -922,7 +923,7 @@
                                     {{ act.type_label }}
                                 </span>
                                 {% if act.url %}
-                                <a href="{{ act.url }}" class="block text-xs font-bold text-slate-800 hover:text-[#27bebe] hover:underline">{{ act.title }}</a>
+                                <a href="{{ act.url }}" class="block text-xs font-bold text-slate-800 hover:text-brand-500 hover:underline">{{ act.title }}</a>
                                 {% else %}
                                 <h4 class="text-xs font-bold text-slate-800">{{ act.title }}</h4>
                                 {% endif %}
@@ -973,7 +974,7 @@
                     <span class="material-symbols-outlined text-brand-600">location_on</span>
                     <span>الزيارات</span>
                 </div>
-                <a href="?tab=visits" class="text-xs font-bold text-[#27bebe] hover:underline">عرض سجل الزيارات الكامل</a>
+                <a href="?tab=visits" class="text-xs font-bold text-brand-500 hover:underline">عرض سجل الزيارات الكامل</a>
             </div>
             <div class="overflow-x-auto">
                 <table class="w-full text-right text-xs">
@@ -989,7 +990,7 @@
                         {% for v in visits_page %}
                         <tr class="hover:bg-slate-50">
                             <td class="py-2.5 px-3 font-bold font-mono">
-                                {% if v.detail_url %}<a href="{{ v.detail_url }}" class="text-[#27bebe] hover:underline">{{ v.date|date:"d/m/Y" }} (#{{ v.serial_num }})</a>{% else %}{{ v.date|date:"d/m/Y" }} (#{{ v.serial_num }}){% endif %}
+                                {% if v.detail_url %}<a href="{{ v.detail_url }}" class="text-brand-500 hover:underline">{{ v.date|date:"d/m/Y" }} (#{{ v.serial_num }})</a>{% else %}{{ v.date|date:"d/m/Y" }} (#{{ v.serial_num }}){% endif %}
                             </td>
                             <td class="py-2.5 px-3 font-mono" dir="ltr">{{ v.display_time }}</td>
                             <td class="py-2.5 px-3">{{ v.owner.name|default:"—" }}</td>
@@ -1031,14 +1032,14 @@
                         <tr class="hover:bg-slate-50">
                             <td class="py-2.5 px-3 font-bold font-mono">
                                 {% if can_view_agreement_detail %}
-                                <a href="{% url 'agreement_detail' ag.id %}" class="text-[#27bebe] hover:underline">#{{ ag.serial_num }}</a>
+                                <a href="{% url 'agreement_detail' ag.id %}" class="text-brand-500 hover:underline">#{{ ag.serial_num }}</a>
                                 {% else %}#{{ ag.serial_num }}{% endif %}
                             </td>
                             <td class="py-2.5 px-3 font-semibold text-slate-800">{{ ag.title }}</td>
                             <td class="py-2.5 px-3 text-slate-600">{{ ag.type.display_name_ar|default:"—" }}</td>
                             <td class="py-2.5 px-3 font-mono text-slate-600">{{ ag.date|date:"d/m/Y" }}</td>
                             <td class="py-2.5 px-3"><span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-700">{{ ag.get_status_display }}</span></td>
-                            <td class="py-2.5 px-3 font-bold font-mono text-slate-900">{{ ag.amount|floatformat:2|intcomma }} ج.م</td>
+                            <td class="py-2.5 px-3 font-bold font-mono text-slate-900">{{ ag.amount|floatformat:2|intcomma }} {{ currency_symbol }}</td>
                         </tr>
                         {% empty %}
                         <tr><td colspan="6" class="py-8 text-center text-slate-400">لا توجد اتفاقيات مسجلة.</td></tr>
@@ -1083,7 +1084,7 @@
     {% if active_tab == 'attachments' %}
     <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
         <div class="flex items-center justify-between mb-4">
-            <h3 class="text-base font-bold text-[#27bebe]">المرفقات</h3>
+            <h3 class="text-base font-bold text-brand-500">المرفقات</h3>
             <span class="material-symbols-outlined text-lg text-slate-400">attach_file</span>
         </div>
 
@@ -1098,8 +1099,8 @@
             <div class="flex flex-wrap items-center justify-center gap-2">
                 <form method="POST" action="{% url 'contact_upload_attachment' contact.id %}" enctype="multipart/form-data" class="inline-flex">
                     {% csrf_token %}
-                    <label class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-[#27bebe] text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs min-h-[38px]">
-                        <span class="material-symbols-outlined text-base text-[#27bebe]">upload_file</span>
+                    <label class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-white hover:bg-teal-50/60 border border-slate-300 hover:border-brand-500 text-slate-700 text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs min-h-[38px]">
+                        <span class="material-symbols-outlined text-base text-brand-500">upload_file</span>
                         <span>اختيار ملف / معرض</span>
                         <input type="file" name="file" accept=".jpg,.jpeg,.png,.webp,.pdf,image/jpeg,image/png,image/webp,application/pdf" onchange="if(this.files && this.files.length){this.form.submit();}" class="hidden">
                     </label>
@@ -1109,7 +1110,7 @@
                     <button type="button"
                             data-erp-camera-autosubmit="1"
                             data-max-mb="10"
-                            class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs min-h-[38px]">
+                            class="inline-flex items-center gap-1.5 px-3.5 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors shadow-2xs min-h-[38px]">
                         <span class="material-symbols-outlined text-base">photo_camera</span>
                         <span>التقاط بالكاميرا</span>
                     </button>
@@ -1143,7 +1144,7 @@
     {% if active_tab == 'todos' %}
     <div class="bg-white rounded-2xl border border-slate-200 shadow-sm p-6">
         <div class="flex items-center justify-between mb-6 flex-wrap gap-2">
-            <h3 class="text-base font-bold text-[#27bebe]">المهام اليومية</h3>
+            <h3 class="text-base font-bold text-brand-500">المهام اليومية</h3>
             <div class="flex items-center gap-4">
                 <!-- Toggle show completed -->
                 <label class="flex items-center gap-2 cursor-pointer text-xs text-slate-600">
@@ -1256,7 +1257,7 @@
         <!-- Header -->
         <div class="flex items-center justify-between p-4 border-b border-slate-100 bg-slate-50/50">
             <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">history</span>
+                <span class="material-symbols-outlined text-brand-500">history</span>
                 <h3 class="font-bold text-slate-800 text-base">تسلسل الأحداث الكامل</h3>
                 <span id="modalTimelineCountBadge" class="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200 text-slate-700">0</span>
             </div>
@@ -1505,7 +1506,7 @@
                 const div = document.createElement('div');
                 div.className = 'relative';
                 const titleHtml = evt.url
-                    ? `<a href="${esc(evt.url)}" class="text-xs font-bold text-slate-800 hover:text-[#27bebe] hover:underline inline-flex items-center gap-1">${esc(evt.title)}<span class="material-symbols-outlined text-xs text-[#27bebe]">open_in_new</span></a>`
+                    ? `<a href="${esc(evt.url)}" class="text-xs font-bold text-slate-800 hover:text-brand-500 hover:underline inline-flex items-center gap-1">${esc(evt.title)}<span class="material-symbols-outlined text-xs text-brand-500">open_in_new</span></a>`
                     : `<h4 class="text-xs font-bold text-slate-800">${esc(evt.title)}</h4>`;
                 const statusBadge = evt.status_label
                     ? `<span class="inline-flex items-center px-2 py-0.5 rounded text-[10px] font-semibold mb-1 bg-slate-50 text-slate-600 border border-slate-200">${esc(evt.status_label)}</span>`
@@ -1870,7 +1871,7 @@
                         <span>${esc(addr.latitude_str)}, ${esc(addr.longitude_str)}</span>
                    </span>
                    <a href="https://maps.google.com/?q=${encodeURIComponent(addr.latitude)},${encodeURIComponent(addr.longitude)}" target="_blank" rel="noopener"
-                      class="inline-flex items-center gap-1 text-[11px] font-bold text-[#27bebe] hover:underline">
+                      class="inline-flex items-center gap-1 text-[11px] font-bold text-brand-500 hover:underline">
                         <span class="material-symbols-outlined text-xs">map</span>
                         <span>فتح في الخرائط</span>
                    </a>`
@@ -1970,7 +1971,7 @@
     <div class="bg-white rounded-2xl max-w-xl w-full shadow-2xl border border-slate-100 overflow-hidden transform transition-all">
         <div class="p-4 border-b border-slate-100 flex items-center justify-between">
             <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">pin_drop</span>
+                <span class="material-symbols-outlined text-brand-500">pin_drop</span>
                 <h3 class="font-bold text-slate-800 text-sm">موقع: {{ contact.name }}</h3>
             </div>
             <button type="button" onclick="closeContactMapModal()" class="text-slate-400 hover:text-slate-600">
@@ -1981,7 +1982,7 @@
             {% include 'components/location_picker.html' with picker_id='contact_detail_map' lat_name='modal_lat' lng_name='modal_lng' initial_lat=contact.latitude|default:30.0444 initial_lng=contact.longitude|default:31.2357 has_saved_location=contact.has_saved_location marker_label=contact.name can_edit=False map_height='h-72' %}
         </div>
         <div class="p-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between">
-            <a href="https://maps.google.com/?q={{ contact.latitude }},{{ contact.longitude }}" target="_blank" class="text-xs font-bold text-[#27bebe] hover:underline flex items-center gap-1">
+            <a href="https://maps.google.com/?q={{ contact.latitude }},{{ contact.longitude }}" target="_blank" class="text-xs font-bold text-brand-500 hover:underline flex items-center gap-1">
                 <span>فتح في تطبيق خرائط Google</span>
                 <span class="material-symbols-outlined text-sm">open_in_new</span>
             </a>
@@ -2000,7 +2001,7 @@
     <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-xl w-full shadow-2xl border border-slate-100 max-h-[92dvh] flex flex-col overflow-hidden">
         <div class="px-4 py-3.5 border-b border-slate-100 flex items-center justify-between shrink-0">
             <div class="flex items-center gap-2">
-                <div class="w-8 h-8 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center">
+                <div class="w-8 h-8 rounded-xl bg-teal-50 text-brand-500 flex items-center justify-center">
                     <span class="material-symbols-outlined text-lg">add_location_alt</span>
                 </div>
                 <div>
@@ -2020,14 +2021,14 @@
             <div>
                 <label for="addAddrTitleInput" class="block font-bold text-slate-700 mb-1">اسم العنوان / الفرع</label>
                 <input type="text" name="title" id="addAddrTitleInput" placeholder="مثال: الفرع الرئيسي / المخزن / العيادة..."
-                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-brand-500 min-h-[40px]">
             </div>
 
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                     <label for="addAddrAreaSelect" class="block font-bold text-slate-700 mb-1">المحافظة / المنطقة</label>
                     <select name="area_id" id="addAddrAreaSelect" data-smart-select="true"
-                            class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                            class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-brand-500 min-h-[40px]">
                         <option value="">اختر المحافظة...</option>
                         {% for g in governorates %}
                         <option value="{{ g.id }}">{{ g.name }}</option>
@@ -2037,7 +2038,7 @@
                 <div>
                     <label for="addAddrBrickSelect" class="block font-bold text-slate-700 mb-1">الخط الجغرافي (Brick)</label>
                     <select name="brick_id" id="addAddrBrickSelect" data-smart-select="true" disabled
-                            class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] disabled:opacity-60 min-h-[40px]">
+                            class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:bg-white focus:ring-2 focus:ring-brand-500 disabled:opacity-60 min-h-[40px]">
                         <option value="">اختر المحافظة أولاً...</option>
                     </select>
                 </div>
@@ -2046,11 +2047,11 @@
             <div>
                 <label for="addAddrStreetInput" class="block font-bold text-slate-700 mb-1">العنوان التفصيلي</label>
                 <input type="text" name="street_address" id="addAddrStreetInput" placeholder="الشارع، رقم المبنى، الدور، أقرب معلم..."
-                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                       class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-medium text-slate-800 focus:bg-white focus:ring-2 focus:ring-brand-500 min-h-[40px]">
             </div>
 
             <label class="inline-flex items-center gap-2 cursor-pointer select-none">
-                <input type="checkbox" name="is_main" id="addAddrIsMainCheckbox" value="1" class="w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]">
+                <input type="checkbox" name="is_main" id="addAddrIsMainCheckbox" value="1" class="w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500">
                 <span class="font-bold text-slate-700">تعيين كعنوان رئيسي للحساب</span>
             </label>
 
@@ -2061,7 +2062,7 @@
 
             <div class="pt-3 border-t border-slate-100 flex items-center justify-end gap-2 sticky bottom-0 bg-white">
                 <button type="button" onclick="closeAddAddressModal()" class="px-4 py-2 text-xs font-bold text-slate-600 hover:text-slate-900 rounded-xl min-h-[40px]">إلغاء</button>
-                <button type="submit" id="addAddressSubmitBtn" class="px-5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px]">
+                <button type="submit" id="addAddressSubmitBtn" class="px-5 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px]">
                     <span class="material-symbols-outlined text-base">check</span>
                     <span id="addAddressSubmitLabel">حفظ العنوان</span>
                 </button>

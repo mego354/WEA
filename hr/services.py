@@ -1,4 +1,5 @@
 import hashlib
+from master_data.formatting import get_currency_symbol as _curr
 from datetime import date, time
 from decimal import Decimal, ROUND_HALF_UP
 
@@ -281,7 +282,7 @@ class EmployeeService:
                     target_obj=emp,
                     actor=actor,
                     title=f"تعديل راتب الموظف ({emp.full_name})",
-                    body=f"تم تحديث راتب {emp.full_name} إلى {emp.basic_salary:,.2f} ج.م (بدلات: {emp.default_allowances:,.2f} ج.م).",
+                    body=f"تم تحديث راتب {emp.full_name} إلى {emp.basic_salary:,.2f} {_curr()} (بدلات: {emp.default_allowances:,.2f} {_curr()}).",
                     dedupe_key=f"hr.salary_changed:employee:{emp.pk}:{timezone.now().strftime('%Y%m%d%H%M')}",
                 )
             except Exception:

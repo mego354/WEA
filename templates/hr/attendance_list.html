@@ -1,6 +1,7 @@
 {% extends 'layouts/base.html' %}
 {% load static erp_tags l10n %}
 {% block title %}الحضور والانصراف{% endblock %}
+{% block extra_head %}{% include 'components/leaflet_assets.html' %}{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <div class="erp-page-hero">

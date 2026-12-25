@@ -25,10 +25,10 @@ import activities.approvals_views as approvals_views
 import activities.views as activities_views
 
 
-# Enterprise Django Admin Site Branding
-admin.site.site_header = "WEA Pharma ERP — الإدارة العامة والمركزية"
-admin.site.site_title = "WEA Pharma Admin Portal"
-admin.site.index_title = "لوحة التحكم والعمليات التنفيذية (Executive Operations Dashboard)"
+# Enterprise Django Admin Site Branding (overridden dynamically by CompanyProfile in templates/admin/base_site.html)
+admin.site.site_header = "نظام إدارة الموارد المؤسسي — لوحة الإدارة المركزية"
+admin.site.site_title = "بوابة إدارة النظام"
+admin.site.index_title = "لوحة التحكم والعمليات التنفيذية"
 
 urlpatterns = [
     path('healthz/', healthz_view, name='healthz'),

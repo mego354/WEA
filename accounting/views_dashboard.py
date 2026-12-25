@@ -327,13 +327,15 @@ def accounting_dashboard_export(request):
         request=request,
     )
 
+    from master_data.formatting import get_export_prefix
+    prefix = get_export_prefix()
     if fmt == 'pdf':
         pdf_bytes, _pdf_name = render_report_payload_to_pdf(payload, user=request.user)
-        return pdf_http_response(request, pdf_bytes, filename=f"WEA_Financial_Dashboard_{today_str}.pdf")
+        return pdf_http_response(request, pdf_bytes, filename=f"{prefix}_Financial_Dashboard_{today_str}.pdf")
 
     return export_structured_report_excel(
         payload=payload,
-        filename=f"WEA_Financial_Dashboard_{today_str}",
+        filename=f"{prefix}_Financial_Dashboard_{today_str}",
         user=request.user,
     )
 

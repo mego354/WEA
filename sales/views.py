@@ -1,4 +1,5 @@
 from decimal import Decimal
+from master_data.formatting import get_currency_symbol as _curr
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_POST
@@ -193,7 +194,7 @@ def _apply_sales_orders_list_filters(request, qs):
         try:
             val_min = Decimal(total_min)
             qs = qs.filter(grand_total__gte=val_min)
-            active_filters.append({'label': 'الحد الأدنى للقيمة', 'value': f'{val_min:,.2f} ج.م', 'param': 'total_min'})
+            active_filters.append({'label': 'الحد الأدنى للقيمة', 'value': f'{val_min:,.2f} {_curr()}', 'param': 'total_min'})
         except Exception:
             total_min = ''
 
@@ -201,7 +202,7 @@ def _apply_sales_orders_list_filters(request, qs):
         try:
             val_max = Decimal(total_max)
             qs = qs.filter(grand_total__lte=val_max)
-            active_filters.append({'label': 'الحد الأقصى للقيمة', 'value': f'{val_max:,.2f} ج.م', 'param': 'total_max'})
+            active_filters.append({'label': 'الحد الأقصى للقيمة', 'value': f'{val_max:,.2f} {_curr()}', 'param': 'total_max'})
         except Exception:
             total_max = ''
 
@@ -295,7 +296,7 @@ def _apply_sales_orders_list_filters(request, qs):
         try:
             rem_min = Decimal(remaining_min)
             qs = qs.filter(_annotated_remaining__gte=rem_min)
-            active_filters.append({'label': 'الحد الأدنى للمتبقي', 'value': f'{rem_min:,.2f} ج.م', 'param': 'remaining_min'})
+            active_filters.append({'label': 'الحد الأدنى للمتبقي', 'value': f'{rem_min:,.2f} {_curr()}', 'param': 'remaining_min'})
         except Exception:
             remaining_min = ''
 
@@ -303,7 +304,7 @@ def _apply_sales_orders_list_filters(request, qs):
         try:
             rem_max = Decimal(remaining_max)
             qs = qs.filter(_annotated_remaining__lte=rem_max)
-            active_filters.append({'label': 'الحد الأقصى للمتبقي', 'value': f'{rem_max:,.2f} ج.م', 'param': 'remaining_max'})
+            active_filters.append({'label': 'الحد الأقصى للمتبقي', 'value': f'{rem_max:,.2f} {_curr()}', 'param': 'remaining_max'})
         except Exception:
             remaining_max = ''
 
@@ -690,7 +691,7 @@ def sales_order_create(request):
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request_safe
                 store_attachments_from_request_safe(order, request)
-            messages.success(request, f"تم إنشاء أمر البيع بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} ج.م.")
+            messages.success(request, f"تم إنشاء أمر البيع بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} {_curr()}.")
             return redirect('sales_order_detail', pk=order.pk)
         except ValidationError as e:
             return render_form_error(str(e.message if hasattr(e, 'message') else e))
@@ -921,7 +922,7 @@ def sales_order_edit(request, pk):
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request_safe
                 store_attachments_from_request_safe(order, request)
-            messages.success(request, f"تم تعديل أمر البيع بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} ج.م.")
+            messages.success(request, f"تم تعديل أمر البيع بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} {_curr()}.")
             return redirect('sales_order_detail', pk=order.pk)
         except ValidationError as e:
             return render_form_error(str(e.message if hasattr(e, 'message') else e))
@@ -1549,7 +1550,7 @@ def collection_create(request):
                 from master_data.media_service import store_attachments_from_request_safe
                 store_attachments_from_request_safe(col, request)
             order_info = f" لأمر بيع {sales_order.order_number}" if sales_order else ""
-            messages.success(request, f"تم تسجيل سند التحصيل #{col.serial_num} بنجاح بمبلغ {col.amount:,.2f} ج.م من العميل {customer.name}{order_info}.")
+            messages.success(request, f"تم تسجيل سند التحصيل #{col.serial_num} بنجاح بمبلغ {col.amount:,.2f} {_curr()} من العميل {customer.name}{order_info}.")
             return redirect('collections_list')
         except ValidationError as e:
             messages.error(request, str(e.message if hasattr(e, 'message') else e))
@@ -2036,7 +2037,7 @@ def accounting_customer_zero_balance(request, pk):
             reason_note=reason_note,
             request=request,
         )
-        msg = f"تم تصفير رصيد حساب العميل {account.customer.name} (من {prev_bal:,.2f} ج.م إلى 0.00 ج.م) بدون التأثير على أي خزنة."
+        msg = f"تم تصفير رصيد حساب العميل {account.customer.name} (من {prev_bal:,.2f} {_curr()} إلى 0.00 {_curr()}) بدون التأثير على أي خزنة."
         if is_ajax:
             return JsonResponse({'success': True, 'message': msg, 'new_balance': '0.00', 'transaction_serial': tx.serial})
         messages.success(request, msg)
@@ -2086,8 +2087,8 @@ def accounting_customer_settle(request, pk):
             request=request,
         )
         msg = (
-            f"تم تسجيل تسوية غير نقدية للعميل {account.customer.name} بمبلغ {amount:,.2f} ج.م "
-            f"(الرصيد: {prev_bal:,.2f} ← {tx.running_balance:,.2f} ج.م، بدون تأثير على الخزن)."
+            f"تم تسجيل تسوية غير نقدية للعميل {account.customer.name} بمبلغ {amount:,.2f} {_curr()} "
+            f"(الرصيد: {prev_bal:,.2f} ← {tx.running_balance:,.2f} {_curr()}، بدون تأثير على الخزن)."
         )
         if is_ajax:
             return JsonResponse({
@@ -2402,8 +2403,8 @@ def customer_transactions_export(request):
         {'header': 'تاريخ الحركة', 'key': lambda t: t.transaction_date.strftime('%Y-%m-%d') if t.transaction_date else '', 'width': 16, 'align': 'center'},
         {'header': 'العميل', 'key': lambda t: t.account.customer.name, 'width': 35, 'align': 'right'},
         {'header': 'البيان', 'key': 'description', 'width': 35, 'align': 'right'},
-        {'header': 'مدين (ج.م)', 'key': lambda t: float(t.debit or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
-        {'header': 'دائن (ج.م)', 'key': lambda t: float(t.credit or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
+        {'header': f'مدين ({_curr()})', 'key': lambda t: float(t.debit or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
+        {'header': f'دائن ({_curr()})', 'key': lambda t: float(t.credit or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'الرصيد بعد الحركة', 'key': lambda t: float(getattr(t, 'display_running_balance', t.running_balance) or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'المسؤول', 'key': lambda t: t.created_by.get_full_name() or t.created_by.username if t.created_by else '', 'width': 20, 'align': 'right'},
     ]
@@ -2592,7 +2593,7 @@ def _apply_sales_returns_list_filters(request, qs):
         try:
             val_min = Decimal(total_min)
             qs = qs.filter(grand_total__gte=val_min)
-            active_filters.append({'label': 'الحد الأدنى للقيمة', 'value': f'{val_min:,.2f} ج.م', 'param': 'total_min'})
+            active_filters.append({'label': 'الحد الأدنى للقيمة', 'value': f'{val_min:,.2f} {_curr()}', 'param': 'total_min'})
         except Exception:
             total_min = ''
 
@@ -2600,7 +2601,7 @@ def _apply_sales_returns_list_filters(request, qs):
         try:
             val_max = Decimal(total_max)
             qs = qs.filter(grand_total__lte=val_max)
-            active_filters.append({'label': 'الحد الأقصى للقيمة', 'value': f'{val_max:,.2f} ج.م', 'param': 'total_max'})
+            active_filters.append({'label': 'الحد الأقصى للقيمة', 'value': f'{val_max:,.2f} {_curr()}', 'param': 'total_max'})
         except Exception:
             total_max = ''
 
@@ -3234,7 +3235,7 @@ def sales_return_orders_export(request):
         {'header': 'تاريخ المرتجع', 'key': lambda r: r.order_date.strftime('%Y-%m-%d') if r.order_date else '', 'width': 16, 'align': 'center'},
         {'header': 'الحالة', 'key': lambda r: r.status_display_ar, 'width': 20, 'align': 'center'},
         {'header': 'عدد الأصناف', 'key': 'items_count', 'width': 14, 'align': 'center'},
-        {'header': 'إجمالي المرتجع (ج.م)', 'key': lambda r: float(r.grand_total) if r.grand_total is not None else 0.0, 'format': '#,##0.00', 'width': 18, 'align': 'right'},
+        {'header': f'إجمالي المرتجع ({_curr()})', 'key': lambda r: float(r.grand_total) if r.grand_total is not None else 0.0, 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'المنشئ', 'key': lambda r: (r.created_by.name or r.created_by.username) if r.created_by else '', 'width': 22, 'align': 'right'},
         {'header': 'ملاحظات', 'key': lambda r: r.notes or '', 'width': 30, 'align': 'right'},
     ]
@@ -3482,8 +3483,8 @@ def sales_orders_search_api(request):
         return {
             'id': o.id,
             'name': f"{o.order_number} ({o.customer.name})",
-            'text': f"أمر بيع {o.order_number} - الإجمالي: {o.grand_total:,.2f} ج.م - المتبقي: {bal:,.2f} ج.م{due_part}",
-            'subtext': f"{o.customer.name} • {o.order_date} • {o.status_display_ar} • المتبقي: {bal:,.2f} ج.م",
+            'text': f"أمر بيع {o.order_number} - الإجمالي: {o.grand_total:,.2f} {_curr()} - المتبقي: {bal:,.2f} {_curr()}{due_part}",
+            'subtext': f"{o.customer.name} • {o.order_date} • {o.status_display_ar} • المتبقي: {bal:,.2f} {_curr()}",
             'order_number': o.order_number,
             'customer_id': o.customer_id,
             'customer_name': o.customer.name,

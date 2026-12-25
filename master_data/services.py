@@ -148,12 +148,22 @@ class SettingsService:
         prev_branch = profile.default_branch
         old_values = {
             'company_name': profile.company_name,
+            'short_name': profile.short_name,
+            'tagline': profile.tagline,
             'commercial_registry': profile.commercial_registry,
             'tax_id': profile.tax_id,
             'phone': profile.phone,
             'address': profile.address,
             'email': profile.email,
             'currency': profile.currency,
+            'currency_symbol': profile.currency_symbol,
+            'primary_color': profile.primary_color,
+            'export_prefix': profile.export_prefix,
+            'login_domain_suffix': profile.login_domain_suffix,
+            'country_code': profile.country_code,
+            'phone_country_code': profile.phone_country_code,
+            'week_start_day': profile.week_start_day,
+            'default_timezone': profile.default_timezone,
             'default_branch_id': profile.default_branch_id,
             'default_branch_name': prev_branch.name if prev_branch else None,
         }
@@ -241,13 +251,50 @@ class SettingsService:
                     selected_branch.save(update_fields=['address', 'latitude', 'longitude', 'gps_tolerance_meters', 'updated_at'])
                     branch_changed_fields = True
 
+        import re as _re
         profile.company_name = company_name
+        profile.short_name = (data.get('short_name', profile.short_name) or '').strip()[:60]
+        profile.tagline = (data.get('tagline', profile.tagline) or '').strip()[:200]
         profile.commercial_registry = data.get('commercial_registry', profile.commercial_registry).strip()
         profile.tax_id = data.get('tax_id', profile.tax_id).strip()
         profile.phone = data.get('phone', profile.phone).strip()
         profile.address = data.get('address', profile.address).strip()
         profile.email = email_val
-        profile.currency = data.get('currency', profile.currency).strip() or 'EGP'
+        profile.currency = (data.get('currency', profile.currency) or '').strip().upper()[:10] or 'EGP'
+        profile.currency_symbol = (data.get('currency_symbol', profile.currency_symbol) or '').strip()[:16] or 'ج.م'
+
+        raw_color = (data.get('primary_color', profile.primary_color) or '').strip()
+        if raw_color:
+            if not _re.match(r'^#[0-9A-Fa-f]{6}$', raw_color):
+                raise ValidationError("صيغة اللون الرئيسي غير صحيحة. يرجى استخدام صيغة سداسية مثل #0d9488.")
+            profile.primary_color = raw_color.lower()
+
+        raw_prefix = (data.get('export_prefix', profile.export_prefix) or '').strip()
+        if 'export_prefix' in data:
+            cleaned_prefix = _re.sub(r'[^A-Za-z0-9_-]+', '_', raw_prefix).strip('_-')[:30]
+            profile.export_prefix = cleaned_prefix or 'ERP'
+
+        if 'login_domain_suffix' in data:
+            raw_dom = (data.get('login_domain_suffix') or '').strip().lstrip('@').lower()[:100]
+            if raw_dom and not _re.match(r'^[a-z0-9.-]+\.[a-z]{2,}$', raw_dom):
+                raise ValidationError("صيغة نطاق البريد التلقائي غير صحيحة (مثال: company.com).")
+            profile.login_domain_suffix = raw_dom
+
+        if 'country_code' in data:
+            profile.country_code = ((data.get('country_code') or '').strip().upper()[:4]) or 'EG'
+        if 'phone_country_code' in data:
+            profile.phone_country_code = ((data.get('phone_country_code') or '').strip()[:8]) or '+20'
+        if 'week_start_day' in data and str(data.get('week_start_day', '')).strip() != '':
+            try:
+                wsd = int(str(data.get('week_start_day')).strip())
+                if wsd < 0 or wsd > 6:
+                    raise ValueError
+                profile.week_start_day = wsd
+            except (ValueError, TypeError):
+                raise ValidationError("يوم بداية الأسبوع يجب أن يكون قيمة صحيحة بين 0 و 6.")
+        if 'default_timezone' in data:
+            tz_val = (data.get('default_timezone') or '').strip()[:64] or 'Africa/Cairo'
+            profile.default_timezone = tz_val
 
         if files and 'logo' in files:
             from master_data.media_service import replace_model_file
@@ -258,12 +305,22 @@ class SettingsService:
 
         new_values = {
             'company_name': profile.company_name,
+            'short_name': profile.short_name,
+            'tagline': profile.tagline,
             'commercial_registry': profile.commercial_registry,
             'tax_id': profile.tax_id,
             'phone': profile.phone,
             'address': profile.address,
             'email': profile.email,
             'currency': profile.currency,
+            'currency_symbol': profile.currency_symbol,
+            'primary_color': profile.primary_color,
+            'export_prefix': profile.export_prefix,
+            'login_domain_suffix': profile.login_domain_suffix,
+            'country_code': profile.country_code,
+            'phone_country_code': profile.phone_country_code,
+            'week_start_day': profile.week_start_day,
+            'default_timezone': profile.default_timezone,
             'default_branch_id': profile.default_branch_id,
             'default_branch_name': selected_branch.name if selected_branch else None,
         }

@@ -48,12 +48,12 @@ class ReportHeadersAndResponsibleColumnTests(TestCase):
     @classmethod
     def setUpTestData(cls):
         cls.profile = CompanyProfile.get_settings()
-        cls.profile.company_name = 'WEA Test Pharma'
-        cls.profile.commercial_registry = 'سجل تجاري 184791'
-        cls.profile.tax_id = 'بطاقة ضريبية 978-339-684'
-        cls.profile.phone = '01111787179 - 01024070412'
-        cls.profile.address = '173 ز - حدائق الأهرام'
-        cls.profile.email = 'wea.test@example.com'
+        cls.profile.company_name = 'Acme Test Corp'
+        cls.profile.commercial_registry = 'سجل تجاري 998877'
+        cls.profile.tax_id = 'بطاقة ضريبية 111-222-333'
+        cls.profile.phone = '01000000001 - 01000000002'
+        cls.profile.address = '45 شارع الاختبار - المدينة'
+        cls.profile.email = 'corp.test@example.com'
         cls.profile.save()
 
         cls.super_role, _ = Role.objects.get_or_create(
@@ -133,18 +133,18 @@ class ReportHeadersAndResponsibleColumnTests(TestCase):
                 header_blob = ' '.join(
                     str(ws.cell(row=r, column=1).value or '') for r in (1, 2, 3)
                 )
-                self.assertIn('WEA Test Pharma', header_blob)
-                self.assertNotIn('184791', header_blob)
-                self.assertNotIn('978-339-684', header_blob)
-                self.assertNotIn('01111787179', header_blob)
+                self.assertIn('Acme Test Corp', header_blob)
+                self.assertNotIn('998877', header_blob)
+                self.assertNotIn('111-222-333', header_blob)
+                self.assertNotIn('01000000001', header_blob)
                 self.assertNotIn('سجل تجاري', header_blob)
                 self.assertNotIn('بطاقة ضريبية', header_blob)
 
         # Underlying CompanyProfile data untouched
         self.profile.refresh_from_db()
-        self.assertEqual(self.profile.commercial_registry, 'سجل تجاري 184791')
-        self.assertEqual(self.profile.tax_id, 'بطاقة ضريبية 978-339-684')
-        self.assertEqual(self.profile.phone, '01111787179 - 01024070412')
+        self.assertEqual(self.profile.commercial_registry, 'سجل تجاري 998877')
+        self.assertEqual(self.profile.tax_id, 'بطاقة ضريبية 111-222-333')
+        self.assertEqual(self.profile.phone, '01000000001 - 01000000002')
 
     def test_pdf_builder_omits_legal_and_phone_but_keeps_address_and_email_when_opted_out(self):
         from master_data.pdf_builder import ERPReportPDFBuilder
@@ -160,12 +160,12 @@ class ReportHeadersAndResponsibleColumnTests(TestCase):
         right_cell = header_tbl._cellvalues[0][1]
         comp_paras = right_cell if isinstance(right_cell, list) else right_cell._cellvalues[0][0]
         rendered_text = '\n'.join(getattr(p, 'text', '') for p in comp_paras)
-        self.assertNotIn('184791', rendered_text)
-        self.assertNotIn('978-339-684', rendered_text)
-        self.assertNotIn('01111787179', rendered_text)
+        self.assertNotIn('998877', rendered_text)
+        self.assertNotIn('111-222-333', rendered_text)
+        self.assertNotIn('01000000001', rendered_text)
         # Address and email are preserved (Decision 1 Option B)
-        self.assertIn('wea.test@example.com', rendered_text)
-        self.assertIn('173', rendered_text)
+        self.assertIn('corp.test@example.com', rendered_text)
+        self.assertIn('45', rendered_text)
 
         # Default (invoices / statements) retains legal info & phone
         b_default = ERPReportPDFBuilder(
@@ -177,8 +177,8 @@ class ReportHeadersAndResponsibleColumnTests(TestCase):
         right_cell_def = header_tbl_def._cellvalues[0][1]
         comp_paras_def = right_cell_def if isinstance(right_cell_def, list) else right_cell_def._cellvalues[0][0]
         rendered_def = '\n'.join(getattr(p, 'text', '') for p in comp_paras_def)
-        self.assertIn('184791', rendered_def)
-        self.assertIn('01111787179', rendered_def)
+        self.assertIn('998877', rendered_def)
+        self.assertIn('01000000001', rendered_def)
 
     def test_reports_responsible_column_in_coverage_visit_history_and_customer_profile(self):
         client = Client()

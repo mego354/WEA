@@ -1,4 +1,5 @@
 import csv
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib.auth.decorators import login_required
@@ -44,14 +45,14 @@ def products_list(request):
     if min_price:
         try:
             qs = qs.filter(retail_price__gte=Decimal(min_price))
-            active_filters.append({'label': 'السعر من', 'value': f"{min_price} ج.م", 'param': 'min_price'})
+            active_filters.append({'label': 'السعر من', 'value': f"{min_price} {_curr()}", 'param': 'min_price'})
         except Exception:
             pass
 
     if max_price:
         try:
             qs = qs.filter(retail_price__lte=Decimal(max_price))
-            active_filters.append({'label': 'السعر إلى', 'value': f"{max_price} ج.م", 'param': 'max_price'})
+            active_filters.append({'label': 'السعر إلى', 'value': f"{max_price} {_curr()}", 'param': 'max_price'})
         except Exception:
             pass
 
@@ -129,7 +130,10 @@ def product_create(request):
 
         category = ProductCategory.objects.filter(id=category_id).first() if category_id else categories.first()
         if not category:
-            category = ProductCategory.objects.create(name='WEA', code='WEA')
+            category, _ = ProductCategory.objects.get_or_create(
+                code='GENERAL',
+                defaults={'name': 'عام'},
+            )
 
         thumbnail = request.FILES.get('thumbnail')
         prepared_thumb = None

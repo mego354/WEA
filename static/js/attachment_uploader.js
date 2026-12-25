@@ -1,5 +1,5 @@
 /**
- * Centralized Attachment & In-Browser WebRTC Camera Uploader for WEA Pharma ERP.
+ * Centralized Attachment & In-Browser WebRTC Camera Uploader for the ERP system.
  * - Preserves normal file/gallery/PDF selection (no `capture` on primary inputs).
  * - Opens a real in-page live camera modal using `navigator.mediaDevices.getUserMedia()`
  *   on HTTPS and localhost browsers (desktop & mobile, no Capacitor app update required).
@@ -156,7 +156,7 @@
             const mb = (file.size / (1024 * 1024)).toFixed(2);
             const safeName = escapeHtml(file.name);
 
-            let thumbHtml = `<span class="material-symbols-outlined text-sm text-[#27bebe] shrink-0">${isPdf ? 'picture_as_pdf' : 'image'}</span>`;
+            let thumbHtml = `<span class="material-symbols-outlined text-sm text-brand-500 shrink-0">${isPdf ? 'picture_as_pdf' : 'image'}</span>`;
             if (!isPdf && file.type && file.type.startsWith('image/') && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function') {
                 try {
                     const blobUrl = URL.createObjectURL(file);
@@ -791,14 +791,14 @@
                 dropZone.addEventListener(evName, function (ev) {
                     ev.preventDefault();
                     ev.stopPropagation();
-                    dropZone.classList.add('border-[#27bebe]', 'bg-teal-50/50');
+                    dropZone.classList.add('border-brand-500', 'bg-brand-50/50');
                 });
             });
             ['dragleave', 'drop'].forEach(function (evName) {
                 dropZone.addEventListener(evName, function (ev) {
                     ev.preventDefault();
                     ev.stopPropagation();
-                    dropZone.classList.remove('border-[#27bebe]', 'bg-teal-50/50');
+                    dropZone.classList.remove('border-brand-500', 'bg-brand-50/50');
                 });
             });
             dropZone.addEventListener('drop', function (ev) {

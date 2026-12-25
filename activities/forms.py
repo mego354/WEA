@@ -112,7 +112,7 @@ class VisitForm(forms.ModelForm):
         queryset=Contact.objects.none(),
         widget=CustomerSelectWidget(attrs={
             'id': 'visit-contact-select',
-            'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]',
+            'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500',
             'data-smart-select': 'true',
             'data-search-url': '/contacts/api/search/',
             'data-search-placeholder': 'ابحث باسم العميل أو الكود أو الهاتف أو التخصص...',
@@ -129,11 +129,11 @@ class VisitForm(forms.ModelForm):
         model = Visit
         fields = ['contact', 'template', 'owner', 'date', 'is_successful', 'doubled', 'latitude', 'longitude', 'device_accuracy']
         widgets = {
-            'template': forms.Select(attrs={'id': 'visit-template-select', 'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]', 'onchange': 'onTemplateSelected(this.value)'}),
-            'owner': forms.Select(attrs={'id': 'visit-owner-select', 'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]'}),
-            'date': forms.DateInput(attrs={'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-800 focus:border-[#27bebe] focus:ring-1 focus:ring-[#27bebe]', 'type': 'date'}),
-            'is_successful': forms.CheckboxInput(attrs={'class': 'w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]'}),
-            'doubled': forms.CheckboxInput(attrs={'class': 'w-4 h-4 rounded border-slate-300 text-[#27bebe] focus:ring-[#27bebe]'}),
+            'template': forms.Select(attrs={'id': 'visit-template-select', 'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500', 'onchange': 'onTemplateSelected(this.value)'}),
+            'owner': forms.Select(attrs={'id': 'visit-owner-select', 'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500'}),
+            'date': forms.DateInput(attrs={'class': 'w-full rounded-xl border border-slate-200 px-3 py-2 text-xs font-bold text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500', 'type': 'date'}),
+            'is_successful': forms.CheckboxInput(attrs={'class': 'w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500'}),
+            'doubled': forms.CheckboxInput(attrs={'class': 'w-4 h-4 rounded border-slate-300 text-brand-500 focus:ring-brand-500'}),
         }
 
     def __init__(self, *args, user=None, **kwargs):

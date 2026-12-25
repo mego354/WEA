@@ -127,7 +127,7 @@
                 {% include 'components/area_brick_multiselect.html' with component_id='dashboard_geo' area_field_name='main_area' brick_field_name='brick' areas_api_url=dash_areas_url bricks_api_url=dash_bricks_url selected_areas=selected_main_areas selected_bricks=selected_bricks %}
             </div>
             <div class="flex items-center gap-2 shrink-0">
-                <button type="submit" class="px-4 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white rounded-xl text-xs font-bold transition-colors shadow-xs">
+                <button type="submit" class="px-4 py-2 bg-brand-500 hover:bg-brand-600 text-white rounded-xl text-xs font-bold transition-colors shadow-xs">
                     تصفية النطاق
                 </button>
                 {% if selected_main_areas or selected_bricks %}
@@ -286,7 +286,7 @@
                                 <a href="{% url 'purchase_order_detail' po.id %}" class="hover:underline">{{ po.order_number }}</a>
                             </td>
                             <td class="py-2.5 font-medium text-slate-800">{{ po.supplier.name|truncatechars:18 }}</td>
-                            <td class="py-2.5 font-mono text-slate-900 font-semibold">{{ po.grand_total|floatformat:2 }} ج.م</td>
+                            <td class="py-2.5 font-mono text-slate-900 font-semibold">{{ po.grand_total|floatformat:2 }} {{ currency_symbol }}</td>
                             <td class="py-2.5">
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold
                                     {% if po.status == 'settled' %}bg-emerald-100 text-emerald-800
@@ -340,7 +340,7 @@
                                 <a href="{% url 'sales_order_detail' so.id %}" class="hover:underline">{{ so.order_number }}</a>
                             </td>
                             <td class="py-2.5 font-medium text-slate-800">{{ so.customer.name|truncatechars:18 }}</td>
-                            <td class="py-2.5 font-mono text-slate-900 font-semibold">{{ so.grand_total|floatformat:2 }} ج.م</td>
+                            <td class="py-2.5 font-mono text-slate-900 font-semibold">{{ so.grand_total|floatformat:2 }} {{ currency_symbol }}</td>
                             <td class="py-2.5">
                                 <span class="px-2 py-0.5 rounded-full text-[10px] font-bold
                                     {% if so.status == 'delivered' or so.status == 'invoiced' %}bg-emerald-100 text-emerald-800
@@ -369,18 +369,12 @@
 
 </div>
 
-<!-- Apache ECharts JS -->
+<!-- Apache ECharts JS (self-hosted, zero CDN fallback) -->
 <script src="{% static 'libs/echarts.min.js' %}"></script>
 <script src="{% static 'js/erp_charts.js' %}"></script>
 {{ charts_json|default:"{}"|safe_json_script:"dashboard-charts-data" }}
 <script>
-    // Fallback if static echarts is not loaded
-    if (typeof echarts === 'undefined') {
-        const script = document.createElement('script');
-        script.src = 'https://cdn.jsdelivr.net/npm/echarts@5.5.0/dist/echarts.min.js';
-        document.head.appendChild(script);
-        script.onload = initAllCharts;
-    } else {
+    if (typeof echarts !== 'undefined') {
         document.addEventListener('DOMContentLoaded', initAllCharts);
     }
 
@@ -414,7 +408,7 @@
         '#4ade80', '#fb923c', '#64748b', '#facc15'
     ];
 
-    function createSunburstOption(data, unitName = 'ج.م') {
+    function createSunburstOption(data, unitName = '{{ currency_symbol|escapejs }}') {
         return {
             color: chartPalette,
             tooltip: {
@@ -471,7 +465,7 @@
         };
     }
 
-    function initChart(domId, data, unitName = 'ج.م') {
+    function initChart(domId, data, unitName = '{{ currency_symbol|escapejs }}') {
         const dom = document.getElementById(domId);
         if (!dom || !window.ERPCharts) return;
 
@@ -497,22 +491,22 @@
 
     function initAllCharts() {
         if (chartsData.collections_by_area !== undefined) {
-            initChart('chart_collections_by_area', chartsData.collections_by_area, 'ج.م');
+            initChart('chart_collections_by_area', chartsData.collections_by_area, '{{ currency_symbol|escapejs }}');
         }
         if (chartsData.visits_by_area !== undefined) {
             initChart('chart_visits_by_area', chartsData.visits_by_area, 'زيارة');
         }
         if (chartsData.orders_created_by_area !== undefined) {
-            initChart('chart_orders_created_by_area', chartsData.orders_created_by_area, 'ج.م');
+            initChart('chart_orders_created_by_area', chartsData.orders_created_by_area, '{{ currency_symbol|escapejs }}');
         }
         if (chartsData.orders_delivered_by_area !== undefined) {
-            initChart('chart_orders_delivered_by_area', chartsData.orders_delivered_by_area, 'ج.م');
+            initChart('chart_orders_delivered_by_area', chartsData.orders_delivered_by_area, '{{ currency_symbol|escapejs }}');
         }
         if (chartsData.reps_balance !== undefined) {
-            initChart('chart_reps_balance', chartsData.reps_balance, 'ج.م');
+            initChart('chart_reps_balance', chartsData.reps_balance, '{{ currency_symbol|escapejs }}');
         }
         if (chartsData.reps_overdue !== undefined) {
-            initChart('chart_reps_overdue', chartsData.reps_overdue, 'ج.م');
+            initChart('chart_reps_overdue', chartsData.reps_overdue, '{{ currency_symbol|escapejs }}');
         }
     }
 </script>

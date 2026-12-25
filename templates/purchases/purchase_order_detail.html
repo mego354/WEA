@@ -28,10 +28,10 @@
 
             <!-- Supplier Initials Badge & Name -->
             <div class="flex items-center gap-2">
-                <div class="w-8 h-8 rounded-full bg-teal-50 border border-teal-200 text-[#27bebe] font-bold text-xs flex items-center justify-center">
+                <div class="w-8 h-8 rounded-full bg-teal-50 border border-teal-200 text-brand-500 font-bold text-xs flex items-center justify-center">
                     {{ order.supplier.initials|default:"مو" }}
                 </div>
-                <a href="{% url 'contact_detail' order.supplier.id %}" class="text-sm font-bold text-slate-900 hover:text-[#27bebe] transition-colors">
+                <a href="{% url 'contact_detail' order.supplier.id %}" class="text-sm font-bold text-slate-900 hover:text-brand-500 transition-colors">
                     [#{{ order.supplier.serial_num }}] {{ order.supplier.name }}
                 </a>
             </div>
@@ -84,8 +84,8 @@
                 <div class="detail-action-dropdown hidden fixed sm:absolute left-0 mt-1.5 w-52 bg-white rounded-xl shadow-xl border border-slate-200 py-1.5 z-[90] text-xs font-semibold text-slate-700">
                     {% if request.user|has_permission:'purchases:orders/pdf' %}
                     <button type="button" onclick="openOrderPdfModal('{% url 'purchase_order_pdf' order.id %}', '{{ order.order_number|escapejs }}', 'purchaseorder')"
-                            class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#27bebe] flex items-center gap-2">
-                        <span class="material-symbols-outlined text-base text-[#27bebe]">picture_as_pdf</span>
+                            class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-brand-500 flex items-center gap-2">
+                        <span class="material-symbols-outlined text-base text-brand-500">picture_as_pdf</span>
                         <span>تصدير PDF مخصص</span>
                     </button>
                     {% endif %}
@@ -107,7 +107,7 @@
                     {% endif %}
                     {% if can_edit %}
                     <button type="button" onclick="openSplitOrderModal()" class="w-full text-right px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2">
-                        <span class="material-symbols-outlined text-base text-[#27bebe]">call_split</span>
+                        <span class="material-symbols-outlined text-base text-brand-500">call_split</span>
                         <span>فصل الطلب</span>
                     </button>
                     {% endif %}
@@ -184,7 +184,7 @@
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden">
                 <div class="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
                     <h2 class="font-bold text-slate-900 text-sm flex items-center gap-2">
-                        <span class="material-symbols-outlined text-[#27bebe] text-lg">format_list_bulleted</span>
+                        <span class="material-symbols-outlined text-brand-500 text-lg">format_list_bulleted</span>
                         <span>بنود أمر الشراء ({{ order.items.count }} صنف)</span>
                     </h2>
                 </div>
@@ -213,7 +213,7 @@
                                 <td class="py-3 px-3 font-mono font-bold text-slate-700">{{ item.product.sku_code }}</td>
                                 <td class="py-3 px-3">
                                     <span class="px-2 py-0.5 rounded text-[11px] bg-slate-100 text-slate-600">
-                                        {{ item.product.category.name|default:"WEA" }}
+                                        {{ item.product.category.name|default:"عام" }}
                                     </span>
                                 </td>
                                 <td class="py-3 px-4 font-bold text-slate-900">{{ item.product.name }}</td>
@@ -239,35 +239,35 @@
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-6 space-y-3 text-xs">
                 <div class="flex items-center justify-between text-slate-600">
                     <span>إجمالي البنود</span>
-                    <span class="font-bold text-slate-900 font-mono">{{ order.subtotal|intcomma }} ج.م</span>
+                    <span class="font-bold text-slate-900 font-mono">{{ order.subtotal|intcomma }} {{ currency_symbol }}</span>
                 </div>
                 {% if order.items_discount_total > 0 %}
                 <div class="flex items-center justify-between text-slate-600">
                     <span>خصم الأصناف</span>
-                    <span class="font-bold text-rose-600 font-mono">- {{ order.items_discount_total|intcomma }} ج.م</span>
+                    <span class="font-bold text-rose-600 font-mono">- {{ order.items_discount_total|intcomma }} {{ currency_symbol }}</span>
                 </div>
                 {% endif %}
                 {% if order.custom_discount_percentage > 0 %}
                 <div class="flex items-center justify-between text-slate-600">
                     <span>خصم إضافي ({{ order.custom_discount_percentage }}%)</span>
-                    <span class="font-bold text-rose-600 font-mono">- {{ order.custom_discount_amount|default:0|intcomma }} ج.م</span>
+                    <span class="font-bold text-rose-600 font-mono">- {{ order.custom_discount_amount|default:0|intcomma }} {{ currency_symbol }}</span>
                 </div>
                 {% endif %}
                 {% if order.tax_amount > 0 %}
                 <div class="flex items-center justify-between text-slate-600">
                     <span>إجمالي الضريبة</span>
-                    <span class="font-bold text-slate-900 font-mono">+ {{ order.tax_amount|intcomma }} ج.م</span>
+                    <span class="font-bold text-slate-900 font-mono">+ {{ order.tax_amount|intcomma }} {{ currency_symbol }}</span>
                 </div>
                 {% endif %}
                 {% if order.shipping_fees > 0 %}
                 <div class="flex items-center justify-between text-slate-600">
                     <span>مصاريف الشحن والتوصيل</span>
-                    <span class="font-bold text-slate-900 font-mono">{{ order.shipping_fees|intcomma }} ج.م</span>
+                    <span class="font-bold text-slate-900 font-mono">{{ order.shipping_fees|intcomma }} {{ currency_symbol }}</span>
                 </div>
                 {% endif %}
                 <div class="pt-3 border-t border-slate-100 flex items-center justify-between text-sm">
                     <span class="font-bold text-slate-900">الإجمالي النهائي</span>
-                    <span class="font-black text-[#27bebe] text-lg font-mono">{{ order.grand_total|intcomma }} ج.م</span>
+                    <span class="font-black text-brand-500 text-lg font-mono">{{ order.grand_total|intcomma }} {{ currency_symbol }}</span>
                 </div>
                 <div class="flex items-center justify-between text-slate-400 text-[11px] pt-1">
                     <span>عدد القطع</span>
@@ -279,7 +279,7 @@
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-6 space-y-4">
                 <div class="flex items-center justify-between pb-3 border-b border-slate-100">
                     <h2 class="font-bold text-slate-900 text-sm flex items-center gap-2">
-                        <span class="material-symbols-outlined text-[#27bebe]">account_balance</span>
+                        <span class="material-symbols-outlined text-brand-500">account_balance</span>
                         <span>الحسابات</span>
                     </h2>
                     {% if order.is_invoice_posted %}
@@ -317,7 +317,7 @@
                     </div>
                     <div>
                         <span class="text-slate-400 block mb-0.5">القيمة الكلية</span>
-                        <strong class="font-mono text-slate-900 font-bold">{{ order.grand_total|intcomma }} ج.م</strong>
+                        <strong class="font-mono text-slate-900 font-bold">{{ order.grand_total|intcomma }} {{ currency_symbol }}</strong>
                     </div>
                     <div>
                         <span class="text-slate-400 block mb-0.5">المسدد / المرتجع</span>
@@ -328,7 +328,7 @@
                     </div>
                     <div>
                         <span class="text-slate-400 block mb-0.5">المتبقي للسداد</span>
-                        <strong class="font-mono font-black {% if order.outstanding_balance > 0 %}text-[#1d9696]{% else %}text-emerald-700{% endif %}">{{ order.outstanding_balance|floatformat:2 }} ج.م</strong>
+                        <strong class="font-mono font-black {% if order.outstanding_balance > 0 %}text-[#1d9696]{% else %}text-emerald-700{% endif %}">{{ order.outstanding_balance|floatformat:2 }} {{ currency_symbol }}</strong>
                         {% if not order.has_linked_payments and order.outstanding_balance > 0 %}
                         <span class="block text-[10px] text-slate-400">بدون دفعات مرتبطة</span>
                         {% endif %}
@@ -362,7 +362,7 @@
                                     <td class="py-2.5 px-3 font-medium">{{ vp.vault.name }}</td>
                                     <td class="py-2.5 px-3 text-slate-500">{{ vp.get_payment_method_display }}</td>
                                     <td class="py-2.5 px-3 font-mono text-slate-500">{{ vp.created_at|date:"Y-m-d H:i" }}</td>
-                                    <td class="py-2.5 px-3 font-mono font-bold text-left {% if vp.is_reversed or vp.status == 'reversed' %}line-through text-rose-500{% else %}text-emerald-700{% endif %}">{{ vp.amount|intcomma }} ج.م</td>
+                                    <td class="py-2.5 px-3 font-mono font-bold text-left {% if vp.is_reversed or vp.status == 'reversed' %}line-through text-rose-500{% else %}text-emerald-700{% endif %}">{{ vp.amount|intcomma }} {{ currency_symbol }}</td>
                                 </tr>
                                 {% endfor %}
                             </tbody>
@@ -377,7 +377,7 @@
             <!-- 5. Comments Stream (التعليقات) -->
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-6 space-y-5">
                 <h2 class="font-bold text-slate-900 text-sm flex items-center gap-2 pb-3 border-b border-slate-100">
-                    <span class="material-symbols-outlined text-[#27bebe]">chat</span>
+                    <span class="material-symbols-outlined text-brand-500">chat</span>
                     <span>التعليقات</span>
                 </h2>
 
@@ -385,9 +385,9 @@
                 <form method="POST" action="{% url 'purchase_order_add_comment' order.id %}" class="space-y-3">
                     {% csrf_token %}
                     <textarea name="comment" rows="2" placeholder="أضف تعليقاً على أمر الشراء..."
-                              class="w-full p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-[#27bebe] focus:bg-white"></textarea>
+                              class="w-full p-3 bg-slate-50 border border-slate-200 rounded-lg text-xs text-slate-800 focus:outline-none focus:border-brand-500 focus:bg-white"></textarea>
                     <div class="flex justify-end">
-                        <button type="submit" class="px-4 py-2 bg-[#27bebe] hover:bg-[#20a3a3] text-white text-xs font-bold rounded-lg shadow-sm">
+                        <button type="submit" class="px-4 py-2 bg-brand-500 hover:bg-[#20a3a3] text-white text-xs font-bold rounded-lg shadow-sm">
                             إضافة تعليق
                         </button>
                     </div>
@@ -410,7 +410,7 @@
             <!-- 6. Unified Purchase Order Timeline -->
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm p-6 space-y-4">
                 <h2 class="font-bold text-slate-900 text-sm flex items-center gap-2 pb-3 border-b border-slate-100">
-                    <span class="material-symbols-outlined text-[#27bebe]">history</span>
+                    <span class="material-symbols-outlined text-brand-500">history</span>
                     <span>السجل الزمني وتعديلات أمر الشراء</span>
                 </h2>
 
@@ -434,7 +434,7 @@
                             {% if ev.changes %}
                             <ul class="mt-1.5 space-y-1 text-[11px] text-slate-600 bg-white rounded-lg p-2 border border-slate-200/60">
                                 {% for ch in ev.changes %}
-                                <li><span class="font-bold text-slate-800">{{ ch.field }}:</span> {{ ch.old }} <span class="text-slate-400">←</span> <span class="font-bold text-[#27bebe]">{{ ch.new }}</span></li>
+                                <li><span class="font-bold text-slate-800">{{ ch.field }}:</span> {{ ch.old }} <span class="text-slate-400">←</span> <span class="font-bold text-brand-500">{{ ch.new }}</span></li>
                                 {% endfor %}
                             </ul>
                             {% endif %}
@@ -455,7 +455,7 @@
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden text-xs">
                 <button type="button" onclick="toggleAccordion('sec-basic')" class="w-full p-4 flex items-center justify-between font-bold text-slate-900 bg-slate-50/50 hover:bg-slate-50 border-b border-slate-100">
                     <div class="flex items-center gap-2">
-                        <span class="material-symbols-outlined text-[#27bebe] text-lg">info</span>
+                        <span class="material-symbols-outlined text-brand-500 text-lg">info</span>
                         <span>تفاصيل أساسية</span>
                     </div>
                     <span id="arr-sec-basic" class="material-symbols-outlined text-base">expand_less</span>
@@ -471,7 +471,7 @@
                         <div class="flex items-center gap-2">
                             <span class="material-symbols-outlined text-slate-400 text-base">inventory</span>
                             {% if order.memo %}
-                            <a href="{% url 'inventory_memos_list' %}" class="font-bold text-[#27bebe] hover:underline">
+                            <a href="{% url 'inventory_memos_list' %}" class="font-bold text-brand-500 hover:underline">
                                 إذن إضافة #{{ order.memo.memo_number }}
                             </a>
                             {% else %}
@@ -486,7 +486,7 @@
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden text-xs">
                 <button type="button" onclick="toggleAccordion('sec-delivery')" class="w-full p-4 flex items-center justify-between font-bold text-slate-900 bg-slate-50/50 hover:bg-slate-50 border-b border-slate-100">
                     <div class="flex items-center gap-2">
-                        <span class="material-symbols-outlined text-[#27bebe] text-lg">local_shipping</span>
+                        <span class="material-symbols-outlined text-brand-500 text-lg">local_shipping</span>
                         <span>معلومات التوصيل</span>
                     </div>
                     <span id="arr-sec-delivery" class="material-symbols-outlined text-base">expand_more</span>
@@ -501,7 +501,7 @@
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden text-xs">
                 <button type="button" onclick="toggleAccordion('sec-vendor-acc')" class="w-full p-4 flex items-center justify-between font-bold text-slate-900 bg-slate-50/50 hover:bg-slate-50 border-b border-slate-100">
                     <div class="flex items-center gap-2">
-                        <span class="material-symbols-outlined text-[#27bebe] text-lg">attach_money</span>
+                        <span class="material-symbols-outlined text-brand-500 text-lg">attach_money</span>
                         <span>حساب المورد</span>
                     </div>
                     <span id="arr-sec-vendor-acc" class="material-symbols-outlined text-base">expand_less</span>
@@ -509,18 +509,18 @@
                 <div id="sec-vendor-acc" class="p-4 space-y-2.5 text-slate-600">
                     <div class="flex justify-between">
                         <span>الرصيد الحالي:</span>
-                        <strong class="font-mono text-slate-900 font-bold">{{ current_vendor_balance|intcomma }} ج.م</strong>
+                        <strong class="font-mono text-slate-900 font-bold">{{ current_vendor_balance|intcomma }} {{ currency_symbol }}</strong>
                     </div>
                     <div class="flex justify-between">
                         <span>حد الائتمان:</span>
-                        <strong class="font-mono text-slate-700">{{ order.supplier.credit_limit|intcomma }} ج.م</strong>
+                        <strong class="font-mono text-slate-700">{{ order.supplier.credit_limit|intcomma }} {{ currency_symbol }}</strong>
                     </div>
                     <div class="flex justify-between">
                         <span>فترة الائتمان:</span>
                         <strong class="text-slate-700">{{ order.supplier.credit_period_days }} يوم</strong>
                     </div>
                     <div class="pt-2 border-t border-slate-100">
-                        <a href="{% url 'accounting_vendors_list' %}" class="text-[#27bebe] font-bold hover:underline block text-center">
+                        <a href="{% url 'accounting_vendors_list' %}" class="text-brand-500 font-bold hover:underline block text-center">
                             معاينة كشف حساب المورد
                         </a>
                     </div>
@@ -531,14 +531,14 @@
             <div class="bg-white rounded-xl border border-slate-200/90 shadow-sm overflow-hidden text-xs">
                 <button type="button" onclick="toggleAccordion('sec-contact')" class="w-full p-4 flex items-center justify-between font-bold text-slate-900 bg-slate-50/50 hover:bg-slate-50 border-b border-slate-100">
                     <div class="flex items-center gap-2">
-                        <span class="material-symbols-outlined text-[#27bebe] text-lg">contacts</span>
+                        <span class="material-symbols-outlined text-brand-500 text-lg">contacts</span>
                         <span>جهة الاتصال</span>
                     </div>
                     <span id="arr-sec-contact" class="material-symbols-outlined text-base">expand_less</span>
                 </button>
                 <div id="sec-contact" class="p-4 space-y-2 text-slate-600">
                     <div class="flex items-center gap-2 mb-2">
-                        <div class="w-6 h-6 rounded-full bg-teal-50 text-[#27bebe] font-bold text-[10px] flex items-center justify-center">
+                        <div class="w-6 h-6 rounded-full bg-teal-50 text-brand-500 font-bold text-[10px] flex items-center justify-center">
                             {{ order.supplier.initials }}
                         </div>
                         <strong class="text-slate-900 font-bold">[#{{ order.supplier.serial_num }}] {{ order.supplier.name }}</strong>
@@ -547,7 +547,7 @@
                     <p>الهاتف: <strong class="text-slate-800 font-mono">{{ order.supplier.phone|default:"لا يوجد" }}</strong></p>
                     <p>البريد: <strong class="text-slate-800">{{ order.supplier.email|default:"لا يوجد" }}</strong></p>
                     <div class="pt-2 border-t border-slate-100">
-                        <a href="{% url 'contact_detail' order.supplier.id %}" class="text-[#27bebe] font-bold hover:underline block text-center">
+                        <a href="{% url 'contact_detail' order.supplier.id %}" class="text-brand-500 font-bold hover:underline block text-center">
                             معاينة جهة الاتصال
                         </a>
                     </div>
@@ -625,7 +625,7 @@ function closeSplitOrderModal() {
     <div class="bg-white rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden animate-in fade-in zoom-in duration-150">
         <div class="px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
             <div class="flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">call_split</span>
+                <span class="material-symbols-outlined text-brand-500">call_split</span>
                 <h3 class="font-bold text-slate-900 text-base">فصل أمر الشراء {{ order.order_number }}</h3>
             </div>
             <button type="button" onclick="closeSplitOrderModal()" class="text-slate-400 hover:text-slate-600">
@@ -657,7 +657,7 @@ function closeSplitOrderModal() {
                 <button type="button" onclick="closeSplitOrderModal()" class="px-4 py-2 border border-slate-200 rounded-lg text-slate-600 font-bold hover:bg-slate-50">
                     إلغاء
                 </button>
-                <button type="submit" class="px-5 py-2 bg-[#27bebe] hover:bg-[#20a3a3] text-white font-bold rounded-lg shadow-sm">
+                <button type="submit" class="px-5 py-2 bg-brand-500 hover:bg-[#20a3a3] text-white font-bold rounded-lg shadow-sm">
                     تأكيد وفصل الطلب
                 </button>
             </div>

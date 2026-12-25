@@ -3,6 +3,7 @@ Unified, strictly-scoped Smart Search Suggestions API for all ERP list views.
 """
 
 from django.contrib.auth.decorators import login_required
+from master_data.formatting import get_currency_symbol as _curr
 from django.http import JsonResponse
 
 from accounts.permissions import has_perm_or_admin, get_scoped_queryset
@@ -38,7 +39,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': obj.order_number,
                 'label': f"{obj.order_number} — {obj.customer.name}",
-                'subtext': f"{obj.order_date} | {obj.grand_total:,.2f} ج.م",
+                'subtext': f"{obj.order_date} | {obj.grand_total:,.2f} {_curr()}",
             })
 
     elif module == 'sales_returns':
@@ -55,7 +56,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': obj.order_number,
                 'label': f"{obj.order_number} — {obj.customer.name}",
-                'subtext': f"{obj.order_date} | {obj.grand_total:,.2f} ج.م",
+                'subtext': f"{obj.order_date} | {obj.grand_total:,.2f} {_curr()}",
             })
 
     elif module == 'collections':
@@ -72,7 +73,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': str(obj.serial_num),
                 'label': f"#{obj.serial_num} — {obj.customer.name}",
-                'subtext': f"{obj.amount:,.2f} ج.م | {obj.vault.name}",
+                'subtext': f"{obj.amount:,.2f} {_curr()} | {obj.vault.name}",
             })
 
     elif module in ('contacts', 'customers'):
@@ -108,7 +109,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': obj.order_number,
                 'label': f"{obj.order_number} — {obj.supplier.name}",
-                'subtext': f"{obj.order_date} | {obj.grand_total:,.2f} ج.م",
+                'subtext': f"{obj.order_date} | {obj.grand_total:,.2f} {_curr()}",
             })
 
     elif module == 'purchase_returns':
@@ -125,7 +126,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': obj.order_number,
                 'label': f"{obj.order_number} — {obj.supplier.name}",
-                'subtext': f"{obj.order_date} | {obj.grand_total:,.2f} ج.م",
+                'subtext': f"{obj.order_date} | {obj.grand_total:,.2f} {_curr()}",
             })
 
     elif module == 'products':
@@ -142,7 +143,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': obj.name,
                 'label': f"{obj.name} ({obj.sku_code})",
-                'subtext': f"{obj.category.name if obj.category else ''} | {obj.retail_price:,.2f} ج.م",
+                'subtext': f"{obj.category.name if obj.category else ''} | {obj.retail_price:,.2f} {_curr()}",
             })
 
     elif module == 'inventory_stocks':
@@ -220,7 +221,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': obj.name,
                 'label': obj.name,
-                'subtext': f"{bal:,.2f} ج.م عجز" if bal < 0 else f"{bal:,.2f} ج.م",
+                'subtext': f"{bal:,.2f} {_curr()} عجز" if bal < 0 else f"{bal:,.2f} {_curr()}",
             })
 
     elif module == 'visits':
@@ -246,7 +247,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': obj.title,
                 'label': f"#{obj.serial_num} — {obj.title}",
-                'subtext': f"{obj.customer.name} | {obj.amount:,.2f} ج.م",
+                'subtext': f"{obj.customer.name} | {obj.amount:,.2f} {_curr()}",
             })
 
     elif module == 'users':
@@ -293,7 +294,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': val,
                 'label': f"#{obj.serial_num}{tx_tag} — {obj.supplier.name}",
-                'subtext': f"{obj.amount:,.2f} ج.م",
+                'subtext': f"{obj.amount:,.2f} {_curr()}",
             })
 
     elif module == 'vendor_transactions':
@@ -375,7 +376,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': obj.voucher_number,
                 'label': f"{obj.voucher_number} — {obj.expense_type.name}",
-                'subtext': f"{obj.amount:,.2f} ج.م | {(obj.description or '')[:45]}",
+                'subtext': f"{obj.amount:,.2f} {_curr()} | {(obj.description or '')[:45]}",
             })
 
     elif module == 'finance_dashboard':
@@ -392,7 +393,7 @@ def list_suggestions_api(request):
                 results.append({
                     'value': obj.voucher_number,
                     'label': f"مصروف {obj.voucher_number} — {obj.expense_type.name}",
-                    'subtext': f"{obj.amount:,.2f} ج.م",
+                    'subtext': f"{obj.amount:,.2f} {_curr()}",
                 })
         if has_perm_or_admin(request.user, 'sales:collections/list') and len(results) < limit:
             from sales.models import Collection
@@ -405,7 +406,7 @@ def list_suggestions_api(request):
                 results.append({
                     'value': obj.customer.name,
                     'label': f"تحصيل #{obj.serial_num} — {obj.customer.name}",
-                    'subtext': f"{obj.amount:,.2f} ج.م",
+                    'subtext': f"{obj.amount:,.2f} {_curr()}",
                 })
 
     elif module in ('hr_employees', 'hr_attendance', 'hr_targets'):
@@ -462,7 +463,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': obj.run_code,
                 'label': f"{obj.run_code} ({obj.year}/{obj.month:02d})",
-                'subtext': f"{obj.get_status_display()} | صافي: {obj.total_net:,.2f} ج.م",
+                'subtext': f"{obj.get_status_display()} | صافي: {obj.total_net:,.2f} {_curr()}",
             })
 
     elif module == 'hr_advances':
@@ -481,7 +482,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': obj.employee.full_name,
                 'label': f"{obj.advance_number} — {obj.employee.full_name}",
-                'subtext': f"{obj.amount:,.2f} ج.م | {obj.get_status_display()}",
+                'subtext': f"{obj.amount:,.2f} {_curr()} | {obj.get_status_display()}",
             })
 
     elif module == 'hr_adjustments':
@@ -500,7 +501,7 @@ def list_suggestions_api(request):
             results.append({
                 'value': obj.employee.full_name,
                 'label': f"{obj.adjustment_number} — {obj.employee.full_name}",
-                'subtext': f"{obj.get_adjustment_type_display()} | {obj.amount:,.2f} ج.م",
+                'subtext': f"{obj.get_adjustment_type_display()} | {obj.amount:,.2f} {_curr()}",
             })
 
     elif module == 'hr_company_lists':

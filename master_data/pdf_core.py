@@ -1,13 +1,14 @@
 """
-Shared Arabic RTL ReportLab PDF primitives for WEA Pharma ERP.
+Shared Arabic RTL ReportLab PDF primitives for the ERP system.
 
-Centralizes brand palette, Arabic/English font loading, BiDi/reshaping (`ar`),
-numeric formatting, branded company headers, RTL tables, and `NumberedCanvas`
-supporting both Portrait and Landscape A4 layouts.
+Centralizes dynamic brand palette, bundled Arabic/English font loading,
+BiDi/reshaping (`ar`), numeric formatting, branded company headers, RTL tables,
+and `NumberedCanvas` supporting both Portrait and Landscape A4 layouts.
 """
 
 import io
 import os
+from pathlib import Path
 import re
 from decimal import Decimal
 from functools import lru_cache
@@ -15,6 +16,7 @@ from xml.sax.saxutils import escape as xml_escape
 
 import arabic_reshaper
 from bidi.algorithm import get_display
+from django.conf import settings as django_settings
 from django.core.files.storage import default_storage
 from django.utils import timezone
 from reportlab.lib import colors
@@ -27,11 +29,18 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen import canvas
 from reportlab.platypus import Image, Paragraph, Spacer, Table, TableStyle
 
+from master_data.formatting import (
+    DEFAULT_PRIMARY_COLOR,
+    build_brand_palette,
+    get_currency_symbol,
+)
 
-# Brand & semantic palette (matches Tailwind UI tokens)
-TEAL_BRAND = colors.HexColor("#27bebe")
-TEAL_DARK = colors.HexColor("#178c8c")
-TEAL_SOFT = colors.HexColor("#e6f7f7")
+
+# Default fallback brand & semantic palette (overridden per-render via `get_brand_colors()`)
+_DEFAULT_PALETTE = build_brand_palette(DEFAULT_PRIMARY_COLOR)
+TEAL_BRAND = colors.HexColor(_DEFAULT_PALETTE["primary"])
+TEAL_DARK = colors.HexColor(_DEFAULT_PALETTE["dark"])
+TEAL_SOFT = colors.HexColor(_DEFAULT_PALETTE["soft"])
 SLATE_900 = colors.HexColor("#0f172a")
 SLATE_700 = colors.HexColor("#334155")
 SLATE_500 = colors.HexColor("#64748b")
@@ -50,8 +59,26 @@ INDIGO_SOFT = colors.HexColor("#eef2ff")
 _FONTS_REGISTERED = False
 FONT_REGULAR = "Helvetica"
 FONT_BOLD = "Helvetica-Bold"
+_ACTIVE_FONT_PATHS = (None, None)
 _STYLES_CACHE = {}
 _LOGO_BYTES_CACHE = {}
+
+
+def get_brand_colors(company=None):
+    """Return dynamic ReportLab `(brand, dark, soft)` colors derived from `CompanyProfile.primary_color`."""
+    if company is None:
+        try:
+            from master_data.models import CompanyProfile
+            company = CompanyProfile.get_settings()
+        except Exception:
+            company = None
+    primary_hex = getattr(company, "primary_color", None) or DEFAULT_PRIMARY_COLOR
+    pal = build_brand_palette(primary_hex)
+    return (
+        colors.HexColor(pal["primary"]),
+        colors.HexColor(pal["dark"]),
+        colors.HexColor(pal["soft"]),
+    )
 
 _ARABIC_CHAR_RE = re.compile(r"[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]")
 
@@ -76,12 +103,22 @@ def _build_fast_reshaper():
 _ARABIC_RESHAPER = _build_fast_reshaper()
 
 
-def _ensure_arabic_fonts():
-    global _FONTS_REGISTERED, FONT_REGULAR, FONT_BOLD
-    if _FONTS_REGISTERED:
+def _get_bundled_font_candidates():
+    base_dir = Path(getattr(django_settings, "BASE_DIR", Path(__file__).resolve().parent.parent))
+    fonts_root = base_dir / "static" / "fonts"
+    return [
+        (str(fonts_root / "dejavu" / "DejaVuSans.ttf"), str(fonts_root / "dejavu" / "DejaVuSans-Bold.ttf")),
+        (str(fonts_root / "DejaVuSans.ttf"), str(fonts_root / "DejaVuSans-Bold.ttf")),
+        (str(fonts_root / "cairo" / "Cairo-Regular.ttf"), str(fonts_root / "cairo" / "Cairo-Bold.ttf")),
+    ]
+
+
+def _ensure_arabic_fonts(force_reload=False):
+    global _FONTS_REGISTERED, FONT_REGULAR, FONT_BOLD, _ACTIVE_FONT_PATHS
+    if _FONTS_REGISTERED and not force_reload:
         return FONT_REGULAR, FONT_BOLD
 
-    candidates = [
+    candidates = _get_bundled_font_candidates() + [
         (r"C:\Windows\Fonts\arial.ttf", r"C:\Windows\Fonts\arialbd.ttf"),
         (r"C:\Windows\Fonts\tahoma.ttf", r"C:\Windows\Fonts\tahomabd.ttf"),
         ("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf"),
@@ -96,8 +133,10 @@ def _ensure_arabic_fonts():
                 if os.path.exists(bold_path):
                     pdfmetrics.registerFont(TTFont("ERPArabic-Bold", bold_path))
                     FONT_BOLD = "ERPArabic-Bold"
+                    _ACTIVE_FONT_PATHS = (reg_path, bold_path)
                 else:
                     FONT_BOLD = "ERPArabic"
+                    _ACTIVE_FONT_PATHS = (reg_path, reg_path)
                 break
             except Exception:
                 continue
@@ -202,9 +241,10 @@ def fmt_money(val):
     return f"{d:,.2f}"
 
 
-def fmt_money_rtl(val, currency="ج.م"):
-    """Format currency for ReportLab LTR inline runs so '1,000.00 ج.م' reads right-to-left."""
-    return f"{ar(currency)} {fmt_money(val)}"
+def fmt_money_rtl(val, currency=None):
+    """Format currency for ReportLab LTR inline runs so '1,000.00 <sym>' reads right-to-left."""
+    sym = currency if currency is not None else get_currency_symbol()
+    return f"{ar(sym)} {fmt_money(val)}"
 
 
 def fmt_qty(val):
@@ -262,7 +302,8 @@ class NumberedCanvas(canvas.Canvas):
 
 def _get_styles():
     reg, bold = _ensure_arabic_fonts()
-    cache_key = (reg, bold)
+    _brand_c, brand_dark, _brand_soft = get_brand_colors()
+    cache_key = (reg, bold, brand_dark.hexval())
     cached = _STYLES_CACHE.get(cache_key)
     if cached is not None:
         return dict(cached)
@@ -270,7 +311,7 @@ def _get_styles():
         "title": ParagraphStyle("ERPTitle", fontName=bold, fontSize=14, leading=19, alignment=TA_RIGHT, textColor=SLATE_900),
         "subtitle": ParagraphStyle("ERPSub", fontName=reg, fontSize=9, leading=13, alignment=TA_RIGHT, textColor=SLATE_500),
         "h2": ParagraphStyle("ERPH2", fontName=bold, fontSize=10.5, leading=15, alignment=TA_RIGHT, textColor=SLATE_900),
-        "h3": ParagraphStyle("ERPH3", fontName=bold, fontSize=9.5, leading=13, alignment=TA_RIGHT, textColor=TEAL_DARK),
+        "h3": ParagraphStyle("ERPH3", fontName=bold, fontSize=9.5, leading=13, alignment=TA_RIGHT, textColor=brand_dark),
         "body": ParagraphStyle("ERPBody", fontName=reg, fontSize=8.5, leading=13, alignment=TA_RIGHT, textColor=SLATE_700),
         "body_bold": ParagraphStyle("ERPBodyBold", fontName=bold, fontSize=8.5, leading=13, alignment=TA_RIGHT, textColor=SLATE_900),
         "th": ParagraphStyle("ERPTH", fontName=bold, fontSize=8, leading=11, alignment=TA_CENTER, textColor=colors.white),
@@ -359,12 +400,13 @@ def _build_header(story, styles, doc_title, doc_number, doc_date_str, include_co
     else:
         right_cell = [Paragraph("", styles["body"])]
 
+    brand_c, _brand_dark, _brand_soft = get_brand_colors(company)
     header_table = Table([[left_lines, right_cell]], colWidths=[left_w, right_w])
     header_table.setStyle(TableStyle([
         ("VALIGN", (0, 0), (-1, -1), "TOP"),
         ("BACKGROUND", (0, 0), (-1, -1), SLATE_50),
         ("BOX", (0, 0), (-1, -1), 0.75, SLATE_200),
-        ("LINEABOVE", (0, 0), (-1, 0), 3, TEAL_BRAND),
+        ("LINEABOVE", (0, 0), (-1, 0), 3, brand_c),
         ("TOPPADDING", (0, 0), (-1, -1), 8),
         ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
         ("LEFTPADDING", (0, 0), (-1, -1), 8),

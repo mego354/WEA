@@ -231,6 +231,23 @@ def get_item(dictionary, key):
     return None
 
 
+@register.filter(name='money')
+def money_filter(value, include_symbol=True):
+    """Format a monetary amount using the active CompanyProfile.currency_symbol."""
+    from master_data.formatting import format_money
+    inc = include_symbol
+    if isinstance(inc, str):
+        inc = inc.strip().lower() not in ('0', 'false', 'no', 'off')
+    return format_money(value, include_symbol=bool(inc))
+
+
+@register.simple_tag(name='currency_symbol')
+def currency_symbol_tag():
+    """Return the active CompanyProfile.currency_symbol."""
+    from master_data.formatting import get_currency_symbol
+    return get_currency_symbol()
+
+
 @register.filter(name='stat_number')
 def stat_number_filter(value):
     """

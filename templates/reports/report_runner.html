@@ -9,7 +9,7 @@
     <!-- Header -->
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 border-b border-slate-200 pb-4">
         <div class="flex items-center gap-3 min-w-0">
-            <div class="w-10 h-10 rounded-xl bg-teal-50 text-[#27bebe] flex items-center justify-center shrink-0">
+            <div class="w-10 h-10 rounded-xl bg-teal-50 text-brand-500 flex items-center justify-center shrink-0">
                 <span class="material-symbols-outlined text-2xl">{{ report_def.icon|default:'summarize' }}</span>
             </div>
             <div class="min-w-0">
@@ -39,7 +39,7 @@
             {% endif %}
             {% if can_manage_reports %}
             <a href="{% url 'reports_settings_edit' report_def.pk %}" title="تخصيص أقسام التقرير"
-               class="p-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 hover:text-[#27bebe] rounded-xl min-w-[38px] min-h-[38px] inline-flex items-center justify-center">
+               class="p-2 bg-white hover:bg-slate-50 border border-slate-200 text-slate-600 hover:text-brand-500 rounded-xl min-w-[38px] min-h-[38px] inline-flex items-center justify-center">
                 <span class="material-symbols-outlined text-lg">settings</span>
             </a>
             {% endif %}
@@ -51,7 +51,7 @@
         <button type="button" onclick="document.getElementById('repFiltersBody').classList.toggle('hidden')"
                 class="w-full sm:hidden px-4 py-3 flex items-center justify-between text-xs font-black text-slate-800 bg-slate-50/70 border-b border-slate-100 rounded-t-2xl">
             <span class="flex items-center gap-1.5">
-                <span class="material-symbols-outlined text-[#27bebe] text-base">tune</span>
+                <span class="material-symbols-outlined text-brand-500 text-base">tune</span>
                 <span>مدخلات وفلاتر التقرير</span>
             </span>
             <span class="material-symbols-outlined text-slate-400 text-base">expand_more</span>
@@ -94,7 +94,7 @@
                                value="{{ rf.selected_contact.name|default:'' }}"
                                placeholder="ابحث بالاسم أو الكود..."
                                oninput="searchReportContacts(this.value)"
-                               class="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                               class="flex-1 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs text-slate-800 focus:ring-2 focus:ring-brand-500 min-h-[40px]">
                         <button type="button" id="repClearContactBtn" onclick="clearReportContact()"
                                 class="{% if not rf.selected_contact %}hidden {% endif %}p-2 rounded-xl bg-rose-50 text-rose-600 hover:bg-rose-100 min-w-[36px] min-h-[36px] flex items-center justify-center">
                             <span class="material-symbols-outlined text-base">close</span>
@@ -107,7 +107,7 @@
                 {% if 'account_status' in enabled_filter_keys %}
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">حالة الحساب</label>
-                    <select name="account_status" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                    <select name="account_status" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-brand-500 min-h-[40px]">
                         <option value="customer" {% if rf.account_status == 'customer' %}selected{% endif %}>عميل فعلي فقط (Customer)</option>
                         <option value="all" {% if rf.account_status == 'all' %}selected{% endif %}>الكل (عملاء فعليون + محتملون)</option>
                         <option value="lead" {% if rf.account_status == 'lead' %}selected{% endif %}>عميل محتمل فقط (Lead)</option>
@@ -130,7 +130,7 @@
                 {% if has_coverage_section %}
                 <div>
                     <label class="block font-bold text-slate-700 mb-1">نطاق قائمة التغطية</label>
-                    <select name="coverage_tab" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-[#27bebe] min-h-[40px]">
+                    <select name="coverage_tab" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-bold text-slate-800 focus:ring-2 focus:ring-brand-500 min-h-[40px]">
                         <option value="all" {% if coverage_tab == 'all' %}selected{% endif %}>الكل (المزارة + غير المزارة)</option>
                         <option value="visited" {% if coverage_tab == 'visited' %}selected{% endif %}>الحسابات المزارة فقط</option>
                         <option value="unvisited" {% if coverage_tab == 'unvisited' %}selected{% endif %}>الحسابات غير المزارة فقط</option>
@@ -146,7 +146,7 @@
             </div>
 
             <div class="flex items-center gap-2 pt-2 border-t border-slate-100">
-                <button type="submit" class="px-5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px]">
+                <button type="submit" class="px-5 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-black rounded-xl shadow-xs inline-flex items-center gap-1.5 min-h-[40px]">
                     <span class="material-symbols-outlined text-base">play_arrow</span>
                     <span>إنشاء التقرير</span>
                 </button>
@@ -172,7 +172,7 @@
             <div class="px-4 py-3 bg-slate-50/70 border-b border-slate-100 flex items-center justify-between gap-2">
                 <h2 class="text-xs sm:text-sm font-black text-slate-900">{{ sec.title }}</h2>
                 {% if sec.kind == 'grouped_table' %}
-                <span class="px-2 py-0.5 rounded-md bg-teal-50 text-[#178c8c] text-[11px] font-bold font-mono">{{ sec.total_accounts }} حساب</span>
+                <span class="px-2 py-0.5 rounded-md bg-teal-50 text-brand-700 text-[11px] font-bold font-mono">{{ sec.total_accounts }} حساب</span>
                 {% elif sec.kind == 'table' %}
                 <span class="px-2 py-0.5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-bold font-mono">{{ sec.total_rows|default:sec.rows|length }} سجل</span>
                 {% endif %}
@@ -218,7 +218,7 @@
                     <div class="flex items-center justify-between gap-2 px-3 py-2 rounded-xl bg-slate-50/70 border border-slate-100">
                         <span class="font-bold text-slate-500">{{ it.label }}</span>
                         <span class="font-bold text-slate-900">
-                            {% if it.format == 'money' %}{{ it.value|floatformat:2 }} ج.م{% else %}{{ it.value }}{% endif %}
+                            {% if it.format == 'money' %}{{ it.value|floatformat:2 }} {{ currency_symbol }}{% else %}{{ it.value }}{% endif %}
                         </span>
                     </div>
                     {% endfor %}
@@ -242,9 +242,9 @@
                                 <td class="py-2.5 px-3 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left font-mono{% endif %}">
                                     {% with v=row|get_item:col.key %}
                                     {% if col.key == 'date' and row.visit_url %}
-                                    <a href="{{ row.visit_url }}" class="font-bold text-[#178c8c] hover:underline font-mono">{{ v }}</a>
+                                    <a href="{{ row.visit_url }}" class="font-bold text-brand-700 hover:underline font-mono">{{ v }}</a>
                                     {% elif col.key == 'contact_name' and row.contact_url %}
-                                    <a href="{{ row.contact_url }}" class="font-bold text-slate-900 hover:text-[#27bebe]">{{ v }}</a>
+                                    <a href="{{ row.contact_url }}" class="font-bold text-slate-900 hover:text-brand-500">{{ v }}</a>
                                     {% elif col.pdf_format == 'money' %}{{ v|floatformat:2 }}{% elif col.pdf_format == 'percent' or col.format == '0.0"%"' %}{{ v }}%{% else %}{{ v }}{% endif %}
                                     {% endwith %}
                                 </td>
@@ -253,7 +253,7 @@
                             {% endfor %}
                         </tbody>
                         {% if sec.summary_row %}
-                        <tfoot class="bg-teal-50/70 font-black border-t-2 border-[#27bebe]/40">
+                        <tfoot class="bg-teal-50/70 font-black border-t-2 border-brand-500/40">
                             <tr>
                                 {% for col in sec.columns %}
                                 <td class="py-2.5 px-3 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left font-mono{% endif %}">
@@ -281,7 +281,7 @@
                     {% for grp in sec.groups %}
                     <div class="border border-slate-200 rounded-xl overflow-hidden">
                         <div class="px-3 py-2 bg-teal-50/70 border-b border-teal-200/70 flex items-center justify-between gap-2 text-xs">
-                            <span class="font-black text-[#178c8c]">{{ grp.name }}</span>
+                            <span class="font-black text-brand-700">{{ grp.name }}</span>
                             <span class="font-bold text-slate-600">{{ grp.subtitle }}</span>
                         </div>
                         <div class="overflow-x-auto">
@@ -299,7 +299,7 @@
                                         {% for col in sec.columns %}
                                         <td class="py-2 px-2.5 {% if col.align == 'center' %}text-center{% elif col.align == 'left' %}text-left font-mono{% endif %}">
                                             {% if col.key == 'name' and row.detail_url %}
-                                            <a href="{{ row.detail_url }}" class="font-bold text-slate-900 hover:text-[#27bebe]">{{ row.name }}</a>
+                                            <a href="{{ row.detail_url }}" class="font-bold text-slate-900 hover:text-brand-500">{{ row.name }}</a>
                                             {% else %}
                                             {{ row|get_item:col.key }}
                                             {% endif %}
@@ -328,7 +328,7 @@
                     {% endfor %}
                     {% if sec.summary_rows %}
                     <div class="border border-teal-200 rounded-xl overflow-hidden bg-teal-50/30">
-                        <div class="px-3 py-2 bg-teal-50/80 border-b border-teal-200/80 text-xs font-black text-[#178c8c]">
+                        <div class="px-3 py-2 bg-teal-50/80 border-b border-teal-200/80 text-xs font-black text-brand-700">
                             ملخص التغطية والإجمالي العام للمجموعات
                         </div>
                         <div class="overflow-x-auto">
@@ -350,19 +350,19 @@
                                         <td class="py-2 px-3 text-center font-mono">{{ sr.accounts_count }}</td>
                                         <td class="py-2 px-3 text-center font-mono text-emerald-700 font-bold">{{ sr.visited_count }}</td>
                                         <td class="py-2 px-3 text-center font-mono text-amber-700">{{ sr.unvisited_count }}</td>
-                                        <td class="py-2 px-3 text-center font-mono font-bold text-[#178c8c]">{{ sr.coverage_pct }}%</td>
+                                        <td class="py-2 px-3 text-center font-mono font-bold text-brand-700">{{ sr.coverage_pct }}%</td>
                                         <td class="py-2 px-3 text-center font-mono">{{ sr.completed_visits_sum }}</td>
                                     </tr>
                                     {% endfor %}
                                 </tbody>
                                 {% if sec.grand_totals %}
-                                <tfoot class="bg-teal-50/80 font-black border-t-2 border-[#27bebe]/40">
+                                <tfoot class="bg-teal-50/80 font-black border-t-2 border-brand-500/40">
                                     <tr>
                                         <td class="py-2.5 px-3 text-slate-900">الإجمالي العام</td>
                                         <td class="py-2.5 px-3 text-center font-mono">{{ sec.grand_totals.total_accounts }}</td>
                                         <td class="py-2.5 px-3 text-center font-mono text-emerald-700">{{ sec.grand_totals.visited_count }}</td>
                                         <td class="py-2.5 px-3 text-center font-mono text-amber-700">{{ sec.grand_totals.unvisited_count }}</td>
-                                        <td class="py-2.5 px-3 text-center font-mono text-[#178c8c]">{{ sec.grand_totals.coverage_pct }}%</td>
+                                        <td class="py-2.5 px-3 text-center font-mono text-brand-700">{{ sec.grand_totals.coverage_pct }}%</td>
                                         <td class="py-2.5 px-3 text-center font-mono">{{ sec.grand_totals.completed_visits_sum }}</td>
                                     </tr>
                                 </tfoot>

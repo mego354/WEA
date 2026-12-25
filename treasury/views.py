@@ -1,4 +1,5 @@
 import uuid
+from master_data.formatting import get_currency_symbol as _curr
 from decimal import Decimal
 from django.core.cache import cache
 from django.shortcuts import render, redirect, get_object_or_404
@@ -373,7 +374,7 @@ def vendor_payment_create(request):
                 request.session.modified = True
 
             po_info = f" لأمر الشراء {purchase_order.order_number}" if purchase_order else ""
-            messages.success(request, f"تم تسجيل سند الصرف #{payment.serial_num} بنجاح بمبلغ {payment.amount:,.2f} ج.م للمورد {supplier.name}{po_info}.")
+            messages.success(request, f"تم تسجيل سند الصرف #{payment.serial_num} بنجاح بمبلغ {payment.amount:,.2f} {_curr()} للمورد {supplier.name}{po_info}.")
             return redirect('vendor_payments_list')
         except ValidationError as e:
             _release_lock()
@@ -709,9 +710,9 @@ def accounting_vendors_export(request):
         {'header': 'كود المورد', 'key': lambda a: a.supplier.code or '', 'width': 16, 'align': 'center'},
         {'header': 'اسم المورد', 'key': lambda a: a.supplier.name, 'width': 32, 'align': 'right'},
         {'header': 'المنطقة', 'key': lambda a: a.supplier.area.name if a.supplier.area else '', 'width': 20, 'align': 'right'},
-        {'header': 'الرصيد المستحق (ج.م)', 'key': lambda a: float(a.current_balance or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
-        {'header': 'المتأخرات (ج.م)', 'key': lambda a: float(a.overdue_balance or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
-        {'header': 'الحد الائتماني (ج.م)', 'key': lambda a: float(a.credit_limit or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
+        {'header': f'الرصيد المستحق ({_curr()})', 'key': lambda a: float(a.current_balance or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
+        {'header': f'المتأخرات ({_curr()})', 'key': lambda a: float(a.overdue_balance or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
+        {'header': f'الحد الائتماني ({_curr()})', 'key': lambda a: float(a.credit_limit or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
     ]
     return export_to_excel_response(
         export_accounts,
@@ -743,7 +744,7 @@ def accounting_vendor_zero_balance(request, pk):
             reason_note=reason_note,
             request=request,
         )
-        msg = f"تم تصفير رصيد حساب المورد {account.supplier.name} (من {prev_bal:,.2f} ج.م إلى 0.00 ج.م) بدون التأثير على أي خزنة."
+        msg = f"تم تصفير رصيد حساب المورد {account.supplier.name} (من {prev_bal:,.2f} {_curr()} إلى 0.00 {_curr()}) بدون التأثير على أي خزنة."
         if is_ajax:
             return JsonResponse({'success': True, 'message': msg, 'new_balance': '0.00', 'transaction_serial': tx.serial})
         messages.success(request, msg)
@@ -792,8 +793,8 @@ def accounting_vendor_settle(request, pk):
             request=request,
         )
         msg = (
-            f"تم تسجيل تسوية غير نقدية للمورد {account.supplier.name} بمبلغ {amount:,.2f} ج.م "
-            f"(الرصيد: {prev_bal:,.2f} ← {tx.running_balance:,.2f} ج.م، بدون تأثير على الخزن)."
+            f"تم تسجيل تسوية غير نقدية للمورد {account.supplier.name} بمبلغ {amount:,.2f} {_curr()} "
+            f"(الرصيد: {prev_bal:,.2f} ← {tx.running_balance:,.2f} {_curr()}، بدون تأثير على الخزن)."
         )
         if is_ajax:
             return JsonResponse({
@@ -1054,7 +1055,7 @@ def vaults_list(request):
         try:
             b_min = Decimal(balance_min)
             qs = qs.filter(current_balance__gte=b_min)
-            active_filters.append({'label': 'الحد الأدنى للرصيد', 'value': f'{b_min:,.2f} ج.م', 'param': 'balance_min'})
+            active_filters.append({'label': 'الحد الأدنى للرصيد', 'value': f'{b_min:,.2f} {_curr()}', 'param': 'balance_min'})
         except Exception:
             pass
 
@@ -1062,7 +1063,7 @@ def vaults_list(request):
         try:
             b_max = Decimal(balance_max)
             qs = qs.filter(current_balance__lte=b_max)
-            active_filters.append({'label': 'الحد الأقصى للرصيد', 'value': f'{b_max:,.2f} ج.م', 'param': 'balance_max'})
+            active_filters.append({'label': 'الحد الأقصى للرصيد', 'value': f'{b_max:,.2f} {_curr()}', 'param': 'balance_max'})
         except Exception:
             pass
 
@@ -1191,7 +1192,7 @@ def vaults_export(request):
         {'header': 'التبعية', 'key': lambda v: 'عهدة مندوب' if v.is_rep_vault else 'خزينة عامة / فرع', 'width': 18, 'align': 'center'},
         {'header': 'المنطقة', 'key': lambda v: v.area.name if v.area else '', 'width': 20, 'align': 'right'},
         {'header': 'المسؤول', 'key': lambda v: (v.assigned_user.name or v.assigned_user.username) if v.assigned_user else '', 'width': 22, 'align': 'right'},
-        {'header': 'الرصيد الحالي (ج.م)', 'key': lambda v: float(v.current_balance or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
+        {'header': f'الرصيد الحالي ({_curr()})', 'key': lambda v: float(v.current_balance or 0), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
         {'header': 'الحالة', 'key': lambda v: 'مفعلة' if v.is_active else 'معطلة', 'width': 12, 'align': 'center'},
     ]
     return export_to_excel_response(
@@ -1402,7 +1403,7 @@ def vault_transactions_export(request):
         {'header': 'التاريخ والوقت', 'key': lambda t: t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else '', 'width': 20, 'align': 'center'},
         {'header': 'الخزنة', 'key': lambda t: t.vault.name if t.vault else '', 'width': 24, 'align': 'right'},
         {'header': 'نوع الحركة', 'key': lambda t: tx_type_export_map.get(t.transaction_type, t.transaction_type), 'width': 22, 'align': 'center'},
-        {'header': 'المبلغ (ج.م)', 'key': lambda t: float(t.amount or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
+        {'header': f'المبلغ ({_curr()})', 'key': lambda t: float(t.amount or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'الرصيد قبل التسوية', 'key': lambda t: float(t.previous_balance) if t.previous_balance is not None else '', 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'الرصيد بعد الحركة', 'key': lambda t: float(t.running_balance or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'البيان', 'key': lambda t: t.description or '', 'width': 36, 'align': 'right'},
@@ -1452,7 +1453,7 @@ def vault_transfer(request):
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request_safe
                 store_attachments_from_request_safe(out_tx, request)
-            messages.success(request, f"تم التحويل بنجاح بقيمة {Decimal(amount):,.2f} ج.م من {source_vault.name} إلى {dest_vault.name}.")
+            messages.success(request, f"تم التحويل بنجاح بقيمة {Decimal(amount):,.2f} {_curr()} من {source_vault.name} إلى {dest_vault.name}.")
             return redirect('vaults_list')
         except (ValidationError, Exception) as e:
             messages.error(request, str(e.message if hasattr(e, 'message') else e))
@@ -1609,7 +1610,7 @@ def vault_settle(request, pk):
     for forbidden_key in ('target_balance', 'new_balance', 'balance', 'current_balance', 'amount'):
         raw_val = (request.POST.get(forbidden_key) or '').strip()
         if raw_val != '':
-            msg = "تصفير رصيد الخزنة يضبط الرصيد إلى 0.00 ج.م فقط ولا يسمح بإدخال رصيد مخصص."
+            msg = f"تصفير رصيد الخزنة يضبط الرصيد إلى 0.00 {_curr()} فقط ولا يسمح بإدخال رصيد مخصص."
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
@@ -1623,7 +1624,7 @@ def vault_settle(request, pk):
             reason_note=reason_note,
             request=request,
         )
-        msg = f"تم تصفير رصيد الخزنة ({vault.name}) من {prev_bal:,.2f} ج.م إلى 0.00 ج.م بنجاح (حركة تسوية #{tx.id})."
+        msg = f"تم تصفير رصيد الخزنة ({vault.name}) من {prev_bal:,.2f} {_curr()} إلى 0.00 {_curr()} بنجاح (حركة تسوية #{tx.id})."
         if is_ajax:
             return JsonResponse({
                 'success': True,
@@ -1719,7 +1720,7 @@ def vault_deposit(request):
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request_safe
                 store_attachments_from_request_safe(tx, request)
-            messages.success(request, f"تم بنجاح إيداع {amount:,.2f} ج.م في خزنة ({vault.name}). رقم الحركة: #{tx.id}.")
+            messages.success(request, f"تم بنجاح إيداع {amount:,.2f} {_curr()} في خزنة ({vault.name}). رقم الحركة: #{tx.id}.")
             return redirect('vaults_list')
         except (ValidationError, Exception) as e:
             msg = str(e.message if hasattr(e, 'message') else e)
@@ -1795,7 +1796,7 @@ def vault_withdraw(request):
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request_safe
                 store_attachments_from_request_safe(tx, request)
-            messages.success(request, f"تم بنجاح صرف {amount:,.2f} ج.م من خزنة ({vault.name}). رقم الحركة: #{tx.id}.")
+            messages.success(request, f"تم بنجاح صرف {amount:,.2f} {_curr()} من خزنة ({vault.name}). رقم الحركة: #{tx.id}.")
             return redirect('vaults_list')
         except (ValidationError, Exception) as e:
             msg = str(e.message if hasattr(e, 'message') else e)

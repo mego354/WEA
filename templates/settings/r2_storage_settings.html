@@ -11,7 +11,7 @@
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-slate-200">
         <div>
             <h1 class="text-2xl font-black text-slate-900 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">cloud_upload</span>
+                <span class="material-symbols-outlined text-brand-500">cloud_upload</span>
                 <span>إعدادات التخزين السحابي وحاسبة Cloudflare R2</span>
             </h1>
             <p class="text-xs text-slate-500 mt-1">مراقبة الاستهلاك المسجل وتقدير التكلفة الشهرية وفق افتراضات تسعير Cloudflare R2.</p>
@@ -59,11 +59,11 @@
         <div class="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs space-y-2">
             <div class="flex items-center justify-between text-xs text-slate-500 font-bold">
                 <span>المساحة المستخدمة</span>
-                <span class="material-symbols-outlined text-[#27bebe] text-lg">hard_drive</span>
+                <span class="material-symbols-outlined text-brand-500 text-lg">hard_drive</span>
             </div>
             <div class="text-xl font-black text-slate-900 font-mono">{{ estimate.storage_gb|floatformat:4 }} GB</div>
             <div class="w-full bg-slate-100 rounded-full h-1.5 overflow-hidden">
-                <div class="h-1.5 rounded-full {% if estimate.storage_pct >= 100 %}bg-rose-500{% elif estimate.storage_pct >= 80 %}bg-amber-500{% else %}bg-[#27bebe]{% endif %}" style="width: {% if estimate.storage_pct > 100 %}100{% else %}{{ estimate.storage_pct }}{% endif %}%"></div>
+                <div class="h-1.5 rounded-full {% if estimate.storage_pct >= 100 %}bg-rose-500{% elif estimate.storage_pct >= 80 %}bg-amber-500{% else %}bg-brand-500{% endif %}" style="width: {% if estimate.storage_pct > 100 %}100{% else %}{{ estimate.storage_pct }}{% endif %}%"></div>
             </div>
             <div class="text-[11px] text-slate-500">{{ estimate.storage_pct }}% من الحد المجاني ({{ cfg.free_storage_gb }} GB) • {{ cfg.tracked_objects_count }} ملف</div>
         </div>
@@ -95,10 +95,10 @@
         <div class="bg-gradient-to-br from-slate-900 to-slate-800 text-white rounded-2xl p-4 shadow-sm space-y-1.5">
             <div class="flex items-center justify-between text-xs text-slate-300 font-bold">
                 <span>التكلفة الشهرية التقديرية</span>
-                <span class="material-symbols-outlined text-[#27bebe] text-lg">payments</span>
+                <span class="material-symbols-outlined text-brand-500 text-lg">payments</span>
             </div>
-            <div class="text-2xl font-black font-mono text-[#27bebe]">${{ estimate.total_usd|floatformat:2 }}</div>
-            <div class="text-xs font-bold text-slate-200 font-mono">≈ {{ estimate.total_egp|floatformat:2|intcomma }} ج.م</div>
+            <div class="text-2xl font-black font-mono text-brand-500">${{ estimate.total_usd|floatformat:2 }}</div>
+            <div class="text-xs font-bold text-slate-200 font-mono">≈ {{ estimate.total_egp|floatformat:2|intcomma }} {{ currency_symbol }}</div>
             <div class="text-[10px] text-slate-400">بعد خصم الباقة المجانية الشهرية</div>
         </div>
     </div>
@@ -135,7 +135,7 @@
         <!-- Pricing Assumptions Form -->
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
             <h2 class="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">tune</span>
+                <span class="material-symbols-outlined text-brand-500">tune</span>
                 <span>افتراضات تسعير Cloudflare R2</span>
             </h2>
             <form method="POST" class="space-y-3 text-xs">
@@ -171,12 +171,12 @@
                         <input type="number" step="0.0001" name="egress_price_per_gb_usd" value="{{ cfg.egress_price_per_gb_usd|stringformat:'s' }}" class="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono">
                     </div>
                     <div>
-                        <label class="block font-bold text-slate-700 mb-1">سعر صرف الدولار (ج.م)</label>
+                        <label class="block font-bold text-slate-700 mb-1">سعر صرف الدولار ({{ currency_symbol }})</label>
                         <input type="number" step="0.01" name="usd_to_egp_rate" value="{{ cfg.usd_to_egp_rate|stringformat:'s' }}" class="w-full rounded-xl border border-slate-200 px-3 py-2 font-mono">
                     </div>
                 </div>
                 <div class="pt-3 border-t border-slate-100 flex justify-end">
-                    <button type="submit" class="px-5 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white font-bold rounded-xl shadow-xs transition-colors">
+                    <button type="submit" class="px-5 py-2.5 bg-brand-500 hover:bg-brand-600 text-white font-bold rounded-xl shadow-xs transition-colors">
                         حفظ افتراضات التسعير
                     </button>
                 </div>
@@ -186,7 +186,7 @@
         <!-- Monthly Cost Simulator -->
         <div class="bg-white rounded-2xl border border-slate-200 p-5 shadow-xs space-y-4">
             <h2 class="text-sm font-bold text-slate-900 border-b border-slate-100 pb-3 flex items-center gap-2">
-                <span class="material-symbols-outlined text-[#27bebe]">calculate</span>
+                <span class="material-symbols-outlined text-brand-500">calculate</span>
                 <span>محاكي التكلفة الشهرية</span>
             </h2>
             <form method="GET" class="space-y-3 text-xs">
@@ -231,7 +231,7 @@
                 </div>
                 <div class="pt-2 border-t border-teal-200 flex items-center justify-between font-black text-sm text-teal-950">
                     <span>الإجمالي التقديري:</span>
-                    <span class="font-mono">${{ sim_estimate.total_usd|floatformat:2 }} ({{ sim_estimate.total_egp|floatformat:2|intcomma }} ج.م)</span>
+                    <span class="font-mono">${{ sim_estimate.total_usd|floatformat:2 }} ({{ sim_estimate.total_egp|floatformat:2|intcomma }} {{ currency_symbol }})</span>
                 </div>
             </div>
             {% endif %}

@@ -40,7 +40,7 @@
         <div class="bg-white rounded-xl border border-slate-200/90 shadow-xs p-3 sm:p-4 flex flex-col justify-between hover:shadow-sm transition-all min-w-0 overflow-hidden">
             <div class="flex items-start justify-between gap-1.5 min-w-0">
                 <span class="text-[11px] sm:text-xs font-bold text-slate-500 leading-tight">إجمالي حسابات العملاء</span>
-                <span class="p-1.5 sm:p-2 bg-teal-50 text-[#27bebe] rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">groups</span>
+                <span class="p-1.5 sm:p-2 bg-teal-50 text-brand-500 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">groups</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
                 <span class="text-sm sm:text-lg lg:text-xl font-black text-slate-900 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_customers|default:0|stat_number }}">{{ stats.total_customers|default:0|stat_number }}</span>
@@ -55,8 +55,8 @@
                 <span class="p-1.5 sm:p-2 bg-rose-50 text-rose-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">trending_up</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black text-rose-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_receivable|stat_number }} ج.م">{{ stats.total_receivable|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
-                <span class="text-[10px] sm:text-xs text-rose-600 font-semibold block leading-tight mt-0.5">صافي الرصيد: <span dir="ltr" class="font-mono">{{ stats.net_balance|stat_number }}</span> ج.م</span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-rose-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_receivable|stat_number }} {{ currency_symbol }}">{{ stats.total_receivable|stat_number }} <span class="text-[10px] sm:text-xs font-normal">{{ currency_symbol }}</span></span>
+                <span class="text-[10px] sm:text-xs text-rose-600 font-semibold block leading-tight mt-0.5">صافي الرصيد: <span dir="ltr" class="font-mono">{{ stats.net_balance|stat_number }}</span> {{ currency_symbol }}</span>
             </div>
         </div>
 
@@ -67,7 +67,7 @@
                 <span class="p-1.5 sm:p-2 bg-amber-50 text-amber-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">warning</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black text-amber-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_overdue|stat_number }} ج.م">{{ stats.total_overdue|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-amber-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_overdue|stat_number }} {{ currency_symbol }}">{{ stats.total_overdue|stat_number }} <span class="text-[10px] sm:text-xs font-normal">{{ currency_symbol }}</span></span>
                 <span class="text-[10px] sm:text-xs text-amber-600 font-semibold block leading-tight mt-0.5">متجاوزة فترة السداد</span>
             </div>
         </div>
@@ -79,7 +79,7 @@
                 <span class="p-1.5 sm:p-2 bg-blue-50 text-blue-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">credit_card</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black text-blue-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_credit_limit|stat_number }} ج.م">{{ stats.total_credit_limit|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black text-blue-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_credit_limit|stat_number }} {{ currency_symbol }}">{{ stats.total_credit_limit|stat_number }} <span class="text-[10px] sm:text-xs font-normal">{{ currency_symbol }}</span></span>
                 <span class="text-[10px] sm:text-xs text-blue-600 font-semibold block leading-tight mt-0.5">إجمالي الحد الائتماني</span>
             </div>
         </div>
@@ -97,7 +97,7 @@
                 <span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg">search</span>
                 <input type="text" name="search" value="{{ search_query }}" placeholder="البحث باسم العميل أو الكود..."
                        data-smart-search-module="customers"
-                       class="w-full pl-4 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white transition-all">
+                       class="w-full pl-4 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all">
             </form>
             <div class="flex items-center gap-2">
                 {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
@@ -144,7 +144,7 @@
             {% url 'contacts_search_bricks_api' as acc_cust_bricks_url %}
             {% include 'components/area_brick_multiselect.html' with component_id='acc_customers' area_field_name='main_area' brick_field_name='brick' areas_api_url=acc_cust_areas_url bricks_api_url=acc_cust_bricks_url selected_areas=selected_main_areas_chips selected_bricks=selected_bricks_chips %}
             <div class="pt-4 border-t border-slate-100 flex items-center gap-2">
-                <button type="submit" class="flex-1 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs transition-colors">تطبيق</button>
+                <button type="submit" class="flex-1 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs transition-colors">تطبيق</button>
                 <a href="{% url 'accounting_customers_list' %}" class="px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-600 text-xs font-bold rounded-xl transition-colors">إعادة تعيين</a>
             </div>
         </form>
@@ -188,16 +188,16 @@
                             {{ acc.customer.area.name|default:"عام" }}
                         </td>
                         <td data-col="credit_limit" class="py-3.5 px-4 text-center font-mono text-xs">
-                            {{ acc.credit_limit|floatformat:2 }} ج.م
+                            {{ acc.credit_limit|floatformat:2 }} {{ currency_symbol }}
                         </td>
                         <td data-col="credit_period" class="py-3.5 px-4 text-center text-xs font-bold text-slate-600">
                             {{ acc.credit_period_days }} يوم
                         </td>
                         <td data-col="current_balance" class="py-3.5 px-4 text-left font-mono font-bold text-base {% if acc.effective_balance > 0 %}text-rose-600{% else %}text-emerald-600{% endif %}">
-                            {{ acc.effective_balance|floatformat:2 }} ج.م
+                            {{ acc.effective_balance|floatformat:2 }} {{ currency_symbol }}
                         </td>
                         <td data-col="overdue_balance" class="py-3.5 px-4 text-left font-mono text-xs text-slate-400">
-                            {{ acc.overdue_balance|floatformat:2 }} ج.م
+                            {{ acc.overdue_balance|floatformat:2 }} {{ currency_symbol }}
                         </td>
                         <td data-col="last_transaction" class="py-3.5 px-4 text-center text-xs font-mono text-slate-500">
                             {{ acc.last_transaction_date|date:"Y-m-d"|default:"—" }}
@@ -217,8 +217,8 @@
                                     {% endif %}
                                     {% if request.user|has_permission:'sales:statements/pdf' %}
                                     <button type="button" onclick="openStatementPdfModal('{% url 'customer_statement_pdf' acc.customer.id %}', '{{ acc.customer.name|escapejs }}')"
-                                            class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#27bebe] flex items-center gap-2">
-                                        <span class="material-symbols-outlined text-base text-[#27bebe]">picture_as_pdf</span>
+                                            class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-brand-500 flex items-center gap-2">
+                                        <span class="material-symbols-outlined text-base text-brand-500">picture_as_pdf</span>
                                         <span>كشف حساب PDF</span>
                                     </button>
                                     {% endif %}
@@ -342,7 +342,7 @@
                         </select>
                     </div>
                     <div>
-                        <label class="block text-xs font-bold text-slate-700 mb-1">المبلغ (ج.م) <span class="text-rose-500">*</span></label>
+                        <label class="block text-xs font-bold text-slate-700 mb-1">المبلغ ({{ currency_symbol }}) <span class="text-rose-500">*</span></label>
                         <input type="number" step="0.01" min="0.01" name="amount" id="csAmountInput" required
                                class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-xs font-mono">
                     </div>
@@ -359,7 +359,7 @@
                 </div>
                 <div class="flex items-center justify-end gap-2 pt-2">
                     <button type="button" onclick="closeCustomerSettleModal()" class="px-4 py-2 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl min-h-[40px]">إلغاء</button>
-                    <button type="submit" class="px-5 py-2 bg-[#27bebe] hover:bg-[#1fa8a8] text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">حفظ التسوية</button>
+                    <button type="submit" class="px-5 py-2 bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold rounded-xl shadow-xs min-h-[40px]">حفظ التسوية</button>
                 </div>
             </form>
         </div>
@@ -369,7 +369,7 @@
 function openZeroBalanceModal(actionUrl, name, balance) {
     document.getElementById('zeroBalanceForm').action = actionUrl;
     document.getElementById('zbTargetName').textContent = name;
-    document.getElementById('zbCurrentBalance').textContent = window.erpFormatMoney(balance, '0.00') + ' ج.م';
+    document.getElementById('zbCurrentBalance').textContent = window.erpFormatMoney(balance, '0.00') + ' {{ currency_symbol|escapejs }}';
     document.getElementById('zbReasonInput').value = '';
     document.getElementById('zeroBalanceModal').classList.remove('hidden');
 }
@@ -379,7 +379,7 @@ function closeZeroBalanceModal() {
 function openCustomerSettleModal(actionUrl, name, balance) {
     document.getElementById('customerSettleForm').action = actionUrl;
     document.getElementById('csTargetName').textContent = name;
-    document.getElementById('csCurrentBalance').textContent = window.erpFormatMoney(balance, '0.00') + ' ج.م';
+    document.getElementById('csCurrentBalance').textContent = window.erpFormatMoney(balance, '0.00') + ' {{ currency_symbol|escapejs }}';
     document.getElementById('csAmountInput').value = '';
     document.getElementById('csRefInput').value = '';
     document.getElementById('csReasonInput').value = '';
