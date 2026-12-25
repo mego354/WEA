@@ -94,11 +94,23 @@ def build_brand_palette(primary_color: Optional[str]) -> Dict[str, str]:
 
 
 def get_company_profile_safe(company=None):
+    """
+    Strictly read-only CompanyProfile lookup for presentation/formatting helpers.
+    Reuses the request-level `SettingsService` cache when available and NEVER
+    performs an implicit DB `INSERT`/`get_or_create` during read operations.
+    """
     if company is not None:
         return company
     try:
+        from master_data.services import SettingsService
+        req_cache = SettingsService._get_cache()
+        if req_cache is not None and 'company_profile' in req_cache:
+            return req_cache['company_profile']
         from master_data.models import CompanyProfile
-        return CompanyProfile.get_settings()
+        prof = CompanyProfile.objects.filter(id=1).first()
+        if req_cache is not None and prof is not None:
+            req_cache['company_profile'] = prof
+        return prof
     except Exception:
         return None
 

@@ -454,30 +454,32 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
             'icon': 'rate_review',
             'detail': 'جلسات تقييم المشرفين',
         },
-        'expenses_total': {
-            'value': float(current['expenses_total']),
-            'unit': _curr(),
-            'label': 'المصروفات الميدانية',
-            'variance': calculate_variance(current['expenses_total'], prior['expenses_total']),
-            'icon': 'receipt_long',
-            'detail': 'إجمالي نفقات الزيارات',
-        },
-        'sales_total': {
-            'value': float(current['sales_total']),
-            'unit': _curr(),
-            'label': 'قيمة أوامر البيع',
-            'variance': calculate_variance(current['sales_total'], prior['sales_total']),
-            'icon': 'shopping_bag',
-            'detail': f"{current['sales_count']} أمر بيع",
-        },
-        'collections_total': {
-            'value': float(current['collections_total']),
-            'unit': _curr(),
-            'label': 'إجمالي التحصيلات',
-            'variance': calculate_variance(current['collections_total'], prior['collections_total']),
-            'icon': 'payments',
-            'detail': f"{current['collections_count']} سند تحصيل",
-        },
+        **(lambda _c: {
+            'expenses_total': {
+                'value': float(current['expenses_total']),
+                'unit': _c,
+                'label': 'المصروفات الميدانية',
+                'variance': calculate_variance(current['expenses_total'], prior['expenses_total']),
+                'icon': 'receipt_long',
+                'detail': 'إجمالي نفقات الزيارات',
+            },
+            'sales_total': {
+                'value': float(current['sales_total']),
+                'unit': _c,
+                'label': 'قيمة أوامر البيع',
+                'variance': calculate_variance(current['sales_total'], prior['sales_total']),
+                'icon': 'shopping_bag',
+                'detail': f"{current['sales_count']} أمر بيع",
+            },
+            'collections_total': {
+                'value': float(current['collections_total']),
+                'unit': _c,
+                'label': 'إجمالي التحصيلات',
+                'variance': calculate_variance(current['collections_total'], prior['collections_total']),
+                'icon': 'payments',
+                'detail': f"{current['collections_count']} سند تحصيل",
+            },
+        })(_curr()),
     }
 
     # Top Detailed Products (qualifying completed visits only)
