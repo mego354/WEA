@@ -3,6 +3,7 @@ import json
 import mimetypes
 from decimal import Decimal
 from django.shortcuts import render, redirect, get_object_or_404
+from master_data.url_utils import safe_redirect_url
 from django.contrib.auth.decorators import login_required
 from django.views.decorators.http import require_POST
 from django.contrib import messages
@@ -1643,14 +1644,14 @@ def planned_visit_add_item(request):
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
-            return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
         if not date_str:
             msg = "يرجى تحديد تاريخ اليوم في الخطة."
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
-            return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
         try:
             target_date = datetime.datetime.strptime(date_str, '%Y-%m-%d').date()
@@ -1659,7 +1660,7 @@ def planned_visit_add_item(request):
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
-            return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
         # Date Validation (Requirement 4): No past dates
         today = timezone.now().date()
@@ -1668,7 +1669,7 @@ def planned_visit_add_item(request):
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
-            return redirect(f"{request.META.get('HTTP_REFERER', '/planned-visits/')}#day-{date_str}")
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list', fragment=f"day-{date_str}"))
 
         assignee = get_object_or_404(User, pk=assignee_id)
         is_super = request.user.is_superuser or getattr(request.user, 'is_super_admin', False)
@@ -1684,7 +1685,7 @@ def planned_visit_add_item(request):
                 if is_ajax:
                     return JsonResponse({'success': False, 'message': msg}, status=403)
                 messages.error(request, msg)
-                return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+                return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
         contact = get_object_or_404(Contact, pk=contact_id)
         if contact.status == 'inactive':
@@ -1692,13 +1693,13 @@ def planned_visit_add_item(request):
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
-            return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
         if not can_user_access_contact_for_visit(request.user, contact):
             msg = f"غير مصرح لك بجدولة زيارة للعميل '{contact.name}' لأنه يقع خارج نطاق منطقتك أو خطك الجغرافي."
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=403)
             messages.error(request, msg)
-            return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
         # Mandatory template validation & eligibility (Requirement 1)
         if not template_id or not str(template_id).isdigit():
@@ -1706,7 +1707,7 @@ def planned_visit_add_item(request):
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
-            return redirect(f"{request.META.get('HTTP_REFERER', '/planned-visits/')}#day-{date_str}")
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list', fragment=f"day-{date_str}"))
 
         template = VisitTemplate.objects.filter(pk=int(template_id), active=True).first()
         if not template or not template.is_user_eligible(request.user):
@@ -1714,7 +1715,7 @@ def planned_visit_add_item(request):
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=403)
             messages.error(request, msg)
-            return redirect(f"{request.META.get('HTTP_REFERER', '/planned-visits/')}#day-{date_str}")
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list', fragment=f"day-{date_str}"))
 
         if not template.is_contact_eligible(contact, user=request.user):
             allowed_str = ", ".join(template.restrict_account_types) if template.restrict_account_types else "الكل"
@@ -1722,7 +1723,7 @@ def planned_visit_add_item(request):
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
-            return redirect(f"{request.META.get('HTTP_REFERER', '/planned-visits/')}#day-{date_str}")
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list', fragment=f"day-{date_str}"))
 
         # Get or create PlannedVisitDay
         plan_day, _ = PlannedVisitDay.objects.get_or_create(
@@ -1762,7 +1763,7 @@ def planned_visit_add_item(request):
                 return JsonResponse({'success': True, 'message': msg, 'item_id': item.id, 'contact_name': contact.name})
             messages.success(request, msg)
 
-    return redirect(f"{request.META.get('HTTP_REFERER', '/planned-visits/')}#day-{date_str}")
+    return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list', fragment=f"day-{date_str}"))
 
 
 @require_permission(['activities:planned/manage', 'activities:visits/create'])
@@ -1794,7 +1795,7 @@ def planned_visits_bulk_add(request):
         if is_ajax:
             return JsonResponse({'success': False, 'message': msg}, status=400)
         messages.error(request, msg)
-        return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+        return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
     try:
         target_date = datetime.datetime.strptime(date_str, '%Y-%m-%d').date()
@@ -1803,7 +1804,7 @@ def planned_visits_bulk_add(request):
         if is_ajax:
             return JsonResponse({'success': False, 'message': msg}, status=400)
         messages.error(request, msg)
-        return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+        return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
     # Date Validation (Requirement 4): No past dates
     today = timezone.localdate()
@@ -1812,21 +1813,21 @@ def planned_visits_bulk_add(request):
         if is_ajax:
             return JsonResponse({'success': False, 'message': msg}, status=400)
         messages.error(request, msg)
-        return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+        return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
     if not contact_ids:
         msg = "يرجى اختيار عميل واحد على الأقل لإضافته إلى خطة اليوم."
         if is_ajax:
             return JsonResponse({'success': False, 'message': msg}, status=400)
         messages.error(request, msg)
-        return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+        return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
     if not notes:
         msg = "يرجى إدخال ملاحظات عامة لخطة هذا اليوم (حقل إلزامي)."
         if is_ajax:
             return JsonResponse({'success': False, 'message': msg}, status=400)
         messages.error(request, msg)
-        return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+        return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
     # Parse templates_by_type (Group by Client Type - Requirement 5)
     templates_by_type = {}
@@ -1856,7 +1857,7 @@ def planned_visits_bulk_add(request):
         if is_ajax:
             return JsonResponse({'success': False, 'message': msg}, status=400)
         messages.error(request, msg)
-        return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+        return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
     # Enforce geographical scope and active contact status for every selected client
     for c in contacts:
@@ -1865,13 +1866,13 @@ def planned_visits_bulk_add(request):
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
-            return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
         if not can_user_access_contact_for_visit(request.user, c):
             msg = f"غير مصرح لك بجدولة زيارة للعميل '{c.name}' لأنه يقع خارج نطاق منطقتك أو خطك الجغرافي."
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=403)
             messages.error(request, msg)
-            return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
     # Collect and validate templates for each client type (Requirement 5.1)
     needed_template_ids = set()
@@ -1890,7 +1891,7 @@ def planned_visits_bulk_add(request):
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
-            return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
         t_id_int = int(t_id)
         needed_template_ids.add(t_id_int)
         client_template_map[c.id] = t_id_int
@@ -1908,20 +1909,20 @@ def planned_visits_bulk_add(request):
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
-            return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
         if not tmpl.is_user_eligible(request.user):
             msg = f"قالب الزيارة '{tmpl.display_name_ar}' غير مصرح لدورك الوظيفي باستخدامه."
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=403)
             messages.error(request, msg)
-            return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
         if not tmpl.is_contact_eligible(c, user=request.user):
             allowed_str = ", ".join(tmpl.restrict_account_types) if tmpl.restrict_account_types else "الكل"
             msg = f"العميل '{c.name}' (نوع الحساب: {c.account_type or 'غير محدد'}) غير متوافق مع قالب الزيارة '{tmpl.display_name_ar}'. الأنواع المصرح بها: {allowed_str}."
             if is_ajax:
                 return JsonResponse({'success': False, 'message': msg}, status=400)
             messages.error(request, msg)
-            return redirect(request.META.get('HTTP_REFERER', '/planned-visits/'))
+            return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
     from master_data.models import LocationSettings
     location_settings = LocationSettings.get_settings()
@@ -2120,7 +2121,7 @@ def planned_visits_bulk_add(request):
             })
         messages.success(request, msg)
 
-    return redirect(f"{request.META.get('HTTP_REFERER', '/planned-visits/')}#day-{date_str}")
+    return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list', fragment=f"day-{date_str}"))
 
 
 @require_permission('activities:visits/delete')
@@ -2184,7 +2185,7 @@ def planned_visit_item_delete(request, pk):
     if is_ajax:
         return JsonResponse({'success': True, 'message': msg})
     messages.success(request, msg)
-    return redirect(f"{request.META.get('HTTP_REFERER', '/planned-visits/')}#day-{date_str}")
+    return redirect(safe_redirect_url(request, request.META.get('HTTP_REFERER'), 'planned_visits_list', fragment=f"day-{date_str}"))
 
 
 @require_permission('activities:visits/create')
@@ -3118,9 +3119,14 @@ def visit_check_duplicate_api(request):
         return JsonResponse({'has_duplicate': False, 'is_duplicate': False, 'visits_count': 0, 'planned_count': 0, 'matches': []})
 
     target_owner = request.user
-    if owner_id and owner_id.isdigit() and can_assign_other_representative(request.user):
-        candidate = get_user_model().objects.filter(pk=int(owner_id), is_active=True).first()
-        if candidate:
+    if owner_id and owner_id.isdigit():
+        if int(owner_id) != request.user.pk:
+            if not can_assign_other_representative(request.user):
+                return JsonResponse({'error': 'غير مصرح لك بالاستعلام عن زيارات مستخدم آخر.'}, status=403)
+            visible_qs = get_visible_assignees_queryset(request.user)
+            candidate = visible_qs.filter(pk=int(owner_id), is_active=True).first()
+            if not candidate:
+                return JsonResponse({'error': 'المستخدم المحدد خارج نطاق صلاحياتك.'}, status=403)
             target_owner = candidate
 
     dup = check_duplicate_visit(
@@ -3583,6 +3589,16 @@ def visit_edit(request, pk):
         return redirect('visit_detail', pk=visit.pk)
 
     if request.method == 'POST':
+        # Started visits cannot swap customer or template mid-visit (after GPS check-in)
+        if visit.status == 'started' or visit.started_at is not None:
+            submitted_tpl = (request.POST.get('template') or '').strip()
+            submitted_contact = (request.POST.get('contact') or '').strip()
+            if submitted_tpl and str(visit.template_id or '') != submitted_tpl:
+                messages.error(request, "لا يمكن تغيير قالب الزيارة بعد بدئها.")
+                return redirect('visit_detail', pk=visit.pk)
+            if submitted_contact and str(visit.contact_id or '') != submitted_contact:
+                messages.error(request, "لا يمكن تغيير العميل بعد بدء الزيارة.")
+                return redirect('visit_detail', pk=visit.pk)
         prev_approval_status = visit.approval_status
         prev_date = visit.date
         prev_template = visit.template
@@ -4068,7 +4084,7 @@ def plan_request_edit(request, pk):
             return JsonResponse({'success': False, 'message': msg}, status=400)
         messages.error(request, msg)
 
-    return redirect(request.POST.get('next') or request.META.get('HTTP_REFERER') or 'planned_visits_list')
+    return redirect(safe_redirect_url(request, request.POST.get('next') or request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
 
 @login_required
@@ -4104,7 +4120,7 @@ def plan_review_edit_request(request, pk):
             return JsonResponse({'success': False, 'message': msg}, status=400)
         messages.error(request, msg)
 
-    return redirect(request.POST.get('next') or request.META.get('HTTP_REFERER') or 'planned_visits_list')
+    return redirect(safe_redirect_url(request, request.POST.get('next') or request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
 
 @login_required
@@ -4195,7 +4211,7 @@ def plan_edit_page(request, pk):
             messages.success(request, msg)
             next_url = (request.POST.get('next') or '').strip()
             if next_url:
-                return redirect(next_url)
+                return redirect(safe_redirect_url(request, next_url, 'planned_visits_list'))
             if res['plan'].edit_status == 'editing':
                 return redirect('plan_edit_page', pk=plan.pk)
             return redirect(f"{reverse('planned_visits_list')}#day-{plan.date.strftime('%Y-%m-%d')}")
@@ -4395,7 +4411,7 @@ def plan_finish_editing(request, pk):
             return JsonResponse({'success': False, 'message': msg}, status=400)
         messages.error(request, msg)
 
-    return redirect(request.POST.get('next') or request.META.get('HTTP_REFERER') or 'planned_visits_list')
+    return redirect(safe_redirect_url(request, request.POST.get('next') or request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
 
 @login_required
@@ -4426,7 +4442,7 @@ def plan_cancel_editing(request, pk):
             return JsonResponse({'success': False, 'message': msg}, status=400)
         messages.error(request, msg)
 
-    return redirect(request.POST.get('next') or request.META.get('HTTP_REFERER') or 'planned_visits_list')
+    return redirect(safe_redirect_url(request, request.POST.get('next') or request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
 
 @require_permission('activities:planned/copy')
@@ -4684,7 +4700,7 @@ def plan_delete(request, pk):
             return JsonResponse({'success': False, 'message': msg}, status=400)
         messages.error(request, msg)
 
-    return redirect(request.POST.get('next') or request.META.get('HTTP_REFERER') or 'planned_visits_list')
+    return redirect(safe_redirect_url(request, request.POST.get('next') or request.META.get('HTTP_REFERER'), 'planned_visits_list'))
 
 
 
@@ -5428,12 +5444,14 @@ def template_question_add(request, template_pk):
                         })
 
         from activities.visit_outcome import OUTCOME_SYSTEM_KEY, question_has_outcome_options
-        inferred_system_key = ''
-        if question_type == 'single_choice' and question_has_outcome_options(options):
-            if not template.questions.filter(system_key=OUTCOME_SYSTEM_KEY).exists():
-                inferred_system_key = OUTCOME_SYSTEM_KEY
 
         with transaction.atomic():
+            template = VisitTemplate.objects.select_for_update().get(pk=template.pk)
+            inferred_system_key = ''
+            if question_type == 'single_choice' and question_has_outcome_options(options):
+                if not template.questions.filter(system_key=OUTCOME_SYSTEM_KEY).exists():
+                    inferred_system_key = OUTCOME_SYSTEM_KEY
+
             max_order = template.questions.count() + 1
             question = VisitTemplateQuestion.objects.create(
                 template=template,
@@ -5559,6 +5577,7 @@ def template_question_edit(request, question_pk):
                     question.options = opts
 
         with transaction.atomic():
+            VisitTemplate.objects.select_for_update().filter(pk=template_pk).first()
             question.save()
             if question_type == 'suggested_products' and restrict_products:
                 question.allowed_products.set(allowed_product_ids)

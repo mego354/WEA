@@ -39,24 +39,30 @@ def _q2(val) -> Decimal:
 
 
 def _next_doc_number(model_cls, field_name: str, prefix: str) -> str:
-    last_obj = (
-        model_cls.objects.select_for_update()
-        .filter(**{f"{field_name}__startswith": prefix})
-        .order_by('-id')
-        .first()
+    from master_data.sequence_service import DocumentSequenceService, extract_max_suffix_int
+    # Parse '<BASE>-<YEAR>-' prefix into canonical yearly DocumentSequence key
+    parts = [p for p in str(prefix).split('-') if p]
+    doc_type = f"accounting_{model_cls._meta.model_name}"
+    if len(parts) >= 2 and parts[-1].isdigit():
+        base_prefix = '-'.join(parts[:-1])
+        year_val = int(parts[-1])
+        return DocumentSequenceService.next_yearly_code(
+            doc_type,
+            year=year_val,
+            base_prefix=base_prefix,
+            padding=4,
+            description=f"تسلسل {model_cls._meta.verbose_name_plural}",
+            existing_max_fn=lambda: extract_max_suffix_int(model_cls.objects, field_name, prefix),
+            exists_fn=lambda c: model_cls.objects.filter(**{field_name: c}).exists(),
+        )
+    _, code = DocumentSequenceService.next_serial_and_code(
+        doc_type,
+        default_prefix=prefix,
+        default_start=1,
+        default_padding=4,
+        existing_max_fn=lambda: extract_max_suffix_int(model_cls.objects, field_name, prefix),
     )
-    seq = 1
-    if last_obj:
-        last_val = getattr(last_obj, field_name, '') or ''
-        try:
-            seq = int(last_val.split('-')[-1]) + 1
-        except (ValueError, IndexError):
-            seq = model_cls.objects.filter(**{f"{field_name}__startswith": prefix}).count() + 1
-    candidate = f"{prefix}{seq:04d}"
-    while model_cls.objects.filter(**{field_name: candidate}).exists():
-        seq += 1
-        candidate = f"{prefix}{seq:04d}"
-    return candidate
+    return code
 
 
 _UNSET = object()
@@ -387,6 +393,8 @@ class ExpenseService:
         old_gl_id = voucher.gl_account_id
         old_exp_type_id = voucher.expense_type_id
         old_area_id = voucher.area_id
+        old_brick_id = voucher.brick_id
+        old_responsible_user_id = voucher.responsible_user_id
         old_supplier_id = voucher.supplier_id
         old_customer_id = voucher.customer_id
         old_desc = voucher.description
@@ -454,10 +462,40 @@ class ExpenseService:
                 voucher.area = brick.parent
         if area is not None or 'area' in (request.POST if request else {}):
             voucher.area = area or (voucher.brick.parent if voucher.brick and getattr(voucher.brick, 'parent', None) else None)
+            if area is not None and brick is None and voucher.brick and voucher.brick.parent_id and voucher.brick.parent_id != area.id:
+                voucher.brick = None
         if responsible_user is not None:
             voucher.responsible_user = responsible_user
         if reference_number is not None:
             voucher.reference_number = (reference_number or '')[:100]
+
+        # Persist scope-defining attributes inside this atomic transaction BEFORE calling
+        # `can_user_access_object(user, voucher, 'approve')`, since ScopeResolutionService
+        # evaluates object scope via a database query on `voucher.pk`. Any ValidationError
+        # raised below rolls back the entire transaction atomically.
+        if (
+            voucher.area_id != old_area_id
+            or voucher.brick_id != old_brick_id
+            or voucher.responsible_user_id != old_responsible_user_id
+        ):
+            voucher.save(update_fields=['area', 'brick', 'responsible_user'])
+
+        # Enforce approval threshold in the service layer against updated area/brick/amount
+        # (cannot be bypassed by changing amount or relocating voucher outside approve scope)
+        from accounts.permissions import has_perm_or_admin, can_user_access_object
+        settings_obj = AccountingPostingService.get_settings()
+        threshold = settings_obj.require_expense_approval_above or Decimal('0.00')
+        can_approve = bool(
+            user
+            and has_perm_or_admin(user, 'accounting:expenses/approve')
+            and can_user_access_object(user, voucher, 'approve')
+        )
+        if threshold > Decimal('0.00') and voucher.amount > threshold and not can_approve:
+            if was_posted:
+                raise ValidationError(
+                    f"لا يمكن تعديل سند مصروف مرحّل لتتجاوز قيمته حد الاعتماد ({threshold:,.2f} ج.م) بدون صلاحية اعتماد المصروفات."
+                )
+            voucher.status = 'pending_approval'
 
         vault_balance_exceeded = False
         prev_vault_bal = None
@@ -715,7 +753,10 @@ class ExpenseService:
         request=None,
         allow_negative_vault_balance: bool = False,
     ) -> ExpenseVoucher:
+        from accounts.permissions import has_perm_or_admin, can_user_access_object
         voucher = ExpenseVoucher.objects.select_for_update().get(pk=voucher.pk)
+        if not user or not has_perm_or_admin(user, 'accounting:expenses/approve') or not can_user_access_object(user, voucher, 'approve'):
+            raise ValidationError("ليس لديك صلاحية اعتماد هذا المصروف.")
         if voucher.status != 'pending_approval':
             raise ValidationError("هذا المصروف ليس بانتظار الاعتماد.")
         return cls._post_expense(

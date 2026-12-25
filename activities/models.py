@@ -30,7 +30,7 @@ class Agreement(models.Model):
     type = models.ForeignKey(AgreementType, on_delete=models.PROTECT, related_name='agreements', verbose_name="النوع")
     amount = models.DecimalField(max_digits=12, decimal_places=2, default=0.00, verbose_name="المبلغ")
     status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='new', db_index=True, verbose_name="الحالة")
-    customer = models.ForeignKey('contacts.Contact', on_delete=models.CASCADE, related_name='agreements', verbose_name="العميل")
+    customer = models.ForeignKey('contacts.Contact', on_delete=models.PROTECT, related_name='agreements', verbose_name="العميل")
     date = models.DateField(default=timezone.now, db_index=True, verbose_name="التاريخ")
     
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name='agreements_created', verbose_name="المنشئ")
@@ -52,8 +52,13 @@ class Agreement(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.serial_num:
-            max_serial = Agreement.objects.aggregate(models.Max('serial_num'))['serial_num__max']
-            self.serial_num = (max_serial or 222) + 1
+            from master_data.sequence_service import DocumentSequenceService
+            self.serial_num = DocumentSequenceService.next_serial(
+                'agreement',
+                default_start=223,
+                description='تسلسل الاتفاقيات',
+                existing_max_fn=lambda: Agreement.objects.aggregate(models.Max('serial_num'))['serial_num__max'],
+            )
         super().save(*args, **kwargs)
 
     @property
@@ -375,6 +380,13 @@ class VisitTemplateQuestion(models.Model):
         limit_choices_to={'is_active': True, 'sellable': True},
         verbose_name="المنتجات المسموح بها لهذا السؤال",
     )
+    active_system_key = models.CharField(
+        max_length=50,
+        null=True,
+        blank=True,
+        editable=False,
+        verbose_name="مفتاح التفرد النظامي النشط (MySQL-Safe)",
+    )
 
     class Meta:
         verbose_name = "سؤال استبيان الزيارة"
@@ -382,9 +394,8 @@ class VisitTemplateQuestion(models.Model):
         ordering = ['order', 'id']
         constraints = [
             models.UniqueConstraint(
-                fields=['template', 'system_key'],
-                condition=~models.Q(system_key=''),
-                name='unique_template_question_system_key',
+                fields=['template', 'active_system_key'],
+                name='uniq_tpl_active_sys_key',
             ),
         ]
 
@@ -402,16 +413,24 @@ class VisitTemplateQuestion(models.Model):
 
     def save(self, *args, **kwargs):
         from django.db import transaction
-        if self.system_key and self.template_id:
+        clean_key = (self.system_key or '').strip()
+        self.active_system_key = clean_key or None
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            uf = set(update_fields)
+            if 'system_key' in uf:
+                uf.add('active_system_key')
+                kwargs['update_fields'] = list(uf)
+        if clean_key and self.template_id:
             with transaction.atomic():
                 VisitTemplate.objects.select_for_update().filter(pk=self.template_id).first()
                 dup = VisitTemplateQuestion.objects.filter(
                     template_id=self.template_id,
-                    system_key=self.system_key,
+                    system_key=clean_key,
                 ).exclude(pk=self.pk).exists()
                 if dup:
                     raise ValidationError({
-                        'system_key': f"يوجد بالفعل سؤال آخر بالمفتاح النظامي '{self.system_key}' في هذا النموذج."
+                        'system_key': f"يوجد بالفعل سؤال آخر بالمفتاح النظامي '{clean_key}' في هذا النموذج."
                     })
                 return super().save(*args, **kwargs)
         return super().save(*args, **kwargs)
@@ -615,18 +634,19 @@ class VisitPlanEditRequest(models.Model):
     decision_notes = models.TextField(blank=True, default='', verbose_name="ملاحظات الموافقة / الرفض")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الطلب")
     completed_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ إنهاء التعديل")
+    pending_plan_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        unique=True,
+        db_index=True,
+        editable=False,
+        verbose_name="مفتاح منع تعدد طلبات التعديل المعلقة للخطة (MySQL-Safe)",
+    )
 
     class Meta:
         verbose_name = "طلب تعديل خطة زيارات"
         verbose_name_plural = "طلبات تعديل خطط الزيارات"
         ordering = ['-created_at', '-id']
-        constraints = [
-            models.UniqueConstraint(
-                fields=['plan'],
-                condition=models.Q(status='pending'),
-                name='unique_pending_edit_req_per_plan',
-            ),
-        ]
 
     def clean(self):
         super().clean()
@@ -642,6 +662,13 @@ class VisitPlanEditRequest(models.Model):
 
     def save(self, *args, **kwargs):
         from django.db import transaction
+        self.pending_plan_id = self.plan_id if (self.status == 'pending' and self.plan_id) else None
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            uf = set(update_fields)
+            if uf & {'status', 'plan', 'plan_id'}:
+                uf.add('pending_plan_id')
+                kwargs['update_fields'] = list(uf)
         if self.status == 'pending' and self.plan_id:
             with transaction.atomic():
                 VisitPlan.objects.select_for_update().filter(pk=self.plan_id).first()
@@ -675,7 +702,7 @@ class Visit(models.Model):
     ]
 
     serial_num = models.IntegerField(unique=True, db_index=True, verbose_name="رقم الزيارة")
-    contact = models.ForeignKey('contacts.Contact', on_delete=models.CASCADE, related_name='visits', verbose_name="جهة الاتصال")
+    contact = models.ForeignKey('contacts.Contact', on_delete=models.PROTECT, related_name='visits', verbose_name="جهة الاتصال")
     contact_address = models.ForeignKey(
         'contacts.ContactAddress',
         on_delete=models.SET_NULL,
@@ -792,6 +819,14 @@ class Visit(models.Model):
         verbose_name="آخر تعديل بواسطة",
     )
     last_edited_at = models.DateTimeField(null=True, blank=True, verbose_name="تاريخ آخر تعديل")
+    active_open_owner_id = models.BigIntegerField(
+        null=True,
+        blank=True,
+        unique=True,
+        db_index=True,
+        editable=False,
+        verbose_name="مفتاح منع تعدد الزيارات المفتوحة للمسؤول (MySQL-Safe)",
+    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -817,13 +852,6 @@ class Visit(models.Model):
             models.Index(
                 fields=['contact', 'status', 'approval_status', 'outcome_eligibility', '-date'],
                 name='visit_contact_last_qual_idx',
-            ),
-        ]
-        constraints = [
-            models.UniqueConstraint(
-                fields=['owner'],
-                condition=models.Q(status='started', ended_at__isnull=True),
-                name='unique_open_visit_per_owner',
             ),
         ]
 
@@ -875,8 +903,18 @@ class Visit(models.Model):
     def save(self, *args, **kwargs):
         from django.contrib.auth import get_user_model
         from django.db import transaction
+        from master_data.sequence_service import DocumentSequenceService
 
-        if self.status == 'started' and self.ended_at is None and self.owner_id:
+        is_open = (self.status == 'started' and self.ended_at is None and bool(self.owner_id))
+        self.active_open_owner_id = self.owner_id if is_open else None
+        update_fields = kwargs.get('update_fields')
+        if update_fields is not None:
+            uf = set(update_fields)
+            if uf & {'status', 'ended_at', 'owner', 'owner_id'}:
+                uf.add('active_open_owner_id')
+                kwargs['update_fields'] = list(uf)
+
+        if is_open:
             with transaction.atomic():
                 get_user_model().objects.select_for_update().filter(pk=self.owner_id).first()
                 qs = Visit.objects.filter(owner_id=self.owner_id, status='started', ended_at__isnull=True)
@@ -888,13 +926,21 @@ class Visit(models.Model):
                         'status': f"لا يمكن فتح أكثر من زيارة نشطة للمسؤول في نفس الوقت (الزيارة المفتوحة حالياً #{conflict.serial_num})."
                     })
                 if not self.serial_num:
-                    max_serial = Visit.objects.aggregate(models.Max('serial_num'))['serial_num__max']
-                    self.serial_num = (max_serial or 1000) + 1
+                    self.serial_num = DocumentSequenceService.next_serial(
+                        'visit',
+                        default_start=1001,
+                        description='تسلسل الزيارات',
+                        existing_max_fn=lambda: Visit.objects.aggregate(models.Max('serial_num'))['serial_num__max'],
+                    )
                 return super().save(*args, **kwargs)
 
         if not self.serial_num:
-            max_serial = Visit.objects.aggregate(models.Max('serial_num'))['serial_num__max']
-            self.serial_num = (max_serial or 1000) + 1
+            self.serial_num = DocumentSequenceService.next_serial(
+                'visit',
+                default_start=1001,
+                description='تسلسل الزيارات',
+                existing_max_fn=lambda: Visit.objects.aggregate(models.Max('serial_num'))['serial_num__max'],
+            )
         return super().save(*args, **kwargs)
 
     @property
@@ -1185,7 +1231,7 @@ class PlannedVisitItem(models.Model):
     plan_day = models.ForeignKey(PlannedVisitDay, on_delete=models.CASCADE, related_name='items', verbose_name="خطة اليوم")
     plan = models.ForeignKey(VisitPlan, on_delete=models.SET_NULL, null=True, blank=True, related_name='planned_items', verbose_name="خطة الزيارات")
     order = models.PositiveIntegerField(default=1, verbose_name="الترتيب")
-    contact = models.ForeignKey('contacts.Contact', on_delete=models.CASCADE, related_name='planned_visit_items', verbose_name="العميل")
+    contact = models.ForeignKey('contacts.Contact', on_delete=models.PROTECT, related_name='planned_visit_items', verbose_name="العميل")
     template = models.ForeignKey(VisitTemplate, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="القالب")
     is_executed = models.BooleanField(default=False, verbose_name="تم التنفيذ")
     visit = models.OneToOneField(Visit, on_delete=models.SET_NULL, null=True, blank=True, related_name='planned_source_item', verbose_name="الزيارة المنفذة")

@@ -42,13 +42,18 @@ class Vault(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.serial_num:
-            max_serial = Vault.objects.aggregate(models.Max('serial_num'))['serial_num__max'] or 1000
-            self.serial_num = max_serial + 1
+            from master_data.sequence_service import DocumentSequenceService
+            self.serial_num = DocumentSequenceService.next_serial(
+                'vault',
+                default_start=1001,
+                description='تسلسل الخزن النقدية',
+                existing_max_fn=lambda: Vault.objects.aggregate(models.Max('serial_num'))['serial_num__max'],
+            )
         super().save(*args, **kwargs)
 
 
 class VendorAccount(models.Model):
-    supplier = models.OneToOneField(Contact, on_delete=models.CASCADE, related_name="vendor_account", verbose_name="المورد")
+    supplier = models.OneToOneField(Contact, on_delete=models.PROTECT, related_name="vendor_account", verbose_name="المورد")
     credit_limit = models.DecimalField(max_digits=14, decimal_places=2, default=0.00, verbose_name="حد الائتمان (ج.م)")
     credit_period_days = models.PositiveIntegerField(default=30, verbose_name="فترة الائتمان (أيام)")
     current_balance = models.DecimalField(max_digits=14, decimal_places=2, default=0.00, verbose_name="الرصيد الحالي المستحق (ج.م)")
@@ -90,7 +95,7 @@ class VendorTransaction(models.Model):
     ]
 
     serial = models.PositiveIntegerField(unique=True, db_index=True, verbose_name="رقم الحركة")
-    account = models.ForeignKey(VendorAccount, on_delete=models.CASCADE, related_name="transactions", verbose_name="حساب المورد")
+    account = models.ForeignKey(VendorAccount, on_delete=models.PROTECT, related_name="transactions", verbose_name="حساب المورد")
     purchase_order = models.ForeignKey(PurchaseOrder, on_delete=models.SET_NULL, null=True, blank=True, related_name="vendor_transactions", verbose_name="أمر الشراء المرتبط")
     purchase_return_order = models.ForeignKey('purchases.PurchaseReturnOrder', on_delete=models.SET_NULL, null=True, blank=True, related_name="vendor_transactions", verbose_name="أمر إرجاع المشتريات المرتبط")
     
@@ -124,13 +129,18 @@ class VendorTransaction(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.serial:
-            max_s = VendorTransaction.objects.aggregate(models.Max('serial'))['serial__max'] or 50000
-            self.serial = max_s + 1
+            from master_data.sequence_service import DocumentSequenceService
+            self.serial = DocumentSequenceService.next_serial(
+                'vendor_transaction',
+                default_start=50001,
+                description='تسلسل حركات حسابات الموردين',
+                existing_max_fn=lambda: VendorTransaction.objects.aggregate(models.Max('serial'))['serial__max'],
+            )
         super().save(*args, **kwargs)
 
 
 class VendorInstallment(models.Model):
-    transaction = models.ForeignKey(VendorTransaction, on_delete=models.CASCADE, related_name="installments", verbose_name="حركة الفاتورة")
+    transaction = models.ForeignKey(VendorTransaction, on_delete=models.PROTECT, related_name="installments", verbose_name="حركة الفاتورة")
     total_amount = models.DecimalField(max_digits=14, decimal_places=2, verbose_name="إجمالي قيمة الفاتورة")
     closed_amount = models.DecimalField(max_digits=14, decimal_places=2, default=0.00, verbose_name="المسدد")
     open_amount = models.DecimalField(max_digits=14, decimal_places=2, verbose_name="المتبقي المفتوح")
@@ -198,8 +208,13 @@ class VendorPayment(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.serial_num:
-            max_s = VendorPayment.objects.aggregate(models.Max('serial_num'))['serial_num__max'] or 10000
-            self.serial_num = max_s + 1
+            from master_data.sequence_service import DocumentSequenceService
+            self.serial_num = DocumentSequenceService.next_serial(
+                'vendor_payment',
+                default_start=10001,
+                description='تسلسل سندات صرف الموردين',
+                existing_max_fn=lambda: VendorPayment.objects.aggregate(models.Max('serial_num'))['serial_num__max'],
+            )
         super().save(*args, **kwargs)
 
 

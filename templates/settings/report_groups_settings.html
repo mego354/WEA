@@ -47,8 +47,7 @@
                     <div class="min-w-0 flex-1">
                         <div class="flex flex-wrap items-center gap-2">
                             <span
-                                class="inline-flex items-center justify-center w-5 h-5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-black font-mono">{{
-                                g.display_order }}</span>
+                                class="inline-flex items-center justify-center w-5 h-5 rounded-md bg-slate-100 text-slate-600 text-[11px] font-black font-mono">{{ g.display_order }}</span>
                             <h2 class="text-sm font-black text-slate-900 truncate">{{ g.name }}</h2>
                             {% if g.is_active %}
                             <span
@@ -71,8 +70,7 @@
                         <div class="flex flex-wrap gap-1.5 mt-2">
                             {% for at in g.account_types %}
                             <span
-                                class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-teal-50/80 text-teal-800 border border-teal-200/70">{{
-                                at }}</span>
+                                class="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-teal-50/80 text-teal-800 border border-teal-200/70">{{ at }}</span>
                             {% endfor %}
                         </div>
                     </div>
@@ -107,8 +105,7 @@
                         <button type="submit"
                             class="p-1.5 rounded-lg {% if g.is_active %}text-emerald-600 hover:bg-emerald-50{% else %}text-slate-400 hover:bg-slate-100{% endif %} min-w-[36px] min-h-[36px] inline-flex items-center justify-center"
                             title="{% if g.is_active %}تعطيل{% else %}تفعيل{% endif %}">
-                            <span class="material-symbols-outlined text-xl">{% if g.is_active %}toggle_on{% else
-                                %}toggle_off{% endif %}</span>
+                            <span class="material-symbols-outlined text-xl">{% if g.is_active %}toggle_on{% else %}toggle_off{% endif %}</span>
                         </button>
                     </form>
                     <!-- Edit -->
@@ -165,10 +162,8 @@
                 value="{% if unclassified_default_selected %}0{% else %}1{% endif %}">
             <button type="submit"
                 class="px-3.5 py-2 rounded-xl text-xs font-bold border transition-colors min-h-[38px] inline-flex items-center gap-1.5 {% if unclassified_default_selected %}bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100{% else %}bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100{% endif %}">
-                <span class="material-symbols-outlined text-base">{% if unclassified_default_selected %}toggle_on{% else
-                    %}toggle_off{% endif %}</span>
-                <span>{% if unclassified_default_selected %}إلغاء التحديد الافتراضي{% else %}تفعيل التحديد الافتراضي{%
-                    endif %}</span>
+                <span class="material-symbols-outlined text-base">{% if unclassified_default_selected %}toggle_on{% else %}toggle_off{% endif %}</span>
+                <span>{% if unclassified_default_selected %}إلغاء التحديد الافتراضي{% else %}تفعيل التحديد الافتراضي{% endif %}</span>
             </button>
         </form>
     </div>

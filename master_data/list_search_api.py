@@ -340,7 +340,10 @@ def list_suggestions_api(request):
             })
 
     elif module == 'audit_logs':
-        if not has_perm_or_admin(request.user, 'settings:auditLogs/view'):
+        if not (
+            (getattr(request.user, 'is_super_admin', False) or request.user.is_superuser)
+            and has_perm_or_admin(request.user, 'settings:auditLogs/view')
+        ):
             return JsonResponse({'error': 'غير مصرح'}, status=403)
         from django.db.models import Q
         from accounts.models import SecurityAuditLog

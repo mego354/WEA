@@ -104,7 +104,7 @@ def _resolve_employee_status_filter(request):
     """
     from master_data.filter_utils import parse_multi_str
     valid_statuses = {k for k, _ in Employee.STATUS_CHOICES}
-    raw_vals = parse_multi_str(request.GET, 'status')
+    raw_vals = parse_multi_str(request.GET, 'status', exclude_values=('',))
     if not raw_vals:
         return ['active'], False
     if 'all' in raw_vals and not [v for v in raw_vals if v in valid_statuses]:

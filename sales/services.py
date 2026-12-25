@@ -1,9 +1,25 @@
 import re
+from datetime import date as _date, datetime as _datetime
 from decimal import Decimal
 from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.core.exceptions import ValidationError
+
+
+def _coerce_local_date(val):
+    if val is None or val == '':
+        return timezone.localdate()
+    if isinstance(val, _datetime):
+        return timezone.localtime(val).date() if timezone.is_aware(val) else val.date()
+    if isinstance(val, _date):
+        return val
+    if isinstance(val, str):
+        parsed = parse_date(val.strip()[:10])
+        if parsed is not None:
+            return parsed
+    return timezone.localdate()
 
 from .models import SalesOrder, SalesOrderItem, CustomerAccount, CustomerTransaction, Collection, SalesReturnOrder, SalesReturnOrderItem
 from contacts.models import Contact, ContactAddress
@@ -755,7 +771,7 @@ class SalesOrderService:
             customer=customer,
             source_warehouse=source_warehouse,
             delivery_address=delivery_address,
-            order_date=order_date or timezone.now().date(),
+            order_date=_coerce_local_date(order_date),
             delivery_date=delivery_date,
             due_date=due_date,
             custom_discount_percentage=custom_disc_pct,
@@ -982,6 +998,7 @@ class SalesOrderService:
 
         old_wh = order.source_warehouse
         old_customer = order.customer
+        old_order_date = _coerce_local_date(order.order_date) if order.order_date else None
         old_grand_total = order.grand_total
         old_tax_amount = order.tax_amount
         old_custom_disc = order.custom_discount_percentage
@@ -1054,7 +1071,7 @@ class SalesOrderService:
 
         order.customer = customer
         order.source_warehouse = source_warehouse
-        order.order_date = order_date or order.order_date
+        order.order_date = _coerce_local_date(order_date) if order_date else order.order_date
         order.delivery_date = delivery_date
         order.due_date = due_date
         if delivery_address is not None:
@@ -1126,7 +1143,19 @@ class SalesOrderService:
                 st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand + delta)
                 st.save(update_fields=['qty_on_hand', 'updated_at'])
 
-            if delta_cogs != Decimal('0.00'):
+            if old_order_date != order.order_date:
+                from accounting.erp_integration import ERPAccountingBridge
+                total_new_cogs = Decimal('0.00')
+                for itm in order.items.select_related('product'):
+                    st = stocks_map[(source_warehouse.id, itm.product_id)]
+                    u_wac = st.product_cost if (st.product_cost and st.product_cost > 0) else itm.product.default_purchase_cost
+                    total_new_cogs += itm.quantity * (u_wac or Decimal('0.00'))
+                ERPAccountingBridge.reverse_journals_by_event_prefix(
+                    'salesorder', order.pk, 'so:cogs:', user,
+                    reason=f"تحديث تاريخ أمر بيع {order.order_number} من {old_order_date} إلى {order.order_date}",
+                )
+                ERPAccountingBridge.on_sales_order_stock_posted(order, total_new_cogs, user)
+            elif delta_cogs != Decimal('0.00'):
                 from accounting.erp_integration import ERPAccountingBridge
                 ERPAccountingBridge.on_sales_order_stock_delta(order, delta_cogs, user)
 
@@ -1153,6 +1182,8 @@ class SalesOrderService:
 
         # Apply net-delta financial ledger reconciliation when invoiced
         if was_invoiced:
+            from django.db.models import Max as _Max
+            effective_tx_date = _coerce_local_date(order.order_date)
             if old_customer.id != customer.id:
                 old_acc = CustomerAccount.get_or_create_for_customer(old_customer)
                 new_acc = CustomerAccount.get_or_create_for_customer(customer)
@@ -1165,19 +1196,26 @@ class SalesOrderService:
                 old_acc.save(update_fields=['current_balance', 'updated_at'])
 
                 new_acc.current_balance += order.grand_total
-                new_acc.last_transaction_date = timezone.localdate()
+                if not new_acc.last_transaction_date or effective_tx_date > new_acc.last_transaction_date:
+                    new_acc.last_transaction_date = effective_tx_date
                 new_acc.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
 
                 tx = find_existing_sales_order_transaction(order, account=old_acc)
                 if tx:
                     tx.account = new_acc
                     tx.debit = order.grand_total
+                    if order.order_date:
+                        tx.transaction_date = order.order_date
                     if order.due_date is not None:
                         tx.due_date = order.due_date
                     tx.running_balance = new_acc.current_balance
-                    tx.save(update_fields=['account', 'debit', 'due_date', 'running_balance'])
+                    tx.save(update_fields=['account', 'debit', 'transaction_date', 'due_date', 'running_balance'])
                     CustomerAccountService.recalculate_account_ledger(old_acc)
                     CustomerAccountService.recalculate_account_ledger(new_acc)
+                    old_acc.last_transaction_date = old_acc.transactions.aggregate(m=_Max('transaction_date'))['m']
+                    old_acc.save(update_fields=['last_transaction_date', 'updated_at'])
+                    new_acc.last_transaction_date = new_acc.transactions.aggregate(m=_Max('transaction_date'))['m'] or effective_tx_date
+                    new_acc.save(update_fields=['last_transaction_date', 'updated_at'])
                 CustomerAccountService.sync_account_due_balances(old_acc)
                 CustomerAccountService.sync_account_due_balances(new_acc)
             else:
@@ -1186,23 +1224,33 @@ class SalesOrderService:
                 ledger_delta = order.grand_total - old_grand_total
                 if ledger_delta != Decimal('0.00'):
                     account.current_balance += ledger_delta
-                    account.last_transaction_date = timezone.localdate()
-                    account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+                    account.save(update_fields=['current_balance', 'updated_at'])
                 tx = find_existing_sales_order_transaction(order, account=account)
                 if tx:
                     tx.debit = order.grand_total
+                    if old_order_date != order.order_date and order.order_date:
+                        tx.transaction_date = order.order_date
                     if order.due_date is not None:
                         tx.due_date = order.due_date
                     tx.running_balance = account.current_balance
-                    tx.save(update_fields=['debit', 'due_date', 'running_balance'])
+                    tx.save(update_fields=['debit', 'transaction_date', 'due_date', 'running_balance'])
                     CustomerAccountService.recalculate_account_ledger(account)
+                    max_tx_date = account.transactions.aggregate(m=_Max('transaction_date'))['m']
+                    if max_tx_date != account.last_transaction_date:
+                        account.last_transaction_date = max_tx_date
+                        account.save(update_fields=['last_transaction_date', 'updated_at'])
                 CustomerAccountService.sync_account_due_balances(account)
 
-            if old_customer.id != customer.id:
+            if old_customer.id != customer.id or old_order_date != order.order_date:
                 from accounting.erp_integration import ERPAccountingBridge
+                reason_txt = (
+                    f"إعادة تصنيف عميل أمر بيع {order.order_number}"
+                    if old_customer.id != customer.id
+                    else f"تحديث تاريخ أمر بيع {order.order_number} من {old_order_date} إلى {order.order_date}"
+                )
                 ERPAccountingBridge.reverse_journals_by_event_prefix(
                     'salesorder', order.pk, 'so:fin:', user,
-                    reason=f"إعادة تصنيف عميل أمر بيع {order.order_number}",
+                    reason=reason_txt,
                 )
                 ERPAccountingBridge.on_sales_order_financial_posted(order, user)
             elif old_grand_total != order.grand_total or old_tax_amount != order.tax_amount:
@@ -1378,13 +1426,15 @@ class SalesOrderService:
             return existing_tx
 
         now_dt = timezone.now()
+        tx_date = _coerce_local_date(order.order_date)
+        prev_last_date = _coerce_local_date(account.last_transaction_date) if account.last_transaction_date else None
         new_balance = account.current_balance + order.grand_total
         tx = CustomerTransaction.objects.create(
             account=account,
             sales_order=order,
             transaction_type='debit',
             reason='sales',
-            transaction_date=now_dt.date(),
+            transaction_date=tx_date,
             due_date=order.due_date,
             debit=order.grand_total,
             credit=Decimal('0.00'),
@@ -1393,8 +1443,11 @@ class SalesOrderService:
             created_by=user,
         )
         account.current_balance = new_balance
-        account.last_transaction_date = now_dt.date()
+        if not prev_last_date or tx_date > prev_last_date:
+            account.last_transaction_date = tx_date
         account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+        if prev_last_date and tx_date < prev_last_date:
+            CustomerAccountService.recalculate_account_ledger(account)
 
         order.financial_posted = True
         order.financial_posted_at = now_dt
@@ -2587,7 +2640,7 @@ class SalesReturnOrderService:
             sales_order=parent_order,
             customer=parent_order.customer,
             target_warehouse=warehouse,
-            order_date=order_date or timezone.now().date(),
+            order_date=_coerce_local_date(order_date),
             notes=notes,
             created_by=user,
             updated_by=user,
@@ -3191,13 +3244,15 @@ class SalesReturnOrderService:
             return existing_tx
 
         now_dt = timezone.now()
+        tx_date = _coerce_local_date(locked_order.order_date)
+        prev_last_date = _coerce_local_date(account.last_transaction_date) if account.last_transaction_date else None
         new_balance = account.current_balance - locked_order.grand_total
         tx = CustomerTransaction.objects.create(
             account=account,
             sales_return_order=locked_order,
             transaction_type='credit',
             reason='sales_return',
-            transaction_date=now_dt.date(),
+            transaction_date=tx_date,
             credit=locked_order.grand_total,
             debit=Decimal('0.00'),
             running_balance=new_balance,
@@ -3205,8 +3260,11 @@ class SalesReturnOrderService:
             created_by=user,
         )
         account.current_balance = new_balance
-        account.last_transaction_date = tx.transaction_date
+        if not prev_last_date or tx_date > prev_last_date:
+            account.last_transaction_date = tx_date
         account.save(update_fields=['current_balance', 'last_transaction_date', 'updated_at'])
+        if prev_last_date and tx_date < prev_last_date:
+            CustomerAccountService.recalculate_account_ledger(account)
 
         locked_order.settled_at = locked_order.settled_at or now_dt
         locked_order.financial_posted = True

@@ -792,7 +792,8 @@ class PlanEditingAndCopyTests(TestCase):
         self.assertEqual(res_edit.status_code, 200)
         self.assertEqual(res_edit.context['areas_api_url'], edit_areas_url)
         self.assertEqual(res_edit.context['bricks_api_url'], edit_bricks_url)
-        self.assertContains(res_edit, 'account_type_multiselect.js')
+        self.assertContains(res_edit, 'choice_multiselect.js')
+        self.assertContains(res_edit, 'data-alias-account-type="1"')
         self.assertContains(res_edit, 'area_brick_multiselect.js')
 
         # 2. Multi-value account_type + brick + Gold intersection on Edit page

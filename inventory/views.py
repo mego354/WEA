@@ -1022,10 +1022,9 @@ def inventory_memo_reverse(request, pk):
         err_msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
         messages.error(request, err_msg)
 
+    from master_data.url_utils import safe_redirect_url
     next_url = request.POST.get('next') or request.META.get('HTTP_REFERER')
-    if next_url and next_url.startswith('/'):
-        return redirect(next_url)
-    return redirect('inventory_memo_detail', pk=memo.pk)
+    return redirect(safe_redirect_url(request, next_url, 'inventory_memo_detail', {'pk': memo.pk}))
 
 
 @require_permission('inventory:memos/delete')

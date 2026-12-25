@@ -19,6 +19,351 @@ def _is_production_env():
     )
 
 
+def _filter_fields_for_model(model_cls, values: dict) -> dict:
+    """Keep only concrete fields present on `model_cls` (critical for historical migration models)."""
+    concrete_names = {f.name for f in model_cls._meta.concrete_fields}
+    return {k: v for k, v in values.items() if k in concrete_names}
+
+
+_CANONICAL_ROLE_KEYS = ('superadmin', 'manager', 'accountant', 'rep', 'medical_rep')
+
+_DEFAULT_MODULE_SCOPES_BY_ROLE = {
+    'superadmin': {
+        'contacts': ('all', 'all'),
+        'activities': ('all', 'all'),
+        'sales': ('all', 'all'),
+        'purchases': ('all', 'all'),
+        'inventory': ('all', 'all'),
+        'treasury': ('all', 'all'),
+        'catalog': ('all', 'all'),
+        'accounts': ('all', 'all'),
+        'accounting': ('all', 'all'),
+        'hr': ('all', 'all'),
+    },
+    'manager': {
+        'contacts': ('area', 'area'),
+        'activities': ('area', 'area'),
+        'sales': ('area', 'area'),
+        'purchases': ('area', 'area'),
+        'inventory': ('area', 'area'),
+        'treasury': ('area', 'area'),
+        'catalog': ('all', 'own'),
+        'accounts': ('area', 'area'),
+        'accounting': ('area', 'area'),
+        'hr': ('area', 'area'),
+    },
+    'accountant': {
+        'contacts': ('all', 'own'),
+        'activities': ('own', 'own'),
+        'sales': ('all', 'all'),
+        'purchases': ('all', 'all'),
+        'inventory': ('all', 'all'),
+        'treasury': ('all', 'all'),
+        'catalog': ('all', 'own'),
+        'accounts': ('own', 'own'),
+        'accounting': ('all', 'all'),
+        'hr': ('all', 'own'),
+    },
+    'rep': {
+        'contacts': ('brick', 'brick'),
+        'activities': ('own', 'own'),
+        'sales': ('own', 'own'),
+        'purchases': ('own', 'own'),
+        'inventory': ('own', 'own'),
+        'treasury': ('own', 'own'),
+        'catalog': ('all', 'own'),
+        'accounts': ('own', 'own'),
+        'accounting': ('own', 'own'),
+        'hr': ('own', 'own'),
+    },
+    'medical_rep': {
+        'contacts': ('brick', 'brick'),
+        'activities': ('own', 'own'),
+        'sales': ('own', 'own'),
+        'purchases': ('own', 'own'),
+        'inventory': ('own', 'own'),
+        'treasury': ('own', 'own'),
+        'catalog': ('all', 'own'),
+        'accounts': ('own', 'own'),
+        'accounting': ('own', 'own'),
+        'hr': ('own', 'own'),
+    },
+}
+
+_MANAGER_CODENAMES = [
+    'module:activities', 'activities:visits/list', 'activities:visits/view',
+    'activities:visits/create', 'activities:visits/edit', 'activities:visits/edit_answers',
+    'activities:visits/delete', 'activities:visits/approve',
+    'activities:visits/export',
+    'activities:visits/bypass_gps_start_unplanned',
+    'activities:visits/bypass_gps_start_planned',
+    'activities:visits/bypass_gps_end',
+    'activities:planned/list', 'activities:planned/manage', 'activities:planned/export',
+    'activities:agreements/list', 'activities:agreements/view', 'activities:agreements/create',
+    'activities:agreements/edit', 'activities:agreements/delete', 'activities:agreements/approve',
+    'activities:agreements/export',
+    'module:sales', 'sales:orders/list', 'sales:orders/view', 'sales:orders/create', 'sales:orders/edit', 'sales:orders/approve', 'sales:orders/export',
+    'sales:returns/list', 'sales:returns/view', 'sales:returns/create', 'sales:returns/approve', 'sales:returns/manage', 'sales:returns/cancel', 'sales:returns/export',
+    'sales:collections/list',
+    'sales:customers/accounting', 'sales:customers/accounting_export',
+    'sales:customers/transactions', 'sales:customers/transactions_export',
+    'module:contacts', 'contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create',
+    'contacts:contacts/edit', 'contacts:contacts/add_address', 'contacts:contacts/export',
+    'module:catalog', 'catalog:products/list', 'catalog:products/view',
+    'module:inventory', 'inventory:stocks/view', 'inventory:stocks/export', 'inventory:transfers/list', 'inventory:transfers/view',
+    'module:purchases', 'purchases:orders/list', 'purchases:orders/view', 'purchases:orders/approve',
+    'purchases:orders/export',
+    'purchases:returns/list', 'purchases:returns/view', 'purchases:returns/create', 'purchases:returns/approve', 'purchases:returns/manage', 'purchases:returns/export',
+    'module:treasury', 'treasury:payments/list', 'treasury:payments/export',
+    'module:performance', 'performance:overview/view', 'performance:overview/export',
+    'module:reports', 'reports:hub/view', 'reports:hub/export',
+    'module:notifications', 'notifications:notifications/view',
+    'module:hr', 'hr:dashboard/view', 'hr:employees/list', 'hr:employees/view',
+    'hr:employees/change_branch',
+    'hr:leaves/list', 'hr:leaves/create', 'hr:leaves/edit', 'hr:leaves/approve', 'hr:leaves/calendar', 'hr:leaves/export',
+    'hr:attendance/list', 'hr:attendance/view_gps_details', 'hr:attendance/checkin', 'hr:attendance/request_exception',
+    'hr:attendance/approve_exception', 'hr:attendance/correct', 'hr:attendance/approve', 'hr:attendance/run_absence_detection',
+    'hr:meetings/list', 'hr:meetings/manage', 'hr:meetings/checkin', 'hr:meetings/override',
+    'hr:advances/list', 'hr:advances/create', 'hr:advances/approve',
+    'hr:adjustments/list', 'hr:adjustments/create', 'hr:adjustments/approve',
+    'hr:targets/view', 'hr:company_lists/view',
+    'hr:self_service/view',
+]
+
+_ACCOUNTANT_CODENAMES = [
+    'module:treasury', 'treasury:treasury/view',
+    'treasury:vaults/view', 'treasury:vaults/transfer',
+    'treasury:transactions/list', 'treasury:transactions/create', 'treasury:transactions/edit',
+    'treasury:transactions/approve', 'treasury:transactions/reverse',
+    'treasury:payments/list', 'treasury:payments/create',
+    'treasury:payments/allow_vault_balance_exceeding',
+    'treasury:payments/reverse', 'treasury:payments/export',
+    'treasury:vendors/accounting', 'treasury:vendors/transactions',
+    'module:purchases', 'purchases:orders/list', 'purchases:orders/view',
+    'purchases:orders/invoice', 'purchases:orders/undoInvoice', 'purchases:orders/export',
+    'purchases:returns/list', 'purchases:returns/view', 'purchases:returns/create', 'purchases:returns/manage', 'purchases:returns/export',
+    'module:sales', 'sales:orders/list', 'sales:orders/view', 'sales:orders/invoice',
+    'sales:returns/list', 'sales:returns/view', 'sales:returns/manage', 'sales:returns/export',
+    'sales:collections/list', 'sales:collections/create', 'sales:collections/export',
+    'sales:customers/accounting', 'sales:customers/accounting_export',
+    'sales:customers/transactions', 'sales:customers/transactions_export',
+    'module:contacts', 'contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/export',
+    'module:inventory', 'inventory:stocks/view', 'inventory:stocks/export', 'inventory:memos/manage',
+    'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/approve', 'inventory:transfers/execute',
+    'module:reports', 'reports:hub/view', 'reports:hub/export',
+    'module:notifications', 'notifications:notifications/view',
+    'module:accounting', 'accounting:dashboard/view', 'accounting:cashflow/view', 'accounting:dashboard/export',
+    'accounting:expenses/list', 'accounting:expenses/create', 'accounting:expenses/edit',
+    'accounting:expenses/approve', 'accounting:expenses/reverse', 'accounting:expenses/delete',
+    'accounting:expenses/export',
+    'accounting:reports/view', 'accounting:reports/export',
+    'module:hr', 'hr:self_service/view',
+    'hr:leaves/create', 'hr:leaves/edit',
+    'hr:attendance/checkin', 'hr:attendance/request_exception',
+    'hr:meetings/list', 'hr:meetings/checkin',
+    'hr:advances/list', 'hr:advances/create', 'hr:advances/approve', 'hr:advances/disburse',
+    'hr:adjustments/list', 'hr:targets/view', 'hr:company_lists/view',
+    'hr:payroll/view', 'hr:payroll/prepare', 'hr:payroll/pay', 'hr:payroll/export',
+]
+
+_REP_CODENAMES = [
+    'module:activities', 'activities:visits/list', 'activities:visits/view',
+    'activities:visits/create', 'activities:visits/edit', 'activities:visits/edit_answers',
+    'activities:planned/list',
+    'activities:agreements/list', 'activities:agreements/view', 'activities:agreements/create',
+    'activities:agreements/edit', 'activities:agreements/delete',
+    'module:contacts', 'contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create',
+    'contacts:contacts/add_address',
+    'module:sales', 'sales:orders/list', 'sales:orders/view', 'sales:orders/create',
+    'sales:returns/list', 'sales:returns/view', 'sales:returns/create',
+    'sales:collections/list', 'sales:collections/create',
+    'sales:customers/accounting', 'sales:customers/accounting_export',
+    'sales:customers/transactions', 'sales:customers/transactions_export',
+    'module:catalog', 'catalog:products/list', 'catalog:products/view',
+    'module:inventory', 'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/create',
+    'module:performance', 'performance:overview/view',
+    'module:reports', 'reports:hub/view',
+    'module:notifications', 'notifications:notifications/view',
+    'module:hr', 'hr:self_service/view',
+    'hr:leaves/create', 'hr:leaves/edit',
+    'hr:attendance/checkin', 'hr:attendance/request_exception',
+    'hr:meetings/list', 'hr:meetings/checkin',
+    'hr:advances/list', 'hr:advances/create',
+    'hr:targets/view', 'hr:company_lists/view',
+]
+
+
+def _provision_canonical_roles(perm_map, *, apps=None, schema_editor=None, deactivate_non_canonical=True):
+    """
+    Provisions or synchronizes the 5 canonical roles and their default module scopes.
+    When `apps` is passed (from historical migrations), uses ONLY historical
+    `apps.get_model()` models and filters attributes against each historical model's
+    concrete fields — guaranteeing future migrations on `accounts.Role` never break
+    clean-slate installs at `accounts.0005` or `accounts.0011`.
+    """
+    from django.db import connection
+
+    db_alias = schema_editor.connection.alias if schema_editor is not None else 'default'
+    RoleModel = apps.get_model('accounts', 'Role') if apps is not None else Role
+    role_mgr = RoleModel.objects.using(db_alias) if apps is not None else RoleModel.objects
+
+    role_specs = [
+        (
+            'superadmin',
+            {
+                'display_name': 'مدير النظام الأعلى',
+                'description': 'إدارة شاملة للنظام، كافة الصلاحيات والإعدادات والحسابات.',
+                'is_system': True,
+                'is_active': True,
+                'is_super': True,
+                'can_hold_vault': True,
+            },
+            list(perm_map.values()),
+        ),
+        (
+            'manager',
+            {
+                'display_name': 'مدير',
+                'description': 'إشراف على مناديب المنطقة، اعتماد خطط الزيارات وأوامر البيع وعمليات الشراء والاتفاقيات.',
+                'is_system': True,
+                'is_active': True,
+                'is_sales_team': True,
+                'is_area_manager': True,
+                'is_main_area_bound': True,
+                'has_sales_targets': True,
+            },
+            [perm_map[c] for c in _MANAGER_CODENAMES if c in perm_map],
+        ),
+        (
+            'accountant',
+            {
+                'display_name': 'محاسب',
+                'description': 'إدارة الحسابات، الخزن النقدية، ترحيل الفواتير، مدفوعات الموردين.',
+                'is_system': True,
+                'is_active': True,
+                'can_hold_vault': True,
+            },
+            [perm_map[c] for c in _ACCOUNTANT_CODENAMES if c in perm_map],
+        ),
+        (
+            'rep',
+            {
+                'display_name': 'مندوب مبيعات',
+                'description': 'المبيعات التجارية، الفواتير، أوامر البيع، والتحصيلات الميدانية.',
+                'is_system': True,
+                'is_active': True,
+                'is_sales_team': True,
+                'is_rep': True,
+                'is_sub_area_bound': True,
+                'can_hold_vault': True,
+                'has_sales_targets': True,
+            },
+            [perm_map[c] for c in _REP_CODENAMES if c in perm_map],
+        ),
+        (
+            'medical_rep',
+            {
+                'display_name': 'مندوب دعاية طبية',
+                'description': 'الدعاية الطبية، الزيارات الميدانية للأطباء والمراكز الطبية والصيدليات، عينات الأدوية، والاتفاقيات.',
+                'is_system': True,
+                'is_active': True,
+                'is_sales_team': True,
+                'is_rep': True,
+                'is_sub_area_bound': True,
+                'can_hold_vault': True,
+                'has_sales_targets': True,
+            },
+            [perm_map[c] for c in _REP_CODENAMES if c in perm_map],
+        ),
+    ]
+
+    super_admin = None
+    for role_name, raw_attrs, perm_objs in role_specs:
+        safe_attrs = _filter_fields_for_model(RoleModel, raw_attrs)
+        role_obj, _ = role_mgr.get_or_create(name=role_name, defaults=safe_attrs)
+        for k, v in safe_attrs.items():
+            setattr(role_obj, k, v)
+        role_obj.save()
+        role_obj.permissions.set(perm_objs)
+        if role_name == 'superadmin':
+            super_admin = role_obj
+
+    # Sync legacy 'SuperAdmin' role if present in DB
+    legacy_super = role_mgr.filter(name='SuperAdmin').first()
+    if legacy_super and (super_admin is None or legacy_super.pk != super_admin.pk):
+        legacy_attrs = _filter_fields_for_model(
+            RoleModel, {'is_super': True, 'is_system': True, 'is_active': False}
+        )
+        for k, v in legacy_attrs.items():
+            setattr(legacy_super, k, v)
+        legacy_super.save()
+        legacy_super.permissions.set(list(perm_map.values()))
+
+    if deactivate_non_canonical and 'is_active' in {f.name for f in RoleModel._meta.concrete_fields}:
+        role_mgr.exclude(name__in=_CANONICAL_ROLE_KEYS).update(is_active=False)
+
+    # Synchronize default module scopes only when RoleModuleScope exists in historical state/DB
+    ScopeModel = None
+    if apps is not None:
+        try:
+            ScopeModel = apps.get_model('accounts', 'RoleModuleScope')
+        except LookupError:
+            ScopeModel = None
+    else:
+        try:
+            if 'accounts_rolemodulescope' in connection.introspection.table_names():
+                ScopeModel = RoleModuleScope
+        except Exception:
+            ScopeModel = None
+
+    if ScopeModel is not None:
+        scope_mgr = ScopeModel.objects.using(db_alias) if apps is not None else ScopeModel.objects
+        module_keys = list(_DEFAULT_MODULE_SCOPES_BY_ROLE['superadmin'].keys())
+        for role_obj in role_mgr.filter(name__in=_CANONICAL_ROLE_KEYS):
+            mapping = _DEFAULT_MODULE_SCOPES_BY_ROLE.get(role_obj.name, {})
+            for mod in module_keys:
+                v_scope, m_scope = mapping.get(mod, ('own', 'own'))
+                scope_mgr.get_or_create(
+                    role=role_obj,
+                    module=mod,
+                    defaults={'view_scope': v_scope, 'manage_scope': m_scope},
+                )
+
+
+def bootstrap_permissions_for_migration(apps=None, schema_editor=None):
+    """
+    Migration-safe, idempotent permission bootstrapper for historical migrations
+    (`accounts.0005` & `accounts.0011`).
+
+    - Resolves `Permission`, `ContentType`, `Role`, and `RoleModuleScope` strictly via
+      historical `apps.get_model()` when invoked from migrations (never queries live
+      runtime `accounts.models.Role`, remaining resilient to future schema changes).
+    - Always registers missing ERP catalog permissions non-destructively via
+      `sync_registered_permissions(apps=apps)`.
+    - Provisions the 5 initial canonical roles ONLY when `Role.objects.count() == 0`
+      (i.e. a genuinely fresh, empty database — including clean-slate production deploys).
+    - Never overwrites or resets roles, custom roles, permissions, or DataScope on
+      populated databases.
+    """
+    db_alias = schema_editor.connection.alias if schema_editor is not None else 'default'
+    perm_map, _, _ = sync_registered_permissions(apps=apps, db_alias=db_alias)
+
+    PermissionModel = apps.get_model('auth', 'Permission') if apps is not None else Permission
+    RoleModel = apps.get_model('accounts', 'Role') if apps is not None else Role
+    perm_mgr = PermissionModel.objects.using(db_alias) if apps is not None else PermissionModel.objects
+    role_mgr = RoleModel.objects.using(db_alias) if apps is not None else RoleModel.objects
+
+    perm_mgr.filter(codename='activities:visits/evidence').delete()
+    if not role_mgr.exists():
+        _provision_canonical_roles(
+            perm_map,
+            apps=apps,
+            schema_editor=schema_editor,
+            deactivate_non_canonical=False,
+        )
+    return perm_map
+
+
 class Command(BaseCommand):
     help = (
         "Bootstraps centralized permissions and standard canonical roles for fresh/test databases. "
@@ -101,312 +446,19 @@ class Command(BaseCommand):
         4. rep
         5. medical_rep
         """
-        # 1. superadmin (System Superuser - All registered permissions)
-        super_admin, _ = Role.objects.get_or_create(
-            name=Role.ROLE_SUPERADMIN,
-            defaults={
-                'display_name': 'مدير النظام الأعلى',
-                'description': 'إدارة شاملة للنظام، كافة الصلاحيات والإعدادات والحسابات.',
-                'is_system': True,
-                'is_active': True,
-                'is_super': True,
-                'can_hold_vault': True,
-            }
-        )
-        super_admin.display_name = 'مدير النظام الأعلى'
-        super_admin.is_super = True
-        super_admin.is_system = True
-        super_admin.is_active = True
-        super_admin.can_hold_vault = True
-        super_admin.save()
-        super_admin.permissions.set(list(perm_map.values()))
-
-        # Also sync legacy 'SuperAdmin' role if present in DB
-        legacy_super = Role.objects.filter(name='SuperAdmin').first()
-        if legacy_super and legacy_super.pk != super_admin.pk:
-            legacy_super.is_super = True
-            legacy_super.is_system = True
-            legacy_super.is_active = False
-            legacy_super.save()
-            legacy_super.permissions.set(list(perm_map.values()))
-
-        # 2. manager (Executive & Operational Manager)
-        manager_role, _ = Role.objects.get_or_create(
-            name=Role.ROLE_MANAGER,
-            defaults={
-                'display_name': 'مدير',
-                'description': 'إشراف على مناديب المنطقة، اعتماد خطط الزيارات وأوامر البيع وعمليات الشراء والاتفاقيات.',
-                'is_system': True,
-                'is_active': True,
-                'is_sales_team': True,
-                'is_area_manager': True,
-                'is_main_area_bound': True,
-                'has_sales_targets': True,
-            }
-        )
-        manager_role.display_name = 'مدير'
-        manager_role.is_system = True
-        manager_role.is_active = True
-        manager_role.is_sales_team = True
-        manager_role.is_area_manager = True
-        manager_role.is_main_area_bound = True
-        manager_role.has_sales_targets = True
-        manager_role.save()
-
-        manager_codenames = [
-            'module:activities', 'activities:visits/list', 'activities:visits/view',
-            'activities:visits/create', 'activities:visits/edit', 'activities:visits/edit_answers',
-            'activities:visits/delete', 'activities:visits/approve',
-            'activities:visits/export',
-            'activities:visits/bypass_gps_start_unplanned',
-            'activities:visits/bypass_gps_start_planned',
-            'activities:visits/bypass_gps_end',
-            'activities:planned/list', 'activities:planned/manage', 'activities:planned/export',
-            'activities:agreements/list', 'activities:agreements/view', 'activities:agreements/create',
-            'activities:agreements/edit', 'activities:agreements/delete', 'activities:agreements/approve',
-            'activities:agreements/export',
-            'module:sales', 'sales:orders/list', 'sales:orders/view', 'sales:orders/create', 'sales:orders/edit', 'sales:orders/approve', 'sales:orders/export',
-            'sales:returns/list', 'sales:returns/view', 'sales:returns/create', 'sales:returns/approve', 'sales:returns/manage', 'sales:returns/cancel', 'sales:returns/export',
-            'sales:collections/list',
-            'sales:customers/accounting', 'sales:customers/accounting_export',
-            'sales:customers/transactions', 'sales:customers/transactions_export',
-            'module:contacts', 'contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create',
-            'contacts:contacts/edit', 'contacts:contacts/add_address', 'contacts:contacts/export',
-            'module:catalog', 'catalog:products/list', 'catalog:products/view',
-            'module:inventory', 'inventory:stocks/view', 'inventory:stocks/export', 'inventory:transfers/list', 'inventory:transfers/view',
-            'module:purchases', 'purchases:orders/list', 'purchases:orders/view', 'purchases:orders/approve',
-            'purchases:orders/export',
-            'purchases:returns/list', 'purchases:returns/view', 'purchases:returns/create', 'purchases:returns/approve', 'purchases:returns/manage', 'purchases:returns/export',
-            'module:treasury', 'treasury:payments/list', 'treasury:payments/export',
-            'module:performance', 'performance:overview/view', 'performance:overview/export',
-            'module:reports', 'reports:hub/view', 'reports:hub/export',
-            'module:notifications', 'notifications:notifications/view',
-            'module:hr', 'hr:dashboard/view', 'hr:employees/list', 'hr:employees/view',
-            'hr:employees/change_branch',
-            'hr:leaves/list', 'hr:leaves/create', 'hr:leaves/edit', 'hr:leaves/approve', 'hr:leaves/calendar', 'hr:leaves/export',
-            'hr:attendance/list', 'hr:attendance/view_gps_details', 'hr:attendance/checkin', 'hr:attendance/request_exception',
-            'hr:attendance/approve_exception', 'hr:attendance/correct', 'hr:attendance/approve', 'hr:attendance/run_absence_detection',
-            'hr:meetings/list', 'hr:meetings/manage', 'hr:meetings/checkin', 'hr:meetings/override',
-            'hr:advances/list', 'hr:advances/create', 'hr:advances/approve',
-            'hr:adjustments/list', 'hr:adjustments/create', 'hr:adjustments/approve',
-            'hr:targets/view', 'hr:company_lists/view',
-            'hr:self_service/view',
-        ]
-        manager_role.permissions.set([perm_map[c] for c in manager_codenames if c in perm_map])
-
-        # 3. accountant (Finance & Treasury)
-        accountant, _ = Role.objects.get_or_create(
-            name=Role.ROLE_ACCOUNTANT,
-            defaults={
-                'display_name': 'محاسب',
-                'description': 'إدارة الحسابات، الخزن النقدية، ترحيل الفواتير، مدفوعات الموردين.',
-                'is_system': True,
-                'is_active': True,
-                'can_hold_vault': True,
-            }
-        )
-        accountant.display_name = 'محاسب'
-        accountant.is_system = True
-        accountant.is_active = True
-        accountant.can_hold_vault = True
-        accountant.save()
-
-        acc_codenames = [
-            'module:treasury', 'treasury:treasury/view',
-            'treasury:vaults/view', 'treasury:vaults/transfer',
-            'treasury:transactions/list', 'treasury:transactions/create', 'treasury:transactions/edit',
-            'treasury:transactions/approve', 'treasury:transactions/reverse',
-            'treasury:payments/list', 'treasury:payments/create',
-            'treasury:payments/allow_vault_balance_exceeding',
-            'treasury:payments/reverse', 'treasury:payments/export',
-            'treasury:vendors/accounting', 'treasury:vendors/transactions',
-            'module:purchases', 'purchases:orders/list', 'purchases:orders/view',
-            'purchases:orders/invoice', 'purchases:orders/undoInvoice', 'purchases:orders/export',
-            'purchases:returns/list', 'purchases:returns/view', 'purchases:returns/create', 'purchases:returns/manage', 'purchases:returns/export',
-            'module:sales', 'sales:orders/list', 'sales:orders/view', 'sales:orders/invoice',
-            'sales:returns/list', 'sales:returns/view', 'sales:returns/manage', 'sales:returns/export',
-            'sales:collections/list', 'sales:collections/create', 'sales:collections/export',
-            'sales:customers/accounting', 'sales:customers/accounting_export',
-            'sales:customers/transactions', 'sales:customers/transactions_export',
-            'module:contacts', 'contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/export',
-            'module:inventory', 'inventory:stocks/view', 'inventory:stocks/export', 'inventory:memos/manage',
-            'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/approve', 'inventory:transfers/execute',
-            'module:reports', 'reports:hub/view', 'reports:hub/export',
-            'module:notifications', 'notifications:notifications/view',
-            'module:accounting', 'accounting:dashboard/view', 'accounting:cashflow/view', 'accounting:dashboard/export',
-            'accounting:expenses/list', 'accounting:expenses/create', 'accounting:expenses/edit',
-            'accounting:expenses/approve', 'accounting:expenses/reverse', 'accounting:expenses/delete',
-            'accounting:expenses/export',
-            'accounting:reports/view', 'accounting:reports/export',
-            'module:hr', 'hr:self_service/view',
-            'hr:leaves/create', 'hr:leaves/edit',
-            'hr:attendance/checkin', 'hr:attendance/request_exception',
-            'hr:meetings/list', 'hr:meetings/checkin',
-            'hr:advances/list', 'hr:advances/create', 'hr:advances/approve', 'hr:advances/disburse',
-            'hr:adjustments/list', 'hr:targets/view', 'hr:company_lists/view',
-            'hr:payroll/view', 'hr:payroll/prepare', 'hr:payroll/pay', 'hr:payroll/export',
-        ]
-        accountant.permissions.set([perm_map[c] for c in acc_codenames if c in perm_map])
-
-        # 4. rep (Commercial Sales Representative)
-        rep_role, _ = Role.objects.get_or_create(
-            name=Role.ROLE_REP,
-            defaults={
-                'display_name': 'مندوب مبيعات',
-                'description': 'المبيعات التجارية، الفواتير، أوامر البيع، والتحصيلات الميدانية.',
-                'is_system': True,
-                'is_active': True,
-                'is_sales_team': True,
-                'is_rep': True,
-                'is_sub_area_bound': True,
-                'can_hold_vault': True,
-                'has_sales_targets': True,
-            }
-        )
-        rep_role.display_name = 'مندوب مبيعات'
-        rep_role.is_system = True
-        rep_role.is_active = True
-        rep_role.is_sales_team = True
-        rep_role.is_rep = True
-        rep_role.is_sub_area_bound = True
-        rep_role.can_hold_vault = True
-        rep_role.has_sales_targets = True
-        rep_role.save()
-
-        rep_codenames = [
-            'module:activities', 'activities:visits/list', 'activities:visits/view',
-            'activities:visits/create', 'activities:visits/edit', 'activities:visits/edit_answers',
-            'activities:planned/list',
-            'activities:agreements/list', 'activities:agreements/view', 'activities:agreements/create',
-            'activities:agreements/edit', 'activities:agreements/delete',
-            'module:contacts', 'contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/create',
-            'contacts:contacts/add_address',
-            'module:sales', 'sales:orders/list', 'sales:orders/view', 'sales:orders/create',
-            'sales:returns/list', 'sales:returns/view', 'sales:returns/create',
-            'sales:collections/list', 'sales:collections/create',
-            'sales:customers/accounting', 'sales:customers/accounting_export',
-            'sales:customers/transactions', 'sales:customers/transactions_export',
-            'module:catalog', 'catalog:products/list', 'catalog:products/view',
-            'module:inventory', 'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/create',
-            'module:performance', 'performance:overview/view',
-            'module:reports', 'reports:hub/view',
-            'module:notifications', 'notifications:notifications/view',
-            'module:hr', 'hr:self_service/view',
-            'hr:leaves/create', 'hr:leaves/edit',
-            'hr:attendance/checkin', 'hr:attendance/request_exception',
-            'hr:meetings/list', 'hr:meetings/checkin',
-            'hr:advances/list', 'hr:advances/create',
-            'hr:targets/view', 'hr:company_lists/view',
-        ]
-        rep_role.permissions.set([perm_map[c] for c in rep_codenames if c in perm_map])
-
-        # 5. medical_rep (Medical / Scientific Representative)
-        medical_rep_role, _ = Role.objects.get_or_create(
-            name=Role.ROLE_MEDICAL_REP,
-            defaults={
-                'display_name': 'مندوب دعاية طبية',
-                'description': 'الدعاية الطبية، الزيارات الميدانية للأطباء والمراكز الطبية والصيدليات، عينات الأدوية، والاتفاقيات.',
-                'is_system': True,
-                'is_active': True,
-                'is_sales_team': True,
-                'is_rep': True,
-                'is_sub_area_bound': True,
-                'can_hold_vault': True,
-                'has_sales_targets': True,
-            }
-        )
-        medical_rep_role.display_name = 'مندوب دعاية طبية'
-        medical_rep_role.is_system = True
-        medical_rep_role.is_active = True
-        medical_rep_role.is_sales_team = True
-        medical_rep_role.is_rep = True
-        medical_rep_role.is_sub_area_bound = True
-        medical_rep_role.can_hold_vault = True
-        medical_rep_role.has_sales_targets = True
-        medical_rep_role.save()
-        medical_rep_role.permissions.set([perm_map[c] for c in rep_codenames if c in perm_map])
-
-        # Deactivate any non-canonical roles so only the 5 canonical roles are active
-        Role.objects.exclude(name__in=Role.CANONICAL_ROLE_KEYS).update(is_active=False)
-
-        # Synchronize default module scopes
-        self.sync_standard_scopes()
-
+        _provision_canonical_roles(perm_map, apps=None, schema_editor=None, deactivate_non_canonical=True)
         self.stdout.write(self.style.SUCCESS("Canonical 5 enterprise roles configured and synchronized successfully."))
 
     def sync_standard_scopes(self):
-        from django.db import connection, OperationalError, ProgrammingError
+        from django.db import connection
         try:
             if 'accounts_rolemodulescope' not in connection.introspection.table_names():
                 return
         except Exception:
             return
 
-        default_scopes_by_role = {
-            Role.ROLE_SUPERADMIN: {
-                'contacts': ('all', 'all'),
-                'activities': ('all', 'all'),
-                'sales': ('all', 'all'),
-                'purchases': ('all', 'all'),
-                'inventory': ('all', 'all'),
-                'treasury': ('all', 'all'),
-                'catalog': ('all', 'all'),
-                'accounts': ('all', 'all'),
-                'accounting': ('all', 'all'),
-                'hr': ('all', 'all'),
-            },
-            Role.ROLE_MANAGER: {
-                'contacts': ('area', 'area'),
-                'activities': ('area', 'area'),
-                'sales': ('area', 'area'),
-                'purchases': ('area', 'area'),
-                'inventory': ('area', 'area'),
-                'treasury': ('area', 'area'),
-                'catalog': ('all', 'own'),
-                'accounts': ('area', 'area'),
-                'accounting': ('area', 'area'),
-                'hr': ('area', 'area'),
-            },
-            Role.ROLE_ACCOUNTANT: {
-                'contacts': ('all', 'own'),
-                'activities': ('own', 'own'),
-                'sales': ('all', 'all'),
-                'purchases': ('all', 'all'),
-                'inventory': ('all', 'all'),
-                'treasury': ('all', 'all'),
-                'catalog': ('all', 'own'),
-                'accounts': ('own', 'own'),
-                'accounting': ('all', 'all'),
-                'hr': ('all', 'own'),
-            },
-            Role.ROLE_REP: {
-                'contacts': ('brick', 'brick'),
-                'activities': ('own', 'own'),
-                'sales': ('own', 'own'),
-                'purchases': ('own', 'own'),
-                'inventory': ('own', 'own'),
-                'treasury': ('own', 'own'),
-                'catalog': ('all', 'own'),
-                'accounts': ('own', 'own'),
-                'accounting': ('own', 'own'),
-                'hr': ('own', 'own'),
-            },
-            Role.ROLE_MEDICAL_REP: {
-                'contacts': ('brick', 'brick'),
-                'activities': ('own', 'own'),
-                'sales': ('own', 'own'),
-                'purchases': ('own', 'own'),
-                'inventory': ('own', 'own'),
-                'treasury': ('own', 'own'),
-                'catalog': ('all', 'own'),
-                'accounts': ('own', 'own'),
-                'accounting': ('own', 'own'),
-                'hr': ('own', 'own'),
-            },
-        }
-
         for role in Role.objects.filter(name__in=Role.CANONICAL_ROLE_KEYS):
-            mapping = default_scopes_by_role.get(role.name, {})
+            mapping = _DEFAULT_MODULE_SCOPES_BY_ROLE.get(role.name, {})
             for mod in RoleModuleScope.MODULE_KEYS:
                 v_scope, m_scope = mapping.get(mod, ('own', 'own'))
                 RoleModuleScope.objects.get_or_create(

@@ -258,8 +258,19 @@ class ProductTransferRequest(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.reference_number:
-            max_id = ProductTransferRequest.objects.aggregate(models.Max('id'))['id__max'] or 0
-            self.reference_number = f"TR-REQ-{max_id + 1:04d}"
+            from master_data.sequence_service import DocumentSequenceService, extract_max_suffix_int
+            _, code = DocumentSequenceService.next_serial_and_code(
+                'transfer_request',
+                default_prefix='TR-REQ-',
+                default_start=1,
+                default_padding=4,
+                description='تسلسل طلبات التحويل المخزني',
+                existing_max_fn=lambda: max(
+                    ProductTransferRequest.objects.aggregate(models.Max('id'))['id__max'] or 0,
+                    extract_max_suffix_int(ProductTransferRequest.objects, 'reference_number', 'TR-REQ-'),
+                ),
+            )
+            self.reference_number = code
         super().save(*args, **kwargs)
 
 

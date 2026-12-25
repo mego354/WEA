@@ -160,8 +160,9 @@ class Phase234RemediationTests(TestCase):
             file_size_bytes=123,
             uploaded_by=self.super_user,
         )
+        from contacts.services import delete_contact_safely
         with patch("master_data.signals.schedule_storage_deletion") as mock_sched:
-            contact.delete()
+            delete_contact_safely(contact, user=self.super_user)
             self.assertEqual(mock_sched.call_count, 1)
 
     def test_fs01_import_batch_store_outside_media_root_ttl_and_ownership(self):

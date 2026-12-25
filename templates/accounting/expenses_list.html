@@ -240,24 +240,29 @@
         <span>{{ v.expense_date|date:'Y-m-d' }} • {{ v.vault.name|default:v.get_payment_mode_display }}</span>
         <span>{{ v.responsible_user.name|default:v.responsible_user.username|default:'-' }}</span>
       </div>
-      <div class="flex items-center gap-2 pt-1">
+      <div class="flex flex-wrap items-center gap-2 pt-1">
         <button type="button" onclick="openAttachmentsModal('expensevoucher', {{ v.pk }}, 'مرفقات المصروف {{ v.voucher_number|escapejs }}')" class="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1">
           <span class="material-symbols-outlined text-sm">attach_file</span>
           <span>المرفقات</span>
         </button>
+        {% if v.pk in manageable_ids %}
         {% if v.status == 'pending_approval' and can_approve %}
         <form method="post" action="{% url 'accounting_expense_approve' v.pk %}">
           {% csrf_token %}
           <button class="px-3 py-1.5 rounded-lg bg-emerald-600 text-white text-[11px] font-bold">اعتماد</button>
         </form>
         {% endif %}
-        {% if v.status != 'reversed' and can_create %}
+        {% if v.status != 'reversed' and can_edit %}
         <a href="{% url 'accounting_expense_edit' v.pk %}" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-bold">تعديل</a>
+        {% endif %}
+        {% if v.status in 'draft,pending_approval' and can_create or v.status in 'draft,pending_approval' and can_approve %}
+        <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_cancel' v.pk %}', title: 'إلغاء سند مصروف', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من إلغاء السند المعلق ({{ v.voucher_number|escapejs }})؟', submitText: 'تأكيد الإلغاء'})" class="px-3 py-1.5 rounded-lg bg-amber-50 text-amber-700 text-[11px] font-bold">إلغاء</button>
         {% endif %}
         {% if v.status == 'posted' and can_reverse %}
         <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_reverse' v.pk %}', title: 'عكس سند مصروف', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من عكس السند ({{ v.voucher_number|escapejs }})؟ سيتم إنشاء قيد عكسي ورد مبلغ الخزنة.', submitText: 'عكس السند'})" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-[11px] font-bold">عكس</button>
-        {% elif v.status == 'reversed' and can_reverse %}
+        {% elif v.status == 'reversed' and can_delete %}
         <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_expense_delete' v.pk %}', title: 'حذف سند مصروف معكوس', itemName: '{{ v.voucher_number|escapejs }}', message: 'هل أنت متأكد من حذف السند المعكوس ({{ v.voucher_number|escapejs }})؟ لن يتأثر رصيد الخزنة أو القيود.', submitText: 'حذف'})" class="px-3 py-1.5 rounded-lg bg-rose-600 text-white text-[11px] font-bold">حذف</button>
+        {% endif %}
         {% endif %}
       </div>
     </div>

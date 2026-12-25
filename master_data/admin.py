@@ -6,6 +6,7 @@ from .models import (
     AgreementType, DataSyncConfig, ERPAttachment, R2StorageConfig,
     PendingStorageDeletion, AccountTypeReportGroup,
     ContactSpecialty, ContactAccountType, ClassificationMigrationBackup,
+    DocumentSequence,
 )
 from .admin_mixins import (
     ImmutableAdminMixin,
@@ -130,6 +131,14 @@ class TicketTypeAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     list_display = ('name', 'is_default', 'is_active')
     list_filter = ('is_default', 'is_active')
     search_fields = ('name',)
+
+
+@admin.register(DocumentSequence)
+class DocumentSequenceAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
+    list_display = ('doc_type', 'scope_key', 'prefix', 'padding', 'next_number', 'description', 'updated_at')
+    list_filter = ('doc_type',)
+    search_fields = ('doc_type', 'scope_key', 'prefix', 'description')
+    ordering = ('doc_type', 'scope_key')
 
 
 @admin.register(ApprovalRequestType)

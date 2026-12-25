@@ -1115,6 +1115,7 @@ def finish_plan_editing(plan_pk: int, user, request=None) -> VisitPlan:
     VisitPlanEditRequest.objects.filter(plan=plan, status='approved').update(
         status='completed',
         completed_at=now,
+        pending_plan_id=None,
     )
 
     AuditLogService.log(
@@ -1170,6 +1171,7 @@ def cancel_plan_editing(plan_pk: int, user, reason: str = '', request=None) -> V
     VisitPlanEditRequest.objects.filter(plan=plan, status='approved').update(
         status='cancelled',
         decision_notes=clean_reason,
+        pending_plan_id=None,
     )
 
     AuditLogService.log(

@@ -283,6 +283,31 @@ class ContactAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
             updated += 1
         self.message_user(request, f"تم تحديث {updated} جهة اتصال إلى Inactive.")
 
+    def delete_model(self, request, obj):
+        from django.contrib import messages
+        from django.core.exceptions import ValidationError
+        from contacts.services import delete_contact_safely
+        try:
+            delete_contact_safely(obj, user=request.user, request=request)
+        except ValidationError as exc:
+            msg = ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+            self.message_user(request, msg, level=messages.ERROR)
+
+    def delete_queryset(self, request, queryset):
+        from django.contrib import messages
+        from django.core.exceptions import ValidationError
+        from contacts.services import delete_contact_safely
+        deleted_count = 0
+        for obj in queryset:
+            try:
+                delete_contact_safely(obj, user=request.user, request=request)
+                deleted_count += 1
+            except ValidationError as exc:
+                msg = ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc)
+                self.message_user(request, msg, level=messages.ERROR)
+        if deleted_count:
+            self.message_user(request, f"تم حذف {deleted_count} جهة اتصال بنجاح.")
+
     @admin.action(description="تعيين كعميل ذهبي (Gold)")
     def mark_gold(self, request, queryset):
         from accounts.permissions import has_perm_or_admin

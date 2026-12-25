@@ -68,6 +68,25 @@ class Command(BaseCommand):
                 else:
                     warnings.append(f"Firebase FCM (optional locally): {fcm_err}")
 
+        # 4b. Push Queue Health Check (read-only; emits warnings only when FCM is configured)
+        if status.get('connected'):
+            try:
+                from notifications.services import NotificationService
+                pq_health = NotificationService.get_push_queue_health(stale_minutes=15)
+                if pq_health['fcm_configured']:
+                    pq_label = 'OK' if pq_health['is_healthy'] else 'DEGRADED'
+                    self.stdout.write(
+                        f"  Push Queue    : {pq_label} "
+                        f"(pending={pq_health['pending_count']}, retrying={pq_health['retrying_count']}, "
+                        f"stale_pending={pq_health['stale_pending_count']}, dead_letter_24h={pq_health['dead_letter_24h']})"
+                    )
+                    for pq_warn in pq_health['warnings']:
+                        warnings.append(pq_warn)
+                else:
+                    self.stdout.write("  Push Queue    : SKIPPED (FCM unconfigured)")
+            except Exception as exc:
+                warnings.append(f"Push queue health check skipped: {exc}")
+
         # 5. Cloudflare R2 Media Storage Validation
         default_backend = settings.STORAGES.get('default', {}).get('BACKEND', '')
         r2_enabled = bool(getattr(settings, 'R2_ENABLED', False))
@@ -222,3 +241,32 @@ class Command(BaseCommand):
                 )
         except Exception as exc:
             errors.append(f"Failed to verify Accounting Chart of Accounts: {exc}")
+
+        # E. Open Visit MySQL Sentinel Integrity (activities.0034 pre/post-migration audit)
+        try:
+            from django.db.models import Count
+            from activities.models import Visit
+
+            dup_open_owners = (
+                Visit.objects.filter(status='started', ended_at__isnull=True, owner_id__isnull=False)
+                .values('owner_id')
+                .annotate(cnt=Count('id'))
+                .filter(cnt__gt=1)
+                .count()
+            )
+            unindexed_open_visits = Visit.objects.filter(
+                status='started',
+                ended_at__isnull=True,
+                owner_id__isnull=False,
+                active_open_owner_id__isnull=True,
+            ).count()
+            if dup_open_owners > 0 or unindexed_open_visits > 0:
+                warnings.append(
+                    f"Open-visit sentinel anomaly detected: {dup_open_owners} owner(s) with >1 open visit, "
+                    f"{unindexed_open_visits} open visit(s) with active_open_owner_id=NULL. "
+                    "Resolve duplicate open visits before relying on MySQL unique sentinel enforcement."
+                )
+            else:
+                self.stdout.write("  Open Visits   : OK (0 duplicate open owners, 0 unindexed open visits)")
+        except Exception as exc:
+            warnings.append(f"Open-visit sentinel check skipped: {exc}")

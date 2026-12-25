@@ -386,24 +386,17 @@ class AccountingPostingService:
 
     @classmethod
     def _next_entry_number(cls, entry_date: date) -> str:
+        from master_data.sequence_service import DocumentSequenceService, extract_max_suffix_int
         prefix = f"JE-{entry_date.year}-"
-        last_obj = (
-            JournalEntry.objects.select_for_update()
-            .filter(entry_number__startswith=prefix)
-            .order_by('-id')
-            .first()
+        return DocumentSequenceService.next_yearly_code(
+            'journal_entry',
+            year=entry_date.year,
+            base_prefix='JE',
+            padding=5,
+            description='تسلسل قيود اليومية العامة',
+            existing_max_fn=lambda: extract_max_suffix_int(JournalEntry.objects, 'entry_number', prefix),
+            exists_fn=lambda c: JournalEntry.objects.filter(entry_number=c).exists(),
         )
-        seq = 1
-        if last_obj:
-            try:
-                seq = int(last_obj.entry_number.split('-')[-1]) + 1
-            except (ValueError, IndexError):
-                seq = JournalEntry.objects.filter(entry_number__startswith=prefix).count() + 1
-        candidate = f"{prefix}{seq:05d}"
-        while JournalEntry.objects.filter(entry_number=candidate).exists():
-            seq += 1
-            candidate = f"{prefix}{seq:05d}"
-        return candidate
 
     @classmethod
     @transaction.atomic

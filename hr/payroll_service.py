@@ -74,24 +74,29 @@ def _vault_overdraft_audit_meta(prev_bal: Decimal, new_bal: Decimal, exceeded: b
 
 
 def _next_seq_number(model_cls, field_name: str, prefix: str) -> str:
-    last_obj = (
-        model_cls.objects.select_for_update()
-        .filter(**{f"{field_name}__startswith": prefix})
-        .order_by('-id')
-        .first()
+    from master_data.sequence_service import DocumentSequenceService, extract_max_suffix_int
+    parts = [p for p in str(prefix).split('-') if p]
+    doc_type = f"hr_{model_cls._meta.model_name}"
+    if len(parts) >= 2 and parts[-1].isdigit():
+        base_prefix = '-'.join(parts[:-1])
+        year_val = int(parts[-1])
+        return DocumentSequenceService.next_yearly_code(
+            doc_type,
+            year=year_val,
+            base_prefix=base_prefix,
+            padding=4,
+            description=f"تسلسل {model_cls._meta.verbose_name_plural}",
+            existing_max_fn=lambda: extract_max_suffix_int(model_cls.objects, field_name, prefix),
+            exists_fn=lambda c: model_cls.objects.filter(**{field_name: c}).exists(),
+        )
+    _, code = DocumentSequenceService.next_serial_and_code(
+        doc_type,
+        default_prefix=prefix,
+        default_start=1,
+        default_padding=4,
+        existing_max_fn=lambda: extract_max_suffix_int(model_cls.objects, field_name, prefix),
     )
-    seq = 1
-    if last_obj:
-        last_val = getattr(last_obj, field_name, '') or ''
-        try:
-            seq = int(last_val.split('-')[-1]) + 1
-        except (ValueError, IndexError):
-            seq = model_cls.objects.filter(**{f"{field_name}__startswith": prefix}).count() + 1
-    candidate = f"{prefix}{seq:04d}"
-    while model_cls.objects.filter(**{field_name: candidate}).exists():
-        seq += 1
-        candidate = f"{prefix}{seq:04d}"
-    return candidate
+    return code
 
 
 class EmployeeAdvanceService:
@@ -3003,6 +3008,30 @@ class EndOfServiceService:
         actor,
         request=None,
     ) -> EndOfServiceSettlement:
+        if actor is None or not getattr(actor, 'is_authenticated', False):
+            raise ValidationError("يجب تحديد مستخدم مصرح له لاعتماد تسوية نهاية الخدمة.")
+        if not has_perm_or_admin(actor, 'hr:payroll/approve'):
+            raise ValidationError("ليس لديك صلاحية اعتماد تسويات نهاية الخدمة.")
+        if vault is not None and not has_perm_or_admin(actor, 'hr:payroll/pay'):
+            raise ValidationError("ليس لديك صلاحية صرف مستحقات نهاية الخدمة من الخزنة.")
+        if not can_user_access_object(actor, employee, 'manage'):
+            raise ValidationError("ليس لديك صلاحية إدارة تسوية نهاية الخدمة لهذا الموظف ضمن نطاقك.")
+
+        # Reject any negative monetary component to preserve GL double-entry balance and payout integrity
+        for field_label, raw_val in (
+            ("الراتب المستحق", prorated_salary),
+            ("بدل رصيد الإجازات", leave_encashment),
+            ("المستحقات الأخرى", other_entitlements),
+            ("استرداد السلف", advance_recovery),
+            ("تسوية عهدة التحصيلات", custody_recovery),
+            ("الخصومات الأخرى", other_deductions),
+        ):
+            if _q2(raw_val) < Decimal('0.00'):
+                raise ValidationError(f"قيمة {field_label} لا يمكن أن تكون سالبة.")
+
+        # Lock Employee row to serialize concurrent EOS settlements / advance recoveries
+        employee = Employee.objects.select_for_update().get(pk=employee.pk)
+
         s_date = settlement_date or timezone.localdate()
         FiscalPeriodService.assert_period_open(s_date)
 
@@ -3029,9 +3058,10 @@ class EndOfServiceService:
 
         gross_ent = _q2(eos.prorated_salary + eos.leave_encashment + eos.other_entitlements - eos.other_deductions)
         acc_cfg = AccountingPostingService.get_settings()
-        lines_data = []
-        if gross_ent > 0:
-            lines_data.append({'account': acc_cfg.salaries_expense_account or '6100', 'debit': gross_ent, 'credit': Decimal('0.00'), 'employee': employee})
+        credit_lines = []
+        vault_adv_recovered = Decimal('0.00')
+        payroll_only_adv_recovered = Decimal('0.00')
+
         if eos.advance_recovery > 0:
             open_advs = list(
                 EmployeeAdvance.objects.select_for_update()
@@ -3048,7 +3078,6 @@ class EndOfServiceService:
                     f"قيمة استرداد السلف ({eos.advance_recovery:,.2f}) تتجاوز رصيد السلف المفتوحة ({total_open_adv:,.2f})."
                 )
             rem_rec = eos.advance_recovery
-            vault_adv_recovered = Decimal('0.00')
             for adv in open_advs:
                 if rem_rec <= 0:
                     break
@@ -3071,8 +3100,9 @@ class EndOfServiceService:
                 if adv.payout_mode == 'vault_disbursement':
                     vault_adv_recovered = _q2(vault_adv_recovered + apply_amt)
                 rem_rec = _q2(rem_rec - apply_amt)
+            payroll_only_adv_recovered = _q2(eos.advance_recovery - vault_adv_recovered)
             if vault_adv_recovered > Decimal('0.00'):
-                lines_data.append({'account': acc_cfg.employee_advances_account or '1400', 'debit': Decimal('0.00'), 'credit': vault_adv_recovered, 'employee': employee})
+                credit_lines.append({'account': acc_cfg.employee_advances_account or '1400', 'debit': Decimal('0.00'), 'credit': vault_adv_recovered, 'employee': employee})
         if eos.custody_recovery > 0:
             rep_vault = None
             if employee.user_id:
@@ -3105,7 +3135,7 @@ class EndOfServiceService:
                 description=f"تسوية عهدة تحصيلات في نهاية الخدمة {eos.settlement_number} - {employee.full_name}",
                 created_by=actor,
             )
-            lines_data.append({'account': acc_cfg.rep_custody_account or '1130', 'debit': Decimal('0.00'), 'credit': eos.custody_recovery, 'employee': employee, 'vault': rep_vault})
+            credit_lines.append({'account': acc_cfg.rep_custody_account or '1130', 'debit': Decimal('0.00'), 'credit': eos.custody_recovery, 'employee': employee, 'vault': rep_vault})
 
         if eos.net_settlement > 0:
             if vault:
@@ -3134,9 +3164,17 @@ class EndOfServiceService:
                     created_by=actor,
                 )
                 eos.vault_transaction = vtx
-                lines_data.append({'account': AccountingPostingService.get_vault_gl_account(vault), 'debit': Decimal('0.00'), 'credit': eos.net_settlement, 'vault': vault})
+                credit_lines.append({'account': AccountingPostingService.get_vault_gl_account(vault), 'debit': Decimal('0.00'), 'credit': eos.net_settlement, 'vault': vault})
             else:
-                lines_data.append({'account': acc_cfg.salaries_payable_account or '2200', 'debit': Decimal('0.00'), 'credit': eos.net_settlement, 'employee': employee})
+                credit_lines.append({'account': acc_cfg.salaries_payable_account or '2200', 'debit': Decimal('0.00'), 'credit': eos.net_settlement, 'employee': employee})
+
+        # Payroll-only advances were never capitalized in GL 1400 (matching PayrollService.approve_payroll_run),
+        # so the GL salaries expense debit is net of payroll-only advance recovery.
+        net_salary_expense = _q2(gross_ent - payroll_only_adv_recovered)
+        lines_data = []
+        if net_salary_expense > Decimal('0.00'):
+            lines_data.append({'account': acc_cfg.salaries_expense_account or '6100', 'debit': net_salary_expense, 'credit': Decimal('0.00'), 'employee': employee})
+        lines_data.extend(credit_lines)
 
         if AccountingPostingService.should_auto_post_operational(s_date) and len(lines_data) >= 2:
             je = AccountingPostingService.post_journal_entry(
@@ -3161,7 +3199,11 @@ class EndOfServiceService:
             actor=actor,
             record_id=eos.pk,
             record_name=eos.settlement_number,
-            new_values={'net_settlement': str(eos.net_settlement)},
+            new_values={
+                'net_settlement': str(eos.net_settlement),
+                'vault_adv_recovered': str(vault_adv_recovered),
+                'payroll_only_adv_recovered': str(payroll_only_adv_recovered),
+            },
             description=f"تسوية نهاية خدمة {eos.settlement_number} للموظف {employee.full_name}",
             request=request,
         )

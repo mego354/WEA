@@ -6,14 +6,26 @@ def add_permissions_forward(apps, schema_editor):
     ContentType = apps.get_model('contenttypes', 'ContentType')
     Role = apps.get_model('accounts', 'Role')
 
-    # Canonical ERP permissions always live under ContentType(accounts, role)
+    # Canonical ERP permissions lookup-first (avoid duplicating module-scoped rows on fresh DBs)
     role_ct, _ = ContentType.objects.get_or_create(app_label='accounts', model='role')
 
+    def _get_or_create_erp_perm(codename, label):
+        perm = Permission.objects.filter(codename=codename).order_by('id').first()
+        if perm is None:
+            return Permission.objects.create(
+                codename=codename,
+                content_type=role_ct,
+                name=label,
+            )
+        if perm.name != label:
+            perm.name = label
+            perm.save(update_fields=['name'])
+        return perm
+
     # 1. contacts:contacts/add_address
-    add_addr_perm, _ = Permission.objects.update_or_create(
-        codename='contacts:contacts/add_address',
-        content_type=role_ct,
-        defaults={'name': 'إضافة عناوين لجهات الاتصال'},
+    add_addr_perm = _get_or_create_erp_perm(
+        'contacts:contacts/add_address',
+        'إضافة عناوين لجهات الاتصال',
     )
     # Seed to canonical roles + any role holding contacts:contacts/edit
     target_addr_roles = Role.objects.filter(
@@ -25,15 +37,13 @@ def add_permissions_forward(apps, schema_editor):
         role.permissions.add(add_addr_perm)
 
     # 2. accounting:expenses/edit & accounting:expenses/delete
-    exp_edit_perm, _ = Permission.objects.update_or_create(
-        codename='accounting:expenses/edit',
-        content_type=role_ct,
-        defaults={'name': 'تعديل سندات المصروفات'},
+    exp_edit_perm = _get_or_create_erp_perm(
+        'accounting:expenses/edit',
+        'تعديل سندات المصروفات',
     )
-    exp_del_perm, _ = Permission.objects.update_or_create(
-        codename='accounting:expenses/delete',
-        content_type=role_ct,
-        defaults={'name': 'حذف سندات المصروفات المعكوسة'},
+    exp_del_perm = _get_or_create_erp_perm(
+        'accounting:expenses/delete',
+        'حذف سندات المصروفات المعكوسة',
     )
     for role in Role.objects.filter(name__in=['superadmin', 'SuperAdmin']):
         role.permissions.add(exp_edit_perm, exp_del_perm)

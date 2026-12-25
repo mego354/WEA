@@ -155,6 +155,7 @@ def login_view(request):
     return _apply_no_store_headers(render(request, 'accounts/login.html'))
 
 
+@require_POST
 @never_cache
 def logout_view(request):
     if request.user.is_authenticated:
@@ -405,7 +406,7 @@ def user_create(request):
         password = request.POST.get('password', '')
         confirm_password = request.POST.get('confirm_password', '')
         role_id = request.POST.get('role', '')
-        is_active = request.POST.get('is_active') == 'on' or 'is_active' in request.POST
+        is_active = request.POST.get('is_active') in ('on', 'true', '1', 'True')
         area_ids = request.POST.getlist('assigned_areas')
 
         form_data = {
@@ -598,11 +599,17 @@ def user_edit(request, pk):
     from inventory.models import Warehouse
     from treasury.models import Vault
 
+    scoped_area_ids = []
+    for gov in hierarchical_areas:
+        scoped_area_ids.append(gov.id)
+        for brick in gov.subareas.all():
+            scoped_area_ids.append(brick.id)
+
     def _get_user_edit_context(user_areas_ids=None):
         return {
             'target_user': target_user,
             'roles': roles,
-            'areas': Area.objects.all().order_by('name'),
+            'areas': Area.objects.filter(id__in=scoped_area_ids).order_by('name') if scoped_area_ids else Area.objects.none(),
             'hierarchical_areas': hierarchical_areas,
             'selected_area_ids': user_areas_ids if user_areas_ids is not None else list(target_user.assigned_areas.values_list('id', flat=True)),
             'scoped_warehouses': get_scoped_queryset(Warehouse.objects.filter(is_active=True).select_related('area'), request.user, 'warehouse'),
@@ -764,6 +771,7 @@ def user_edit(request, pk):
 
 
 @login_required
+@require_POST
 @require_permission('users:users/edit')
 def user_reset_password(request, pk):
     """
@@ -792,6 +800,11 @@ def user_reset_password(request, pk):
 
         target_user.set_password(new_password)
         target_user.save()
+
+        # Invalidate all active sessions for the target user (without revoking admin's own session)
+        if target_user.pk != request.user.pk:
+            from accounts.services import revoke_user_sessions
+            revoke_user_sessions(target_user.pk)
 
         # Record Security Audit Log
         AuditLogService.log(
@@ -1110,56 +1123,66 @@ def role_create(request):
             messages.error(request, "لا يمكن إنشاء دور سوبر إلا بواسطة مدير النظام الأعلى.")
             return redirect('roles_list')
 
-        role = Role.objects.create(
-            name=name,
-            display_name=display_name,
-            description=description,
-            is_active=request.POST.get('is_active') == 'on',
-            is_super=is_super,
-            is_sales_team=request.POST.get('is_sales_team') == 'on',
-            is_area_manager=request.POST.get('is_area_manager') == 'on',
-            is_sub_area_manager=request.POST.get('is_sub_area_manager') == 'on',
-            is_rep=request.POST.get('is_rep') == 'on',
-            can_hold_vault=request.POST.get('can_hold_vault') == 'on',
-            has_sales_targets=request.POST.get('has_sales_targets') == 'on',
-            is_contact_manager=request.POST.get('is_contact_manager') == 'on',
-            is_main_area_bound=request.POST.get('is_main_area_bound') == 'on',
-            is_sub_area_bound=request.POST.get('is_sub_area_bound') == 'on',
-        )
-
-        # Tags
-        tag_ids = request.POST.getlist('tags')
-        if tag_ids:
-            role.tags.set(tag_ids)
-
-        # Permissions
-        perm_ids = request.POST.getlist('permissions')
-        if perm_ids:
-            role.permissions.set(perm_ids)
-
-        # Module Scopes
+        valid_scopes = {k for k, _ in RoleModuleScope.SCOPE_CHOICES}
+        parsed_scopes = []
         for m_info in MODULE_INFO:
             m = m_info['key']
-            v_scope = request.POST.get(f"view_scope_{m}", 'own')
-            m_scope = request.POST.get(f"manage_scope_{m}", 'own')
-            RoleModuleScope.objects.update_or_create(
-                role=role,
-                module=m,
-                defaults={'view_scope': v_scope, 'manage_scope': m_scope}
+            v_scope = (request.POST.get(f"view_scope_{m}", 'own') or 'own').strip()
+            m_scope = (request.POST.get(f"manage_scope_{m}", 'own') or 'own').strip()
+            if v_scope not in valid_scopes or m_scope not in valid_scopes:
+                messages.error(request, f"قيمة نطاق الصلاحية غير صالحة للقسم '{m}'.")
+                return redirect('role_create')
+            parsed_scopes.append((m, v_scope, m_scope))
+
+        from django.db import transaction
+        with transaction.atomic():
+            role = Role.objects.create(
+                name=name,
+                display_name=display_name,
+                description=description,
+                is_active=request.POST.get('is_active') == 'on',
+                is_super=is_super,
+                is_sales_team=request.POST.get('is_sales_team') == 'on',
+                is_area_manager=request.POST.get('is_area_manager') == 'on',
+                is_sub_area_manager=request.POST.get('is_sub_area_manager') == 'on',
+                is_rep=request.POST.get('is_rep') == 'on',
+                can_hold_vault=request.POST.get('can_hold_vault') == 'on',
+                has_sales_targets=request.POST.get('has_sales_targets') == 'on',
+                is_contact_manager=request.POST.get('is_contact_manager') == 'on',
+                is_main_area_bound=request.POST.get('is_main_area_bound') == 'on',
+                is_sub_area_bound=request.POST.get('is_sub_area_bound') == 'on',
             )
 
-        # Notification Rules (if submitted from Role Settings Tab 3)
-        _save_role_notification_rules(role, request)
+            # Tags
+            tag_ids = request.POST.getlist('tags')
+            if tag_ids:
+                role.tags.set(tag_ids)
 
-        # Record Security Audit Log
-        SecurityAuditLog.objects.create(
-            actor=request.user,
-            action_type='ROLE_CREATED',
-            target_role=role,
-            description=f"إنشاء دور صلاحيات جديد: {role.display_name} ({role.name}) وتعيين {role.permissions.count()} صلاحية.",
-            ip_address=_get_client_ip(request),
-            user_agent=request.META.get('HTTP_USER_AGENT', ''),
-        )
+            # Permissions
+            perm_ids = request.POST.getlist('permissions')
+            if perm_ids:
+                role.permissions.set(perm_ids)
+
+            # Module Scopes
+            for m, v_scope, m_scope in parsed_scopes:
+                RoleModuleScope.objects.update_or_create(
+                    role=role,
+                    module=m,
+                    defaults={'view_scope': v_scope, 'manage_scope': m_scope}
+                )
+
+            # Notification Rules (if submitted from Role Settings Tab 3)
+            _save_role_notification_rules(role, request)
+
+            # Record Security Audit Log
+            SecurityAuditLog.objects.create(
+                actor=request.user,
+                action_type='ROLE_CREATED',
+                target_role=role,
+                description=f"إنشاء دور صلاحيات جديد: {role.display_name} ({role.name}) وتعيين {role.permissions.count()} صلاحية.",
+                ip_address=_get_client_ip(request),
+                user_agent=request.META.get('HTTP_USER_AGENT', ''),
+            )
 
         messages.success(request, f"تم إنشاء الدور '{role.display_name}' بنجاح.")
         return redirect('roles_list')
@@ -1279,6 +1302,17 @@ def role_edit(request, pk):
     role = get_object_or_404(Role, pk=pk)
 
     if request.method == 'POST':
+        valid_scopes = {k for k, _ in RoleModuleScope.SCOPE_CHOICES}
+        parsed_scopes = []
+        for m_info in MODULE_INFO:
+            m = m_info['key']
+            v_scope = (request.POST.get(f"view_scope_{m}", 'own') or 'own').strip()
+            m_scope = (request.POST.get(f"manage_scope_{m}", 'own') or 'own').strip()
+            if v_scope not in valid_scopes or m_scope not in valid_scopes:
+                messages.error(request, f"قيمة نطاق الصلاحية غير صالحة للقسم '{m}'.")
+                return redirect('role_edit', pk=pk)
+            parsed_scopes.append((m, v_scope, m_scope))
+
         from django.db import transaction
         prev_snapshot = {
             'display_name': role.display_name,
@@ -1329,11 +1363,8 @@ def role_edit(request, pk):
             perm_ids = request.POST.getlist('permissions')
             role.permissions.set(perm_ids)
 
-            # Update Module Scopes
-            for m_info in MODULE_INFO:
-                m = m_info['key']
-                v_scope = request.POST.get(f"view_scope_{m}", 'own')
-                m_scope = request.POST.get(f"manage_scope_{m}", 'own')
+            # Update Module Scopes (pre-validated above)
+            for m, v_scope, m_scope in parsed_scopes:
                 RoleModuleScope.objects.update_or_create(
                     role=role,
                     module=m,

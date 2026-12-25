@@ -188,12 +188,12 @@
                         <td data-col="status" class="py-3.5 px-4 text-center">
                             {% if tx.is_reversed %}
                             <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500 border border-slate-200">معكوسة</span>
-                            {% elif tx.transaction_type == 'settlement' and tx.reference_type != 'settlement_reversal' and can_reverse and can_settle_vault %}
+                            {% elif tx.transaction_type == 'settlement' and tx.reference_type in manually_reversible_ref_types and can_reverse and can_settle_vault %}
                             <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'vault_transaction_reverse' tx.id %}', title: 'عكس تسوية تصفير الرصيد', itemName: '#{{ tx.id }}', message: 'هل أنت متأكد من رغبتك في عكس تسوية تصفير الرصيد رقم #{{ tx.id }}؟ سيتم استعادة الرصيد الأصلي للخزينة.', submitText: 'نعم، عكس التسوية', submitColor: 'bg-amber-600 hover:bg-amber-700', icon: 'undo', iconColor: 'text-amber-600 bg-amber-50' })" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold rounded-lg border border-rose-200 transition-colors inline-flex items-center gap-1 min-h-[32px]" title="عكس هذه التسوية واستعادة الرصيد">
                                 <span class="material-symbols-outlined text-sm">undo</span>
                                 <span>عكس</span>
                             </button>
-                            {% elif tx.transaction_type != 'settlement' and can_reverse and tx.reference_type != 'reversal' %}
+                            {% elif tx.transaction_type != 'settlement' and can_reverse and tx.reference_type in manually_reversible_ref_types %}
                             <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'vault_transaction_reverse' tx.id %}', title: 'عكس الحركة النقدية', itemName: '#{{ tx.id }}', message: 'هل أنت متأكد من رغبتك في عكس الحركة النقدية رقم #{{ tx.id }} مالياً؟ سيتم إنشاء قيد عكسي مطابق وموازنة رصيد الخزينة.', submitText: 'نعم، عكس الحركة', submitColor: 'bg-amber-600 hover:bg-amber-700', icon: 'undo', iconColor: 'text-amber-600 bg-amber-50' })" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold rounded-lg border border-rose-200 transition-colors inline-flex items-center gap-1 min-h-[32px]" title="عكس هذه الحركة مالياً">
                                 <span class="material-symbols-outlined text-sm">undo</span>
                                 <span>عكس</span>

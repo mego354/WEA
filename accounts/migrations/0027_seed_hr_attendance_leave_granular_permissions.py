@@ -21,11 +21,16 @@ def add_hr_granular_permissions_forward(apps, schema_editor):
         ('hr:leaves/export', 'تصدير طلبات وأرصدة الإجازات إلى Excel', ['superadmin', 'SuperAdmin', 'manager']),
     ]
     for codename, label, default_roles in specs:
-        perm, _ = Permission.objects.update_or_create(
-            codename=codename,
-            content_type=role_ct,
-            defaults={'name': label},
-        )
+        perm = Permission.objects.filter(codename=codename).order_by('id').first()
+        if perm is None:
+            perm = Permission.objects.create(
+                codename=codename,
+                content_type=role_ct,
+                name=label,
+            )
+        elif perm.name != label:
+            perm.name = label
+            perm.save(update_fields=['name'])
         for role in Role.objects.filter(name__in=default_roles):
             role.permissions.add(perm)
 

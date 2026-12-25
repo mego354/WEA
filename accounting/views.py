@@ -454,7 +454,7 @@ def expense_create(request):
     })
 
 
-@require_permission(['accounting:expenses/edit', 'accounting:expenses/create'])
+@require_permission('accounting:expenses/edit')
 def expense_edit(request, pk):
     from accounts.permissions import has_explicit_role_permission
     scoped = get_scoped_queryset(ExpenseVoucher.objects.select_related('supplier', 'customer'), request.user, 'expensevoucher', 'manage')
@@ -606,7 +606,7 @@ def expense_reverse(request, pk):
 
 
 @require_POST
-@require_permission(['accounting:expenses/delete', 'accounting:expenses/reverse'])
+@require_permission('accounting:expenses/delete')
 def expense_delete(request, pk):
     scoped = get_scoped_queryset(ExpenseVoucher.objects.all(), request.user, 'expensevoucher', 'manage')
     voucher = get_object_or_404(scoped, pk=pk)

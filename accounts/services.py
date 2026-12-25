@@ -368,6 +368,13 @@ def delete_user_safely(target_user, actor, request=None):
     if custody_vaults.exclude(current_balance=Decimal('0.00')).exists():
         raise ValidationError("لا يمكن حذف المستخدم لوجود رصيد مالي غير صفري في خزنة عهدته. يرجى تصفية الرصيد أولاً.")
 
+    # Block deletion while the user owns an active open visit (protects Visit.active_open_owner_id sentinel & live field ops)
+    if Visit.objects.filter(owner=target_user, status='started', ended_at__isnull=True).exists():
+        raise ValidationError(
+            "لا يمكن حذف المستخدم لوجود زيارة ميدانية مفتوحة (جارية حالياً) مسجلة باسمه. "
+            "يرجى إنهاء أو إلغاء الزيارة المفتوحة أولاً قبل حذف المستخدم."
+        )
+
     # Revoke active sessions
     revoke_user_sessions(target_user.pk)
 
@@ -413,7 +420,7 @@ def delete_user_safely(target_user, actor, request=None):
 
     if has_history:
         archive_user = _get_or_create_archive_user()
-        Visit.objects.filter(owner=target_user).update(owner=archive_user)
+        Visit.objects.filter(owner=target_user).update(owner=archive_user, active_open_owner_id=None)
         VisitPlan.objects.filter(assignee=target_user).update(assignee=archive_user)
         for day in PlannedVisitDay.objects.filter(assignee=target_user):
             existing_day = PlannedVisitDay.objects.filter(assignee=archive_user, date=day.date).first()

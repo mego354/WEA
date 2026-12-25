@@ -38,7 +38,7 @@ class ExpenseVaultBalanceExceedingTests(TestCase):
 
         base_codenames = [
             'module:accounting', 'module:treasury', 'module:contacts',
-            'accounting:expenses/list', 'accounting:expenses/create',
+            'accounting:expenses/list', 'accounting:expenses/create', 'accounting:expenses/edit',
             'accounting:expenses/approve', 'accounting:expenses/reverse',
             'treasury:vaults/list', 'treasury:vaults/view',
         ]

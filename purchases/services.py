@@ -1,9 +1,25 @@
 import re
+from datetime import date as _date, datetime as _datetime
 from decimal import Decimal, ROUND_HALF_UP
 from django.db import transaction
 from django.db.models import Sum
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from django.core.exceptions import ValidationError
+
+
+def _coerce_local_date(val):
+    if val is None or val == '':
+        return timezone.localdate()
+    if isinstance(val, _datetime):
+        return timezone.localtime(val).date() if timezone.is_aware(val) else val.date()
+    if isinstance(val, _date):
+        return val
+    if isinstance(val, str):
+        parsed = parse_date(val.strip()[:10])
+        if parsed is not None:
+            return parsed
+    return timezone.localdate()
 from .models import PurchaseOrder, PurchaseOrderItem, PurchaseReturnOrder, PurchaseReturnOrderItem
 from inventory.models import InventoryMemo, InventoryMemoItem, InventoryStock, InventoryLot
 from treasury.models import VendorAccount, VendorTransaction, VendorInstallment
@@ -223,7 +239,7 @@ class PurchaseOrderService:
             supplier=supplier,
             target_warehouse=target_warehouse,
             delivery_address=delivery_address,
-            order_date=order_date or now_dt.date(),
+            order_date=_coerce_local_date(order_date),
             expected_delivery_date=expected_delivery_date,
             due_date=due_date,
             custom_discount_percentage=Decimal(str(custom_discount_percentage or 0)),
@@ -422,6 +438,7 @@ class PurchaseOrderService:
         old_wh = order.target_warehouse
         old_grand_total = order.grand_total
         old_tax_amount = order.tax_amount
+        old_order_date = _coerce_local_date(order.order_date) if order.order_date else None
         old_custom_disc = order.custom_discount_percentage
         old_shipping = order.shipping_fees
         old_notes = order.notes or ''
@@ -484,7 +501,7 @@ class PurchaseOrderService:
         order.target_warehouse = target_warehouse
         if delivery_address is not None:
             order.delivery_address = delivery_address
-        order.order_date = order_date or order.order_date
+        order.order_date = _coerce_local_date(order_date) if order_date else order.order_date
         order.expected_delivery_date = expected_delivery_date
         order.due_date = due_date
         order.custom_discount_percentage = custom_discount_percentage
@@ -671,13 +688,16 @@ class PurchaseOrderService:
                 account.current_balance += delta
                 account.save(update_fields=['current_balance', 'updated_at'])
 
+            from django.db.models import Max as _Max
             old_lookup_acc = old_acc if old_supplier.id != order.supplier.id else account
             tx = order.get_posted_invoice_transaction() or find_existing_purchase_order_transaction(order, account=old_lookup_acc)
             if tx and tx.transaction_type == 'credit' and tx.reason == 'purchase' and not getattr(tx, 'is_reversed', False):
                 tx.account = account
                 tx.credit = order.grand_total
+                if old_order_date != order.order_date and order.order_date:
+                    tx.transaction_date = order.order_date
                 tx.running_balance = account.current_balance
-                tx.save(update_fields=['account', 'credit', 'running_balance'])
+                tx.save(update_fields=['account', 'credit', 'transaction_date', 'running_balance'])
                 inst = tx.installments.select_for_update().first()
                 if inst:
                     inst.total_amount = order.grand_total
@@ -689,8 +709,14 @@ class PurchaseOrderService:
             from treasury.services import TreasuryService
             if old_supplier.id != order.supplier.id:
                 TreasuryService.recalculate_vendor_account_ledger(old_acc)
+                old_acc.last_transaction_date = old_acc.transactions.aggregate(m=_Max('transaction_date'))['m']
+                old_acc.save(update_fields=['last_transaction_date', 'updated_at'])
                 TreasuryService.sync_vendor_due_balances(old_acc)
             TreasuryService.recalculate_vendor_account_ledger(account)
+            max_vtx_date = account.transactions.aggregate(m=_Max('transaction_date'))['m']
+            if max_vtx_date != account.last_transaction_date:
+                account.last_transaction_date = max_vtx_date
+                account.save(update_fields=['last_transaction_date', 'updated_at'])
             TreasuryService.sync_vendor_due_balances(account)
 
         # 5. Build structured change diff for timeline & audit
@@ -751,10 +777,15 @@ class PurchaseOrderService:
         )
         if order.financial_posted or was_invoiced:
             from accounting.erp_integration import ERPAccountingBridge
-            if old_supplier.id != order.supplier.id:
+            if old_supplier.id != order.supplier.id or old_order_date != order.order_date:
+                reason_txt = (
+                    f"إعادة تصنيف مورد أمر شراء {order.order_number}"
+                    if old_supplier.id != order.supplier.id
+                    else f"تحديث تاريخ أمر شراء {order.order_number} من {old_order_date} إلى {order.order_date}"
+                )
                 ERPAccountingBridge.reverse_source_journals(
                     'purchaseorder', order.pk, user,
-                    reason=f"إعادة تصنيف مورد أمر شراء {order.order_number}",
+                    reason=reason_txt,
                 )
                 ERPAccountingBridge.on_purchase_order_financial_posted(order, user)
             elif old_grand_total != order.grand_total or old_tax_amount != order.tax_amount:
@@ -1013,14 +1044,15 @@ class PurchaseOrderService:
         account = VendorAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_purchase_order_transaction(order, account=account)
         if not existing_tx:
+            tx_date = _coerce_local_date(order.order_date)
             new_balance = account.current_balance + order.grand_total
             tx = VendorTransaction.objects.create(
                 account=account,
                 purchase_order=order,
                 transaction_type='credit',
                 reason='purchase',
-                transaction_date=order.order_date or now_dt.date(),
-                due_date=order.due_date or (now_dt.date() + timezone.timedelta(days=account.credit_period_days)),
+                transaction_date=tx_date,
+                due_date=order.due_date or (tx_date + timezone.timedelta(days=account.credit_period_days)),
                 credit=order.grand_total,
                 debit=Decimal('0.00'),
                 running_balance=new_balance,
@@ -1349,15 +1381,25 @@ class PurchaseOrderService:
         """
         Physical Goods Receipt:
         1. Strictly requires order to be approved (downstream enforcement).
-        2. Generates an inward Warehouse Memo (إذن إضافة مخزنية).
-        3. Increments InventoryStock qty_on_hand and recalculates weighted average cost.
-        4. Updates lot batch numbers and expiration dates.
-        5. Transitions status from approved to picked.
+        2. Idempotent if stock was already posted (never double-posts stock).
+        3. Generates an inward Warehouse Memo (إذن إضافة مخزنية).
+        4. Increments InventoryStock qty_on_hand and recalculates weighted average cost.
+        5. Updates lot batch numbers and expiration dates.
+        6. Transitions status from approved to picked.
         """
+        order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
+        if order.stock_posted or (order.memo_id and getattr(order.memo, 'status', '') == 'applied'):
+            if order.status == 'approved':
+                order.status = 'picked'
+                order.stock_posted = True
+                order.stock_posted_at = order.stock_posted_at or order.stocked_at or timezone.now()
+                order.updated_by = user
+                order.save(update_fields=['status', 'stock_posted', 'stock_posted_at', 'updated_by', 'updated_at'])
+            return order
         if order.status != 'approved':
             raise ValidationError(f"لا يمكن استلام البضاعة في المخزن قبل اعتماد أمر الشراء من الإدارة (الحالة الحالية: {order.status_label_ar}).")
 
-        memo_number = f"MEMO-IN-{order.serial_num}"
+        memo_number = PurchaseOrderService._next_unique_memo_number(f"MEMO-IN-{order.serial_num}")
         memo = InventoryMemo.objects.create(
             memo_number=memo_number,
             memo_type='inward',
@@ -1449,14 +1491,15 @@ class PurchaseOrderService:
         account = VendorAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_purchase_order_transaction(order, account=account)
         if not existing_tx:
+            tx_date = _coerce_local_date(order.order_date)
             new_balance = account.current_balance + order.grand_total
             tx = VendorTransaction.objects.create(
                 account=account,
                 purchase_order=order,
                 transaction_type='credit',
                 reason='purchase',
-                transaction_date=timezone.now().date(),
-                due_date=order.due_date or (timezone.now().date() + timezone.timedelta(days=account.credit_period_days)),
+                transaction_date=tx_date,
+                due_date=order.due_date or (tx_date + timezone.timedelta(days=account.credit_period_days)),
                 credit=order.grand_total,
                 debit=Decimal('0.00'),
                 running_balance=new_balance,

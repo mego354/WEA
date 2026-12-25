@@ -748,11 +748,127 @@ class NotificationService:
             'attempts': attempts,
         }
 
+    TERMINAL_PUSH_ATTEMPT_STATUSES = (
+        'sent',
+        'failed_permanent',
+        'invalid_token',
+        'dead_letter',
+        'skipped',
+    )
+
     @classmethod
-    def prune_old_notifications(cls, days: int = 90) -> int:
+    def prune_old_notifications(cls, days: int = 90, *, dry_run: bool = False) -> int:
         cutoff = timezone.now() - timedelta(days=max(1, int(days)))
-        deleted_count, _ = Notification.objects.filter(created_at__lt=cutoff).delete()
+        qs = Notification.objects.filter(created_at__lt=cutoff)
+        if dry_run:
+            return qs.count()
+        deleted_count, _ = qs.delete()
         return deleted_count
+
+    @classmethod
+    def prune_old_push_attempts(cls, days: int = 90, *, dry_run: bool = False) -> int:
+        """
+        Safely prunes old terminal PushDeliveryAttempt rows only.
+        Never deletes 'pending', 'retrying', transient 'failed', or currently locked rows.
+        """
+        from .models import PushDeliveryAttempt
+
+        cutoff = timezone.now() - timedelta(days=max(1, int(days)))
+        qs = PushDeliveryAttempt.objects.filter(
+            status__in=cls.TERMINAL_PUSH_ATTEMPT_STATUSES,
+            locked_at__isnull=True,
+            created_at__lt=cutoff,
+        )
+        if dry_run:
+            return qs.count()
+        deleted_count, _ = qs.delete()
+        return deleted_count
+
+    @classmethod
+    def prune_retention_data(
+        cls,
+        *,
+        days: int = 90,
+        push_days: Optional[int] = None,
+        dry_run: bool = False,
+    ) -> dict:
+        eff_push_days = days if push_days is None else push_days
+        notif_count = cls.prune_old_notifications(days=days, dry_run=dry_run)
+        push_count = cls.prune_old_push_attempts(days=eff_push_days, dry_run=dry_run)
+        return {
+            'notifications': notif_count,
+            'push_attempts': push_count,
+            'days': max(1, int(days)),
+            'push_days': max(1, int(eff_push_days)),
+            'dry_run': bool(dry_run),
+        }
+
+    @classmethod
+    def get_push_queue_health(cls, *, stale_minutes: int = 15) -> dict:
+        """
+        Read-only health inspection for the push notification delivery queue.
+        - Never exposes credentials, device tokens, or notification payload contents.
+        - Emits zero warnings when FCM is unconfigured/disabled.
+        - Flags stale pending/retrying/locked rows when FCM is configured.
+        """
+        from .fcm_provider import FCMProvider
+        from .models import PushDeliveryAttempt
+
+        now = timezone.now()
+        stale_cutoff = now - timedelta(minutes=max(1, int(stale_minutes)))
+        day_cutoff = now - timedelta(hours=24)
+
+        fcm_diag = FCMProvider.validate_configuration()
+        fcm_configured = bool(fcm_diag.get('fcm_configured', False))
+
+        pending_qs = PushDeliveryAttempt.objects.filter(status='pending')
+        retrying_qs = PushDeliveryAttempt.objects.filter(status='retrying')
+        pending_count = pending_qs.count()
+        retrying_count = retrying_qs.count()
+        stale_pending_count = pending_qs.filter(created_at__lt=stale_cutoff).count()
+        stale_locked_count = PushDeliveryAttempt.objects.filter(
+            status__in=('pending', 'retrying'),
+            locked_at__isnull=False,
+            locked_at__lt=stale_cutoff,
+        ).count()
+        dead_letter_24h = PushDeliveryAttempt.objects.filter(
+            status='dead_letter',
+            created_at__gte=day_cutoff,
+        ).count()
+
+        oldest_pending_age_minutes = None
+        oldest_created = pending_qs.order_by('created_at').values_list('created_at', flat=True).first()
+        if oldest_created is not None:
+            oldest_pending_age_minutes = max(0, int((now - oldest_created).total_seconds() // 60))
+
+        warnings = []
+        if fcm_configured:
+            if stale_pending_count > 0:
+                warnings.append(
+                    f"Push queue has {stale_pending_count} pending attempt(s) older than {stale_minutes} min "
+                    f"(oldest={oldest_pending_age_minutes} min). Verify `process_push_queue` worker/cron is running."
+                )
+            if stale_locked_count > 0:
+                warnings.append(
+                    f"Push queue has {stale_locked_count} stale locked attempt(s) older than {stale_minutes} min."
+                )
+            if dead_letter_24h >= 10:
+                warnings.append(
+                    f"Push queue recorded {dead_letter_24h} dead-letter attempt(s) in the last 24h."
+                )
+
+        return {
+            'fcm_configured': fcm_configured,
+            'stale_minutes': max(1, int(stale_minutes)),
+            'pending_count': pending_count,
+            'retrying_count': retrying_count,
+            'stale_pending_count': stale_pending_count,
+            'stale_locked_count': stale_locked_count,
+            'dead_letter_24h': dead_letter_24h,
+            'oldest_pending_age_minutes': oldest_pending_age_minutes,
+            'is_healthy': (not fcm_configured) or (stale_pending_count == 0 and stale_locked_count == 0),
+            'warnings': warnings,
+        }
 
     @classmethod
     def seed_default_rules(cls, overwrite: bool = False) -> int:

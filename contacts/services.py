@@ -520,3 +520,110 @@ def merge_missing_addresses(
         'enriched_ids': enriched_ids,
         'skipped_count': skipped_count,
     }
+
+
+def delete_contact_safely(contact, *, user=None, request=None) -> dict:
+    """
+    Safely deletes a Contact ONLY when it has zero operational, CRM-activity, or
+    financial history across all ERP modules.
+
+    - Blocks deletion (raising ValidationError with Arabic guidance to deactivate
+      via status='inactive') if any Visits, Agreements, PlannedVisitItems,
+      SalesOrders, SalesReturnOrders, Collections, PurchaseOrders,
+      PurchaseReturnOrders, VendorPayments, ExpenseVouchers, VendorBills, or
+      non-empty CustomerAccount/VendorAccount ledgers exist.
+    - Safely removes empty zero-balance auto-created CustomerAccount/VendorAccount
+      shells (0 transactions and 0.00 balance) inside the same atomic transaction
+      so unused newly created contacts can still be deleted cleanly.
+    """
+    from decimal import Decimal
+    from django.core.exceptions import ValidationError
+    from django.db.models import Q
+    from django.db.models.deletion import ProtectedError
+    from accounts.services import AuditLogService
+    from contacts.models import Contact
+    from activities.models import Agreement, PlannedVisitItem, Visit
+    from sales.models import Collection, CustomerAccount, SalesOrder, SalesReturnOrder
+    from purchases.models import PurchaseOrder, PurchaseReturnOrder
+    from treasury.models import VendorAccount, VendorPayment
+    from accounting.models import ExpenseVoucher, JournalEntryLine, VendorBill
+
+    with transaction.atomic():
+        locked = Contact.objects.select_for_update().get(pk=contact.pk)
+        name = locked.name
+        serial = locked.serial_num
+        record_id = locked.pk
+        status_val = locked.status
+
+        blocking_labels = []
+        if Visit.objects.filter(contact=locked).exists():
+            blocking_labels.append('زيارات ميدانية')
+        if PlannedVisitItem.objects.filter(contact=locked).exists():
+            blocking_labels.append('زيارات مخططة')
+        if Agreement.objects.filter(customer=locked).exists():
+            blocking_labels.append('اتفاقيات')
+        if SalesOrder.objects.filter(customer=locked).exists() or SalesReturnOrder.objects.filter(customer=locked).exists():
+            blocking_labels.append('أوامر/مرتجعات مبيعات')
+        if Collection.objects.filter(customer=locked).exists():
+            blocking_labels.append('تحصيلات مالية')
+        if PurchaseOrder.objects.filter(supplier=locked).exists() or PurchaseReturnOrder.objects.filter(supplier=locked).exists():
+            blocking_labels.append('أوامر/مرتجعات مشتريات')
+        if VendorPayment.objects.filter(supplier=locked).exists():
+            blocking_labels.append('مدفوعات موردين')
+        if ExpenseVoucher.objects.filter(Q(supplier=locked) | Q(customer=locked)).exists() or VendorBill.objects.filter(supplier=locked).exists():
+            blocking_labels.append('سندات مصروفات/فواتير موردين')
+        if JournalEntryLine.objects.filter(contact=locked).exists():
+            blocking_labels.append('قيود يومية محاسبية')
+
+        cust_acc = CustomerAccount.objects.select_for_update().filter(customer=locked).first()
+        if cust_acc is not None:
+            has_cust_history = (
+                cust_acc.transactions.exists()
+                or (cust_acc.current_balance or Decimal('0.00')) != Decimal('0.00')
+                or (cust_acc.overdue_balance or Decimal('0.00')) != Decimal('0.00')
+            )
+            if has_cust_history:
+                blocking_labels.append('حساب/حركات عميل مالية')
+
+        vend_acc = VendorAccount.objects.select_for_update().filter(supplier=locked).first()
+        if vend_acc is not None:
+            has_vend_history = (
+                vend_acc.transactions.exists()
+                or (vend_acc.current_balance or Decimal('0.00')) != Decimal('0.00')
+                or (vend_acc.overdue_balance or Decimal('0.00')) != Decimal('0.00')
+            )
+            if has_vend_history:
+                blocking_labels.append('حساب/حركات مورد مالية')
+
+        if blocking_labels:
+            joined = '، '.join(blocking_labels)
+            raise ValidationError(
+                f"لا يمكن حذف جهة الاتصال '{name}' (#{serial}) لوجود سجلات تاريخية أو مالية مرتبطة بها ({joined}). "
+                "يرجى تعطيل جهة الاتصال (تغيير الحالة إلى غير نشط / Inactive) بدلاً من الحذف للحفاظ على سجل العمليات."
+            )
+
+        # Safe cleanup of empty, zero-balance auto-created account shells
+        if cust_acc is not None:
+            cust_acc.delete()
+        if vend_acc is not None:
+            vend_acc.delete()
+
+        try:
+            locked.delete()
+        except ProtectedError:
+            raise ValidationError(
+                f"لا يمكن حذف جهة الاتصال '{name}' (#{serial}) لوجود سجلات مرتبطة بها. "
+                "يرجى تعطيل جهة الاتصال (غير نشط) بدلاً من الحذف."
+            )
+
+        AuditLogService.log(
+            action='delete',
+            module='contacts',
+            user=user,
+            record_id=record_id,
+            record_name=f"{name} (#{serial})",
+            previous_values={'name': name, 'serial_num': serial, 'status': status_val},
+            ip_address=AuditLogService.get_client_ip(request) if request else None,
+            user_agent=request.META.get('HTTP_USER_AGENT', '') if request else '',
+        )
+        return {'id': record_id, 'name': name, 'serial_num': serial}

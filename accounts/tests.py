@@ -3419,7 +3419,9 @@ class AuthLoginCsrfAndSessionSafetyTests(TestCase):
         self.assertIn('event.persisted', html)
         self.assertIn('login-submit-btn', html)
 
-        out_resp = client.get('/auth/logout/')
+        out_resp = client.post('/auth/logout/', {
+            'csrfmiddlewaretoken': client.cookies['csrftoken'].value,
+        })
         self.assertEqual(out_resp.status_code, 302)
         self.assertEqual(out_resp.get('Location'), '/auth/login/')
         self.assertIn('no-store', out_resp.get('Cache-Control', ''))
@@ -3454,8 +3456,10 @@ class AuthLoginCsrfAndSessionSafetyTests(TestCase):
                 self.assertNotEqual(client.session.session_key, prev_session_key)
             prev_session_key = client.session.session_key
 
-            # Logout must flush session and redirect to /auth/login/
-            out_res = client.get('/auth/logout/')
+            # Logout must flush session and redirect to /auth/login/ (POST + CSRF)
+            out_res = client.post('/auth/logout/', {
+                'csrfmiddlewaretoken': client.cookies['csrftoken'].value,
+            })
             self.assertEqual(out_res.status_code, 302)
             self.assertEqual(out_res.get('Location'), '/auth/login/')
             self.assertNotIn('_auth_user_id', client.session)

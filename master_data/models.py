@@ -1008,5 +1008,36 @@ class ClassificationMigrationBackup(models.Model):
         return f"[{self.batch_id}] {self.entity_type}#{self.record_id}.{self.field_name}"
 
 
+class DocumentSequence(models.Model):
+    """
+    Centralized, MySQL/InnoDB concurrency-safe document & serial number sequence counter.
+    Eliminates MAX()+1 race conditions using row-level select_for_update() locking on a
+    unique (doc_type, scope_key) counter row. Supports both global counters (scope_key='')
+    and yearly/scoped counters (scope_key='2026'), plus configurable prefixes and zero-padding.
+    """
+    doc_type = models.CharField(max_length=64, db_index=True, verbose_name="نوع المستند")
+    scope_key = models.CharField(max_length=32, default='', blank=True, db_index=True, verbose_name="نطاق التسلسل")
+    prefix = models.CharField(max_length=32, default='', blank=True, verbose_name="البادئة")
+    padding = models.PositiveSmallIntegerField(default=0, verbose_name="عدد الخانات (Zero Padding)")
+    next_number = models.PositiveBigIntegerField(default=1, verbose_name="الرقم التالي")
+    description = models.CharField(max_length=150, blank=True, default='', verbose_name="الوصف")
+    updated_at = models.DateTimeField(auto_now=True, verbose_name="آخر تحديث")
+
+    class Meta:
+        verbose_name = "تسلسل ترقيم مستندات"
+        verbose_name_plural = "تسلسلات ترقيم المستندات"
+        ordering = ['doc_type', 'scope_key']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['doc_type', 'scope_key'],
+                name='uniq_doc_seq_type_scope',
+            ),
+        ]
+
+    def __str__(self):
+        scope_label = f" [{self.scope_key}]" if self.scope_key else ""
+        return f"{self.doc_type}{scope_label}: prefix={self.prefix!r}, next={self.next_number}"
+
+
 
 

@@ -823,28 +823,70 @@ def purchase_order_update_status_ajax(request, pk):
                 return render_forbidden_response(request, "لا يمكنك تغيير حالة هذا الطلب خارج نطاق منطقتك الجغرافية المصرح بها.", perm_codename=needed_perm)
 
             try:
-                if new_status == 'approved' and order.status == 'pending':
-                    order = PurchaseOrderService.approve_order(order, request.user)
-                elif new_status == 'picked' and order.status in ['pending', 'approved']:
-                    if order.status == 'pending':
-                        if not has_perm_or_admin(request.user, 'purchases:orders/approve'):
-                            return render_forbidden_response(request, "ليس لديك صلاحية اعتماد أمر الشراء.", perm_codename='purchases:orders/approve')
+                from django.db import transaction as _db_tx
+                with _db_tx.atomic():
+                    order = PurchaseOrder.objects.select_for_update().get(pk=order.pk)
+                    # Idempotent no-op if already at target status (prevents duplicate AJAX retries from failing or double-posting)
+                    if order.status == new_status:
+                        pass
+                    elif new_status == 'approved' and order.status == 'pending':
                         order = PurchaseOrderService.approve_order(order, request.user)
-                    order = PurchaseOrderService.stock_order(order, request.user)
-                elif new_status == 'settled' and order.status != 'settled':
-                    if order.status in ['pending', 'approved']:
+                    elif new_status == 'picked' and order.status in ['pending', 'approved']:
                         if order.status == 'pending':
                             if not has_perm_or_admin(request.user, 'purchases:orders/approve'):
-                                return render_forbidden_response(request, "ليس لديك صلاحية اعتماد أمر الشراء.", perm_codename='purchases:orders/approve')
+                                return render_forbidden_response(
+                                    request,
+                                    "ليس لديك صلاحية اعتماد أمر الشراء.",
+                                    perm_codename='purchases:orders/approve',
+                                )
+                            if not has_perm_or_admin(request.user, 'purchases:orders/invoice') or not can_user_access_object(request.user, order, 'manage'):
+                                return render_forbidden_response(
+                                    request,
+                                    "ليس لديك صلاحية الترحيل المالي / الفوترة لأمر الشراء (المطلوبة عند الاعتماد المباشر).",
+                                    perm_codename='purchases:orders/invoice',
+                                )
+                            # approve_order atomically posts stock & financials and transitions to 'settled'
                             order = PurchaseOrderService.approve_order(order, request.user)
-                        if not has_perm_or_admin(request.user, 'purchases:orders/stock'):
-                            return render_forbidden_response(request, "ليس لديك صلاحية استلام المخزون.", perm_codename='purchases:orders/stock')
-                        order = PurchaseOrderService.stock_order(order, request.user)
-                    order = PurchaseOrderService.invoice_order(order, request.user)
-                elif new_status == 'cancelled':
-                    order = PurchaseOrderService.cancel_order(order, request.user)
-                else:
-                    raise ValidationError(f"لا يمكن الانتقال من الحالة الحالية ({order.status_label_ar}) إلى ({new_status}) بشكل مباشر.")
+                        else:
+                            if not order.stock_posted:
+                                order = PurchaseOrderService.stock_order(order, request.user)
+                            else:
+                                order.status = 'picked'
+                                order.updated_by = request.user
+                                order.save(update_fields=['status', 'updated_by', 'updated_at'])
+                    elif new_status == 'settled' and order.status in ['pending', 'approved', 'picked']:
+                        if order.status == 'pending':
+                            if not has_perm_or_admin(request.user, 'purchases:orders/approve'):
+                                return render_forbidden_response(
+                                    request,
+                                    "ليس لديك صلاحية اعتماد أمر الشراء.",
+                                    perm_codename='purchases:orders/approve',
+                                )
+                            if not has_perm_or_admin(request.user, 'purchases:orders/invoice') or not can_user_access_object(request.user, order, 'manage'):
+                                return render_forbidden_response(
+                                    request,
+                                    "ليس لديك صلاحية الترحيل المالي / الفوترة لأمر الشراء.",
+                                    perm_codename='purchases:orders/invoice',
+                                )
+                            # approve_order posts any unposted stock + financials and moves directly to 'settled'
+                            order = PurchaseOrderService.approve_order(order, request.user)
+                        else:
+                            if order.status == 'approved' and not order.stock_posted:
+                                if not has_perm_or_admin(request.user, 'purchases:orders/stock'):
+                                    return render_forbidden_response(
+                                        request,
+                                        "ليس لديك صلاحية استلام المخزون.",
+                                        perm_codename='purchases:orders/stock',
+                                    )
+                                order = PurchaseOrderService.stock_order(order, request.user)
+                            if order.status != 'settled':
+                                order = PurchaseOrderService.invoice_order(order, request.user)
+                    elif new_status == 'cancelled':
+                        order = PurchaseOrderService.cancel_order(order, request.user)
+                    else:
+                        raise ValidationError(
+                            f"لا يمكن الانتقال من الحالة الحالية ({order.status_label_ar}) إلى ({new_status}) بشكل مباشر."
+                        )
 
                 messages.success(request, f"تم تغيير حالة أمر الشراء إلى {order.status_label_ar}.")
                 if request.headers.get('x-requested-with') == 'XMLHttpRequest':

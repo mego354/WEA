@@ -674,20 +674,22 @@ class TreasuryService:
         vault_tx.save(update_fields=['reference_id'])
 
         # 5. Settlement matching: target purchase order installments first if linked, else FIFO
+        # Lock installments deterministically via select_for_update() to prevent concurrent double-allocation.
         remaining_to_allocate = amount
         if purchase_order:
-            order_installments = VendorInstallment.objects.filter(
+            order_installments = VendorInstallment.objects.select_for_update().filter(
                 transaction__purchase_order=purchase_order,
                 is_settled=False
-            ).order_by('due_date')
+            ).order_by('due_date', 'id')
             for inst in order_installments:
                 if remaining_to_allocate <= Decimal('0.00'):
                     break
                 allocated = min(remaining_to_allocate, inst.open_amount)
+                if allocated <= Decimal('0.00'):
+                    continue
                 inst.closed_amount += allocated
-                inst.open_amount -= allocated
-                if inst.open_amount <= Decimal('0.00'):
-                    inst.is_settled = True
+                inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
+                inst.is_settled = (inst.open_amount <= Decimal('0.00'))
                 inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
 
                 Settlement.objects.create(
@@ -700,19 +702,20 @@ class TreasuryService:
 
         # Any remaining amount allocated to older open installments FIFO
         if remaining_to_allocate > Decimal('0.00'):
-            open_installments = VendorInstallment.objects.filter(
+            open_installments = VendorInstallment.objects.select_for_update().filter(
                 transaction__account=account,
                 is_settled=False
-            ).order_by('due_date', 'transaction__serial')
+            ).order_by('due_date', 'transaction__serial', 'id')
 
             for inst in open_installments:
                 if remaining_to_allocate <= Decimal('0.00'):
                     break
                 allocated = min(remaining_to_allocate, inst.open_amount)
+                if allocated <= Decimal('0.00'):
+                    continue
                 inst.closed_amount += allocated
-                inst.open_amount -= allocated
-                if inst.open_amount <= Decimal('0.00'):
-                    inst.is_settled = True
+                inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
+                inst.is_settled = (inst.open_amount <= Decimal('0.00'))
                 inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
 
                 Settlement.objects.create(
@@ -1274,11 +1277,13 @@ class TreasuryService:
         if payment.is_reversed or payment.status == 'reversed':
             raise ValidationError(f"سند الصرف #{payment.serial_num} تم عكسه مسبقاً بالفعل.")
 
+        # Canonical lock order matching record_vendor_payment & update_vendor_payment:
+        # VendorPayment -> Vault -> PurchaseOrder -> VendorAccount -> VendorInstallment (asc pk)
+        vault_locked = Vault.objects.select_for_update().get(pk=payment.vault_id)
         if payment.purchase_order_id:
             from purchases.models import PurchaseOrder
             PurchaseOrder.objects.select_for_update().filter(pk=payment.purchase_order_id).first()
 
-        vault_locked = Vault.objects.select_for_update().get(pk=payment.vault_id)
         account = VendorAccount.get_or_create_for_supplier(payment.supplier)
         account = VendorAccount.objects.select_for_update().get(pk=account.pk)
 
@@ -1334,16 +1339,21 @@ class TreasuryService:
         if payment.debit_transaction_id:
             settlements = list(
                 Settlement.objects.filter(payment_transaction_id=payment.debit_transaction_id)
-                .select_related('target_installment')
+                .order_by('target_installment_id', 'id')
             )
-            for s in settlements:
-                inst = VendorInstallment.objects.select_for_update().get(pk=s.target_installment_id)
-                inst.closed_amount = max(Decimal('0.00'), inst.closed_amount - s.amount)
-                inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
-                inst.is_settled = (inst.open_amount == Decimal('0.00'))
-                inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
-                restored_installments += 1
             if settlements:
+                inst_ids = sorted({s.target_installment_id for s in settlements})
+                locked_insts = {
+                    inst.pk: inst
+                    for inst in VendorInstallment.objects.select_for_update().filter(pk__in=inst_ids).order_by('pk')
+                }
+                for s in settlements:
+                    inst = locked_insts[s.target_installment_id]
+                    inst.closed_amount = max(Decimal('0.00'), inst.closed_amount - s.amount)
+                    inst.open_amount = max(Decimal('0.00'), inst.total_amount - inst.closed_amount)
+                    inst.is_settled = (inst.open_amount == Decimal('0.00'))
+                    inst.save(update_fields=['closed_amount', 'open_amount', 'is_settled'])
+                    restored_installments += 1
                 Settlement.objects.filter(id__in=[s.id for s in settlements]).delete()
 
         # 4. Mark VendorPayment reversed (preserving immutable record)
@@ -1471,12 +1481,22 @@ class TreasuryService:
 
         return outflow_tx, inflow_tx
 
+    MANUALLY_REVERSIBLE_VAULT_TX_TYPES = frozenset({
+        'deposit',
+        'withdrawal',
+        'manual_entry',
+        'vault_zero_balance',
+    })
+
     @staticmethod
     @transaction.atomic
     def reverse_vault_transaction(tx_id=None, user=None, reason: str = '', transaction=None, tx=None, **kwargs):
         """
-        Reverses a posted VaultTransaction by executing an exact balancing entry.
-        Preserves complete financial audit trail without destructive deletes.
+        Reverses a standalone manual VaultTransaction by executing an exact balancing entry.
+        Enforces an explicit allowlist (`MANUALLY_REVERSIBLE_VAULT_TX_TYPES`) so parent-managed
+        transactions (collections, vendor payments, expenses, payroll, advances, transfers,
+        opening balances) and reversal entries can NEVER be reversed standalone from the vault
+        ledger, preserving vault/subledger/GL integrity.
         """
         if transaction is None:
             transaction = tx
@@ -1491,37 +1511,10 @@ class TreasuryService:
         if tx.is_reversed:
             raise ValidationError(f"هذه الحركة (معرف #{tx.id}) معكوسة بالفعل مسبقاً.")
 
-        if tx.reference_type in (
-            'reversal',
-            'settlement_reversal',
-            'collection_reversal',
-            'vendor_payment_reversal',
-            'expense_voucher_reversal',
-            'revenue_voucher_reversal',
-            'payroll_payment_reversal',
-            'payroll_custody_offset_reversal',
-            'employee_advance_reversal',
-            'employee_advance_repayment_reversal',
-        ):
-            raise ValidationError("لا يمكن عكس حركة تسوية / عكس سابقة.")
-
-        if tx.reference_type in (
-            'vault_transfer_out',
-            'vault_transfer_in',
-            'vendor_payment',
-            'customer_collection',
-            'expense_voucher',
-            'revenue_voucher',
-            'employee_advance',
-            'employee_advance_adjustment',
-            'employee_advance_repayment',
-            'payroll_payment',
-            'payroll_custody_offset',
-            'eos_settlement',
-            'eos_custody_offset',
-        ):
+        if tx.reference_type not in TreasuryService.MANUALLY_REVERSIBLE_VAULT_TX_TYPES:
             raise ValidationError(
-                "لا يمكن عكس حركة خزينة مرتبطة بعملية أخرى (تحويل بين خزن / سداد مورد / تحصيل عميل / مصروفات / مرتبات / سلف) بشكل منفرد حفاظاً على توازن القيد المزدوج."
+                "لا يمكن عكس هذه الحركة النقدية بشكل منفرد من سجل الخزينة (نوع مرجعي محمي أو مرتبط بعملية أخرى). "
+                "يرجى تنفيذ العكس أو التعديل من المستند أو العملية الأصلية حفاظاً على توازن الخزينة والحسابات والقيود."
             )
 
         vault_locked = Vault.objects.select_for_update().get(id=tx.vault_id)

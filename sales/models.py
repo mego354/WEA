@@ -9,7 +9,7 @@ from treasury.models import Vault
 
 
 class CustomerAccount(models.Model):
-    customer = models.OneToOneField(Contact, on_delete=models.CASCADE, related_name="customer_account", verbose_name="العميل")
+    customer = models.OneToOneField(Contact, on_delete=models.PROTECT, related_name="customer_account", verbose_name="العميل")
     credit_limit = models.DecimalField(max_digits=14, decimal_places=2, default=0.00, verbose_name="حد الائتمان (ج.م)")
     credit_period_days = models.PositiveIntegerField(default=30, verbose_name="فترة الائتمان (أيام)")
     current_balance = models.DecimalField(max_digits=14, decimal_places=2, default=0.00, verbose_name="الرصيد المدين المستحق (ج.م)")
@@ -51,7 +51,7 @@ class CustomerTransaction(models.Model):
     ]
 
     serial = models.PositiveIntegerField(unique=True, db_index=True, verbose_name="رقم الحركة")
-    account = models.ForeignKey(CustomerAccount, on_delete=models.CASCADE, related_name="transactions", verbose_name="حساب العميل")
+    account = models.ForeignKey(CustomerAccount, on_delete=models.PROTECT, related_name="transactions", verbose_name="حساب العميل")
     sales_order = models.ForeignKey('SalesOrder', on_delete=models.SET_NULL, null=True, blank=True, related_name="customer_transactions", verbose_name="أمر البيع المرتبط")
     sales_return_order = models.ForeignKey('SalesReturnOrder', on_delete=models.SET_NULL, null=True, blank=True, related_name="customer_transactions", verbose_name="مرتجع المبيعات المرتبط")
     transaction_type = models.CharField(max_length=10, choices=TX_TYPES, verbose_name="نوع القيد")
@@ -79,8 +79,13 @@ class CustomerTransaction(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.serial:
-            max_s = CustomerTransaction.objects.aggregate(models.Max('serial'))['serial__max'] or 20000
-            self.serial = max_s + 1
+            from master_data.sequence_service import DocumentSequenceService
+            self.serial = DocumentSequenceService.next_serial(
+                'customer_transaction',
+                default_start=20001,
+                description='تسلسل حركات حسابات العملاء',
+                existing_max_fn=lambda: CustomerTransaction.objects.aggregate(models.Max('serial'))['serial__max'],
+            )
         super().save(*args, **kwargs)
 
     @property
@@ -482,9 +487,17 @@ class SalesOrder(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.serial_num:
-            max_s = SalesOrder.objects.aggregate(models.Max('serial_num'))['serial_num__max'] or 500
-            self.serial_num = max_s + 1
-            self.order_number = f"SO-{self.serial_num}"
+            from master_data.sequence_service import DocumentSequenceService
+            serial_val, order_code = DocumentSequenceService.next_serial_and_code(
+                'sales_order',
+                default_prefix='SO-',
+                default_start=501,
+                description='تسلسل أوامر البيع',
+                existing_max_fn=lambda: SalesOrder.objects.aggregate(models.Max('serial_num'))['serial_num__max'],
+            )
+            self.serial_num = serial_val
+            if not self.order_number:
+                self.order_number = order_code
         super().save(*args, **kwargs)
 
 
@@ -570,8 +583,13 @@ class Collection(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.serial_num:
-            max_s = Collection.objects.aggregate(models.Max('serial_num'))['serial_num__max'] or 3000
-            self.serial_num = max_s + 1
+            from master_data.sequence_service import DocumentSequenceService
+            self.serial_num = DocumentSequenceService.next_serial(
+                'collection',
+                default_start=3001,
+                description='تسلسل سندات التحصيل',
+                existing_max_fn=lambda: Collection.objects.aggregate(models.Max('serial_num'))['serial_num__max'],
+            )
         super().save(*args, **kwargs)
 
 
@@ -631,9 +649,17 @@ class SalesReturnOrder(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.serial_num:
-            max_s = SalesReturnOrder.objects.aggregate(models.Max('serial_num'))['serial_num__max'] or 100
-            self.serial_num = max_s + 1
-            self.order_number = f"SRET-{self.serial_num}"
+            from master_data.sequence_service import DocumentSequenceService
+            serial_val, order_code = DocumentSequenceService.next_serial_and_code(
+                'sales_return',
+                default_prefix='SRET-',
+                default_start=101,
+                description='تسلسل مرتجعات المبيعات',
+                existing_max_fn=lambda: SalesReturnOrder.objects.aggregate(models.Max('serial_num'))['serial_num__max'],
+            )
+            self.serial_num = serial_val
+            if not self.order_number:
+                self.order_number = order_code
         super().save(*args, **kwargs)
 
     def recalculate_totals(self):

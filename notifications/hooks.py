@@ -159,16 +159,12 @@ def dispatch_from_audit_log(log_entry) -> None:
             **formatted['metadata'],
         }
 
-        # Repeatable plan lifecycle actions (e.g. plan approved -> edited -> re-approved)
-        # must include log_entry.pk so a later approval/rejection is never suppressed by
-        # the 90-day Notification dedupe_key check from an earlier cycle.
-        if action_type in (
-            'VISIT_PLAN_APPROVED',
-            'VISIT_PLAN_DISAPPROVED',
-        ):
-            dedupe_key = f"audit:{action_type}:{log_entry.record_id or log_entry.pk}:log{log_entry.pk}"
-        else:
-            dedupe_key = f"audit:{action_type}:{log_entry.record_id or log_entry.pk}"
+        # Every SecurityAuditLog entry represents a distinct committed business action;
+        # include log_entry.pk in dedupe_key so legitimate repeat actions on the same record
+        # (e.g. multiple edits, re-approvals, repeated payments/transfers) are never silently
+        # suppressed by the 90-day Notification dedupe window, while duplicate replays of the
+        # exact same audit log entry remain strictly idempotent.
+        dedupe_key = f"audit:{action_type}:{log_entry.record_id or log_entry.pk}:log{log_entry.pk}"
 
         NotificationService.emit(
             event_code=event_code,
@@ -201,7 +197,7 @@ def dispatch_from_audit_log(log_entry) -> None:
                     body=pending_fmt['body'],
                     route_key=pending_fmt['route_key'],
                     action_url=final_url or pending_fmt['action_url'],
-                    dedupe_key=f"so_pending:{target_obj.pk}",
+                    dedupe_key=f"so_pending:{target_obj.pk}:log{log_entry.pk}",
                     metadata=pending_fmt['metadata'],
                 )
         elif action_type == 'PURCHASE_ORDER_CREATED' and target_obj is not None:
@@ -222,7 +218,7 @@ def dispatch_from_audit_log(log_entry) -> None:
                     body=pending_fmt['body'],
                     route_key=pending_fmt['route_key'],
                     action_url=final_url or pending_fmt['action_url'],
-                    dedupe_key=f"po_pending:{target_obj.pk}",
+                    dedupe_key=f"po_pending:{target_obj.pk}:log{log_entry.pk}",
                     metadata=pending_fmt['metadata'],
                 )
     except Exception:

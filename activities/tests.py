@@ -5126,7 +5126,7 @@ class VisitsScopeGbsTests(TestCase):
             'name': 'مركز مصر الطبي',
             'contact_type': 'organization',
             'relations': ['عميل'],
-            'customer_category': 'A',
+            'customer_category': 'HL',
             'account_type': 'Hospital',
             'address_title[]': ['الفرع الرئيسي'],
             'address_area[]': [str(self.cairo.id)],

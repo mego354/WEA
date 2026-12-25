@@ -231,7 +231,12 @@ class Command(BaseCommand):
         rep_custody = vault_totals_by_gl.get(rep_code, Decimal('0.00'))
         ar_total = _q2(CustomerAccount.objects.aggregate(t=Sum('current_balance'))['t'])
         inv_total = _q2(InventoryStock.objects.aggregate(t=Sum(F('qty_on_hand') * F('product_cost')))['t'])
-        adv_total = _q2(EmployeeAdvance.objects.filter(status__in=('disbursed', 'partially_repaid')).aggregate(t=Sum('remaining_amount'))['t'])
+        adv_total = _q2(
+            EmployeeAdvance.objects.filter(
+                payout_mode='vault_disbursement',
+                status__in=('disbursed', 'partially_repaid'),
+            ).aggregate(t=Sum('remaining_amount'))['t']
+        )
         ap_total = _q2(VendorAccount.objects.aggregate(t=Sum('current_balance'))['t'])
         sal_pay_total = _q2(
             PayrollEntry.objects.filter(

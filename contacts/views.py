@@ -1756,32 +1756,21 @@ def render_edit_form(request, contact, errors=None):
 
 @require_permission('contacts:contacts/delete')
 def contact_delete(request, pk):
+    from django.core.exceptions import ValidationError as DjangoValidationError
+    from contacts.services import delete_contact_safely
     contact = get_object_or_404(Contact, pk=pk)
     if not can_user_access_object(request.user, contact, 'delete'):
         return render_forbidden_response(request, "لا يمكنك حذف جهة الاتصال خارج نطاق منطقتك الجغرافية أو اختصاصك.")
 
     if request.method == 'POST':
-        name = contact.name
-        serial = contact.serial_num
-        record_id = contact.id
-        status_val = contact.status
         try:
-            contact.delete()
-        except ProtectedError:
-            messages.error(request, f"لا يمكن حذف جهة الاتصال '{name}' (#{serial}) لوجود حركات مالية أو زيارات أو طلبات مرتبطة بها.")
+            deleted = delete_contact_safely(contact, user=request.user, request=request)
+        except (ProtectedError, DjangoValidationError) as exc:
+            err_msg = ' '.join(exc.messages) if hasattr(exc, 'messages') else f"لا يمكن حذف جهة الاتصال '{contact.name}' (#{contact.serial_num}) لوجود حركات مالية أو زيارات أو طلبات مرتبطة بها."
+            messages.error(request, err_msg)
             return redirect('contact_detail', pk=pk)
 
-        AuditLogService.log(
-            action='delete',
-            module='contacts',
-            user=request.user,
-            record_id=record_id,
-            record_name=f"{name} (#{serial})",
-            previous_values={'name': name, 'serial_num': serial, 'status': status_val},
-            ip_address=AuditLogService.get_client_ip(request),
-            user_agent=request.META.get('HTTP_USER_AGENT', ''),
-        )
-        messages.success(request, f"تم مسح جهة الاتصال '{name}' (#{serial}) بنجاح.")
+        messages.success(request, f"تم مسح جهة الاتصال '{deleted['name']}' (#{deleted['serial_num']}) بنجاح.")
         return redirect('contacts_list')
     return redirect('contact_detail', pk=pk)
 
@@ -1906,10 +1895,9 @@ def contact_toggle_gold(request, pk):
             'message': msg,
         })
     messages.success(request, msg)
+    from master_data.url_utils import safe_redirect_url
     next_url = (request.POST.get('next') or request.META.get('HTTP_REFERER') or '').strip()
-    if next_url.startswith('/'):
-        return redirect(next_url)
-    return redirect('contact_detail', pk=contact.pk)
+    return redirect(safe_redirect_url(request, next_url, 'contact_detail', {'pk': contact.pk}))
 
 
 @require_permission('contacts:contacts/edit')
@@ -3056,15 +3044,21 @@ def customers_search_api(request):
             try:
                 body = json.loads(request.body.decode('utf-8'))
                 q = str(body.get('q', '')).strip()
-                limit = int(body.get('limit', 100))
+                raw_limit = body.get('limit', 100)
             except Exception:
-                pass
+                raw_limit = 100
         else:
             q = request.POST.get('q', '').strip()
-            limit = int(request.POST.get('limit', 100))
+            raw_limit = request.POST.get('limit', 100)
     else:
         q = request.GET.get('q', '').strip()
-        limit = int(request.GET.get('limit', 100))
+        raw_limit = request.GET.get('limit', 100)
+
+    try:
+        limit = int(raw_limit)
+    except (TypeError, ValueError):
+        limit = 100
+    limit = max(1, min(limit, 200))
 
     # Base queryset: active contacts matching contacts list scope
     customers_only_raw = (

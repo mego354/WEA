@@ -91,9 +91,17 @@ class PurchaseOrder(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.serial_num:
-            max_serial = PurchaseOrder.objects.aggregate(models.Max('serial_num'))['serial_num__max'] or 0
-            self.serial_num = max_serial + 1
-            self.order_number = f"#{self.serial_num}"
+            from master_data.sequence_service import DocumentSequenceService
+            serial_val, order_code = DocumentSequenceService.next_serial_and_code(
+                'purchase_order',
+                default_prefix='#',
+                default_start=1,
+                description='تسلسل أوامر الشراء',
+                existing_max_fn=lambda: PurchaseOrder.objects.aggregate(models.Max('serial_num'))['serial_num__max'],
+            )
+            self.serial_num = serial_val
+            if not self.order_number:
+                self.order_number = order_code
         super().save(*args, **kwargs)
 
     def recalculate_totals(self, prefer_amount=False):
@@ -578,9 +586,17 @@ class PurchaseReturnOrder(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.serial_num:
-            max_serial = PurchaseReturnOrder.objects.aggregate(models.Max('serial_num'))['serial_num__max'] or 0
-            self.serial_num = max_serial + 1
-            self.order_number = f"#RO-{self.serial_num}"
+            from master_data.sequence_service import DocumentSequenceService
+            serial_val, order_code = DocumentSequenceService.next_serial_and_code(
+                'purchase_return',
+                default_prefix='#RO-',
+                default_start=1,
+                description='تسلسل مرتجعات المشتريات',
+                existing_max_fn=lambda: PurchaseReturnOrder.objects.aggregate(models.Max('serial_num'))['serial_num__max'],
+            )
+            self.serial_num = serial_val
+            if not self.order_number:
+                self.order_number = order_code
         super().save(*args, **kwargs)
 
     def recalculate_totals(self):

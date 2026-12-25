@@ -835,10 +835,9 @@ def vendor_settlement_reverse(request, pk):
         err_msg = e.messages[0] if getattr(e, 'messages', None) else str(e)
         messages.error(request, err_msg)
 
+    from master_data.url_utils import safe_redirect_url
     next_url = request.POST.get('next') or request.META.get('HTTP_REFERER')
-    if next_url and next_url.startswith('/'):
-        return redirect(next_url)
-    return redirect('vendor_transactions_list')
+    return redirect(safe_redirect_url(request, next_url, 'vendor_transactions_list'))
 
 
 @require_permission('treasury:vendors/transactions')
@@ -1361,6 +1360,7 @@ def vault_transactions_list(request):
         'can_settle_vault': can_settle_vault,
         'can_create_tx': can_create_tx,
         'can_transfer': can_transfer,
+        'manually_reversible_ref_types': TreasuryService.MANUALLY_REVERSIBLE_VAULT_TX_TYPES,
     }
     return render(request, 'treasury/vault_transactions_list.html', context)
 
@@ -1639,10 +1639,9 @@ def vault_settle(request, pk):
             return JsonResponse({'success': False, 'message': err_msg}, status=400)
         messages.error(request, err_msg)
 
+    from master_data.url_utils import safe_redirect_url
     next_url = (request.POST.get('next') or request.META.get('HTTP_REFERER') or '').strip()
-    if next_url.startswith('/'):
-        return redirect(next_url)
-    return redirect('vault_detail', pk=vault.pk)
+    return redirect(safe_redirect_url(request, next_url, 'vault_detail', {'pk': vault.pk}))
 
 
 @require_permission(['treasury:vaults/manage', 'treasury:vaults/delete'])

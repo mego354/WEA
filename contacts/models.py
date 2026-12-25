@@ -103,8 +103,13 @@ class Contact(models.Model):
 
     def save(self, *args, **kwargs):
         if not self.serial_num:
-            max_serial = Contact.objects.aggregate(models.Max('serial_num'))['serial_num__max'] or 1000
-            self.serial_num = max_serial + 1
+            from master_data.sequence_service import DocumentSequenceService
+            self.serial_num = DocumentSequenceService.next_serial(
+                'contact',
+                default_start=1001,
+                description='تسلسل جهات الاتصال',
+                existing_max_fn=lambda: Contact.objects.aggregate(models.Max('serial_num'))['serial_num__max'],
+            )
         super().save(*args, **kwargs)
         if hasattr(self, '_temp_lat') or hasattr(self, '_temp_lng'):
             lat = getattr(self, '_temp_lat', None)

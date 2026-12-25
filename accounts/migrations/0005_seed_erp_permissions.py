@@ -1,9 +1,9 @@
 from django.db import migrations
-from django.core.management import call_command
 
 
 def forward_seed_permissions(apps, schema_editor):
-    call_command('setup_permissions', no_audit=True)
+    from accounts.management.commands.setup_permissions import bootstrap_permissions_for_migration
+    bootstrap_permissions_for_migration(apps=apps, schema_editor=schema_editor)
 
 
 def reverse_seed_permissions(apps, schema_editor):

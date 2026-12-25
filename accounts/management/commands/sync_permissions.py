@@ -5,17 +5,26 @@ from django.core.management.base import BaseCommand
 from accounts.permission_registry import get_all_registered_permissions
 
 
-def sync_registered_permissions():
+def sync_registered_permissions(apps=None, db_alias='default'):
     """
     Idempotently register all permissions from ERP_PERMISSIONS_CATALOG into
     Django's auth.Permission table WITHOUT modifying any Role, Role.permissions,
     Role.is_active, RoleModuleScope, RoleNotificationRule, or singleton settings.
 
+    When `apps` is provided (from a Django migration), resolves historical
+    `auth.Permission` and `contenttypes.ContentType` via `apps.get_model()` so
+    historical migrations never depend on live runtime ORM models.
+
     Returns:
         tuple[dict[str, Permission], int, int]: (perm_map, created_count, updated_count)
     """
+    PermissionModel = apps.get_model('auth', 'Permission') if apps is not None else Permission
+    ContentTypeModel = apps.get_model('contenttypes', 'ContentType') if apps is not None else ContentType
+    perm_mgr = PermissionModel.objects.using(db_alias) if apps is not None else PermissionModel.objects
+    ct_mgr = ContentTypeModel.objects.using(db_alias) if apps is not None else ContentTypeModel.objects
+
     def _get_ct(app_lbl, mdl):
-        ct, _ = ContentType.objects.get_or_create(app_label=app_lbl, model=mdl)
+        ct, _ = ct_mgr.get_or_create(app_label=app_lbl, model=mdl)
         return ct
 
     app_ct_map = {
@@ -46,9 +55,9 @@ def sync_registered_permissions():
         mod_key = p_info['module_key']
         ct = app_ct_map.get(mod_key, app_ct_map['accounts'])
 
-        existing = Permission.objects.filter(codename=codename).order_by('id').first()
+        existing = perm_mgr.filter(codename=codename).order_by('id').first()
         if existing is None:
-            perm_obj = Permission.objects.create(
+            perm_obj = perm_mgr.create(
                 codename=codename,
                 name=name,
                 content_type=ct,

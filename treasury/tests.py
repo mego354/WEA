@@ -1024,22 +1024,14 @@ class VaultBalanceExceedingPaymentTestCase(TestCase):
     PERM_CODENAME = 'treasury:payments/allow_vault_balance_exceeding'
 
     def setUp(self):
-        from django.contrib.contenttypes.models import ContentType
         from accounts.models import RoleModuleScope
-        from accounts.permission_registry import get_all_registered_permissions
+        from accounts.management.commands.sync_permissions import sync_registered_permissions
 
         self.cairo = Area.objects.create(name='القاهرة - تجاوز', code='CAIRO-EX')
         self.giza = Area.objects.create(name='الجيزة - تجاوز', code='GIZA-EX')
 
-        # Ensure all registered permissions exist in test DB
-        vault_ct = ContentType.objects.get_for_model(Vault)
-        self.perm_map = {}
-        for p in get_all_registered_permissions():
-            obj, _ = Permission.objects.get_or_create(
-                codename=p['codename'],
-                defaults={'name': p['name'], 'content_type': vault_ct},
-            )
-            self.perm_map[p['codename']] = obj
+        # Ensure all registered permissions exist with their canonical module ContentTypes
+        self.perm_map, _, _ = sync_registered_permissions()
 
         self.exceed_perm = self.perm_map[self.PERM_CODENAME]
 
