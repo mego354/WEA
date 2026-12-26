@@ -27,6 +27,7 @@ FORBIDDEN_RELATIVE_PATHS: Tuple[str, ...] = (
     'secrets',
     'node_modules',
     'demo_workspace',
+    'marketing',
     'dist',
     'AGENTS.md',
     'FINAL_RELEASE_READINESS_REPORT.md',

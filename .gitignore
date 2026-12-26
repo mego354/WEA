@@ -51,6 +51,7 @@ cover/
 
 # Django stuff:
 *.log
+*.tmp
 logs/
 local_settings.py
 

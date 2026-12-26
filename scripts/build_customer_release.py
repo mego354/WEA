@@ -45,6 +45,7 @@ EXCLUDED_TOP_LEVEL = frozenset({
     'scratch',
     'migration',
     'demo_workspace',
+    'marketing',
     'staticfiles',
     'wea data',
     'AGENTS.md',
