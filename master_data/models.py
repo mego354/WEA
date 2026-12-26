@@ -85,9 +85,9 @@ class CompanyProfile(models.Model):
         verbose_name="الفرع الافتراضي للشركة",
     )
     
-    # Global Inventory & Purchasing Policies
-    use_batch_number = models.BooleanField(default=True, verbose_name="تفعيل أرقام التشغيل (Batches)")
-    use_expiry_date = models.BooleanField(default=True, verbose_name="تفعيل تواريخ الصلاحية (Expiry)")
+    # Global Inventory & FEFO Policies (active — wired into InventoryLotService & InventoryMemoService)
+    use_batch_number = models.BooleanField(default=True, verbose_name="تفعيل أرقام التشغيل (Batches / FEFO)")
+    use_expiry_date = models.BooleanField(default=True, verbose_name="تفعيل تواريخ الصلاحية ومنع صرف المنتهي (FEFO)")
     is_batch_mandatory = models.BooleanField(default=False, verbose_name="رقم التشغيل إلزامي")
     is_expiry_mandatory = models.BooleanField(default=False, verbose_name="تاريخ الصلاحية إلزامي")
     unclassified_report_group_default_selected = models.BooleanField(
@@ -95,7 +95,7 @@ class CompanyProfile(models.Model):
         verbose_name="تحديد مجموعة (أنواع أخرى غير مصنفة) افتراضياً في التقارير",
     )
 
-    # Configurable Role Permissions for Warehouse Operations
+    # DEPRECATED (no-op): Warehouse operational permissions are governed exclusively by Role Settings
     roles_can_stock_in = models.ManyToManyField(
         'accounts.Role',
         blank=True,
@@ -147,12 +147,13 @@ class CompanyProfile(models.Model):
 
 class LocationSettings(models.Model):
     tolerance = models.PositiveIntegerField(default=300, verbose_name="سماحية الموقع (متر)")
+    # DEPRECATED (no-op): retained for existing DB schema compatibility
     max_verified_accuracy = models.PositiveIntegerField(default=50, verbose_name="الحد الأقصى للدقة المحققة (متر)")
     max_verified_warn_accuracy = models.PositiveIntegerField(default=100, verbose_name="الحد الأقصى للدقة المحققة مع التحذير (متر)")
     auto_start_location_tracking_service = models.BooleanField(default=True, verbose_name="تشغيل تلقائي لمتابعة الموقع")
     auto_set_customer_location_in_visit = models.BooleanField(default=True, verbose_name="حفظ موقع العميل بشكل تلقائي مع أول زيارة")
     
-    # Workflow verification settings matching reference ERP
+    # Active visit verification toggle (other verify_* flags below are DEPRECATED no-ops)
     verify_visits = models.BooleanField(default=True, verbose_name="التحقق من موقع الزيارات")
     verify_sales_orders = models.BooleanField(default=False, verbose_name="التحقق من موقع أوامر البيع")
     verify_sales_returns = models.BooleanField(default=False, verbose_name="التحقق من موقع المرتجعات")
@@ -160,7 +161,7 @@ class LocationSettings(models.Model):
     verify_purchase_orders = models.BooleanField(default=False, verbose_name="التحقق من موقع أوامر الشراء")
     verify_purchase_returns = models.BooleanField(default=False, verbose_name="التحقق من موقع أوامر إرجاع الشراء")
 
-    # User creation and approval controls
+    # DEPRECATED (no-op) legacy flags except require_manager_approval_for_agreements (active)
     allow_all_users_to_create_visits = models.BooleanField(
         default=False,
         verbose_name="السماح لجميع المستخدمين بإنشاء الزيارات (مخططة أو غير مخططة)"
@@ -432,6 +433,13 @@ class SalesSettings(models.Model):
         ('carton', 'كرتونة'),
     ]
 
+    CREDIT_LIMIT_MODES = [
+        ('off', 'معطّل (لا يتم التحقق)'),
+        ('warn', 'تحذير فقط دون منع'),
+        ('block', 'منع إنشاء وتعديل الأمر عند التجاوز'),
+    ]
+
+    # DEPRECATED (no-op): retained for existing DB schema compatibility
     require_verification_manager = models.BooleanField(default=False, verbose_name="مسؤول التحقيق مطلوب في أمر البيع")
     auto_invoice_on_dispatch = models.BooleanField(default=True, verbose_name="عمل فاتورة بشكل تلقائي عند الاخراج من المخزن")
     auto_invoice_on_return = models.BooleanField(default=True, verbose_name="عمل فاتورة بشكل تلقائي عند الارجاع الى المخزن")
@@ -445,7 +453,14 @@ class SalesSettings(models.Model):
     default_packaging_unit = models.CharField(max_length=20, choices=PACKAGING_UNITS, default='box', verbose_name="حجم التعبئة الافتراضي")
     print_template = models.CharField(max_length=100, default='standard', verbose_name="قالب الطباعة")
 
-    # User creation and approval controls
+    # Active sales workflow & credit controls
+    enforce_customer_credit_limit = models.CharField(
+        max_length=10,
+        choices=CREDIT_LIMIT_MODES,
+        default='off',
+        verbose_name="سياسة التحقق من الحد الائتماني للعميل",
+    )
+    # DEPRECATED (no-op): governed by Role Settings permissions
     allow_all_users_to_create = models.BooleanField(
         default=False,
         verbose_name="السماح لجميع المستخدمين بإنشاء أوامر البيع"
@@ -489,6 +504,7 @@ class PurchaseSettings(models.Model):
         ('carton', 'كرتونة'),
     ]
 
+    # DEPRECATED (no-op): retained for existing DB schema compatibility
     auto_invoice_on_dispatch = models.BooleanField(default=True, verbose_name="عمل فاتورة بشكل تلقائى عند الاخراج من المخزن")
     auto_invoice_on_return = models.BooleanField(default=True, verbose_name="عمل فاتورة بشكل تلقائى عند الارجاع الى المخزن")
     collect_payment_on_invoicing = models.BooleanField(default=False, verbose_name="تحصيل الدفعة عند فوترة الطلب")
@@ -499,7 +515,7 @@ class PurchaseSettings(models.Model):
     tax_mode = models.CharField(max_length=20, choices=TAX_MODES, default='optional', verbose_name="نمط الضريبة")
     default_packaging_unit = models.CharField(max_length=20, choices=PACKAGING_UNITS, default='piece', verbose_name="حجم التعبئة الافتراضي")
 
-    # User creation and approval controls
+    # DEPRECATED (no-op): governed by Role Settings permissions
     allow_all_users_to_create = models.BooleanField(
         default=False,
         verbose_name="السماح لجميع المستخدمين بإنشاء أوامر الشراء"

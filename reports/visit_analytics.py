@@ -1,5 +1,5 @@
 """
-Centralized Visit & Field Performance Analytics Engine for WEA Pharma ERP.
+Centralized Visit & Field Performance Analytics Engine for Commercial ERP/CRM.
 
 Single source of truth for:
 - Confirmed business rules (qualifying completed visits, planned/unplanned splits,

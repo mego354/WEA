@@ -1,6 +1,6 @@
 # Coding Standards & Guidelines
 
-This document establishes the mandatory software engineering standards, patterns, and security practices for WEA Pharma ERP.
+This document establishes the mandatory software engineering standards, patterns, and security practices for Commercial ERP/CRM.
 
 ---
 

@@ -623,7 +623,7 @@ class Phase2QuestionnaireDoubleVisitAndCleanupTests(TestCase):
 
     def test_double_visit_create_and_edit_persistence(self):
         self.client.force_login(self.superadmin)
-        today_str = timezone.now().date().strftime('%Y-%m-%d')
+        today_str = timezone.localdate().strftime('%Y-%m-%d')
         res_create_get = self.client.get(reverse('visit_create'))
         self.assertContains(res_create_get, 'name="doubled"')
 

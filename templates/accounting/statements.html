@@ -1,0 +1,557 @@
+{% extends 'layouts/base.html' %}
+{% load l10n %}
+
+{% block title %}القوائم المالية — الأستاذ العام{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <!-- Header -->
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+        <span class="material-symbols-outlined text-xl">account_balance</span>
+      </div>
+      <div>
+        <h1 class="text-lg sm:text-xl font-black text-slate-900">القوائم المالية للأستاذ العام</h1>
+        <p class="text-xs text-slate-500">تقارير مالية مدققة ومستخرجة مباشرة من قيود اليومية العامة المرحلة</p>
+      </div>
+    </div>
+    {% if can_export %}
+    <div class="flex items-center gap-2">
+      <a href="{% url 'accounting_statements_export' %}?tab={{ tab }}&start_date={{ date_from|date:'Y-m-d' }}&end_date={{ date_to|date:'Y-m-d' }}&as_of_date={{ as_of_date|date:'Y-m-d' }}&year={{ year }}{% if selected_account_id %}&account_id={{ selected_account_id }}{% endif %}{% for cid in selected_category_ids %}&categories={{ cid }}{% endfor %}&format=excel"
+         class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold transition-colors">
+        <span class="material-symbols-outlined text-base">table_view</span>
+        <span>تصدير Excel</span>
+      </a>
+      <a href="{% url 'accounting_statements_export' %}?tab={{ tab }}&start_date={{ date_from|date:'Y-m-d' }}&end_date={{ date_to|date:'Y-m-d' }}&as_of_date={{ as_of_date|date:'Y-m-d' }}&year={{ year }}{% if selected_account_id %}&account_id={{ selected_account_id }}{% endif %}{% for cid in selected_category_ids %}&categories={{ cid }}{% endfor %}&format=pdf"
+         class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold transition-colors">
+        <span class="material-symbols-outlined text-base">picture_as_pdf</span>
+        <span>تصدير PDF</span>
+      </a>
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- 6 Statement Tabs -->
+  <div class="bg-white rounded-2xl border border-slate-200 p-1.5 flex flex-wrap gap-1 text-xs font-bold">
+    {% for t_key, t_label, t_icon in visible_tabs %}
+    <a href="{% url 'accounting_statements' %}?tab={{ t_key }}&start_date={{ date_from|date:'Y-m-d' }}&end_date={{ date_to|date:'Y-m-d' }}&as_of_date={{ as_of_date|date:'Y-m-d' }}&year={{ year }}{% if selected_account_id %}&account_id={{ selected_account_id }}{% endif %}"
+       class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl transition-colors {% if tab == t_key %}bg-brand-600 text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+      <span class="material-symbols-outlined text-base">{{ t_icon }}</span>
+      <span>{{ t_label }}</span>
+    </a>
+    {% endfor %}
+  </div>
+
+  <!-- Filter Bar -->
+  <form method="get" action="{% url 'accounting_statements' %}" class="bg-white rounded-2xl border border-slate-200 p-4 flex flex-wrap items-end gap-3 text-xs">
+    <input type="hidden" name="tab" value="{{ tab }}">
+    {% if tab == 'trial_balance' or tab == 'cash_flow' or tab == 'account_ledger' %}
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">من تاريخ</label>
+      <input type="date" name="start_date" value="{{ date_from|date:'Y-m-d' }}" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono">
+    </div>
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">إلى تاريخ</label>
+      <input type="date" name="end_date" value="{{ date_to|date:'Y-m-d' }}" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono">
+    </div>
+    {% endif %}
+
+    {% if tab == 'account_ledger' %}
+    <div class="min-w-[240px] flex-1 max-w-md">
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">الحساب المحاسبي</label>
+      <select name="account_id" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold">
+        {% for acc in all_accounts %}
+        <option value="{{ acc.id }}" {% if acc.id == selected_account_id %}selected{% endif %}>{{ acc.code }} — {{ acc.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+
+    {% if tab == 'pnl' %}
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">السنة المالية</label>
+      <select name="year" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold">
+        {% for y in available_years %}
+        <option value="{{ y }}" {% if y == year %}selected{% endif %}>{{ y }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% if pnl_categories %}
+    <div class="flex-1 min-w-[220px]">
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">تصفية بنود المصروفات (اختياري)</label>
+      <select name="categories" multiple class="w-full px-3 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs h-10">
+        {% for et in pnl_categories %}
+        <option value="{{ et.id }}" {% if et.id in selected_category_ids %}selected{% endif %}>{{ et.name }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    {% endif %}
+    {% endif %}
+
+    {% if tab == 'balance_sheet' %}
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">كما في تاريخ</label>
+      <input type="date" name="as_of_date" value="{{ as_of_date|date:'Y-m-d' }}" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono">
+    </div>
+    {% endif %}
+
+    {% if tab != 'reconciliation' %}
+    <button type="submit" class="px-5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold shadow-xs inline-flex items-center gap-1.5">
+      <span class="material-symbols-outlined text-base">filter_alt</span>
+      <span>عرض</span>
+    </button>
+    {% else %}
+    <p class="text-xs text-slate-500">تُحسب مطابقة الأستاذ العام بالدفاتر المساعدة لحظياً مقارنة بالأرصدة الحية الحالية.</p>
+    {% endif %}
+  </form>
+
+  <!-- TAB 1: TRIAL BALANCE -->
+  {% if tab == 'trial_balance' %}
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">حركة المدين للفترة</div>
+      <div class="text-lg font-black text-slate-900 font-mono mt-1" dir="ltr">{{ trial_balance.totals.mov_dr|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">حركة الدائن للفترة</div>
+      <div class="text-lg font-black text-slate-900 font-mono mt-1" dir="ltr">{{ trial_balance.totals.mov_cr|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">إجمالي الختامي مدين</div>
+      <div class="text-lg font-black text-brand-700 font-mono mt-1" dir="ltr">{{ trial_balance.totals.close_dr|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border {% if trial_balance.is_balanced %}border-emerald-200 bg-emerald-50/40{% else %}border-rose-200 bg-rose-50/40{% endif %} p-4">
+      <div class="text-[11px] font-bold {% if trial_balance.is_balanced %}text-emerald-700{% else %}text-rose-700{% endif %}">
+        حالة توازن الميزان ({% if trial_balance.is_balanced %}متوازن 100%{% else %}غير متوازن{% endif %})
+      </div>
+      <div class="text-lg font-black font-mono mt-1 {% if trial_balance.is_balanced %}text-emerald-800{% else %}text-rose-800{% endif %}" dir="ltr">{{ trial_balance.totals.close_cr|money }}</div>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+        <tr>
+          <th class="p-3">الكود</th>
+          <th class="p-3">اسم الحساب</th>
+          <th class="p-3">النوع</th>
+          <th class="p-3 text-left">افتتاحي مدين</th>
+          <th class="p-3 text-left">افتتاحي دائن</th>
+          <th class="p-3 text-left">حركة مدين</th>
+          <th class="p-3 text-left">حركة دائن</th>
+          <th class="p-3 text-left">ختامي مدين</th>
+          <th class="p-3 text-left">ختامي دائن</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for row in trial_balance.rows %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono font-bold text-brand-700">
+            <a href="{% url 'accounting_statements' %}?tab=account_ledger&account_id={{ row.account.id }}&start_date={{ date_from|date:'Y-m-d' }}&end_date={{ date_to|date:'Y-m-d' }}" class="hover:underline">{{ row.account.code }}</a>
+          </td>
+          <td class="p-3 font-bold text-slate-900">
+            <a href="{% url 'accounting_statements' %}?tab=account_ledger&account_id={{ row.account.id }}&start_date={{ date_from|date:'Y-m-d' }}&end_date={{ date_to|date:'Y-m-d' }}" class="hover:text-brand-600 hover:underline">{{ row.account.name }}</a>
+          </td>
+          <td class="p-3 text-slate-500">{{ row.account.get_account_type_display }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ row.open_dr|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ row.open_cr|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ row.mov_dr|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ row.mov_cr|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-bold text-left text-slate-900" dir="ltr">{{ row.close_dr|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-bold text-left text-slate-900" dir="ltr">{{ row.close_cr|floatformat:2 }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="9" class="p-8 text-center text-slate-400">لا توجد قيود يومية مرحلة حتى الآن ضمن الفترة المحددة.</td></tr>
+        {% endfor %}
+      </tbody>
+      {% if trial_balance.rows %}
+      <tfoot class="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-900">
+        <tr>
+          <td colspan="3" class="p-3">الإجمالي ({{ currency_symbol }})</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ trial_balance.totals.open_dr|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ trial_balance.totals.open_cr|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ trial_balance.totals.mov_dr|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ trial_balance.totals.mov_cr|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ trial_balance.totals.close_dr|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ trial_balance.totals.close_cr|floatformat:2 }}</td>
+        </tr>
+      </tfoot>
+      {% endif %}
+    </table>
+  </div>
+
+  <!-- TAB 2: MONTHLY GL P&L -->
+  {% elif tab == 'pnl' %}
+  {% if pnl.effective_notice %}
+  <div class="rounded-2xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-900 flex items-start gap-2.5">
+    <span class="material-symbols-outlined text-amber-600 text-lg shrink-0">info</span>
+    <p class="leading-relaxed font-medium">{{ pnl.effective_notice }}</p>
+  </div>
+  {% endif %}
+
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">صافي الإيرادات ({{ pnl.year }})</div>
+      <div class="text-lg font-black text-brand-700 font-mono mt-1" dir="ltr">{{ pnl.ytd.net_revenue|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">مجمل الربح ({{ pnl.ytd.gross_margin_pct }}%)</div>
+      <div class="text-lg font-black text-emerald-700 font-mono mt-1" dir="ltr">{{ pnl.ytd.gross_profit|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">إجمالي المصروفات التشغيلية</div>
+      <div class="text-lg font-black text-amber-700 font-mono mt-1" dir="ltr">{{ pnl.ytd.total_expenses|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">صافي الربح / الخسارة ({{ pnl.ytd.margin_pct }}%)</div>
+      <div class="text-lg font-black font-mono mt-1 {% if pnl.ytd.net_profit >= 0 %}text-emerald-700{% else %}text-rose-700{% endif %}" dir="ltr">{{ pnl.ytd.net_profit|money }}</div>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+        <tr>
+          <th class="p-3">الشهر</th>
+          <th class="p-3 text-left">إيرادات المبيعات</th>
+          <th class="p-3 text-left">مرتجعات المبيعات</th>
+          <th class="p-3 text-left">إيرادات أخرى</th>
+          <th class="p-3 text-left">صافي الإيرادات</th>
+          <th class="p-3 text-left">تكلفة البضاعة</th>
+          <th class="p-3 text-left">مجمل الربح</th>
+          <th class="p-3 text-left">المصروفات</th>
+          <th class="p-3 text-left">صافي الربح</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for m in pnl.months %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-bold text-slate-900">{{ m.month_name }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ m.sales_revenue|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left text-rose-600" dir="ltr">{{ m.sales_returns|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ m.other_revenue|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-bold text-left" dir="ltr">{{ m.net_revenue|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ m.cogs|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-bold text-left text-emerald-700" dir="ltr">{{ m.gross_profit|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left text-amber-700" dir="ltr">{{ m.total_expenses|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-black text-left {% if m.net_profit >= 0 %}text-emerald-700{% else %}text-rose-700{% endif %}" dir="ltr">{{ m.net_profit|floatformat:2 }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot class="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-900">
+        <tr>
+          <td class="p-3">الإجمالي السنوي ({{ currency_symbol }})</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ pnl.ytd.sales_revenue|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ pnl.ytd.sales_returns|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ pnl.ytd.other_revenue|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ pnl.ytd.net_revenue|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ pnl.ytd.cogs|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ pnl.ytd.gross_profit|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ pnl.ytd.total_expenses|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left {% if pnl.ytd.net_profit >= 0 %}text-emerald-800{% else %}text-rose-800{% endif %}" dir="ltr">{{ pnl.ytd.net_profit|floatformat:2 }}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+
+  {% if pnl.ytd.category_cells %}
+  <div class="bg-white rounded-2xl border border-slate-200 p-4">
+    <h2 class="text-sm font-black text-slate-900 mb-3">تحليل المصروفات حسب الفئة ({{ pnl.year }})</h2>
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+      {% for cell in pnl.ytd.category_cells %}
+      <div class="p-3 rounded-xl bg-slate-50 border border-slate-200/80 flex items-center justify-between">
+        <span class="font-bold text-slate-700">{{ cell.label }}</span>
+        <div class="text-left">
+          <span class="font-mono font-black text-slate-900 block" dir="ltr">{{ cell.amount|money }}</span>
+          <span class="text-[10px] text-slate-500 font-mono">{{ cell.pct }}%</span>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- TAB 3: BALANCE SHEET -->
+  {% elif tab == 'balance_sheet' %}
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">إجمالي الأصول</div>
+      <div class="text-lg font-black text-brand-700 font-mono mt-1" dir="ltr">{{ balance_sheet.total_assets|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">إجمالي الالتزامات</div>
+      <div class="text-lg font-black text-amber-700 font-mono mt-1" dir="ltr">{{ balance_sheet.total_liabilities|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">إجمالي حقوق الملكية</div>
+      <div class="text-lg font-black text-emerald-700 font-mono mt-1" dir="ltr">{{ balance_sheet.total_equity|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border {% if balance_sheet.is_balanced %}border-emerald-200 bg-emerald-50/40{% else %}border-rose-200 bg-rose-50/40{% endif %} p-4">
+      <div class="text-[11px] font-bold {% if balance_sheet.is_balanced %}text-emerald-700{% else %}text-rose-700{% endif %}">
+        الالتزامات + حقوق الملكية ({% if balance_sheet.is_balanced %}متوازنة{% else %}غير متوازنة{% endif %})
+      </div>
+      <div class="text-lg font-black font-mono mt-1" dir="ltr">{{ balance_sheet.total_liabilities_and_equity|money }}</div>
+    </div>
+  </div>
+
+  <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+    <!-- Assets -->
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      <div class="p-3.5 bg-slate-50 border-b border-slate-200 font-black text-sm text-slate-900">الأصول (Assets)</div>
+      <table class="w-full text-right text-xs">
+        <tbody class="divide-y divide-slate-100">
+          {% for r in balance_sheet.assets %}
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 font-mono font-bold text-brand-700 w-24">
+              <a href="{% url 'accounting_statements' %}?tab=account_ledger&account_id={{ r.account_id }}&end_date={{ as_of_date|date:'Y-m-d' }}" class="hover:underline">{{ r.code }}</a>
+            </td>
+            <td class="p-3 font-bold text-slate-800">
+              <a href="{% url 'accounting_statements' %}?tab=account_ledger&account_id={{ r.account_id }}&end_date={{ as_of_date|date:'Y-m-d' }}" class="hover:text-brand-600 hover:underline">{{ r.name }}</a>
+            </td>
+            <td class="p-3 font-mono font-bold text-left" dir="ltr">{{ r.balance|money }}</td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="3" class="p-6 text-center text-slate-400">لا توجد أرصدة أصول مرحّلة حتى هذا التاريخ.</td></tr>
+          {% endfor %}
+        </tbody>
+        <tfoot class="bg-slate-100 border-t-2 border-slate-300 font-black">
+          <tr>
+            <td colspan="2" class="p-3">إجمالي الأصول</td>
+            <td class="p-3 font-mono text-left" dir="ltr">{{ balance_sheet.total_assets|money }}</td>
+          </tr>
+        </tfoot>
+      </table>
+    </div>
+
+    <!-- Liabilities & Equity -->
+    <div class="space-y-4">
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+        <div class="p-3.5 bg-slate-50 border-b border-slate-200 font-black text-sm text-slate-900">الالتزامات (Liabilities)</div>
+        <table class="w-full text-right text-xs">
+          <tbody class="divide-y divide-slate-100">
+            {% for r in balance_sheet.liabilities %}
+            <tr class="hover:bg-slate-50">
+              <td class="p-3 font-mono font-bold text-brand-700 w-24">
+                <a href="{% url 'accounting_statements' %}?tab=account_ledger&account_id={{ r.account_id }}&end_date={{ as_of_date|date:'Y-m-d' }}" class="hover:underline">{{ r.code }}</a>
+              </td>
+              <td class="p-3 font-bold text-slate-800">
+                <a href="{% url 'accounting_statements' %}?tab=account_ledger&account_id={{ r.account_id }}&end_date={{ as_of_date|date:'Y-m-d' }}" class="hover:text-brand-600 hover:underline">{{ r.name }}</a>
+              </td>
+              <td class="p-3 font-mono font-bold text-left" dir="ltr">{{ r.balance|money }}</td>
+            </tr>
+            {% empty %}
+            <tr><td colspan="3" class="p-6 text-center text-slate-400">لا توجد أرصدة التزامات.</td></tr>
+            {% endfor %}
+          </tbody>
+          <tfoot class="bg-slate-100 border-t border-slate-300 font-black">
+            <tr>
+              <td colspan="2" class="p-3">إجمالي الالتزامات</td>
+              <td class="p-3 font-mono text-left" dir="ltr">{{ balance_sheet.total_liabilities|money }}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+
+      <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+        <div class="p-3.5 bg-slate-50 border-b border-slate-200 font-black text-sm text-slate-900">حقوق الملكية (Equity)</div>
+        <table class="w-full text-right text-xs">
+          <tbody class="divide-y divide-slate-100">
+            {% for r in balance_sheet.equity %}
+            <tr class="hover:bg-slate-50">
+              <td class="p-3 font-mono font-bold text-brand-700 w-24">
+                <a href="{% url 'accounting_statements' %}?tab=account_ledger&account_id={{ r.account_id }}&end_date={{ as_of_date|date:'Y-m-d' }}" class="hover:underline">{{ r.code }}</a>
+              </td>
+              <td class="p-3 font-bold text-slate-800">
+                <a href="{% url 'accounting_statements' %}?tab=account_ledger&account_id={{ r.account_id }}&end_date={{ as_of_date|date:'Y-m-d' }}" class="hover:text-brand-600 hover:underline">{{ r.name }}</a>
+              </td>
+              <td class="p-3 font-mono font-bold text-left" dir="ltr">{{ r.balance|money }}</td>
+            </tr>
+            {% endfor %}
+            {% if balance_sheet.current_net_income %}
+            <tr class="bg-emerald-50/40">
+              <td class="p-3 font-mono font-bold text-emerald-700">P&amp;L</td>
+              <td class="p-3 font-bold text-emerald-900">صافي أرباح / خسائر الفترة الحالية</td>
+              <td class="p-3 font-mono font-black text-left" dir="ltr">{{ balance_sheet.current_net_income|money }}</td>
+            </tr>
+            {% endif %}
+          </tbody>
+          <tfoot class="bg-slate-100 border-t-2 border-slate-300 font-black">
+            <tr>
+              <td colspan="2" class="p-3">إجمالي حقوق الملكية</td>
+              <td class="p-3 font-mono text-left" dir="ltr">{{ balance_sheet.total_equity|money }}</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- TAB 4: CASH FLOW -->
+  {% elif tab == 'cash_flow' %}
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">رصيد النقدية الافتتاحي</div>
+      <div class="text-lg font-black text-slate-800 font-mono mt-1" dir="ltr">{{ cash_flow.opening_cash|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">التدفقات الداخلة</div>
+      <div class="text-lg font-black text-emerald-700 font-mono mt-1" dir="ltr">{{ cash_flow.total_inflows|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">التدفقات الخارجة</div>
+      <div class="text-lg font-black text-rose-700 font-mono mt-1" dir="ltr">{{ cash_flow.total_outflows|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-brand-200 bg-brand-50/30 p-4">
+      <div class="text-[11px] font-bold text-brand-700">رصيد النقدية الختامي</div>
+      <div class="text-lg font-black text-brand-800 font-mono mt-1" dir="ltr">{{ cash_flow.closing_cash|money }}</div>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+        <tr>
+          <th class="p-3">مصدر الحركة النقدية</th>
+          <th class="p-3 text-left">التدفقات الداخلة</th>
+          <th class="p-3 text-left">التدفقات الخارجة</th>
+          <th class="p-3 text-left">صافي التدفق</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for r in cash_flow.breakdown %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-bold text-slate-900">{{ r.source_label }}</td>
+          <td class="p-3 font-mono text-left text-emerald-700" dir="ltr">{{ r.inflow|money }}</td>
+          <td class="p-3 font-mono text-left text-rose-700" dir="ltr">{{ r.outflow|money }}</td>
+          <td class="p-3 font-mono font-bold text-left {% if r.net >= 0 %}text-emerald-700{% else %}text-rose-700{% endif %}" dir="ltr">{{ r.net|money }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" class="p-8 text-center text-slate-400">لا توجد حركات نقدية مرحلة ضمن الفترة المحددة.</td></tr>
+        {% endfor %}
+      </tbody>
+      {% if cash_flow.breakdown %}
+      <tfoot class="bg-slate-100 border-t-2 border-slate-300 font-black">
+        <tr>
+          <td class="p-3">صافي التغير في النقدية</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ cash_flow.total_inflows|money }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ cash_flow.total_outflows|money }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ cash_flow.net_change|money }}</td>
+        </tr>
+      </tfoot>
+      {% endif %}
+    </table>
+  </div>
+
+  <!-- TAB 5: SUBLEDGER RECONCILIATION -->
+  {% elif tab == 'reconciliation' %}
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+        <tr>
+          <th class="p-3">حساب المراقبة / الدفتر المساعد</th>
+          <th class="p-3 text-left">رصيد الأستاذ العام (GL)</th>
+          <th class="p-3 text-left">رصيد الدفتر المساعد</th>
+          <th class="p-3 text-left">الفرق (Variance)</th>
+          <th class="p-3 text-center">حالة المطابقة</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for r in reconciliation %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-bold text-slate-900">{{ r.label }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ r.gl_balance|money }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ r.subledger_balance|money }}</td>
+          <td class="p-3 font-mono font-bold text-left {% if r.is_matched %}text-emerald-700{% else %}text-rose-700{% endif %}" dir="ltr">{{ r.variance|money }}</td>
+          <td class="p-3 text-center">
+            {% if r.is_matched %}
+            <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold">مطابق 100%</span>
+            {% else %}
+            <span class="px-2.5 py-1 rounded-full bg-rose-50 text-rose-700 text-[11px] font-bold">يوجد فرق</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <!-- TAB 6: ACCOUNT LEDGER -->
+  {% elif tab == 'account_ledger' %}
+  {% if account_ledger.account %}
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">الرصيد الافتتاحي قبل {{ account_ledger.start_date|date:'Y-m-d' }}</div>
+      <div class="text-lg font-black text-slate-800 font-mono mt-1" dir="ltr">{{ account_ledger.opening_balance|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">إجمالي المدين للفترة</div>
+      <div class="text-lg font-black text-brand-700 font-mono mt-1" dir="ltr">{{ account_ledger.total_debit|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">إجمالي الدائن للفترة</div>
+      <div class="text-lg font-black text-amber-700 font-mono mt-1" dir="ltr">{{ account_ledger.total_credit|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-emerald-200 bg-emerald-50/30 p-4">
+      <div class="text-[11px] font-bold text-emerald-700">الرصيد الختامي ({{ account_ledger.account.get_normal_balance_display }})</div>
+      <div class="text-lg font-black text-emerald-900 font-mono mt-1" dir="ltr">{{ account_ledger.closing_balance|money }}</div>
+    </div>
+  </div>
+
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+        <tr>
+          <th class="p-3">التاريخ</th>
+          <th class="p-3">رقم القيد</th>
+          <th class="p-3">المصدر</th>
+          <th class="p-3">البيان</th>
+          <th class="p-3 text-left">مدين</th>
+          <th class="p-3 text-left">دائن</th>
+          <th class="p-3 text-left">الرصيد التراكمي</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        <tr class="bg-slate-50/70 font-bold text-slate-600">
+          <td class="p-3 font-mono">{{ account_ledger.start_date|date:'Y-m-d' }}</td>
+          <td colspan="3" class="p-3">رصيد افتتاحي منقول</td>
+          <td class="p-3 font-mono text-left" dir="ltr">0.00</td>
+          <td class="p-3 font-mono text-left" dir="ltr">0.00</td>
+          <td class="p-3 font-mono text-left text-slate-900" dir="ltr">{{ account_ledger.opening_balance|money }}</td>
+        </tr>
+        {% for r in account_ledger.rows %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono whitespace-nowrap">{{ r.entry_date|date:'Y-m-d' }}</td>
+          <td class="p-3 font-mono font-bold">
+            {% if can_view_journals %}
+            <a href="{% url 'accounting_journal_detail' r.entry_id %}" class="text-brand-700 hover:underline">{{ r.entry_number }}</a>
+            {% else %}
+            {{ r.entry_number }}
+            {% endif %}
+          </td>
+          <td class="p-3 text-slate-600">{{ r.source_label }}</td>
+          <td class="p-3 text-slate-800">{{ r.description }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ r.debit|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ r.credit|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-bold text-left text-slate-900" dir="ltr">{{ r.running_balance|money }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="7" class="p-8 text-center text-slate-400">لا توجد حركات مرحلة على هذا الحساب خلال الفترة المحددة.</td></tr>
+        {% endfor %}
+      </tbody>
+      <tfoot class="bg-slate-100 border-t-2 border-slate-300 font-black">
+        <tr>
+          <td colspan="4" class="p-3">إجمالي الفترة والرصيد الختامي</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ account_ledger.total_debit|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ account_ledger.total_credit|floatformat:2 }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ account_ledger.closing_balance|money }}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+  {% else %}
+  <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-500">يرجى اختيار حساب محاسبي لعرض كشف حساب الأستاذ الخاص به.</div>
+  {% endif %}
+  {% endif %}
+</div>
+{% endblock %}

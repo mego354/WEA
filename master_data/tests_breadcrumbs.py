@@ -47,10 +47,10 @@ class BreadcrumbSystemTests(TestCase):
         self.assertContains(r_emp, 'أحمد محمود')
         self.assertContains(r_emp, 'المالية والراتب')
 
-        # Legacy /finance/statements/?tab=pnl redirects cleanly to Finance Dashboard
+        # Restored /finance/statements/?tab=pnl renders HTTP 200 directly with semantic breadcrumbs
         r_pnl = self.client.get(reverse('accounting_statements') + '?tab=pnl')
-        self.assertEqual(r_pnl.status_code, 302)
-        self.assertIn(reverse('accounting_dashboard'), r_pnl['Location'])
+        self.assertEqual(r_pnl.status_code, 200)
+        self.assertContains(r_pnl, 'القوائم المالية')
 
         # Finance dashboard & expenses
         r_dash = self.client.get(reverse('accounting_dashboard'))

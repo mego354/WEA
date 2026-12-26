@@ -675,7 +675,7 @@ class NotificationService:
         """
         from .fcm_provider import FCMProvider
 
-        final_title = (title or 'إشعار تجريبي من نظام WEA Pharma').strip()[:200]
+        final_title = (title or 'إشعار تجريبي من نظام Commercial ERP').strip()[:200]
         final_body = (body or 'اضغط على هذا الإشعار لفتح الصفحة المرتبطة مباشرة داخل التطبيق.').strip()[:1000]
         final_target = (target_url or '/notifications/').strip()
         if not final_target.startswith('/'):

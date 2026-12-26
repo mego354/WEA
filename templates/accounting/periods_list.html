@@ -1,0 +1,185 @@
+{% extends 'layouts/base.html' %}
+
+{% block title %}السنوات والفترات المحاسبية{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+        <span class="material-symbols-outlined text-xl">calendar_month</span>
+      </div>
+      <div>
+        <h1 class="text-lg sm:text-xl font-black text-slate-900">السنوات والفترات المحاسبية وإقفال السنة</h1>
+        <p class="text-xs text-slate-500">التحكم بفتح وإغلاق الفترات الشهرية وترحيل صافي الأرباح/الخسائر للأرباح المرحلة عند إقفال السنة المالية</p>
+      </div>
+    </div>
+    {% if can_manage %}
+    <button type="button" onclick="document.getElementById('createFiscalYearModal').classList.remove('hidden')"
+            class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs">
+      <span class="material-symbols-outlined text-base">add</span>
+      <span>سنة مالية جديدة</span>
+    </button>
+    {% endif %}
+  </div>
+
+  <!-- Fiscal Year Cards -->
+  {% for item in fy_cards %}
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+    <div class="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+      <div class="flex items-center gap-3">
+        <h2 class="text-base font-black text-slate-900">السنة المالية {{ item.fy.name }}</h2>
+        <span class="text-xs font-mono text-slate-500">{{ item.fy.start_date|date:'Y-m-d' }} ← {{ item.fy.end_date|date:'Y-m-d' }}</span>
+        {% if item.fy.is_closed %}
+        <span class="px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 text-[11px] font-bold">مغلقة نهائياً</span>
+        {% else %}
+        <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-bold">مفتوحة ({{ item.open_periods_count }} فترة مفتوحة)</span>
+        {% endif %}
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2 text-xs">
+        {% if item.closing_entry and can_view_journals %}
+        <a href="{% url 'accounting_journal_detail' item.closing_entry.pk %}" class="px-3 py-1.5 rounded-xl bg-brand-50 text-brand-700 font-bold border border-brand-200 hover:bg-brand-100">
+          قيد الإقفال: <span class="font-mono">{{ item.closing_entry.entry_number }}</span>
+        </a>
+        {% endif %}
+        {% if can_manage and not item.fy.is_closed %}
+        <button type="button" onclick="openCloseFyModal('{{ item.fy.pk }}', '{{ item.fy.name|escapejs }}', '{{ item.fy.end_date|date:'Y-m-d' }}', {{ item.open_periods_count }})"
+                class="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold">
+          <span class="material-symbols-outlined text-base">lock</span>
+          <span>إقفال السنة المالية</span>
+        </button>
+        {% endif %}
+      </div>
+    </div>
+
+    <div class="overflow-x-auto">
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50/60 border-b border-slate-100 text-slate-500">
+          <tr>
+            <th class="p-3">الفترة</th>
+            <th class="p-3">من تاريخ</th>
+            <th class="p-3">إلى تاريخ</th>
+            <th class="p-3 text-center">القيود المرحلة</th>
+            <th class="p-3 text-center">المسودات</th>
+            <th class="p-3 text-center">الحالة</th>
+            {% if can_manage %}<th class="p-3 text-center">إجراء</th>{% endif %}
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for p in item.periods %}
+          <tr class="hover:bg-slate-50">
+            <td class="p-3 font-mono font-bold text-slate-900">{{ p.year }}-{{ p.month|stringformat:'02d' }}</td>
+            <td class="p-3 font-mono text-slate-600">{{ p.start_date|date:'Y-m-d' }}</td>
+            <td class="p-3 font-mono text-slate-600">{{ p.end_date|date:'Y-m-d' }}</td>
+            <td class="p-3 font-mono text-center font-bold">{{ p.posted_count }}</td>
+            <td class="p-3 font-mono text-center {% if p.draft_count %}text-amber-700 font-bold{% else %}text-slate-400{% endif %}">{{ p.draft_count }}</td>
+            <td class="p-3 text-center">
+              {% if p.status == 'open' %}
+              <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">مفتوحة</span>
+              {% else %}
+              <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 text-[10px] font-bold">مغلقة</span>
+              {% endif %}
+            </td>
+            {% if can_manage %}
+            <td class="p-3 text-center">
+              {% if not item.fy.is_closed %}
+                {% if p.status == 'open' %}
+                <form method="post" action="{% url 'accounting_period_close' p.pk %}" class="inline">
+                  {% csrf_token %}
+                  <button type="submit" class="text-rose-600 font-bold hover:underline">إغلاق الفترة</button>
+                </form>
+                {% else %}
+                <form method="post" action="{% url 'accounting_period_reopen' p.pk %}" class="inline">
+                  {% csrf_token %}
+                  <input type="hidden" name="reason" value="إعادة فتح فترة محاسبية للتسوية">
+                  <button type="submit" class="text-brand-600 font-bold hover:underline">إعادة فتح</button>
+                </form>
+                {% endif %}
+              {% else %}
+              <span class="text-slate-400">مغلقة بالسنة</span>
+              {% endif %}
+            </td>
+            {% endif %}
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% empty %}
+  <div class="bg-white rounded-2xl border border-slate-200 p-8 text-center text-xs text-slate-400">لا توجد سنوات مالية مسجلة بعد.</div>
+  {% endfor %}
+</div>
+
+{% if can_manage %}
+<!-- Create Fiscal Year Modal -->
+<div id="createFiscalYearModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-sm w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-black text-sm text-slate-900">إنشاء سنة مالية جديدة</h3>
+      <button type="button" onclick="document.getElementById('createFiscalYearModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+    </div>
+    <form method="post" action="{% url 'accounting_fiscal_year_create' %}" class="space-y-3">
+      {% csrf_token %}
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">السنة الميلادية <span class="text-rose-500">*</span></label>
+        <input type="number" name="year" min="2000" max="2100" value="{{ suggested_next_year }}" required class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono">
+        <p class="text-[11px] text-slate-500 mt-1">سيتم إنشاء 12 فترة محاسبية شهرية مفتوحة تلقائياً.</p>
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" onclick="document.getElementById('createFiscalYearModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold">إنشاء</button>
+      </div>
+    </form>
+  </div>
+</div>
+
+<!-- Year-End Closing Wizard Modal -->
+<div id="closeFiscalYearModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-black text-sm text-slate-900" id="closeFyTitle">معالج إقفال السنة المالية</h3>
+      <button type="button" onclick="document.getElementById('closeFiscalYearModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+    </div>
+    <form method="post" id="closeFyForm" action="" class="space-y-3">
+      {% csrf_token %}
+      <p class="text-slate-600 leading-relaxed" id="closeFyDesc"></p>
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">حساب الأرباح المرحلة (Retained Earnings)</label>
+        <select name="retained_earnings_account" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-bold">
+          {% for acc in equity_accounts %}
+          <option value="{{ acc.id }}" {% if default_re_acc and acc.id == default_re_acc.id %}selected{% endif %}>{{ acc.code }} — {{ acc.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">تاريخ قيد الإقفال</label>
+        <input type="date" name="closing_date" id="closeFyDate" required class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono">
+      </div>
+      <label class="flex items-center gap-2 font-bold text-slate-700 cursor-pointer pt-1">
+        <input type="checkbox" name="close_open_periods" id="closeFyOpenCheckbox" checked class="rounded border-slate-300 text-brand-600">
+        <span>إغلاق جميع الفترات الشهرية المفتوحة تلقائياً ضمن الإقفال</span>
+      </label>
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" onclick="document.getElementById('closeFiscalYearModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-white font-bold">تنفيذ إقفال السنة المالية</button>
+      </div>
+    </form>
+  </div>
+</div>
+<script>
+function openCloseFyModal(fyPk, fyName, endDate, openCount) {
+  var baseUrl = "{% url 'accounting_fiscal_year_close' 0 %}";
+  document.getElementById('closeFyForm').action = baseUrl.replace('/0/', '/' + fyPk + '/');
+  document.getElementById('closeFyTitle').textContent = 'إقفال السنة المالية ' + fyName;
+  document.getElementById('closeFyDate').value = endDate;
+  document.getElementById('closeFyDesc').textContent =
+    'سيتم تصفير جميع حسابات الإيرادات والمصروفات للسنة المالية ' + fyName +
+    ' وترحيل صافي الربح أو الخسارة تلقائياً إلى حساب الأرباح المرحلة عبر قيد إقفال متوازن. ' +
+    (openCount > 0 ? 'توجد حالياً (' + openCount + ') فترة مفتوحة ضمن هذه السنة.' : 'جميع الفترات الشهرية مغلقة وجاهزة للإقفال.');
+  document.getElementById('closeFiscalYearModal').classList.remove('hidden');
+}
+</script>
+{% endif %}
+{% endblock %}

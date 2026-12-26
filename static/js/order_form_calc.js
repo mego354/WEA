@@ -1,5 +1,5 @@
 /**
- * WEA Pharma ERP — Shared Order & Return Form Calculation Utility
+ * Commercial ERP/CRM — Shared Order & Return Form Calculation Utility
  * Locale-safe numeric parsing & live preview totals matching backend Decimal rules.
  * Backend services remain the sole authoritative financial source.
  */

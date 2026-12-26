@@ -4,7 +4,7 @@ from django.contrib.auth import get_user_model
 
 class ScopeResolutionService:
     """
-    Centralized Scope Resolution Service for WEA Pharma ERP.
+    Centralized Scope Resolution Service for Commercial ERP/CRM.
     Resolves organizational data access scopes (OWN, BRICK, AREA, ALL) dynamically
     based on role and user custom configuration rather than hardcoded role names.
     """

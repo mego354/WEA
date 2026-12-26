@@ -131,7 +131,7 @@ function createBrowserEnv({ isSecureContext = true, getUserMediaImpl = null, has
             revokeObjectURL: () => {},
         },
         isSecureContext,
-        location: { protocol: isSecureContext ? 'https:' : 'http:', hostname: 'projecting.pythonanywhere.com' },
+        location: { protocol: isSecureContext ? 'https:' : 'http:', hostname: 'erp.yourcompany.example' },
         navigator: hasMediaDevices
             ? { mediaDevices: { getUserMedia: getUserMediaImpl } }
             : {},

@@ -16,7 +16,7 @@ class Command(BaseCommand):
             return
 
         env_tag = info['django_env'].upper()
-        self.stdout.write(self.style.MIGRATE_HEADING(f"=== WEA Pharma ERP Database Status [{env_tag}] ==="))
+        self.stdout.write(self.style.MIGRATE_HEADING(f"=== Commercial ERP/CRM Database Status [{env_tag}] ==="))
         self.stdout.write(f"Environment       : {info['django_env']} (DEBUG={info['debug']})")
         self.stdout.write(f"Engine            : {info['vendor']} ({info['backend']})")
         self.stdout.write(f"Host / Port       : {info['host']}:{info['port'] or '-'}")

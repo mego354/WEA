@@ -1,5 +1,5 @@
 """
-Strict allowlisted Section Registry for the WEA Pharma ERP Reports Engine.
+Strict allowlisted Section Registry for the Commercial ERP/CRM Reports Engine.
 
 Every section declares:
 - `key`, `label`, `category` ('field' | 'financial' | 'profile'), `icon`
@@ -117,6 +117,8 @@ def build_financial_per_rep_breakdown(user, rf):
     from accounts.models import User
     start_d, end_d = rf['start_date'], rf['end_date']
     orders_by_rep = {}
+    returns_by_rep = {}
+    pending_by_rep = {}
     colls_by_rep = {}
 
     if can_orders:
@@ -129,13 +131,39 @@ def build_financial_per_rep_breakdown(user, rf):
         )
         orders_qs = _scoped_customer_financial_filter(orders_qs, rf)
         flat_orders = SalesOrder.objects.filter(id__in=orders_qs.values('id'))
+        realized_q = Q(status__in=['delivered', 'invoiced'])
+        pending_q = Q(status__in=['pending', 'confirmed', 'preparing', 'manager_approval'])
         for row in flat_orders.order_by().values('created_by_id').annotate(
-            cnt=Count('id'), total=Sum('grand_total')
+            cnt=Count('id', filter=realized_q),
+            total=Sum('grand_total', filter=realized_q),
+            pending_cnt=Count('id', filter=pending_q),
+            pending_total=Sum('grand_total', filter=pending_q),
         ):
             orders_by_rep[row['created_by_id']] = {
                 'count': int(row['cnt'] or 0),
                 'total': row['total'] or Decimal('0.00'),
             }
+            if int(row['pending_cnt'] or 0) > 0:
+                pending_by_rep[row['created_by_id']] = {
+                    'count': int(row['pending_cnt'] or 0),
+                    'total': row['pending_total'] or Decimal('0.00'),
+                }
+
+        returns_qs = get_scoped_queryset(
+            SalesReturnOrder.objects.filter(
+                status__in=['delivered', 'settled', 'approved'],
+                order_date__gte=start_d,
+                order_date__lte=end_d,
+            ),
+            user,
+            'salesreturnorder',
+        )
+        returns_qs = _scoped_customer_financial_filter(returns_qs, rf)
+        flat_returns = SalesReturnOrder.objects.filter(id__in=returns_qs.values('id'))
+        for row in flat_returns.order_by().values('created_by_id').annotate(
+            total=Sum('grand_total')
+        ):
+            returns_by_rep[row['created_by_id']] = row['total'] or Decimal('0.00')
 
     if can_collections:
         colls_qs = get_scoped_queryset(
@@ -159,7 +187,7 @@ def build_financial_per_rep_breakdown(user, rf):
     if explicit_rep_ids:
         target_ids = list(explicit_rep_ids)
     else:
-        target_ids = list({*orders_by_rep.keys(), *colls_by_rep.keys()})
+        target_ids = list({*orders_by_rep.keys(), *returns_by_rep.keys(), *pending_by_rep.keys(), *colls_by_rep.keys()})
 
     if len(target_ids) <= 1:
         return None
@@ -173,14 +201,22 @@ def build_financial_per_rep_breakdown(user, rf):
     rows = []
     tot_orders_cnt = 0
     tot_orders_val = Decimal('0.00')
+    tot_pending_val = Decimal('0.00')
+    tot_pending_cnt = 0
     tot_colls_cnt = 0
     tot_colls_val = Decimal('0.00')
+    has_any_pending = bool(pending_by_rep)
 
     for uid in target_ids:
         o_m = orders_by_rep.get(uid, {'count': 0, 'total': Decimal('0.00')})
+        ret_val = returns_by_rep.get(uid, Decimal('0.00'))
+        net_sales = o_m['total'] - ret_val
+        p_m = pending_by_rep.get(uid, {'count': 0, 'total': Decimal('0.00')})
         c_m = colls_by_rep.get(uid, {'count': 0, 'total': Decimal('0.00')})
         tot_orders_cnt += o_m['count']
-        tot_orders_val += o_m['total']
+        tot_orders_val += net_sales
+        tot_pending_cnt += p_m['count']
+        tot_pending_val += p_m['total']
         tot_colls_cnt += c_m['count']
         tot_colls_val += c_m['total']
         row_dict = {
@@ -189,12 +225,14 @@ def build_financial_per_rep_breakdown(user, rf):
         }
         if can_orders:
             row_dict['orders_count'] = o_m['count']
-            row_dict['orders_total'] = float(o_m['total'])
+            row_dict['orders_total'] = float(net_sales)
+            if has_any_pending:
+                row_dict['pending_orders_total'] = float(p_m['total'])
         if can_collections:
             row_dict['collections_count'] = c_m['count']
             row_dict['collections_total'] = float(c_m['total'])
         if can_orders and can_collections:
-            row_dict['collection_rate_pct'] = safe_div(float(c_m['total']) * 100, float(o_m['total']), 1)
+            row_dict['collection_rate_pct'] = safe_div(float(c_m['total']) * 100, float(net_sales), 1)
         rows.append(row_dict)
 
     rows.sort(key=lambda r: (-(r.get('orders_total', r.get('collections_total', 0))), r['rep_name']))
@@ -203,11 +241,16 @@ def build_financial_per_rep_breakdown(user, rf):
     summary_row = {'rep_name': f"الإجمالي العام ({len(rows)} مندوب)"}
     if can_orders:
         columns.extend([
-            {'header': 'عدد أوامر البيع', 'key': 'orders_count', 'width': 15, 'align': 'center', 'format': '#,##0'},
-            {'header': f'إجمالي المبيعات ({_curr()})', 'key': 'orders_total', 'width': 20, 'align': 'center', 'format': '#,##0.00'},
+            {'header': 'أوامر محققة', 'key': 'orders_count', 'width': 15, 'align': 'center', 'format': '#,##0'},
+            {'header': f'صافي المبيعات المحققة ({_curr()})', 'key': 'orders_total', 'width': 22, 'align': 'center', 'format': '#,##0.00', 'pdf_format': 'money'},
         ])
         summary_row['orders_count'] = tot_orders_cnt
         summary_row['orders_total'] = float(tot_orders_val)
+        if has_any_pending:
+            columns.append(
+                {'header': f'طلبات معلقة (غير مضافة) ({_curr()})', 'key': 'pending_orders_total', 'width': 22, 'align': 'center', 'format': '#,##0.00', 'pdf_format': 'money'}
+            )
+            summary_row['pending_orders_total'] = float(tot_pending_val)
     if can_collections:
         columns.extend([
             {'header': 'عدد التحصيلات', 'key': 'collections_count', 'width': 15, 'align': 'center', 'format': '#,##0'},
@@ -743,11 +786,30 @@ def _handle_sales_and_returns(user, rf, ctx):
         })
     rows.sort(key=lambda x: (x['order_date'], x['order_number']), reverse=True)
 
+    pending_qs = get_scoped_queryset(
+        SalesOrder.objects.filter(
+            status__in=['pending', 'confirmed', 'preparing', 'manager_approval'],
+            order_date__gte=start_d,
+            order_date__lte=end_d,
+        ),
+        user,
+        'salesorder',
+    )
+    pending_qs = _scoped_customer_financial_filter(pending_qs, rf)
+    pending_agg = pending_qs.aggregate(total=Sum('grand_total'), cnt=Count('id'))
+    pending_cnt = int(pending_agg['cnt'] or 0)
+    pending_val = pending_agg['total'] or Decimal('0.00')
+    pending_footnote = (
+        f"أوامر بيع قيد الانتظار/التجهيز (غير مضافة لصافي المبيعات المحققة): {pending_cnt} أمر بقيمة {pending_val:,.2f} {_curr()}."
+        if pending_cnt > 0
+        else ''
+    )
+
     return {
         'key': 'sales_and_returns',
         'sheet_title': 'المبيعات والمرتجعات',
         'kind': 'table',
-        'title': f"المبيعات والمرتجعات (صافي: {net_sales:,.2f} {_curr()})",
+        'title': f"المبيعات والمرتجعات المحققة (صافي: {net_sales:,.2f} {_curr()})",
         'columns': [
             {'header': 'النوع', 'key': 'doc_type', 'width': 15, 'align': 'center'},
             {'header': 'رقم المستند', 'key': 'order_number', 'width': 16, 'align': 'center'},
@@ -763,6 +825,9 @@ def _handle_sales_and_returns(user, rf, ctx):
             'order_number': f"{o_agg['cnt'] or 0} بيع / {r_agg['cnt'] or 0} مرتجع",
             'amount': float(net_sales),
         },
+        'pending_orders_count': pending_cnt,
+        'pending_orders_total': float(pending_val),
+        'footnote': pending_footnote,
         'empty_message': 'لا توجد أوامر بيع أو مرتجعات محققة خلال الفترة المحددة.',
     }
 
@@ -906,6 +971,802 @@ def _handle_credit_info(user, rf, ctx):
 
 
 # ==============================================================================
+# COMMERCIAL ERP REPORT SECTION HANDLERS (P1-07)
+# ==============================================================================
+
+def _handle_inventory_valuation_and_lots(user, rf, ctx):
+    from datetime import timedelta
+    from django.utils import timezone
+    from inventory.models import InventoryStock
+
+    today = timezone.localdate()
+    near_expiry_cutoff = today + timedelta(days=90)
+    qs = get_scoped_queryset(
+        InventoryStock.objects.select_related('warehouse', 'warehouse__area', 'product', 'product__category')
+        .prefetch_related('lots')
+        .order_by('warehouse__name', 'product__name'),
+        user,
+        'inventorystock',
+    )
+    if rf.get('unauthorized_filter'):
+        qs = qs.none()
+    else:
+        area_ids = list(rf.get('area_ids') or [])
+        brick_ids = list(rf.get('brick_ids') or [])
+        if area_ids:
+            qs = qs.filter(Q(warehouse__area_id__in=area_ids) | Q(warehouse__area__parent_id__in=area_ids))
+        if brick_ids:
+            qs = qs.filter(warehouse__area_id__in=brick_ids)
+
+    rows = []
+    tot_on_hand = Decimal('0.00')
+    tot_available = Decimal('0.00')
+    tot_valuation = Decimal('0.00')
+    low_stock_cnt = 0
+
+    for st in qs:
+        qty_on_hand = Decimal(str(st.qty_on_hand or 0))
+        qty_avail = st.qty_available
+        unit_cost = Decimal(str(st.product_cost or 0))
+        valuation = (qty_on_hand * unit_cost).quantize(Decimal('0.01'))
+        tot_on_hand += qty_on_hand
+        tot_available += qty_avail
+        tot_valuation += valuation
+
+        if qty_avail <= Decimal('0.00'):
+            status_lbl = 'نفد المخزون'
+            low_stock_cnt += 1
+        elif qty_avail <= Decimal('5.00'):
+            status_lbl = 'منخفض (≤ 5)'
+            low_stock_cnt += 1
+        else:
+            status_lbl = 'متوفر'
+
+        active_lots = [lt for lt in st.lots.all() if (lt.quantity or Decimal('0.00')) > Decimal('0.00')]
+        lot_parts = []
+        for lt in sorted(active_lots, key=lambda x: (x.expiry_date is None, x.expiry_date or today, x.id)):
+            exp_str = lt.expiry_date.isoformat() if lt.expiry_date else 'بدون صلاحية'
+            flag = ''
+            if lt.expiry_date and lt.expiry_date < today:
+                flag = ' [منتهية]'
+            elif lt.expiry_date and lt.expiry_date <= near_expiry_cutoff:
+                flag = ' [قريبة الانتهاء]'
+            lot_parts.append(f"{lt.batch_number} ({lt.quantity:,.0f} | {exp_str}){flag}")
+
+        rows.append({
+            'id': st.pk,
+            'warehouse_name': st.warehouse.name if st.warehouse else '—',
+            'sku_code': (st.product.sku_code or '—') if st.product else '—',
+            'product_name': st.product.name if st.product else '—',
+            'category_name': (st.product.category.name if (st.product and st.product.category) else '—'),
+            'qty_on_hand': float(qty_on_hand),
+            'qty_available': float(qty_avail),
+            'unit_cost': float(unit_cost),
+            'valuation': float(valuation),
+            'stock_status': status_lbl,
+            'lots_summary': ' ؛ '.join(lot_parts) if lot_parts else '—',
+        })
+
+    return {
+        'key': 'inventory_valuation_and_lots',
+        'sheet_title': 'تقييم المخزون والتشغيلات',
+        'kind': 'table',
+        'title': f"تقييم المخزون والتشغيلات والصلاحية (الإجمالي: {tot_valuation:,.2f} {_curr()})",
+        'columns': [
+            {'header': 'المخزن', 'key': 'warehouse_name', 'width': 20, 'align': 'right'},
+            {'header': 'الكود', 'key': 'sku_code', 'width': 13, 'align': 'center'},
+            {'header': 'الصنف', 'key': 'product_name', 'width': 26, 'align': 'right'},
+            {'header': 'التصنيف', 'key': 'category_name', 'width': 18, 'align': 'right'},
+            {'header': 'الرصيد الفعلي', 'key': 'qty_on_hand', 'width': 13, 'align': 'center', 'format': '#,##0.##'},
+            {'header': 'المتاح', 'key': 'qty_available', 'width': 12, 'align': 'center', 'format': '#,##0.##'},
+            {'header': f'متوسط التكلفة ({_curr()})', 'key': 'unit_cost', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'التقييم ({_curr()})', 'key': 'valuation', 'width': 17, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': 'الحالة', 'key': 'stock_status', 'width': 14, 'align': 'center'},
+            {'header': 'التشغيلات وتواريخ الصلاحية', 'key': 'lots_summary', 'width': 38, 'align': 'right'},
+        ],
+        'rows': rows,
+        'summary_row': {
+            'warehouse_name': 'الإجمالي',
+            'product_name': f"{len(rows)} بند ({low_stock_cnt} منخفض/نفد)",
+            'qty_on_hand': float(tot_on_hand),
+            'qty_available': float(tot_available),
+            'valuation': float(tot_valuation),
+        } if rows else None,
+        'empty_message': 'لا توجد أرصدة مخزون مطابقة للفلاتر المحددة.',
+    }
+
+
+def _handle_sales_margin_breakdown(user, rf, ctx):
+    from inventory.models import InventoryMemoItem, InventoryStock
+    from sales.models import SalesOrderItem, SalesReturnOrderItem
+
+    start_d, end_d = rf['start_date'], rf['end_date']
+    orders_qs = get_scoped_queryset(
+        SalesOrder.objects.filter(
+            status__in=['delivered', 'invoiced'],
+            order_date__gte=start_d,
+            order_date__lte=end_d,
+        ).select_related('customer', 'memo'),
+        user,
+        'salesorder',
+    )
+    orders_qs = _scoped_customer_financial_filter(orders_qs, rf)
+    orders_list = list(orders_qs)
+    order_ids = [o.id for o in orders_list]
+
+    returns_qs = get_scoped_queryset(
+        SalesReturnOrder.objects.filter(
+            status__in=['delivered', 'settled', 'approved'],
+            order_date__gte=start_d,
+            order_date__lte=end_d,
+        ).select_related('customer', 'memo'),
+        user,
+        'salesreturnorder',
+    )
+    returns_qs = _scoped_customer_financial_filter(returns_qs, rf)
+    returns_list = list(returns_qs)
+    return_ids = [r.id for r in returns_list]
+
+    # Preload memo unit costs per (memo_id, product_id)
+    memo_ids = [o.memo_id for o in orders_list if o.memo_id] + [r.memo_id for r in returns_list if r.memo_id]
+    memo_cost_map = {}
+    if memo_ids:
+        for mi in InventoryMemoItem.objects.filter(memo_id__in=memo_ids).only('memo_id', 'product_id', 'unit_cost', 'quantity'):
+            key = (mi.memo_id, mi.product_id)
+            prev_cost, prev_qty = memo_cost_map.get(key, (Decimal('0.00'), Decimal('0.00')))
+            q_val = Decimal(str(mi.quantity or 0))
+            c_val = Decimal(str(mi.unit_cost or 0))
+            memo_cost_map[key] = (prev_cost + (q_val * c_val), prev_qty + q_val)
+
+    # Preload warehouse WAC fallback
+    wh_ids = {o.source_warehouse_id for o in orders_list if o.source_warehouse_id} | {
+        r.target_warehouse_id for r in returns_list if r.target_warehouse_id
+    }
+    stock_wac = {}
+    if wh_ids:
+        for st in InventoryStock.objects.filter(warehouse_id__in=wh_ids).only('warehouse_id', 'product_id', 'product_cost'):
+            stock_wac[(st.warehouse_id, st.product_id)] = Decimal(str(st.product_cost or 0))
+
+    def _unit_cost(memo_id, wh_id, prod):
+        if memo_id and (memo_id, prod.id) in memo_cost_map:
+            tot_c, tot_q = memo_cost_map[(memo_id, prod.id)]
+            if tot_q > 0 and tot_c > 0:
+                return (tot_c / tot_q).quantize(Decimal('0.01'))
+        w = stock_wac.get((wh_id, prod.id), Decimal('0.00'))
+        if w > 0:
+            return w
+        return Decimal(str(getattr(prod, 'default_purchase_cost', 0) or 0))
+
+    by_prod = {}
+    by_cat = {}
+    by_cust = {}
+
+    def _acc(bucket, key, label, qty, sales_val, cogs_val):
+        entry = bucket.setdefault(key, {'label': label, 'qty': Decimal('0.00'), 'sales': Decimal('0.00'), 'cogs': Decimal('0.00')})
+        entry['qty'] += qty
+        entry['sales'] += sales_val
+        entry['cogs'] += cogs_val
+
+    order_map = {o.id: o for o in orders_list}
+    if order_ids:
+        so_items = list(
+            SalesOrderItem.objects.filter(order_id__in=order_ids)
+            .select_related('product', 'product__category')
+        )
+        # Allocate order-level custom discount proportionally across items
+        order_line_totals = {}
+        for it in so_items:
+            order_line_totals[it.order_id] = order_line_totals.get(it.order_id, Decimal('0.00')) + Decimal(str(it.net_total or 0))
+
+        for it in so_items:
+            o = order_map[it.order_id]
+            qty = Decimal(str(it.quantity or 0))
+            line_gross = Decimal(str(it.net_total or 0))
+            o_disc = Decimal(str(o.custom_discount_amount or 0))
+            denom = order_line_totals.get(it.order_id) or Decimal('0.00')
+            disc_share = (o_disc * line_gross / denom).quantize(Decimal('0.01')) if (o_disc > 0 and denom > 0) else Decimal('0.00')
+            net_line = max(Decimal('0.00'), line_gross - disc_share)
+            cogs_line = (qty * _unit_cost(o.memo_id, o.source_warehouse_id, it.product)).quantize(Decimal('0.01'))
+
+            cat_id = it.product.category_id or 0
+            cat_name = it.product.category.name if it.product.category else 'غير مصنف'
+            cust_id = o.customer_id or 0
+            cust_name = o.customer.name if o.customer else '—'
+
+            _acc(by_prod, it.product_id, f"{it.product.name} ({it.product.sku_code or '-'})", qty, net_line, cogs_line)
+            _acc(by_cat, cat_id, cat_name, qty, net_line, cogs_line)
+            _acc(by_cust, cust_id, cust_name, qty, net_line, cogs_line)
+
+    ret_map = {r.id: r for r in returns_list}
+    if return_ids:
+        for it in SalesReturnOrderItem.objects.filter(order_id__in=return_ids).select_related('product', 'product__category'):
+            r = ret_map[it.order_id]
+            qty = Decimal(str(it.quantity or 0))
+            ret_val = Decimal(str(it.total or 0))
+            # Only resalable returns reverse COGS; damaged returns remain a cost
+            cogs_rev = (
+                (qty * _unit_cost(r.memo_id, r.target_warehouse_id, it.product)).quantize(Decimal('0.01'))
+                if getattr(it, 'condition', 'resalable') == 'resalable'
+                else Decimal('0.00')
+            )
+            cat_id = it.product.category_id or 0
+            cat_name = it.product.category.name if it.product.category else 'غير مصنف'
+            cust_id = r.customer_id or 0
+            cust_name = r.customer.name if r.customer else '—'
+
+            _acc(by_prod, it.product_id, f"{it.product.name} ({it.product.sku_code or '-'})", -qty, -ret_val, -cogs_rev)
+            _acc(by_cat, cat_id, cat_name, -qty, -ret_val, -cogs_rev)
+            _acc(by_cust, cust_id, cust_name, -qty, -ret_val, -cogs_rev)
+
+    def _build_margin_group(g_key, g_title, bucket):
+        rows = []
+        t_qty = Decimal('0.00')
+        t_sales = Decimal('0.00')
+        t_cogs = Decimal('0.00')
+        for item in bucket.values():
+            gp = item['sales'] - item['cogs']
+            margin_pct = safe_div(float(gp) * 100.0, float(item['sales']), 1) if item['sales'] > 0 else 0.0
+            t_qty += item['qty']
+            t_sales += item['sales']
+            t_cogs += item['cogs']
+            rows.append({
+                'label': item['label'],
+                'net_qty': float(item['qty']),
+                'net_sales': float(item['sales']),
+                'cogs': float(item['cogs']),
+                'gross_profit': float(gp),
+                'margin_pct': margin_pct,
+            })
+        rows.sort(key=lambda x: (-x['gross_profit'], x['label']))
+        t_gp = t_sales - t_cogs
+        t_margin = safe_div(float(t_gp) * 100.0, float(t_sales), 1) if t_sales > 0 else 0.0
+        return {
+            'key': g_key,
+            'title': g_title,
+            'count': len(rows),
+            'rows': rows,
+            'summary_row': {
+                'label': f"الإجمالي ({len(rows)})",
+                'net_qty': float(t_qty),
+                'net_sales': float(t_sales),
+                'cogs': float(t_cogs),
+                'gross_profit': float(t_gp),
+                'margin_pct': t_margin,
+            } if rows else None,
+        }
+
+    groups = [
+        _build_margin_group('by_product', 'تحليل الربحية حسب المنتج', by_prod),
+        _build_margin_group('by_category', 'تحليل الربحية حسب التصنيف', by_cat),
+        _build_margin_group('by_customer', 'تحليل الربحية حسب العميل', by_cust),
+    ]
+    total_sales_all = sum((v['sales'] for v in by_prod.values()), Decimal('0.00'))
+    total_gp_all = sum((v['sales'] - v['cogs'] for v in by_prod.values()), Decimal('0.00'))
+    overall_margin = safe_div(float(total_gp_all) * 100.0, float(total_sales_all), 1) if total_sales_all > 0 else 0.0
+
+    return {
+        'key': 'sales_margin_breakdown',
+        'sheet_title': 'ربحية المبيعات',
+        'kind': 'grouped_table',
+        'title': f"تحليل المبيعات وتكلفة البضاعة ومجمل الربح (هامش الربح: {overall_margin:.1f}%)",
+        'columns': [
+            {'header': 'البند', 'key': 'label', 'width': 32, 'align': 'right'},
+            {'header': 'الكمية الصافية', 'key': 'net_qty', 'width': 14, 'align': 'center', 'format': '#,##0.##'},
+            {'header': f'صافي المبيعات ({_curr()})', 'key': 'net_sales', 'width': 18, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'تكلفة المبيعات COGS ({_curr()})', 'key': 'cogs', 'width': 18, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'مجمل الربح ({_curr()})', 'key': 'gross_profit', 'width': 18, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': 'هامش الربح %', 'key': 'margin_pct', 'width': 14, 'align': 'center', 'format': '0.0"%"', 'pdf_format': 'percent'},
+        ],
+        'groups': groups,
+        'empty_message': 'لا توجد مبيعات محققة لحساب الهوامش خلال الفترة المحددة.',
+    }
+
+
+def _compute_aging_buckets(open_docs, eff_balance, fallback_date, as_of_date):
+    """Distribute positive balance across 0-30, 31-60, 61-90, and 90+ day buckets."""
+    zero = Decimal('0.00')
+    b = {'b0_30': zero, 'b31_60': zero, 'b61_90': zero, 'b90_plus': zero}
+
+    def _add(age_days, amt):
+        if amt <= zero:
+            return
+        if age_days <= 30:
+            b['b0_30'] += amt
+        elif age_days <= 60:
+            b['b31_60'] += amt
+        elif age_days <= 90:
+            b['b61_90'] += amt
+        else:
+            b['b90_plus'] += amt
+
+    total_docs = sum((d['remaining'] for d in open_docs), zero)
+    unalloc_credit = max(zero, total_docs - eff_balance)
+    allocated = zero
+    for doc in open_docs:
+        rem = doc['remaining']
+        if unalloc_credit > zero:
+            applied = min(rem, unalloc_credit)
+            rem -= applied
+            unalloc_credit -= applied
+        if rem > zero:
+            ref_dt = doc['ref_date'] or as_of_date
+            age = max(0, (as_of_date - ref_dt).days)
+            _add(age, rem)
+            allocated += rem
+    remainder = max(zero, eff_balance - allocated)
+    if remainder > zero:
+        ref_dt = fallback_date or as_of_date
+        age = max(0, (as_of_date - ref_dt).days)
+        _add(age, remainder)
+    return b
+
+
+def _handle_ar_ap_aging_buckets(user, rf, ctx):
+    from django.utils import timezone
+    from master_data.module_registry import is_module_enabled
+    from purchases.models import PurchaseOrder, PurchaseReturnOrder
+    from treasury.models import VendorAccount, VendorPayment
+
+    as_of = rf.get('end_date') or timezone.localdate()
+    zero = Decimal('0.00')
+    groups = []
+
+    # 1. Customer Accounts Receivable Aging (AR)
+    if is_module_enabled('sales') and has_perm_or_admin(user, 'sales:customers/accounting'):
+        ar_accs = list(
+            _scoped_customer_account_filter(
+                get_scoped_queryset(
+                    CustomerAccount.objects.filter(current_balance__gt=zero).select_related('customer'),
+                    user,
+                    'customeraccount',
+                ),
+                rf,
+            )
+        )
+        cust_ids = [a.customer_id for a in ar_accs]
+        docs_by_cust = {}
+        if cust_ids:
+            so_rows = list(
+                SalesOrder.objects.filter(
+                    customer_id__in=cust_ids,
+                    status__in=['delivered', 'invoiced'],
+                    grand_total__gt=zero,
+                )
+                .values('id', 'customer_id', 'grand_total', 'due_date', 'order_date')
+                .order_by('order_date', 'id')
+            )
+            so_ids = [o['id'] for o in so_rows]
+            paid_map = dict(
+                Collection.objects.filter(sales_order_id__in=so_ids, is_reversed=False)
+                .values('sales_order_id').annotate(t=Sum('amount')).values_list('sales_order_id', 't')
+            ) if so_ids else {}
+            ret_map = dict(
+                SalesReturnOrder.objects.filter(
+                    SalesOrder.eligible_return_q(), sales_order_id__in=so_ids
+                ).values('sales_order_id').annotate(t=Sum('grand_total')).values_list('sales_order_id', 't')
+            ) if so_ids else {}
+            for o in so_rows:
+                rem = max(zero, (o['grand_total'] or zero) - (paid_map.get(o['id']) or zero) - (ret_map.get(o['id']) or zero))
+                if rem > zero:
+                    docs_by_cust.setdefault(o['customer_id'], []).append({
+                        'ref_date': o['due_date'] or o['order_date'],
+                        'remaining': rem,
+                    })
+
+        ar_rows = []
+        ar_tot = {'total_balance': zero, 'bucket_0_30': zero, 'bucket_31_60': zero, 'bucket_61_90': zero, 'bucket_90_plus': zero}
+        for acc in ar_accs:
+            bal = (acc.current_balance or zero).quantize(Decimal('0.01'))
+            b = _compute_aging_buckets(docs_by_cust.get(acc.customer_id, []), bal, acc.last_transaction_date, as_of)
+            ar_tot['total_balance'] += bal
+            ar_tot['bucket_0_30'] += b['b0_30']
+            ar_tot['bucket_31_60'] += b['b31_60']
+            ar_tot['bucket_61_90'] += b['b61_90']
+            ar_tot['bucket_90_plus'] += b['b90_plus']
+            ar_rows.append({
+                'contact_name': acc.customer.name if acc.customer else '—',
+                'total_balance': float(bal),
+                'bucket_0_30': float(b['b0_30']),
+                'bucket_31_60': float(b['b31_60']),
+                'bucket_61_90': float(b['b61_90']),
+                'bucket_90_plus': float(b['b90_plus']),
+            })
+        ar_rows.sort(key=lambda r: (-r['total_balance'], r['contact_name']))
+        groups.append({
+            'key': 'ar_aging',
+            'title': f"أعمار مديونية العملاء AR (الإجمالي: {ar_tot['total_balance']:,.2f} {_curr()})",
+            'count': len(ar_rows),
+            'rows': ar_rows,
+            'summary_row': {
+                'contact_name': f"إجمالي العملاء ({len(ar_rows)})",
+                **{k: float(v) for k, v in ar_tot.items()},
+            } if ar_rows else None,
+        })
+
+    # 2. Supplier Accounts Payable Aging (AP)
+    if (is_module_enabled('treasury') or is_module_enabled('purchases')) and has_perm_or_admin(user, 'treasury:vendors/accounting'):
+        ap_qs = get_scoped_queryset(
+            VendorAccount.objects.filter(current_balance__gt=zero).select_related('supplier'),
+            user,
+            'vendoraccount',
+        )
+        if rf.get('unauthorized_filter'):
+            ap_qs = ap_qs.none()
+        else:
+            ap_qs = _apply_contact_filters(ap_qs, rf, prefix='supplier__', active_groups=rf.get('active_groups')).distinct()
+        ap_accs = list(ap_qs)
+        supp_ids = [a.supplier_id for a in ap_accs]
+        docs_by_supp = {}
+        if supp_ids:
+            po_rows = list(
+                PurchaseOrder.objects.filter(
+                    supplier_id__in=supp_ids,
+                    status__in=['picked', 'settled'],
+                    grand_total__gt=zero,
+                )
+                .values('id', 'supplier_id', 'grand_total', 'due_date', 'order_date')
+                .order_by('order_date', 'id')
+            )
+            po_ids = [o['id'] for o in po_rows]
+            paid_map = dict(
+                VendorPayment.objects.filter(purchase_order_id__in=po_ids, status='cleared', is_reversed=False)
+                .values('purchase_order_id').annotate(t=Sum('amount')).values_list('purchase_order_id', 't')
+            ) if po_ids else {}
+            ret_map = dict(
+                PurchaseReturnOrder.objects.filter(
+                    PurchaseOrder.eligible_return_q(), purchase_order_id__in=po_ids
+                ).values('purchase_order_id').annotate(t=Sum('grand_total')).values_list('purchase_order_id', 't')
+            ) if po_ids else {}
+            for o in po_rows:
+                rem = max(zero, (o['grand_total'] or zero) - (paid_map.get(o['id']) or zero) - (ret_map.get(o['id']) or zero))
+                if rem > zero:
+                    docs_by_supp.setdefault(o['supplier_id'], []).append({
+                        'ref_date': o['due_date'] or o['order_date'],
+                        'remaining': rem,
+                    })
+
+        ap_rows = []
+        ap_tot = {'total_balance': zero, 'bucket_0_30': zero, 'bucket_31_60': zero, 'bucket_61_90': zero, 'bucket_90_plus': zero}
+        for acc in ap_accs:
+            bal = (acc.current_balance or zero).quantize(Decimal('0.01'))
+            b = _compute_aging_buckets(docs_by_supp.get(acc.supplier_id, []), bal, acc.last_transaction_date, as_of)
+            ap_tot['total_balance'] += bal
+            ap_tot['bucket_0_30'] += b['b0_30']
+            ap_tot['bucket_31_60'] += b['b31_60']
+            ap_tot['bucket_61_90'] += b['b61_90']
+            ap_tot['bucket_90_plus'] += b['b90_plus']
+            ap_rows.append({
+                'contact_name': acc.supplier.name if acc.supplier else '—',
+                'total_balance': float(bal),
+                'bucket_0_30': float(b['b0_30']),
+                'bucket_31_60': float(b['b31_60']),
+                'bucket_61_90': float(b['b61_90']),
+                'bucket_90_plus': float(b['b90_plus']),
+            })
+        ap_rows.sort(key=lambda r: (-r['total_balance'], r['contact_name']))
+        groups.append({
+            'key': 'ap_aging',
+            'title': f"أعمار مستحقات الموردين AP (الإجمالي: {ap_tot['total_balance']:,.2f} {_curr()})",
+            'count': len(ap_rows),
+            'rows': ap_rows,
+            'summary_row': {
+                'contact_name': f"إجمالي الموردين ({len(ap_rows)})",
+                **{k: float(v) for k, v in ap_tot.items()},
+            } if ap_rows else None,
+        })
+
+    return {
+        'key': 'ar_ap_aging_buckets',
+        'sheet_title': 'أعمار الديون AR-AP',
+        'kind': 'grouped_table',
+        'title': f"تحليل أعمار الديون والمستحقات حتى {as_of.isoformat()}",
+        'columns': [
+            {'header': 'العميل / المورد', 'key': 'contact_name', 'width': 28, 'align': 'right'},
+            {'header': f'الرصيد القائم ({_curr()})', 'key': 'total_balance', 'width': 18, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'0 - 30 يوم ({_curr()})', 'key': 'bucket_0_30', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'31 - 60 يوم ({_curr()})', 'key': 'bucket_31_60', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'61 - 90 يوم ({_curr()})', 'key': 'bucket_61_90', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'+90 يوم ({_curr()})', 'key': 'bucket_90_plus', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+        ],
+        'groups': groups,
+        'empty_message': 'لا توجد أرصدة مدينة أو دائنة قائمة مطابقة للفلاتر.',
+    }
+
+
+def _handle_purchases_vendor_summary(user, rf, ctx):
+    from contacts.models import Contact
+    from purchases.models import PurchaseOrder, PurchaseReturnOrder
+    from treasury.models import VendorAccount, VendorPayment
+
+    start_d, end_d = rf['start_date'], rf['end_date']
+    zero = Decimal('0.00')
+
+    po_qs = get_scoped_queryset(
+        PurchaseOrder.objects.filter(
+            status__in=['picked', 'settled'],
+            order_date__gte=start_d,
+            order_date__lte=end_d,
+        ),
+        user,
+        'purchaseorder',
+    )
+    pr_qs = get_scoped_queryset(
+        PurchaseReturnOrder.objects.filter(
+            status__in=['delivered', 'settled', 'approved'],
+            order_date__gte=start_d,
+            order_date__lte=end_d,
+        ),
+        user,
+        'purchasereturnorder',
+    )
+    vp_qs = get_scoped_queryset(
+        VendorPayment.objects.filter(
+            is_reversed=False,
+            status='cleared',
+            payment_date__gte=start_d,
+            payment_date__lte=end_d,
+        ),
+        user,
+        'vendorpayment',
+    )
+
+    if rf.get('unauthorized_filter'):
+        po_qs = po_qs.none()
+        pr_qs = pr_qs.none()
+        vp_qs = vp_qs.none()
+    else:
+        po_qs = _apply_contact_filters(po_qs, rf, prefix='supplier__', active_groups=rf.get('active_groups')).distinct()
+        pr_qs = _apply_contact_filters(pr_qs, rf, prefix='supplier__', active_groups=rf.get('active_groups')).distinct()
+        vp_qs = _apply_contact_filters(vp_qs, rf, prefix='supplier__', active_groups=rf.get('active_groups')).distinct()
+
+    po_by_supp = {
+        r['supplier_id']: {'cnt': int(r['cnt'] or 0), 'total': r['total'] or zero}
+        for r in PurchaseOrder.objects.filter(id__in=po_qs.values('id')).values('supplier_id').annotate(
+            cnt=Count('id'), total=Sum('grand_total')
+        )
+    }
+    pr_by_supp = {
+        r['supplier_id']: (r['total'] or zero)
+        for r in PurchaseReturnOrder.objects.filter(id__in=pr_qs.values('id')).values('supplier_id').annotate(
+            total=Sum('grand_total')
+        )
+    }
+    vp_by_supp = {
+        r['supplier_id']: (r['total'] or zero)
+        for r in VendorPayment.objects.filter(id__in=vp_qs.values('id')).values('supplier_id').annotate(
+            total=Sum('amount')
+        )
+    }
+
+    supp_ids = list({*po_by_supp.keys(), *pr_by_supp.keys(), *vp_by_supp.keys()})
+    supp_map = {c.id: c.name for c in Contact.objects.filter(id__in=supp_ids).only('id', 'name')}
+    bal_map = {
+        va.supplier_id: (va.current_balance or zero)
+        for va in VendorAccount.objects.filter(supplier_id__in=supp_ids).only('supplier_id', 'current_balance')
+    }
+
+    rows = []
+    tot_po_cnt = 0
+    tot_gross = zero
+    tot_ret = zero
+    tot_net = zero
+    tot_paid = zero
+    tot_rem = zero
+    for sid in supp_ids:
+        po_m = po_by_supp.get(sid, {'cnt': 0, 'total': zero})
+        ret_v = pr_by_supp.get(sid, zero)
+        net_v = po_m['total'] - ret_v
+        paid_v = vp_by_supp.get(sid, zero)
+        rem_v = bal_map.get(sid, zero)
+        tot_po_cnt += po_m['cnt']
+        tot_gross += po_m['total']
+        tot_ret += ret_v
+        tot_net += net_v
+        tot_paid += paid_v
+        tot_rem += rem_v
+        rows.append({
+            'supplier_name': supp_map.get(sid, f"مورد #{sid}"),
+            'po_count': po_m['cnt'],
+            'gross_purchases': float(po_m['total']),
+            'returns_total': float(ret_v),
+            'net_spend': float(net_v),
+            'payments_total': float(paid_v),
+            'remaining_balance': float(rem_v),
+        })
+    rows.sort(key=lambda r: (-r['net_spend'], r['supplier_name']))
+
+    return {
+        'key': 'purchases_vendor_summary',
+        'sheet_title': 'ملخص المشتريات والموردين',
+        'kind': 'table',
+        'title': f"ملخص المشتريات ومدفوعات الموردين (صافي المشتريات: {tot_net:,.2f} {_curr()})",
+        'columns': [
+            {'header': 'المورد', 'key': 'supplier_name', 'width': 28, 'align': 'right'},
+            {'header': 'عدد الأوامر', 'key': 'po_count', 'width': 13, 'align': 'center', 'format': '#,##0'},
+            {'header': f'إجمالي المشتريات ({_curr()})', 'key': 'gross_purchases', 'width': 18, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'المرتجعات ({_curr()})', 'key': 'returns_total', 'width': 16, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'صافي المشتريات ({_curr()})', 'key': 'net_spend', 'width': 18, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'المدفوعات ({_curr()})', 'key': 'payments_total', 'width': 17, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'الرصيد المتبقي ({_curr()})', 'key': 'remaining_balance', 'width': 18, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+        ],
+        'rows': rows,
+        'summary_row': {
+            'supplier_name': f"الإجمالي ({len(rows)} مورد)",
+            'po_count': tot_po_cnt,
+            'gross_purchases': float(tot_gross),
+            'returns_total': float(tot_ret),
+            'net_spend': float(tot_net),
+            'payments_total': float(tot_paid),
+            'remaining_balance': float(tot_rem),
+        } if rows else None,
+        'empty_message': 'لا توجد مشتريات أو مدفوعات موردين خلال الفترة المحددة.',
+    }
+
+
+def _handle_hr_attendance_payroll_summary(user, rf, ctx):
+    from hr.models import AttendanceRecord, Employee, LeaveRequest, PayrollEntry
+
+    start_d, end_d = rf['start_date'], rf['end_date']
+    zero = Decimal('0.00')
+
+    emp_qs = get_scoped_queryset(
+        Employee.objects.select_related('department', 'assigned_branch'),
+        user,
+        'employee',
+    )
+    if rf.get('unauthorized_filter'):
+        emp_qs = emp_qs.none()
+    employees = list(emp_qs)
+    emp_ids = [e.id for e in employees]
+
+    att_by_emp = {}
+    leave_days_by_emp = {}
+    payroll_by_emp = {}
+
+    if emp_ids:
+        for row in AttendanceRecord.objects.filter(
+            employee_id__in=emp_ids, work_date__gte=start_d, work_date__lte=end_d
+        ).values('employee_id').annotate(
+            total_rec=Count('id'),
+            present_cnt=Count('id', filter=Q(status__in=['present', 'late', 'partial'])),
+            late_cnt=Count('id', filter=Q(status='late')),
+            absent_cnt=Count('id', filter=Q(status='absent')),
+        ):
+            att_by_emp[row['employee_id']] = row
+
+        for lr in LeaveRequest.objects.filter(
+            employee_id__in=emp_ids,
+            status='approved',
+            start_date__lte=end_d,
+            end_date__gte=start_d,
+        ).only('employee_id', 'start_date', 'end_date', 'days_count'):
+            overlap_start = max(lr.start_date, start_d)
+            overlap_end = min(lr.end_date, end_d)
+            days = Decimal(str(max(0, (overlap_end - overlap_start).days + 1)))
+            leave_days_by_emp[lr.employee_id] = leave_days_by_emp.get(lr.employee_id, zero) + days
+
+        for row in PayrollEntry.objects.filter(
+            employee_id__in=emp_ids,
+            payroll_run__period_start__lte=end_d,
+            payroll_run__period_end__gte=start_d,
+        ).exclude(payroll_run__status='cancelled').values('employee_id').annotate(
+            gross=Sum('gross_earnings'),
+            net=Sum('net_salary'),
+        ):
+            payroll_by_emp[row['employee_id']] = {
+                'gross': row['gross'] or zero,
+                'net': row['net'] or zero,
+            }
+
+    def _aggregate_hr_group(g_key, g_title, key_fn):
+        buckets = {}
+        for emp in employees:
+            bk_id, bk_name = key_fn(emp)
+            b = buckets.setdefault(bk_id, {
+                'group_name': bk_name,
+                'employees_count': 0,
+                'total_rec': 0,
+                'present_cnt': 0,
+                'late_count': 0,
+                'absent_count': 0,
+                'approved_leave_days': zero,
+                'gross_payroll': zero,
+                'net_payroll': zero,
+            })
+            b['employees_count'] += 1
+            a = att_by_emp.get(emp.id)
+            if a:
+                b['total_rec'] += int(a['total_rec'] or 0)
+                b['present_cnt'] += int(a['present_cnt'] or 0)
+                b['late_count'] += int(a['late_cnt'] or 0)
+                b['absent_count'] += int(a['absent_cnt'] or 0)
+            b['approved_leave_days'] += leave_days_by_emp.get(emp.id, zero)
+            p = payroll_by_emp.get(emp.id)
+            if p:
+                b['gross_payroll'] += p['gross']
+                b['net_payroll'] += p['net']
+
+        rows = []
+        tot_emp = 0
+        tot_rec = 0
+        tot_pres = 0
+        tot_late = 0
+        tot_abs = 0
+        tot_leave = zero
+        tot_gross = zero
+        tot_net = zero
+        for b in buckets.values():
+            att_rate = safe_div(b['present_cnt'] * 100.0, b['total_rec'], 1) if b['total_rec'] > 0 else 0.0
+            tot_emp += b['employees_count']
+            tot_rec += b['total_rec']
+            tot_pres += b['present_cnt']
+            tot_late += b['late_count']
+            tot_abs += b['absent_count']
+            tot_leave += b['approved_leave_days']
+            tot_gross += b['gross_payroll']
+            tot_net += b['net_payroll']
+            rows.append({
+                'group_name': b['group_name'],
+                'employees_count': b['employees_count'],
+                'attendance_rate_pct': att_rate,
+                'late_count': b['late_count'],
+                'absent_count': b['absent_count'],
+                'approved_leave_days': float(b['approved_leave_days']),
+                'gross_payroll': float(b['gross_payroll']),
+                'net_payroll': float(b['net_payroll']),
+            })
+        rows.sort(key=lambda r: (-r['net_payroll'], r['group_name']))
+        return {
+            'key': g_key,
+            'title': g_title,
+            'count': len(rows),
+            'rows': rows,
+            'summary_row': {
+                'group_name': f"الإجمالي ({len(rows)})",
+                'employees_count': tot_emp,
+                'attendance_rate_pct': safe_div(tot_pres * 100.0, tot_rec, 1) if tot_rec > 0 else 0.0,
+                'late_count': tot_late,
+                'absent_count': tot_abs,
+                'approved_leave_days': float(tot_leave),
+                'gross_payroll': float(tot_gross),
+                'net_payroll': float(tot_net),
+            } if rows else None,
+        }
+
+    groups = [
+        _aggregate_hr_group(
+            'by_department',
+            'ملخص الحضور والرواتب حسب القسم',
+            lambda e: (e.department_id or 0, e.department.name if e.department else 'بدون قسم'),
+        ),
+        _aggregate_hr_group(
+            'by_branch',
+            'ملخص الحضور والرواتب حسب الفرع',
+            lambda e: (e.assigned_branch_id or 0, e.assigned_branch.name if e.assigned_branch else 'بدون فرع'),
+        ),
+    ]
+
+    return {
+        'key': 'hr_attendance_payroll_summary',
+        'sheet_title': 'الحضور والرواتب HR',
+        'kind': 'grouped_table',
+        'title': 'ملخص الحضور والإجازات وتكلفة الرواتب (حسب القسم والفرع)',
+        'columns': [
+            {'header': 'القسم / الفرع', 'key': 'group_name', 'width': 26, 'align': 'right'},
+            {'header': 'الموظفون', 'key': 'employees_count', 'width': 12, 'align': 'center', 'format': '#,##0'},
+            {'header': 'نسبة الحضور %', 'key': 'attendance_rate_pct', 'width': 15, 'align': 'center', 'format': '0.0"%"', 'pdf_format': 'percent'},
+            {'header': 'تأخير', 'key': 'late_count', 'width': 11, 'align': 'center', 'format': '#,##0'},
+            {'header': 'غياب', 'key': 'absent_count', 'width': 11, 'align': 'center', 'format': '#,##0'},
+            {'header': 'أيام الإجازات', 'key': 'approved_leave_days', 'width': 14, 'align': 'center', 'format': '#,##0.0'},
+            {'header': f'إجمالي الرواتب ({_curr()})', 'key': 'gross_payroll', 'width': 18, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+            {'header': f'صافي الرواتب ({_curr()})', 'key': 'net_payroll', 'width': 18, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
+        ],
+        'groups': groups,
+        'empty_message': 'لا توجد بيانات موظفين أو حضور أو رواتب خلال الفترة المحددة.',
+    }
+
+
+# ==============================================================================
 # AUTHORITATIVE SECTION REGISTRY
 # ==============================================================================
 
@@ -918,6 +1779,7 @@ SECTION_REGISTRY = [
         'category': 'profile',
         'category_label': 'بيانات الحساب',
         'icon': 'badge',
+        'required_modules': ('contacts',),
         'required_any_perms': ('contacts:contacts/view', 'performance:overview/view', 'activities:visits/view', 'reports:hub/view'),
         'handler': _handle_customer_profile,
     },
@@ -927,6 +1789,7 @@ SECTION_REGISTRY = [
         'category': 'field',
         'category_label': 'الأداء الميداني والزيارات',
         'icon': 'speed',
+        'required_modules': ('activities',),
         'required_any_perms': VISIT_SECTION_PERMS,
         'handler': _handle_visit_kpis,
     },
@@ -936,6 +1799,7 @@ SECTION_REGISTRY = [
         'category': 'field',
         'category_label': 'الأداء الميداني والزيارات',
         'icon': 'event_available',
+        'required_modules': ('activities',),
         'required_any_perms': VISIT_SECTION_PERMS,
         'handler': _handle_planned_vs_unplanned,
     },
@@ -945,6 +1809,7 @@ SECTION_REGISTRY = [
         'category': 'field',
         'category_label': 'الأداء الميداني والزيارات',
         'icon': 'workspaces',
+        'required_modules': ('activities',),
         'required_any_perms': VISIT_SECTION_PERMS,
         'handler': _handle_account_groups,
     },
@@ -954,6 +1819,7 @@ SECTION_REGISTRY = [
         'category': 'field',
         'category_label': 'الأداء الميداني والزيارات',
         'icon': 'calendar_view_day',
+        'required_modules': ('activities',),
         'required_any_perms': VISIT_SECTION_PERMS,
         'handler': _handle_daily_activity,
     },
@@ -963,6 +1829,7 @@ SECTION_REGISTRY = [
         'category': 'field',
         'category_label': 'الأداء الميداني والزيارات',
         'icon': 'fact_check',
+        'required_modules': ('activities',),
         'required_any_perms': VISIT_SECTION_PERMS,
         'handler': _handle_coverage_list,
     },
@@ -972,6 +1839,7 @@ SECTION_REGISTRY = [
         'category': 'field',
         'category_label': 'الأداء الميداني والزيارات',
         'icon': 'history',
+        'required_modules': ('activities',),
         'required_any_perms': VISIT_SECTION_PERMS,
         'handler': _handle_visit_history,
     },
@@ -981,6 +1849,7 @@ SECTION_REGISTRY = [
         'category': 'field',
         'category_label': 'الأداء الميداني والزيارات',
         'icon': 'cancel',
+        'required_modules': ('activities',),
         'required_any_perms': VISIT_SECTION_PERMS,
         'handler': _handle_unsuccessful_visits,
     },
@@ -990,6 +1859,7 @@ SECTION_REGISTRY = [
         'category': 'field',
         'category_label': 'الأداء الميداني والزيارات',
         'icon': 'medical_services',
+        'required_modules': ('activities', 'catalog'),
         'required_any_perms': VISIT_SECTION_PERMS,
         'handler': _handle_top_detailed_products,
     },
@@ -999,6 +1869,7 @@ SECTION_REGISTRY = [
         'category': 'financial',
         'category_label': 'البيانات المالية والمبيعات',
         'icon': 'shopping_bag',
+        'required_modules': ('sales',),
         'required_any_perms': ('sales:orders/list',),
         'handler': _handle_sales_and_returns,
     },
@@ -1008,6 +1879,7 @@ SECTION_REGISTRY = [
         'category': 'financial',
         'category_label': 'البيانات المالية والمبيعات',
         'icon': 'payments',
+        'required_modules': ('sales',),
         'required_any_perms': ('sales:collections/list',),
         'handler': _handle_collections_summary,
     },
@@ -1017,6 +1889,7 @@ SECTION_REGISTRY = [
         'category': 'financial',
         'category_label': 'البيانات المالية والمبيعات',
         'icon': 'account_balance',
+        'required_modules': ('sales',),
         'required_any_perms': ('sales:customers/accounting',),
         'handler': _handle_account_balance,
     },
@@ -1026,13 +1899,79 @@ SECTION_REGISTRY = [
         'category': 'financial',
         'category_label': 'البيانات المالية والمبيعات',
         'icon': 'credit_score',
+        'required_modules': ('sales',),
         'required_any_perms': ('sales:customers/accounting',),
         'handler': _handle_credit_info,
+    },
+    {
+        'key': 'inventory_valuation_and_lots',
+        'label': 'تقييم المخزون والتشغيلات والصلاحية',
+        'category': 'commercial',
+        'category_label': 'التقارير التجارية والموارد',
+        'icon': 'inventory_2',
+        'required_modules': ('inventory',),
+        'required_any_perms': ('inventory:stocks/view',),
+        'handler': _handle_inventory_valuation_and_lots,
+    },
+    {
+        'key': 'sales_margin_breakdown',
+        'label': 'تحليل المبيعات وتكلفة البضاعة ومجمل الربح',
+        'category': 'commercial',
+        'category_label': 'التقارير التجارية والموارد',
+        'icon': 'trending_up',
+        'required_modules': ('sales', 'inventory'),
+        'required_any_perms': ('sales:orders/list',),
+        'handler': _handle_sales_margin_breakdown,
+    },
+    {
+        'key': 'ar_ap_aging_buckets',
+        'label': 'تحليل أعمار الديون والمستحقات (AR/AP)',
+        'category': 'commercial',
+        'category_label': 'التقارير التجارية والموارد',
+        'icon': 'hourglass_bottom',
+        'any_required_modules': ('sales', 'treasury', 'purchases'),
+        'required_any_perms': ('sales:customers/accounting', 'treasury:vendors/accounting'),
+        'handler': _handle_ar_ap_aging_buckets,
+    },
+    {
+        'key': 'purchases_vendor_summary',
+        'label': 'ملخص المشتريات ومدفوعات الموردين',
+        'category': 'commercial',
+        'category_label': 'التقارير التجارية والموارد',
+        'icon': 'local_shipping',
+        'required_modules': ('purchases', 'treasury'),
+        'required_any_perms': ('purchases:orders/list', 'treasury:payments/list'),
+        'handler': _handle_purchases_vendor_summary,
+    },
+    {
+        'key': 'hr_attendance_payroll_summary',
+        'label': 'ملخص الحضور والإجازات وتكلفة الرواتب',
+        'category': 'commercial',
+        'category_label': 'التقارير التجارية والموارد',
+        'icon': 'groups',
+        'required_modules': ('hr',),
+        'required_any_perms': ('hr:attendance/list', 'hr:payroll/view', 'hr:employees/list'),
+        'handler': _handle_hr_attendance_payroll_summary,
     },
 ]
 
 SECTION_MAP = {s['key']: s for s in SECTION_REGISTRY}
 VALID_SECTION_KEYS = frozenset(SECTION_MAP.keys())
+
+
+def is_section_module_enabled(section_key):
+    """Return True iff the commercial module(s) required by `section_key` are enabled."""
+    from master_data.module_registry import is_module_enabled
+    meta = SECTION_MAP.get(section_key)
+    if not meta:
+        return False
+    req_all = meta.get('required_modules') or ()
+    if req_all and not all(is_module_enabled(m) for m in req_all):
+        return False
+    req_any = meta.get('any_required_modules') or ()
+    if req_any and not any(is_module_enabled(m) for m in req_any):
+        return False
+    return True
 
 
 def normalize_enabled_sections(raw_sections):
@@ -1053,11 +1992,11 @@ def normalize_enabled_sections(raw_sections):
 
 def execute_section(section_key, user, rf, ctx):
     """
-    Execute an allowlisted section handler while strictly enforcing its independent
-    module permissions. Never exposes restricted data on HTML, PDF, or Excel.
+    Execute an allowlisted section handler while strictly enforcing module entitlements
+    and independent module permissions. Never exposes restricted data on HTML, PDF, or Excel.
     """
     meta = SECTION_MAP.get(section_key)
-    if not meta:
+    if not meta or not is_section_module_enabled(section_key):
         return None
     if not _user_has_any_perm(user, meta.get('required_any_perms')):
         return _restricted_section(meta)

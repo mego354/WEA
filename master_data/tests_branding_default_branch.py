@@ -84,7 +84,7 @@ class BrandingDefaultBranchTests(TestCase):
     def _base_branding_payload(self, **overrides):
         profile = SettingsService.get_company_profile()
         data = {
-            'company_name': profile.company_name or 'WEA Pharma',
+            'company_name': profile.company_name or 'Commercial ERP',
             'address': 'عنوان الفاتورة القانوني الأصلي',
             'phone': '01000000000',
             'email': 'info@wea.local',

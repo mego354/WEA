@@ -82,6 +82,7 @@ Thumbs.db
 scratch/
 migration/
 backups/
+demo_workspace/
 db.sqlite3
 *.sqlite3
 *.sqlite3-backup

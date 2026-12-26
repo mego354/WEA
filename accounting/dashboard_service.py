@@ -1,5 +1,5 @@
 """
-Unified 7-Source Financial Dashboard Service for WEA Pharma ERP (`/finance/dashboard/`).
+Unified 7-Source Financial Dashboard Service for Commercial ERP/CRM (`/finance/dashboard/`).
 
 Strict Accounting Classification (Zero Double-Counting):
 1. Actual Cash Inflows:

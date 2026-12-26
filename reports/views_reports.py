@@ -1,5 +1,5 @@
 """
-Views for the redesigned WEA Pharma ERP Reports System & Global Reports Settings.
+Views for the redesigned Commercial ERP/CRM Reports System & Global Reports Settings.
 
 - `/reports/` (`reports_hub`): Shortcut gallery of active global `ReportDefinition`s.
 - `/reports/<slug>/` (`report_detail`): Dynamic scoped report runner.
@@ -44,24 +44,13 @@ def reports_hub(request):
     """
     Display active global report shortcuts (built-in + admin-created custom reports).
     """
-    from master_data.module_registry import is_module_enabled
-    visit_sec_keys = {
-        'visit_kpis', 'planned_vs_unplanned', 'account_groups', 'daily_activity',
-        'coverage_list', 'visit_history', 'unsuccessful_visits', 'top_detailed_products',
-    }
-    sales_sec_keys = {'sales_and_returns', 'collections_summary', 'account_balance', 'credit_info'}
+    from reports.section_registry import is_section_module_enabled
 
     def _report_has_enabled_section(rdef):
         secs = list(rdef.enabled_sections or [])
         if not secs:
             return True
-        for sk in secs:
-            if sk in visit_sec_keys and not is_module_enabled('activities'):
-                continue
-            if sk in sales_sec_keys and not is_module_enabled('sales'):
-                continue
-            return True
-        return False
+        return any(is_section_module_enabled(sk) for sk in secs)
 
     active_defs = [
         r for r in ReportDefinition.objects.filter(is_active=True).order_by('display_order', 'id')

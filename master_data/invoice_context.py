@@ -1,5 +1,5 @@
 """
-Canonical Invoice Context Builder for all 4 WEA Pharma ERP document types:
+Canonical Invoice Context Builder for all 4 Commercial ERP/CRM document types:
 1. SalesOrder
 2. SalesReturnOrder
 3. PurchaseOrder

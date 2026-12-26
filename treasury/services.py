@@ -1846,7 +1846,20 @@ class VaultService:
         from accounts.models import User
 
         name = data.get('name', '').strip()
-        vault_type = data.get('vault_type', 'cash')
+        vault_type = (data.get('vault_type') or 'cash').strip().lower()
+        valid_types = {k for k, _ in Vault.VAULT_TYPES}
+        if vault_type not in valid_types:
+            raise ValidationError("نوع الخزنة غير صالح.")
+        bank_name = (data.get('bank_name') or '').strip()[:100]
+        account_number = (data.get('account_number') or '').strip()[:80]
+        iban = (data.get('iban') or '').strip()[:50]
+        gl_account = None
+        gl_account_id = data.get('gl_account')
+        if gl_account_id:
+            from accounting.models import Account
+            gl_account = Account.objects.filter(pk=gl_account_id, is_active=True).first()
+            if gl_account is None:
+                raise ValidationError("الحساب المحاسبي المحدد غير موجود أو معطل.")
         is_rep_vault = data.get('is_rep_vault') in [True, 'on', 'true', 'True', '1', 1]
         is_active = data.get('is_active') in [True, 'on', 'true', 'True', '1', 1] if 'is_active' in data else True
         initial_balance_raw = (data.get('initial_balance') or data.get('current_balance') or '0.00')
@@ -1877,6 +1890,10 @@ class VaultService:
         vault = Vault.objects.create(
             name=name,
             vault_type=vault_type,
+            bank_name=bank_name,
+            account_number=account_number,
+            iban=iban,
+            gl_account=gl_account,
             assigned_user=assigned_user,
             area=area,
             is_rep_vault=is_rep_vault,
@@ -1918,6 +1935,10 @@ class VaultService:
                 'name': vault.name,
                 'serial_num': vault.serial_num,
                 'vault_type': vault.vault_type,
+                'bank_name': vault.bank_name,
+                'account_number': vault.account_number,
+                'iban': vault.iban,
+                'gl_account': vault.gl_account.code if vault.gl_account else None,
                 'is_rep_vault': vault.is_rep_vault,
                 'is_active': vault.is_active,
                 'initial_balance': str(init_bal),
@@ -1935,7 +1956,23 @@ class VaultService:
         from accounts.models import User
 
         name = data.get('name', '').strip()
-        vault_type = data.get('vault_type', vault.vault_type)
+        vault_type = (data.get('vault_type') or vault.vault_type).strip().lower()
+        valid_types = {k for k, _ in Vault.VAULT_TYPES}
+        if vault_type not in valid_types:
+            raise ValidationError("نوع الخزنة غير صالح.")
+        bank_name = (data.get('bank_name') if 'bank_name' in data else vault.bank_name or '').strip()[:100]
+        account_number = (data.get('account_number') if 'account_number' in data else vault.account_number or '').strip()[:80]
+        iban = (data.get('iban') if 'iban' in data else vault.iban or '').strip()[:50]
+        if 'gl_account' in data:
+            gl_account = None
+            gl_account_id = data.get('gl_account')
+            if gl_account_id:
+                from accounting.models import Account
+                gl_account = Account.objects.filter(pk=gl_account_id, is_active=True).first()
+                if gl_account is None:
+                    raise ValidationError("الحساب المحاسبي المحدد غير موجود أو معطل.")
+        else:
+            gl_account = vault.gl_account
         is_rep_vault = data.get('is_rep_vault') in [True, 'on', 'true', 'True', '1', 1]
         is_active = data.get('is_active') in [True, 'on', 'true', 'True', '1', 1] if 'is_active' in data else True
 
@@ -1958,6 +1995,10 @@ class VaultService:
         prev_values = {
             'name': vault.name,
             'vault_type': vault.vault_type,
+            'bank_name': vault.bank_name,
+            'account_number': vault.account_number,
+            'iban': vault.iban,
+            'gl_account': vault.gl_account.code if vault.gl_account else None,
             'is_rep_vault': vault.is_rep_vault,
             'is_active': vault.is_active,
             'area': vault.area.name if vault.area else None,
@@ -1966,6 +2007,10 @@ class VaultService:
 
         vault.name = name
         vault.vault_type = vault_type
+        vault.bank_name = bank_name
+        vault.account_number = account_number
+        vault.iban = iban
+        vault.gl_account = gl_account
         vault.assigned_user = assigned_user
         vault.area = area
         vault.is_rep_vault = is_rep_vault
@@ -1975,6 +2020,10 @@ class VaultService:
         new_values = {
             'name': vault.name,
             'vault_type': vault.vault_type,
+            'bank_name': vault.bank_name,
+            'account_number': vault.account_number,
+            'iban': vault.iban,
+            'gl_account': vault.gl_account.code if vault.gl_account else None,
             'is_rep_vault': vault.is_rep_vault,
             'is_active': vault.is_active,
             'area': vault.area.name if vault.area else None,

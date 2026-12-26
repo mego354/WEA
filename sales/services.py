@@ -665,6 +665,44 @@ def validate_sales_customer_eligibility(customer, *, allow_existing_customer_id=
 class SalesOrderService:
 
     @classmethod
+    def _check_customer_credit_limit(cls, customer, order_delta: Decimal, sales_settings=None):
+        """
+        Enforces `SalesSettings.enforce_customer_credit_limit` ('off' | 'warn' | 'block')
+        against the customer's locked `CustomerAccount` balance + `order_delta`.
+        Returns an optional warning string in 'warn' mode, or raises ValidationError in 'block' mode.
+        """
+        from master_data.models import SalesSettings
+        cfg = sales_settings or SalesSettings.get_settings()
+        mode = str(getattr(cfg, 'enforce_customer_credit_limit', 'off') or 'off').strip().lower()
+        if mode not in ('warn', 'block'):
+            return None
+        delta = Decimal(str(order_delta or 0)).quantize(Decimal('0.01'))
+        if delta <= Decimal('0.00'):
+            return None
+
+        acc = CustomerAccount.get_or_create_for_customer(customer)
+        acc = CustomerAccount.objects.select_for_update().get(pk=acc.pk)
+        credit_limit = Decimal(str(acc.credit_limit or 0))
+        if credit_limit <= Decimal('0.00'):
+            credit_limit = Decimal(str(getattr(customer, 'credit_limit', 0) or 0))
+        if credit_limit <= Decimal('0.00'):
+            return None
+
+        current_bal = Decimal(str(acc.current_balance or 0))
+        projected = (current_bal + delta).quantize(Decimal('0.01'))
+        if projected <= credit_limit:
+            return None
+
+        msg = (
+            f"تجاوز الحد الائتماني للعميل '{customer.name}': "
+            f"الرصيد الحالي {current_bal:,.2f} {_curr()} + قيمة الأمر {delta:,.2f} {_curr()} "
+            f"= {projected:,.2f} {_curr()} يتجاوز الحد المعتمد ({credit_limit:,.2f} {_curr()})."
+        )
+        if mode == 'block':
+            raise ValidationError(msg)
+        return msg
+
+    @classmethod
     @transaction.atomic
     def create_order(cls, customer, source_warehouse, order_date, items_data, user, delivery_address=None, delivery_date=None, due_date=None, custom_discount_percentage=Decimal('0.00'), shipping_fees=Decimal('0.00'), notes='', validate_stock=True, custom_discount_amount=None, custom_discount_mode='percentage'):
         """
@@ -804,6 +842,10 @@ class SalesOrderService:
             )
 
         order.recalculate_totals(prefer_amount=(disc_mode == 'amount'))
+
+        credit_warning = cls._check_customer_credit_limit(customer, order.grand_total, sales_settings=sales_settings)
+        if credit_warning:
+            order._credit_limit_warning = credit_warning
 
         if not needs_approval:
             cls._post_order_stock_and_ledger(order, user)
@@ -1119,6 +1161,15 @@ class SalesOrderService:
 
         order.recalculate_totals(prefer_amount=(disc_mode == 'amount'))
 
+        credit_delta = (
+            (order.grand_total - old_grand_total)
+            if (was_invoiced and old_customer.id == customer.id)
+            else order.grand_total
+        )
+        credit_warning = cls._check_customer_credit_limit(customer, credit_delta)
+        if credit_warning:
+            order._credit_limit_warning = credit_warning
+
         # Decision 1: Validate new collectible total >= already collected amount
         if has_collections:
             total_paid = active_collections_qs.aggregate(s=Sum('amount'))['s'] or Decimal('0.00')
@@ -1134,6 +1185,23 @@ class SalesOrderService:
 
         # Apply net-delta stock / reservation reconciliation
         if was_stocked and old_wh:
+            from inventory.services import InventoryLotService
+
+            # 1. Restore previously deducted FEFO lot slices from existing memo before rebuilding
+            if order.memo:
+                old_memo_by_prod = {}
+                for mi in order.memo.items.all():
+                    old_memo_by_prod.setdefault(mi.product_id, []).append(mi)
+                for pid, mi_list in sorted(old_memo_by_prod.items()):
+                    old_st = stocks_map.get((old_wh.id, pid))
+                    if old_st is None:
+                        old_st = InventoryStock.objects.select_for_update().filter(
+                            warehouse_id=old_wh.id, product_id=pid
+                        ).first()
+                    if old_st is not None:
+                        InventoryLotService.restore_fefo_lots(old_st, mi_list)
+
+            # 2. Apply net-delta qty_on_hand changes (WAC untouched)
             delta_cogs = Decimal('0.00')
             for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
                 if delta == Decimal('0.00'):
@@ -1144,10 +1212,23 @@ class SalesOrderService:
                 st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand + delta)
                 st.save(update_fields=['qty_on_hand', 'updated_at'])
 
+            # 3. Re-allocate FEFO lots for updated order quantities on target source_warehouse
+            new_items_list = list(order.items.select_related('product'))
+            new_agg_qty = {}
+            new_prod_map = {}
+            for itm in new_items_list:
+                new_prod_map[itm.product_id] = itm.product
+                new_agg_qty[itm.product_id] = new_agg_qty.get(itm.product_id, Decimal('0.00')) + itm.quantity
+
+            new_lot_slices_by_prod = {}
+            for pid, req_q in sorted(new_agg_qty.items()):
+                st = stocks_map[(source_warehouse.id, pid)]
+                new_lot_slices_by_prod[pid] = InventoryLotService.allocate_fefo_lots(st, req_q)
+
             if old_order_date != order.order_date:
                 from accounting.erp_integration import ERPAccountingBridge
                 total_new_cogs = Decimal('0.00')
-                for itm in order.items.select_related('product'):
+                for itm in new_items_list:
                     st = stocks_map[(source_warehouse.id, itm.product_id)]
                     u_wac = st.product_cost if (st.product_cost and st.product_cost > 0) else itm.product.default_purchase_cost
                     total_new_cogs += itm.quantity * (u_wac or Decimal('0.00'))
@@ -1165,13 +1246,19 @@ class SalesOrderService:
                 order.memo.statement = f"صرف أمر بيع رقم {order.order_number} للعميل {customer.name}"
                 order.memo.save(update_fields=['warehouse', 'statement'])
                 order.memo.items.all().delete()
-                for itm in order.items.select_related('product'):
-                    InventoryMemoItem.objects.create(
-                        memo=order.memo,
-                        product=itm.product,
-                        quantity=itm.quantity,
-                        unit_cost=stocks_map[(source_warehouse.id, itm.product_id)].product_cost or itm.product.default_purchase_cost,
-                    )
+                for pid, slices in sorted(new_lot_slices_by_prod.items()):
+                    prod_obj = new_prod_map[pid]
+                    st = stocks_map[(source_warehouse.id, pid)]
+                    u_wac = (st.product_cost if (st.product_cost and st.product_cost > 0) else prod_obj.default_purchase_cost) or Decimal('0.00')
+                    for sl in slices:
+                        InventoryMemoItem.objects.create(
+                            memo=order.memo,
+                            product=prod_obj,
+                            quantity=sl['quantity'],
+                            unit_cost=u_wac,
+                            batch_number=sl['batch_number'],
+                            expiry_date=sl['expiry_date'],
+                        )
         elif was_reserved and old_wh:
             for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
                 if delta == Decimal('0.00'):
@@ -1350,7 +1437,7 @@ class SalesOrderService:
                 order.save(update_fields=['stock_posted', 'stock_posted_at'])
             return order.memo
 
-        from inventory.services import InventoryMemoService
+        from inventory.services import InventoryLotService, InventoryMemoService
         items_list = list(order.items.select_related('product'))
         agg_qty = {}
         prod_map = {}
@@ -1371,6 +1458,12 @@ class SalesOrderService:
                     f"({effective_avail:,.2f}) غير كافٍ للكمية المطلوبة ({total_qty:,.2f})."
                 )
 
+        # Allocate FEFO lots before creating memo (validates mandatory batch/expiry atomically)
+        allocated_by_prod = {}
+        for pid, total_qty in sorted(agg_qty.items()):
+            stock = stocks_map[(order.source_warehouse_id, pid)]
+            allocated_by_prod[pid] = InventoryLotService.allocate_fefo_lots(stock, total_qty)
+
         now_dt = timezone.now()
         memo_number = cls._next_unique_memo_number(f"MEMO-OUT-{order.serial_num}")
         memo = InventoryMemo.objects.create(
@@ -1383,20 +1476,20 @@ class SalesOrderService:
             notes=f"Generated from Sales Order #{order.order_number}",
             created_by=user,
         )
-        for item in items_list:
-            stock = stocks_map[(order.source_warehouse_id, item.product_id)]
-            unit_wac = stock.product_cost if (stock.product_cost and stock.product_cost > 0) else item.product.default_purchase_cost
-            InventoryMemoItem.objects.create(
-                memo=memo,
-                product=item.product,
-                quantity=item.quantity,
-                unit_cost=unit_wac or Decimal('0.00'),
-            )
         total_cogs = Decimal('0.00')
         for pid, total_qty in sorted(agg_qty.items()):
             stock = stocks_map[(order.source_warehouse_id, pid)]
-            unit_wac = stock.product_cost if (stock.product_cost and stock.product_cost > 0) else prod_map[pid].default_purchase_cost
-            total_cogs += total_qty * (unit_wac or Decimal('0.00'))
+            unit_wac = (stock.product_cost if (stock.product_cost and stock.product_cost > 0) else prod_map[pid].default_purchase_cost) or Decimal('0.00')
+            for sl in allocated_by_prod[pid]:
+                InventoryMemoItem.objects.create(
+                    memo=memo,
+                    product=prod_map[pid],
+                    quantity=sl['quantity'],
+                    unit_cost=unit_wac,
+                    batch_number=sl['batch_number'],
+                    expiry_date=sl['expiry_date'],
+                )
+            total_cogs += total_qty * unit_wac
             stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - total_qty)
             if release_reserved:
                 stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - total_qty)
@@ -1466,13 +1559,18 @@ class SalesOrderService:
         """
         if not order.stock_posted and not (order.memo_id and getattr(order.memo, 'status', '') == 'applied'):
             return
-        from inventory.services import InventoryMemoService
+        from inventory.services import InventoryLotService, InventoryMemoService
         items_list = list(order.items.select_related('product'))
         agg_qty = {}
         prod_map = {}
         for item in items_list:
             prod_map[item.product_id] = item.product
             agg_qty[item.product_id] = agg_qty.get(item.product_id, Decimal('0.00')) + item.quantity
+
+        memo_items_by_prod = {}
+        if order.memo_id:
+            for mi in order.memo.items.all():
+                memo_items_by_prod.setdefault(mi.product_id, []).append(mi)
 
         if agg_qty and order.source_warehouse_id:
             stocks_map = InventoryMemoService.lock_stocks_canonical(
@@ -1483,6 +1581,8 @@ class SalesOrderService:
                 stock = stocks_map[(order.source_warehouse_id, pid)]
                 stock.qty_on_hand += qty
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
+                if pid in memo_items_by_prod:
+                    InventoryLotService.restore_fefo_lots(stock, memo_items_by_prod[pid])
 
         if order.memo_id:
             memo = order.memo
@@ -1861,6 +1961,7 @@ class SalesOrderService:
             created_by=user
         )
 
+        from inventory.services import InventoryLotService
         total_cogs_del = Decimal('0.00')
         for item in order.items.select_related('product'):
             stock = InventoryStock.objects.select_for_update().get(
@@ -1869,12 +1970,16 @@ class SalesOrderService:
             )
             wac = (stock.product_cost if (stock.product_cost and stock.product_cost > 0) else item.product.default_purchase_cost) or Decimal('0.00')
             total_cogs_del += item.quantity * wac
-            InventoryMemoItem.objects.create(
-                memo=memo,
-                product=item.product,
-                quantity=item.quantity,
-                unit_cost=wac
-            )
+            slices = InventoryLotService.allocate_fefo_lots(stock, item.quantity)
+            for sl in slices:
+                InventoryMemoItem.objects.create(
+                    memo=memo,
+                    product=item.product,
+                    quantity=sl['quantity'],
+                    unit_cost=wac,
+                    batch_number=sl['batch_number'],
+                    expiry_date=sl['expiry_date'],
+                )
             stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - item.quantity)
             stock.qty_reserved = max(Decimal('0.00'), stock.qty_reserved - item.quantity)
             stock.save(update_fields=['qty_on_hand', 'qty_reserved'])
@@ -2032,8 +2137,14 @@ class SalesOrderService:
         was_stocked = bool(order.memo_id) or order.status in ('delivered', 'invoiced') or order.stock_posted
         was_invoiced = order.status == 'invoiced' or order.financial_posted
 
-        # 1. Restore stock ONLY if stock was actually deducted
+        # 1. Restore stock & allocated FEFO lots ONLY if stock was actually deducted
         if was_stocked and order.source_warehouse:
+            from inventory.services import InventoryLotService
+            memo_items_by_prod = {}
+            if order.memo_id:
+                for mi in order.memo.items.all():
+                    memo_items_by_prod.setdefault(mi.product_id, []).append(mi)
+            restored_pids = set()
             for item in order.items.select_related('product'):
                 stock, _ = InventoryStock.objects.select_for_update().get_or_create(
                     warehouse=order.source_warehouse,
@@ -2042,6 +2153,9 @@ class SalesOrderService:
                 )
                 stock.qty_on_hand += item.quantity
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
+                if item.product_id in memo_items_by_prod and item.product_id not in restored_pids:
+                    InventoryLotService.restore_fefo_lots(stock, memo_items_by_prod[item.product_id])
+                    restored_pids.add(item.product_id)
 
         # 2. Revert Customer Account balance ONLY if invoiced (exact token match avoids SO-1 vs SO-10 collisions)
         account_to_sync = None
@@ -2156,7 +2270,7 @@ class CollectionService:
         account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
         new_balance = account.current_balance - amount
 
-        actual_date = collection_date or timezone.now().date()
+        actual_date = _coerce_local_date(collection_date)
         collection = Collection.objects.create(
             customer=customer,
             vault=vault,
@@ -3167,7 +3281,7 @@ class SalesReturnOrderService:
                 locked_order.save(update_fields=['stock_posted', 'stock_posted_at'])
             return locked_order.memo
 
-        from inventory.services import InventoryMemoService
+        from inventory.services import InventoryLotService, InventoryMemoService
         now_dt = timezone.now()
         items_list = list(locked_order.items.select_related('product'))
         resalable_pairs = set()
@@ -3189,6 +3303,7 @@ class SalesReturnOrderService:
             notes=f"Generated from Sales Return #{locked_order.order_number}",
             created_by=user,
         )
+        parent_memo = getattr(locked_order.sales_order, 'memo', None) if locked_order.sales_order_id else None
         resalable_cogs = Decimal('0.00')
         damaged_cogs = Decimal('0.00')
         for item in items_list:
@@ -3196,31 +3311,58 @@ class SalesReturnOrderService:
             if st is None:
                 st = InventoryStock.objects.filter(warehouse=locked_order.target_warehouse, product=item.product).first()
             wac = (st.product_cost if (st and st.product_cost and st.product_cost > 0) else item.product.default_purchase_cost) or Decimal('0.00')
-            InventoryMemoItem.objects.create(
-                memo=memo,
-                product=item.product,
-                quantity=item.quantity,
-                unit_cost=wac,
-                batch_number=item.batch_number,
-                expiry_date=item.expiry_date,
-            )
             if item.condition == 'resalable':
                 resalable_cogs += item.quantity * wac
                 stock = stocks_map[(locked_order.target_warehouse_id, item.product_id)]
                 stock.qty_on_hand += item.quantity
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
                 if item.batch_number or item.expiry_date:
-                    lot, _ = InventoryLot.objects.select_for_update().get_or_create(
-                        stock=stock,
-                        batch_number=item.batch_number or 'DEFAULT',
-                        defaults={'quantity': Decimal('0.00'), 'expiry_date': item.expiry_date},
+                    InventoryLotService.restore_fefo_lots(
+                        stock,
+                        [{'batch_number': item.batch_number or 'DEFAULT', 'expiry_date': item.expiry_date, 'quantity': item.quantity}],
                     )
-                    lot.quantity += item.quantity
-                    if item.expiry_date and not lot.expiry_date:
-                        lot.expiry_date = item.expiry_date
-                    lot.save(update_fields=['quantity', 'expiry_date'])
+                    InventoryMemoItem.objects.create(
+                        memo=memo,
+                        product=item.product,
+                        quantity=item.quantity,
+                        unit_cost=wac,
+                        batch_number=item.batch_number,
+                        expiry_date=item.expiry_date,
+                    )
+                else:
+                    restored_slices = InventoryLotService.restore_lots_from_parent_memo(
+                        stock, parent_memo, item.product_id, item.quantity
+                    )
+                    if restored_slices:
+                        restored_qty = sum((s['quantity'] for s in restored_slices), Decimal('0.00'))
+                        for sl in restored_slices:
+                            InventoryMemoItem.objects.create(
+                                memo=memo,
+                                product=item.product,
+                                quantity=sl['quantity'],
+                                unit_cost=wac,
+                                batch_number=sl['batch_number'],
+                                expiry_date=sl['expiry_date'],
+                            )
+                        rem_unbatched = (item.quantity - restored_qty).quantize(Decimal('0.01'))
+                        if rem_unbatched > Decimal('0.00'):
+                            InventoryMemoItem.objects.create(
+                                memo=memo, product=item.product, quantity=rem_unbatched, unit_cost=wac
+                            )
+                    else:
+                        InventoryMemoItem.objects.create(
+                            memo=memo, product=item.product, quantity=item.quantity, unit_cost=wac
+                        )
             else:
                 damaged_cogs += item.quantity * wac
+                InventoryMemoItem.objects.create(
+                    memo=memo,
+                    product=item.product,
+                    quantity=item.quantity,
+                    unit_cost=wac,
+                    batch_number=item.batch_number,
+                    expiry_date=item.expiry_date,
+                )
 
         locked_order.memo = memo
         locked_order.stocked_at = now_dt

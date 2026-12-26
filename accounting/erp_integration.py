@@ -1,5 +1,5 @@
 """
-Automated Double-Entry General Ledger Integration Bridge for WEA Pharma ERP.
+Automated Double-Entry General Ledger Integration Bridge for Commercial ERP/CRM.
 
 Called inside the same @transaction.atomic() blocks as existing operational subledger mutations
 in sales, purchases, treasury, and inventory (manual standalone memos only).
@@ -673,7 +673,7 @@ class ERPAccountingBridge:
             # Manual cash deposits/withdrawals are balance-sheet Owner Current / Drawings (3400),
             # NEVER P&L revenue (4200) or operating expense (6800). Genuine other revenue uses
             # RevenueVoucher and genuine operating expenses use ExpenseVoucher.
-            contra = '3400'
+            contra = cfg.owner_drawings_account or '3400'
 
         if vtx.transaction_type == 'inflow':
             lines = [

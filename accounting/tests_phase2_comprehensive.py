@@ -162,10 +162,9 @@ class Phase2ComprehensiveVerificationTests(TestCase):
         c = Client()
         c.force_login(self.admin)
 
-        r_redir = c.get(reverse('accounting_statements'), {'tab': 'pnl', 'preset': 'this_quarter'})
-        self.assertEqual(r_redir.status_code, 302)
-        self.assertIn(reverse('accounting_dashboard'), r_redir['Location'])
-        self.assertIn('preset=quarter', r_redir['Location'])
+        r_stmt = c.get(reverse('accounting_statements'), {'tab': 'pnl'})
+        self.assertEqual(r_stmt.status_code, 200)
+        self.assertIn('pnl', r_stmt.context)
 
         r_dash = c.get(reverse('accounting_dashboard'))
         self.assertEqual(r_dash.status_code, 200)

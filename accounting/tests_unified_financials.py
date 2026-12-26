@@ -201,7 +201,6 @@ class UnifiedFinancialsDashboardTests(TestCase):
         ]:
             resp = c.get(url)
             self.assertEqual(resp.status_code, 200, f"Expected 200 for {url}, got {resp.status_code}")
-        # Legacy /finance/statements/ cleanly redirects (302) to the consolidated dashboard
+        # Restored /finance/statements/ returns HTTP 200 directly with GL statements
         r_stmt = c.get(reverse('accounting_statements'))
-        self.assertEqual(r_stmt.status_code, 302)
-        self.assertIn(reverse('accounting_dashboard'), r_stmt['Location'])
+        self.assertEqual(r_stmt.status_code, 200)

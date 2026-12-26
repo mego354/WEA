@@ -331,20 +331,20 @@ class Phase2FinanceStatementsTests(TestCase):
         self.assertEqual(pnl2['ytd']['expenses_by_code']['UNMAPPED'], Decimal('350.00'))
         self.assertEqual(pnl2['ytd']['total_expenses'], Decimal('2350.00'))
 
-        # Auto-post warning banner preserved in backend P&L service; web /finance/statements/ redirects to Consolidated Dashboard
+        # Auto-post warning banner rendered directly on restored /finance/statements/?tab=pnl
         self.assertFalse(pnl2['auto_post_operational_entries'])
         c = Client()
         c.force_login(self.admin)
         resp_html = c.get(reverse('accounting_statements'), {'tab': 'pnl', 'year': str(yr)})
-        self.assertEqual(resp_html.status_code, 302)
-        self.assertIn(reverse('accounting_dashboard'), resp_html['Location'])
+        self.assertEqual(resp_html.status_code, 200)
+        self.assertFalse(resp_html.context['pnl']['auto_post_operational_entries'])
 
-        # Consolidated Dashboard PDF & Excel exports succeed via redirect
-        r_pdf = c.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': str(yr), 'format': 'pdf'}, follow=True)
+        # Restored GL Statements PDF & Excel exports succeed directly (HTTP 200)
+        r_pdf = c.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': str(yr), 'format': 'pdf'})
         self.assertEqual(r_pdf.status_code, 200)
         self.assertTrue(r_pdf.content.startswith(b'%PDF'))
 
-        r_xls = c.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': str(yr), 'format': 'excel'}, follow=True)
+        r_xls = c.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': str(yr), 'format': 'excel'})
         self.assertEqual(r_xls.status_code, 200)
 
     def test_cash_flow_excludes_same_period_edited_and_reversed_pairs(self):

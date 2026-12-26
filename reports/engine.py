@@ -1,5 +1,5 @@
 """
-Centralized Report Execution Engine for WEA Pharma ERP.
+Centralized Report Execution Engine for Commercial ERP/CRM.
 
 Executes any active `ReportDefinition` (built-in or admin-created) through:
 1. Report definition validation (active state, allowlisted filters & sections).
@@ -128,7 +128,7 @@ def execute_report(request, report_def):
     ready = len(missing_filters) == 0
 
     if ready:
-        from master_data.module_registry import is_module_enabled
+        from reports.section_registry import is_section_module_enabled
         ctx = {
             'coverage_tab': coverage_tab,
             'selected_export_groups': selected_export_groups,
@@ -137,17 +137,8 @@ def execute_report(request, report_def):
             'visit_kpis', 'planned_vs_unplanned', 'account_groups', 'daily_activity',
             'coverage_list', 'visit_history', 'unsuccessful_visits', 'top_detailed_products',
         }
-        sales_sec_keys = {'sales_and_returns', 'collections_summary', 'account_balance', 'credit_info'}
         raw_enabled_list = list(report_def.enabled_sections or [])
-        enabled_list = []
-        for sk in raw_enabled_list:
-            if sk in visit_sec_keys and not is_module_enabled('activities'):
-                continue
-            if sk in sales_sec_keys and not is_module_enabled('sales'):
-                continue
-            if sk == 'top_detailed_products' and not is_module_enabled('catalog'):
-                continue
-            enabled_list.append(sk)
+        enabled_list = [sk for sk in raw_enabled_list if is_section_module_enabled(sk)]
         ctx['has_visit_sections'] = any(k in visit_sec_keys for k in enabled_list)
         for sec_key in enabled_list:
             if sec_key not in SECTION_MAP:

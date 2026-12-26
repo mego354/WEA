@@ -1,5 +1,5 @@
 /**
- * WEA Pharma ERP — Unified Compact Date Range Filter Controller (Option A)
+ * Commercial ERP/CRM — Unified Compact Date Range Filter Controller (Option A)
  * - Collapsible predefined date presets section (clean & mobile-friendly)
  * - Displays vertical "من تاريخ" / "إلى تاريخ" inputs ONLY when "فترة مخصصة" is active
  * - Never auto-submits unexpectedly inside filter drawers (opt-in via data-auto-submit="true")

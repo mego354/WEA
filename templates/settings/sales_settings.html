@@ -65,6 +65,26 @@
                 </div>
             </div>
 
+            <!-- Section 3: التحقق من الحد الائتماني للعملاء -->
+            <div>
+                <h2 class="text-sm font-bold text-slate-800 mb-3 flex items-center gap-2">
+                    <span class="material-symbols-outlined text-brand-500 text-lg">credit_score</span>
+                    <span>الحد الائتماني للعملاء</span>
+                </h2>
+                <div class="p-4 rounded-xl border border-slate-200/80 bg-slate-50/50 space-y-2">
+                    <label for="id_enforce_customer_credit_limit" class="block text-xs sm:text-sm font-bold text-slate-800">
+                        سياسة التحقق من الحد الائتماني عند إنشاء أو تعديل أمر البيع
+                    </label>
+                    <p class="text-[11px] text-slate-500">يُطبّق فقط على العملاء الذين لديهم حد ائتماني معتمد أكبر من صفر.</p>
+                    <select id="id_enforce_customer_credit_limit" name="enforce_customer_credit_limit"
+                            class="w-full px-4 py-2.5 bg-white border border-slate-300 rounded-xl text-xs sm:text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500">
+                        <option value="off" {% if settings.enforce_customer_credit_limit == 'off' %}selected{% endif %}>معطّل (لا يتم التحقق)</option>
+                        <option value="warn" {% if settings.enforce_customer_credit_limit == 'warn' %}selected{% endif %}>تحذير فقط دون منع</option>
+                        <option value="block" {% if settings.enforce_customer_credit_limit == 'block' %}selected{% endif %}>منع إنشاء وتعديل الأمر عند التجاوز</option>
+                    </select>
+                </div>
+            </div>
+
             <!-- Submit Button -->
             <div class="pt-4 flex items-center justify-end border-t border-slate-100">
                 <button type="submit" class="px-6 py-2.5 bg-brand-500 hover:bg-brand-600 text-white text-xs sm:text-sm font-bold rounded-xl shadow-xs transition-colors flex items-center gap-2 min-h-[44px]">

@@ -23,12 +23,31 @@
 
             <!-- Policies Section -->
             <div class="space-y-4">
+                <input type="hidden" name="inventory_batch_submitted" value="1">
                 <h2 class="text-sm font-bold text-slate-900 pb-2 border-b border-slate-100 flex items-center gap-2">
                     <span class="material-symbols-outlined text-brand-500">policy</span>
-                    <span>سياسات الصلاحية والتشغيلات</span>
+                    <span>سياسات الصلاحية والتشغيلات (FEFO)</span>
                 </h2>
 
                 <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <label class="flex items-center justify-between cursor-pointer p-3.5 bg-slate-50/70 border border-slate-200/80 rounded-xl">
+                        <div>
+                            <span class="text-xs font-bold text-slate-700 block">تفعيل تتبع التشغيلات (FEFO)</span>
+                            <span class="text-[10px] text-slate-400">خصم التشغيلات تلقائياً عند تنفيذ أوامر البيع</span>
+                        </div>
+                        <input type="checkbox" name="use_batch_number" {% if profile.use_batch_number %}checked{% endif %} class="sr-only peer">
+                        <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
+                    </label>
+
+                    <label class="flex items-center justify-between cursor-pointer p-3.5 bg-slate-50/70 border border-slate-200/80 rounded-xl">
+                        <div>
+                            <span class="text-xs font-bold text-slate-700 block">تفعيل الصلاحية ومنع صرف المنتهي</span>
+                            <span class="text-[10px] text-slate-400">ترتيب الصرف حسب أقرب صلاحية وتخطي التشغيلات المنتهية</span>
+                        </div>
+                        <input type="checkbox" name="use_expiry_date" {% if profile.use_expiry_date %}checked{% endif %} class="sr-only peer">
+                        <div class="w-11 h-6 bg-slate-300 rounded-full peer peer-checked:after:-translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:right-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-brand-500 relative shrink-0"></div>
+                    </label>
+
                     <label class="flex items-center justify-between cursor-pointer p-3.5 bg-slate-50/70 border border-slate-200/80 rounded-xl">
                         <span class="text-xs font-bold text-slate-700">تاريخ الصلاحية إلزامي</span>
                         <input type="checkbox" name="is_expiry_mandatory" {% if profile.is_expiry_mandatory %}checked{% endif %} class="sr-only peer">

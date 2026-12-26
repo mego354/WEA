@@ -256,7 +256,7 @@ def build_contact_timeline(
         if v_ids:
             app_qs = ApprovalAuditLog.objects.filter(
                 visit_id__in=v_ids,
-                action__in=['approved', 'disapproved', 'reapproval_required'],
+                action__in=['approved', 'rejected', 'disapproved', 'edited_reapproval_required', 'reapproval_required'],
             ).select_related('actor', 'visit').order_by('-created_at')
             if dt_from:
                 app_qs = app_qs.filter(created_at__gte=dt_from)

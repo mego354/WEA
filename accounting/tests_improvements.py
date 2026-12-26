@@ -235,14 +235,13 @@ class FinanceImprovementsTests(TestCase):
         self.assertEqual(pnl_filtered['ytd']['total_expenses'], Decimal('850.00'))
         self.assertEqual(pnl_filtered['ytd']['net_profit'], Decimal('-850.00'))
 
-        # Legacy /finance/statements/?categories= redirects cleanly to Consolidated Dashboard with expense_type mapped
+        # Restored /finance/statements/?tab=pnl&categories= renders HTTP 200 directly with filtered P&L
         resp_html = self.client.get(reverse('accounting_statements') + f'?tab=pnl&year={today.year}&categories={self.et_general.id}')
-        self.assertEqual(resp_html.status_code, 302)
-        self.assertIn(f'expense_type={self.et_general.id}', resp_html['Location'])
+        self.assertEqual(resp_html.status_code, 200)
+        self.assertEqual(resp_html.context['pnl']['ytd']['selected_categories_total'], Decimal('600.00'))
 
         resp_xlsx = self.client.get(
             reverse('accounting_statements_export') + f'?tab=pnl&year={today.year}&categories={self.et_general.id}&format=excel',
-            follow=True,
         )
         self.assertEqual(resp_xlsx.status_code, 200)
 

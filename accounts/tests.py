@@ -1601,13 +1601,11 @@ class SettingsServiceArchitectureTests(TestCase):
             user=self.superadmin,
             data={
                 'require_manager_approval': 'on',
-                'tax_mode': 'mandatory',
-                'default_packaging_unit': 'strip',
+                'enforce_customer_credit_limit': 'warn',
             }
         )
         self.assertTrue(updated_sales.require_manager_approval)
-        self.assertEqual(updated_sales.tax_mode, 'mandatory')
-        self.assertEqual(updated_sales.default_packaging_unit, 'strip')
+        self.assertEqual(updated_sales.enforce_customer_credit_limit, 'warn')
 
         new_log_count = SecurityAuditLog.objects.filter(module='settings').count()
         self.assertEqual(new_log_count, initial_log_count + 1)

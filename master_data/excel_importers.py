@@ -1,5 +1,5 @@
 """
-First-Wave 10 Approved Excel Importers for WEA Pharma ERP.
+First-Wave 10 Approved Excel Importers for Commercial ERP/CRM.
 Entities strictly matching approved scope (Users STRICTLY EXCLUDED):
   1. contacts
   2. products
@@ -288,9 +288,9 @@ class ProductsExcelImporter(BaseExcelImporter):
     permission_codename = 'catalog:products/import'
     back_url_name = 'products_list'
     columns = [
-        ColumnSpec('name', 'اسم المنتج', required=True, aliases=['الاسم', 'product_name'], sample='أموكسيسيلين 500 مجم', rules_ar='اسم المنتج التجاري (إلزامي).', width=30),
-        ColumnSpec('sku_code', 'كود الصنف (SKU)', required=False, aliases=['الكود', 'sku'], sample='SKU-101', rules_ar='اختياري؛ يُستخدم للتحديث إن كان موجوداً.', width=18),
-        ColumnSpec('category', 'التصنيف', required=False, aliases=['الفئة', 'category_name'], sample='مضادات حيوية', rules_ar='اسم تصنيف موجود في دليل التصنيفات.', width=22),
+        ColumnSpec('name', 'اسم المنتج', required=True, aliases=['الاسم', 'product_name'], sample='منتج تجاري 500', rules_ar='اسم المنتج التجاري (إلزامي).', width=30),
+        ColumnSpec('sku_code', 'كود الصنف (SKU)', required=True, aliases=['الكود', 'sku'], sample='SKU-101', rules_ar='كود فريد للصنف (إلزامي عند الإنشاء).', width=18),
+        ColumnSpec('category', 'التصنيف', required=True, aliases=['الفئة', 'category_name'], sample='عام', rules_ar='اسم تصنيف موجود في دليل التصنيفات (إلزامي عند الإنشاء).', width=22),
         ColumnSpec('retail_price', 'سعر البيع', required=True, aliases=['السعر', 'price'], sample='120.00', rules_ar='رقم >= 0 (إلزامي).', width=16),
         ColumnSpec('default_purchase_cost', 'سعر التكلفة', required=False, aliases=['التكلفة', 'cost'], sample='85.00', rules_ar='رقم >= 0.', width=16),
         ColumnSpec('tax_percentage', 'الضريبة %', required=False, aliases=['الضريبة', 'tax'], sample='0', rules_ar='نسبة بين 0 و 100.', width=14),
@@ -332,16 +332,25 @@ class ProductsExcelImporter(BaseExcelImporter):
         elif tax is not None and tax > Decimal('100'):
             errors.append("نسبة الضريبة يجب أن تكون <= 100.")
 
+        existing_id = self._prod_by_sku.get(sku.lower()) if sku else None
+        if not existing_id and name:
+            existing_id = self._prod_by_name.get(name.lower())
+
+        if not existing_id and not sku:
+            errors.append("كود الصنف (SKU) مطلوب عند إنشاء منتج جديد.")
+        elif existing_id and sku:
+            owner_id = self._prod_by_sku.get(sku.lower())
+            if owner_id and owner_id != existing_id:
+                errors.append(f"كود الصنف (SKU) '{sku}' مستخدم لمنتج آخر.")
+
         cat_name = _clean_str(raw.get('category'))
         cat_id = None
         if cat_name:
             cat_id = self._cats_by_name.get(cat_name.lower())
             if not cat_id:
                 errors.append(f"التصنيف '{cat_name}' غير موجود في دليل التصنيفات.")
-
-        existing_id = self._prod_by_sku.get(sku.lower()) if sku else None
-        if not existing_id and name:
-            existing_id = self._prod_by_name.get(name.lower())
+        elif not existing_id:
+            errors.append("التصنيف مطلوب عند إنشاء منتج جديد.")
 
         if errors:
             return None, 'error', errors
@@ -404,17 +413,19 @@ class CategoriesExcelImporter(BaseExcelImporter):
     permission_codename = 'catalog:categories/import'
     back_url_name = 'categories_list'
     columns = [
-        ColumnSpec('name', 'اسم التصنيف', required=True, aliases=['التصنيف', 'الاسم'], sample='مكملات غذائية', rules_ar='اسم التصنيف (إلزامي وفريد).', width=28),
-        ColumnSpec('code', 'الكود', required=False, aliases=['كود التصنيف'], sample='CAT-01', rules_ar='كود مختصر اختياري.', width=16),
-        ColumnSpec('description', 'الوصف', required=False, sample='فيتامينات ومعادن', rules_ar='وصف اختياري للتصنيف.', width=34),
+        ColumnSpec('name', 'اسم التصنيف', required=True, aliases=['التصنيف', 'الاسم'], sample='تصنيف عام', rules_ar='اسم التصنيف (إلزامي وفريد).', width=28),
+        ColumnSpec('code', 'الكود', required=True, aliases=['كود التصنيف'], sample='CAT-01', rules_ar='كود مختصر فريد (إلزامي عند الإنشاء).', width=16),
+        ColumnSpec('description', 'الوصف', required=False, sample='وصف اختياري', rules_ar='وصف اختياري للتصنيف.', width=34),
     ]
 
     def prepare_context(self) -> None:
         self._by_name = {c.name.strip().lower(): c.id for c in ProductCategory.objects.all()}
+        self._by_code = {c.code.strip().lower(): c.id for c in ProductCategory.objects.exclude(code='')}
 
     def validate_row(self, row_num, raw, seen):
         errors = []
         name = _clean_str(raw.get('name'))
+        code = _clean_str(raw.get('code'))
         if not name:
             errors.append("اسم التصنيف مطلوب.")
         seen_names = seen.setdefault('names', set())
@@ -423,13 +434,28 @@ class CategoriesExcelImporter(BaseExcelImporter):
         elif name:
             seen_names.add(name.lower())
 
+        existing_id = self._by_name.get(name.lower()) if name else None
+        if not existing_id and code:
+            existing_id = self._by_code.get(code.lower())
+
+        if code:
+            seen_codes = seen.setdefault('codes', set())
+            if code.lower() in seen_codes:
+                errors.append(f"كود التصنيف مكرر داخل الملف: '{code}'.")
+            else:
+                seen_codes.add(code.lower())
+            code_owner = self._by_code.get(code.lower())
+            if code_owner and code_owner != existing_id:
+                errors.append(f"كود التصنيف '{code}' مستخدم لتصنيف آخر.")
+        elif not existing_id:
+            errors.append("كود التصنيف مطلوب عند إنشاء تصنيف جديد.")
+
         if errors:
             return None, 'error', errors
-        existing_id = self._by_name.get(name.lower())
         return {
             'existing_id': existing_id,
             'name': name,
-            'code': _clean_str(raw.get('code')),
+            'code': code,
             'description': _clean_str(raw.get('description')),
         }, ('update' if existing_id else 'create'), []
 
@@ -549,9 +575,9 @@ class WarehousesExcelImporter(BaseExcelImporter):
     back_url_name = 'warehouses_list'
     columns = [
         ColumnSpec('name', 'اسم المخزن', required=True, aliases=['المخزن'], sample='مخزن شرق القاهرة', rules_ar='اسم المخزن (إلزامي).', width=28),
-        ColumnSpec('code', 'كود المخزن', required=False, aliases=['الكود'], sample='WH-CAI-02', rules_ar='كود فريد اختياري.', width=16),
+        ColumnSpec('code', 'كود المخزن', required=True, aliases=['الكود'], sample='WH-CAI-02', rules_ar='كود فريد للمخزن (إلزامي عند الإنشاء).', width=16),
         ColumnSpec('area', 'المنطقة', required=False, aliases=['المحافظة'], sample='محافظة القاهرة', rules_ar='منطقة موجودة ضمن نطاقك.', width=20),
-        ColumnSpec('assigned_user', 'المندوب / المسؤول (البريد أو الكود)', required=False, aliases=['المندوب', 'المستخدم'], sample='rep@wea.com', rules_ar='اختياري؛ البريد الإلكتروني أو كود المستخدم.', width=26),
+        ColumnSpec('assigned_user', 'المندوب / المسؤول (البريد أو الكود)', required=False, aliases=['المندوب', 'المستخدم'], sample='rep@company.com', rules_ar='اختياري؛ البريد الإلكتروني أو كود المستخدم.', width=26),
         ColumnSpec('is_main', 'مخزن رئيسي؟', required=False, sample='لا', rules_ar='نعم / لا.', width=14),
         ColumnSpec('address', 'العنوان', required=False, sample='مدينة نصر', rules_ar='عنوان المخزن الاختياري.', width=28),
     ]
@@ -568,11 +594,14 @@ class WarehousesExcelImporter(BaseExcelImporter):
                 self._users[u.username.strip().lower()] = u.id
             if u.code:
                 self._users[u.code.strip().lower()] = u.id
-        self._existing = {w.name.strip().lower(): w.id for w in get_scoped_queryset(Warehouse.objects.all(), self.user, 'warehouse')}
+        scoped_whs = list(get_scoped_queryset(Warehouse.objects.all(), self.user, 'warehouse'))
+        self._existing = {w.name.strip().lower(): w.id for w in scoped_whs}
+        self._existing_by_code = {w.code.strip().lower(): w.id for w in Warehouse.objects.exclude(code='')}
 
     def validate_row(self, row_num, raw, seen):
         errors = []
         name = _clean_str(raw.get('name'))
+        code = _clean_str(raw.get('code'))
         if not name:
             errors.append("اسم المخزن مطلوب.")
         seen_names = seen.setdefault('names', set())
@@ -580,6 +609,19 @@ class WarehousesExcelImporter(BaseExcelImporter):
             errors.append(f"اسم مخزن مكرر داخل الملف: '{name}'.")
         elif name:
             seen_names.add(name.lower())
+
+        existing_id = self._existing.get(name.lower()) if name else None
+        if code:
+            seen_codes = seen.setdefault('codes', set())
+            if code.lower() in seen_codes:
+                errors.append(f"كود المخزن مكرر داخل الملف: '{code}'.")
+            else:
+                seen_codes.add(code.lower())
+            code_owner = self._existing_by_code.get(code.lower())
+            if code_owner and code_owner != existing_id:
+                errors.append(f"كود المخزن '{code}' مستخدم لمخزن آخر.")
+        elif not existing_id:
+            errors.append("كود المخزن مطلوب عند إنشاء مخزن جديد.")
 
         area_obj = None
         area_name = _clean_str(raw.get('area'))
@@ -602,12 +644,11 @@ class WarehousesExcelImporter(BaseExcelImporter):
         if errors:
             return None, 'error', errors
 
-        existing_id = self._existing.get(name.lower())
         is_main = parse_bool_val(raw.get('is_main'), default=False)
         return {
             'existing_id': existing_id,
             'name': name,
-            'code': _clean_str(raw.get('code')),
+            'code': code,
             'area_id': area_obj.id if area_obj else None,
             'assigned_user_id': assigned_uid,
             'is_main': is_main,
@@ -983,9 +1024,9 @@ class CollectionsExcelImporter(BaseExcelImporter):
             pm = 'cash'
         elif pm in ('تحويل بنكي', 'بنكي', 'تحويل'):
             pm = 'bank_transfer'
-        elif pm in ('شيك',):
-            pm = 'check'
-        if pm not in ('cash', 'bank_transfer', 'check', 'card', 'wallet'):
+        elif pm in ('شيك', 'check', 'cheque'):
+            pm = 'cheque'
+        if pm not in ('cash', 'bank_transfer', 'cheque', 'card', 'wallet'):
             pm = 'cash'
 
         if errors:

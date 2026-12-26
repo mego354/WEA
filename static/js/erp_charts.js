@@ -1,5 +1,5 @@
 /**
- * WEA Pharma ERP — Reusable Apache ECharts Lifecycle & Mobile-Safe Helper
+ * Commercial ERP/CRM — Reusable Apache ECharts Lifecycle & Mobile-Safe Helper
  *
  * Guarantees:
  * - Safe mount/remount without duplicate instances or duplicate window listeners

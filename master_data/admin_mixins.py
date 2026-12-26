@@ -1,5 +1,5 @@
 """
-4-Category Django Admin Deletion Policy Mixins for WEA Pharma ERP.
+4-Category Django Admin Deletion Policy Mixins for Commercial ERP/CRM.
 Preserves all 33 database PROTECT constraints while preventing raw ProtectedError crashes,
 enforcing immutable financial/inventory/audit ledgers, routing complex deletions through
 official domain services, and logging every Admin deletion to SecurityAuditLog.

@@ -364,7 +364,7 @@ class ContactUdfTodosTimelineTests(TestCase):
         self.assertNotIn('formatted_custom_fields', res.context)
 
     def test_contact_create_ignores_custom_fields(self):
-        """Req B: contact_create no longer binds custom fields."""
+        """Stage 6A (P1-08): contact_create extracts and persists active ContactFieldSetting values."""
         post_data = {
             'name': 'مركز الأمل الطبي',
             'contact_type': 'organization',
@@ -379,10 +379,10 @@ class ContactUdfTodosTimelineTests(TestCase):
 
         new_contact = Contact.objects.filter(name='مركز الأمل الطبي').first()
         self.assertIsNotNone(new_contact)
-        self.assertEqual(new_contact.custom_values, {})
+        self.assertEqual(new_contact.custom_values.get('license_number'), 'LIC-112233')
 
     def test_contact_edit_ignores_custom_fields(self):
-        """Req B: contact_edit no longer processes custom field inputs."""
+        """Stage 6A (P1-08): contact_edit updates active ContactFieldSetting values."""
         post_data = {
             'name': 'صيدلية الشفاء التجريبية المحدثة',
             'contact_type': 'organization',
@@ -396,7 +396,7 @@ class ContactUdfTodosTimelineTests(TestCase):
 
         self.contact.refresh_from_db()
         self.assertEqual(self.contact.name, 'صيدلية الشفاء التجريبية المحدثة')
-        self.assertNotEqual(self.contact.custom_values.get('license_number'), 'LIC-UPDATED-001')
+        self.assertEqual(self.contact.custom_values.get('license_number'), 'LIC-UPDATED-001')
 
     def test_contact_todos_no_blank_page_and_ajax_support(self):
         res = self.client.post(

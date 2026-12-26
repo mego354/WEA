@@ -2,7 +2,7 @@ from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 from django.core.exceptions import ValidationError
-from django.db.models import Max, Q
+from django.db.models import F, Max, Q
 
 from .models import (
     Warehouse, InventoryStock, InventoryLot, InventoryMemo, InventoryMemoItem,
@@ -15,6 +15,175 @@ from accounts.permissions import (
 )
 from accounts.services import AuditLogService
 from master_data.validation_utils import parse_positive_integer_quantity
+
+
+class InventoryLotService:
+    """
+    FEFO (First-Expired, First-Out) lot allocation and exact reversal service.
+    Operates strictly on `InventoryLot` rows without mutating `InventoryStock.product_cost` (WAC).
+    Caller must run inside `@transaction.atomic` with `stock` already row-locked.
+    """
+
+    @classmethod
+    def _policy_flags(cls, enforce_mandatory=None):
+        from master_data.models import CompanyProfile
+        profile = CompanyProfile.get_settings()
+        use_batch = bool(getattr(profile, 'use_batch_number', True))
+        use_expiry = bool(getattr(profile, 'use_expiry_date', True))
+        if enforce_mandatory is None:
+            mandatory = bool(
+                getattr(profile, 'is_batch_mandatory', False)
+                or getattr(profile, 'is_expiry_mandatory', False)
+            )
+        else:
+            mandatory = bool(enforce_mandatory)
+        return use_batch, use_expiry, mandatory
+
+    @classmethod
+    def allocate_fefo_lots(
+        cls,
+        stock: InventoryStock,
+        qty,
+        *,
+        enforce_mandatory=None,
+        as_of_date=None,
+    ):
+        """
+        Deduct `qty` from active `InventoryLot` rows of `stock` in FEFO order
+        (earliest non-expired `expiry_date` first, nulls last, then ascending `id`).
+        Returns list of slice dicts: `[{'batch_number': str, 'expiry_date': date|None, 'quantity': Decimal}]`.
+        """
+        req_qty = Decimal(str(qty or 0)).quantize(Decimal('0.01'))
+        if req_qty <= Decimal('0.00'):
+            return []
+
+        use_batch, use_expiry, mandatory = cls._policy_flags(enforce_mandatory=enforce_mandatory)
+        if not use_batch and not use_expiry and not mandatory:
+            return [{'batch_number': '', 'expiry_date': None, 'quantity': req_qty}]
+
+        ref_date = as_of_date or timezone.localdate()
+        lots_qs = InventoryLot.objects.select_for_update().filter(
+            stock=stock,
+            quantity__gt=Decimal('0.00'),
+        )
+        if use_expiry:
+            lots_qs = lots_qs.filter(
+                Q(expiry_date__isnull=True) | Q(expiry_date__gte=ref_date)
+            ).order_by(F('expiry_date').asc(nulls_last=True), 'id')
+        else:
+            lots_qs = lots_qs.order_by('id')
+
+        remaining = req_qty
+        allocated_total = Decimal('0.00')
+        slices = []
+
+        for lot in lots_qs:
+            if remaining <= Decimal('0.00'):
+                break
+            lot_qty = Decimal(str(lot.quantity or 0))
+            if lot_qty <= Decimal('0.00'):
+                continue
+            take = min(remaining, lot_qty)
+            lot.quantity = (lot_qty - take).quantize(Decimal('0.01'))
+            lot.save(update_fields=['quantity'])
+            slices.append({
+                'batch_number': lot.batch_number or '',
+                'expiry_date': lot.expiry_date,
+                'quantity': take,
+            })
+            remaining = (remaining - take).quantize(Decimal('0.01'))
+            allocated_total = (allocated_total + take).quantize(Decimal('0.01'))
+
+        if remaining > Decimal('0.00'):
+            if mandatory:
+                prod_name = stock.product.name if stock.product_id else f"#{stock.product_id}"
+                raise ValidationError(
+                    f"لا توجد تشغيلات صالحة كافية للصنف '{prod_name}' "
+                    f"(المطلوب: {req_qty:,.2f}، المتاح بالتشغيلات غير المنتهية: {allocated_total:,.2f})."
+                )
+            slices.append({
+                'batch_number': '',
+                'expiry_date': None,
+                'quantity': remaining,
+            })
+
+        return slices
+
+    @classmethod
+    def restore_fefo_lots(cls, stock: InventoryStock, memo_items):
+        """
+        Restore exact `InventoryLot` quantities previously deducted in `memo_items`
+        (supports both `InventoryMemoItem` instances and slice dicts).
+        """
+        restored = []
+        for item in (memo_items or ()):
+            if isinstance(item, dict):
+                batch = (item.get('batch_number') or '').strip()
+                expiry = item.get('expiry_date')
+                qty = Decimal(str(item.get('quantity') or 0)).quantize(Decimal('0.01'))
+            else:
+                batch = (getattr(item, 'batch_number', '') or '').strip()
+                expiry = getattr(item, 'expiry_date', None)
+                qty = Decimal(str(getattr(item, 'quantity', 0) or 0)).quantize(Decimal('0.01'))
+            if qty <= Decimal('0.00') or (not batch and not expiry):
+                continue
+            batch_key = batch or 'DEFAULT'
+            lot = (
+                InventoryLot.objects.select_for_update()
+                .filter(stock=stock, batch_number=batch_key, expiry_date=expiry)
+                .order_by('id')
+                .first()
+            )
+            if lot is None:
+                lot = InventoryLot.objects.create(
+                    stock=stock,
+                    batch_number=batch_key,
+                    expiry_date=expiry,
+                    quantity=qty,
+                )
+            else:
+                lot.quantity = (Decimal(str(lot.quantity or 0)) + qty).quantize(Decimal('0.01'))
+                lot.save(update_fields=['quantity'])
+            restored.append({
+                'batch_number': batch_key,
+                'expiry_date': expiry,
+                'quantity': qty,
+            })
+        return restored
+
+    @classmethod
+    def restore_lots_from_parent_memo(cls, stock: InventoryStock, parent_memo, product_id: int, qty):
+        """
+        When a resalable return item has no explicit batch_number, restore exact lot slices
+        matching the parent order's outward memo items (up to `qty`).
+        Returns list of restored slices (or empty list if parent had no batched memo items).
+        """
+        rem = Decimal(str(qty or 0)).quantize(Decimal('0.01'))
+        if rem <= Decimal('0.00') or not parent_memo:
+            return []
+        parent_slices = list(
+            InventoryMemoItem.objects.filter(memo=parent_memo, product_id=product_id)
+            .exclude(batch_number='')
+            .order_by('expiry_date', 'id')
+        )
+        if not parent_slices:
+            return []
+        to_restore = []
+        for pm in parent_slices:
+            if rem <= Decimal('0.00'):
+                break
+            take = min(rem, Decimal(str(pm.quantity or 0)))
+            if take <= Decimal('0.00'):
+                continue
+            to_restore.append({
+                'batch_number': pm.batch_number,
+                'expiry_date': pm.expiry_date,
+                'quantity': take,
+            })
+            rem = (rem - take).quantize(Decimal('0.01'))
+        if to_restore:
+            return cls.restore_fefo_lots(stock, to_restore)
+        return []
 
 
 class InventoryMemoService:

@@ -234,10 +234,18 @@ def get_enabled_modules(force_refresh: bool = False, request=None) -> FrozenSet[
     """
     Return the authoritative frozenset of enabled module keys.
     Strictly read-only (never inserts or mutates DB rows on GET).
-    Uses a short-TTL process cache invalidated immediately on ModuleEntitlement
-    post_save/post_delete and setting_changed so steady-state requests incur 0 SQL overhead.
+    Precedence:
+      1. Optional offline Ed25519-signed license manifest (`ERP_LICENSE_MANIFEST_PATH`)
+      2. Optional env lock (`ENABLED_MODULES`)
+      3. `master_data.ModuleEntitlement` DB singleton (cached 30s, signal-invalidated)
     """
     global _ENTITLEMENT_CACHE, _ENTITLEMENT_CACHE_EXPIRES_AT
+
+    from master_data.license_service import get_licensed_modules
+    current_host = request.get_host() if request is not None and hasattr(request, 'get_host') else None
+    licensed = get_licensed_modules(current_host=current_host)
+    if licensed is not None:
+        return licensed
 
     env_locked = get_env_locked_modules()
     if env_locked is not None:

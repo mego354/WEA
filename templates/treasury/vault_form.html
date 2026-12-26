@@ -38,10 +38,44 @@
                 <!-- Vault Type -->
                 <div>
                     <label class="block text-xs font-bold text-slate-700 mb-2">نوع الخزنة <span class="text-rose-500">*</span></label>
-                    <select name="vault_type" required class="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all min-h-[44px]">
-                        <option value="cash" {% if vault.vault_type == 'cash' %}selected{% endif %}>خزينة نقدية</option>
-                        <option value="bank" {% if vault.vault_type == 'bank' %}selected{% endif %}>حساب بنكي</option>
+                    <select name="vault_type" id="id_vault_type" required class="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white transition-all min-h-[44px]">
+                        <option value="cash" {% if vault.vault_type == 'cash' %}selected{% endif %}>خزينة نقدية (Cash Safe)</option>
+                        <option value="bank" {% if vault.vault_type == 'bank' %}selected{% endif %}>حساب بنكي (Bank Account)</option>
+                        <option value="wallet" {% if vault.vault_type == 'wallet' %}selected{% endif %}>محفظة إلكترونية / إنستاباي (Wallet / InstaPay)</option>
                     </select>
+                </div>
+
+                <!-- Bank / Wallet Metadata -->
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-slate-50/70 border border-slate-200/80">
+                    <div>
+                        <label for="id_bank_name" class="block text-xs font-bold text-slate-700 mb-1.5">اسم البنك / مزود المحفظة (اختياري)</label>
+                        <input id="id_bank_name" type="text" name="bank_name" value="{{ vault.bank_name|default:'' }}" maxlength="100"
+                               placeholder="مثال: البنك الأهلي، فودافون كاش، إنستاباي"
+                               class="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500">
+                    </div>
+                    <div>
+                        <label for="id_account_number" class="block text-xs font-bold text-slate-700 mb-1.5">رقم الحساب / رقم المحفظة (اختياري)</label>
+                        <input id="id_account_number" type="text" name="account_number" value="{{ vault.account_number|default:'' }}" maxlength="80" dir="ltr"
+                               placeholder="رقم الحساب أو الهاتف"
+                               class="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-brand-500">
+                    </div>
+                    <div class="sm:col-span-2">
+                        <label for="id_iban" class="block text-xs font-bold text-slate-700 mb-1.5">رقم الآيبان IBAN (اختياري)</label>
+                        <input id="id_iban" type="text" name="iban" value="{{ vault.iban|default:'' }}" maxlength="50" dir="ltr"
+                               placeholder="EG..."
+                               class="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm font-mono text-slate-800 text-right focus:outline-none focus:ring-2 focus:ring-brand-500">
+                    </div>
+                    {% if gl_accounts %}
+                    <div class="sm:col-span-2">
+                        <label for="id_gl_account" class="block text-xs font-bold text-slate-700 mb-1.5">الحساب المحاسبي المرتبط بدليل الحسابات (اختياري)</label>
+                        <select id="id_gl_account" name="gl_account" class="w-full px-3.5 py-2.5 bg-white border border-slate-300 rounded-xl text-sm text-slate-800 focus:outline-none focus:ring-2 focus:ring-brand-500">
+                            <option value="">-- التوجيه المحاسبي التلقائي حسب نوع الخزنة --</option>
+                            {% for acc in gl_accounts %}
+                            <option value="{{ acc.pk }}" {% if vault.gl_account_id == acc.pk %}selected{% endif %}>{{ acc.code }} — {{ acc.name_ar }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    {% endif %}
                 </div>
 
                 <!-- Assigned User (Custodian) -->

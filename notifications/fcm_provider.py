@@ -1,5 +1,5 @@
 """
-Firebase Cloud Messaging (FCM HTTP v1) Native Push Delivery Provider for WEA Pharma ERP.
+Firebase Cloud Messaging (FCM HTTP v1) Native Push Delivery Provider for Commercial ERP/CRM.
 - Uses server-side Service Account credentials (from FIREBASE_SERVICE_ACCOUNT_JSON or FIREBASE_SERVICE_ACCOUNT_PATH).
 - Never embeds or logs private keys, access tokens, or full device tokens.
 - Supports structured notification + deep-link data payloads for Android and iOS (APNs via FCM).

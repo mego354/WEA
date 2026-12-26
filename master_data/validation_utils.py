@@ -1,5 +1,5 @@
 """
-Shared server-side validation helpers for WEA Pharma ERP.
+Shared server-side validation helpers for Commercial ERP/CRM.
 """
 
 import re
@@ -34,7 +34,7 @@ def parse_decimal_input(
 ) -> Optional[Decimal]:
     """
     Authoritative locale-safe Decimal parser for financial, price, discount,
-    tax, and shipping inputs across WEA Pharma ERP.
+    tax, and shipping inputs across Commercial ERP/CRM.
 
     - Supports English digits and Arabic-Indic / Extended Arabic-Indic digits.
     - Normalizes unambiguous comma decimal strings emitted under Arabic L10N

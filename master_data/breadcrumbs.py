@@ -1,5 +1,5 @@
 """
-Centralized, Permission-Safe Breadcrumb Resolver for WEA Pharma ERP.
+Centralized, Permission-Safe Breadcrumb Resolver for Commercial ERP/CRM.
 
 Architecture:
 - Single declarative route hierarchy (`BREADCRUMB_ROUTES`) aligned 1:1 with the
@@ -48,6 +48,8 @@ TAB_LABELS = {
         'targets': 'قواعد الأهداف',
     },
     'accounting_settings': {
+        'general': 'الإعدادات العامة',
+        'gl_mappings': 'ربط حسابات الأستاذ العام',
         'categories': 'فئات المصروفات',
     },
     'agenda': {
@@ -64,9 +66,8 @@ TAB_LABELS = {
 BREADCRUMB_ROUTES = {
     # Home & Agenda
     'home': [],
-    'dashboard': [],
     'agenda': [('جدول الأعمال', None, None)],
-    'notifications_list': [('الإشعارات', None, None)],
+    'notifications_inbox': [('الإشعارات', None, None)],
 
     # Contacts
     'contacts_list': [('جهات الاتصال', None, None)],
@@ -89,7 +90,6 @@ BREADCRUMB_ROUTES = {
         ('تعديل', None, None),
     ],
     'categories_list': [('المنتجات', 'products_list', 'catalog:products/list'), ('فئات المنتجات', None, None)],
-    'price_lists_list': [('المنتجات', 'products_list', 'catalog:products/list'), ('قوائم الأسعار', None, None)],
 
     # Activities
     'visits_list': [('الأنشطة', None, None), ('الزيارات', None, None)],
@@ -101,8 +101,8 @@ BREADCRUMB_ROUTES = {
         ('تعديل', None, None),
     ],
     'planned_visits_list': [('الأنشطة', None, None), ('خطة الزيارات', None, None)],
-    'plan_edit': [('خطة الزيارات', 'planned_visits_list', 'activities:planned/list'), ('تعديل الخطة', None, None)],
-    'plan_copy': [('خطة الزيارات', 'planned_visits_list', 'activities:planned/list'), ('نسخ الخطة', None, None)],
+    'plan_edit_page': [('خطة الزيارات', 'planned_visits_list', 'activities:planned/list'), ('تعديل الخطة', None, None)],
+    'plan_copy_page': [('خطة الزيارات', 'planned_visits_list', 'activities:planned/list'), ('نسخ الخطة', None, None)],
     'agreements_list': [('الأنشطة', None, None), ('الاتفاقيات', None, None)],
     'agreement_create': [('الاتفاقيات', 'agreements_list', 'activities:agreements/list'), ('اتفاقية جديدة', None, None)],
     'agreement_detail': [('الاتفاقيات', 'agreements_list', 'activities:agreements/list'), ('@agreement', None, None)],
@@ -111,7 +111,7 @@ BREADCRUMB_ROUTES = {
         ('@agreement_link', 'agreement_detail', 'activities:agreements/view'),
         ('تعديل', None, None),
     ],
-    'approval_hub': [('الأنشطة', None, None), ('مركز الاعتمادات', None, None)],
+    'approvals_hub': [('الأنشطة', None, None), ('مركز الاعتمادات', None, None)],
 
     # Sales
     'sales_orders_list': [('المبيعات', None, None), ('أوامر البيع', None, None)],
@@ -161,13 +161,13 @@ BREADCRUMB_ROUTES = {
 
     # Inventory
     'inventory_stock_list': [('المخازن والمخزون', None, None), ('أرصدة المخزون', None, None)],
-    'warehouses_list': [('المخازن والمخزون', 'inventory_stock_list', 'inventory:stock/view'), ('المخازن', None, None)],
-    'warehouse_create': [('المخازن', 'warehouses_list', 'inventory:warehouses/list'), ('مخزن جديد', None, None)],
-    'warehouse_edit': [('المخازن', 'warehouses_list', 'inventory:warehouses/list'), ('تعديل مخزن', None, None)],
-    'inventory_memos_list': [('المخازن والمخزون', 'inventory_stock_list', 'inventory:stock/view'), ('مذكرات المخزون', None, None)],
-    'inventory_memo_create': [('مذكرات المخزون', 'inventory_memos_list', 'inventory:memos/list'), ('@form_mode_memo', None, None)],
-    'inventory_memo_detail': [('مذكرات المخزون', 'inventory_memos_list', 'inventory:memos/list'), ('@memo', None, None)],
-    'product_transfers_list': [('المخازن والمخزون', 'inventory_stock_list', 'inventory:stock/view'), ('التحويلات المخزنية', None, None)],
+    'warehouses_list': [('المخازن والمخزون', 'inventory_stock_list', 'inventory:stocks/view'), ('المخازن', None, None)],
+    'warehouse_create': [('المخازن', 'warehouses_list', 'inventory:warehouses/manage'), ('مخزن جديد', None, None)],
+    'warehouse_edit': [('المخازن', 'warehouses_list', 'inventory:warehouses/manage'), ('تعديل مخزن', None, None)],
+    'inventory_memos_list': [('المخازن والمخزون', 'inventory_stock_list', 'inventory:stocks/view'), ('مذكرات المخزون', None, None)],
+    'inventory_memo_create': [('مذكرات المخزون', 'inventory_memos_list', 'inventory:memos/manage'), ('@form_mode_memo', None, None)],
+    'inventory_memo_detail': [('مذكرات المخزون', 'inventory_memos_list', 'inventory:memos/manage'), ('@memo', None, None)],
+    'product_transfers_list': [('المخازن والمخزون', 'inventory_stock_list', 'inventory:stocks/view'), ('التحويلات المخزنية', None, None)],
     'product_transfer_create': [('التحويلات المخزنية', 'product_transfers_list', 'inventory:transfers/list'), ('تحويل مخزني جديد', None, None)],
     'product_transfer_edit': [('التحويلات المخزنية', 'product_transfers_list', 'inventory:transfers/list'), ('تعديل تحويل مخزني', None, None)],
     'product_transfer_detail': [('التحويلات المخزنية', 'product_transfers_list', 'inventory:transfers/list'), ('@transfer', None, None)],
@@ -236,12 +236,20 @@ BREADCRUMB_ROUTES = {
     'accounting_expense_create': [('المصروفات', 'accounting_expenses_list', 'accounting:expenses/list'), ('سند مصروف جديد', None, None)],
     'accounting_expense_edit': [('المصروفات', 'accounting_expenses_list', 'accounting:expenses/list'), ('@expense_edit', None, None)],
     'accounting_statements': [('الحسابات والمصروفات', 'accounting_dashboard', 'accounting:dashboard/view'), ('القوائم المالية', None, None)],
+    'accounting_accounts_list': [('الحسابات والمصروفات', 'accounting_dashboard', 'accounting:dashboard/view'), ('دليل الحسابات', None, None)],
+    'accounting_account_create': [('دليل الحسابات', 'accounting_accounts_list', 'accounting:accounts/view'), ('حساب جديد', None, None)],
+    'accounting_account_edit': [('دليل الحسابات', 'accounting_accounts_list', 'accounting:accounts/view'), ('تعديل حساب', None, None)],
+    'accounting_journals_list': [('الحسابات والمصروفات', 'accounting_dashboard', 'accounting:dashboard/view'), ('القيود اليومية', None, None)],
+    'accounting_journal_create': [('القيود اليومية', 'accounting_journals_list', 'accounting:journals/list'), ('قيد يدوي جديد', None, None)],
+    'accounting_journal_detail': [('القيود اليومية', 'accounting_journals_list', 'accounting:journals/list'), ('تفاصيل القيد', None, None)],
+    'accounting_journal_edit': [('القيود اليومية', 'accounting_journals_list', 'accounting:journals/list'), ('تعديل مسودة قيد', None, None)],
+    'accounting_periods_list': [('الحسابات والمصروفات', 'accounting_dashboard', 'accounting:dashboard/view'), ('السنوات والفترات المالية', None, None)],
     'accounting_supplier_statement': [('حسابات الموردين', 'accounting_vendors_list', 'treasury:vendors/accounting'), ('@supplier_stmt', None, None)],
 
     # Performance & Reports
     'performance_overview': [('الأداء والتقارير', None, None), ('تحليلات الأداء', None, None)],
     'reports_hub': [('الأداء والتقارير', None, None), ('التقارير', None, None)],
-    'report_runner': [('التقارير', 'reports_hub', 'reports:reports/view'), ('@report_def', None, None)],
+    'report_detail': [('التقارير', 'reports_hub', 'reports:hub/view'), ('@report_def', None, None)],
 
     # Settings & Accounts
     'settings_root': [('الإعدادات', None, None)],
@@ -273,15 +281,15 @@ BREADCRUMB_ROUTES = {
     'contact_classifications_settings': [('الإعدادات', 'settings_root', None), ('تصنيفات جهات الاتصال', None, None)],
     'expenses_settings': [('الإعدادات', 'settings_root', None), ('إعدادات المصروفات', None, None)],
     'report_groups_settings': [('الإعدادات', 'settings_root', None), ('مجموعات التقارير', None, None)],
-    'reports_settings': [('الإعدادات', 'settings_root', None), ('إدارة التقارير', None, None)],
-    'report_definition_create': [('الإعدادات', 'settings_root', None), ('إدارة التقارير', 'reports_settings', None), ('تقرير جديد', None, None)],
-    'report_definition_edit': [('الإعدادات', 'settings_root', None), ('إدارة التقارير', 'reports_settings', None), ('تعديل تقرير', None, None)],
+    'reports_settings_list': [('الإعدادات', 'settings_root', None), ('إدارة التقارير', None, None)],
+    'reports_settings_create': [('الإعدادات', 'settings_root', None), ('إدارة التقارير', 'reports_settings_list', 'settings:reports/manage'), ('تقرير جديد', None, None)],
+    'reports_settings_edit': [('الإعدادات', 'settings_root', None), ('إدارة التقارير', 'reports_settings_list', 'settings:reports/manage'), ('تعديل تقرير', None, None)],
     'visit_templates_list': [('الإعدادات', 'settings_root', None), ('قوالب الزيارات', None, None)],
     'visit_template_create': [('الإعدادات', 'settings_root', None), ('قوالب الزيارات', 'visit_templates_list', None), ('قالب جديد', None, None)],
     'visit_template_edit': [('الإعدادات', 'settings_root', None), ('قوالب الزيارات', 'visit_templates_list', None), ('تعديل قالب', None, None)],
     'visit_template_preview': [('الإعدادات', 'settings_root', None), ('قوالب الزيارات', 'visit_templates_list', None), ('معاينة قالب', None, None)],
-    'agreement_types_settings': [('الإعدادات', 'settings_root', None), ('أنواع الاتفاقيات', None, None)],
-    'storage_settings': [('الإعدادات', 'settings_root', None), ('التخزين السحابي', None, None)],
+    'agreements_settings': [('الإعدادات', 'settings_root', None), ('أنواع الاتفاقيات', None, None)],
+    'r2_storage_settings': [('الإعدادات', 'settings_root', None), ('التخزين السحابي', None, None)],
 }
 
 

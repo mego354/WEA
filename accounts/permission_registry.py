@@ -1,5 +1,5 @@
 """
-Centralized Permission Registry for WEA Pharma ERP.
+Centralized Permission Registry for Commercial ERP/CRM.
 Defines all enterprise modules, pages, actions, and their hierarchical codenames.
 """
 
@@ -577,10 +577,32 @@ ERP_PERMISSIONS_CATALOG = {
                 ]
             },
             'statements': {
-                'name_ar': 'التقارير المالية والتشغيلية',
+                'name_ar': 'القوائم والتقارير المالية',
                 'actions': [
-                    ('accounting:reports/view', 'عرض التقارير المالية والتشغيلية (لوحة المعلومات المالية وكشف حساب الموردين)', 'financial'),
-                    ('accounting:reports/export', 'تصدير التقارير المالية ولوحة المعلومات (PDF / Excel)', 'export'),
+                    ('accounting:reports/view', 'عرض القوائم المالية (ميزان المراجعة، الأرباح والخسائر، الميزانية، المطابقة، كشف الحساب) وكشف حساب الموردين', 'financial'),
+                    ('accounting:reports/export', 'تصدير القوائم والتقارير المالية ولوحة المعلومات (PDF / Excel)', 'export'),
+                ]
+            },
+            'accounts': {
+                'name_ar': 'دليل الحسابات (شجرة الحسابات)',
+                'actions': [
+                    ('accounting:accounts/view', 'عرض شجرة ودليل الحسابات العامة', 'financial'),
+                    ('accounting:accounts/manage', 'إنشاء وتعديل وتعطيل وحذف الحسابات المخصصة في دليل الحسابات', 'admin'),
+                ]
+            },
+            'journals': {
+                'name_ar': 'قيود اليومية العامة',
+                'actions': [
+                    ('accounting:journals/list', 'عرض سجل قيود اليومية العامة وتفاصيلها', 'financial'),
+                    ('accounting:journals/create', 'إنشاء وتعديل المسودات وترحيل قيود اليومية اليدوية', 'financial'),
+                    ('accounting:journals/reverse', 'عكس قيود اليومية المرحلة', 'workflow'),
+                ]
+            },
+            'periods': {
+                'name_ar': 'السنوات والفترات المحاسبية',
+                'actions': [
+                    ('accounting:periods/view', 'عرض السنوات والفترات المحاسبية', 'financial'),
+                    ('accounting:periods/manage', 'إنشاء السنوات المالية وإغلاق وإعادة فتح الفترات وإقفال السنة المالية', 'admin'),
                 ]
             }
         }

@@ -5,9 +5,10 @@
 <div class="space-y-4">
   {% include 'components/settings_hub_tabs.html' with hub='accounting' active_tab='accounting_settings' %}
 
-  <div class="bg-white rounded-2xl border border-slate-200 p-1.5 flex gap-1 text-xs font-bold">
-    <a href="?tab=general" class="px-3.5 py-2 rounded-xl {% if tab == 'general' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">1. الإعدادات العامة وحدود الاعتماد</a>
-    <a href="?tab=categories" class="px-3.5 py-2 rounded-xl {% if tab == 'categories' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">2. بنود المصروفات التشغيلية</a>
+  <div class="bg-white rounded-2xl border border-slate-200 p-1.5 flex flex-wrap gap-1 text-xs font-bold">
+    <a href="?tab=general" class="px-3.5 py-2 rounded-xl {% if tab == 'general' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">1. الإعدادات العامة وتاريخ القطع</a>
+    <a href="?tab=gl_mappings" class="px-3.5 py-2 rounded-xl {% if tab == 'gl_mappings' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">2. ربط حسابات الأستاذ العام (GL)</a>
+    <a href="?tab=categories" class="px-3.5 py-2 rounded-xl {% if tab == 'categories' %}bg-slate-900 text-white{% else %}text-slate-600 hover:bg-slate-50{% endif %}">3. بنود المصروفات التشغيلية</a>
   </div>
 
   {% if tab == 'general' %}
@@ -17,15 +18,13 @@
     <h2 class="font-extrabold text-sm text-slate-900 border-b border-slate-100 pb-3">الإعدادات العامة للمحاسبة وحدود اعتماد المصروفات</h2>
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4">
       <div>
-        <label class="block text-xs font-bold text-slate-700 mb-1.5">حد اعتماد سندات المصروفات ({{ currency_symbol }} — فارغ = ترحيل مباشر)</label>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">حد اعتماد سندات المصروفات ({{ currency_symbol }} — 0 = ترحيل مباشر)</label>
         <input type="number" step="0.01" min="0" name="require_expense_approval_above" value="{{ cfg.require_expense_approval_above|unlocalize|default:'' }}" placeholder="مثال: 5000.00" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
       </div>
       <div>
-        <label class="block text-xs font-bold text-slate-700 mb-1.5">عرض مصروفات الرواتب في القوائم المالية</label>
-        <select name="payroll_expense_presentation" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-medium">
-          <option value="gross" {% if cfg.payroll_expense_presentation == 'gross' %}selected{% endif %}>إجمالي الاستحقاق (Gross Accrual)</option>
-          <option value="net_of_recoveries" {% if cfg.payroll_expense_presentation == 'net_of_recoveries' %}selected{% endif %}>صافي بعد الاستردادات</option>
-        </select>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">تاريخ القطع المحاسبي (الأرصدة الافتتاحية Cutover Date)</label>
+        <input type="date" name="cutover_date" value="{{ cfg.cutover_date|date:'Y-m-d' }}" dir="ltr" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white font-mono">
+        <p class="text-[11px] text-slate-400 mt-1">لا يُرحَّل أي قيد تشغيلي آلي قبل هذا التاريخ بعد ترحيل قيد الأرصدة الافتتاحية.</p>
       </div>
     </div>
     <label class="flex items-center gap-2 font-bold text-slate-800 cursor-pointer pt-2 border-t border-slate-100">
@@ -34,6 +33,32 @@
     </label>
     <div class="flex justify-end pt-2 border-t border-slate-100">
       <button type="submit" class="px-6 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold shadow-xs">حفظ إعدادات المحاسبة</button>
+    </div>
+  </form>
+
+  {% elif tab == 'gl_mappings' %}
+  <form method="post" action="{% url 'accounting_settings' %}?tab=gl_mappings" class="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-xs space-y-5 text-xs">
+    {% csrf_token %}
+    <input type="hidden" name="section" value="gl_mappings">
+    <div class="border-b border-slate-100 pb-3">
+      <h2 class="font-extrabold text-sm text-slate-900">ربط حسابات الأستاذ العام (GL Control &amp; Default Accounts)</h2>
+      <p class="text-[11px] text-slate-500 mt-1">تُستخدم هذه الحسابات تلقائياً عند ترحيل قيود المبيعات والمشتريات والمخزون والخزينة والمرتبات وإقفال السنة المالية.</p>
+    </div>
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+      {% for row in gl_mapping_rows %}
+      <div>
+        <label class="block text-xs font-bold text-slate-700 mb-1.5">{{ row.label }}</label>
+        <select name="{{ row.field_name }}" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold focus:outline-none focus:ring-2 focus:ring-brand-500 focus:bg-white">
+          <option value="">-- غير محدد --</option>
+          {% for acc in row.options %}
+          <option value="{{ acc.id }}" {% if row.current_id == acc.id %}selected{% endif %}>{{ acc.code }} — {{ acc.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endfor %}
+    </div>
+    <div class="flex justify-end pt-3 border-t border-slate-100">
+      <button type="submit" class="px-6 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold shadow-xs">حفظ ربط الحسابات</button>
     </div>
   </form>
 

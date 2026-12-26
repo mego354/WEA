@@ -1,0 +1,130 @@
+{% extends 'layouts/base.html' %}
+
+{% block title %}دليل الحسابات{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+        <span class="material-symbols-outlined text-xl">account_tree</span>
+      </div>
+      <div>
+        <h1 class="text-lg sm:text-xl font-black text-slate-900">دليل الحسابات (Chart of Accounts)</h1>
+        <p class="text-xs text-slate-500">شجرة الحسابات العامة ({{ total_count }} حساب) مع حماية الحسابات النظامية وحسابات المراقبة</p>
+      </div>
+    </div>
+    {% if can_manage %}
+    <a href="{% url 'accounting_account_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs">
+      <span class="material-symbols-outlined text-base">add</span>
+      <span>حساب جديد</span>
+    </a>
+    {% endif %}
+  </div>
+
+  <!-- Filters -->
+  <form method="get" class="bg-white rounded-2xl border border-slate-200 p-3.5 flex flex-wrap items-end gap-3 text-xs">
+    <div class="flex-1 min-w-[200px]">
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">بحث بالكود أو الاسم</label>
+      <input type="text" name="q" value="{{ q }}" placeholder="مثال: 1110 أو مصروفات..." class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+    </div>
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">نوع الحساب</label>
+      <select name="account_type" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold">
+        <option value="">الكل</option>
+        {% for k, lbl in account_types %}
+        <option value="{{ k }}" {% if selected_type == k %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">الحالة</label>
+      <select name="active" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold">
+        <option value="all" {% if selected_active == 'all' %}selected{% endif %}>الكل</option>
+        <option value="active" {% if selected_active == 'active' %}selected{% endif %}>مفعل فقط</option>
+        <option value="inactive" {% if selected_active == 'inactive' %}selected{% endif %}>معطل فقط</option>
+      </select>
+    </div>
+    <button type="submit" class="px-5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold">تصفية</button>
+    {% if q or selected_type or selected_active != 'all' %}
+    <a href="{% url 'accounting_accounts_list' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold hover:bg-slate-50">إعادة ضبط</a>
+    {% endif %}
+  </form>
+
+  <!-- Grouped Tree -->
+  {% for group in grouped_accounts %}
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+    <div class="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
+      <h2 class="text-sm font-black text-slate-900">{{ group.type_label }}</h2>
+      <span class="px-2.5 py-0.5 rounded-full bg-brand-50 text-brand-700 text-[11px] font-bold">{{ group.count }} حساب</span>
+    </div>
+    <div class="overflow-x-auto">
+      <table class="w-full text-right text-xs">
+        <thead class="bg-slate-50/60 border-b border-slate-100 text-slate-500">
+          <tr>
+            <th class="p-3 w-24">الكود</th>
+            <th class="p-3">اسم الحساب</th>
+            <th class="p-3">الحساب الرئيسي</th>
+            <th class="p-3">الطبيعة</th>
+            <th class="p-3">الخصائص</th>
+            <th class="p-3 text-left">الرصيد الحالي</th>
+            <th class="p-3 text-center">الحالة</th>
+            <th class="p-3 text-center">إجراءات</th>
+          </tr>
+        </thead>
+        <tbody class="divide-y divide-slate-100">
+          {% for acc in group.accounts %}
+          <tr class="hover:bg-slate-50 {% if not acc.is_active %}opacity-60{% endif %}">
+            <td class="p-3 font-mono font-bold text-brand-700">{{ acc.code }}</td>
+            <td class="p-3">
+              <div class="font-bold text-slate-900 {% if acc.parent %}pr-4{% endif %}">
+                {% if acc.parent %}<span class="text-slate-300 ml-1">└</span>{% endif %}
+                {{ acc.name }}
+              </div>
+              {% if acc.name_en %}<div class="text-[11px] text-slate-400 {% if acc.parent %}pr-4{% endif %}">{{ acc.name_en }}</div>{% endif %}
+            </td>
+            <td class="p-3 text-slate-500 font-mono">{% if acc.parent %}{{ acc.parent.code }} - {{ acc.parent.name }}{% else %}—{% endif %}</td>
+            <td class="p-3 text-slate-600">{{ acc.get_normal_balance_display }}</td>
+            <td class="p-3">
+              <div class="flex flex-wrap gap-1">
+                {% if acc.is_system %}<span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold">نظامي</span>{% endif %}
+                {% if acc.is_control_account %}<span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-bold">مراقبة</span>{% endif %}
+                {% if acc.allow_manual_posting %}<span class="px-2 py-0.5 rounded-full bg-brand-50 text-brand-700 text-[10px] font-bold">ترحيل يدوي</span>{% endif %}
+              </div>
+            </td>
+            <td class="p-3 font-mono font-bold text-left text-slate-900" dir="ltr">{{ acc.live_balance|money }}</td>
+            <td class="p-3 text-center">
+              <span class="px-2 py-0.5 rounded-full text-[10px] font-bold {% if acc.is_active %}bg-emerald-50 text-emerald-700{% else %}bg-slate-100 text-slate-500{% endif %}">
+                {% if acc.is_active %}مفعل{% else %}معطل{% endif %}
+              </span>
+            </td>
+            <td class="p-3">
+              <div class="flex items-center justify-center gap-2">
+                {% if can_view_reports %}
+                <a href="{% url 'accounting_statements' %}?tab=account_ledger&account_id={{ acc.id }}" class="text-brand-600 font-bold hover:underline" title="كشف الحساب">الأستاذ</a>
+                {% endif %}
+                {% if can_manage %}
+                <a href="{% url 'accounting_account_edit' acc.pk %}" class="text-slate-700 font-bold hover:underline">تعديل</a>
+                {% if not acc.is_control_account and not acc.is_protected_settings %}
+                <form method="post" action="{% url 'accounting_account_toggle' acc.pk %}" class="inline">
+                  {% csrf_token %}
+                  <button type="submit" class="text-amber-700 font-bold hover:underline">{% if acc.is_active %}تعطيل{% else %}تفعيل{% endif %}</button>
+                </form>
+                {% endif %}
+                {% if acc.can_delete %}
+                <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_account_delete' acc.pk %}', title: 'حذف حساب محاسبي', itemName: '{{ acc.code }} - {{ acc.name|escapejs }}', message: 'هل أنت متأكد من حذف الحساب ({{ acc.code }} - {{ acc.name|escapejs }}) نهائياً؟', submitText: 'حذف'})" class="text-rose-600 font-bold hover:underline">حذف</button>
+                {% endif %}
+                {% endif %}
+              </div>
+            </td>
+          </tr>
+          {% empty %}
+          <tr><td colspan="8" class="p-6 text-center text-slate-400">لا توجد حسابات مطابقة ضمن هذه المجموعة.</td></tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+  {% endfor %}
+</div>
+{% endblock %}

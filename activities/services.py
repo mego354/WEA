@@ -964,7 +964,7 @@ def check_duplicate_visit(
     exclude_planned_item_id=None,
 ):
     """
-    Authoritative duplicate visit detector for WEA Pharma ERP.
+    Authoritative duplicate visit detector for Commercial ERP/CRM.
 
     Business rules:
     - Identity: Visit.owner ONLY (same representative; never other users, never created_by).

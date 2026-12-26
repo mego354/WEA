@@ -1,5 +1,5 @@
 """
-SQL-Aggregated Financial Statements & Subledger Reconciliation Engine for WEA Pharma ERP.
+SQL-Aggregated Financial Statements & Subledger Reconciliation Engine for Commercial ERP/CRM.
 Produces:
 - Trial Balance (ميزان المراجعة)
 - Monthly & Annual Detailed Income Statement / P&L (الأرباح والخسائر الشهري والسنوي — replacing تفصيلي ايرادات ومصروفات 2027)
@@ -486,17 +486,17 @@ class FinancialReportingService:
             if atype == 'asset':
                 bal = _q2(dr - cr)
                 if bal != 0:
-                    assets.append({'code': r['account__code'], 'name': r['account__name'], 'balance': bal})
+                    assets.append({'account_id': r['account_id'], 'code': r['account__code'], 'name': r['account__name'], 'balance': bal})
                     tot_assets += bal
             elif atype == 'liability':
                 bal = _q2(cr - dr)
                 if bal != 0:
-                    liabilities.append({'code': r['account__code'], 'name': r['account__name'], 'balance': bal})
+                    liabilities.append({'account_id': r['account_id'], 'code': r['account__code'], 'name': r['account__name'], 'balance': bal})
                     tot_liab += bal
             elif atype == 'equity':
                 bal = _q2(cr - dr)
                 if bal != 0:
-                    equity.append({'code': r['account__code'], 'name': r['account__name'], 'balance': bal})
+                    equity.append({'account_id': r['account_id'], 'code': r['account__code'], 'name': r['account__name'], 'balance': bal})
                     tot_equity += bal
             elif atype == 'revenue':
                 net_income += _q2(cr - dr)
@@ -688,6 +688,94 @@ class FinancialReportingService:
             }
             for label, gl_b, sub_b in items
         ]
+
+    @classmethod
+    def get_account_ledger(cls, account_id, date_from: date, date_to: date) -> dict:
+        """
+        Chronological General Ledger Account Statement (`كشف حساب أستاذ`):
+        - Opening balance before `date_from` (signed per `account.normal_balance`)
+        - Posted & reversed `JournalEntryLine`s within `[date_from, date_to]` with running balance
+        - Total period debits, total period credits, and closing balance.
+        """
+        AccountingSeedService.ensure_chart_of_accounts()
+        account = Account.objects.filter(pk=account_id).first() if account_id else None
+        if not account:
+            return {
+                'account': None,
+                'start_date': date_from,
+                'end_date': date_to,
+                'opening_debit': Decimal('0.00'),
+                'opening_credit': Decimal('0.00'),
+                'opening_balance': Decimal('0.00'),
+                'total_debit': Decimal('0.00'),
+                'total_credit': Decimal('0.00'),
+                'closing_balance': Decimal('0.00'),
+                'rows': [],
+            }
+
+        is_debit_normal = (account.normal_balance == 'debit')
+        open_agg = (
+            JournalEntryLine.objects.filter(
+                account=account,
+                journal_entry__status__in=POSTED_STATUSES,
+                journal_entry__entry_date__lt=date_from,
+            ).aggregate(dr=Sum('debit'), cr=Sum('credit'))
+        )
+        open_dr = _q2(open_agg['dr'])
+        open_cr = _q2(open_agg['cr'])
+        opening_balance = _q2(open_dr - open_cr) if is_debit_normal else _q2(open_cr - open_dr)
+
+        lines = list(
+            JournalEntryLine.objects.filter(
+                account=account,
+                journal_entry__status__in=POSTED_STATUSES,
+                journal_entry__entry_date__gte=date_from,
+                journal_entry__entry_date__lte=date_to,
+            )
+            .select_related('journal_entry', 'contact', 'area', 'vault')
+            .order_by('journal_entry__entry_date', 'journal_entry_id', 'line_order', 'id')
+        )
+
+        running = opening_balance
+        tot_dr = Decimal('0.00')
+        tot_cr = Decimal('0.00')
+        rows = []
+        for ln in lines:
+            dr = _q2(ln.debit)
+            cr = _q2(ln.credit)
+            tot_dr += dr
+            tot_cr += cr
+            running = _q2(running + (dr - cr if is_debit_normal else cr - dr))
+            rows.append({
+                'line': ln,
+                'entry': ln.journal_entry,
+                'entry_id': ln.journal_entry_id,
+                'entry_number': ln.journal_entry.entry_number,
+                'entry_date': ln.journal_entry.entry_date,
+                'source_label': ln.journal_entry.get_source_type_display(),
+                'status': ln.journal_entry.status,
+                'status_label': ln.journal_entry.get_status_display(),
+                'reference': ln.journal_entry.reference,
+                'description': ln.description or ln.journal_entry.description,
+                'contact_name': ln.contact.name if ln.contact_id else '',
+                'area_name': ln.area.name if ln.area_id else '',
+                'debit': dr,
+                'credit': cr,
+                'running_balance': running,
+            })
+
+        return {
+            'account': account,
+            'start_date': date_from,
+            'end_date': date_to,
+            'opening_debit': open_dr,
+            'opening_credit': open_cr,
+            'opening_balance': opening_balance,
+            'total_debit': _q2(tot_dr),
+            'total_credit': _q2(tot_cr),
+            'closing_balance': running,
+            'rows': rows,
+        }
 
     @classmethod
     def get_supplier_statement(cls, supplier, start_date: date = None, end_date: date = None, reason: str = '', search: str = '') -> dict:

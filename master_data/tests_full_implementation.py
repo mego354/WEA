@@ -1,5 +1,5 @@
 """
-Comprehensive end-to-end verification tests for WEA Pharma ERP Full Implementation (Stages 1–6):
+Comprehensive end-to-end verification tests for Commercial ERP/CRM Full Implementation (Stages 1–6):
 - Stage 1: Permission registry audit, 5 new SuperAdmin-only perms, pruned perms, notifications gating,
            DataScope fixes (contactaddress, vendoraccount, vendortransaction, sales return cancel, PO status AJAX).
 - Stage 2: /sales/ optimization parity & bounded query count, UI status multiselect removal with backend ?status=

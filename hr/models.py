@@ -157,6 +157,7 @@ class HRSettings(models.Model):
     # Attendance policy flags (Blocker 2 — configurable)
     attendance_policy_confirmed = models.BooleanField(default=False, verbose_name="تم اعتماد سياسة الحضور والانصراف رسمياً")
     overtime_hourly_multiplier = models.DecimalField(max_digits=4, decimal_places=2, default=Decimal('1.35'), verbose_name="معامل احتساب الإضافي")
+    # DEPRECATED (no-op): retained for existing DB schema compatibility
     allow_visit_attendance_sync = models.BooleanField(
         default=False,
         verbose_name="ربط اختياري بين الزيارات الميدانية والحضور (معطّل افتراضياً)"

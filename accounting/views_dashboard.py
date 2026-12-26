@@ -356,8 +356,35 @@ def _get_allowed_expense_type_accounts():
     )
 
 
+GL_MAPPING_FIELD_SPECS = [
+    ('sales_revenue_account', 'حساب إيرادات المبيعات (4100)', 'revenue'),
+    ('sales_returns_account', 'حساب مرتجعات المبيعات (4110)', 'revenue'),
+    ('other_revenue_account', 'حساب الإيرادات الأخرى (4200)', 'revenue'),
+    ('cogs_account', 'حساب تكلفة البضاعة المباعة COGS (5100)', 'expense'),
+    ('inventory_account', 'حساب المخزون السلعي (1300)', 'asset'),
+    ('inventory_adjustment_account', 'حساب فروق وتسويات المخزون (5300)', 'expense'),
+    ('ar_account', 'حساب العملاء AR (1200)', 'asset'),
+    ('ap_account', 'حساب الموردين AP (2100)', 'liability'),
+    ('tax_payable_account', 'حساب الضرائب المستحقة (2220)', 'liability'),
+    ('default_cash_account', 'حساب الخزن النقدية الافتراضي (1110)', 'asset'),
+    ('default_bank_account', 'حساب البنوك والمحافظ الافتراضي (1120)', 'asset'),
+    ('rep_custody_account', 'حساب عهدة تحصيلات المناديب (1130)', 'asset'),
+    ('salaries_expense_account', 'حساب مصروف المرتبات والحوافز (6100)', 'expense'),
+    ('salaries_payable_account', 'حساب مرتبات مستحقة (2200)', 'liability'),
+    ('employee_advances_account', 'حساب سلف العاملين (1400)', 'asset'),
+    ('insurance_payable_account', 'حساب التأمينات المستحقة (2210)', 'liability'),
+    ('mobile_recovery_account', 'حساب استرداد خطوط الموبايل (6200)', 'expense'),
+    ('accrued_expenses_account', 'حساب المصروفات المستحقة (2300)', 'liability'),
+    ('settlement_expense_account', 'حساب تسويات الحسابات والديون المعدومة (6800)', 'expense'),
+    ('opening_balance_equity_account', 'حساب الأرصدة الافتتاحية (3300)', 'equity'),
+    ('retained_earnings_account', 'حساب الأرباح المرحلة (3200)', 'equity'),
+    ('owner_drawings_account', 'حساب جاري الشركاء والمسحوبات (3400)', 'equity'),
+]
+
+
 @require_permission('settings:accounting/manage')
 def accounting_settings_view(request):
+    from datetime import date as _date
     AccountingSeedService.ensure_chart_of_accounts()
     cfg = AccountingSettings.get_settings()
     tab = request.GET.get('tab', 'general')
@@ -367,12 +394,17 @@ def accounting_settings_view(request):
         try:
             if section == 'general':
                 cfg.auto_post_operational_entries = request.POST.get('auto_post_operational_entries') == 'on'
-                cfg.payroll_expense_presentation = request.POST.get('payroll_expense_presentation', 'gross')
                 thresh_raw = (request.POST.get('require_expense_approval_above') or '').strip()
                 parsed_thresh = parse_decimal_input(thresh_raw, required=False) if thresh_raw else Decimal('0.00')
                 cfg.require_expense_approval_above = parsed_thresh if parsed_thresh is not None else Decimal('0.00')
                 if cfg.require_expense_approval_above < Decimal('0.00'):
                     raise ValidationError("حد اعتماد المصروفات لا يمكن أن يكون سالباً.")
+                cutover_raw = (request.POST.get('cutover_date') or '').strip()
+                if cutover_raw:
+                    try:
+                        cfg.cutover_date = _date.fromisoformat(cutover_raw[:10])
+                    except ValueError:
+                        raise ValidationError("صيغة تاريخ القطع المحاسبي غير صالحة (YYYY-MM-DD).")
                 cfg.save()
                 AuditLogService.log(
                     action_type='SETTINGS_UPDATED',
@@ -380,11 +412,47 @@ def accounting_settings_view(request):
                     actor=request.user,
                     record_id=cfg.pk,
                     record_name='AccountingSettings',
-                    description='تحديث إعدادات المحاسبة والمصروفات',
+                    new_values={
+                        'auto_post_operational_entries': cfg.auto_post_operational_entries,
+                        'require_expense_approval_above': str(cfg.require_expense_approval_above),
+                        'cutover_date': cfg.cutover_date.isoformat() if cfg.cutover_date else None,
+                    },
+                    description='تحديث إعدادات المحاسبة والمصروفات وتاريخ القطع',
                     request=request,
                 )
                 messages.success(request, "تم حفظ إعدادات المحاسبة بنجاح.")
                 return redirect(f"{reverse('accounting_settings')}?tab=general")
+
+            elif section == 'gl_mappings':
+                active_acc_map = {a.id: a for a in Account.objects.filter(is_active=True)}
+                updated_fields = {}
+                for field_name, field_label, expected_type in GL_MAPPING_FIELD_SPECS:
+                    raw_val = (request.POST.get(field_name) or '').strip()
+                    if not raw_val:
+                        continue
+                    if not raw_val.isdigit() or int(raw_val) not in active_acc_map:
+                        raise ValidationError(f"الحساب المحدد لحقل ({field_label}) غير صالح أو معطّل.")
+                    acc_obj = active_acc_map[int(raw_val)]
+                    if acc_obj.account_type != expected_type:
+                        raise ValidationError(
+                            f"الحساب ({acc_obj.code} - {acc_obj.name}) لا يطابق النوع المطلوب لحقل ({field_label})."
+                        )
+                    if getattr(cfg, f"{field_name}_id") != acc_obj.id:
+                        setattr(cfg, field_name, acc_obj)
+                        updated_fields[field_name] = acc_obj.code
+                cfg.save()
+                AuditLogService.log(
+                    action_type='SETTINGS_UPDATED',
+                    module='accounting',
+                    actor=request.user,
+                    record_id=cfg.pk,
+                    record_name='AccountingSettings:GLMappings',
+                    new_values=updated_fields,
+                    description='تحديث ربط حسابات الأستاذ العام الافتراضية',
+                    request=request,
+                )
+                messages.success(request, "تم حفظ ربط حسابات الأستاذ العام بنجاح.")
+                return redirect(f"{reverse('accounting_settings')}?tab=gl_mappings")
 
             elif section == 'expense_type_save':
                 et_id = request.POST.get('et_id')
@@ -514,11 +582,27 @@ def accounting_settings_view(request):
     for et_row in expense_types_qs:
         et_row.refs_count = (et_row.vouchers_cnt or 0) + (et_row.bills_cnt or 0)
 
+    active_accounts = list(Account.objects.filter(is_active=True).order_by('code'))
+    accounts_by_type = {}
+    for a in active_accounts:
+        accounts_by_type.setdefault(a.account_type, []).append(a)
+    gl_mapping_rows = [
+        {
+            'field_name': fname,
+            'label': flabel,
+            'expected_type': ftype,
+            'current_id': getattr(cfg, f"{fname}_id", None),
+            'options': accounts_by_type.get(ftype, []),
+        }
+        for fname, flabel, ftype in GL_MAPPING_FIELD_SPECS
+    ]
+
     return render(request, 'accounting/settings_accounting.html', {
         'tab': tab,
         'cfg': cfg,
         'expense_types': expense_types_qs,
         'expense_accounts': _get_allowed_expense_type_accounts(),
+        'gl_mapping_rows': gl_mapping_rows,
     })
 
 

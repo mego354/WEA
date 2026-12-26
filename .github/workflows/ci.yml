@@ -1,0 +1,162 @@
+name: ERP/CRM Commercial Quality & Database CI
+
+on:
+  push:
+    branches: [main, master, "feat/*"]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  static-js-and-release-gate:
+    name: Static Checks, JS Tests & Clean-Room Release Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install system build deps for mysqlclient
+        run: sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev pkg-config build-essential
+
+      - name: Install Python dependencies
+        run: pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Django system check & migration drift check
+        env:
+          DB_ENGINE: sqlite
+          SQLITE_DB_PATH: ":memory:"
+          ALLOW_LOCAL_MEDIA_DEV: "1"
+        run: |
+          python manage.py check
+          python manage.py makemigrations --check --dry-run
+
+      - name: Run Node.js frontend unit tests
+        run: node --test static/js/tests/*.mjs
+
+      - name: Verify Clean-Room Release Packager (Option A & Option B)
+        run: |
+          python scripts/build_customer_release.py --mode option-a --version ci-test --output /tmp/release-test
+          python scripts/build_customer_release.py --mode option-b --version ci-test --output /tmp/release-test
+
+  mysql8-full-and-concurrency:
+    name: MySQL 8.0 Full Suite & InnoDB Concurrency Gate (REV-012)
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_password
+          MYSQL_DATABASE: erp_ci_test
+        ports:
+          - 3306:3306
+        options: >-
+          --character-set-server=utf8mb4
+          --collation-server=utf8mb4_unicode_ci
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci_root_password"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DB_ENGINE: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_NAME: erp_ci_test
+      DB_USER: root
+      DB_PASSWORD: ci_root_password
+      ALLOW_LOCAL_MEDIA_DEV: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system build deps & Python packages
+        run: |
+          sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev pkg-config build-essential
+          pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Run InnoDB Concurrency, Security & Productization Suites on MySQL 8.0
+        run: |
+          python manage.py test \
+            master_data.tests_stage_1c \
+            accounts.tests_stage_1b_security \
+            master_data.tests_stage_4_5_packaging_deploy \
+            master_data.tests_stage_6a_commercial_workflows \
+            accounting.tests_stage_6b_gl_ui \
+            master_data.tests_stage_7_release_and_demo \
+            --verbosity=2
+
+      - name: Run Full Django Test Suite on MySQL 8.0
+        run: python manage.py test --verbosity=1
+
+  mariadb1011-clean-install-and-concurrency:
+    name: MariaDB 10.11 Clean-Install, Bootstrap & Concurrency Gate
+    runs-on: ubuntu-latest
+    services:
+      mariadb:
+        image: mariadb:10.11
+        env:
+          MARIADB_ROOT_PASSWORD: ci_root_password
+          MARIADB_DATABASE: erp_ci_mariadb
+        ports:
+          - 3306:3306
+        options: >-
+          --character-set-server=utf8mb4
+          --collation-server=utf8mb4_unicode_ci
+          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+    env:
+      DB_ENGINE: mysql
+      DB_HOST: 127.0.0.1
+      DB_PORT: "3306"
+      DB_NAME: erp_ci_mariadb
+      DB_USER: root
+      DB_PASSWORD: ci_root_password
+      ALLOW_LOCAL_MEDIA_DEV: "1"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install system build deps & Python packages
+        run: |
+          sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev pkg-config build-essential
+          pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Clean-slate Production Migrate, Bootstrap Company & Deploy Check on MariaDB 10.11
+        env:
+          DJANGO_ENV: production
+          DEBUG: "False"
+          SECRET_KEY: "ci-mariadb-ephemeral-production-secret-key-for-clean-install-gate"
+          ALLOWED_HOSTS: "erp.ci.example"
+          STORAGE_BACKEND: local_protected
+          BOOTSTRAP_ADMIN_PASSWORD: "CiAdmin!2026"
+        run: |
+          python manage.py migrate --noinput
+          python manage.py bootstrap_company \
+            --name "شركة اختبار ماريا دي بي" \
+            --short-name "MDB" \
+            --package complete_erp \
+            --preset general_trading \
+            --admin-username admin@ci.example \
+            --admin-email admin@ci.example \
+            --non-interactive
+          python manage.py db_deploy_check
+
+      - name: Run Concurrency & Security Suites on MariaDB 10.11
+        run: |
+          python manage.py test \
+            master_data.tests_stage_1c \
+            accounts.tests_stage_1b_security \
+            --verbosity=2

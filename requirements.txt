@@ -1,4 +1,4 @@
-# WEA Pharma ERP — Pinned Production Dependencies
+# Commercial ERP/CRM — Pinned Production Dependencies
 # Target: Python 3.12 / 3.13
 
 # Core Django Framework

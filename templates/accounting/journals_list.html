@@ -1,0 +1,153 @@
+{% extends 'layouts/base.html' %}
+
+{% block title %}قيود اليومية العامة{% endblock %}
+
+{% block content %}
+<div class="space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+        <span class="material-symbols-outlined text-xl">receipt_long</span>
+      </div>
+      <div>
+        <h1 class="text-lg sm:text-xl font-black text-slate-900">قيود اليومية العامة</h1>
+        <p class="text-xs text-slate-500">القيود اليدوية والتشغيلية المرحلة (غير قابلة للتعديل بعد الترحيل — العكس المحاسبي فقط)</p>
+      </div>
+    </div>
+    <div class="flex flex-wrap items-center gap-2">
+      <a href="{% url 'accounting_journals_export' %}?q={{ filters.q|urlencode }}&status={{ filters.status }}&source={{ filters.source }}&date_from={{ filters.date_from }}&date_to={{ filters.date_to }}&format=excel"
+         class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 text-xs font-bold">
+        <span class="material-symbols-outlined text-base">table_view</span>
+        <span>Excel</span>
+      </a>
+      <a href="{% url 'accounting_journals_export' %}?q={{ filters.q|urlencode }}&status={{ filters.status }}&source={{ filters.source }}&date_from={{ filters.date_from }}&date_to={{ filters.date_to }}&format=pdf"
+         class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 text-xs font-bold">
+        <span class="material-symbols-outlined text-base">picture_as_pdf</span>
+        <span>PDF</span>
+      </a>
+      {% if can_create %}
+      <a href="{% url 'accounting_journal_create' %}" class="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-xs">
+        <span class="material-symbols-outlined text-base">add</span>
+        <span>قيد يدوي جديد</span>
+      </a>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- KPI Strip -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">إجمالي القيود</div>
+      <div class="text-lg font-black text-slate-900 font-mono mt-1">{{ stats.total_count }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">إجمالي القيود المرحلة</div>
+      <div class="text-lg font-black text-brand-700 font-mono mt-1" dir="ltr">{{ stats.posted_debit|money }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">مسودات قيد المراجعة</div>
+      <div class="text-lg font-black text-amber-700 font-mono mt-1">{{ stats.draft_count }}</div>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <div class="text-[11px] font-bold text-slate-500">قيود معكوسة</div>
+      <div class="text-lg font-black text-rose-700 font-mono mt-1">{{ stats.reversed_count }}</div>
+    </div>
+  </div>
+
+  <!-- Filters -->
+  <form method="get" class="bg-white rounded-2xl border border-slate-200 p-3.5 flex flex-wrap items-end gap-3 text-xs">
+    <div class="flex-1 min-w-[180px]">
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">بحث</label>
+      <input type="text" name="q" value="{{ filters.q }}" placeholder="رقم القيد، البيان، المرجع..." class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs">
+    </div>
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">الحالة</label>
+      <select name="status" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold">
+        <option value="">الكل</option>
+        {% for k, lbl in status_choices %}
+        <option value="{{ k }}" {% if filters.status == k %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">المصدر</label>
+      <select name="source" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold">
+        <option value="">الكل</option>
+        <option value="manual" {% if filters.source == 'manual' %}selected{% endif %}>قيود يدوية فقط</option>
+        <option value="operational" {% if filters.source == 'operational' %}selected{% endif %}>قيود تشغيلية/نظامية</option>
+        {% for k, lbl in source_choices %}
+        <option value="{{ k }}" {% if filters.source == k %}selected{% endif %}>{{ lbl }}</option>
+        {% endfor %}
+      </select>
+    </div>
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">من تاريخ</label>
+      <input type="date" name="date_from" value="{{ filters.date_from }}" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono">
+    </div>
+    <div>
+      <label class="block text-[11px] font-bold text-slate-600 mb-1">إلى تاريخ</label>
+      <input type="date" name="date_to" value="{{ filters.date_to }}" class="px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono">
+    </div>
+    <button type="submit" class="px-5 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold">تصفية</button>
+    <a href="{% url 'accounting_journals_list' %}" class="px-3 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold hover:bg-slate-50">إعادة ضبط</a>
+  </form>
+
+  <!-- Table -->
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+        <tr>
+          <th class="p-3">رقم القيد</th>
+          <th class="p-3">التاريخ</th>
+          <th class="p-3">المصدر</th>
+          <th class="p-3">البيان</th>
+          <th class="p-3 text-left">إجمالي المدين</th>
+          <th class="p-3 text-left">إجمالي الدائن</th>
+          <th class="p-3 text-center">الحالة</th>
+          <th class="p-3 text-center">عرض</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for je in page_obj %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono font-bold text-brand-700 whitespace-nowrap">
+            <a href="{% url 'accounting_journal_detail' je.pk %}" class="hover:underline">{{ je.entry_number }}</a>
+          </td>
+          <td class="p-3 font-mono whitespace-nowrap">{{ je.entry_date|date:'Y-m-d' }}</td>
+          <td class="p-3 text-slate-600 whitespace-nowrap">{{ je.get_source_type_display }}</td>
+          <td class="p-3 text-slate-800 max-w-md truncate">{{ je.description }}</td>
+          <td class="p-3 font-mono font-bold text-left" dir="ltr">{{ je.total_debit|money }}</td>
+          <td class="p-3 font-mono font-bold text-left" dir="ltr">{{ je.total_credit|money }}</td>
+          <td class="p-3 text-center">
+            {% if je.status == 'posted' %}
+            <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold">مرحّل</span>
+            {% elif je.status == 'draft' %}
+            <span class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-[10px] font-bold">مسودة</span>
+            {% else %}
+            <span class="px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 text-[10px] font-bold">معكوس</span>
+            {% endif %}
+          </td>
+          <td class="p-3 text-center">
+            <a href="{% url 'accounting_journal_detail' je.pk %}" class="text-brand-600 font-bold hover:underline">التفاصيل</a>
+          </td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="8" class="p-8 text-center text-slate-400">لا توجد قيود يومية مطابقة لمعايير البحث.</td></tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% if page_obj.has_other_pages %}
+  <div class="flex items-center justify-center gap-2 text-xs">
+    {% if page_obj.has_previous %}
+    <a href="?page={{ page_obj.previous_page_number }}&q={{ filters.q|urlencode }}&status={{ filters.status }}&source={{ filters.source }}&date_from={{ filters.date_from }}&date_to={{ filters.date_to }}" class="px-3 py-1.5 rounded-lg border bg-white hover:bg-slate-50 font-bold">السابق</a>
+    {% endif %}
+    <span class="px-3 py-1.5 text-slate-600 font-bold">صفحة {{ page_obj.number }} من {{ page_obj.paginator.num_pages }}</span>
+    {% if page_obj.has_next %}
+    <a href="?page={{ page_obj.next_page_number }}&q={{ filters.q|urlencode }}&status={{ filters.status }}&source={{ filters.source }}&date_from={{ filters.date_from }}&date_to={{ filters.date_to }}" class="px-3 py-1.5 rounded-lg border bg-white hover:bg-slate-50 font-bold">التالي</a>
+    {% endif %}
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

@@ -1,5 +1,5 @@
 /**
- * Shared GPS Capture Utility (WEA Pharma ERP)
+ * Shared GPS Capture Utility (Commercial ERP/CRM)
  * Captures browser geolocation coordinates, accuracy (meters), and client timestamp (ms)
  * for Employee Attendance, Meeting Attendance, and field workflows.
  * All validation/distance checks are enforced strictly server-side.

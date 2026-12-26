@@ -104,7 +104,12 @@ class AccountingSeedService:
         if not force:
             if (
                 Account.objects.count() >= len(DEFAULT_WEA_COA)
-                and AccountingSettings.objects.filter(pk=1, ar_account__isnull=False).exists()
+                and AccountingSettings.objects.filter(
+                    pk=1,
+                    ar_account__isnull=False,
+                    owner_drawings_account__isnull=False,
+                    retained_earnings_account__isnull=False,
+                ).exists()
                 and FiscalYear.objects.filter(name=str(cur_year)).exists()
             ):
                 return {a.code: a for a in Account.objects.all()}
@@ -154,6 +159,8 @@ class AccountingSeedService:
             'accrued_expenses_account': '2300',
             'settlement_expense_account': '6800',
             'opening_balance_equity_account': '3300',
+            'retained_earnings_account': '3200',
+            'owner_drawings_account': '3400',
             'other_revenue_account': '4200',
         }
         changed = False
@@ -308,6 +315,415 @@ class FiscalPeriodService:
         )
         return period
 
+    @classmethod
+    @transaction.atomic
+    def create_fiscal_year(cls, year: int, user, request=None) -> FiscalYear:
+        if not isinstance(year, int) or year < 2000 or year > 2100:
+            raise ValidationError("السنة المالية يجب أن تكون بين 2000 و 2100.")
+        if FiscalYear.objects.filter(name=str(year)).exists():
+            raise ValidationError(f"السنة المالية ({year}) موجودة بالفعل.")
+        fy = cls.ensure_fiscal_year(year)
+        AuditLogService.log(
+            action_type='FISCAL_YEAR_CREATED',
+            module='accounting',
+            actor=user,
+            record_id=fy.pk,
+            record_name=fy.name,
+            new_values={'year': year, 'start_date': fy.start_date.isoformat(), 'end_date': fy.end_date.isoformat()},
+            description=f"إنشاء السنة المالية {fy.name} مع 12 فترة محاسبية شهرية",
+            request=request,
+        )
+        return fy
+
+    @classmethod
+    @transaction.atomic
+    def close_fiscal_year(
+        cls,
+        fiscal_year: FiscalYear,
+        actor,
+        *,
+        retained_earnings_account: Account = None,
+        closing_date: date = None,
+        close_open_periods: bool = False,
+        request=None,
+    ) -> dict:
+        """
+        Atomically closes a FiscalYear:
+        1. Guards against double-closing and unresolved draft journals in the fiscal year.
+        2. Ensures all monthly periods are closed (or closes them when `close_open_periods=True`).
+        3. Computes net P&L across all revenue & expense accounts posted within [start_date, end_date].
+        4. Posts a balanced Year-End Closing JournalEntry zeroing out every non-zero revenue/expense
+           account and transferring exact Net Profit/Loss to Retained Earnings (`3200` / configured account).
+        5. Marks all periods closed and `fiscal_year.is_closed = True`, logging `SecurityAuditLog`.
+        """
+        from django.db.models import Sum
+
+        if actor is None:
+            raise ValidationError("المستخدم المنفذ لإقفال السنة المالية مطلوب.")
+
+        fy = FiscalYear.objects.select_for_update().get(pk=fiscal_year.pk)
+        if fy.is_closed:
+            raise ValidationError(f"السنة المالية ({fy.name}) مغلقة بالفعل ولا يمكن إقفالها مرة أخرى.")
+
+        if JournalEntry.objects.filter(
+            fiscal_period__fiscal_year=fy,
+            status='draft',
+        ).exists():
+            raise ValidationError(
+                f"لا يمكن إقفال السنة المالية ({fy.name}) لوجود قيود يومية في حالة مسودة. يرجى ترحيلها أو حذفها أولاً."
+            )
+
+        open_periods = list(
+            FiscalPeriod.objects.select_for_update()
+            .filter(fiscal_year=fy, status='open')
+            .order_by('year', 'month')
+        )
+        if open_periods and not close_open_periods:
+            labels = ', '.join(f"{p.year}-{p.month:02d}" for p in open_periods[:6])
+            extra = f" (+{len(open_periods) - 6})" if len(open_periods) > 6 else ""
+            raise ValidationError(
+                f"توجد فترات محاسبية مفتوحة ضمن السنة المالية ({labels}{extra}). يرجى إغلاق جميع الفترات أولاً أو تفعيل خيار الإغلاق التلقائي للفترات."
+            )
+
+        c_date = _normalize_date(closing_date) if closing_date else fy.end_date
+        if c_date < fy.start_date or c_date > fy.end_date:
+            raise ValidationError(
+                f"تاريخ قيد الإقفال ({c_date.isoformat()}) يجب أن يقع ضمن نطاق السنة المالية ({fy.start_date.isoformat()} ← {fy.end_date.isoformat()})."
+            )
+
+        cfg = AccountingPostingService.get_settings()
+        re_acc = retained_earnings_account or cfg.retained_earnings_account or AccountingPostingService.get_account_by_code('3200')
+        if not re_acc or not re_acc.is_active:
+            raise ValidationError("حساب الأرباح المرحلة المحدد غير موجود أو غير مفعل.")
+        if re_acc.account_type != 'equity':
+            raise ValidationError("حساب الأرباح المرحلة يجب أن يكون من نوع حقوق الملكية (Equity).")
+
+        # Compute net balance of every revenue and expense account for this fiscal year
+        pnl_rows = list(
+            JournalEntryLine.objects.filter(
+                journal_entry__status__in=('posted', 'reversed'),
+                journal_entry__entry_date__gte=fy.start_date,
+                journal_entry__entry_date__lte=fy.end_date,
+                account__account_type__in=('revenue', 'expense'),
+            )
+            .values('account_id')
+            .annotate(dr=Sum('debit'), cr=Sum('credit'))
+            .order_by('account_id')
+        )
+        acc_map = {a.id: a for a in Account.objects.filter(pk__in=[r['account_id'] for r in pnl_rows])}
+
+        closing_lines = []
+        closing_dr = Decimal('0.00')
+        closing_cr = Decimal('0.00')
+        for r in pnl_rows:
+            net_dr = _q2(_q2(r['dr']) - _q2(r['cr']))
+            if net_dr == Decimal('0.00'):
+                continue
+            acc = acc_map[r['account_id']]
+            if net_dr > Decimal('0.00'):
+                # Account has net Debit balance (e.g., expense or sales returns) -> Credit to zero
+                closing_lines.append({
+                    'account': acc,
+                    'debit': Decimal('0.00'),
+                    'credit': net_dr,
+                    'description': f"إقفال حساب {acc.code} - {acc.name} للسنة المالية {fy.name}",
+                })
+                closing_cr += net_dr
+            else:
+                # Account has net Credit balance (e.g., revenue) -> Debit to zero
+                amt = abs(net_dr)
+                closing_lines.append({
+                    'account': acc,
+                    'debit': amt,
+                    'credit': Decimal('0.00'),
+                    'description': f"إقفال حساب {acc.code} - {acc.name} للسنة المالية {fy.name}",
+                })
+                closing_dr += amt
+
+        net_income = _q2(closing_dr - closing_cr)
+        if net_income > Decimal('0.00'):
+            # Net Profit -> Credit Retained Earnings
+            closing_lines.append({
+                'account': re_acc,
+                'debit': Decimal('0.00'),
+                'credit': net_income,
+                'description': f"ترحيل صافي أرباح السنة المالية {fy.name} إلى الأرباح المرحلة",
+            })
+        elif net_income < Decimal('0.00'):
+            # Net Loss -> Debit Retained Earnings
+            closing_lines.append({
+                'account': re_acc,
+                'debit': abs(net_income),
+                'credit': Decimal('0.00'),
+                'description': f"ترحيل صافي خسائر السنة المالية {fy.name} إلى الأرباح المرحلة",
+            })
+
+        closing_je = None
+        if len(closing_lines) >= 2:
+            closing_je = AccountingPostingService.post_journal_entry(
+                entry_date=c_date,
+                description=f"قيد إقفال السنة المالية {fy.name} وترحيل صافي النتيجة إلى {re_acc.code} - {re_acc.name}",
+                lines_data=closing_lines,
+                user=actor,
+                source_type='year_end_closing',
+                source_model='fiscalyear',
+                source_id=fy.pk,
+                source_event_key=f"fy:close:{fy.pk}",
+                reference=f"CLOSE-{fy.name}",
+                allow_control_account=True,
+                bypass_period_lock=True,
+                request=request,
+            )
+
+        now = timezone.now()
+        if open_periods:
+            FiscalPeriod.objects.filter(pk__in=[p.pk for p in open_periods]).update(
+                status='closed',
+                closed_by=actor,
+                closed_at=now,
+            )
+
+        fy.is_closed = True
+        fy.closed_by = actor
+        fy.closed_at = now
+        fy.save(update_fields=['is_closed', 'closed_by', 'closed_at'])
+
+        AuditLogService.log(
+            action_type='FISCAL_YEAR_CLOSED',
+            module='accounting',
+            actor=actor,
+            record_id=fy.pk,
+            record_name=fy.name,
+            new_values={
+                'is_closed': True,
+                'closing_date': c_date.isoformat(),
+                'net_income': str(net_income),
+                'retained_earnings_account': re_acc.code,
+                'closing_entry': closing_je.entry_number if closing_je else None,
+            },
+            description=f"إقفال السنة المالية {fy.name} بصافي نتيجة ({net_income:,.2f})",
+            request=request,
+        )
+        return {
+            'fiscal_year': fy,
+            'closing_entry': closing_je,
+            'net_income': net_income,
+            'retained_earnings_account': re_acc,
+        }
+
+
+class ChartOfAccountsService:
+    """Service-layer CRUD & integrity enforcement for Chart of Accounts (`accounting.Account`)."""
+
+    SETTINGS_ACCOUNT_FIELDS = (
+        'ar_account', 'ap_account', 'inventory_account', 'sales_revenue_account',
+        'sales_returns_account', 'cogs_account', 'inventory_adjustment_account',
+        'default_cash_account', 'default_bank_account', 'rep_custody_account',
+        'salaries_expense_account', 'salaries_payable_account', 'employee_advances_account',
+        'insurance_payable_account', 'mobile_recovery_account', 'tax_payable_account',
+        'accrued_expenses_account', 'settlement_expense_account', 'opening_balance_equity_account',
+        'retained_earnings_account', 'owner_drawings_account', 'other_revenue_account',
+    )
+
+    @classmethod
+    def get_protected_settings_account_ids(cls) -> set:
+        cfg = AccountingSettings.get_settings()
+        ids = set()
+        for f in cls.SETTINGS_ACCOUNT_FIELDS:
+            aid = getattr(cfg, f"{f}_id", None)
+            if aid:
+                ids.add(aid)
+        return ids
+
+    @classmethod
+    @transaction.atomic
+    def create_account(cls, *, data: dict, user, request=None) -> Account:
+        code = (data.get('code') or '').strip()
+        name = (data.get('name') or '').strip()
+        name_en = (data.get('name_en') or '').strip()
+        account_type = (data.get('account_type') or '').strip()
+        normal_balance = (data.get('normal_balance') or '').strip()
+        parent = data.get('parent')
+        allow_manual = bool(data.get('allow_manual_posting', True))
+        is_active = bool(data.get('is_active', True))
+        description = (data.get('description') or '').strip()
+
+        if not code:
+            raise ValidationError("كود الحساب مطلوب.")
+        if not name:
+            raise ValidationError("اسم الحساب بالعربية مطلوب.")
+        valid_types = {k for k, _ in Account.ACCOUNT_TYPES}
+        if account_type not in valid_types:
+            raise ValidationError("نوع الحساب غير صالح.")
+        if Account.objects.filter(code=code).exists():
+            raise ValidationError(f"كود الحساب ({code}) مستخدم بالفعل.")
+        if not normal_balance:
+            normal_balance = 'debit' if account_type in ('asset', 'expense') else 'credit'
+        if normal_balance not in ('debit', 'credit'):
+            raise ValidationError("الطبيعة المحاسبية غير صالحة.")
+        if parent is not None and parent.account_type != account_type:
+            raise ValidationError("الحساب الرئيسي يجب أن يكون من نفس نوع الحساب.")
+
+        acc = Account(
+            code=code,
+            name=name,
+            name_en=name_en,
+            parent=parent,
+            account_type=account_type,
+            normal_balance=normal_balance,
+            is_control_account=False,
+            is_system=False,
+            allow_manual_posting=allow_manual,
+            is_active=is_active,
+            description=description,
+        )
+        acc.full_clean()
+        acc.save()
+        AuditLogService.log(
+            action_type='ACCOUNT_CREATED',
+            module='accounting',
+            actor=user,
+            record_id=acc.pk,
+            record_name=str(acc),
+            new_values={'code': acc.code, 'name': acc.name, 'account_type': acc.account_type},
+            description=f"إنشاء حساب محاسبي جديد ({acc.code} - {acc.name})",
+            request=request,
+        )
+        return acc
+
+    @classmethod
+    @transaction.atomic
+    def update_account(cls, account: Account, *, data: dict, user, request=None) -> Account:
+        acc = Account.objects.select_for_update().get(pk=account.pk)
+        prev = {
+            'code': acc.code,
+            'name': acc.name,
+            'account_type': acc.account_type,
+            'is_active': acc.is_active,
+        }
+        code = (data.get('code') or acc.code).strip()
+        name = (data.get('name') or '').strip()
+        name_en = (data.get('name_en') or '').strip()
+        account_type = (data.get('account_type') or acc.account_type).strip()
+        normal_balance = (data.get('normal_balance') or acc.normal_balance).strip()
+        parent = data.get('parent', acc.parent)
+        allow_manual = bool(data.get('allow_manual_posting', acc.allow_manual_posting))
+        is_active = bool(data.get('is_active', acc.is_active))
+        description = (data.get('description') or '').strip()
+
+        if not name:
+            raise ValidationError("اسم الحساب بالعربية مطلوب.")
+
+        if acc.is_system:
+            if code != acc.code:
+                raise ValidationError("لا يمكن تغيير كود حساب نظامي محمي.")
+            if account_type != acc.account_type:
+                raise ValidationError("لا يمكن تغيير نوع حساب نظامي محمي.")
+            if not is_active and (acc.is_control_account or acc.pk in cls.get_protected_settings_account_ids()):
+                raise ValidationError("لا يمكن تعطيل حساب نظامي أو مراقبة مرتبط بإعدادات المحاسبة.")
+            # System accounts keep their control flag and cannot gain manual posting if control
+            if acc.is_control_account:
+                allow_manual = False
+        else:
+            if not code:
+                raise ValidationError("كود الحساب مطلوب.")
+            if Account.objects.filter(code=code).exclude(pk=acc.pk).exists():
+                raise ValidationError(f"كود الحساب ({code}) مستخدم بالفعل.")
+            if account_type not in {k for k, _ in Account.ACCOUNT_TYPES}:
+                raise ValidationError("نوع الحساب غير صالح.")
+            if account_type != acc.account_type and JournalEntryLine.objects.filter(account=acc).exists():
+                raise ValidationError("لا يمكن تغيير نوع حساب يحتوي على حركات محاسبية مسجلة.")
+            if not is_active and acc.pk in cls.get_protected_settings_account_ids():
+                raise ValidationError("لا يمكن تعطيل حساب مرتبط بإعدادات المحاسبة العامة.")
+
+        if parent is not None:
+            if parent.pk == acc.pk:
+                raise ValidationError("لا يمكن أن يكون الحساب أباً لنفسه.")
+            if parent.account_type != account_type:
+                raise ValidationError("الحساب الرئيسي يجب أن يكون من نفس نوع الحساب.")
+
+        acc.code = code
+        acc.name = name
+        acc.name_en = name_en
+        acc.account_type = account_type
+        acc.normal_balance = normal_balance if normal_balance in ('debit', 'credit') else acc.normal_balance
+        acc.parent = parent
+        acc.allow_manual_posting = allow_manual
+        acc.is_active = is_active
+        acc.description = description
+        acc.full_clean()
+        acc.save()
+        AuditLogService.log(
+            action_type='ACCOUNT_UPDATED',
+            module='accounting',
+            actor=user,
+            record_id=acc.pk,
+            record_name=str(acc),
+            previous_values=prev,
+            new_values={'code': acc.code, 'name': acc.name, 'account_type': acc.account_type, 'is_active': acc.is_active},
+            description=f"تحديث الحساب المحاسبي ({acc.code} - {acc.name})",
+            request=request,
+        )
+        return acc
+
+    @classmethod
+    @transaction.atomic
+    def toggle_active(cls, account: Account, user, request=None) -> Account:
+        acc = Account.objects.select_for_update().get(pk=account.pk)
+        target = not acc.is_active
+        if not target and (acc.is_system and (acc.is_control_account or acc.pk in cls.get_protected_settings_account_ids())):
+            raise ValidationError("لا يمكن تعطيل حساب نظامي أو مراقبة مرتبط بإعدادات المحاسبة.")
+        if not target and acc.pk in cls.get_protected_settings_account_ids():
+            raise ValidationError("لا يمكن تعطيل حساب مرتبط بإعدادات المحاسبة العامة.")
+        acc.is_active = target
+        acc.save(update_fields=['is_active', 'updated_at'])
+        AuditLogService.log(
+            action_type='ACCOUNT_STATUS_CHANGED',
+            module='accounting',
+            actor=user,
+            record_id=acc.pk,
+            record_name=str(acc),
+            new_values={'is_active': acc.is_active},
+            description=f"{'تفعيل' if acc.is_active else 'تعطيل'} الحساب المحاسبي ({acc.code} - {acc.name})",
+            request=request,
+        )
+        return acc
+
+    @classmethod
+    @transaction.atomic
+    def delete_account(cls, account: Account, user, request=None) -> None:
+        acc = Account.objects.select_for_update().get(pk=account.pk)
+        if acc.is_system or acc.is_control_account:
+            raise ValidationError("لا يمكن حذف حساب نظامي محمي أو حساب مراقبة.")
+        if acc.pk in cls.get_protected_settings_account_ids():
+            raise ValidationError("لا يمكن حذف حساب مرتبط بإعدادات المحاسبة العامة.")
+        if Account.objects.filter(parent=acc).exists():
+            raise ValidationError("لا يمكن حذف حساب لديه حسابات فرعية تابعة له.")
+        if JournalEntryLine.objects.filter(account=acc).exists():
+            raise ValidationError("لا يمكن حذف حساب يحتوي على قيود يومية مسجلة. يمكنك تعطيله بدلاً من الحذف.")
+        from accounting.models import ExpenseVoucher, RevenueVoucher, VendorBill
+        from master_data.models import ExpenseType
+        from treasury.models import Vault
+        if (
+            ExpenseVoucher.objects.filter(gl_account=acc).exists()
+            or RevenueVoucher.objects.filter(gl_account=acc).exists()
+            or VendorBill.objects.filter(gl_account=acc).exists()
+            or ExpenseType.objects.filter(gl_account=acc).exists()
+            or Vault.objects.filter(gl_account=acc).exists()
+        ):
+            raise ValidationError("لا يمكن حذف الحساب لارتباطه بسندات أو بنود مصروفات أو خزن.")
+        acc_pk, acc_label = acc.pk, str(acc)
+        acc.delete()
+        AuditLogService.log(
+            action_type='ACCOUNT_DELETED',
+            module='accounting',
+            actor=user,
+            record_id=acc_pk,
+            record_name=acc_label,
+            description=f"حذف الحساب المحاسبي ({acc_label})",
+            request=request,
+        )
+
 
 class AccountingPostingService:
     """
@@ -414,6 +830,7 @@ class AccountingPostingService:
         reference: str = '',
         allow_control_account: bool = False,
         as_draft: bool = False,
+        bypass_period_lock: bool = False,
         request=None,
     ) -> JournalEntry:
         """
@@ -437,7 +854,11 @@ class AccountingPostingService:
             if existing:
                 return existing
 
-        period = FiscalPeriodService.assert_period_open(entry_date)
+        period = (
+            FiscalPeriodService.get_period_for_date(entry_date)
+            if bypass_period_lock
+            else FiscalPeriodService.assert_period_open(entry_date)
+        )
 
         if not lines_data or len(lines_data) < 2:
             raise ValidationError("يجب أن يحتوي القيد المحاسبي على سطرين على الأقل (مدين ودائن).")
@@ -556,6 +977,125 @@ class AccountingPostingService:
                 request=request,
             )
         return je
+
+    @classmethod
+    @transaction.atomic
+    def update_draft_entry(
+        cls,
+        entry: JournalEntry,
+        *,
+        entry_date: date,
+        description: str,
+        lines_data: list,
+        user,
+        reference: str = '',
+        post_now: bool = False,
+        request=None,
+    ) -> JournalEntry:
+        entry = JournalEntry.objects.select_for_update().get(pk=entry.pk)
+        if entry.status != 'draft':
+            raise ValidationError("لا يمكن تعديل قيد مرحّل أو معكوس. استخدم خيار العكس المحاسبي بدلاً من التعديل.")
+        entry_date = _normalize_date(entry_date)
+        period = FiscalPeriodService.assert_period_open(entry_date)
+        if not lines_data or len(lines_data) < 2:
+            raise ValidationError("يجب أن يحتوي القيد المحاسبي على سطرين على الأقل (مدين ودائن).")
+
+        normalized_lines = []
+        total_debit = Decimal('0.00')
+        total_credit = Decimal('0.00')
+        for idx, line in enumerate(lines_data, start=1):
+            acc = line['account']
+            if isinstance(acc, str):
+                acc = cls.get_account_by_code(acc)
+            if not acc or not acc.is_active:
+                raise ValidationError(f"الحساب المحاسبي في السطر {idx} غير موجود أو غير مفعل.")
+            if acc.is_control_account or not acc.allow_manual_posting:
+                raise ValidationError(
+                    f"لا يمكن الترحيل اليدوي المباشر على حساب المراقبة/النظامي ({acc.code} - {acc.name})."
+                )
+            dr = _q2(line.get('debit', 0))
+            cr = _q2(line.get('credit', 0))
+            if dr < 0 or cr < 0:
+                raise ValidationError("لا يمكن إدخال قيم سالبة في المدين أو الدائن.")
+            if dr == 0 and cr == 0:
+                continue
+            if dr > 0 and cr > 0:
+                raise ValidationError(f"السطر {idx} لا يمكن أن يحتوي على مدين ودائن معاً.")
+            total_debit += dr
+            total_credit += cr
+            normalized_lines.append({
+                'line_order': idx,
+                'account': acc,
+                'debit': dr,
+                'credit': cr,
+                'description': (line.get('description') or description)[:255],
+                'area': line.get('area'),
+                'contact': line.get('contact'),
+                'vault': line.get('vault'),
+            })
+
+        if len(normalized_lines) < 2 or total_debit <= Decimal('0.00'):
+            raise ValidationError("يجب أن يكون إجمالي القيد المحاسبي أكبر من صفر.")
+        if total_debit != total_credit:
+            raise ValidationError(
+                f"القيد غير متوازن: إجمالي المدين ({total_debit:,.2f}) لا يساوي إجمالي الدائن ({total_credit:,.2f})."
+            )
+
+        entry.entry_date = entry_date
+        entry.fiscal_period = period
+        entry.description = description
+        entry.reference = (reference or '')[:100]
+        entry.total_debit = total_debit
+        entry.total_credit = total_credit
+        entry.save(update_fields=['entry_date', 'fiscal_period', 'description', 'reference', 'total_debit', 'total_credit', 'updated_at'])
+
+        entry.lines.all().delete()
+        JournalEntryLine.objects.bulk_create([
+            JournalEntryLine(
+                journal_entry=entry,
+                line_order=nl['line_order'],
+                account=nl['account'],
+                debit=nl['debit'],
+                credit=nl['credit'],
+                description=nl['description'],
+                area=nl['area'],
+                contact=nl['contact'],
+                vault=nl['vault'],
+            )
+            for nl in normalized_lines
+        ])
+
+        AuditLogService.log(
+            action_type='JOURNAL_DRAFT_UPDATED',
+            module='accounting',
+            actor=user,
+            record_id=entry.pk,
+            record_name=entry.entry_number,
+            new_values={'entry_date': str(entry_date), 'total_debit': str(total_debit)},
+            description=f"تحديث مسودة القيد {entry.entry_number}",
+            request=request,
+        )
+        if post_now:
+            entry = cls.post_draft_entry(entry, user, request=request)
+        return entry
+
+    @classmethod
+    @transaction.atomic
+    def delete_draft_entry(cls, entry: JournalEntry, user, request=None) -> None:
+        entry = JournalEntry.objects.select_for_update().get(pk=entry.pk)
+        if entry.status != 'draft':
+            raise ValidationError("لا يمكن حذف قيد مرحّل أو معكوس. القيود المرحلة غير قابلة للحذف وتُعكس فقط.")
+        je_pk, je_num = entry.pk, entry.entry_number
+        entry.delete()
+        AuditLogService.log(
+            action_type='JOURNAL_DRAFT_DELETED',
+            module='accounting',
+            actor=user,
+            record_id=je_pk,
+            record_name=je_num,
+            description=f"حذف مسودة القيد اليومي {je_num}",
+            request=request,
+        )
 
     @classmethod
     @transaction.atomic

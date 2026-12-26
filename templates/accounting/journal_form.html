@@ -1,0 +1,191 @@
+{% extends 'layouts/base.html' %}
+{% load l10n %}
+
+{% block title %}{% if is_edit %}تعديل مسودة القيد {{ entry.entry_number }}{% else %}قيد يومية يدوي جديد{% endif %}{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto space-y-4">
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+        <span class="material-symbols-outlined text-xl">edit_note</span>
+      </div>
+      <div>
+        <h1 class="text-lg font-black text-slate-900">{% if is_edit %}تعديل مسودة القيد ({{ entry.entry_number }}){% else %}إنشاء قيد يومية يدوي{% endif %}</h1>
+        <p class="text-xs text-slate-500">تُقبل فقط الحسابات المفعلة المسموح بالترحيل اليدوي عليها ويجب تساوي إجمالي المدين مع إجمالي الدائن.</p>
+      </div>
+    </div>
+    <a href="{% url 'accounting_journals_list' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-700 hover:bg-slate-50">رجوع للقيود</a>
+  </div>
+
+  <form method="post" id="journalForm" class="space-y-4 text-xs">
+    {% csrf_token %}
+    <div class="bg-white rounded-2xl border border-slate-200 p-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div>
+        <label class="block font-bold text-slate-700 mb-1.5">تاريخ القيد <span class="text-rose-500">*</span></label>
+        <input type="date" name="entry_date" value="{{ form_entry_date }}" required class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl font-mono">
+      </div>
+      <div>
+        <label class="block font-bold text-slate-700 mb-1.5">المرجع (اختياري)</label>
+        <input type="text" name="reference" value="{{ form_reference }}" placeholder="رقم مستند أو إشعار" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+      </div>
+      <div class="sm:col-span-3">
+        <label class="block font-bold text-slate-700 mb-1.5">بيان القيد <span class="text-rose-500">*</span></label>
+        <input type="text" name="description" value="{{ form_description }}" required placeholder="وصف واضح للعملية المحاسبية..." class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-200 rounded-xl">
+      </div>
+    </div>
+
+    <!-- Dynamic Lines Table -->
+    <div class="bg-white rounded-2xl border border-slate-200 overflow-hidden">
+      <div class="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+        <h2 class="text-sm font-black text-slate-900">سطور القيد المحاسبي</h2>
+        <button type="button" id="addLineBtn" class="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-brand-50 hover:bg-brand-100 text-brand-700 font-bold border border-brand-200">
+          <span class="material-symbols-outlined text-base">add</span>
+          <span>إضافة سطر</span>
+        </button>
+      </div>
+      <div class="overflow-x-auto">
+        <table class="w-full text-right text-xs" id="journalLinesTable">
+          <thead class="bg-slate-50/70 border-b border-slate-200 text-slate-600">
+            <tr>
+              <th class="p-2.5 min-w-[220px]">الحساب المحاسبي *</th>
+              <th class="p-2.5 w-32">مدين ({{ currency_symbol }})</th>
+              <th class="p-2.5 w-32">دائن ({{ currency_symbol }})</th>
+              <th class="p-2.5 min-w-[160px]">البيان</th>
+              <th class="p-2.5 min-w-[140px]">جهة اتصال (اختياري)</th>
+              <th class="p-2.5 min-w-[130px]">المنطقة (اختياري)</th>
+              <th class="p-2.5 w-12 text-center">حذف</th>
+            </tr>
+          </thead>
+          <tbody id="journalLinesBody" class="divide-y divide-slate-100">
+            {% for ln in initial_lines %}
+            <tr class="je-line-row">
+              <td class="p-2">
+                <select name="line_account[]" required class="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg font-bold">
+                  <option value="">-- اختر الحساب --</option>
+                  {% for acc in postable_accounts %}
+                  <option value="{{ acc.id }}" {% if ln.account_id == acc.id %}selected{% endif %}>{{ acc.code }} — {{ acc.name }}</option>
+                  {% endfor %}
+                </select>
+              </td>
+              <td class="p-2">
+                <input type="number" step="0.01" min="0" name="line_debit[]" value="{% if ln.debit %}{{ ln.debit|unlocalize }}{% endif %}" dir="ltr" placeholder="0.00" class="je-debit w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono text-left">
+              </td>
+              <td class="p-2">
+                <input type="number" step="0.01" min="0" name="line_credit[]" value="{% if ln.credit %}{{ ln.credit|unlocalize }}{% endif %}" dir="ltr" placeholder="0.00" class="je-credit w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg font-mono text-left">
+              </td>
+              <td class="p-2">
+                <input type="text" name="line_description[]" value="{{ ln.description|default:'' }}" placeholder="بيان السطر" class="w-full px-2.5 py-2 bg-slate-50 border border-slate-200 rounded-lg">
+              </td>
+              <td class="p-2">
+                <select name="line_contact[]" class="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-lg">
+                  <option value="">—</option>
+                  {% for c in contacts %}
+                  <option value="{{ c.id }}" {% if ln.contact_id == c.id %}selected{% endif %}>{{ c.name }}</option>
+                  {% endfor %}
+                </select>
+              </td>
+              <td class="p-2">
+                <select name="line_area[]" class="w-full px-2 py-2 bg-slate-50 border border-slate-200 rounded-lg">
+                  <option value="">—</option>
+                  {% for a in areas %}
+                  <option value="{{ a.id }}" {% if ln.area_id == a.id %}selected{% endif %}>{{ a.name }}</option>
+                  {% endfor %}
+                </select>
+              </td>
+              <td class="p-2 text-center">
+                <button type="button" class="je-remove-row text-rose-500 hover:text-rose-700 p-1" title="حذف السطر">
+                  <span class="material-symbols-outlined text-base">delete</span>
+                </button>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+
+      <!-- Live Balanced Totals Bar -->
+      <div class="p-4 bg-slate-50 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-4 font-bold">
+          <span>إجمالي المدين: <strong id="jeTotDebit" class="font-mono text-slate-900" dir="ltr">0.00</strong> {{ currency_symbol }}</span>
+          <span>إجمالي الدائن: <strong id="jeTotCredit" class="font-mono text-slate-900" dir="ltr">0.00</strong> {{ currency_symbol }}</span>
+          <span id="jeBalanceBadge" class="px-2.5 py-1 rounded-full bg-slate-200 text-slate-700 text-[11px] font-bold">أدخل سطرين على الأقل</span>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="submit" name="submit_action" value="draft" class="px-4 py-2.5 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-slate-800 font-bold">حفظ كمسودة</button>
+          <button type="submit" name="submit_action" value="post" class="px-6 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold shadow-xs">حفظ وترحيل القيد</button>
+        </div>
+      </div>
+    </div>
+  </form>
+</div>
+
+<script>
+(function() {
+  var tbody = document.getElementById('journalLinesBody');
+  var addBtn = document.getElementById('addLineBtn');
+  var totDrEl = document.getElementById('jeTotDebit');
+  var totCrEl = document.getElementById('jeTotCredit');
+  var badgeEl = document.getElementById('jeBalanceBadge');
+
+  function recalc() {
+    var dr = 0, cr = 0;
+    tbody.querySelectorAll('.je-debit').forEach(function(inp) {
+      var v = parseFloat(inp.value);
+      if (!isNaN(v) && v > 0) dr += v;
+    });
+    tbody.querySelectorAll('.je-credit').forEach(function(inp) {
+      var v = parseFloat(inp.value);
+      if (!isNaN(v) && v > 0) cr += v;
+    });
+    totDrEl.textContent = dr.toFixed(2);
+    totCrEl.textContent = cr.toFixed(2);
+    var diff = Math.abs(dr - cr);
+    if (dr > 0 && diff < 0.005) {
+      badgeEl.textContent = 'متوازن 100% — جاهز للترحيل';
+      badgeEl.className = 'px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800 text-[11px] font-bold';
+    } else if (dr === 0 && cr === 0) {
+      badgeEl.textContent = 'أدخل قيم المدين والدائن';
+      badgeEl.className = 'px-2.5 py-1 rounded-full bg-slate-200 text-slate-700 text-[11px] font-bold';
+    } else {
+      badgeEl.textContent = 'غير متوازن (الفرق: ' + diff.toFixed(2) + ')';
+      badgeEl.className = 'px-2.5 py-1 rounded-full bg-rose-100 text-rose-800 text-[11px] font-bold';
+    }
+  }
+
+  function bindRow(tr) {
+    var drInp = tr.querySelector('.je-debit');
+    var crInp = tr.querySelector('.je-credit');
+    var remBtn = tr.querySelector('.je-remove-row');
+    drInp.addEventListener('input', function() {
+      if (parseFloat(drInp.value) > 0) crInp.value = '';
+      recalc();
+    });
+    crInp.addEventListener('input', function() {
+      if (parseFloat(crInp.value) > 0) drInp.value = '';
+      recalc();
+    });
+    remBtn.addEventListener('click', function() {
+      if (tbody.querySelectorAll('.je-line-row').length > 2) {
+        tr.remove();
+        recalc();
+      }
+    });
+  }
+
+  tbody.querySelectorAll('.je-line-row').forEach(bindRow);
+
+  addBtn.addEventListener('click', function() {
+    var template = tbody.querySelector('.je-line-row');
+    var clone = template.cloneNode(true);
+    clone.querySelectorAll('input').forEach(function(inp) { inp.value = ''; });
+    clone.querySelectorAll('select').forEach(function(sel) { sel.selectedIndex = 0; });
+    tbody.appendChild(clone);
+    bindRow(clone);
+    recalc();
+  });
+
+  recalc();
+})();
+</script>
+{% endblock %}

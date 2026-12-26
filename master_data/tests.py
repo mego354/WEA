@@ -225,30 +225,30 @@ class SettingsViewsTests(TestCase):
 
     def test_sales_and_purchase_settings_update(self):
         self.client.login(username='admin@example.com', password='AdminPassword123!')
-        # Sales
+        # Sales (active Stage 6A workflow controls; deprecated no-op fields ignored)
         response = self.client.post(reverse('sales_settings'), {
+            'require_manager_approval': 'on',
+            'enforce_customer_credit_limit': 'block',
             'require_verification_manager': 'on',
-            'auto_invoice_on_dispatch': 'on',
             'tax_mode': 'mandatory',
-            'default_packaging_unit': 'strip',
         })
         self.assertEqual(response.status_code, 302)
         sales = SalesSettings.get_settings()
-        self.assertTrue(sales.require_verification_manager)
-        self.assertEqual(sales.tax_mode, 'mandatory')
-        self.assertEqual(sales.default_packaging_unit, 'strip')
+        self.assertTrue(sales.require_manager_approval)
+        self.assertEqual(sales.enforce_customer_credit_limit, 'block')
+        self.assertFalse(sales.require_verification_manager)
 
-        # Purchase
+        # Purchase (active Stage 6A workflow controls; deprecated no-op fields ignored)
         response = self.client.post(reverse('purchase_settings'), {
-            'auto_invoice_on_dispatch': 'on',
-            'auto_close_cash_payment': 'on',
+            'require_manager_approval': 'on',
+            'apply_stock_on_submission': 'on',
             'tax_mode': 'exempt',
-            'default_packaging_unit': 'carton',
         })
         self.assertEqual(response.status_code, 302)
         purch = PurchaseSettings.get_settings()
-        self.assertEqual(purch.tax_mode, 'exempt')
-        self.assertEqual(purch.default_packaging_unit, 'carton')
+        self.assertTrue(purch.require_manager_approval)
+        self.assertTrue(purch.apply_stock_on_submission)
+        self.assertEqual(purch.tax_mode, 'optional')
 
     def test_inventory_settings_update(self):
         self.client.login(username='admin@example.com', password='AdminPassword123!')

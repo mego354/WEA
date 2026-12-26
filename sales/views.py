@@ -691,6 +691,8 @@ def sales_order_create(request):
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request_safe
                 store_attachments_from_request_safe(order, request)
+            if getattr(order, '_credit_limit_warning', None):
+                messages.warning(request, order._credit_limit_warning)
             messages.success(request, f"تم إنشاء أمر البيع بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} {_curr()}.")
             return redirect('sales_order_detail', pk=order.pk)
         except ValidationError as e:
@@ -922,6 +924,8 @@ def sales_order_edit(request, pk):
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request_safe
                 store_attachments_from_request_safe(order, request)
+            if getattr(order, '_credit_limit_warning', None):
+                messages.warning(request, order._credit_limit_warning)
             messages.success(request, f"تم تعديل أمر البيع بنجاح ({order.order_number}) بإجمالي {order.grand_total:,.2f} {_curr()}.")
             return redirect('sales_order_detail', pk=order.pk)
         except ValidationError as e:

@@ -212,7 +212,20 @@ class NewReportsAndOverviewExportTests(TestCase):
 
     def test_four_builtin_reports_seeded_and_accessible(self):
         slugs = set(ReportDefinition.objects.filter(is_builtin=True).values_list('slug', flat=True))
-        self.assertEqual(slugs, {'user-performance', 'customer-field-activity', 'customer-financial', 'account-status'})
+        self.assertEqual(
+            slugs,
+            {
+                'user-performance',
+                'customer-field-activity',
+                'customer-financial',
+                'account-status',
+                'inventory-valuation-lots',
+                'sales-margin-analysis',
+                'ar-ap-aging',
+                'purchases-vendor-summary',
+                'hr-attendance-payroll',
+            },
+        )
 
         c = Client()
         c.force_login(self.admin)

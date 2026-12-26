@@ -992,7 +992,7 @@ def vaults_list(request):
     """
     from master_data.filter_utils import parse_multi_int, parse_multi_str, resolve_scoped_area_brick_filters
     search = request.GET.get('search', '').strip()
-    selected_vault_types = [v for v in parse_multi_str(request.GET, 'vault_type') if v in ('cash', 'bank')]
+    selected_vault_types = [v for v in parse_multi_str(request.GET, 'vault_type') if v in ('cash', 'bank', 'wallet')]
     vault_type = selected_vault_types[0] if len(selected_vault_types) == 1 else ''
     custody_type = request.GET.get('custody_type', '').strip()
     status = request.GET.get('status', '').strip()
@@ -1017,7 +1017,7 @@ def vaults_list(request):
 
     if selected_vault_types:
         qs = qs.filter(vault_type__in=selected_vault_types)
-        vt_map = {'cash': 'خزينة نقدية', 'bank': 'حساب بنكي'}
+        vt_map = {'cash': 'خزينة نقدية', 'bank': 'حساب بنكي', 'wallet': 'محفظة إلكترونية'}
         for vt in selected_vault_types:
             active_filters.append({'label': 'نوع الخزنة', 'value': vt_map.get(vt, vt), 'param': 'vault_type', 'remove_value': vt})
 
@@ -1074,6 +1074,7 @@ def vaults_list(request):
         total_balance=Sum('current_balance', filter=Q(is_active=True)),
         cash_balance=Sum('current_balance', filter=Q(is_active=True, vault_type='cash')),
         bank_balance=Sum('current_balance', filter=Q(is_active=True, vault_type='bank')),
+        wallet_balance=Sum('current_balance', filter=Q(is_active=True, vault_type='wallet')),
     )
     stats = {
         'total_vaults': vlt_agg['total_vaults'] or 0,
@@ -1081,6 +1082,7 @@ def vaults_list(request):
         'total_balance': vlt_agg['total_balance'] or Decimal('0.00'),
         'cash_balance': vlt_agg['cash_balance'] or Decimal('0.00'),
         'bank_balance': vlt_agg['bank_balance'] or Decimal('0.00'),
+        'wallet_balance': vlt_agg['wallet_balance'] or Decimal('0.00'),
     }
 
     can_transfer = has_perm_or_admin(request.user, 'treasury:vaults/transfer')
@@ -1098,7 +1100,11 @@ def vaults_list(request):
 
     areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'treasury')
 
-    vault_type_options = [{'value': 'cash', 'label': 'خزينة نقدية (Cash Safe)'}, {'value': 'bank', 'label': 'حساب بنكي (Bank Account)'}]
+    vault_type_options = [
+        {'value': 'cash', 'label': 'خزينة نقدية (Cash Safe)'},
+        {'value': 'bank', 'label': 'حساب بنكي (Bank Account)'},
+        {'value': 'wallet', 'label': 'محفظة إلكترونية / إنستاباي (Wallet / InstaPay)'},
+    ]
     selected_vault_type_items = [o for o in vault_type_options if o['value'] in selected_vault_types]
     assignee_options = [{'value': str(u.id), 'label': u.get_full_name() or u.username} for u in assignees]
     selected_assigned_str = [str(x) for x in selected_assigned_user_ids]
@@ -1142,7 +1148,7 @@ def vaults_export(request):
     """Export filtered and scoped vaults to Excel with full list-filter parity."""
     from master_data.filter_utils import parse_multi_int, parse_multi_str, resolve_scoped_area_brick_filters
     search = request.GET.get('search', '').strip()
-    selected_vault_types = [v for v in parse_multi_str(request.GET, 'vault_type') if v in ('cash', 'bank')]
+    selected_vault_types = [v for v in parse_multi_str(request.GET, 'vault_type') if v in ('cash', 'bank', 'wallet')]
     custody_type = request.GET.get('custody_type', '').strip()
     status = request.GET.get('status', '').strip()
     main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
@@ -1505,16 +1511,31 @@ def vault_transaction_reverse(request, pk):
         return redirect('vault_transactions_list')
 
 
+def _get_vault_gl_accounts():
+    from master_data.module_registry import is_module_enabled
+    if not is_module_enabled('accounting'):
+        return []
+    from accounting.models import Account
+    return list(
+        Account.objects.filter(is_active=True, account_type='asset')
+        .order_by('code')
+    )
+
+
 @require_permission('treasury:vaults/manage')
 def vault_create(request):
     """
-    Create a new Vault (Cash Safe or Bank Account) using VaultService.
+    Create a new Vault (Cash Safe, Bank Account, or Wallet) using VaultService.
     """
     from accounts.scope_service import ScopeResolutionService
     if request.method == 'POST':
         data = {
             'name': request.POST.get('name', '').strip(),
             'vault_type': request.POST.get('vault_type', 'cash'),
+            'bank_name': request.POST.get('bank_name', '').strip(),
+            'account_number': request.POST.get('account_number', '').strip(),
+            'iban': request.POST.get('iban', '').strip(),
+            'gl_account': request.POST.get('gl_account') or None,
             'assigned_user': request.POST.get('assigned_user') or None,
             'area': request.POST.get('area') or None,
             'is_rep_vault': request.POST.get('is_rep_vault') == 'on',
@@ -1536,13 +1557,14 @@ def vault_create(request):
         'is_create': True,
         'areas': areas,
         'users': assignees,
+        'gl_accounts': _get_vault_gl_accounts(),
     })
 
 
 @require_permission('treasury:vaults/manage')
 def vault_edit(request, pk):
     """
-    Edit Vault details, custodian, branch, and status using VaultService.
+    Edit Vault details, bank/wallet metadata, GL account, custodian, branch, and status using VaultService.
     """
     from accounts.scope_service import ScopeResolutionService
     vault = get_object_or_404(Vault, pk=pk)
@@ -1553,6 +1575,10 @@ def vault_edit(request, pk):
         data = {
             'name': request.POST.get('name', '').strip(),
             'vault_type': request.POST.get('vault_type', vault.vault_type),
+            'bank_name': request.POST.get('bank_name', '').strip(),
+            'account_number': request.POST.get('account_number', '').strip(),
+            'iban': request.POST.get('iban', '').strip(),
+            'gl_account': request.POST.get('gl_account') or None,
             'assigned_user': request.POST.get('assigned_user') or None,
             'area': request.POST.get('area') or None,
             'is_rep_vault': request.POST.get('is_rep_vault') == 'on',
@@ -1578,6 +1604,7 @@ def vault_edit(request, pk):
         'vault': vault,
         'areas': areas,
         'users': assignees,
+        'gl_accounts': _get_vault_gl_accounts(),
         'can_settle_vault': can_settle_vault,
     })
 

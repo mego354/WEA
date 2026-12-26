@@ -1,5 +1,5 @@
 /**
- * WEA Pharma ERP - Unified List Smart Search Suggestions
+ * Commercial ERP/CRM - Unified List Smart Search Suggestions
  * Enhances any <input data-smart-search-module="..."> with debounced,
  * strictly-scoped backend suggestions, keyboard navigation, and instant submit.
  */

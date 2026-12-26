@@ -1,5 +1,5 @@
 /**
- * WEA Pharma ERP - Reusable Smart Select (RTL Searchable Combobox)
+ * Commercial ERP/CRM - Reusable Smart Select (RTL Searchable Combobox)
  * Progressively enhances <select data-smart-select="true"> elements with:
  * - Instant Arabic-normalized & whitespace-collapsed local filtering
  * - Optional async backend search (data-search-url) with debounce & AbortController

@@ -1,0 +1,162 @@
+{% extends 'layouts/base.html' %}
+
+{% block title %}قيد يومية {{ entry.entry_number }}{% endblock %}
+
+{% block content %}
+<div class="max-w-5xl mx-auto space-y-4">
+  <!-- Header -->
+  <div class="flex flex-wrap items-center justify-between gap-3">
+    <div class="flex items-center gap-2.5">
+      <div class="w-10 h-10 rounded-xl bg-brand-50 text-brand-600 flex items-center justify-center shrink-0">
+        <span class="material-symbols-outlined text-xl">receipt_long</span>
+      </div>
+      <div>
+        <div class="flex items-center gap-2">
+          <h1 class="text-lg font-black text-slate-900 font-mono">{{ entry.entry_number }}</h1>
+          {% if entry.status == 'posted' %}
+          <span class="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold">مرحّل</span>
+          {% elif entry.status == 'draft' %}
+          <span class="px-2.5 py-0.5 rounded-full bg-amber-50 text-amber-800 text-xs font-bold">مسودة</span>
+          {% else %}
+          <span class="px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 text-xs font-bold">معكوس</span>
+          {% endif %}
+        </div>
+        <p class="text-xs text-slate-500">{{ entry.get_source_type_display }} — الفترة {{ entry.fiscal_period.year }}-{{ entry.fiscal_period.month|stringformat:'02d' }}</p>
+      </div>
+    </div>
+
+    <div class="flex flex-wrap items-center gap-2 text-xs">
+      <a href="{% url 'accounting_journals_list' %}" class="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-slate-700 font-bold hover:bg-slate-50">رجوع</a>
+      <a href="{% url 'accounting_journal_pdf' entry.pk %}" class="inline-flex items-center gap-1 px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 hover:bg-rose-100 text-rose-800 font-bold">
+        <span class="material-symbols-outlined text-base">picture_as_pdf</span>
+        <span>طباعة PDF</span>
+      </a>
+      {% if can_edit %}
+      <a href="{% url 'accounting_journal_edit' entry.pk %}" class="px-3.5 py-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-50 text-slate-800 font-bold">تعديل المسودة</a>
+      {% endif %}
+      {% if can_post %}
+      <form method="post" action="{% url 'accounting_journal_post' entry.pk %}" class="inline">
+        {% csrf_token %}
+        <button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold shadow-xs">ترحيل القيد</button>
+      </form>
+      <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'accounting_journal_delete' entry.pk %}', title: 'حذف مسودة قيد', itemName: '{{ entry.entry_number|escapejs }}', message: 'هل أنت متأكد من حذف مسودة القيد ({{ entry.entry_number|escapejs }}) نهائياً؟', submitText: 'حذف المسودة'})" class="px-3.5 py-2 rounded-xl border border-rose-200 bg-rose-50 text-rose-700 font-bold">حذف المسودة</button>
+      {% endif %}
+      {% if can_reverse %}
+      <button type="button" onclick="document.getElementById('reverseJournalModal').classList.remove('hidden')" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold shadow-xs">عكس القيد</button>
+      {% endif %}
+    </div>
+  </div>
+
+  <!-- Metadata Card -->
+  <div class="bg-white rounded-2xl border border-slate-200 p-5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+    <div>
+      <div class="text-slate-400 font-bold">تاريخ القيد</div>
+      <div class="font-mono font-bold text-slate-900 mt-1">{{ entry.entry_date|date:'Y-m-d' }}</div>
+    </div>
+    <div>
+      <div class="text-slate-400 font-bold">المرجع</div>
+      <div class="font-mono font-bold text-slate-900 mt-1">{{ entry.reference|default:'—' }}</div>
+    </div>
+    <div>
+      <div class="text-slate-400 font-bold">أنشئ بواسطة</div>
+      <div class="font-bold text-slate-900 mt-1">{{ entry.created_by.get_full_name|default:entry.created_by.username|default:'النظام' }}</div>
+    </div>
+    <div>
+      <div class="text-slate-400 font-bold">رُحّل بواسطة</div>
+      <div class="font-bold text-slate-900 mt-1">{% if entry.posted_by %}{{ entry.posted_by.get_full_name|default:entry.posted_by.username }}{% else %}—{% endif %}</div>
+    </div>
+    <div class="sm:col-span-2 lg:col-span-4 pt-3 border-t border-slate-100">
+      <div class="text-slate-400 font-bold">البيان</div>
+      <div class="font-bold text-slate-900 mt-1">{{ entry.description }}</div>
+    </div>
+    {% if entry.reversed_entry %}
+    <div class="sm:col-span-2 lg:col-span-4 p-3 rounded-xl bg-amber-50 border border-amber-200 text-amber-900">
+      هذا القيد هو قيد عكسي للقيد الأصلي:
+      <a href="{% url 'accounting_journal_detail' entry.reversed_entry.pk %}" class="font-mono font-black underline">{{ entry.reversed_entry.entry_number }}</a>
+    </div>
+    {% endif %}
+    {% if reversing_entry %}
+    <div class="sm:col-span-2 lg:col-span-4 p-3 rounded-xl bg-rose-50 border border-rose-200 text-rose-900">
+      تم عكس هذا القيد بالقيد العكسي:
+      <a href="{% url 'accounting_journal_detail' reversing_entry.pk %}" class="font-mono font-black underline">{{ reversing_entry.entry_number }}</a>
+      {% if entry.reversal_reason %} — السبب: <strong>{{ entry.reversal_reason }}</strong>{% endif %}
+    </div>
+    {% endif %}
+  </div>
+
+  <!-- Lines Table -->
+  <div class="bg-white rounded-2xl border border-slate-200 overflow-x-auto">
+    <table class="w-full text-right text-xs">
+      <thead class="bg-slate-50 border-b border-slate-200 text-slate-600">
+        <tr>
+          <th class="p-3 w-12">#</th>
+          <th class="p-3">الحساب المحاسبي</th>
+          <th class="p-3">البيان</th>
+          <th class="p-3">الأبعاد التحليلية</th>
+          <th class="p-3 text-left">مدين ({{ currency_symbol }})</th>
+          <th class="p-3 text-left">دائن ({{ currency_symbol }})</th>
+        </tr>
+      </thead>
+      <tbody class="divide-y divide-slate-100">
+        {% for ln in lines %}
+        <tr class="hover:bg-slate-50">
+          <td class="p-3 font-mono text-slate-400">{{ ln.line_order }}</td>
+          <td class="p-3 font-bold text-slate-900">
+            {% if can_view_reports %}
+            <a href="{% url 'accounting_statements' %}?tab=account_ledger&account_id={{ ln.account_id }}" class="text-brand-700 hover:underline font-mono">{{ ln.account.code }}</a>
+            {% else %}
+            <span class="font-mono">{{ ln.account.code }}</span>
+            {% endif %}
+            — {{ ln.account.name }}
+          </td>
+          <td class="p-3 text-slate-700">{{ ln.description|default:entry.description }}</td>
+          <td class="p-3 text-slate-500">
+            {% if ln.contact %}<span class="inline-block px-2 py-0.5 rounded bg-slate-100 ml-1">{{ ln.contact.name }}</span>{% endif %}
+            {% if ln.area %}<span class="inline-block px-2 py-0.5 rounded bg-slate-100 ml-1">{{ ln.area.name }}</span>{% endif %}
+            {% if ln.vault %}<span class="inline-block px-2 py-0.5 rounded bg-slate-100">{{ ln.vault.name }}</span>{% endif %}
+            {% if not ln.contact and not ln.area and not ln.vault %}—{% endif %}
+          </td>
+          <td class="p-3 font-mono font-bold text-left {% if ln.debit > 0 %}text-slate-900{% else %}text-slate-300{% endif %}" dir="ltr">{{ ln.debit|floatformat:2 }}</td>
+          <td class="p-3 font-mono font-bold text-left {% if ln.credit > 0 %}text-slate-900{% else %}text-slate-300{% endif %}" dir="ltr">{{ ln.credit|floatformat:2 }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+      <tfoot class="bg-slate-100 border-t-2 border-slate-300 font-black text-slate-900">
+        <tr>
+          <td colspan="4" class="p-3">الإجمالي ({{ currency_symbol }})</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ entry.total_debit|money }}</td>
+          <td class="p-3 font-mono text-left" dir="ltr">{{ entry.total_credit|money }}</td>
+        </tr>
+      </tfoot>
+    </table>
+  </div>
+</div>
+
+{% if can_reverse %}
+<!-- Reverse Journal Entry Modal -->
+<div id="reverseJournalModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
+    <div class="flex items-center justify-between border-b pb-2.5">
+      <h3 class="font-black text-sm text-rose-700">عكس القيد المحاسبي {{ entry.entry_number }}</h3>
+      <button type="button" onclick="document.getElementById('reverseJournalModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
+    </div>
+    <form method="post" action="{% url 'accounting_journal_reverse' entry.pk %}" class="space-y-3">
+      {% csrf_token %}
+      <p class="text-slate-600 leading-relaxed">سيتم إنشاء قيد عكسي جديد معكوس الأطراف (المدين دائن والدائن مدين) مع الاحتفاظ بسجل التدقيق الكامل.</p>
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">سبب العكس <span class="text-rose-500">*</span></label>
+        <textarea name="reason" required rows="2" placeholder="اكتب سبب عكس القيد..." class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl"></textarea>
+      </div>
+      <div>
+        <label class="block font-bold text-slate-700 mb-1">تاريخ القيد العكسي (اختياري)</label>
+        <input type="date" name="reversal_date" class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl font-mono">
+      </div>
+      <div class="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+        <button type="button" onclick="document.getElementById('reverseJournalModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button>
+        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تأكيد العكس</button>
+      </div>
+    </form>
+  </div>
+</div>
+{% endif %}
+{% endblock %}

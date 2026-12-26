@@ -155,11 +155,12 @@ class AccountingAuditRemediationTests(TestCase):
         self.assertFalse(JournalEntry.objects.filter(source_model='customertransaction', source_id=ctx.pk, status='posted').exists())
 
     def test_removed_standalone_finance_pages_return_404(self):
-        """Removed standalone Finance & Vendor Bills pages return 404."""
+        """Deferred backend-only Vendor Bills web page stays 404; Stage 6B GL UI pages return 200."""
         self.client.force_login(self.admin)
-        for removed_path in ('/finance/accounts/', '/finance/journals/', '/finance/periods/', '/finance/vendor-bills/'):
-            resp = self.client.get(removed_path)
-            self.assertEqual(resp.status_code, 404, f"Expected 404 on removed standalone page {removed_path}")
+        self.assertEqual(self.client.get('/finance/vendor-bills/').status_code, 404)
+        for restored_path in ('/finance/accounts/', '/finance/journals/', '/finance/periods/'):
+            resp = self.client.get(restored_path)
+            self.assertEqual(resp.status_code, 200, f"Expected 200 on Stage 6B GL page {restored_path}")
 
     def test_aud010_custom_expense_account_reconciles_pnl_and_balance_sheet_and_cashflow_export(self):
         """AUD-010: Custom expense account appears in P&L matching Balance Sheet Net Income; cash_flow export returns xlsx."""
@@ -196,20 +197,17 @@ class AccountingAuditRemediationTests(TestCase):
             reverse('accounting_expense_create'),
             reverse('accounting_expenses_export'),
         ]
-        redirect_urls = [
+        stmt_urls = [
             reverse('accounting_statements'),
             reverse('accounting_statements_export'),
         ]
         self.client.force_login(self.admin)
-        for url in get_urls:
+        for url in get_urls + stmt_urls:
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 200, f"Admin failed on {url}")
-        for url in redirect_urls:
-            resp = self.client.get(url)
-            self.assertEqual(resp.status_code, 302, f"Admin expected 302 redirect on {url}")
 
         self.client.force_login(self.rep)
-        for url in get_urls + redirect_urls:
+        for url in get_urls + stmt_urls:
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 403, f"Rep should be 403 on {url}")
 
@@ -260,10 +258,10 @@ class AccountingAuditRemediationTests(TestCase):
         self.assertEqual(feb['expense_to_revenue_pct'], Decimal('0.00'))
 
         self.client.force_login(self.admin)
-        for tab in ('pnl', 'annual_summary'):
+        for tab in ('pnl', 'trial_balance'):
             r_html = self.client.get(reverse('accounting_statements') + f'?tab={tab}&year=2027')
-            self.assertEqual(r_html.status_code, 302)
-            r_xlsx = self.client.get(reverse('accounting_statements_export') + f'?tab={tab}&year=2027', follow=True)
+            self.assertEqual(r_html.status_code, 200)
+            r_xlsx = self.client.get(reverse('accounting_statements_export') + f'?tab={tab}&year=2027')
             self.assertEqual(r_xlsx.status_code, 200)
             self.assertIn('.xlsx', r_xlsx['Content-Disposition'])
 

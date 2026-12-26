@@ -81,13 +81,32 @@ def safe_div(numerator, denominator, precision=2, default=0.0):
     return round(num / den, precision)
 
 
-def calculate_expected_working_days(start_date, end_date):
-    """Calculates official business days in date range (excluding Fridays & Saturdays)."""
+def get_configured_weekend_days():
+    """
+    Read configured weekend weekday integers (0=Mon..6=Sun) from HRSettings.weekend_days
+    when the HR module is enabled; falls back safely to Friday/Saturday (4, 5).
+    """
+    try:
+        from master_data.module_registry import is_module_enabled
+        if is_module_enabled('hr'):
+            from hr.models import HRSettings
+            row = HRSettings.objects.filter(pk=1).only('weekend_days').first()
+            if row and isinstance(row.weekend_days, (list, tuple)):
+                parsed = {int(d) for d in row.weekend_days if isinstance(d, int) and 0 <= d <= 6}
+                if parsed and len(parsed) < 7:
+                    return parsed
+    except Exception:
+        pass
+    return {4, 5}
+
+
+def calculate_expected_working_days(start_date, end_date, weekend_days=None):
+    """Calculates official business days in date range excluding configured weekend days."""
+    wknd = weekend_days if weekend_days is not None else get_configured_weekend_days()
     cur = start_date
     working_days = 0
     while cur <= end_date:
-        # In Egypt: Friday=4, Saturday=5 in Python weekday() (Monday=0)
-        if cur.weekday() not in (4, 5):
+        if cur.weekday() not in wknd:
             working_days += 1
         cur += datetime.timedelta(days=1)
     return max(1, working_days)
@@ -251,11 +270,14 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
 
     from accounts.permissions import has_perm_or_admin
     can_view_orders = has_perm_or_admin(user, 'sales:orders/list')
+    can_view_returns = has_perm_or_admin(user, 'sales:returns/list') or can_view_orders
     can_view_collections = has_perm_or_admin(user, 'sales:collections/list')
+    configured_weekends = get_configured_weekend_days()
 
     # Commercial & Coaching scoped querysets
     if rf_cur.get('unauthorized_filter'):
         orders_qs = SalesOrder.objects.none()
+        returns_qs = SalesReturnOrder.objects.none()
         collections_qs = Collection.objects.none()
         expenses_qs = VisitExpense.objects.none()
         coaching_qs = CoachingEvaluation.objects.none()
@@ -264,18 +286,21 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
     else:
         _, cur_period_visits, _, _ = cur_scoped
         _, prior_period_visits, _, _ = prior_scoped
-        has_m2m_geo = bool(rf_cur.get('area_ids') or rf_cur.get('brick_ids') or rf_cur.get('rep_ids') or rf_cur.get('rep_id'))
-        if has_m2m_geo:
-            cur_completed_visits_qs = Visit.objects.filter(id__in=cur_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
-            prior_completed_visits_qs = Visit.objects.filter(id__in=prior_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
-        else:
-            # Flatten period_visits by ID before M2M detailed_products aggregation to prevent Cartesian double-counting
-            cur_completed_visits_qs = Visit.objects.filter(id__in=cur_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
-            prior_completed_visits_qs = Visit.objects.filter(id__in=prior_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
+        # Flatten period_visits by ID before M2M detailed_products aggregation to prevent Cartesian double-counting
+        cur_completed_visits_qs = Visit.objects.filter(id__in=cur_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
+        prior_completed_visits_qs = Visit.objects.filter(id__in=prior_period_visits.values('id')).filter(COMPLETED_VISIT_Q)
 
         orders_qs = (
             get_scoped_queryset(SalesOrder.objects.exclude(status__in=['cancelled', 'rejected']), user, 'salesorder')
             if can_view_orders else SalesOrder.objects.none()
+        )
+        returns_qs = (
+            get_scoped_queryset(
+                SalesReturnOrder.objects.filter(status__in=['delivered', 'settled', 'approved']),
+                user,
+                'salesreturnorder',
+            )
+            if can_view_returns else SalesReturnOrder.objects.none()
         )
         collections_qs = (
             get_scoped_queryset(Collection.objects.filter(is_reversed=False), user, 'collection')
@@ -288,16 +313,33 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
         effective_rep_ids = rf_cur.get('rep_ids') or ([rf_cur['rep_id']] if rf_cur.get('rep_id') else [])
         if effective_rep_ids:
             orders_qs = orders_qs.filter(created_by_id__in=effective_rep_ids)
+            returns_qs = returns_qs.filter(created_by_id__in=effective_rep_ids)
             collections_qs = collections_qs.filter(created_by_id__in=effective_rep_ids)
             expenses_qs = expenses_qs.filter(visit__owner_id__in=effective_rep_ids)
             coaching_qs = coaching_qs.filter(rep_id__in=effective_rep_ids)
         orders_qs = _apply_contact_filters(orders_qs, rf_cur, prefix='customer__', active_groups=rf_cur.get('active_groups')).distinct()
+        returns_qs = _apply_contact_filters(returns_qs, rf_cur, prefix='customer__', active_groups=rf_cur.get('active_groups')).distinct()
         collections_qs = _apply_contact_filters(collections_qs, rf_cur, prefix='customer__', active_groups=rf_cur.get('active_groups')).distinct()
         expenses_qs = _apply_contact_filters(expenses_qs, rf_cur, prefix='visit__contact__', active_groups=rf_cur.get('active_groups')).distinct()
 
-    def _build_period_dict(bundle, completed_v_qs, s_date, e_date):
+    # Single combined returns aggregate for both current and prior periods (keeps query count O(1))
+    if can_view_returns and not rf_cur.get('unauthorized_filter'):
+        ret_both = SalesReturnOrder.objects.filter(id__in=returns_qs.values('id')).aggregate(
+            cur_ret=Sum('grand_total', filter=Q(order_date__gte=start_date, order_date__lte=end_date)),
+            prior_ret=Sum('grand_total', filter=Q(order_date__gte=prior_start, order_date__lte=prior_end)),
+        )
+        cur_returns_total = ret_both['cur_ret'] or Decimal('0.00')
+        prior_returns_total = ret_both['prior_ret'] or Decimal('0.00')
+    else:
+        cur_returns_total = Decimal('0.00')
+        prior_returns_total = Decimal('0.00')
+
+    realized_so_q = Q(status__in=['delivered', 'invoiced'])
+    pending_so_q = Q(status__in=['pending', 'confirmed', 'preparing', 'manager_approval'])
+
+    def _build_period_dict(bundle, completed_v_qs, s_date, e_date, period_returns_total):
         acc = bundle['accounts_summary']
-        expected_days = calculate_expected_working_days(s_date, e_date)
+        expected_days = calculate_expected_working_days(s_date, e_date, weekend_days=configured_weekends)
         field_days = bundle['working_days']
         off_field_days = max(0, expected_days - field_days)
 
@@ -311,10 +353,22 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
 
         if can_view_orders:
             o_agg = orders_qs.filter(order_date__gte=s_date, order_date__lte=e_date).aggregate(
-                cnt=Count('id', distinct=True), total=Sum('grand_total')
+                cnt=Count('id', filter=realized_so_q, distinct=True),
+                gross_total=Sum('grand_total', filter=realized_so_q),
+                pending_cnt=Count('id', filter=pending_so_q, distinct=True),
+                pending_total=Sum('grand_total', filter=pending_so_q),
             )
+            gross_sales = o_agg['gross_total'] or Decimal('0.00')
+            net_sales = gross_sales - period_returns_total
+            pending_cnt = o_agg['pending_cnt'] or 0
+            pending_total = o_agg['pending_total'] or Decimal('0.00')
+            realized_cnt = o_agg['cnt'] or 0
         else:
-            o_agg = {'cnt': 0, 'total': Decimal('0.00')}
+            gross_sales = Decimal('0.00')
+            net_sales = Decimal('0.00')
+            pending_cnt = 0
+            pending_total = Decimal('0.00')
+            realized_cnt = 0
         if can_view_collections:
             c_agg = collections_qs.filter(collection_date__gte=s_date, collection_date__lte=e_date).aggregate(
                 cnt=Count('id', distinct=True), total=Sum('amount')
@@ -364,14 +418,18 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
             'double_visits_pct': bundle['double_visits_pct'],
             'assessments_count': assessments_count,
             'expenses_total': e_total,
-            'sales_count': o_agg['cnt'] or 0,
-            'sales_total': o_agg['total'] or Decimal('0.00'),
+            'sales_count': realized_cnt,
+            'gross_sales_total': gross_sales,
+            'sales_returns_total': period_returns_total,
+            'sales_total': net_sales,
+            'pending_sales_count': pending_cnt,
+            'pending_sales_total': pending_total,
             'collections_count': c_agg['cnt'] or 0,
             'collections_total': c_agg['total'] or Decimal('0.00'),
         }
 
-    current = _build_period_dict(cur_bundle, cur_completed_visits_qs, start_date, end_date)
-    prior = _build_period_dict(prior_bundle, prior_completed_visits_qs, prior_start, prior_end)
+    current = _build_period_dict(cur_bundle, cur_completed_visits_qs, start_date, end_date, cur_returns_total)
+    prior = _build_period_dict(prior_bundle, prior_completed_visits_qs, prior_start, prior_end, prior_returns_total)
 
     kpis = {
         'coverage': {
@@ -466,10 +524,14 @@ def get_performance_overview_data(user, start_date, end_date, prior_start, prior
             'sales_total': {
                 'value': float(current['sales_total']),
                 'unit': _c,
-                'label': 'قيمة أوامر البيع',
+                'label': 'صافي المبيعات المحققة',
                 'variance': calculate_variance(current['sales_total'], prior['sales_total']),
                 'icon': 'shopping_bag',
-                'detail': f"{current['sales_count']} أمر بيع",
+                'detail': (
+                    f"{current['sales_count']} أمر محقق | معلق: {current['pending_sales_count']} ({float(current['pending_sales_total']):,.2f} {_c})"
+                    if current['pending_sales_count'] > 0
+                    else f"{current['sales_count']} أمر بيع محقق"
+                ),
             },
             'collections_total': {
                 'value': float(current['collections_total']),

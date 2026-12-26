@@ -27,9 +27,14 @@ from .services import ProductTransferService, InventoryMemoService, AuditLogServ
 
 @require_permission('inventory:stocks/view')
 def inventory_stock_list(request):
+    from datetime import timedelta
+    from django.utils import timezone
     from master_data.filter_utils import parse_multi_int, parse_multi_str
     from catalog.models import ProductCategory
 
+    active_tab = (request.GET.get('tab') or 'stocks').strip().lower()
+    if active_tab not in ('stocks', 'lots'):
+        active_tab = 'stocks'
     selected_warehouse_ids = parse_multi_int(request.GET, 'warehouse')
     warehouse_id = str(selected_warehouse_ids[0]) if len(selected_warehouse_ids) == 1 else ''
     selected_category_ids = parse_multi_int(request.GET, 'category')
@@ -37,7 +42,7 @@ def inventory_stock_list(request):
     stock_status = selected_stock_statuses[0] if len(selected_stock_statuses) == 1 else ''
     search = request.GET.get('search', '').strip()
 
-    qs = InventoryStock.objects.select_related('warehouse', 'product', 'product__category').order_by('warehouse__name', 'product__name')
+    qs = InventoryStock.objects.select_related('warehouse', 'product', 'product__category').prefetch_related('lots').order_by('warehouse__name', 'product__name')
     qs = get_scoped_queryset(qs, request.user, 'inventorystock')
 
     active_filters = []
@@ -104,6 +109,28 @@ def inventory_stock_list(request):
 
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
 
+    today = timezone.localdate()
+    near_expiry_cutoff = today + timedelta(days=90)
+    lots_qs = (
+        InventoryLot.objects.filter(stock__in=qs, quantity__gt=Decimal('0.00'))
+        .select_related('stock', 'stock__warehouse', 'stock__product', 'stock__product__category')
+        .order_by(F('expiry_date').asc(nulls_last=True), 'stock__warehouse__name', 'stock__product__name', 'id')
+    )
+    active_lots_count = lots_qs.count()
+    expired_lots_count = lots_qs.filter(expiry_date__lt=today).count()
+    near_expiry_lots_count = lots_qs.filter(expiry_date__gte=today, expiry_date__lte=near_expiry_cutoff).count()
+    lots_paginator, lots_page_obj = paginate_queryset(request, lots_qs, default_per_page=25, max_per_page=100)
+    lots_list = []
+    for lt in lots_page_obj.object_list:
+        if lt.expiry_date and lt.expiry_date < today:
+            exp_status = 'expired'
+        elif lt.expiry_date and lt.expiry_date <= near_expiry_cutoff:
+            exp_status = 'near_expiry'
+        else:
+            exp_status = 'valid'
+        lt.expiry_status = exp_status
+        lots_list.append(lt)
+
     categories = ProductCategory.objects.all().order_by('name')
     warehouse_options = [{'value': str(w.id), 'label': w.name} for w in warehouses]
     selected_wh_str = [str(x) for x in selected_warehouse_ids]
@@ -121,9 +148,15 @@ def inventory_stock_list(request):
     selected_ss_items = [o for o in stock_status_options if o['value'] in selected_stock_statuses]
 
     context = {
+        'active_tab': active_tab,
         'stocks': page_obj.object_list,
-        'page_obj': page_obj,
-        'paginator': paginator,
+        'page_obj': page_obj if active_tab == 'stocks' else lots_page_obj,
+        'paginator': paginator if active_tab == 'stocks' else lots_paginator,
+        'lots': lots_list,
+        'active_lots_count': active_lots_count,
+        'expired_lots_count': expired_lots_count,
+        'near_expiry_lots_count': near_expiry_lots_count,
+        'today_date': today,
         'warehouses': warehouses,
         'warehouse_options': warehouse_options,
         'selected_warehouse_items': selected_warehouse_items,

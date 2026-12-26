@@ -1,31 +1,30 @@
-# WEA Pharma ERP — Documentation Index
+# Commercial ERP & Field CRM — Documentation Index
 
-This directory contains the authoritative technical documentation for the WEA Pharma ERP project.
-Every contributor and AI agent must consult these documents before modifying system behavior.
-
----
-
-## Authoritative Documentation Set
-
-| Document | Description |
-|---|---|
-| [**ARCHITECTURE.md**](ARCHITECTURE.md) | High-level system architecture, app dependencies, layered design, core models, and data flows. |
-| [**BUSINESS_LOGIC.md**](BUSINESS_LOGIC.md) | Core business logic, status machines, visit GPS rules, inventory memos, sales/purchase lifecycles, and audit logging. |
-| [**AUTHORIZATION.md**](AUTHORIZATION.md) | Canonical roles, Role Settings (sole permission & notification-rule UI), configurable scopes (`ScopeResolutionService`), and territorial oversight. |
-| [**UI_UX_GUIDE.md**](UI_UX_GUIDE.md) | Arabic RTL design system, compact UI standards, drawer filter persistence, table column manager, and mobile patterns. |
-| [**CODING_STANDARDS.md**](CODING_STANDARDS.md) | Engineering standards, IDOR prevention, concurrency locking (`select_for_update`), transaction safety, and clean code principles. |
-| [**TESTING.md**](TESTING.md) | Test suite architecture across all 13 apps (including `hr` and `accounting`), test execution commands, coverage inventory, and testing standards. |
-| [**DATABASE_HANDLING.md**](DATABASE_HANDLING.md) | Practical guide for MySQL (`mysqlclient`) & SQLite switching, local/PythonAnywhere `.env` setup, backups, retention, bidirectional `db_transfer`, safe deploys, and emergency recovery. |
-| [**DEPLOYMENT.md**](DEPLOYMENT.md) | Installation instructions, environment variables, Linux/PythonAnywhere deployment, static file management, Cloudflare R2 storage, and backups. |
-| [**DEPLOYMENT_CHECKLIST.md**](DEPLOYMENT_CHECKLIST.md) | Production deployment preflight and post-deploy verification checklist. |
-| [**PRODUCTION_DEPLOYMENT_AND_LOCAL_DB_SYNC.md**](PRODUCTION_DEPLOYMENT_AND_LOCAL_DB_SYNC.md) | Production deployment workflow and local-from-production DB sync runbook. |
-| [**WEA_DATA_RESET_AND_REIMPORT_GUIDE.md**](WEA_DATA_RESET_AND_REIMPORT_GUIDE.md) | Step-by-step runbook for resetting business data (`wea_reset`), re-importing Excel datasets (`wea_import`), reconciling financials (`wea_reconcile`), and restoring backups. |
-| [**API_REFERENCE.md**](API_REFERENCE.md) | Specifications for JSON and AJAX endpoints, request/response contracts, and error responses. |
-| [**notifications-deep-linking.md**](notifications-deep-linking.md) | Arabic notifications registry (117 events across 12 modules), FCM HTTP v1 delivery, device registration, and Capacitor deep linking. |
+Welcome to the official documentation for the standalone, white-labeled **ERP & Field CRM** platform. Each customer installation runs as an independent Django modular monolith with its own isolated database, branding, module entitlements, and industry configuration.
 
 ---
 
-## Agent Engineering Contract
+## Customer & Operator Guides
 
-For AI coding agents, the primary entry point is the root contract:
-[`AGENTS.md`](../AGENTS.md)
+| Document | Audience | Contents |
+|---|---|---|
+| [`USER_GUIDE_AR.md`](USER_GUIDE_AR.md) | End Users (Sales, Field Reps, Warehouse, Finance, HR) | Complete Arabic operational guide organized by module and role |
+| [`ADMIN_GUIDE_AR.md`](ADMIN_GUIDE_AR.md) | System Administrators | Arabic guide to branding, roles & DataScope, module entitlements, settings, Excel import, backups, and deployment health checks |
+| [`DEPLOYMENT.md`](DEPLOYMENT.md) | DevOps / Infrastructure | Docker Compose, Ubuntu VPS + systemd/Nginx, MySQL 8.0 / MariaDB 10.6+, `bootstrap_company`, `local_protected` vs R2/S3 storage, cron automation, and backups |
+| [`UPGRADE_RUNBOOK.md`](UPGRADE_RUNBOOK.md) | Operators / DevOps | Safe zero-data-loss upgrade procedure via `scripts/upgrade_instance.sh` |
+| [`SOURCE_DELIVERY_GUIDE.md`](SOURCE_DELIVERY_GUIDE.md) | Release Managers / Commercial Delivery | Option A (vendor-managed / deployed-only + optional signed license manifest) vs Option B (clean-room full source code delivery) |
+
+---
+
+## Engineering & Architecture References
+
+| Document | Audience | Contents |
+|---|---|---|
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | Architects & Developers | 13-app modular monolith, `ModuleEntitlement`, `DocumentSequence`, service layer, storage backends, and local asset pipeline |
+| [`AUTHORIZATION.md`](AUTHORIZATION.md) | Security & Backend Engineers | 276 registered permissions, 4-tier DataScope (`OWN` / `BRICK` / `AREA` / `ALL`), `EXPLICIT_ROLE_ONLY_PERMISSIONS`, and module gating |
+| [`BUSINESS_LOGIC.md`](BUSINESS_LOGIC.md) | Business Analysts & Developers | Authoritative domain rules across CRM, Field Visits/GPS, Sales/FEFO/Credit Limits, Purchases, Inventory, Treasury, Accounting GL, HR/Payroll, and Reports |
+| [`API_REFERENCE.md`](API_REFERENCE.md) | Frontend & Mobile Developers | Live HTTP JSON endpoints, methods, query parameters, and permission/module decorators |
+| [`TESTING.md`](TESTING.md) | QA & Developers | Isolated SQLite, MySQL 8.0, MariaDB 10.11, Node.js JS tests, concurrency gates, and multi-package testing |
+| [`UI_UX_GUIDE.md`](UI_UX_GUIDE.md) | Frontend Engineers | Local compiled Tailwind CSS (`app.min.css`), `--brand-*` CSS theme tokens, currency formatting (`|money`), RTL typography, and zero-CDN architecture |
+| [`CODING_STANDARDS.md`](CODING_STANDARDS.md) | Developers | Service-layer transactions, decimal hygiene, security audit logging, and template conventions |
+| [`notifications-deep-linking.md`](notifications-deep-linking.md) | Mobile & Backend Engineers | Centralized notification events, Capacitor deep-link routing, and optional FCM HTTP v1 push setup |

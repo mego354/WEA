@@ -44,6 +44,8 @@ class VaultAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     def vault_type_badge(self, obj):
         if obj.vault_type == 'cash':
             return format_html('<span class="admin-pill admin-pill-success">خزينة نقدية</span>')
+        if obj.vault_type == 'wallet':
+            return format_html('<span class="admin-pill admin-pill-purple">محفظة إلكترونية</span>')
         return format_html('<span class="admin-pill admin-pill-info">حساب بنكي</span>')
     vault_type_badge.short_description = "نوع الخزنة"
 

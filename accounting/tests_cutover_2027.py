@@ -693,16 +693,15 @@ class AccountingCutover2027Tests(TestCase):
         self.assertEqual(pnl_2027_srv['ytd']['gross_profit'], Decimal('625.00'))
 
         self.client.force_login(self.admin)
-        for tab_name in ('pnl', 'annual_summary'):
+        for tab_name in ('pnl', 'trial_balance'):
             html_resp = self.client.get(f"{reverse('accounting_statements')}?tab={tab_name}&year=2027")
-            self.assertEqual(html_resp.status_code, 302)
-            self.assertIn(reverse('accounting_dashboard'), html_resp['Location'])
+            self.assertEqual(html_resp.status_code, 200)
 
-            pdf_resp = self.client.get(f"{reverse('accounting_statements_export')}?tab={tab_name}&year=2027&format=pdf", follow=True)
+            pdf_resp = self.client.get(f"{reverse('accounting_statements_export')}?tab={tab_name}&year=2027&format=pdf")
             self.assertEqual(pdf_resp.status_code, 200)
             self.assertEqual(pdf_resp['Content-Type'], 'application/pdf')
 
-            xlsx_resp = self.client.get(f"{reverse('accounting_statements_export')}?tab={tab_name}&year=2027&format=excel", follow=True)
+            xlsx_resp = self.client.get(f"{reverse('accounting_statements_export')}?tab={tab_name}&year=2027&format=excel")
             self.assertEqual(xlsx_resp.status_code, 200)
             self.assertIn('spreadsheetml', xlsx_resp['Content-Type'])
 
@@ -860,10 +859,11 @@ class AccountingCutover2027Tests(TestCase):
 
         self.client.force_login(self.admin)
         resp_html = self.client.get(reverse('accounting_statements'), {'tab': 'pnl', 'year': 2026})
-        self.assertEqual(resp_html.status_code, 302)
-        resp_pdf = self.client.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': 2026, 'format': 'pdf'}, follow=True)
+        self.assertEqual(resp_html.status_code, 200)
+        self.assertContains(resp_html, '2027-01-01')
+        resp_pdf = self.client.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': 2026, 'format': 'pdf'})
         self.assertEqual(resp_pdf.status_code, 200)
-        resp_xlsx = self.client.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': 2026, 'format': 'excel'}, follow=True)
+        resp_xlsx = self.client.get(reverse('accounting_statements_export'), {'tab': 'pnl', 'year': 2026, 'format': 'excel'})
         self.assertEqual(resp_xlsx.status_code, 200)
 
         # Now post a 2027 sale and confirm 2027 P&L has real GL revenue and no pre-cutover notice
@@ -879,4 +879,4 @@ class AccountingCutover2027Tests(TestCase):
         self.assertEqual(pnl_2027['pre_cutover_notice'], '')
         self.assertEqual(pnl_2027['effective_notice'], '')
         resp_2027 = self.client.get(reverse('accounting_statements'), {'tab': 'pnl', 'year': 2027})
-        self.assertEqual(resp_2027.status_code, 302)
+        self.assertEqual(resp_2027.status_code, 200)

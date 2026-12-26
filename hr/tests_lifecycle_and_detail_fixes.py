@@ -282,4 +282,4 @@ class HRLifecycleAndEmployeeDetailFixesTests(TestCase):
         for url in urls:
             resp = self.client.get(url)
             self.assertEqual(resp.status_code, 200, f"Expected 200 for area-scoped user on {url}, got {resp.status_code}")
-        self.assertEqual(self.client.get(reverse('accounting_statements')).status_code, 302)
+        self.assertEqual(self.client.get(reverse('accounting_statements')).status_code, 200)

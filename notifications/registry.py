@@ -1,5 +1,5 @@
 """
-Centralized 106-Event Notification Registry for WEA Pharma ERP.
+Centralized 106-Event Notification Registry for Commercial ERP/CRM.
 Single source of truth for all business notification events across all 12 ERP modules.
 """
 

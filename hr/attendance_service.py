@@ -1935,9 +1935,9 @@ class AttendanceService:
             }
 
         if employee_qs is None:
-            employee_qs = Employee.objects.filter(employment_status__in=('active', 'probation'))
+            employee_qs = Employee.objects.filter(employment_status='active')
         else:
-            employee_qs = employee_qs.filter(employment_status__in=('active', 'probation'))
+            employee_qs = employee_qs.filter(employment_status='active')
 
         employees = list(employee_qs.select_related('assigned_branch', 'work_schedule', 'user'))
         emp_ids = [e.pk for e in employees]
@@ -1985,7 +1985,11 @@ class AttendanceService:
             if emp.hiring_date and emp.hiring_date > target_date:
                 _skip('not_yet_hired')
                 continue
-            term_date = getattr(emp, 'employment_end_date', None) or getattr(emp, 'termination_date', None)
+            term_date = (
+                getattr(emp, 'leaving_date', None)
+                or getattr(emp, 'employment_end_date', None)
+                or getattr(emp, 'termination_date', None)
+            )
             if term_date and term_date < target_date:
                 _skip('terminated')
                 continue

@@ -47,7 +47,7 @@ class UnifiedPDFBuilderTests(TestCase):
 
     def test_arabic_english_mixed_kpi_kv_empty_and_grouped_tables(self):
         builder = ERPReportPDFBuilder(
-            title='تقرير الأداء الشامل — WEA Pharma ERP',
+            title='تقرير الأداء الشامل — Commercial ERP/CRM',
             subtitle='Mixed Arabic & English Report 2026',
             period_label='2026-01-01 → 2026-01-31',
             filter_summary='المحافظة: القاهرة | Status: Active',

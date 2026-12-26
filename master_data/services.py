@@ -1,5 +1,5 @@
 """
-Centralized Settings Architecture and Service Layer for WEA Pharma ERP.
+Centralized Settings Architecture and Service Layer for Commercial ERP/CRM.
 Provides unified, cached, secure, and audited access to all singleton configuration models:
 - CompanyProfile (Branding, Legal, Currency, Inventory batch/expiry policies, Warehouse operational roles)
 - LocationSettings (GPS Geofence, Distance thresholds, Visit verification, Distance bypass roles)
@@ -438,16 +438,6 @@ class SettingsService:
         if 'duplicate_visit_settings_submitted' in data or 'notify_on_duplicate_visit_confirmed' in data:
             loc.notify_on_duplicate_visit_confirmed = data.get('notify_on_duplicate_visit_confirmed') in ('on', '1', 'true', True)
 
-        # Preserve legacy fields unless explicitly supplied in request payload
-        for legacy_bool in (
-            'auto_start_location_tracking_service',
-            'auto_set_customer_location_in_visit',
-            'distance_bypass_requires_approval',
-            'require_manager_approval_for_visits',
-        ):
-            if legacy_bool in data:
-                setattr(loc, legacy_bool, data.get(legacy_bool) in ('on', '1', 'true', True))
-
         loc.save()
         cls.clear_cache('location_settings')
 
@@ -484,34 +474,24 @@ class SettingsService:
     @classmethod
     @transaction.atomic
     def update_sales_settings(cls, user, data, request=None) -> SalesSettings:
-        """Updates sales policies and approval controls with audit logging."""
+        """Updates active sales policies, approval controls, and customer credit limit enforcement."""
         sales = cls.get_sales_settings(force_refresh=True)
         old_values = {
             'require_manager_approval': sales.require_manager_approval,
             'apply_stock_on_submission': sales.apply_stock_on_submission,
             'apply_financial_on_submission': sales.apply_financial_on_submission,
+            'enforce_customer_credit_limit': sales.enforce_customer_credit_limit,
         }
 
-        # Active configuration fields
         sales.require_manager_approval = data.get('require_manager_approval') in ('on', '1', 'true', True)
         if 'apply_stock_on_submission' in data or 'submission_posting_submitted' in data:
             sales.apply_stock_on_submission = data.get('apply_stock_on_submission') in ('on', '1', 'true', True)
         if 'apply_financial_on_submission' in data or 'submission_posting_submitted' in data:
             sales.apply_financial_on_submission = data.get('apply_financial_on_submission') in ('on', '1', 'true', True)
-        if data.get('tax_mode'):
-            sales.tax_mode = data.get('tax_mode')
-        if data.get('default_packaging_unit'):
-            sales.default_packaging_unit = data.get('default_packaging_unit')
-
-        # Model field backward-compatibility for legacy toggles if present in data
-        for bool_field in [
-            'require_verification_manager', 'auto_invoice_on_dispatch', 'auto_invoice_on_return',
-            'collect_payment_on_invoicing', 'auto_link_accounting_on_collection',
-            'auto_close_cash_collection', 'auto_close_collection_on_full_payment', 'use_receipt_books',
-            'allow_all_users_to_create'
-        ]:
-            if bool_field in data:
-                setattr(sales, bool_field, data.get(bool_field) in ('on', '1', 'true', True))
+        if 'enforce_customer_credit_limit' in data:
+            raw_cl = str(data.get('enforce_customer_credit_limit') or 'off').strip().lower()
+            if raw_cl in ('off', 'warn', 'block'):
+                sales.enforce_customer_credit_limit = raw_cl
 
         sales.save()
         cls.clear_cache('sales_settings')
@@ -520,6 +500,7 @@ class SettingsService:
             'require_manager_approval': sales.require_manager_approval,
             'apply_stock_on_submission': sales.apply_stock_on_submission,
             'apply_financial_on_submission': sales.apply_financial_on_submission,
+            'enforce_customer_credit_limit': sales.enforce_customer_credit_limit,
         }
 
         AuditLogService.log(
@@ -528,7 +509,7 @@ class SettingsService:
             actor=user,
             record_id=sales.id,
             record_name="إعدادات المبيعات",
-            description="تحديث إعدادات وسياسات المبيعات والاعتماد",
+            description="تحديث إعدادات وسياسات المبيعات والاعتماد والحد الائتماني",
             previous_values=old_values,
             new_values=new_values,
             status='SUCCESS',
@@ -539,7 +520,7 @@ class SettingsService:
     @classmethod
     @transaction.atomic
     def update_purchase_settings(cls, user, data, request=None) -> PurchaseSettings:
-        """Updates purchase policies and approval controls with audit logging."""
+        """Updates active purchase policies and approval controls with audit logging."""
         purch = cls.get_purchase_settings(force_refresh=True)
         old_values = {
             'require_manager_approval': purch.require_manager_approval,
@@ -547,25 +528,11 @@ class SettingsService:
             'apply_financial_on_submission': purch.apply_financial_on_submission,
         }
 
-        # Active configuration fields
         purch.require_manager_approval = data.get('require_manager_approval') in ('on', '1', 'true', True)
         if 'apply_stock_on_submission' in data or 'submission_posting_submitted' in data:
             purch.apply_stock_on_submission = data.get('apply_stock_on_submission') in ('on', '1', 'true', True)
         if 'apply_financial_on_submission' in data or 'submission_posting_submitted' in data:
             purch.apply_financial_on_submission = data.get('apply_financial_on_submission') in ('on', '1', 'true', True)
-        if data.get('tax_mode'):
-            purch.tax_mode = data.get('tax_mode')
-        if data.get('default_packaging_unit'):
-            purch.default_packaging_unit = data.get('default_packaging_unit')
-
-        # Model field backward-compatibility for legacy toggles if present in data
-        for bool_field in [
-            'auto_invoice_on_dispatch', 'auto_invoice_on_return', 'auto_close_cash_payment',
-            'auto_link_accounting_on_payment', 'auto_close_payment_on_full_settlement',
-            'allow_all_users_to_create'
-        ]:
-            if bool_field in data:
-                setattr(purch, bool_field, data.get(bool_field) in ('on', '1', 'true', True))
 
         purch.save()
         cls.clear_cache('purchase_settings')
@@ -593,7 +560,7 @@ class SettingsService:
     @classmethod
     @transaction.atomic
     def update_inventory_settings(cls, user, data, request=None) -> CompanyProfile:
-        """Updates inventory batch/expiry policies with audit logging.
+        """Updates active inventory batch/expiry/FEFO policies with audit logging.
 
         Warehouse operational permissions (`inventory:memos/manage`, `inventory:transfers/create`,
         `inventory:transfers/approve`) are governed exclusively by Role Settings; legacy M2M
@@ -601,13 +568,15 @@ class SettingsService:
         """
         profile = cls.get_company_profile(force_refresh=True)
         old_values = {
+            'use_batch_number': profile.use_batch_number,
+            'use_expiry_date': profile.use_expiry_date,
             'is_batch_mandatory': profile.is_batch_mandatory,
             'is_expiry_mandatory': profile.is_expiry_mandatory,
         }
 
-        if 'use_batch_number' in data:
+        if 'inventory_batch_submitted' in data or 'use_batch_number' in data:
             profile.use_batch_number = data.get('use_batch_number') in ('on', '1', 'true', True)
-        if 'use_expiry_date' in data:
+        if 'inventory_batch_submitted' in data or 'use_expiry_date' in data:
             profile.use_expiry_date = data.get('use_expiry_date') in ('on', '1', 'true', True)
         profile.is_batch_mandatory = data.get('is_batch_mandatory') in ('on', '1', 'true', True)
         profile.is_expiry_mandatory = data.get('is_expiry_mandatory') in ('on', '1', 'true', True)
@@ -615,6 +584,8 @@ class SettingsService:
         cls.clear_cache('company_profile')
 
         new_values = {
+            'use_batch_number': profile.use_batch_number,
+            'use_expiry_date': profile.use_expiry_date,
             'is_batch_mandatory': profile.is_batch_mandatory,
             'is_expiry_mandatory': profile.is_expiry_mandatory,
         }

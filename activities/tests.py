@@ -126,7 +126,7 @@ class ActivitiesModuleTestCase(TestCase):
         self.assertIn('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', export_res['Content-Type'])
 
     def test_planned_visits_workflow_and_conversion(self):
-        today = timezone.now().date()
+        today = timezone.localdate()
         
         # 1. Add Planned Visit Item
         add_res = self.client.post(reverse('planned_visit_add_item'), {
@@ -1171,7 +1171,7 @@ class VisitTemplatesWorkflowIntegrationTestCase(TestCase):
         self.assertIn('إلزامي', data.get('message', ''))
 
     def test_planned_visit_execution_with_template(self):
-        today = timezone.now().date()
+        today = timezone.localdate()
 
         # 1. Create a planned day & item
         plan_day = PlannedVisitDay.objects.create(assignee=self.user, date=today, created_by=self.user)
@@ -1810,7 +1810,7 @@ class VisitWorkflowsAndPermissionsComprehensiveTestCase(TestCase):
         Unplanned visits set is_planned=False and show 'زيارة خارج الخطة'.
         Tampered plan items or other rep's plans are securely rejected.
         """
-        today = timezone.now().date()
+        today = timezone.localdate()
 
         # 1. Planned visit from planned-visits/
         plan_day = PlannedVisitDay.objects.create(assignee=self.rep_user, date=today, created_by=self.superuser)
@@ -2197,10 +2197,10 @@ class VisitManagementImprovementsTestCase(TestCase):
         - Custom template threshold (800m) allows starting at ~550m where default (300m) blocks it.
         """
         self.client.force_login(self.nasr_rep)
-        today = timezone.now().date().strftime('%Y-%m-%d')
+        today = timezone.localdate().strftime('%Y-%m-%d')
 
         # 1. Planned visit created without GPS coordinates -> succeeds!
-        pday, _ = PlannedVisitDay.objects.get_or_create(assignee=self.nasr_rep, date=timezone.now().date())
+        pday, _ = PlannedVisitDay.objects.get_or_create(assignee=self.nasr_rep, date=timezone.localdate())
         pitem = PlannedVisitItem.objects.create(plan_day=pday, order=1, contact=self.contact_nasr_1, template=self.default_template)
         res_planned = self.client.post(reverse('visit_create'), {
             'planned_item_id': pitem.id,
@@ -2367,7 +2367,7 @@ class VisitManagementImprovementsTestCase(TestCase):
         - Duplicate visit on same date warns first and requires confirm_duplicate=1 to proceed.
         """
         self.client.force_login(self.nasr_rep)
-        today = timezone.now().date()
+        today = timezone.localdate()
         yesterday = today - datetime.timedelta(days=1)
 
         # 1. Planned visit item execution with past date -> rejected!
@@ -2517,11 +2517,11 @@ class VisitManagementImprovementsTestCase(TestCase):
         - Manager (Cairo Main Area): can access/create visits in both Nasr Brick and Maadi Brick; blocked from Smouha Brick (Alex).
         - Superadmin: full access across all areas and bricks.
         """
-        today_str = timezone.now().date().strftime('%Y-%m-%d')
+        today_str = timezone.localdate().strftime('%Y-%m-%d')
 
         # 1. Nasr Rep attempts to create visit for Maadi contact (sibling brick) -> blocked!
         self.client.force_login(self.nasr_rep)
-        pday_rep, _ = PlannedVisitDay.objects.get_or_create(assignee=self.nasr_rep, date=timezone.now().date())
+        pday_rep, _ = PlannedVisitDay.objects.get_or_create(assignee=self.nasr_rep, date=timezone.localdate())
         pitem_rep = PlannedVisitItem.objects.create(plan_day=pday_rep, order=1, contact=self.contact_maadi, template=self.default_template)
         res_sibling = self.client.post(reverse('visit_create'), {
             'planned_item_id': pitem_rep.id,
@@ -2542,7 +2542,7 @@ class VisitManagementImprovementsTestCase(TestCase):
 
         # 2. Cairo Manager can create planned visits in both Nasr Brick and Maadi Brick, but NOT Alex Smouha Brick
         self.client.force_login(self.cairo_manager)
-        pday_mgr, _ = PlannedVisitDay.objects.get_or_create(assignee=self.cairo_manager, date=timezone.now().date())
+        pday_mgr, _ = PlannedVisitDay.objects.get_or_create(assignee=self.cairo_manager, date=timezone.localdate())
         pitem_mgr_maadi = PlannedVisitItem.objects.create(plan_day=pday_mgr, order=1, contact=self.contact_maadi, template=self.default_template)
         res_mgr_maadi = self.client.post(reverse('visit_create'), {
             'planned_item_id': pitem_mgr_maadi.id,
@@ -2566,7 +2566,7 @@ class VisitManagementImprovementsTestCase(TestCase):
 
         # 3. Superadmin can create in Alex Smouha Brick
         self.client.force_login(self.superadmin)
-        pday_sa, _ = PlannedVisitDay.objects.get_or_create(assignee=self.superadmin, date=timezone.now().date())
+        pday_sa, _ = PlannedVisitDay.objects.get_or_create(assignee=self.superadmin, date=timezone.localdate())
         pitem_sa = PlannedVisitItem.objects.create(plan_day=pday_sa, order=1, contact=self.contact_smouha, template=self.default_template)
         res_sa_alex = self.client.post(reverse('visit_create'), {
             'planned_item_id': pitem_sa.id,
@@ -4502,7 +4502,7 @@ class ComprehensiveUserWorkflowsTestCase(TestCase):
         5. Rep completes the planned visit -> finished and approved.
         """
         self.client.login(username='rep_cairo', password='Password123!')
-        today_str = timezone.now().strftime('%Y-%m-%d')
+        today_str = timezone.localdate().strftime('%Y-%m-%d')
 
         # 1. Add item to plan
         res_plan = self.client.post(reverse('planned_visit_add_item'), {
@@ -5078,7 +5078,7 @@ class VisitsScopeGbsTests(TestCase):
         - Execution with valid planned_item_id automatically identifies as planned (is_planned=True).
         """
         self.client.force_login(self.nasr_rep)
-        today = timezone.now().date().strftime('%Y-%m-%d')
+        today = timezone.localdate().strftime('%Y-%m-%d')
 
         # 1. Tampered request trying to create a planned visit directly
         res_tampered = self.client.post(reverse('visit_create'), {
@@ -5096,7 +5096,7 @@ class VisitsScopeGbsTests(TestCase):
         visit_unplanned.delete()
 
         # 2. Execution with valid planned_item_id -> automatically sets is_planned=True
-        plan_day, _ = PlannedVisitDay.objects.get_or_create(assignee=self.nasr_rep, date=timezone.now().date())
+        plan_day, _ = PlannedVisitDay.objects.get_or_create(assignee=self.nasr_rep, date=timezone.localdate())
         plan_item = PlannedVisitItem.objects.create(
             plan_day=plan_day,
             order=1,
@@ -5186,7 +5186,7 @@ class VisitsScopeGbsTests(TestCase):
         - Atomic validation creates all items or aborts if any client is incompatible.
         """
         self.client.force_login(self.cairo_manager)
-        today_str = timezone.now().date().strftime('%Y-%m-%d')
+        today_str = timezone.localdate().strftime('%Y-%m-%d')
 
         # 1. Successful bulk add with heterogeneous client types
         templates_by_type = {
@@ -5216,7 +5216,7 @@ class VisitsScopeGbsTests(TestCase):
         self.assertEqual(item_clinic.template, self.template_clinic)
 
         # 2. Reject incompatible template atomically
-        tomorrow_str = (timezone.now().date() + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
+        tomorrow_str = (timezone.localdate() + datetime.timedelta(days=1)).strftime('%Y-%m-%d')
         bad_templates = {
             'صيدلية': str(self.template_clinic.id),  # Incompatible: Pharmacy using Clinic template!
         }

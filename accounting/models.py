@@ -102,9 +102,12 @@ class AccountingSettings(models.Model):
     accrued_expenses_account = models.ForeignKey(Account, on_delete=models.PROTECT, null=True, blank=True, related_name='+', verbose_name="حساب المصروفات المستحقة")
     settlement_expense_account = models.ForeignKey(Account, on_delete=models.PROTECT, null=True, blank=True, related_name='+', verbose_name="حساب تسويات الحسابات والديون المعدومة")
     opening_balance_equity_account = models.ForeignKey(Account, on_delete=models.PROTECT, null=True, blank=True, related_name='+', verbose_name="حساب الأرصدة الافتتاحية")
+    retained_earnings_account = models.ForeignKey(Account, on_delete=models.PROTECT, null=True, blank=True, related_name='+', verbose_name="حساب الأرباح المرحلة")
+    owner_drawings_account = models.ForeignKey(Account, on_delete=models.PROTECT, null=True, blank=True, related_name='+', verbose_name="حساب جاري الشركاء والمسحوبات")
     other_revenue_account = models.ForeignKey(Account, on_delete=models.PROTECT, null=True, blank=True, related_name='+', verbose_name="حساب الإيرادات الأخرى")
 
     auto_post_operational_entries = models.BooleanField(default=False, verbose_name="ترحيل القيود المحاسبية تلقائياً من العمليات")
+    # DEPRECATED (no-op): retained for existing DB schema compatibility; hidden from Settings UI
     payroll_expense_presentation = models.CharField(
         max_length=30, choices=PAYROLL_PRESENTATION_CHOICES, default='gross',
         verbose_name="معالجة خصومات المرتبات (الموبايل والتأمينات)"
@@ -204,6 +207,7 @@ class JournalEntry(models.Model):
         ('customer_settlement', 'تسوية حساب عميل'),
         ('vendor_settlement', 'تسوية حساب مورد'),
         ('opening_balance', 'قيد أرصدة افتتاحية'),
+        ('year_end_closing', 'قيد إقفال السنة المالية'),
         ('reconciliation', 'تسوية مطابقة خزنة/بنك'),
         ('reversal', 'قيد عكسي'),
     ]

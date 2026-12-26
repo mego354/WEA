@@ -12,7 +12,7 @@ from .models import (
     Contact, ContactAddress, ContactComment, ContactAttachment,
     ContactTodo, ContactActivity, ContactCommunicationMethod
 )
-from master_data.models import Area
+from master_data.models import Area, ContactFieldSetting
 from accounts.services import AuditLogService
 from datetime import datetime, time
 from django.utils import timezone
@@ -982,7 +982,7 @@ def contact_create(request):
                         'is_main': is_main,
                     })
 
-        custom_values = {}
+        custom_values = extract_custom_values_from_post(request.POST)
 
         with transaction.atomic():
             contact = Contact.objects.create(
@@ -1098,6 +1098,23 @@ def contact_create(request):
     return render_create_form(request)
 
 
+def _build_udf_fields_context(existing_values=None):
+    vals = existing_values if isinstance(existing_values, dict) else {}
+    fields = []
+    for cfg in ContactFieldSetting.objects.filter(is_active=True).order_by('order', 'id'):
+        cur = vals.get(cfg.field_key, '' if cfg.field_type != 'multi_choice' else [])
+        fields.append({
+            'key': cfg.field_key,
+            'label': cfg.display_name,
+            'field_type': cfg.field_type,
+            'is_required': cfg.is_required,
+            'choices': list(cfg.choices or []),
+            'value': cur,
+            'selected_list': list(cur) if isinstance(cur, (list, tuple)) else ([cur] if cur else []),
+        })
+    return fields
+
+
 def render_create_form(request, errors=None):
     from accounts.scope_service import ScopeResolutionService
     governorates = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', 'contacts')
@@ -1111,6 +1128,7 @@ def render_create_form(request, errors=None):
         'account_types': SettingsService.get_account_type_names(request=request),
         'country_codes': COUNTRY_CODES,
         'can_manage_gold': has_perm_or_admin(request.user, 'contacts:contacts/manage_gold'),
+        'udf_fields': _build_udf_fields_context(),
         'errors': errors or {}
     }
     return render(request, 'contacts/contact_create.html', context)
@@ -1369,6 +1387,10 @@ def contact_edit(request, pk):
         main_addr_created = False
 
         with transaction.atomic():
+            if ContactFieldSetting.objects.filter(is_active=True).exists():
+                merged_custom = dict(contact.custom_values or {})
+                merged_custom.update(extract_custom_values_from_post(request.POST))
+                contact.custom_values = merged_custom
             contact.save()
 
             # Update communication methods only when submitted or when container array exists cleanly
@@ -1749,6 +1771,7 @@ def render_edit_form(request, contact, errors=None):
         'phone_code_known': phone_code in known_country_codes,
         'can_manage_gold': has_perm_or_admin(request.user, 'contacts:contacts/manage_gold'),
         'can_delete_address': _can_user_delete_contact_address(request.user, contact),
+        'udf_fields': _build_udf_fields_context(contact.custom_values),
         'errors': errors or {}
     }
     return render(request, 'contacts/contact_edit.html', context)

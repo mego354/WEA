@@ -1,4 +1,4 @@
-# WEA Pharma ERP — Agent Engineering Contract
+# Commercial ERP & Field CRM — Agent Engineering Contract
 
 This file is the **mandatory entry point** for every AI coding task. Read it before changing code. It describes how this repository actually works, not a generic Django template.
 
@@ -22,7 +22,7 @@ Detailed guides live in [`docs/`](docs/README.md). If this contract and a detail
 
 ## B. Project architecture (actual)
 
-Django project package: `config`. Custom user: `accounts.User`. UI language: Arabic RTL (`LANGUAGE_CODE = 'ar'`). Currency: EGP. Time zone: `Africa/Cairo`. Active local database: MySQL (`wea_local` via `.env`, `utf8mb4` / `STRICT_TRANS_TABLES`; isolated automated tests run against in-memory SQLite via `DB_ENGINE=sqlite`). No Django REST Framework, Celery, or pytest configuration is installed.
+Django project package: `config`. Custom user: `accounts.User`. UI language: Arabic RTL (`LANGUAGE_CODE = 'ar'`). Currency & branding: configurable per installation via `master_data.CompanyProfile` (`currency`, `currency_symbol`, `primary_color`, `export_prefix`, `logo`). Time zone: configurable (`Africa/Cairo` default). Production databases: MySQL 8.0+ / MariaDB 10.6+ (`utf8mb4` / `STRICT_TRANS_TABLES`); isolated automated tests run against in-memory SQLite (`DB_ENGINE=sqlite`, `SQLITE_DB_PATH=:memory:`, `ALLOW_LOCAL_MEDIA_DEV=1`) and MySQL 8.0 / MariaDB 10.11 in CI. No Django REST Framework, Celery, or pytest configuration is installed.
 
 ### Apps
 
@@ -42,7 +42,7 @@ Django project package: `config`. Custom user: `accounts.User`. UI language: Ara
 | `hr` | Employees, branches & work schedules, GPS attendance & exceptions, leave balances & requests, payroll runs/disbursements, advances, adjustments, sales targets & incentives, meetings, company policies |
 | `accounting` | Chart of Accounts, fiscal years/periods, immutable double-entry General Ledger, ERP-to-GL bridge, unified 7-source Financial Dashboard, operating expenses, Trial Balance / P&L / Balance Sheet / Cash Flow / subledger reconciliation |
 
-Business mutations for sales, purchases, treasury, and stock transfers belong in `*/services.py` with `@transaction.atomic`. HTTP views authenticate, authorize, validate input, call services, and render templates. Shared UI: `templates/layouts/base.html` (Tailwind CDN, Cairo, Material Symbols, Leaflet). Full map: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+Business mutations for sales, purchases, treasury, accounting GL, HR, and stock transfers belong in `*/services.py` (or `*/posting_service.py`) with `@transaction.atomic`. HTTP views authenticate, verify module entitlements & permissions, validate input, call services, and render templates. Shared UI: `templates/layouts/base.html` (local compiled Tailwind `static/css/app.min.css`, `--brand-*` CSS tokens, self-hosted Cairo & Material Symbols, bundled Leaflet & ECharts — zero external runtime CDNs). Full map: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
 
 ### Request flow
 
@@ -178,7 +178,13 @@ Enforced in `accounts.scope_service.ScopeResolutionService`, `accounts.permissio
 - Put HTTP in views, rules in `accounts.permissions`, multi-step mutations in services, persistence in models.
 - Validate on the server. Use the ORM. Wrap multi-table writes in `transaction.atomic`.
 - No unused imports, duplicate URL **names**, hardcoded production secrets, or swallowed exceptions without logging.
-- Preserve Arabic RTL, teal brand (`#27bebe`), and mobile patterns in [`docs/UI_UX_GUIDE.md`](docs/UI_UX_GUIDE.md).
+- Preserve Arabic RTL, dynamic `--brand-*` (`brand-*` Tailwind utilities, zero hardcoded `#27bebe`), dynamic `{{ currency_symbol }}` / `|money` (zero hardcoded `ج.م`), local compiled Tailwind (`npm run build:css`), and mobile patterns in [`docs/UI_UX_GUIDE.md`](docs/UI_UX_GUIDE.md).
+- **Commercial Productization Contract (Stages 1–7, 276 Registered Permissions):**
+  - **Module Entitlements (`master_data.ModuleEntitlement` + `master_data/module_registry.py`):** 12 module keys, 5 commercial packages, enforced across all 6 choke points (middleware HTTP `404` even for SuperAdmin, `can_user_access_module`/`has_perm_or_admin`, Home Dashboard, Role Settings & Notifications, cross-app hooks, Django Admin), with optional `.env` `ENABLED_MODULES` and optional offline Ed25519 license manifest (`master_data/license_service.py`).
+  - **Document Sequences & MySQL/MariaDB Concurrency:** Use `master_data.sequence_service.DocumentSequenceService` (`select_for_update()`) for serials and maintain canonical lock order (`Vault` -> `PurchaseOrder` -> `VendorAccount` -> `VendorInstallment`); never add SQLite/PostgreSQL-only partial `UniqueConstraint`s.
+  - **Sales FEFO, Credit Limits & Commercial Reports:** `InventoryLotService` allocates non-expired FEFO lots on sales and restores on edits/returns/cancellations without altering WAC/GL; `SalesSettings.enforce_customer_credit_limit` (`off`/`warn`/`block`) enforces customer limits; 9 built-in reports (4 field/account + 5 commercial ERP) provide HTML/PDF/Excel parity.
+  - **Restored General Ledger Web UI (`accounting/views_gl.py`, 276 perms):** `/finance/statements/` (6 tabs: Trial Balance, Monthly GL P&L, Balance Sheet, Cash Flow, Subledger Reconciliation, Account Ledger + HTML/PDF/Excel), `/finance/accounts/` (COA CRUD + system protection), `/finance/journals/` (draft/post/immutability/reversal), `/finance/periods/` (Fiscal Years, Periods & atomic Year-End Closing Wizard to `3200`), and `/settings/accounting/` (22 GL mappings including `owner_drawings_account` and `retained_earnings_account` + `cutover_date`). The 6 deferred backend-only models (`RevenueVoucher`, `VendorBill`, `accrued` expenses, `EndOfServiceSettlement`, `VisitSampleItem`, `VisitExpense`) and frozen accounting policies (Tax-After-Discount, GRNI `2150`) remain untouched.
+  - **Provisioning, Clean-Room Packaging & Isolated Demo:** Use `bootstrap_company` for clean customer installs, `scripts/build_customer_release.py` + `scripts/verify_clean_release.py` for zero-leak Option A/B customer releases, and `seed_demo_company` on an isolated DB/media folder for fictional demos.
 - **Product Owner UI Preference**: Strict preference for simple, clean, compact UI without verbose notes, paragraphs, or oversized components. Present data concisely using icons and simple text. Avoid full-page refreshes on drawer/filter operations.
 - Coding detail: [`docs/CODING_STANDARDS.md`](docs/CODING_STANDARDS.md).
 
@@ -212,3 +218,6 @@ Before reporting done, verify:
 | JSON/AJAX endpoints | [`docs/API_REFERENCE.md`](docs/API_REFERENCE.md) |
 | Notifications & Capacitor deep linking | [`docs/notifications-deep-linking.md`](docs/notifications-deep-linking.md) |
 | Local/prod operations | [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md) |
+| Zero-data-loss upgrades | [`docs/UPGRADE_RUNBOOK.md`](docs/UPGRADE_RUNBOOK.md) |
+| Option A / Option B delivery | [`docs/SOURCE_DELIVERY_GUIDE.md`](docs/SOURCE_DELIVERY_GUIDE.md) |
+| Arabic User & Admin Guides | [`docs/USER_GUIDE_AR.md`](docs/USER_GUIDE_AR.md), [`docs/ADMIN_GUIDE_AR.md`](docs/ADMIN_GUIDE_AR.md) |

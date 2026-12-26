@@ -644,6 +644,45 @@
             </div>
         </div>
 
+        {% if udf_fields %}
+        <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs p-5 sm:p-6 mt-6 space-y-4">
+            <h2 class="text-sm font-bold text-slate-800 flex items-center gap-2 border-b border-slate-100 pb-2.5">
+                <span class="material-symbols-outlined text-brand-500 text-lg">tune</span>
+                <span>حقول إضافية مخصصة</span>
+            </h2>
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {% for f in udf_fields %}
+                <div>
+                    <label class="custom-input-label" for="custom_{{ f.key }}">{{ f.label }}{% if f.is_required %} <span class="required-star">*</span>{% endif %}</label>
+                    {% if f.field_type == 'textarea' %}
+                    <textarea id="custom_{{ f.key }}" name="custom_{{ f.key }}" rows="2" class="mat-like-input h-auto p-3" {% if f.is_required %}required{% endif %}>{{ f.value|default:'' }}</textarea>
+                    {% elif f.field_type == 'number' %}
+                    <input type="number" step="any" id="custom_{{ f.key }}" name="custom_{{ f.key }}" value="{{ f.value|default:'' }}" class="mat-like-input" {% if f.is_required %}required{% endif %}>
+                    {% elif f.field_type == 'date' %}
+                    <input type="date" id="custom_{{ f.key }}" name="custom_{{ f.key }}" value="{{ f.value|default:'' }}" class="mat-like-input" {% if f.is_required %}required{% endif %}>
+                    {% elif f.field_type == 'boolean' %}
+                    <label class="inline-flex items-center gap-2 mt-2 cursor-pointer">
+                        <input type="checkbox" id="custom_{{ f.key }}" name="custom_{{ f.key }}" value="1" {% if f.value %}checked{% endif %} class="w-4 h-4 rounded text-brand-600">
+                        <span class="text-xs font-semibold text-slate-700">نعم</span>
+                    </label>
+                    {% elif f.field_type == 'single_choice' %}
+                    <select id="custom_{{ f.key }}" name="custom_{{ f.key }}" class="mat-like-select" {% if f.is_required %}required{% endif %}>
+                        <option value="">اختر...</option>
+                        {% for opt in f.choices %}<option value="{{ opt }}" {% if f.value == opt %}selected{% endif %}>{{ opt }}</option>{% endfor %}
+                    </select>
+                    {% elif f.field_type == 'multi_choice' %}
+                    <select id="custom_{{ f.key }}" name="custom_{{ f.key }}[]" multiple class="mat-like-select h-24">
+                        {% for opt in f.choices %}<option value="{{ opt }}" {% if opt in f.selected_list %}selected{% endif %}>{{ opt }}</option>{% endfor %}
+                    </select>
+                    {% else %}
+                    <input type="text" id="custom_{{ f.key }}" name="custom_{{ f.key }}" value="{{ f.value|default:'' }}" class="mat-like-input" {% if f.is_required %}required{% endif %}>
+                    {% endif %}
+                </div>
+                {% endfor %}
+            </div>
+        </div>
+        {% endif %}
+
 
 
         <!-- Form Actions Footer -->

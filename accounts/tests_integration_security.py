@@ -136,11 +136,9 @@ class IntegrationPhase2SecurityTests(TestCase):
         )
         self.client.force_login(self.cairo_mgr)
         r_stmt = self.client.get(reverse('accounting_statements'))
-        self.assertEqual(r_stmt.status_code, 302)
-        self.assertIn(reverse('accounting_dashboard'), r_stmt['Location'])
+        self.assertEqual(r_stmt.status_code, 200)
         r_exp = self.client.get(reverse('accounting_statements_export'))
-        self.assertEqual(r_exp.status_code, 302)
-        self.assertIn(reverse('accounting_dashboard_export'), r_exp['Location'])
+        self.assertEqual(r_exp.status_code, 200)
 
     def test_meeting_invited_user_cannot_manage_hq_meeting(self):
         hq_meeting = Meeting.objects.create(

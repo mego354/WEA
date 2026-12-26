@@ -1,5 +1,5 @@
 """
-Strict allowlisted Filter Registry for the WEA Pharma ERP Reports Engine.
+Strict allowlisted Filter Registry for the Commercial ERP/CRM Reports Engine.
 
 No report definition may accept arbitrary query fields or raw expressions.
 All filter parsing and DataScope validation delegates to `resolve_performance_filters`.
