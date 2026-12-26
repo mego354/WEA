@@ -28,3 +28,21 @@ Welcome to the official documentation for the standalone, white-labeled **ERP & 
 | [`UI_UX_GUIDE.md`](UI_UX_GUIDE.md) | Frontend Engineers | Local compiled Tailwind CSS (`app.min.css`), `--brand-*` CSS theme tokens, currency formatting (`|money`), RTL typography, and zero-CDN architecture |
 | [`CODING_STANDARDS.md`](CODING_STANDARDS.md) | Developers | Service-layer transactions, decimal hygiene, security audit logging, and template conventions |
 | [`notifications-deep-linking.md`](notifications-deep-linking.md) | Mobile & Backend Engineers | Centralized notification events, Capacitor deep-link routing, and optional FCM HTTP v1 push setup |
+
+---
+
+## Isolated Synthetic Demo Launcher
+
+Launch a 100% synthetic, privacy-verified demo database (`demo_workspace/demo.sqlite3`, `0` FCM devices) on `http://127.0.0.1:8010/`:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/run_local_demo.ps1 -Mode general -Reset
+```
+
+Default password for all demo accounts: **`Demo@2026!`**
+
+| Role | Account | Role | Account |
+|---|---|---|---|
+| SuperAdmin | `admin@demo.local` | Field Reps | `rep1@demo.local` .. `rep5@demo.local` |
+| Area Managers | `manager@demo.local`, `manager2@demo.local` | Warehouse | `warehouse@demo.local` |
+| Accountants | `accountant@demo.local`, `accountant2@demo.local` | HR Specialist | `hr@demo.local` |
