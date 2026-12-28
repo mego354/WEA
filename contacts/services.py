@@ -59,44 +59,52 @@ def _read_supplier_entries_from_file(file_path: Path) -> list[dict]:
     entries = []
 
     if suffix in ('.xlsx', '.xls'):
-        import pandas as pd
-        df = pd.read_excel(file_path)
-        cols = [str(c).strip() for c in df.columns]
-        name_col = next(
-            (c for c in cols if c in ('الاسم', 'اسم المورد', 'المورد', 'name', 'supplier_name', 'Name')),
-            cols[0] if cols else None,
-        )
-        serial_col = next((c for c in cols if c in ('مسلسل', 'serial', 'serial_num')), None)
-        uuid_col = next((c for c in cols if c in ('المعرف', 'uuid', 'source_uuid')), None)
+        import openpyxl
+        wb = openpyxl.load_workbook(file_path, read_only=True, data_only=True)
+        try:
+            ws = wb.active
+            rows_iter = ws.iter_rows(values_only=True)
+            header_row = next(rows_iter, None)
+            if not header_row:
+                return entries
+            cols = [str(c).strip() if c is not None else '' for c in header_row]
+            name_idx = next(
+                (i for i, c in enumerate(cols) if c in ('الاسم', 'اسم المورد', 'المورد', 'name', 'supplier_name', 'Name')),
+                0 if cols and cols[0] else None,
+            )
+            serial_idx = next((i for i, c in enumerate(cols) if c in ('مسلسل', 'serial', 'serial_num')), None)
+            uuid_idx = next((i for i, c in enumerate(cols) if c in ('المعرف', 'uuid', 'source_uuid')), None)
 
-        if not name_col:
-            return entries
+            if name_idx is None:
+                return entries
 
-        for _, row in df.iterrows():
-            raw_name = row.get(name_col)
-            if pd.isna(raw_name):
-                continue
-            name_str = str(raw_name).strip()
-            if not name_str:
-                continue
+            for row in rows_iter:
+                raw_name = row[name_idx] if name_idx < len(row) else None
+                if raw_name is None:
+                    continue
+                name_str = str(raw_name).strip()
+                if not name_str:
+                    continue
 
-            serial_val = None
-            if serial_col and pd.notna(row.get(serial_col)):
-                try:
-                    serial_val = int(row.get(serial_col))
-                except (TypeError, ValueError):
-                    serial_val = None
+                serial_val = None
+                if serial_idx is not None and serial_idx < len(row) and row[serial_idx] is not None:
+                    try:
+                        serial_val = int(row[serial_idx])
+                    except (TypeError, ValueError):
+                        serial_val = None
 
-            uuid_val = None
-            if uuid_col and pd.notna(row.get(uuid_col)):
-                uuid_val = str(row.get(uuid_col)).strip() or None
+                uuid_val = None
+                if uuid_idx is not None and uuid_idx < len(row) and row[uuid_idx] is not None:
+                    uuid_val = str(row[uuid_idx]).strip() or None
 
-            entries.append({
-                'name': name_str,
-                'serial_num': serial_val,
-                'source_uuid': uuid_val,
-                'source': file_path.name,
-            })
+                entries.append({
+                    'name': name_str,
+                    'serial_num': serial_val,
+                    'source_uuid': uuid_val,
+                    'source': file_path.name,
+                })
+        finally:
+            wb.close()
 
     elif suffix == '.csv':
         with file_path.open('r', encoding='utf-8-sig', newline='') as f:

@@ -1,0 +1,29 @@
+# Commercial ERP/CRM — Ultra-Lean Dependencies for PythonAnywhere Free Tier (512 MB Quota)
+# Total virtualenv size: ~80 MB (installed with `pip install --no-cache-dir -r requirements-pa-free.txt`)
+# Omits optional boto3 (~95 MB), google-auth (~20 MB), gunicorn (~3 MB), and pandas/numpy (~145 MB).
+# Uses STORAGE_BACKEND=local_protected and ENABLE_PUSH_NOTIFICATIONS=False.
+
+Django==4.2.13
+asgiref==3.8.1
+sqlparse==0.5.3
+
+openpyxl==3.1.5
+et-xmlfile==2.0.0
+
+python-dateutil==2.9.0.post0
+six==1.17.0
+tzdata==2025.2
+
+Pillow==10.4.0
+
+reportlab==4.4.4
+arabic-reshaper==3.0.0
+python-bidi==0.6.6
+
+mysqlclient==2.3.2
+
+requests==2.32.3
+urllib3==2.6.2
+certifi==2025.11.12
+idna==2.10
+charset-normalizer==3.4.2

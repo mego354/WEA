@@ -227,7 +227,127 @@ sudo certbot --nginx -d erp.yourcompany.com
 
 ---
 
-## 4. Available Commercial Packages & Industry Presets (`bootstrap_company`)
+## 4. Option C — PythonAnywhere Free Tier Deployment (512 MB Quota)
+
+PythonAnywhere Free Tier enforces a **512 MB total disk quota** across `/home/<username>/`, your virtualenv, Git repo, static files, and caches. By using `requirements-pa-free.txt` (zero `pandas`/`numpy`/`boto3`/`google-auth`/`gunicorn`), shallow cloning (`--depth 1`), `--no-cache-dir`, and stripping non-runtime folders (`marketing/` & `.git/`), the entire live app fits in **~110 MB**, leaving **~400 MB free**.
+
+### Step 0 — Wipe the PythonAnywhere Host Completely Before Deploying
+Open a **Bash Console** on PythonAnywhere and check current disk usage:
+```bash
+du -sh ~/* ~/.[!.]* 2>/dev/null | sort -h
+```
+> **Warning:** The commands below permanently delete old app code, virtualenvs, caches, and logs on that PythonAnywhere account. Back up anything you want to keep first!
+
+```bash
+# 1. Remove old app directories, virtualenvs, caches, pip wheels, and temp files
+rm -rf ~/app ~/WEA ~/.virtualenvs/* ~/.cache ~/.local/lib ~/.local/bin /tmp/* 2>/dev/null || true
+
+# 2. Clear old web logs if any (via bash; PythonAnywhere rotates /var/log automatically)
+truncate -s 0 /var/log/*pythonanywhere.com*.log 2>/dev/null || true
+
+# 3. Verify free quota (~0–5 MB used out of 512 MB)
+quota -s 2>/dev/null || du -sh ~
+```
+If using the built-in PythonAnywhere **MySQL database** (`<username>$default`), wipe old tables cleanly in a MySQL console (`Databases` tab → open database console):
+```sql
+DROP DATABASE `<username>$default`;
+CREATE DATABASE `<username>$default` CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+```
+
+### Step 1 — Shallow Clone & Trim Non-Runtime Files (~14 MB)
+```bash
+git clone --depth 1 --single-branch --branch feature/hr-payroll-accounting-erp <YOUR_REPO_URL> ~/erp-app
+cd ~/erp-app
+
+# Remove non-runtime marketing videos/assets (~6 MB) and Git history (~5+ MB) to maximize free quota
+rm -rf marketing/ .git/ docs/
+```
+
+### Step 2 — Create Ultra-Lean Virtualenv (~80 MB)
+```bash
+python3.12 -m venv ~/venv
+source ~/venv/bin/activate
+pip install --no-cache-dir --upgrade pip
+pip install --no-cache-dir -r requirements-pa-free.txt
+rm -rf ~/.cache/pip
+```
+
+### Step 3 — Configure `.env` (PythonAnywhere MySQL or SQLite + `local_protected`)
+Create `~/erp-app/.env`:
+```dotenv
+DJANGO_ENV=production
+DEBUG=False
+SECRET_KEY=<generate-via: python -c "import secrets; print(secrets.token_urlsafe(48))">
+ALLOWED_HOSTS=<username>.pythonanywhere.com
+CSRF_TRUSTED_ORIGINS=https://<username>.pythonanywhere.com
+
+# Option 1 (Recommended on PA Free): Built-in PythonAnywhere MySQL
+DB_ENGINE=mysql
+DB_NAME=<username>$default
+DB_USER=<username>
+DB_PASSWORD=<your-pa-mysql-password>
+DB_HOST=<username>.mysql.pythonanywhere-services.com
+DB_PORT=3306
+
+# Storage & Push (Zero external paid services / zero outbound internet required)
+STORAGE_BACKEND=local_protected
+MEDIA_ROOT=/home/<username>/erp-app/media
+PROTECTED_MEDIA_ROOT=/home/<username>/erp-app/protected_media
+STATIC_ROOT=/home/<username>/erp-app/staticfiles
+ENABLE_PUSH_NOTIFICATIONS=False
+TIME_ZONE=Africa/Cairo
+```
+
+### Step 4 — Migrate, Bootstrap Company & Collect Static Files
+```bash
+cd ~/erp-app
+source ~/venv/bin/activate
+python manage.py migrate --noinput
+python manage.py collectstatic --noinput
+
+BOOTSTRAP_ADMIN_PASSWORD='ChangeMeNow!2026' python manage.py bootstrap_company \
+  --name "اسم الشركة" \
+  --short-name "الشركة" \
+  --currency EGP --currency-symbol "ج.م" \
+  --package complete_erp --preset general_wholesale \
+  --admin-username admin@yourcompany.com \
+  --admin-email admin@yourcompany.com \
+  --non-interactive
+
+python manage.py check --deploy
+du -sh ~/erp-app ~/venv
+```
+
+### Step 5 — Configure PythonAnywhere Web Tab & WSGI File
+In the **Web** tab on PythonAnywhere:
+1. Click **Add a new web app** → **Manual configuration** → **Python 3.12**.
+2. Set **Source code:** `/home/<username>/erp-app`
+3. Set **Working directory:** `/home/<username>/erp-app`
+4. Set **Virtualenv:** `/home/<username>/venv`
+5. Set **Static files** mappings:
+   - URL: `/static/` → Directory: `/home/<username>/erp-app/staticfiles`
+   - URL: `/media/branding/` → Directory: `/home/<username>/erp-app/media/branding`
+   - URL: `/media/products/thumbnails/` → Directory: `/home/<username>/erp-app/media/products/thumbnails`
+   *(Do NOT map `/media/` broadly so private attachments stay RBAC-protected via Django!)*
+6. Edit the **WSGI configuration file** (`/var/www/<username>_pythonanywhere_com_wsgi.py`):
+   ```python
+   import os
+   import sys
+
+   path = '/home/<username>/erp-app'
+   if path not in sys.path:
+       sys.path.insert(0, path)
+
+   os.environ['DJANGO_SETTINGS_MODULE'] = 'config.settings'
+
+   from django.core.wsgi import get_wsgi_application
+   application = get_wsgi_application()
+   ```
+7. Enable **Force HTTPS** and click **Reload `<username>.pythonanywhere.com`**.
+
+---
+
+## 5. Available Commercial Packages & Industry Presets (`bootstrap_company`)
 
 - **Commercial Packages (`--package`):**
   - `crm_field_force` — Core + Contacts + Field Visits/GPS + Reports
@@ -244,7 +364,7 @@ sudo certbot --nginx -d erp.yourcompany.com
 
 ---
 
-## 5. Deploying the Standalone Marketing Landing Page (`marketing/landing-page/`)
+## 6. Deploying the Standalone Marketing Landing Page (`marketing/landing-page/`)
 
 The commercial marketing site under `marketing/landing-page/` is 100% static HTML/CSS/JS with self-hosted Cairo fonts and zero backend dependencies:
 
@@ -255,7 +375,7 @@ The commercial marketing site under `marketing/landing-page/` is 100% static HTM
 
 ---
 
-## 6. Building Clean-Room Customer Releases (Option A & Option B)
+## 7. Building Clean-Room Customer Releases (Option A & Option B)
 
 Always package customer deliveries using the clean-room release builder (strips `.git/`, `marketing/`, internal docs, and enforces zero-leak verification):
 ```bash
@@ -268,7 +388,7 @@ python scripts/build_customer_release.py --mode option-b --version 1.0.0 --outpu
 
 ---
 
-## 7. Backups, Disaster Recovery & Safe Upgrades
+## 8. Backups, Disaster Recovery & Safe Upgrades
 
 - **Daily Backups:** `./scripts/backup.sh` creates timestamped `.sql.gz` dumps + `.sha256` checksums compatible with both MySQL 8.0 (`mysqldump`) and MariaDB 10.6+ (`mariadb-dump`). Always back up `MEDIA_ROOT` alongside the SQL dump when using `STORAGE_BACKEND=local_protected`.
 - **Zero-Data-Loss Upgrades:** Follow [`UPGRADE_RUNBOOK.md`](UPGRADE_RUNBOOK.md) using `./scripts/upgrade_instance.sh` (backup → `migrate` → `sync_permissions` → additive `seed_notification_rules` → `collectstatic` → `db_deploy_check`).
