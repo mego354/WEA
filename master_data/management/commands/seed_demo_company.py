@@ -70,11 +70,12 @@ DEMO_MODES = {
 
 def _generate_demo_logo_svg(short_name: str, primary_color: str) -> str:
     return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="180" height="60" viewBox="0 0 180 60">'
-        f'<rect width="180" height="60" rx="12" fill="{primary_color}"/>'
-        f'<circle cx="30" cy="30" r="14" fill="#ffffff" fill-opacity="0.22"/>'
-        f'<path d="M22 30 L28 36 L39 24" stroke="#ffffff" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-        f'<text x="110" y="37" fill="#ffffff" font-family="Arial, sans-serif" font-size="18" font-weight="bold" text-anchor="middle">{short_name}</text>'
+        f'<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" fill="none">'
+        f'<title>{short_name}</title>'
+        f'<rect x="2" y="2" width="60" height="60" rx="16" fill="{primary_color}"/>'
+        f'<path d="M32 13L48.5 22.5V41.5L32 51L15.5 41.5V22.5L32 13Z" stroke="#ffffff" stroke-opacity="0.24" stroke-width="1.5"/>'
+        f'<path d="M21 42V22.5L32 32.5L43 22.5V42" stroke="#ffffff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>'
+        f'<circle cx="32" cy="19.5" r="3.1" fill="#99f6e4"/>'
         f'</svg>'
     )
 

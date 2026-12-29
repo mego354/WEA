@@ -34,3 +34,12 @@
     font-family: 'Cairo', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   }
 }
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}

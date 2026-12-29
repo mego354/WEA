@@ -78,6 +78,7 @@ class LiveDemoRoutingAndQuickLoginTests(TestCase):
         self.assertEqual(resp.status_code, 200)
         body = resp.content.decode('utf-8')
         self.assertIn('href="/static/landing/styles.css"', body)
+        self.assertIn('href="/static/landing/assets/logo.svg"', body)
         self.assertIn('src="/static/landing/app.js"', body)
         self.assertIn('src="/static/landing/assets/screenshots/01-home-dashboard.png"', body)
         self.assertIn('window.DEMO_ASSET_PREFIX = "/static/landing/"', body)
@@ -136,7 +137,7 @@ class LiveDemoRoutingAndQuickLoginTests(TestCase):
         home_resp = self.client.get('/home/')
         self.assertEqual(home_resp.status_code, 200)
         home_html = home_resp.content.decode('utf-8')
-        self.assertIn('وضع العرض التجريبي (تبديل الدور بضغطة واحدة)', home_html)
+        self.assertIn('تبديل الدور:', home_html)
         for prof in DEMO_ROLE_PROFILES:
             self.assertIn(f'/demo/quick-login/{prof["key"]}/', home_html)
 

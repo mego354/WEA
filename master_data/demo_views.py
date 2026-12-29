@@ -103,32 +103,30 @@ DEMO_ROLES_BY_USERNAME = {item['username']: item for item in DEMO_ROLE_PROFILES}
 
 
 def _build_landing_demo_bar_html(csrf_token: str, current_user) -> str:
-    """Build a crisp live-demo 1-click role launcher strip injected cleanly into the landing page."""
+    """Build a minimal, quiet 1-line light role launcher bar for the live demo landing page."""
     buttons_html = []
     for role in DEMO_ROLE_PROFILES:
         buttons_html.append(
-            f'<form method="post" action="/demo/quick-login/{escape(role["key"])}/" style="margin:0;display:inline-flex;">'
+            f'<form method="post" action="/demo/quick-login/{escape(role["key"])}/" style="margin:0;display:inline-flex;flex-shrink:0;">'
             f'<input type="hidden" name="csrfmiddlewaretoken" value="{escape(csrf_token)}" />'
             f'<button type="submit" class="demo-role-chip" title="{escape(role["scope_desc"])}">'
-            f'<span class="demo-role-chip__dot" style="background:{escape(role["color"])};"></span>'
-            f'<span>{escape(role["short_title"])}</span>'
-            f'<span class="demo-role-chip__badge">{escape(role["badge"].split("•")[-1].strip())}</span>'
+            f'{escape(role["short_title"])}'
             f'</button></form>'
         )
 
     auth_btn = (
-        '<a href="/home/" class="demo-bar-home-link">العودة للوحة النظام ↗</a>'
+        '<a href="/home/" class="demo-bar-home-link">لوحة النظام ←</a>'
         if getattr(current_user, 'is_authenticated', False)
-        else '<a href="/login/" class="demo-bar-home-link">صفحة الدخول الكاملة ↗</a>'
+        else '<a href="/login/" class="demo-bar-home-link">تسجيل الدخول ←</a>'
     )
 
     return f"""
 <style>
   .live-demo-launcher {{
-    background: linear-gradient(90deg, #020617 0%, #0f172a 50%, #042f2e 100%);
-    border-bottom: 1px solid rgba(94, 234, 212, 0.28);
-    color: #f8fafc;
-    padding: 10px 0;
+    background: #f8fafc;
+    border-bottom: 1px solid #e2e8f0;
+    color: #334155;
+    padding: 7px 0;
     font-family: 'Cairo', 'Segoe UI', Tahoma, sans-serif;
     position: relative;
     z-index: 90;
@@ -138,90 +136,68 @@ def _build_landing_demo_bar_html(csrf_token: str, current_user) -> str:
     margin-inline: auto;
     padding-inline: clamp(14px, 3vw, 32px);
     display: flex;
-    flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 10px;
   }}
-  .live-demo-launcher__label {{
-    display: inline-flex;
+  .live-demo-launcher__scroll {{
+    display: flex;
     align-items: center;
     gap: 8px;
-    font-size: 0.82rem;
-    font-weight: 800;
-    color: #5eead4;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    min-width: 0;
   }}
-  .live-demo-launcher__pulse {{
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-    background: #2dd4bf;
-    box-shadow: 0 0 10px #2dd4bf;
+  .live-demo-launcher__scroll::-webkit-scrollbar {{
+    display: none;
+  }}
+  .live-demo-launcher__label {{
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #64748b;
+    white-space: nowrap;
     flex-shrink: 0;
-  }}
-  .live-demo-launcher__roles {{
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: 6px;
   }}
   .demo-role-chip {{
     display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 5px 11px;
-    border-radius: 999px;
-    border: 1px solid rgba(148, 163, 184, 0.28);
-    background: rgba(255, 255, 255, 0.07);
-    color: #f1f5f9;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: 1px solid #cbd5e1;
+    background: #ffffff;
+    color: #1e293b;
     font-family: inherit;
-    font-size: 0.78rem;
+    font-size: 0.77rem;
     font-weight: 700;
     cursor: pointer;
-    transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.15s ease;
+    white-space: nowrap;
+    transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
   }}
   .demo-role-chip:hover {{
-    background: rgba(13, 148, 136, 0.35);
-    border-color: #5eead4;
-    transform: translateY(-1px);
-  }}
-  .demo-role-chip__dot {{
-    width: 7px;
-    height: 7px;
-    border-radius: 50%;
-    flex-shrink: 0;
-  }}
-  .demo-role-chip__badge {{
-    font-size: 0.68rem;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background: rgba(15, 23, 42, 0.72);
-    color: #99f6e4;
+    border-color: #0d9488;
+    color: #0f766e;
+    background: #f0fdfa;
   }}
   .demo-bar-home-link {{
-    font-size: 0.79rem;
-    font-weight: 800;
-    color: #5eead4;
-    padding: 5px 10px;
-    border-radius: 8px;
-    border: 1px solid rgba(94, 234, 212, 0.35);
-    background: rgba(13, 148, 136, 0.16);
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: #0f766e;
     white-space: nowrap;
+    flex-shrink: 0;
+    padding: 4px 6px;
   }}
   .demo-bar-home-link:hover {{
-    background: rgba(13, 148, 136, 0.32);
+    text-decoration: underline;
   }}
 </style>
-<div class="live-demo-launcher" role="region" aria-label="دخول تجريبي فوري للأدوار">
+<div class="live-demo-launcher" role="region" aria-label="دخول تجريبي سريع للأدوار">
   <div class="live-demo-launcher__inner">
-    <div class="live-demo-launcher__label">
-      <span class="live-demo-launcher__pulse"></span>
-      <span>جرّب النظام حياً بضغطة واحدة:</span>
-    </div>
-    <div class="live-demo-launcher__roles">
+    <div class="live-demo-launcher__scroll">
+      <span class="live-demo-launcher__label">معاينة حية:</span>
       {''.join(buttons_html)}
-      {auth_btn}
     </div>
+    {auth_btn}
   </div>
 </div>
 """
@@ -243,6 +219,7 @@ def demo_landing_view(request):
 
     # Rewrite relative static assets cleanly to `/static/landing/...` (keeps all `#hash` anchors on `/`)
     html = html.replace('href="styles.css"', f'href="{static_prefix}styles.css"')
+    html = html.replace('href="assets/', f'href="{static_prefix}assets/')
     html = html.replace('src="app.js"', f'src="{static_prefix}app.js"')
     html = html.replace('src="assets/', f'src="{static_prefix}assets/')
     html = html.replace('data-lightbox-src="assets/', f'data-lightbox-src="{static_prefix}assets/')
@@ -251,17 +228,17 @@ def demo_landing_view(request):
     prefix_script = f'<script>window.DEMO_ASSET_PREFIX = "{static_prefix}";</script>\n</head>'
     html = html.replace('</head>', prefix_script, 1)
 
-    # Inject live 1-click Demo Role Launcher bar right at the top of <body>
+    # Inject quiet 1-line Demo Role Launcher strip right at the top of <body>
     csrf_token = get_token(request)
     demo_bar = _build_landing_demo_bar_html(csrf_token, request.user)
     html = html.replace('<body>', f'<body>\n{demo_bar}', 1)
 
-    # Add a direct "جرّب النظام الآن" button inside the Hero CTA group
-    hero_try_btn = (
-        '<a href="/login/" class="btn btn--whatsapp">جرّب النظام الآن (دخول فوري بـ 6 أدوار)</a>\n            '
-        '<a href="#selector" class="btn btn--primary">'
+    # Keep Hero CTAs to 2 crisp buttons: Live Demo Try + Build Package
+    html = html.replace(
+        '<a href="#selector" class="btn btn--primary">صمّم باقتك واحسب السعر</a>\n            <a href="#live-tour" class="btn btn--secondary">شاهد جولة النظام</a>',
+        '<a href="/login/" class="btn btn--primary">جرّب النظام حياً الآن</a>\n            <a href="#selector" class="btn btn--secondary">صمّم باقتك واحسب السعر</a>',
+        1,
     )
-    html = html.replace('<a href="#selector" class="btn btn--primary">', hero_try_btn, 1)
 
     resp = HttpResponse(html, content_type='text/html; charset=utf-8')
     resp['Cache-Control'] = 'no-store, no-cache, must-revalidate, max-age=0'

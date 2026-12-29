@@ -261,11 +261,11 @@ function renderLiveTour() {
       <div class="tour-browser">
         <div class="browser-chrome">
           <div class="browser-dots">
-            <span style="background:#f87171;"></span>
-            <span style="background:#fbbf24;"></span>
-            <span style="background:#34d399;"></span>
+            <span style="background:#cbd5e1;"></span>
+            <span style="background:#cbd5e1;"></span>
+            <span style="background:#cbd5e1;"></span>
           </div>
-          <span dir="ltr" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">demo.company.local${mod.route}</span>
+          <span class="browser-chrome__url" dir="ltr">demo.company.local${mod.route}</span>
           <div class="viewport-switch">
             <button type="button" class="${!useMobile ? 'is-active' : ''}" data-tour-vp="desktop">كمبيوتر</button>
             ${hasMobile ? `<button type="button" class="${useMobile ? 'is-active' : ''}" data-tour-vp="mobile">موبايل</button>` : ''}
@@ -321,10 +321,10 @@ function renderGalleryAndVideos() {
           <button type="button" class="video-play-btn" aria-label="تشغيل فيديو ${v.title}">▶</button>
         </div>
         <div class="video-card__body">
-          <span style="font-size:0.75rem;color:#5eead4;font-weight:700;">${v.duration}</span>
+          <span style="font-size:0.75rem;color:var(--brand-hover);font-weight:700;">${v.duration}</span>
           <h4>${v.title}</h4>
           <p>${v.desc}</p>
-          <button type="button" class="btn btn--ghost-light btn--sm" style="margin-top:auto;" data-video-src="${assetUrl(v.src)}" data-video-title="${v.title}" data-video-poster="${assetUrl(v.poster)}">
+          <button type="button" class="btn btn--soft btn--sm" style="margin-top:auto;" data-video-src="${assetUrl(v.src)}" data-video-title="${v.title}" data-video-poster="${assetUrl(v.poster)}">
             شاهد الجولة العملية الآن
           </button>
         </div>

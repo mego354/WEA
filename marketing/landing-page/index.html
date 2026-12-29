@@ -5,38 +5,39 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>النخبة ERP | نظام ERP و CRM عربي متكامل تمتلكه شركتك بالكامل</title>
   <meta name="description" content="نظام ERP و CRM عربي متكامل تمتلكه شركتك بالكامل — دفعة واحدة بالجنيه المصري بدون اشتراكات شهرية متكررة، بقاعدة بيانات مستقلة 100%، ووحدات مرنة تُفصَّل على مقاس نشاطك." />
+  <link rel="icon" type="image/svg+xml" href="assets/logo.svg" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <!-- 1. Sticky Dark Glassmorphic Navbar -->
+  <!-- 1. Clean Sticky Light Navbar -->
   <header class="navbar">
     <div class="container navbar__inner">
       <a href="#top" class="brand-mark">
         <span class="brand-mark__icon" aria-hidden="true">
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
-            <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
-            <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
-            <path d="M14 17.5h7M17.5 14v7"></path>
+          <svg width="36" height="36" viewBox="0 0 64 64" fill="none">
+            <rect x="2" y="2" width="60" height="60" rx="16" fill="#0d9488"/>
+            <path d="M32 13L48.5 22.5V41.5L32 51L15.5 41.5V22.5L32 13Z" stroke="rgba(255,255,255,0.24)" stroke-width="1.5"/>
+            <path d="M21 42V22.5L32 32.5L43 22.5V42" stroke="#ffffff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="32" cy="19.5" r="3.1" fill="#99f6e4"/>
           </svg>
         </span>
-        <span data-brand-short>النخبة ERP</span>
+        <span class="brand-mark__text">
+          <span data-brand-short>النخبة ERP</span>
+          <small>نظام موارد ومبيعات مستقل</small>
+        </span>
       </a>
 
       <nav aria-label="التنقل الرئيسي">
         <ul class="nav-links">
           <li><a href="#live-tour">جولة النظام</a></li>
-          <li><a href="#savings">وفر 3 سنوات</a></li>
           <li><a href="#selector" class="is-accent">صمّم باقتك</a></li>
           <li><a href="#packages">الباقات والأسعار</a></li>
           <li><a href="#videos">الفيديوهات</a></li>
-          <li><a href="#ownership">خيارات التملك</a></li>
           <li><a href="#faq">الأسئلة الشائعة</a></li>
         </ul>
       </nav>
 
       <div class="navbar__actions">
-        <a href="#videos" class="btn btn--ghost-light btn--sm">شاهد الفيديوهات</a>
         <a href="#quote-form" class="btn btn--primary btn--sm">اطلب عرض سعر</a>
         <button type="button" id="mobile-menu-btn" class="mobile-menu-btn" aria-label="فتح القائمة" aria-expanded="false">
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
@@ -50,12 +51,11 @@
 
     <div id="mobile-drawer" class="mobile-drawer">
       <div class="mobile-drawer__links">
-        <a href="#live-tour">جولة النظام الحية</a>
-        <a href="#savings">حاسبة التوفير (3 سنوات)</a>
+        <a href="#live-tour">جولة النظام</a>
         <a href="#selector">صمّم باقتك والسعر الفوري</a>
-        <a href="#packages">الباقات والأسعار بالجنيه</a>
+        <a href="#packages">الباقات والأسعار</a>
         <a href="#videos">فيديوهات العرض العملي</a>
-        <a href="#ownership">خيارات التملك والكود المصدري</a>
+        <a href="#ownership">خيارات التملك</a>
         <a href="#faq">الأسئلة الشائعة</a>
       </div>
       <a href="#quote-form" class="btn btn--primary btn--block">اطلب عرض سعر رسمي</a>
@@ -63,47 +63,45 @@
   </header>
 
   <main id="top">
-    <!-- 2. Architectural Dark Hero + Real 3D Desktop & Floating Mobile Screenshots -->
+    <!-- 2. Clean Enterprise Light Hero + Unobstructed Real Product Preview -->
     <section class="hero">
       <div class="container hero__grid">
-        <div>
-          <span class="eyebrow eyebrow--dark">تملك كامل للمؤسسات • دفعة واحدة بدون اشتراك شهري</span>
+        <div class="hero__copy">
+          <span class="eyebrow">تملك لمرة واحدة • قاعدة بيانات مستقلة 100%</span>
           <h1 class="hero__title">
             نظام ERP و CRM عربي متكامل
             <span class="hero__title-accent">تمتلكه شركتك بالكامل</span>
           </h1>
           <p class="hero__subtitle">
-            دفعة واحدة بدون اشتراكات شهرية متكررة، بقاعدة بيانات مستقلة 100%، ووحدات مرنة تُفصَّل على مقاس نشاطك — مع حرية التملك بالنسخة التشغيلية أو مع الكود المصدري بالكامل.
+            أدر المبيعات والمخازن والزيارات الميدانية والمحاسبة والمرتبات في نظام واحد مملوك لشركتك — بدفعة واحدة بدون اشتراكات شهرية أو رسوم لكل مستخدم.
           </p>
 
-          <div class="trust-pills" aria-label="ركائز التملك">
-            <span class="trust-pill"><span class="trust-pill__dot"></span>تثبيت مستقل بالكامل</span>
-            <span class="trust-pill"><span class="trust-pill__dot"></span>قاعدة بيانات خاصة بك</span>
-            <span class="trust-pill"><span class="trust-pill__dot"></span>دفع مرة واحدة</span>
-            <span class="trust-pill"><span class="trust-pill__dot"></span>متاح بالكود المصدري أو بدونه</span>
-          </div>
+          <ul class="hero-checks" aria-label="مزايا التملك">
+            <li><span class="hero-checks__mark">✓</span><span>تثبيت وقاعدة بيانات مستقلة</span></li>
+            <li><span class="hero-checks__mark">✓</span><span>دفع مرة واحدة بدون اشتراك</span></li>
+            <li><span class="hero-checks__mark">✓</span><span>متاح بالكود المصدري أو بدونه</span></li>
+          </ul>
 
           <div class="hero__ctas">
-            <a href="#selector" class="btn btn--primary">صمّم باقتك واحسب السعر فوراً</a>
-            <a href="#live-tour" class="btn btn--ghost-light">شاهد النظام من الداخل</a>
+            <a href="#selector" class="btn btn--primary">صمّم باقتك واحسب السعر</a>
+            <a href="#live-tour" class="btn btn--secondary">شاهد جولة النظام</a>
           </div>
 
-          <div class="hero__price-hint">
-            <span>تبدأ الباقات من 25,000 ج.م تُدفع مرة واحدة — بدون أي رسوم لكل مستخدم</span>
-          </div>
+          <p class="hero__price-hint">
+            تبدأ الباقات من <strong>25,000 ج.م</strong> تُدفع مرة واحدة — لعدد مستخدمين غير محدود.
+          </p>
         </div>
 
-        <div class="hero-stage" aria-label="لقطات حقيقية من النسخة التجريبية للكمبيوتر والموبايل">
-          <div class="glass-badge">276 صلاحية • DataScope 4 مستويات • FEFO</div>
+        <div class="hero-stage" aria-label="لقطة حقيقية من لوحة القيادة التنفيذية">
           <div class="hero-device-desktop">
             <div class="browser-chrome">
               <div class="browser-dots">
-                <span style="background:#f87171;"></span>
-                <span style="background:#fbbf24;"></span>
-                <span style="background:#34d399;"></span>
+                <span style="background:#cbd5e1;"></span>
+                <span style="background:#cbd5e1;"></span>
+                <span style="background:#cbd5e1;"></span>
               </div>
-              <span dir="ltr">erp.your-company.com/home/</span>
-              <span>لقطة حقيقية</span>
+              <span class="browser-chrome__url" dir="ltr">erp.your-company.com/home/</span>
+              <span class="browser-chrome__tag">لقطة حقيقية</span>
             </div>
             <img
               src="assets/screenshots/01-home-dashboard.png"
@@ -112,150 +110,83 @@
               data-lightbox-title="لوحة القيادة التنفيذية — لقطة حقيقية من النسخة التجريبية"
             />
           </div>
-
-          <div class="hero-device-mobile">
-            <img
-              src="assets/screenshots/09-field-agenda-mobile.png"
-              alt="لقطة حقيقية لأجندة المندوب الميداني على الموبايل"
-              data-lightbox-src="assets/screenshots/09-field-agenda-mobile.png"
-              data-lightbox-title="أجندة المندوب الميداني بالـ GPS — شاشة موبايل 390px"
-            />
+          <div class="hero-stage__caption">
+            <span>اضغط على الصورة لتكبير الشاشة أو استكشف جميع الأقسام بالأسفل</span>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Animated Enterprise Metrics Bar -->
+    <!-- Compact Verified Metrics Strip -->
     <section class="stats-strip" aria-label="أرقام النظام الموثقة">
       <div class="container stats-grid">
         <div class="stat-box">
+          <div class="stat-box__num" data-counter-target="12" data-counter-suffix="">12</div>
+          <div class="stat-box__label">وحدة قابلة للتفعيل المستقل</div>
+        </div>
+        <div class="stat-box">
           <div class="stat-box__num" data-counter-target="276" data-counter-suffix="">276</div>
-          <div class="stat-box__label">صلاحية دقيقة قابلة للتخصيص</div>
+          <div class="stat-box__label">صلاحية دقيقة للأدوار</div>
         </div>
         <div class="stat-box">
           <div class="stat-box__num" data-counter-target="4" data-counter-suffix="">4</div>
           <div class="stat-box__label">مستويات عزل بيانات (DataScope)</div>
         </div>
         <div class="stat-box">
-          <div class="stat-box__num" data-counter-target="12" data-counter-suffix="">12</div>
-          <div class="stat-box__label">وحدة مترابطة قابلة للتفعيل المستقل</div>
-        </div>
-        <div class="stat-box">
           <div class="stat-box__num" data-counter-target="0" data-counter-suffix=" ج.م">0 ج.م</div>
-          <div class="stat-box__label">اشتراكات شهرية أو رسوم لكل مستخدم</div>
+          <div class="stat-box__label">اشتراكات شهرية أو رسوم مستخدمين</div>
         </div>
       </div>
     </section>
 
-    <!-- 3. Problem -> Solution Bento Strip -->
+    <!-- 3. Core Value Pillars -->
     <section class="section section--alt reveal" id="solutions">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow">لماذا تنتقل شركات التوزيع والتجارة لنظام مملوك بالكامل؟</span>
-          <h2 class="section-title">ودّع فوضى الإكسيل والأنظمة المتفرقة</h2>
-          <p class="section-subtitle">أربع مشكلات تشغيلية يومية يحلها النظام من أول أسبوع بأرقام لحظية ورقابة صارمة.</p>
+          <span class="eyebrow">لماذا تنتقل الشركات لنظام مملوك بالكامل؟</span>
+          <h2 class="section-title">كل عمليات شركتك في مكان واحد منظم</h2>
+          <p class="section-subtitle">رقابة مالية وميدانية واضحة بدون فوضى الإكسيل أو أنظمة متفرقة.</p>
         </div>
 
         <div class="grid-4">
           <article class="card">
-            <span class="eyebrow" style="margin-bottom:10px;">01 • المبيعات والائتمان</span>
+            <span class="card-step-label">01 • المبيعات والائتمان</span>
             <h3>ضبط المديونيات وحد الائتمان</h3>
-            <div class="ps-before"><strong>قبل:</strong> تضارب أرصدة العملاء وفواتير تتجاوز حد الائتمان وتحصيلات بدون مطابقة.</div>
-            <div class="ps-after"><strong>بعد:</strong> حساب لحظي للمتبقي لكل فاتورة، حد ائتمان (تحذير/منع)، ومنع تجاوز تحصيل الفاتورة.</div>
+            <p class="card-desc">حساب لحظي للمتبقي لكل فاتورة، تطبيق حد ائتمان العميل (تحذير أو منع)، ومنع تجاوز التحصيل لقيمة الفاتورة.</p>
           </article>
 
           <article class="card">
-            <span class="eyebrow" style="margin-bottom:10px;">02 • الفريق الميداني</span>
-            <h3>رقابة المناديب بالـ GPS</h3>
-            <div class="ps-before"><strong>قبل:</strong> تقارير زيارات ورقية غير موثقة وعملاء مهمون يغيبون عن خطط المتابعة الشهرية.</div>
-            <div class="ps-after"><strong>بعد:</strong> تحقق جغرافي عند البدء والإنهاء، فلتر العملاء غير المُزارين، وتقارير تغطية دقيقة.</div>
+            <span class="card-step-label">02 • الفريق الميداني</span>
+            <h3>متابعة المناديب بالـ GPS</h3>
+            <p class="card-desc">توثيق جغرافي لبداية ونهاية الزيارة، كشف العملاء غير المُزارين، وتقارير تغطية دقيقة لكل منطقة ومندوب.</p>
           </article>
 
           <article class="card">
-            <span class="eyebrow" style="margin-bottom:10px;">03 • المخازن والعهد</span>
-            <h3>المخازن FEFO وعهد المناديب</h3>
-            <div class="ps-before"><strong>قبل:</strong> هالك بسبب انتهاء الصلاحية وتشتت أرصدة مخازن الفروع وعهد تحصيل المناديب.</div>
-            <div class="ps-after"><strong>بعد:</strong> صرف آلي للتشغيلات الأقرب صلاحية FEFO، تحويلات فورية، وخزنة ومخزن عهدة لكل مندوب.</div>
+            <span class="card-step-label">03 • المخازن والعهد</span>
+            <h3>صرف FEFO وعهد المناديب</h3>
+            <p class="card-desc">صرف تلقائي للتشغيلات الأقرب انتهاءً للصلاحية، تحويلات فورية بين المخازن، وخزنة ومخزن عهدة لكل مندوب.</p>
           </article>
 
           <article class="card">
-            <span class="eyebrow" style="margin-bottom:10px;">04 • المحاسبة والمرتبات</span>
+            <span class="card-step-label">04 • المحاسبة والمرتبات</span>
             <h3>المرتبات والقوائم المالية الـ 6</h3>
-            <div class="ps-before"><strong>قبل:</strong> أيام ضائعة في تجميع الحضور والعمولات وإعداد ميزان المراجعة والميزانية يدوياً.</div>
-            <div class="ps-after"><strong>بعد:</strong> ربط مباشر للحضور بالـ GPS والعمولات بالمرتبات، و 6 قوائم مالية متوازنة بضغطة زر.</div>
+            <p class="card-desc">ربط الحضور بالـ GPS والعمولات بمسير الرواتب، وترحيل محاسبي مباشر لميزان المراجعة والدخل والميزانية.</p>
           </article>
         </div>
       </div>
     </section>
 
-    <!-- 4. Interactive Live System Tour (Real Screenshots + Hotspot Pins + Device Switcher) -->
+    <!-- 4. Interactive Live System Tour (Real Screenshots + Device Switcher) -->
     <section class="section reveal" id="live-tour">
       <div class="container">
         <div class="section-head">
-          <span class="eyebrow">جولة تفاعلية بلقطات حقيقية 100%</span>
-          <h2 class="section-title">استكشف أقسام النظام من الداخل بنقرة واحدة</h2>
-          <p class="section-subtitle">اضغط على أي قسم أو نقطة مرقّمة على الشاشة أو بدّل بين عرض الكمبيوتر والموبايل لمعاينة التجربة الفعلية.</p>
+          <span class="eyebrow">معاينة حقيقية 100%</span>
+          <h2 class="section-title">استكشف شاشات النظام من الداخل</h2>
+          <p class="section-subtitle">اختر القسم لمعاينة لقطته الحقيقية أو بدّل بين عرض الكمبيوتر والموبايل.</p>
         </div>
 
         <div id="tour-tabs" class="tour-tabs" role="tablist" aria-label="أقسام الجولة التفاعلية"></div>
         <div id="tour-stage" class="tour-stage" role="tabpanel"></div>
-
-        <!-- Custom End-to-End Architectural Flow Diagrams -->
-        <div class="grid-2" style="margin-top:28px;">
-          <div class="flow-diagram-card">
-            <span class="eyebrow" style="margin-bottom:8px;">دورة التجارة والتحصيل المترابطة (Order-to-Cash)</span>
-            <h3 style="font-size:1.12rem;">من أمر البيع حتى الأستاذ العام بدون إعادة إدخال</h3>
-            <div class="flow-steps">
-              <div class="flow-node">
-                <div class="flow-node__step">01 • أمر بيع</div>
-                <h4>فحص حد الائتمان</h4>
-                <p>تحقق تلقائي من سقف العميل والرصيد المتاح.</p>
-              </div>
-              <div class="flow-node">
-                <div class="flow-node__step">02 • مخازن FEFO</div>
-                <h4>خصم الأقرب صلاحية</h4>
-                <p>تخصيص آلي للتشغيلات وحساب تكلفة WAC.</p>
-              </div>
-              <div class="flow-node">
-                <div class="flow-node__step">03 • تحصيل وخزنة</div>
-                <h4>عهدة أو بنك</h4>
-                <p>سقف تحصيل بمتبقي الفاتورة + قيد خزنة فوري.</p>
-              </div>
-              <div class="flow-node">
-                <div class="flow-node__step">04 • الأستاذ العام</div>
-                <h4>6 قوائم مالية</h4>
-                <p>ترحيل مزدوج لميزان المراجعة والدخل والميزانية.</p>
-              </div>
-            </div>
-          </div>
-
-          <div class="flow-diagram-card">
-            <span class="eyebrow" style="margin-bottom:8px;">دورة الميدان والمرتبات (Field-to-Payroll)</span>
-            <h3 style="font-size:1.12rem;">من زيارة المندوب بالـ GPS حتى صرف الراتب</h3>
-            <div class="flow-steps">
-              <div class="flow-node">
-                <div class="flow-node__step">01 • تخطيط</div>
-                <h4>غير المُزارين</h4>
-                <p>بناء خطط المناطق واعتمادها حسب DataScope.</p>
-              </div>
-              <div class="flow-node">
-                <div class="flow-node__step">02 • تنفيذ GPS</div>
-                <h4>زيارة وحضور</h4>
-                <p>توثيق موقع الزيارة وحضور الفرع بالـ GPS.</p>
-              </div>
-              <div class="flow-node">
-                <div class="flow-node__step">03 • أهداف وعمولات</div>
-                <h4>حوافز آلية</h4>
-                <p>احتساب الحوافز من صافي المبيعات بعد المرتجعات.</p>
-              </div>
-              <div class="flow-node">
-                <div class="flow-node__step">04 • مسير الرواتب</div>
-                <h4>صرف وتسوية عهد</h4>
-                <p>تجميع البدلات والسلف والعهد والصرف من الخزينة.</p>
-              </div>
-            </div>
-          </div>
-        </div>
       </div>
     </section>
 
@@ -292,35 +223,35 @@
       </div>
     </section>
 
-    <!-- NEW Interactive 3-Year One-Time vs. Monthly SaaS Savings Calculator -->
+    <!-- Clean Interactive 3-Year One-Time vs. Monthly SaaS Savings Calculator -->
     <section class="section reveal" id="savings">
       <div class="container">
         <div class="savings-shell">
           <div class="savings-grid">
             <div>
-              <span class="eyebrow eyebrow--dark">حاسبة التوفير التفاعلية لـ 3 سنوات</span>
-              <h2 class="section-title" style="color:var(--white);text-align:right;margin-bottom:10px;">
-                كم توفر شركتك بالتملك لمرة واحدة بدلاً من اشتراكات الـ SaaS الشهرية؟
+              <span class="eyebrow">حاسبة التوفير لـ 3 سنوات</span>
+              <h2 class="section-title" style="text-align:right;margin-bottom:10px;">
+                كم توفر شركتك بالتملك لمرة واحدة؟
               </h2>
-              <p style="color:var(--slate-300);font-size:0.93rem;margin-bottom:18px;">
-                حرّك المؤشر لاختيار عدد مستخدمي شركتك وقارن فوراً بين متوسط الاشتراكات السحابية الشهرية (25 دولار/مستخدم/شهرياً) وبين التملك لمرة واحدة لـ <strong>باقة التوزيع المتكاملة</strong> بدون أي رسوم للمستخدمين.
+              <p style="color:var(--slate-600);font-size:0.93rem;margin-bottom:18px;">
+                اختر عدد مستخدمي شركتك وقارن بين متوسط الاشتراكات الشهرية (25 دولار/مستخدم/شهرياً) وبين التملك لمرة واحدة لـ <strong>باقة التوزيع المتكاملة</strong>.
               </p>
 
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <label for="saas-users-slider" style="font-weight:700;color:var(--slate-200);">عدد المستخدمين في شركتك:</label>
-                <strong id="saas-users-display" style="font-size:1.2rem;color:#5eead4;">30 مستخدم</strong>
+                <label for="saas-users-slider" style="font-weight:700;color:var(--slate-800);">عدد المستخدمين:</label>
+                <strong id="saas-users-display" style="font-size:1.15rem;color:var(--brand-primary);">30 مستخدم</strong>
               </div>
               <input id="saas-users-slider" class="range-slider" type="range" min="10" max="150" step="5" value="30" />
-              <div style="display:flex;justify-content:space-between;font-size:0.76rem;color:var(--slate-400);margin-bottom:18px;">
-                <span>10 مستخدمين</span>
-                <span>50 مستخدم</span>
-                <span>100 مستخدم</span>
-                <span>150 مستخدم</span>
+              <div style="display:flex;justify-content:space-between;font-size:0.76rem;color:var(--slate-500);margin-bottom:18px;">
+                <span>10</span>
+                <span>50</span>
+                <span>100</span>
+                <span>150</span>
               </div>
 
-              <div class="ownership-toggle-bar" style="background:rgba(255,255,255,0.08);border-color:rgba(148,163,184,0.22);margin-top:0;">
-                <button type="button" class="is-active" data-saas-ownership="deployed_only" style="color:#fff;">مقارنة بالنسخة التشغيلية (45,000 ج.م)</button>
-                <button type="button" data-saas-ownership="full_source" style="color:#cbd5e1;">مقارنة بالكود المصدري (95,000 ج.م)</button>
+              <div class="ownership-toggle-bar" style="margin-top:0;">
+                <button type="button" class="is-active" data-saas-ownership="deployed_only">النسخة التشغيلية (45,000 ج.م)</button>
+                <button type="button" data-saas-ownership="full_source">بالكود المصدري (95,000 ج.م)</button>
               </div>
             </div>
 
@@ -328,35 +259,32 @@
               <div class="savings-bar-group">
                 <div>
                   <div style="display:flex;justify-content:space-between;gap:10px;font-size:0.88rem;">
-                    <span style="color:#fda4af;font-weight:700;">اشتراكات SaaS شهرية لكل مستخدم (3 سنوات)</span>
-                    <strong id="saas-3yr-cost" style="color:#fecdd3;">1,350,000 ج.م</strong>
+                    <span style="color:var(--rose-700);font-weight:700;">اشتراكات SaaS شهرية (3 سنوات)</span>
+                    <strong id="saas-3yr-cost" style="color:var(--rose-700);">1,350,000 ج.م</strong>
                   </div>
                   <div class="savings-bar-track">
-                    <div id="saas-bar-fill" class="savings-bar-fill" style="width:100%;background:linear-gradient(90deg,#e11d48,#fb7185);"></div>
+                    <div id="saas-bar-fill" class="savings-bar-fill" style="width:100%;background:#e11d48;"></div>
                   </div>
                 </div>
 
                 <div>
                   <div style="display:flex;justify-content:space-between;gap:10px;font-size:0.88rem;">
-                    <span style="color:#99f6e4;font-weight:700;">نظامنا المملوك بالكامل (دفعة واحدة — مستخدمون غير محدودين)</span>
-                    <strong id="own-1time-cost" style="color:#5eead4;">45,000 ج.م</strong>
+                    <span style="color:var(--brand-hover);font-weight:700;">التملك لمرة واحدة (مستخدمون غير محدودين)</span>
+                    <strong id="own-1time-cost" style="color:var(--brand-hover);">45,000 ج.م</strong>
                   </div>
                   <div class="savings-bar-track">
-                    <div id="own-bar-fill" class="savings-bar-fill" style="width:12%;background:linear-gradient(90deg,#0d9488,#2dd4bf);"></div>
+                    <div id="own-bar-fill" class="savings-bar-fill" style="width:12%;background:var(--brand-primary);"></div>
                   </div>
                 </div>
               </div>
 
               <div class="savings-callout">
                 <div>
-                  <div style="font-size:0.82rem;color:#cbd5e1;">صافي التوفير التقديري لشركتك خلال 3 سنوات</div>
+                  <div style="font-size:0.82rem;color:var(--slate-600);">التوفير التقديري خلال 3 سنوات</div>
                   <div id="saas-savings-amount" class="savings-callout__amount">1,305,000 ج.م</div>
                 </div>
-                <span id="saas-savings-pct" class="eyebrow eyebrow--dark" style="margin:0;">توفير 97% خلال 3 سنوات</span>
+                <span id="saas-savings-pct" class="eyebrow" style="margin:0;">توفير 97%</span>
               </div>
-              <p style="font-size:0.75rem;color:var(--slate-400);margin-top:10px;">
-                * مقارنة استرشادية على متوسط 25$ للمستخدم شهرياً في أنظمة الـ SaaS العالمية؛ وتبقى الاستضافة الذاتية على سيرفرك بدون أي رسوم سنوية لنا.
-              </p>
             </div>
           </div>
         </div>
@@ -790,13 +718,13 @@
 
   <footer class="footer">
     <div class="container footer__inner">
-      <div class="brand-mark">
+      <div class="brand-mark brand-mark--footer">
         <span class="brand-mark__icon" aria-hidden="true">
-          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
-            <rect x="3" y="3" width="7" height="7" rx="1.5"></rect>
-            <rect x="14" y="3" width="7" height="7" rx="1.5"></rect>
-            <rect x="3" y="14" width="7" height="7" rx="1.5"></rect>
-            <path d="M14 17.5h7M17.5 14v7"></path>
+          <svg width="32" height="32" viewBox="0 0 64 64" fill="none">
+            <rect x="2" y="2" width="60" height="60" rx="16" fill="#0d9488"/>
+            <path d="M32 13L48.5 22.5V41.5L32 51L15.5 41.5V22.5L32 13Z" stroke="rgba(255,255,255,0.24)" stroke-width="1.5"/>
+            <path d="M21 42V22.5L32 32.5L43 22.5V42" stroke="#ffffff" stroke-width="4.4" stroke-linecap="round" stroke-linejoin="round"/>
+            <circle cx="32" cy="19.5" r="3.1" fill="#99f6e4"/>
           </svg>
         </span>
         <span data-brand-short>النخبة ERP</span>
