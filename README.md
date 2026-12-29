@@ -22,7 +22,7 @@ For full Docker Compose, bare-metal Ubuntu 22.04/24.04 VPS (`systemd` + Gunicorn
 ### 1. Deploy ERP/CRM with Docker Compose (Fastest)
 ```bash
 cp .env.example .env
-# Edit .env: set SECRET_KEY, ALLOWED_HOSTS, CSRF_TRUSTED_ORIGINS, DB_PASSWORD
+# Edit .env: set DJANGO_SECRET_KEY, ALLOWED_HOSTS, CSRF_TRUSTED_ORIGINS, DB_PASSWORD
 
 BOOTSTRAP_ADMIN_PASSWORD='ChangeMeNow!2026' ./scripts/deploy.sh \
   --name "اسم الشركة" \

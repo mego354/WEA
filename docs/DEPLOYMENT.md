@@ -15,8 +15,8 @@ Each purchasing company receives an **independent standalone installation** with
 - **Database (Official v1.0):** **MySQL 8.0+** or **MariaDB 10.6+** (`utf8mb4` / `utf8mb4_unicode_ci`, `STRICT_TRANS_TABLES`)
   - *SQLite is supported strictly for local development, isolated demos, and automated test suites.*
 - **Media Storage:**
-  - `STORAGE_BACKEND=local_protected` *(default for single-VPS installs — private files stored outside public web root and served only after Django RBAC + DataScope checks via Nginx `X-Accel-Redirect`)*
-  - `STORAGE_BACKEND=r2` *(optional Cloudflare R2 / S3-compatible object storage)*
+  - `MEDIA_STORAGE_MODE=local_protected` *(default for single-VPS installs — private files stored outside public web root and served only after Django RBAC + DataScope checks via Nginx `X-Accel-Redirect`)*
+  - `MEDIA_STORAGE_MODE=r2` *(optional Cloudflare R2 / S3-compatible object storage)*
 - **Push Notifications:** Disabled by default (`ENABLE_PUSH_NOTIFICATIONS=False`); optional Firebase HTTP v1 credentials may be configured later.
 
 ---
@@ -40,7 +40,7 @@ Edit `.env` and set mandatory production variables:
 ```dotenv
 DJANGO_ENV=production
 DEBUG=False
-SECRET_KEY=<paste-generated-64-char-secret>
+DJANGO_SECRET_KEY=<paste-generated-64-char-secret>
 ALLOWED_HOSTS=erp.yourcompany.com
 CSRF_TRUSTED_ORIGINS=https://erp.yourcompany.com
 
@@ -52,7 +52,7 @@ DB_USER=erp_app_user
 DB_PASSWORD=<strong-db-password>
 DB_ROOT_PASSWORD=<strong-root-password>
 
-STORAGE_BACKEND=local_protected
+MEDIA_STORAGE_MODE=local_protected
 TIME_ZONE=Africa/Cairo
 ENABLE_PUSH_NOTIFICATIONS=False
 
@@ -160,7 +160,7 @@ pip install -r requirements.txt
 ```
 
 ### Step 4 — Configure `.env`, Migrate & Bootstrap Company
-Create `/opt/erp-app/.env` from `.env.example` (`DB_HOST=127.0.0.1`, `STATIC_ROOT=/var/www/erp/static`, `MEDIA_ROOT=/var/www/erp/media`, `STORAGE_BACKEND=local_protected`), then run:
+Create `/opt/erp-app/.env` from `.env.example` (`DB_HOST=127.0.0.1`, `STATIC_ROOT=/var/www/erp/static`, `MEDIA_ROOT=/var/www/erp/media`, `MEDIA_STORAGE_MODE=local_protected`), then run:
 ```bash
 source /opt/erp-app/.venv/bin/activate
 python manage.py migrate --noinput
@@ -256,7 +256,7 @@ CREATE DATABASE `<username>$default` CHARACTER SET utf8mb4 COLLATE utf8mb4_unico
 
 ### Step 1 — Shallow Clone & Trim Non-Runtime Files (~14 MB)
 ```bash
-git clone --depth 1 --single-branch --branch feature/hr-payroll-accounting-erp <YOUR_REPO_URL> ~/erp-app
+git clone --depth 1 --single-branch --branch product/commercial-erp-v1 <YOUR_REPO_URL> ~/erp-app
 cd ~/erp-app
 
 # Remove non-runtime marketing videos/assets (~6 MB) and Git history (~5+ MB) to maximize free quota
@@ -277,7 +277,7 @@ Create `~/erp-app/.env`:
 ```dotenv
 DJANGO_ENV=production
 DEBUG=False
-SECRET_KEY=<generate-via: python -c "import secrets; print(secrets.token_urlsafe(48))">
+DJANGO_SECRET_KEY=<generate-via: python -c "import secrets; print(secrets.token_urlsafe(48))">
 ALLOWED_HOSTS=<username>.pythonanywhere.com
 CSRF_TRUSTED_ORIGINS=https://<username>.pythonanywhere.com
 
@@ -290,9 +290,8 @@ DB_HOST=<username>.mysql.pythonanywhere-services.com
 DB_PORT=3306
 
 # Storage & Push (Zero external paid services / zero outbound internet required)
-STORAGE_BACKEND=local_protected
+MEDIA_STORAGE_MODE=local_protected
 MEDIA_ROOT=/home/<username>/erp-app/media
-PROTECTED_MEDIA_ROOT=/home/<username>/erp-app/protected_media
 STATIC_ROOT=/home/<username>/erp-app/staticfiles
 ENABLE_PUSH_NOTIFICATIONS=False
 TIME_ZONE=Africa/Cairo
@@ -390,5 +389,5 @@ python scripts/build_customer_release.py --mode option-b --version 1.0.0 --outpu
 
 ## 8. Backups, Disaster Recovery & Safe Upgrades
 
-- **Daily Backups:** `./scripts/backup.sh` creates timestamped `.sql.gz` dumps + `.sha256` checksums compatible with both MySQL 8.0 (`mysqldump`) and MariaDB 10.6+ (`mariadb-dump`). Always back up `MEDIA_ROOT` alongside the SQL dump when using `STORAGE_BACKEND=local_protected`.
+- **Daily Backups:** `./scripts/backup.sh` creates timestamped `.sql.gz` dumps + `.sha256` checksums compatible with both MySQL 8.0 (`mysqldump`) and MariaDB 10.6+ (`mariadb-dump`). Always back up `MEDIA_ROOT` alongside the SQL dump when using `MEDIA_STORAGE_MODE=local_protected`.
 - **Zero-Data-Loss Upgrades:** Follow [`UPGRADE_RUNBOOK.md`](UPGRADE_RUNBOOK.md) using `./scripts/upgrade_instance.sh` (backup → `migrate` → `sync_permissions` → additive `seed_notification_rules` → `collectstatic` → `db_deploy_check`).
