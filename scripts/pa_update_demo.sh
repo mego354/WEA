@@ -90,3 +90,4 @@ fi
 
 echo "Done! Current commit: $(git rev-parse --short HEAD)"
 du -sh "${APP_DIR}" "${VENV_DIR}" "${HOME}" 2>/dev/null || true
+
