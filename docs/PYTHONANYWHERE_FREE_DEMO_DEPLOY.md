@@ -31,17 +31,16 @@ du -sh ~
 
 ---
 
-## Step 1 — Shallow Clone the Demo Branch (~19 MB Including Landing Page Media)
+## Step 1 — Shallow Clone the Demo Branch (~30 MB Including Shallow `.git` for 1-Command Updates)
 
 ```bash
 git clone --depth 1 --single-branch --branch demo/pythonanywhere-live-demo \
   https://github.com/mego354/WEA.git ~/erp-demo
 
 cd ~/erp-demo
-
-# Remove Git history & non-runtime docs to save disk space (keep marketing/landing-page/!)
-rm -rf .git/ docs/
 ```
+
+> Keeping shallow `.git/` (`--depth 1`) uses only ~12 MB and enables 1-command updates via `./scripts/pa_update_demo.sh`!
 
 ---
 
@@ -158,6 +157,22 @@ What this task does automatically every day (with **zero downtime**):
 3. Touches your WSGI file to reload cleanly and prunes `~/.cache/pip`.
 
 You can also run `/home/<username>/erp-demo/scripts/pa_reset_demo.sh` manually anytime in a Bash console to reset demo data in ~30 seconds!
+
+---
+
+## Step 7 — Pull Future Updates in 1 Command
+
+Whenever new updates are pushed to `demo/pythonanywhere-live-demo`, just run ONE command in your PythonAnywhere Bash Console:
+
+```bash
+# Pull latest code + refresh static files + migrate + auto-reload web app:
+~/erp-demo/scripts/pa_update_demo.sh
+
+# Or pull latest code AND reset the demo SQLite database & logo:
+~/erp-demo/scripts/pa_update_demo.sh --reset-data
+```
+
+It automatically keeps `.env` and `demo_data/` safe, skips `pip install` unless `requirements-pa-free.txt` changed, prunes shallow git objects to stay tiny under `512 MB`, and touches your WSGI file to reload cleanly!
 
 ---
 

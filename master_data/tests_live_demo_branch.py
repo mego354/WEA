@@ -172,6 +172,14 @@ class LiveDemoRoutingAndQuickLoginTests(TestCase):
         resp = self.client.post(reverse('demo_quick_login', args=['superadmin']))
         self.assertEqual(resp.status_code, 404)
 
+    def test_pythonanywhere_demo_shell_scripts_use_unix_lf_line_endings(self):
+        for rel in ('scripts/pa_reset_demo.sh', 'scripts/pa_update_demo.sh'):
+            p = Path(settings.BASE_DIR) / rel
+            self.assertTrue(p.is_file(), f"Missing script: {rel}")
+            raw = p.read_bytes()
+            self.assertNotIn(b'\r\n', raw, f"{rel} must use LF line endings for Linux/PythonAnywhere")
+            self.assertTrue(raw.startswith(b'#!/usr/bin/env bash\n'))
+
 
 class ResetLiveDemoCommandTests(TestCase):
     @override_settings(DJANGO_ENV='production', IS_PRODUCTION=True)
