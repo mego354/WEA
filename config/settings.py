@@ -35,17 +35,19 @@ def _env_bool(name: str, default: bool) -> bool:
 
 _load_dotenv_file(BASE_DIR / '.env')
 
-# Explicit environment selector: 'local' or 'production'
-DJANGO_ENV = os.getenv('DJANGO_ENV', 'local').strip().lower()
-if DJANGO_ENV not in ('local', 'production'):
-    raise RuntimeError(f"Invalid DJANGO_ENV={DJANGO_ENV!r}. Expected 'local' or 'production'.")
+# Explicit environment selector: 'local', 'demo', or 'production'
+# On the dedicated live-demo branch, DJANGO_ENV defaults to 'demo' (SQLite + Landing Page + 1-Click Role Switcher).
+DJANGO_ENV = os.getenv('DJANGO_ENV', 'demo').strip().lower()
+if DJANGO_ENV not in ('local', 'demo', 'production'):
+    raise RuntimeError(f"Invalid DJANGO_ENV={DJANGO_ENV!r}. Expected 'local', 'demo', or 'production'.")
 IS_PRODUCTION = DJANGO_ENV == 'production'
+IS_DEMO = DJANGO_ENV == 'demo'
+DEMO_MODE = _env_bool('DEMO_MODE', default=IS_DEMO)
 
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'django-insecure-local-dev-change-me-in-production')
 
-# Local defaults to DEBUG=True; Production defaults to DEBUG=False.
-# Owner may explicitly set DEBUG=True in production temporarily, while security headers stay enforced.
-DEBUG = _env_bool('DEBUG', default=not IS_PRODUCTION)
+# Local defaults to DEBUG=True; Production and public Demo default to DEBUG=False.
+DEBUG = _env_bool('DEBUG', default=(DJANGO_ENV == 'local'))
 
 _allowed_hosts_env = os.getenv('ALLOWED_HOSTS', '').strip()
 if _allowed_hosts_env:
@@ -55,6 +57,8 @@ else:
         raise RuntimeError(
             "ALLOWED_HOSTS must be explicitly configured in .env when DJANGO_ENV=production."
         )
+    elif IS_DEMO:
+        ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]', '.pythonanywhere.com']
     else:
         ALLOWED_HOSTS = ['localhost', '127.0.0.1', '[::1]', '*'] if DEBUG else ['localhost', '127.0.0.1']
 
@@ -64,10 +68,20 @@ if IS_PRODUCTION and '*' in ALLOWED_HOSTS:
 _csrf_trusted_env = os.getenv('CSRF_TRUSTED_ORIGINS', '').strip()
 if _csrf_trusted_env:
     CSRF_TRUSTED_ORIGINS = [o.strip() for o in _csrf_trusted_env.split(',') if o.strip()]
+elif IS_DEMO:
+    CSRF_TRUSTED_ORIGINS = [
+        'https://*.pythonanywhere.com',
+        'http://127.0.0.1:8000',
+        'http://127.0.0.1:8010',
+        'http://localhost:8000',
+        'http://localhost:8010',
+    ]
 elif IS_PRODUCTION:
     CSRF_TRUSTED_ORIGINS = []
 
-if (IS_PRODUCTION or not DEBUG) and SECRET_KEY.startswith('django-insecure-'):
+if IS_PRODUCTION and SECRET_KEY.startswith('django-insecure-'):
+    raise RuntimeError("DJANGO_SECRET_KEY must be set to a secure value in production.")
+elif not IS_DEMO and not DEBUG and SECRET_KEY.startswith('django-insecure-'):
     raise RuntimeError("DJANGO_SECRET_KEY must be set to a secure value in production or when DEBUG is False.")
 
 # Custom User Model
@@ -138,8 +152,8 @@ TEMPLATES = [
 
 WSGI_APPLICATION = 'config.wsgi.application'
 
-# Database (Switchable between MySQL and SQLite via DB_ENGINE)
-_default_db_engine = 'mysql' if (IS_PRODUCTION or os.getenv('DB_NAME') or os.getenv('DB_USER')) else 'sqlite'
+# Database (Switchable between MySQL and SQLite via DB_ENGINE; Demo always defaults to isolated SQLite)
+_default_db_engine = 'sqlite' if IS_DEMO else ('mysql' if (IS_PRODUCTION or os.getenv('DB_NAME') or os.getenv('DB_USER')) else 'sqlite')
 DB_ENGINE = os.getenv('DB_ENGINE', _default_db_engine).strip().lower()
 if DB_ENGINE not in ('mysql', 'sqlite'):
     raise RuntimeError(f"Invalid DB_ENGINE={DB_ENGINE!r}. Expected 'mysql' or 'sqlite'.")
@@ -194,9 +208,14 @@ else:
     if _sqlite_path_raw == ':memory:':
         _sqlite_path = ':memory:'
     else:
-        _sqlite_path = Path(_sqlite_path_raw) if _sqlite_path_raw else (BASE_DIR / 'db.sqlite3')
+        _default_sqlite_file = (BASE_DIR / 'demo_data' / 'demo.sqlite3') if IS_DEMO else (BASE_DIR / 'db.sqlite3')
+        _sqlite_path = Path(_sqlite_path_raw) if _sqlite_path_raw else _default_sqlite_file
         if not _sqlite_path.is_absolute():
             _sqlite_path = (BASE_DIR / _sqlite_path).resolve()
+        try:
+            _sqlite_path.parent.mkdir(parents=True, exist_ok=True)
+        except OSError:
+            pass
     DATABASES = {
         'default': {
             'ENGINE': 'django.db.backends.sqlite3',
@@ -252,13 +271,17 @@ USE_TZ = True
 # Static & Media
 STATIC_URL = '/static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
+_LANDING_PAGE_DIR = BASE_DIR / 'marketing' / 'landing-page'
+if _LANDING_PAGE_DIR.is_dir():
+    STATICFILES_DIRS.append(('landing', _LANDING_PAGE_DIR))
 STATIC_ROOT = Path(os.getenv('STATIC_ROOT', str(BASE_DIR / 'staticfiles')).strip())
 if not STATIC_ROOT.is_absolute():
     STATIC_ROOT = (BASE_DIR / STATIC_ROOT).resolve()
 
 MEDIA_URL = '/media/'
 _media_root_raw = os.getenv('MEDIA_ROOT', '').strip()
-MEDIA_ROOT = Path(_media_root_raw) if _media_root_raw else (BASE_DIR / 'media')
+_default_media_root = (BASE_DIR / 'demo_data' / 'media') if IS_DEMO else (BASE_DIR / 'media')
+MEDIA_ROOT = Path(_media_root_raw) if _media_root_raw else _default_media_root
 if not MEDIA_ROOT.is_absolute():
     MEDIA_ROOT = (BASE_DIR / MEDIA_ROOT).resolve()
 MEDIA_MAX_UPLOAD_SIZE_MB = int(os.getenv('MEDIA_MAX_UPLOAD_SIZE_MB', '10'))
@@ -286,9 +309,13 @@ _R2_CREDS_PRESENT = all([
 ALLOW_LOCAL_MEDIA_DEV = _env_bool('ALLOW_LOCAL_MEDIA_DEV', False)
 _VALID_MEDIA_MODES = ('r2', 'r2_strict', 's3', 'local_protected', 'local_dev')
 _default_media_mode = (
-    'r2_strict'
-    if _R2_CREDS_PRESENT
-    else ('local_protected' if IS_PRODUCTION else ('local_dev' if (ALLOW_LOCAL_MEDIA_DEV or _IS_TEST_RUN) else 'r2_strict'))
+    'local_protected'
+    if IS_DEMO
+    else (
+        'r2_strict'
+        if _R2_CREDS_PRESENT
+        else ('local_protected' if IS_PRODUCTION else ('local_dev' if (ALLOW_LOCAL_MEDIA_DEV or _IS_TEST_RUN) else 'r2_strict'))
+    )
 )
 MEDIA_STORAGE_MODE = os.getenv('MEDIA_STORAGE_MODE', _default_media_mode).strip().lower()
 if MEDIA_STORAGE_MODE not in _VALID_MEDIA_MODES:
@@ -358,6 +385,11 @@ if IS_PRODUCTION:
     SECURE_HSTS_SECONDS = int(os.getenv('SECURE_HSTS_SECONDS', '31536000'))
     SECURE_HSTS_INCLUDE_SUBDOMAINS = True
     SECURE_HSTS_PRELOAD = True
+elif IS_DEMO:
+    SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')
+    SESSION_COOKIE_SECURE = _env_bool('SESSION_COOKIE_SECURE', False)
+    CSRF_COOKIE_SECURE = _env_bool('CSRF_COOKIE_SECURE', False)
+    SECURE_SSL_REDIRECT = _env_bool('SECURE_SSL_REDIRECT', False)
 elif not DEBUG:
     SESSION_COOKIE_SECURE = _env_bool('SESSION_COOKIE_SECURE', True)
     CSRF_COOKIE_SECURE = _env_bool('CSRF_COOKIE_SECURE', True)
@@ -431,9 +463,13 @@ if IS_PRODUCTION and DEBUG:
 GOOGLE_MAPS_API_KEY = os.getenv('GOOGLE_MAPS_API_KEY', '')
 
 # Firebase Cloud Messaging (FCM HTTP v1) & Native Push Configuration (Optional)
-# Disabled by default in production/local unless ENABLE_PUSH_NOTIFICATIONS=True.
+# Disabled by default in production/local/demo unless ENABLE_PUSH_NOTIFICATIONS=True.
 # Enabled by default during `manage.py test` so existing push-delivery unit tests run cleanly.
-ENABLE_PUSH_NOTIFICATIONS = _env_bool('ENABLE_PUSH_NOTIFICATIONS', default=_IS_TEST_RUN)
+ENABLE_PUSH_NOTIFICATIONS = (
+    _env_bool('ENABLE_PUSH_NOTIFICATIONS', default=_IS_TEST_RUN)
+    if (_IS_TEST_RUN or not IS_DEMO)
+    else False
+)
 FIREBASE_PROJECT_ID = os.getenv('FIREBASE_PROJECT_ID', '').strip()
 FIREBASE_ANDROID_PACKAGE_NAME = os.getenv('FIREBASE_ANDROID_PACKAGE_NAME', '').strip()
 _default_firebase_sa_path = BASE_DIR / 'secrets' / 'firebase-service-account.json'

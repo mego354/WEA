@@ -84,6 +84,7 @@ scratch/
 migration/
 backups/
 demo_workspace/
+demo_data/
 db.sqlite3
 *.sqlite3
 *.sqlite3-backup

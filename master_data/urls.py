@@ -7,7 +7,7 @@ from . import excel_views
 from reports import views_reports as reports_settings_views
 
 urlpatterns = [
-    path('', views.home_view, name='home'),
+    path('home/', views.home_view, name='home'),
     path('settings/', lambda request: redirect('users_list'), name='settings_root'),
     path('settings/users/', lambda request: redirect('users_settings'), name='settings_users_redirect'),
 

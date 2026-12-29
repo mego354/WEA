@@ -227,6 +227,12 @@ function applyBrandConfig() {
   });
 }
 
+function assetUrl(relPath) {
+  if (!relPath) return relPath;
+  const prefix = (typeof window !== 'undefined' && window.DEMO_ASSET_PREFIX) ? window.DEMO_ASSET_PREFIX : '';
+  return `${prefix}${relPath}`;
+}
+
 function renderLiveTour() {
   const tabsEl = document.getElementById('tour-tabs');
   const stageEl = document.getElementById('tour-stage');
@@ -239,7 +245,7 @@ function renderLiveTour() {
   const mod = LIVE_TOUR_MODULES.find((m) => m.key === state.activeTourKey) || LIVE_TOUR_MODULES[0];
   const hasMobile = Boolean(mod.mobileImg);
   const useMobile = state.activeTourViewport === 'mobile' && hasMobile;
-  const imgSrc = useMobile ? mod.mobileImg : mod.desktopImg;
+  const imgSrc = assetUrl(useMobile ? mod.mobileImg : mod.desktopImg);
   const activePin = mod.hotspots.find((h) => h.id === state.activeHotspotId) || mod.hotspots[0];
 
   const pinsHtml = useMobile
@@ -295,8 +301,8 @@ function renderGalleryAndVideos() {
   if (thumbGrid) {
     thumbGrid.innerHTML = GALLERY_12_SCREENS.map(
       (s) => `
-      <button type="button" class="shot-thumb" data-lightbox-src="${s.img}" data-lightbox-title="${s.title} — ${s.desc}">
-        <img src="${s.img}" alt="${s.title}" decoding="async" />
+      <button type="button" class="shot-thumb" data-lightbox-src="${assetUrl(s.img)}" data-lightbox-title="${s.title} — ${s.desc}">
+        <img src="${assetUrl(s.img)}" alt="${s.title}" decoding="async" />
         <div class="shot-thumb__meta">
           <div class="shot-thumb__role">${s.role}</div>
           <div class="shot-thumb__title">${s.title}</div>
@@ -310,15 +316,15 @@ function renderGalleryAndVideos() {
     videoGrid.innerHTML = DEMO_VIDEOS.map(
       (v) => `
       <article class="video-card">
-        <div class="video-card__poster" data-video-src="${v.src}" data-video-title="${v.title}" data-video-poster="${v.poster}">
-          <img src="${v.poster}" alt="${v.title}" decoding="async" />
+        <div class="video-card__poster" data-video-src="${assetUrl(v.src)}" data-video-title="${v.title}" data-video-poster="${assetUrl(v.poster)}">
+          <img src="${assetUrl(v.poster)}" alt="${v.title}" decoding="async" />
           <button type="button" class="video-play-btn" aria-label="تشغيل فيديو ${v.title}">▶</button>
         </div>
         <div class="video-card__body">
           <span style="font-size:0.75rem;color:#5eead4;font-weight:700;">${v.duration}</span>
           <h4>${v.title}</h4>
           <p>${v.desc}</p>
-          <button type="button" class="btn btn--ghost-light btn--sm" style="margin-top:auto;" data-video-src="${v.src}" data-video-title="${v.title}" data-video-poster="${v.poster}">
+          <button type="button" class="btn btn--ghost-light btn--sm" style="margin-top:auto;" data-video-src="${assetUrl(v.src)}" data-video-title="${v.title}" data-video-poster="${assetUrl(v.poster)}">
             شاهد الجولة العملية الآن
           </button>
         </div>

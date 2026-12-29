@@ -23,6 +23,7 @@ import contacts.views as contacts_views
 import accounts.views as accounts_views
 import activities.approvals_views as approvals_views
 import activities.views as activities_views
+import master_data.demo_views as demo_views
 
 
 # Enterprise Django Admin Site Branding (overridden dynamically by CompanyProfile in templates/admin/base_site.html)
@@ -49,8 +50,9 @@ urlpatterns = [
     path('roles/', accounts_views.roles_list, name='roles_list_root_alias'),
     path('approvals/', approvals_views.approvals_hub, name='approvals_hub_root'),
     path('agenda/', activities_views.agenda_view, name='agenda_root'),
+    path('', demo_views.demo_landing_view, name='demo_landing'),
+    path('demo/quick-login/<str:role_key>/', demo_views.demo_quick_login_view, name='demo_quick_login'),
     path('', include('master_data.urls')),
-    path('home/', include('master_data.urls')),
     path('contacts/', include('contacts.urls')),
     path('catalog/', include('catalog.urls')),
     path('purchases/', include('purchases.urls')),
