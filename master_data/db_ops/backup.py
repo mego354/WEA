@@ -12,11 +12,15 @@ from __future__ import annotations
 import datetime
 import gzip
 import hashlib
+import json
 import os
 import re
 import shutil
 import sqlite3
 import subprocess
+import time
+import uuid
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -231,12 +235,87 @@ def create_backup(label: str = 'manual', output_dir: str | Path | None = None) -
     raise RuntimeError(f"Unsupported database vendor for backup: {vendor}")
 
 
+class BackupInProgressError(RuntimeError):
+    """Raised when another backup process already holds the non-blocking backup lock."""
+
+
+@contextmanager
+def _acquire_backup_lock(bdir: Path, stale_seconds: int = 1800):
+    """
+    Process-safe, cross-platform non-blocking lockfile using atomic `O_CREAT | O_EXCL`.
+    - Rejects concurrent overlapping backup executions cleanly (`BackupInProgressError`).
+    - Safely recovers stale locks older than `stale_seconds` without deleting locks
+      owned by another active process (verified by unique per-acquisition token).
+    """
+    lock_path = bdir / '.backup.lock'
+    token = f"{os.getpid()}:{uuid.uuid4().hex}"
+    payload = json.dumps({
+        'pid': os.getpid(),
+        'token': token,
+        'started_at': time.time(),
+    }).encode('utf-8')
+
+    acquired = False
+    for attempt in range(2):
+        try:
+            fd = os.open(str(lock_path), os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+            try:
+                os.write(fd, payload)
+            finally:
+                os.close(fd)
+            acquired = True
+            break
+        except FileExistsError:
+            if attempt == 0:
+                try:
+                    st = lock_path.stat()
+                    age = time.time() - st.st_mtime
+                    if age >= stale_seconds:
+                        # Stale lock recovery: verify token/mtime before removing
+                        try:
+                            existing = lock_path.read_text(encoding='utf-8', errors='ignore')
+                            parsed = json.loads(existing) if existing.strip() else {}
+                            started_at = float(parsed.get('started_at', st.st_mtime))
+                        except Exception:
+                            started_at = st.st_mtime
+                        if (time.time() - started_at) >= stale_seconds:
+                            lock_path.unlink(missing_ok=True)
+                            continue
+                except FileNotFoundError:
+                    continue
+            raise BackupInProgressError(
+                "توجد عملية نسخ احتياطي أخرى قيد التنفيذ حالياً. يرجى المحاولة بعد قليل."
+            )
+
+    if not acquired:
+        raise BackupInProgressError(
+            "توجد عملية نسخ احتياطي أخرى قيد التنفيذ حالياً. يرجى المحاولة بعد قليل."
+        )
+
+    try:
+        yield lock_path
+    finally:
+        # Only unlink if the lockfile still belongs to this exact acquisition token
+        try:
+            current = json.loads(lock_path.read_text(encoding='utf-8', errors='ignore'))
+            if current.get('token') == token:
+                lock_path.unlink(missing_ok=True)
+        except Exception:
+            pass
+
+
 def _sanitize_error_message(exc: Exception) -> str:
-    """Return a concise, secret-free error summary safe for DB logs and notifications."""
+    """Return a concise, secret- and path-free error summary safe for UI, DB logs, and notifications."""
     raw = str(exc or exc.__class__.__name__).strip()
     raw = re.sub(r'(password|passwd|pwd|secret|token|key)\s*[:=]\s*\S+', r'\1=[REDACTED]', raw, flags=re.IGNORECASE)
     raw = re.sub(r'://[^/\s]+@', '://[REDACTED]@', raw)
+    # Strip Windows absolute paths (e.g. C:\Users\...) and Unix absolute paths (e.g. /app/..., /var/...)
+    raw = re.sub(r'[A-Za-z]:\\[^\s\'",;)]+', '[PATH]', raw)
+    raw = re.sub(r'(?<![A-Za-z0-9_:/])/(?:[A-Za-z0-9._-]+/)+[A-Za-z0-9._-]*', '[PATH]', raw)
     return raw[:500]
+
+
+sanitize_backup_error_message = _sanitize_error_message
 
 
 def resolve_safe_backup_path(filename: str, backup_dir: str | Path | None = None) -> Path | None:
@@ -276,84 +355,90 @@ def run_logged_backup(
     if trigger_type not in ('manual', 'scheduled', 'cli'):
         trigger_type = 'cli'
 
-    run_log = None
-    try:
-        from master_data.models import BackupRunLog
-        run_log = BackupRunLog.objects.create(
-            trigger_type=trigger_type,
-            status='running',
-            engine=connection.vendor,
-            label=_sanitize_label(label),
-            triggered_by=user if (user and getattr(user, 'is_authenticated', False)) else None,
-            started_at=dj_tz.now(),
-        )
-    except Exception:
+    bdir = get_backup_dir(output_dir)
+    with _acquire_backup_lock(bdir):
         run_log = None
-
-    try:
-        res = create_backup(label=label, output_dir=output_dir)
-        artifact_name = Path(res['path']).name
-        if run_log is not None:
-            run_log.status = 'success'
-            run_log.engine = res.get('vendor', connection.vendor)
-            run_log.artifact_filename = artifact_name
-            run_log.size_bytes = int(res.get('size_bytes') or 0)
-            run_log.sha256 = str(res.get('sha256') or '')[:64]
-            run_log.verified = bool(res.get('verified', False))
-            run_log.finished_at = dj_tz.now()
-            run_log.save()
-        AuditLogService.log(
-            action_type='DB_BACKUP_CREATED',
-            module='settings',
-            actor=user if (user and getattr(user, 'is_authenticated', False)) else None,
-            record_id=run_log.pk if run_log else None,
-            record_name=artifact_name,
-            description=f"تم إنشاء والتحقق من النسخة الاحتياطية لقاعدة البيانات ({artifact_name})",
-            new_values={
-                'trigger_type': trigger_type,
-                'engine': res.get('vendor'),
-                'size_bytes': res.get('size_bytes'),
-                'sha256': res.get('sha256'),
-                'verified': res.get('verified'),
-            },
-            request=request,
-        )
-        res['run_log_id'] = run_log.pk if run_log else None
-        res['filename'] = artifact_name
-        return res
-    except Exception as exc:
-        safe_err = _sanitize_error_message(exc)
-        if run_log is not None:
-            run_log.status = 'failed'
-            run_log.error_message = safe_err
-            run_log.finished_at = dj_tz.now()
-            run_log.save(update_fields=['status', 'error_message', 'finished_at'])
-        AuditLogService.log(
-            action_type='DB_BACKUP_FAILED',
-            module='settings',
-            actor=user if (user and getattr(user, 'is_authenticated', False)) else None,
-            record_id=run_log.pk if run_log else None,
-            record_name=_sanitize_label(label),
-            status='FAILED',
-            reason=safe_err,
-            description=f"فشل تنفيذ النسخ الاحتياطي لقاعدة البيانات ({label}): {safe_err}",
-            request=request,
-        )
         try:
-            from notifications.services import NotificationService
-            NotificationService.emit(
-                event_code='system.backup_failed',
-                target_obj=run_log,
-                actor=user if (user and getattr(user, 'is_authenticated', False)) else None,
-                title="فشل النسخ الاحتياطي لقاعدة البيانات",
-                body=f"تعذر إنشاء النسخة الاحتياطية ({_sanitize_label(label)}): {safe_err}",
-                action_url='/settings/backups/',
-                severity='danger',
-                dedupe_key=f"system.backup_failed:{run_log.pk if run_log else dj_tz.now().strftime('%Y%m%d%H%M')}",
+            from master_data.models import BackupRunLog
+            run_log = BackupRunLog.objects.create(
+                trigger_type=trigger_type,
+                status='running',
+                engine=connection.vendor,
+                label=_sanitize_label(label),
+                triggered_by=user if (user and getattr(user, 'is_authenticated', False)) else None,
+                started_at=dj_tz.now(),
             )
         except Exception:
-            pass
-        raise
+            run_log = None
+
+        try:
+            res = create_backup(label=label, output_dir=bdir)
+            artifact_name = Path(res['path']).name
+            if run_log is not None:
+                run_log.status = 'success'
+                run_log.engine = res.get('vendor', connection.vendor)
+                run_log.artifact_filename = artifact_name
+                run_log.size_bytes = int(res.get('size_bytes') or 0)
+                run_log.sha256 = str(res.get('sha256') or '')[:64]
+                run_log.verified = bool(res.get('verified', False))
+                run_log.finished_at = dj_tz.now()
+                run_log.save()
+            AuditLogService.log(
+                action_type='DB_BACKUP_CREATED',
+                module='settings',
+                actor=user if (user and getattr(user, 'is_authenticated', False)) else None,
+                record_id=run_log.pk if run_log else None,
+                record_name=artifact_name,
+                description=f"تم إنشاء والتحقق من النسخة الاحتياطية لقاعدة البيانات ({artifact_name})",
+                new_values={
+                    'trigger_type': trigger_type,
+                    'engine': res.get('vendor'),
+                    'size_bytes': res.get('size_bytes'),
+                    'sha256': res.get('sha256'),
+                    'verified': res.get('verified'),
+                },
+                request=request,
+            )
+            res['run_log_id'] = run_log.pk if run_log else None
+            res['filename'] = artifact_name
+            return res
+        except Exception as exc:
+            safe_err = _sanitize_error_message(exc)
+            if run_log is not None:
+                run_log.status = 'failed'
+                run_log.error_message = safe_err
+                run_log.finished_at = dj_tz.now()
+                run_log.save(update_fields=['status', 'error_message', 'finished_at'])
+            AuditLogService.log(
+                action_type='DB_BACKUP_FAILED',
+                module='settings',
+                actor=user if (user and getattr(user, 'is_authenticated', False)) else None,
+                record_id=run_log.pk if run_log else None,
+                record_name=_sanitize_label(label),
+                status='FAILED',
+                reason=safe_err,
+                description=f"فشل تنفيذ النسخ الاحتياطي لقاعدة البيانات ({label}): {safe_err}",
+                request=request,
+            )
+            try:
+                from notifications.services import NotificationService
+                if trigger_type == 'scheduled':
+                    dedupe = f"system.backup_failed:scheduled:{dj_tz.localdate().isoformat()}"
+                else:
+                    dedupe = f"system.backup_failed:{run_log.pk if run_log else dj_tz.now().strftime('%Y%m%d%H%M')}"
+                NotificationService.emit(
+                    event_code='system.backup_failed',
+                    target_obj=run_log,
+                    actor=user if (user and getattr(user, 'is_authenticated', False)) else None,
+                    title="فشل النسخ الاحتياطي لقاعدة البيانات",
+                    body=f"تعذر إنشاء النسخة الاحتياطية ({_sanitize_label(label)}): {safe_err}",
+                    action_url='/settings/backups/',
+                    severity='danger',
+                    dedupe_key=dedupe,
+                )
+            except Exception:
+                pass
+            raise
 
 
 def verify_backup(backup_path: str | Path) -> dict[str, Any]:

@@ -1414,14 +1414,25 @@
                 const selectedSet = new Set(Array.isArray(savedVal) ? savedVal.map(String) : (savedVal ? [String(savedVal)] : []));
                 const opts = Array.isArray(q.options) ? q.options : [];
                 controlHtml = '<div class="flex flex-wrap gap-2">' + opts.map(opt => {
-                    const checked = selectedSet.has(String(opt)) ? 'checked' : '';
-                    return `<label class="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50"><input type="checkbox" name="${fname}" value="${esc(opt)}" ${checked} onchange="updateConditionalUnplannedQuestions()" class="rounded text-brand-500"><span>${esc(opt)}</span></label>`;
+                    const isObj = opt && typeof opt === 'object';
+                    const optVal = isObj ? String(opt.value || opt.text_ar || opt.label || '') : String(opt ?? '');
+                    const optLabel = isObj ? String(opt.text_ar || opt.label || opt.text_en || opt.value || '') : String(opt ?? '');
+                    if (!optVal && !optLabel) return '';
+                    const checked = (selectedSet.has(optVal) || selectedSet.has(optLabel)) ? 'checked' : '';
+                    return `<label class="inline-flex items-center gap-1.5 text-xs text-slate-700 cursor-pointer px-2.5 py-1 rounded-lg border border-slate-200 bg-slate-50"><input type="checkbox" name="${fname}" value="${esc(optVal)}" ${checked} onchange="updateConditionalUnplannedQuestions()" class="rounded text-brand-500"><span>${esc(optLabel)}</span></label>`;
                 }).join('') + '</div>';
             } else if (qType === 'single_choice') {
                 const opts = Array.isArray(q.options) ? q.options : [];
                 const reqAttr = (q.is_required && !q.is_conditional) ? 'required' : '';
                 controlHtml = `<select name="${fname}" ${reqAttr} onchange="updateConditionalUnplannedQuestions()" class="w-full rounded-lg border border-slate-200 px-3 py-2 text-xs focus:border-brand-500 focus:outline-none"><option value="">-- اختر --</option>` +
-                    opts.map(opt => `<option value="${esc(opt)}" ${String(savedVal) === String(opt) ? 'selected' : ''}>${esc(opt)}</option>`).join('') +
+                    opts.map(opt => {
+                        const isObj = opt && typeof opt === 'object';
+                        const optVal = isObj ? String(opt.value || opt.text_ar || opt.label || '') : String(opt ?? '');
+                        const optLabel = isObj ? String(opt.text_ar || opt.label || opt.text_en || opt.value || '') : String(opt ?? '');
+                        if (!optVal && !optLabel) return '';
+                        const sel = (String(savedVal) === optVal || String(savedVal) === optLabel) ? 'selected' : '';
+                        return `<option value="${esc(optVal)}" ${sel}>${esc(optLabel)}</option>`;
+                    }).join('') +
                     '</select>';
             } else if (qType === 'yes_no') {
                 const reqAttr = (q.is_required && !q.is_conditional) ? 'required' : '';

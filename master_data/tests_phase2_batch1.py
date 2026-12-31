@@ -72,6 +72,8 @@ class Batch1RolesAndPayrollTests(TestCase):
 
         hr_perms = set(hr_role.permissions.values_list('codename', flat=True))
         self.assertIn('module:hr', hr_perms)
+        self.assertIn('module:settings', hr_perms)
+        self.assertIn('settings:hr/manage', hr_perms)
         self.assertIn('hr:employees/list', hr_perms)
         self.assertIn('hr:payroll/prepare', hr_perms)
         self.assertNotIn('hr:payroll/approve', hr_perms)
@@ -85,6 +87,67 @@ class Batch1RolesAndPayrollTests(TestCase):
         self.assertEqual((wh_inv_scope.view_scope, wh_inv_scope.manage_scope), ('all', 'all'))
         hr_hr_scope = RoleModuleScope.objects.get(role=hr_role, module='hr')
         self.assertEqual((hr_hr_scope.view_scope, hr_hr_scope.manage_scope), ('all', 'all'))
+
+    def test_hr_specialist_and_warehouse_keeper_http_and_report_boundaries(self):
+        """REV-P2-01: Live HTTP verification of HR Settings access & Sales Margin/Vendor report isolation."""
+        hr_role = Role.objects.get(name='hr_specialist')
+        wh_role = Role.objects.get(name='warehouse_keeper')
+        hr_user = User.objects.create_user(username='b1_hr_http', email='b1_hr_http@example.com', password='Password123!', role=hr_role)
+        wh_user = User.objects.create_user(username='b1_wh_http', email='b1_wh_http@example.com', password='Password123!', role=wh_role)
+
+        # HR Specialist: allowed HR settings, employees, payroll; denied sales, financial statements, treasury
+        self.client.force_login(hr_user)
+        self.assertEqual(self.client.get(reverse('hr_settings')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('hr_employees_list')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('hr_payroll_list')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('sales_orders_list')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('accounting_statements')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('vaults_list')).status_code, 403)
+
+        # Warehouse Keeper: allowed warehouses, transfers, inventory report; denied statements, treasury, sales margin & vendor summary
+        self.client.force_login(wh_user)
+        self.assertEqual(self.client.get(reverse('warehouses_list')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('product_transfer_create')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('report_detail', args=['inventory-valuation-lots'])).status_code, 200)
+        self.assertEqual(self.client.get(reverse('accounting_statements')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('vaults_list')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('report_detail', args=['sales-margin-analysis'])).status_code, 403)
+        self.assertEqual(self.client.get(reverse('report_export', args=['sales-margin-analysis']) + '?format=excel').status_code, 403)
+        self.assertEqual(self.client.get(reverse('report_detail', args=['purchases-vendor-summary'])).status_code, 403)
+
+    def test_migration_0030_preserves_existing_custom_scopes_permissions_and_notifications(self):
+        """REV-P2-02: Re-running migration 0030 on an existing role with custom OWN/OWN scopes never overwrites them."""
+        from types import SimpleNamespace
+        from django.apps import apps as django_apps
+        from django.db import connection
+        from importlib import import_module
+
+        mig = import_module('accounts.migrations.0030_seed_warehouse_and_hr_roles')
+        wh_role = Role.objects.get(name='warehouse_keeper')
+
+        # Simulate a customer who intentionally restricted warehouse_keeper to OWN/OWN + custom perm + custom notif rule
+        RoleModuleScope.objects.filter(role=wh_role).delete()
+        RoleModuleScope.objects.create(role=wh_role, module='inventory', view_scope='own', manage_scope='own')
+        RoleModuleScope.objects.create(role=wh_role, module='purchases', view_scope='own', manage_scope='own')
+        custom_perm = Permission.objects.filter(codename='module:inventory').order_by('id').first()
+        wh_role.permissions.set([custom_perm])
+        RoleNotificationRule.objects.update_or_create(
+            role=wh_role,
+            event_code='inventory.transfer_executed',
+            defaults={'is_enabled': False, 'delivery_mode': 'own_only', 'same_area_only': True, 'include_actor': False},
+        )
+
+        mig.seed_warehouse_and_hr_roles(django_apps, SimpleNamespace(connection=connection))
+
+        # Verify custom OWN/OWN scopes, custom permission set, and custom notification rule were NOT overwritten
+        inv_scope = RoleModuleScope.objects.get(role=wh_role, module='inventory')
+        self.assertEqual((inv_scope.view_scope, inv_scope.manage_scope), ('own', 'own'))
+        pur_scope = RoleModuleScope.objects.get(role=wh_role, module='purchases')
+        self.assertEqual((pur_scope.view_scope, pur_scope.manage_scope), ('own', 'own'))
+        self.assertEqual(list(wh_role.permissions.values_list('codename', flat=True)), ['module:inventory'])
+        rule = RoleNotificationRule.objects.get(role=wh_role, event_code='inventory.transfer_executed')
+        self.assertFalse(rule.is_enabled)
+        self.assertEqual(rule.delivery_mode, 'own_only')
 
     def test_payroll_draft_totals_hydrated_and_zero_spreadsheet_letters(self):
         adm = Administration.objects.create(code='ADM-B1', name='الإدارة')
@@ -277,8 +340,139 @@ class Batch1CommercialWorkflowAndDataScopeTests(TestCase):
         PurchaseReturnOrderService._post_stock(pr, self.admin)
         lot_early.refresh_from_db()
         lot_late.refresh_from_db()
+        stock.refresh_from_db()
         self.assertEqual(lot_early.quantity, Decimal('0.00'))
         self.assertEqual(lot_late.quantity, Decimal('13.00'))
+        self.assertEqual(lot_early.quantity + lot_late.quantity, stock.qty_on_hand)
+
+        # 5. REV-P1-02: Reversing purchase return restores EXACT original FEFO slices (LOT-EARLY=1, LOT-LATE=15)
+        PurchaseReturnOrderService._reverse_stock(pr, self.admin)
+        lot_early.refresh_from_db()
+        lot_late.refresh_from_db()
+        stock.refresh_from_db()
+        self.assertEqual(lot_early.quantity, Decimal('1.00'))
+        self.assertEqual(lot_late.quantity, Decimal('15.00'))
+        self.assertEqual(lot_early.quantity + lot_late.quantity, stock.qty_on_hand)
+
+    def test_purchase_return_fefo_edit_cancel_delete_and_sales_return_mixed_batched_unbatched(self):
+        """REV-P1-02: End-to-end FEFO lot reconciliation on PR edit/cancel/delete & mixed SR edit/delete."""
+        from django.core.exceptions import ValidationError
+
+        stock = InventoryStock.objects.create(warehouse=self.wh1, product=self.prod, qty_on_hand=Decimal('20.00'), product_cost=Decimal('60.00'))
+        lot_a = InventoryLot.objects.create(stock=stock, batch_number='LOT-A', expiry_date=timezone.localdate() + timedelta(days=20), quantity=Decimal('5.00'))
+        lot_b = InventoryLot.objects.create(stock=stock, batch_number='LOT-B', expiry_date=timezone.localdate() + timedelta(days=120), quantity=Decimal('15.00'))
+
+        # A. Create posted Purchase Return with blank batch (qty 7 -> consumes 5 from LOT-A + 2 from LOT-B)
+        pr = PurchaseReturnOrderService.create_return_order(
+            supplier=self.supplier,
+            warehouse=self.wh1,
+            order_date=timezone.localdate(),
+            items_data=[{'product': self.prod, 'quantity': Decimal('7.00'), 'unit_price': Decimal('60.00')}],
+            user=self.admin,
+        )
+        lot_a.refresh_from_db(); lot_b.refresh_from_db(); stock.refresh_from_db()
+        self.assertEqual((lot_a.quantity, lot_b.quantity, stock.qty_on_hand), (Decimal('0.00'), Decimal('13.00'), Decimal('13.00')))
+
+        # B. Edit PR quantity UP to 9 -> restores (5, 2) then allocates (5, 4) -> LOT-A=0, LOT-B=11, stock=11
+        PurchaseReturnOrderService.update_return_order(
+            pr,
+            items_data=[{'product': self.prod, 'quantity': Decimal('9.00'), 'unit_price': Decimal('60.00')}],
+            user=self.admin,
+        )
+        lot_a.refresh_from_db(); lot_b.refresh_from_db(); stock.refresh_from_db()
+        self.assertEqual((lot_a.quantity, lot_b.quantity, stock.qty_on_hand), (Decimal('0.00'), Decimal('11.00'), Decimal('11.00')))
+
+        # C. Edit PR quantity DOWN to 3 -> restores (5, 4) then allocates (3, 0) -> LOT-A=2, LOT-B=15, stock=17
+        PurchaseReturnOrderService.update_return_order(
+            pr,
+            items_data=[{'product': self.prod, 'quantity': Decimal('3.00'), 'unit_price': Decimal('60.00')}],
+            user=self.admin,
+        )
+        lot_a.refresh_from_db(); lot_b.refresh_from_db(); stock.refresh_from_db()
+        self.assertEqual((lot_a.quantity, lot_b.quantity, stock.qty_on_hand), (Decimal('2.00'), Decimal('15.00'), Decimal('17.00')))
+
+        # D. Failed edit (insufficient stock) rolls back atomically with zero lot divergence
+        with self.assertRaises(ValidationError):
+            PurchaseReturnOrderService.update_return_order(
+                pr,
+                items_data=[{'product': self.prod, 'quantity': Decimal('50.00'), 'unit_price': Decimal('60.00')}],
+                user=self.admin,
+            )
+        lot_a.refresh_from_db(); lot_b.refresh_from_db(); stock.refresh_from_db()
+        self.assertEqual((lot_a.quantity, lot_b.quantity, stock.qty_on_hand), (Decimal('2.00'), Decimal('15.00'), Decimal('17.00')))
+
+        # E. Delete PR restores remaining 3 to LOT-A -> LOT-A=5, LOT-B=15, stock=20
+        PurchaseReturnOrderService.delete_return_order(pr, self.admin)
+        lot_a.refresh_from_db(); lot_b.refresh_from_db(); stock.refresh_from_db()
+        self.assertEqual((lot_a.quantity, lot_b.quantity, stock.qty_on_hand), (Decimal('5.00'), Decimal('15.00'), Decimal('20.00')))
+
+        # F. Cancel pending submission-stocked PR also restores FEFO slices cleanly
+        from master_data.models import PurchaseSettings
+        pcfg = PurchaseSettings.get_settings()
+        pcfg.require_manager_approval = True
+        pcfg.apply_stock_on_submission = True
+        pcfg.apply_financial_on_submission = False
+        pcfg.save()
+        sub_role = Role.objects.create(name='b1_pr_sub_no_approve', is_super=False)
+        RoleModuleScope.objects.create(role=sub_role, module='purchases', view_scope='all', manage_scope='all')
+        sub_user = User.objects.create_user(username='b1_pr_sub', email='b1_pr_sub@example.com', password='Password123!', role=sub_role)
+        pr2 = PurchaseReturnOrderService.create_return_order(
+            supplier=self.supplier,
+            warehouse=self.wh1,
+            order_date=timezone.localdate(),
+            items_data=[{'product': self.prod, 'quantity': Decimal('6.00'), 'unit_price': Decimal('60.00')}],
+            user=sub_user,
+        )
+        self.assertEqual(pr2.status, 'pending')
+        self.assertTrue(pr2.stock_posted)
+        PurchaseReturnOrderService.cancel_return_order(pr2, self.admin)
+        lot_a.refresh_from_db(); lot_b.refresh_from_db(); stock.refresh_from_db()
+        self.assertEqual((lot_a.quantity, lot_b.quantity, stock.qty_on_hand), (Decimal('5.00'), Decimal('15.00'), Decimal('20.00')))
+
+        # G. Mixed Sales Return: ONE explicit-batch line (LOT-B) + ONE blank-batch FEFO line for the SAME product
+        so = SalesOrderService.create_order(
+            customer=self.customer,
+            source_warehouse=self.wh1,
+            order_date=timezone.localdate(),
+            items_data=[{'product': self.prod, 'quantity': Decimal('8.00'), 'unit_price': Decimal('100.00')}],
+            user=self.admin,
+        )
+        SalesOrderService.deliver_order(so, self.admin)
+        lot_a.refresh_from_db(); lot_b.refresh_from_db(); stock.refresh_from_db()
+        # Delivered 8 -> took 5 from LOT-A (0) and 3 from LOT-B (12)
+        self.assertEqual((lot_a.quantity, lot_b.quantity, stock.qty_on_hand), (Decimal('0.00'), Decimal('12.00'), Decimal('12.00')))
+
+        orig_item = so.items.first()
+        sr = SalesReturnOrderService.create_return_order(
+            sales_order=so,
+            customer=self.customer,
+            target_warehouse=self.wh1,
+            items_data=[
+                {'original_item': orig_item, 'product': self.prod, 'quantity': Decimal('2.00'), 'condition': 'resalable', 'batch_number': 'LOT-B', 'expiry_date': lot_b.expiry_date},
+                {'original_item': orig_item, 'product': self.prod, 'quantity': Decimal('3.00'), 'condition': 'resalable'},
+            ],
+            user=self.admin,
+        )
+        lot_a.refresh_from_db(); lot_b.refresh_from_db(); stock.refresh_from_db()
+        # Explicit +2 to LOT-B (14), FEFO +3 to LOT-A (3), total stock = 17
+        self.assertEqual((lot_a.quantity, lot_b.quantity, stock.qty_on_hand), (Decimal('3.00'), Decimal('14.00'), Decimal('17.00')))
+
+        # Edit mixed SR: change explicit LOT-B from 2 -> 1 and blank-batch FEFO from 3 -> 2
+        SalesReturnOrderService.update_return_order(
+            sr,
+            items_data=[
+                {'original_item': orig_item, 'product': self.prod, 'quantity': Decimal('1.00'), 'condition': 'resalable', 'batch_number': 'LOT-B', 'expiry_date': lot_b.expiry_date},
+                {'original_item': orig_item, 'product': self.prod, 'quantity': Decimal('2.00'), 'condition': 'resalable'},
+            ],
+            user=self.admin,
+        )
+        lot_a.refresh_from_db(); lot_b.refresh_from_db(); stock.refresh_from_db()
+        self.assertEqual((lot_a.quantity, lot_b.quantity, stock.qty_on_hand), (Decimal('2.00'), Decimal('13.00'), Decimal('15.00')))
+
+        # Delete mixed SR: BOTH explicit LOT-B (-1) AND FEFO LOT-A (-2) must reverse back to (0, 12, 12)
+        SalesReturnOrderService.delete_return_order(sr, self.admin)
+        lot_a.refresh_from_db(); lot_b.refresh_from_db(); stock.refresh_from_db()
+        self.assertEqual((lot_a.quantity, lot_b.quantity, stock.qty_on_hand), (Decimal('0.00'), Decimal('12.00'), Decimal('12.00')))
 
     def test_employee_branch_datascope_and_corporate_vendor_brick_guard(self):
         adm = Administration.objects.create(code='ADM-DS', name='الإدارة')

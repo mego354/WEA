@@ -711,7 +711,10 @@ def accounting_accounts_list(request):
         'selected_type': acc_type,
         'selected_active': active_filter,
         'account_types': Account.ACCOUNT_TYPES,
-        'can_manage': has_perm_or_admin(request.user, 'accounting:accounts/manage'),
+        'can_manage': (
+            has_perm_or_admin(request.user, 'accounting:accounts/manage')
+            and ScopeResolutionService.get_user_scope(request.user, 'accounting', 'manage') == 'all'
+        ),
         'can_view_reports': has_perm_or_admin(request.user, 'accounting:reports/view'),
     })
 
@@ -896,8 +899,14 @@ def accounting_journals_list(request):
         'filters': filters,
         'status_choices': JournalEntry.STATUS_CHOICES,
         'source_choices': JournalEntry.SOURCE_TYPES,
-        'can_create': has_perm_or_admin(request.user, 'accounting:journals/create'),
-        'can_reverse': has_perm_or_admin(request.user, 'accounting:journals/reverse'),
+        'can_create': (
+            has_perm_or_admin(request.user, 'accounting:journals/create')
+            and ScopeResolutionService.get_user_scope(request.user, 'accounting', 'manage') == 'all'
+        ),
+        'can_reverse': (
+            has_perm_or_admin(request.user, 'accounting:journals/reverse')
+            and ScopeResolutionService.get_user_scope(request.user, 'accounting', 'manage') == 'all'
+        ),
     })
 
 
@@ -1081,6 +1090,9 @@ def _render_journal_form(request, entry=None, posted_lines=None):
 
 @require_permission('accounting:journals/create')
 def accounting_journal_create(request):
+    denied = _require_gl_all_scope(request, 'manage')
+    if denied:
+        return denied
     AccountingSeedService.ensure_chart_of_accounts()
     if request.method == 'POST':
         entry_date = _parse_iso_date(request.POST.get('entry_date'), timezone.localdate())
@@ -1145,9 +1157,12 @@ def accounting_journal_detail(request, pk):
         return denied
     lines = list(entry.lines.select_related('account', 'contact', 'area', 'vault').all())
     reversing_entry = getattr(entry, 'reversing_entry', None)
-    can_manage_entry = get_scoped_queryset(
-        JournalEntry.objects.filter(pk=entry.pk), request.user, 'journalentry', 'manage'
-    ).exists()
+    can_manage_entry = (
+        ScopeResolutionService.get_user_scope(request.user, 'accounting', 'manage') == 'all'
+        and get_scoped_queryset(
+            JournalEntry.objects.filter(pk=entry.pk), request.user, 'journalentry', 'manage'
+        ).exists()
+    )
     return render(request, 'accounting/journal_detail.html', {
         'entry': entry,
         'lines': lines,
@@ -1218,6 +1233,9 @@ def accounting_journal_pdf(request, pk):
 
 @require_permission('accounting:journals/create')
 def accounting_journal_edit(request, pk):
+    denied_all = _require_gl_all_scope(request, 'manage')
+    if denied_all:
+        return denied_all
     entry, denied = _get_scoped_journal_or_forbidden(request, pk, 'manage')
     if denied:
         return denied
@@ -1258,6 +1276,9 @@ def accounting_journal_edit(request, pk):
 @require_POST
 @require_permission('accounting:journals/create')
 def accounting_journal_post(request, pk):
+    denied_all = _require_gl_all_scope(request, 'manage')
+    if denied_all:
+        return denied_all
     entry, denied = _get_scoped_journal_or_forbidden(request, pk, 'manage')
     if denied:
         return denied
@@ -1272,6 +1293,9 @@ def accounting_journal_post(request, pk):
 @require_POST
 @require_permission('accounting:journals/reverse')
 def accounting_journal_reverse(request, pk):
+    denied_all = _require_gl_all_scope(request, 'manage')
+    if denied_all:
+        return denied_all
     entry, denied = _get_scoped_journal_or_forbidden(request, pk, 'manage')
     if denied:
         return denied
@@ -1297,6 +1321,9 @@ def accounting_journal_reverse(request, pk):
 @require_POST
 @require_permission('accounting:journals/create')
 def accounting_journal_delete(request, pk):
+    denied_all = _require_gl_all_scope(request, 'manage')
+    if denied_all:
+        return denied_all
     entry, denied = _get_scoped_journal_or_forbidden(request, pk, 'manage')
     if denied:
         return denied
@@ -1368,7 +1395,10 @@ def accounting_periods_list(request):
         'equity_accounts': equity_accounts,
         'default_re_acc': default_re_acc,
         'suggested_next_year': suggested_next_year,
-        'can_manage': has_perm_or_admin(request.user, 'accounting:periods/manage'),
+        'can_manage': (
+            has_perm_or_admin(request.user, 'accounting:periods/manage')
+            and ScopeResolutionService.get_user_scope(request.user, 'accounting', 'manage') == 'all'
+        ),
         'can_view_journals': has_perm_or_admin(request.user, 'accounting:journals/list'),
     })
 

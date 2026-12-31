@@ -354,6 +354,13 @@ X_FRAME_OPTIONS = 'DENY'
 SECURE_CONTENT_TYPE_NOSNIFF = True
 # Only trust X-Forwarded-For client IP headers behind a configured reverse proxy (production default).
 TRUST_X_FORWARDED_FOR = _env_bool('TRUST_X_FORWARDED_FOR', default=IS_PRODUCTION)
+# Number of trusted reverse-proxy hops appending client IPs to X-Forwarded-For from the right
+# (e.g. 1 for Nginx `$proxy_add_x_forwarded_for`, 2 for CDN/Cloudflare + Nginx).
+try:
+    _raw_trusted_proxy_count = int(os.getenv('TRUSTED_PROXY_COUNT', '1').strip() or '1')
+except ValueError:
+    _raw_trusted_proxy_count = 1
+TRUSTED_PROXY_COUNT = max(1, _raw_trusted_proxy_count)
 
 if IS_PRODUCTION:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')

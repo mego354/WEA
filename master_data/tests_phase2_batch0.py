@@ -81,6 +81,14 @@ class Batch0VisitTemplateAnd500Tests(TestCase):
         )
         self.assertEqual(normalize_question_options(None), [])
         self.assertEqual(normalize_question_options('bad-string'), [])
+        # Booleans must NOT be coerced into numeric strings
+        self.assertEqual(
+            normalize_question_options([True, False, 42, 'نعم']),
+            [
+                {'value': '42', 'text_ar': '42', 'text_en': ''},
+                {'value': 'نعم', 'text_ar': 'نعم', 'text_en': ''},
+            ],
+        )
 
     def test_visit_detail_renders_with_legacy_bare_strings_and_label_dicts(self):
         self.client.force_login(self.admin)
@@ -149,6 +157,91 @@ class Batch0VisitTemplateAnd500Tests(TestCase):
         self.assertIn('dir="rtl"', html)
         self.assertIn('500', html)
 
+    def test_residual_questionnaire_pages_and_templates_api_handle_legacy_and_canonical_options(self):
+        """REV-P1-03: preview, template edit, agenda start modal, visit create & API never 500 or render [object Object]."""
+        self.client.force_login(self.admin)
+        tpl = VisitTemplate.objects.create(
+            name='b0_p103_tpl',
+            display_name_ar='نموذج اختبار شامل',
+            active=True,
+        )
+        q_start_single = VisitTemplateQuestion.objects.create(
+            template=tpl,
+            text_ar='نوع الزيارة المبدئي',
+            question_type='single_choice',
+            options=[{'value': 'direct', 'text_ar': 'زيارة مباشرة'}, {'value': 'follow', 'text_ar': 'متابعة'}],
+            stage='start_only',
+            order=1,
+        )
+        q_start_multi = VisitTemplateQuestion.objects.create(
+            template=tpl,
+            text_ar='أهداف البدء',
+            question_type='multiple_choice',
+            options=['هدف أول', 'هدف ثاني'],
+            stage='start_only',
+            order=2,
+        )
+        q_end = VisitTemplateQuestion.objects.create(
+            template=tpl,
+            text_ar='نتيجة الزيارة',
+            question_type='single_choice',
+            options=[{'value': 'successful', 'label': 'زيارة ناجحة'}],
+            stage='end_only',
+            order=3,
+            system_key='visit_outcome',
+        )
+        # Force raw legacy bare-string options in DB bypassing save()
+        VisitTemplateQuestion.objects.filter(pk=q_start_multi.pk).update(options=['هدف أول', 'هدف ثاني'])
+        VisitTemplateQuestion.objects.filter(pk=q_end.pk).update(options=[{'value': 'successful', 'label': 'زيارة ناجحة'}])
+
+        # 1. Template preview
+        res_prev = self.client.get(reverse('visit_template_preview', args=[tpl.pk]))
+        self.assertEqual(res_prev.status_code, 200)
+        self.assertContains(res_prev, 'زيارة مباشرة')
+        self.assertContains(res_prev, 'هدف أول')
+        self.assertContains(res_prev, 'زيارة ناجحة')
+        self.assertNotContains(res_prev, '[object Object]')
+
+        # 2. Template edit
+        res_edit = self.client.get(reverse('visit_template_edit', args=[tpl.pk]))
+        self.assertEqual(res_edit.status_code, 200)
+        self.assertContains(res_edit, 'زيارة مباشرة')
+        self.assertContains(res_edit, 'هدف أول')
+        self.assertContains(res_edit, 'زيارة ناجحة')
+
+        # 3. Agenda start-visit modal (_agenda_visit_card)
+        Visit.objects.create(
+            contact=self.customer,
+            owner=self.admin,
+            template=tpl,
+            date=timezone.localdate(),
+            status='planned',
+            approval_status='approved',
+        )
+        res_agenda = self.client.get(reverse('agenda'))
+        self.assertEqual(res_agenda.status_code, 200)
+        self.assertContains(res_agenda, 'زيارة مباشرة')
+        self.assertContains(res_agenda, 'هدف أول')
+
+        # 4. Dynamic templates API returns normalized option dicts (with value + text_ar)
+        res_api = self.client.get(reverse('visit_templates_api'), {'contact_id': self.customer.pk})
+        self.assertEqual(res_api.status_code, 200)
+        payload = res_api.json()
+        tpl_row = next((t for t in payload['templates'] if t['id'] == tpl.pk), None)
+        self.assertIsNotNone(tpl_row)
+        start_qs = {q['id']: q for q in tpl_row['questions'] if q['stage'] == 'start_only'}
+        self.assertEqual(start_qs[q_start_single.id]['options'][0]['value'], 'direct')
+        self.assertEqual(start_qs[q_start_single.id]['options'][0]['text_ar'], 'زيارة مباشرة')
+        self.assertEqual(start_qs[q_start_multi.id]['options'][0]['value'], 'هدف أول')
+        self.assertEqual(start_qs[q_start_multi.id]['options'][0]['text_ar'], 'هدف أول')
+
+        # 5. Visit create template JS reads opt.value / opt.text_ar safely (never String(opt))
+        res_create = self.client.get(reverse('visit_create'))
+        self.assertEqual(res_create.status_code, 200)
+        create_html = res_create.content.decode('utf-8')
+        self.assertIn("opt.text_ar", create_html)
+        self.assertNotIn("String(opt)", create_html)
+
 
 class Batch0TemplateTitleSanityTests(TestCase):
     def setUp(self):
@@ -161,7 +254,7 @@ class Batch0TemplateTitleSanityTests(TestCase):
     def test_zero_templates_leak_html_or_scripts_inside_block_title(self):
         templates_root = Path(settings.BASE_DIR) / 'templates'
         title_block_re = re.compile(r'\{%\s*block\s+title\s*%\}(.*?)\{%\s*endblock(?:\s+title)?\s*%\}', re.DOTALL)
-        forbidden_re = re.compile(r'<\s*(div|form|script|style|button|input)\b|csrf_token', re.IGNORECASE)
+        forbidden_re = re.compile(r'<\s*[a-zA-Z]|csrf_token', re.IGNORECASE)
         offenders = []
         for html_file in sorted(templates_root.rglob('*.html')):
             text = html_file.read_text(encoding='utf-8')
@@ -170,6 +263,17 @@ class Batch0TemplateTitleSanityTests(TestCase):
                 if forbidden_re.search(body):
                     offenders.append(str(html_file.relative_to(templates_root)))
         self.assertEqual(offenders, [], f"Templates leaking HTML/scripts inside block title: {offenders}")
+
+        # Verify scanner catches the original multiline modal/script/csrf_token leakage regression
+        synthetic_bad = (
+            "{% block title %}عنوان\n"
+            "<div id=\"modal\"><form>{% csrf_token %}</form></div>\n"
+            "<script>alert(1)</script>\n"
+            "{% endblock %}"
+        )
+        m = title_block_re.search(synthetic_bad)
+        self.assertIsNotNone(m)
+        self.assertIsNotNone(forbidden_re.search(m.group(1)))
 
     def test_hr_advances_and_payroll_detail_have_clean_title_tag(self):
         self.client.force_login(self.admin)
@@ -314,14 +418,15 @@ class Batch0GeneralLedgerDataScopeTests(TestCase):
         self.assertEqual(self.client.post(reverse('accounting_journal_post', args=[self.admin_je.pk])).status_code, 403)
         self.assertEqual(self.client.post(reverse('accounting_journal_delete', args=[self.admin_je.pk])).status_code, 403)
 
-        # Own journal remains accessible
+        # Own journal remains viewable
         self.assertEqual(self.client.get(reverse('accounting_journal_detail', args=[self.area_je.pk])).status_code, 200)
 
-        # Submitting out-of-scope area/contact on manual journal create is rejected
+        # REV-P2-04: Non-ALL accounting manage_scope MUST be blocked (403) from creating/editing/posting manual journals
         before_cnt = JournalEntry.objects.count()
+        self.assertEqual(self.client.get(reverse('accounting_journal_create')).status_code, 403)
         res_bad = self.client.post(reverse('accounting_journal_create'), {
             'entry_date': timezone.localdate().isoformat(),
-            'description': 'محاولة ربط عميل خارج النطاق',
+            'description': 'محاولة إنشاء قيد بنطاق منطقة',
             'submit_action': 'draft',
             'line_account[]': [str(self.acc_dr.id), str(self.acc_cr.id)],
             'line_debit[]': ['50', '0'],
@@ -330,7 +435,67 @@ class Batch0GeneralLedgerDataScopeTests(TestCase):
             'line_contact[]': [str(self.contact_b.id), ''],
             'line_area[]': [str(self.gov_b.id), ''],
         })
-        self.assertEqual(res_bad.status_code, 200)
+        self.assertEqual(res_bad.status_code, 403)
+        self.assertEqual(self.client.get(reverse('accounting_journal_edit', args=[self.area_je.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse('accounting_journal_post', args=[self.area_je.pk])).status_code, 403)
+        self.assertEqual(self.client.post(reverse('accounting_journal_delete', args=[self.area_je.pk])).status_code, 403)
+        self.assertEqual(JournalEntry.objects.count(), before_cnt)
+
+    def test_gl_view_all_manage_own_hides_manage_actions_and_blocks_post_and_all_acc_area_contacts_rejects_foreign_contact(self):
+        """REV-P2-04: view=all + manage=own sees COA/Periods read-only (can_manage=False) & gets 403 on mutations."""
+        ro_role = Role.objects.create(name='b0_gl_view_all_manage_own', is_super=False)
+        RoleModuleScope.objects.create(role=ro_role, module='accounting', view_scope='all', manage_scope='own')
+        for code in (
+            'module:accounting', 'accounting:accounts/view', 'accounting:accounts/manage',
+            'accounting:periods/view', 'accounting:periods/manage',
+            'accounting:journals/list', 'accounting:journals/create',
+        ):
+            p = Permission.objects.filter(codename=code).order_by('id').first()
+            if p:
+                ro_role.permissions.add(p)
+        ro_user = User.objects.create_user(username='b0_gl_ro', email='b0_gl_ro@example.com', password='Password123!', role=ro_role)
+
+        self.client.force_login(ro_user)
+        res_coa = self.client.get(reverse('accounting_accounts_list'))
+        self.assertEqual(res_coa.status_code, 200)
+        self.assertFalse(res_coa.context['can_manage'])
+
+        res_per = self.client.get(reverse('accounting_periods_list'))
+        self.assertEqual(res_per.status_code, 200)
+        self.assertFalse(res_per.context['can_manage'])
+
+        res_jl = self.client.get(reverse('accounting_journals_list'))
+        self.assertEqual(res_jl.status_code, 200)
+        self.assertFalse(res_jl.context['can_create'])
+
+        self.assertEqual(self.client.get(reverse('accounting_journal_create')).status_code, 403)
+        self.assertEqual(self.client.post(reverse('accounting_journal_create'), {'description': 'x'}).status_code, 403)
+
+        # User with accounting manage=ALL but contacts view=AREA cannot tag an out-of-scope contact on a manual journal
+        mixed_role = Role.objects.create(name='b0_gl_all_contacts_area', is_super=False)
+        RoleModuleScope.objects.create(role=mixed_role, module='accounting', view_scope='all', manage_scope='all')
+        RoleModuleScope.objects.create(role=mixed_role, module='contacts', view_scope='area', manage_scope='area')
+        for code in ('module:accounting', 'accounting:journals/list', 'accounting:journals/create'):
+            p = Permission.objects.filter(codename=code).order_by('id').first()
+            if p:
+                mixed_role.permissions.add(p)
+        mixed_user = User.objects.create_user(username='b0_gl_mix', email='b0_gl_mix@example.com', password='Password123!', role=mixed_role)
+        mixed_user.assigned_areas.add(self.gov_a)
+
+        self.client.force_login(mixed_user)
+        before_cnt = JournalEntry.objects.count()
+        res_foreign = self.client.post(reverse('accounting_journal_create'), {
+            'entry_date': timezone.localdate().isoformat(),
+            'description': 'قيد بعميل خارج نطاق جهات الاتصال',
+            'submit_action': 'draft',
+            'line_account[]': [str(self.acc_dr.id), str(self.acc_cr.id)],
+            'line_debit[]': ['50', '0'],
+            'line_credit[]': ['0', '50'],
+            'line_description[]': ['مدين', 'دائن'],
+            'line_contact[]': [str(self.contact_b.id), ''],
+            'line_area[]': ['', ''],
+        })
+        self.assertEqual(res_foreign.status_code, 200)
         self.assertEqual(JournalEntry.objects.count(), before_cnt)
 
     def test_all_scope_accountant_accesses_gl_and_cashflow_export_403_clean(self):
@@ -492,11 +657,62 @@ class Batch0StorageBadgeAndAuditMiddlewareTests(TestCase):
         # 2. Request context was cleaned up immediately after request finished
         self.assertIsNone(get_current_request())
 
-        # 3. With TRUST_X_FORWARDED_FOR=True, valid XFF client IP is used
+        # 3. REV-P1-01: Right-side TRUSTED_PROXY_COUNT extraction prevents leftmost XFF spoofing
         rf = RequestFactory()
-        req = rf.get('/', REMOTE_ADDR='10.0.0.1', HTTP_X_FORWARDED_FOR='198.51.100.9, 10.0.0.1', HTTP_USER_AGENT='ProxyClient/1.0')
-        with override_settings(TRUST_X_FORWARDED_FOR=True):
-            self.assertEqual(AuditLogService.get_client_ip(req), '198.51.100.9')
+        # Case A — One trusted proxy (Nginx $proxy_add_x_forwarded_for): spoofed leftmost 1.2.3.4 ignored
+        req_a = rf.get('/', REMOTE_ADDR='127.0.0.1', HTTP_X_FORWARDED_FOR='1.2.3.4, 203.0.113.99')
+        with override_settings(TRUST_X_FORWARDED_FOR=True, TRUSTED_PROXY_COUNT=1):
+            self.assertEqual(AuditLogService.get_client_ip(req_a), '203.0.113.99')
+
+        # Case B — Two trusted proxies (e.g. CDN -> Nginx -> Gunicorn)
+        req_b = rf.get('/', REMOTE_ADDR='127.0.0.1', HTTP_X_FORWARDED_FOR='1.2.3.4, 203.0.113.99, 10.0.0.1')
+        with override_settings(TRUST_X_FORWARDED_FOR=True, TRUSTED_PROXY_COUNT=2):
+            self.assertEqual(AuditLogService.get_client_ip(req_b), '203.0.113.99')
+
+        # IPv6 support
+        req_v6 = rf.get('/', REMOTE_ADDR='::1', HTTP_X_FORWARDED_FOR='2001:db8::1, 2001:db8::2')
+        with override_settings(TRUST_X_FORWARDED_FOR=True, TRUSTED_PROXY_COUNT=1):
+            self.assertEqual(AuditLogService.get_client_ip(req_v6), '2001:db8::2')
+
+        # Missing / empty / invalid XFF & invalid hop counts fall back safely to REMOTE_ADDR
+        req_empty = rf.get('/', REMOTE_ADDR='198.51.100.7', HTTP_X_FORWARDED_FOR='   ')
+        with override_settings(TRUST_X_FORWARDED_FOR=True, TRUSTED_PROXY_COUNT=1):
+            self.assertEqual(AuditLogService.get_client_ip(req_empty), '198.51.100.7')
+
+        req_invalid = rf.get('/', REMOTE_ADDR='198.51.100.7', HTTP_X_FORWARDED_FOR='not-an-ip, bad!!ip')
+        with override_settings(TRUST_X_FORWARDED_FOR=True, TRUSTED_PROXY_COUNT=1):
+            self.assertEqual(AuditLogService.get_client_ip(req_invalid), '198.51.100.7')
+
+        for bad_hops in (0, -1, 'invalid', True):
+            with override_settings(TRUST_X_FORWARDED_FOR=True, TRUSTED_PROXY_COUNT=bad_hops):
+                self.assertEqual(AuditLogService.get_client_ip(req_a), '127.0.0.1')
+
+        # HTTP_X_REAL_IP trusted ONLY when TRUSTED_PROXY_COUNT == 1 and XFF absent
+        req_real = rf.get('/', REMOTE_ADDR='127.0.0.1', HTTP_X_REAL_IP='203.0.113.55')
+        with override_settings(TRUST_X_FORWARDED_FOR=True, TRUSTED_PROXY_COUNT=1):
+            self.assertEqual(AuditLogService.get_client_ip(req_real), '203.0.113.55')
+        with override_settings(TRUST_X_FORWARDED_FOR=True, TRUSTED_PROXY_COUNT=2):
+            self.assertEqual(AuditLogService.get_client_ip(req_real), '127.0.0.1')
+        with override_settings(TRUST_X_FORWARDED_FOR=False, TRUSTED_PROXY_COUNT=1):
+            self.assertEqual(AuditLogService.get_client_ip(req_real), '127.0.0.1')
+
+        # Missing REMOTE_ADDR returns None cleanly
+        req_no_ip = rf.get('/')
+        req_no_ip.META.pop('REMOTE_ADDR', None)
+        with override_settings(TRUST_X_FORWARDED_FOR=False):
+            self.assertIsNone(AuditLogService.get_client_ip(req_no_ip))
+
+        # Middleware cleans ContextVar even when inner view raises an exception
+        from accounts.middleware import CurrentRequestMiddleware
+
+        def _boom(_req):
+            self.assertIsNotNone(get_current_request())
+            raise RuntimeError('simulated view crash')
+
+        mw = CurrentRequestMiddleware(_boom)
+        with self.assertRaises(RuntimeError):
+            mw(req_a)
+        self.assertIsNone(get_current_request())
 
         # 4. Direct CLI / background AuditLogService.log() without active request records None IP cleanly
         cli_log = AuditLogService.log(action_type='CLI_TEST_EVENT', module='accounts', actor=self.admin, description='CLI check')

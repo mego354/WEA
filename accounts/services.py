@@ -230,19 +230,44 @@ class AuditLogService:
     def get_client_ip(cls, request):
         """
         Extract remote client IP address from request.
-        Only trusts HTTP_X_FORWARDED_FOR when settings.TRUST_X_FORWARDED_FOR is True;
-        otherwise strictly uses REMOTE_ADDR to prevent client-header IP spoofing.
+        - When `settings.TRUST_X_FORWARDED_FOR` is False: strictly returns validated `REMOTE_ADDR`.
+        - When `settings.TRUST_X_FORWARDED_FOR` is True: parses `HTTP_X_FORWARDED_FOR` from the
+          right using `settings.TRUSTED_PROXY_COUNT` (positive int, default 1 for Nginx
+          `$proxy_add_x_forwarded_for`), preventing clients from spoofing the leftmost entry.
+          Falls back to `HTTP_X_REAL_IP` only when `TRUSTED_PROXY_COUNT == 1`, then `REMOTE_ADDR`.
         """
         if not request:
             return None
         from django.conf import settings
-        if getattr(settings, 'TRUST_X_FORWARDED_FOR', False):
-            x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-            if x_forwarded_for:
-                first_ip = cls._clean_ip(x_forwarded_for.split(',')[0])
-                if first_ip:
-                    return first_ip
-        return cls._clean_ip(request.META.get('REMOTE_ADDR'))
+
+        remote_addr = cls._clean_ip(request.META.get('REMOTE_ADDR'))
+        if not getattr(settings, 'TRUST_X_FORWARDED_FOR', False):
+            return remote_addr
+
+        raw_hops = getattr(settings, 'TRUSTED_PROXY_COUNT', 1)
+        if isinstance(raw_hops, bool):
+            return remote_addr
+        try:
+            trusted_hops = int(raw_hops)
+        except (TypeError, ValueError):
+            return remote_addr
+        if trusted_hops < 1:
+            return remote_addr
+
+        x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
+        if x_forwarded_for:
+            raw_parts = [part.strip() for part in str(x_forwarded_for).split(',') if part.strip()]
+            if len(raw_parts) >= trusted_hops:
+                candidate_ip = cls._clean_ip(raw_parts[-trusted_hops])
+                if candidate_ip:
+                    return candidate_ip
+
+        if trusted_hops == 1:
+            x_real_ip = cls._clean_ip(request.META.get('HTTP_X_REAL_IP'))
+            if x_real_ip:
+                return x_real_ip
+
+        return remote_addr
 
     @classmethod
     def log(cls, action_type: str = '', module: str = 'accounts', actor=None, description: str = '',

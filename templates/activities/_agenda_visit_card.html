@@ -123,18 +123,18 @@
             </label>
             {% if q.question_type == 'single_choice' %}
             <div class="flex flex-wrap gap-2 pt-1">
-                {% for opt in q.options %}
+                {% for opt in q.normalized_options %}
                 <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-teal-50/50 cursor-pointer text-xs font-medium text-slate-700">
-                    <input type="radio" name="question_{{ q.id }}" value="{{ opt.value|default:opt.text_ar }}" {% if q.is_required %}required{% endif %} class="text-brand-500 focus:ring-brand-500">
+                    <input type="radio" name="question_{{ q.id }}" value="{{ opt.value }}" {% if q.is_required %}required{% endif %} class="text-brand-500 focus:ring-brand-500">
                     <span>{{ opt.text_ar }}</span>
                 </label>
                 {% endfor %}
             </div>
             {% elif q.question_type == 'multiple_choice' %}
             <div class="flex flex-wrap gap-2 pt-1">
-                {% for opt in q.options %}
+                {% for opt in q.normalized_options %}
                 <label class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-teal-50/50 cursor-pointer text-xs font-medium text-slate-700">
-                    <input type="checkbox" name="question_{{ q.id }}" value="{{ opt.value|default:opt.text_ar }}" class="text-brand-500 rounded focus:ring-brand-500">
+                    <input type="checkbox" name="question_{{ q.id }}" value="{{ opt.value }}" class="text-brand-500 rounded focus:ring-brand-500">
                     <span>{{ opt.text_ar }}</span>
                 </label>
                 {% endfor %}

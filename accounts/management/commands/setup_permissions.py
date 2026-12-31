@@ -259,6 +259,7 @@ _HR_SPECIALIST_CODENAMES = [
     'hr:targets/view', 'hr:targets/manage',
     'hr:company_lists/view', 'hr:company_lists/manage',
     'hr:self_service/view',
+    'module:settings', 'settings:hr/manage',
     'module:reports', 'reports:hub/view', 'reports:hub/export',
     'module:notifications', 'notifications:notifications/view',
 ]

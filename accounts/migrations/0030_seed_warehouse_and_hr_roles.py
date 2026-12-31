@@ -55,19 +55,13 @@ def seed_warehouse_and_hr_roles(apps, schema_editor):
             perm_objs = [perm_map[c] for c in codenames if c in perm_map]
             role_obj.permissions.set(perm_objs)
 
-        existing_scopes = list(RoleModuleScope.objects.using(db_alias).filter(role=role_obj))
-        # On a fresh clean-slate install, accounts.0005 provisioned this role before
-        # RoleModuleScope existed, and accounts.0010/0024 populated fallback ('own', 'own')
-        # scopes for every module. Upgrade untouched all-('own','own') scopes to canonical
-        # defaults while never overwriting customized customer scopes.
-        all_untouched_own = (
-            len(existing_scopes) > 0
-            and all(s.view_scope == 'own' and s.manage_scope == 'own' for s in existing_scopes)
-        )
+        # Provision canonical default module scopes ONLY when this role was newly created;
+        # for any pre-existing custom role with the same name, strictly preserve existing
+        # scopes (using get_or_create solely to fill missing module rows).
         mapping = _DEFAULT_MODULE_SCOPES_BY_ROLE.get(role_name, {})
         for mod in module_keys:
             v_scope, m_scope = mapping.get(mod, ('own', 'own'))
-            if created or all_untouched_own:
+            if created:
                 RoleModuleScope.objects.using(db_alias).update_or_create(
                     role=role_obj,
                     module=mod,

@@ -291,7 +291,7 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
             'tax_amount': tax_amt,
             'net_total': net_total,
             'batch_number': str(batch_num).strip(),
-            'expiry_date': expiry_dt.strftime('%Y-%m-%d') if expiry_dt else '',
+            'expiry_date': expiry_dt.strftime('%d/%m/%Y') if expiry_dt else '',
             'condition': cond,
             'condition_ar': _CONDITION_AR.get(cond, cond) if cond else '',
         })
@@ -301,7 +301,7 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
         p_date = getattr(p, 'collection_date', None) or getattr(p, 'payment_date', None) or p.created_at
         payments_list.append({
             'serial_num': getattr(p, 'serial_num', p.pk),
-            'date_str': p_date.strftime('%Y-%m-%d') if p_date else '—',
+            'date_str': p_date.strftime('%d/%m/%Y') if p_date else '—',
             'vault_name': p.vault.name if getattr(p, 'vault', None) else '—',
             'method_ar': p.get_payment_method_display() if hasattr(p, 'get_payment_method_display') else '—',
             'amount': _d(p.amount),
@@ -311,7 +311,7 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
     for r in returns_qs:
         returns_list.append({
             'order_number': r.order_number,
-            'date_str': r.order_date.strftime('%Y-%m-%d') if r.order_date else '—',
+            'date_str': r.order_date.strftime('%d/%m/%Y') if r.order_date else '—',
             'status_ar': get_order_status_ar(r),
             'grand_total': _d(r.grand_total),
         })
@@ -325,8 +325,8 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
         'fiscal_label': fiscal_label,
         'fiscal_date_str': fiscal_date_str,
         'display_number': fiscal_number or order.order_number,
-        'order_date_str': order.order_date.strftime('%Y-%m-%d') if order.order_date else '—',
-        'due_date_str': due_date.strftime('%Y-%m-%d') if due_date else '',
+        'order_date_str': order.order_date.strftime('%d/%m/%Y') if order.order_date else '—',
+        'due_date_str': due_date.strftime('%d/%m/%Y') if due_date else '',
         'status_ar': get_order_status_ar(order),
         'payment_status_ar': payment_status_ar,
         'warehouse_name': warehouse.name if warehouse else '—',
