@@ -1215,6 +1215,7 @@ class ScopeResolutionService:
                     return queryset
                 if m_name in ('payrollentry', 'endofservicesettlement') and (
                     user.has_permission('hr:payroll/prepare')
+                    or user.has_permission('hr:payroll/edit_posted')
                     or user.has_permission('hr:payroll/approve')
                     or user.has_permission('hr:payroll/pay')
                     or user.has_permission('hr:payroll/reverse')
@@ -1278,6 +1279,7 @@ class ScopeResolutionService:
             if scope_type == 'manage' and cls.get_user_scope(user, 'accounting', 'manage') == 'all':
                 if (
                     user.has_permission('hr:payroll/prepare')
+                    or user.has_permission('hr:payroll/edit_posted')
                     or user.has_permission('hr:payroll/approve')
                     or user.has_permission('hr:payroll/pay')
                     or user.has_permission('hr:payroll/reverse')
@@ -1406,6 +1408,16 @@ class ScopeResolutionService:
                     or has_perm_or_admin(user, 'treasury:transactions/create')
                     or has_perm_or_admin(user, 'treasury:payments/create')
                 ):
+                    return False
+                if obj.assigned_user_id == user.id:
+                    return True
+            elif action == 'reverse':
+                if not has_perm_or_admin(user, 'treasury:transactions/reverse'):
+                    return False
+                if obj.assigned_user_id == user.id:
+                    return True
+            elif action == 'edit_tx':
+                if not has_perm_or_admin(user, 'treasury:transactions/edit'):
                     return False
                 if obj.assigned_user_id == user.id:
                     return True

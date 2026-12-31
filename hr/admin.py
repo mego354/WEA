@@ -264,13 +264,17 @@ class EmployeeAdvanceInstallmentAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 @admin.register(PayrollRun)
 class PayrollRunAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
-    list_display = ('run_code', 'year', 'month', 'period_start', 'period_end', 'total_gross', 'total_deductions', 'total_net', 'total_paid', 'status')
+    list_display = ('run_code', 'year', 'month', 'period_start', 'period_end', 'total_gross', 'total_deductions', 'total_net', 'total_paid', 'remaining_display', 'status')
     list_filter = ('status', 'year')
     search_fields = ('run_code',)
     readonly_fields = (
         'run_code', 'period_start', 'period_end', 'status', 'total_gross', 'total_deductions', 'total_net',
         'total_paid', 'accrual_journal_entry', 'approved_by', 'approved_at',
     )
+
+    @admin.display(description="المتبقي")
+    def remaining_display(self, obj):
+        return f"{obj.remaining_amount:,.2f} ج.م"
 
     def has_add_permission(self, request):
         return False
@@ -285,10 +289,15 @@ class PayrollEntryAdmin(ImmutableAdminMixin, admin.ModelAdmin):
     list_display = (
         'payroll_run', 'employee', 'basic_salary', 'allowances',
         'allowance_adjustments_amount', 'rewards_amount', 'penalties_amount',
-        'gross_earnings', 'total_deductions', 'net_salary', 'paid_amount', 'payment_status',
+        'gross_earnings', 'total_deductions', 'net_salary', 'paid_amount',
+        'remaining_display', 'payment_status',
     )
     list_filter = ('payment_status',)
     search_fields = ('payroll_run__run_code', 'employee__employee_code', 'employee__full_name')
+
+    @admin.display(description="المتبقي")
+    def remaining_display(self, obj):
+        return f"{obj.remaining_to_pay:,.2f} ج.م"
 
 
 @admin.register(PayrollDisbursement)

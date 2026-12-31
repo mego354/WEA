@@ -166,9 +166,13 @@ class SettlementAdmin(ImmutableAdminMixin, admin.ModelAdmin):
 
 @admin.register(VaultTransaction)
 class VaultTransactionAdmin(ImmutableAdminMixin, admin.ModelAdmin):
-    list_display = ('vault', 'transaction_type_badge', 'previous_balance_display', 'amount_display', 'running_balance_display', 'reference_type', 'reference_id', 'description', 'created_by', 'created_at')
-    list_select_related = ('vault', 'created_by')
-    list_filter = ('transaction_type', 'reference_type', 'vault', 'created_at')
+    list_display = (
+        'id', 'vault', 'transaction_type_badge', 'previous_balance_display', 'amount_display',
+        'running_balance_display', 'reference_type', 'reference_id', 'is_reversed',
+        'paired_transaction', 'reversal_transaction', 'description', 'created_by', 'created_at',
+    )
+    list_select_related = ('vault', 'created_by', 'paired_transaction', 'reversal_transaction')
+    list_filter = ('transaction_type', 'reference_type', 'is_reversed', 'vault', 'created_at')
     search_fields = ('description', 'vault__name', 'reference_id')
     date_hierarchy = 'created_at'
 

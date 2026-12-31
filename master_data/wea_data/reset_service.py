@@ -655,6 +655,7 @@ class WeaResetService:
             vtx_cnt = VaultTransaction.objects.count()
             if vtx_cnt:
                 VaultTransaction.objects.filter(reversal_transaction__isnull=False).update(reversal_transaction=None)
+                VaultTransaction.objects.filter(paired_transaction__isnull=False).update(paired_transaction=None)
                 VaultTransaction.objects.all()._raw_delete('default')
             deleted['treasury.VaultTransaction'] = vtx_cnt
 

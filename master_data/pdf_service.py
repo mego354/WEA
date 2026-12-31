@@ -795,6 +795,8 @@ def generate_collection_pdf(collection, fmt="simple", options=None, user=None):
                 reference_id=collection.serial_num,
                 reference_type__in=(
                     "customer_collection",
+                    "collection_reversal",
+                    "collection_adjustment",
                     "customer_collection_reversal",
                     "customer_collection_adjustment",
                 ),

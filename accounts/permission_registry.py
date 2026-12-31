@@ -699,6 +699,7 @@ ERP_PERMISSIONS_CATALOG = {
                 'actions': [
                     ('hr:payroll/view', 'عرض كشوف المرتبات وقسائم الراتب', 'financial'),
                     ('hr:payroll/prepare', 'إنشاء وتعديل مسودة كشف المرتبات الشهري', 'financial'),
+                    ('hr:payroll/edit_posted', 'تعديل قسائم الرواتب المعتمدة والمصروفة', 'financial'),
                     ('hr:payroll/approve', 'اعتماد وترحيل كشف المرتبات للحسابات', 'admin'),
                     ('hr:payroll/pay', 'صرف المرتبات من الخزن والحسابات البنكية', 'financial'),
                     ('hr:payroll/reverse', 'عكس كشف مرتبات أو سند صرف راتب', 'admin'),

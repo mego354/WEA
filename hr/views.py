@@ -3231,36 +3231,15 @@ def payroll_list(request):
         qs = qs.filter(Q(run_code__icontains=search) | Q(notes__icontains=search))
 
     active_filters = build_active_filters(search=search, extra_chips=extra_chips)
+    stats = PayrollService.compute_runs_financial_summary(qs, request.user)
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=20)
-    # Scope displayed totals to user's visible PayrollEntry rows when not viewing company-wide
+    # Hydrate scoped totals & authoritative per-entry remaining_amount for visible page runs
     is_full_hr_view = bool(
         getattr(request.user, 'is_superuser', False)
         or getattr(request.user, 'is_super_admin', False)
         or ScopeResolutionService.get_user_scope(request.user, 'hr', 'view') == 'all'
     )
-    if not is_full_hr_view and page_obj.object_list:
-        from django.db.models import Sum
-        page_run_ids = [r.pk for r in page_obj.object_list]
-        scoped_sums = (
-            get_scoped_queryset(
-                PayrollEntry.objects.filter(payroll_run_id__in=page_run_ids),
-                request.user, 'payrollentry', 'view',
-            )
-            .values('payroll_run_id')
-            .annotate(
-                s_gross=Sum('gross_earnings'),
-                s_ded=Sum('total_deductions'),
-                s_net=Sum('net_salary'),
-                s_paid=Sum('paid_amount'),
-            )
-        )
-        sums_map = {row['payroll_run_id']: row for row in scoped_sums}
-        for r in page_obj.object_list:
-            sm = sums_map.get(r.pk) or {}
-            r.total_gross = sm.get('s_gross') or Decimal('0.00')
-            r.total_deductions = sm.get('s_ded') or Decimal('0.00')
-            r.total_net = sm.get('s_net') or Decimal('0.00')
-            r.total_paid = sm.get('s_paid') or Decimal('0.00')
+    PayrollService.hydrate_runs_remaining(list(page_obj.object_list), request.user, is_full_hr_view=is_full_hr_view)
     today = timezone.localdate()
     years_choices = list(range(today.year - 2, today.year + 2))
     months_choices = list(range(1, 13))
@@ -3299,6 +3278,7 @@ def payroll_list(request):
         'selected_status': valid_statuses[0] if len(valid_statuses) == 1 else '',
         'search': search,
         'active_filters': active_filters,
+        'stats': stats,
         'can_prepare': can_prepare_perm,
         'can_delete_payroll': can_delete_payroll_perm,
     })
@@ -3416,32 +3396,33 @@ def payroll_generate(request):
 def payroll_detail(request, pk):
     scoped = get_scoped_queryset(PayrollRun.objects.all(), request.user, 'payrollrun', 'view')
     run = get_object_or_404(scoped.select_related('accrual_journal_entry', 'approved_by'), pk=pk)
-    entries = get_scoped_queryset(
-        run.entries.select_related('employee', 'employee__job_title', 'custody_vault', 'branch_snapshot', 'role_snapshot'),
-        request.user, 'payrollentry', 'view'
+    entries = list(
+        get_scoped_queryset(
+            run.entries.select_related('employee', 'employee__job_title', 'custody_vault', 'branch_snapshot', 'role_snapshot'),
+            request.user, 'payrollentry', 'view'
+        )
     )
     is_full_hr_view = bool(
         getattr(request.user, 'is_superuser', False)
         or getattr(request.user, 'is_super_admin', False)
         or ScopeResolutionService.get_user_scope(request.user, 'hr', 'view') == 'all'
     )
-    if not is_full_hr_view:
-        from django.db.models import Sum
-        agg = entries.aggregate(
-            s_gross=Sum('gross_earnings'),
-            s_ded=Sum('total_deductions'),
-            s_net=Sum('net_salary'),
-            s_paid=Sum('paid_amount'),
-        )
-        run.total_gross = agg['s_gross'] or Decimal('0.00')
-        run.total_deductions = agg['s_ded'] or Decimal('0.00')
-        run.total_net = agg['s_net'] or Decimal('0.00')
-        run.total_paid = agg['s_paid'] or Decimal('0.00')
+    PayrollService.hydrate_runs_remaining([run], request.user, is_full_hr_view=is_full_hr_view)
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
     can_manage_run = can_user_access_object(request.user, run, 'manage')
-    can_prepare_run = run.status == 'draft' and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/prepare')
+    can_prepare_run = run.status in ('draft', 'submitted') and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/prepare')
+    can_edit_posted_perm = has_perm_or_admin(request.user, 'hr:payroll/edit_posted')
+    can_edit_posted_run = run.status in ('approved', 'partially_paid', 'paid') and can_manage_run and can_edit_posted_perm
+    manageable_entry_ids = set(
+        get_scoped_queryset(
+            PayrollEntry.objects.filter(pk__in=[e.pk for e in entries]),
+            request.user, 'payrollentry', 'manage',
+        ).values_list('pk', flat=True)
+    ) if (can_prepare_run or can_edit_posted_run) and entries else set()
+    for e in entries:
+        e.can_edit_row = bool(e.pk in manageable_entry_ids and (can_prepare_run or can_edit_posted_run))
     unadded_employees = []
-    if can_prepare_run:
+    if run.status == 'draft' and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/prepare'):
         existing_emp_ids = list(run.entries.values_list('employee_id', flat=True))
         unadded_employees = list(
             get_scoped_queryset(
@@ -3454,8 +3435,12 @@ def payroll_detail(request, pk):
         'entries': entries,
         'vaults': vaults,
         'unadded_employees': unadded_employees,
-        'can_prepare': can_prepare_run,
-        'can_delete_draft': can_prepare_run,
+        'can_prepare': run.status == 'draft' and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/prepare'),
+        'can_edit_draft_entry': can_prepare_run,
+        'can_edit_posted_entry': can_edit_posted_run,
+        'can_edit_any_entry': bool(can_prepare_run or can_edit_posted_run),
+        'is_posted_run': run.status in ('approved', 'partially_paid', 'paid'),
+        'can_delete_draft': run.status == 'draft' and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/prepare'),
         'can_delete_payroll': bool(can_manage_run and (has_perm_or_admin(request.user, 'hr:payroll/delete') or (run.status == 'draft' and has_perm_or_admin(request.user, 'hr:payroll/prepare')))),
         'can_approve': run.status in ('draft', 'submitted') and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/approve'),
         'can_pay': run.status in ('approved', 'partially_paid') and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/pay'),
@@ -3622,7 +3607,7 @@ def payroll_approve(request, pk):
 
 
 @require_POST
-@require_permission('hr:payroll/prepare')
+@require_permission(['hr:payroll/prepare', 'hr:payroll/edit_posted'])
 def payroll_entry_update(request, entry_id):
     scoped_runs = get_scoped_queryset(PayrollRun.objects.all(), request.user, 'payrollrun', 'manage')
     scoped_entries = get_scoped_queryset(
@@ -3630,6 +3615,17 @@ def payroll_entry_update(request, entry_id):
         request.user, 'payrollentry', 'manage',
     )
     entry = get_object_or_404(scoped_entries, pk=entry_id)
+    run_status = entry.payroll_run.status
+    if run_status in ('draft', 'submitted'):
+        if not has_perm_or_admin(request.user, 'hr:payroll/prepare'):
+            raise PermissionDenied("تعديل مسودة قسيمة الراتب يتطلب صلاحية إعداد كشف المرتبات (hr:payroll/prepare).")
+    elif run_status in ('approved', 'partially_paid', 'paid'):
+        if not has_perm_or_admin(request.user, 'hr:payroll/edit_posted'):
+            raise PermissionDenied("تعديل قسائم الرواتب المعتمدة والمصروفة يتطلب صلاحية (hr:payroll/edit_posted).")
+    else:
+        messages.error(request, "لا يمكن تعديل قسيمة راتب داخل كشف مرتبات معكوس.")
+        return redirect('hr_payroll_detail', pk=entry.payroll_run_id)
+
     try:
         updates = {}
         for field in (
@@ -3641,8 +3637,26 @@ def payroll_entry_update(request, entry_id):
                 updates[field] = parse_decimal_input(request.POST.get(field), required=True)
         if 'notes' in request.POST:
             updates['notes'] = request.POST.get('notes', '')
-        PayrollService.update_payroll_entry(entry, actor=request.user, request=request, **updates)
-        messages.success(request, f"تم تحديث قسيمة راتب {entry.employee.full_name} بنجاح.")
+
+        if run_status in ('draft', 'submitted'):
+            PayrollService.update_payroll_entry(entry, actor=request.user, request=request, **updates)
+            messages.success(request, f"تم تحديث مسودة قسيمة راتب {entry.employee.full_name} بنجاح.")
+        else:
+            from accounts.permissions import has_explicit_role_permission
+            can_exceed_vault = has_explicit_role_permission(request.user, 'treasury:payments/allow_vault_balance_exceeding')
+            reason = (request.POST.get('reason') or '').strip()
+            PayrollService.update_posted_payroll_entry(
+                entry,
+                actor=request.user,
+                reason=reason,
+                allow_negative_vault_balance=can_exceed_vault,
+                request=request,
+                **updates,
+            )
+            messages.success(
+                request,
+                f"تم تعديل قسيمة راتب {entry.employee.full_name} بنجاح وتسوية القيود والأرصدة المرتبطة تلقائياً.",
+            )
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
     return redirect('hr_payroll_detail', pk=entry.payroll_run_id)
@@ -3747,7 +3761,7 @@ def payroll_export_excel(request, pk):
     headers = [
         'الكود', 'اسم الموظف', 'الوظيفة', 'الراتب الأساسي', 'بدلات', 'إضافي', 'حوافز/مكافآت',
         'إجمالي المستحقات', 'خط الموبايل', 'التأمين', 'الخصومات', 'عهدة تحصيلات', 'السلف',
-        'إجمالي الخصومات', 'صافي الراتب', 'المصروف', 'طريقة الصرف', 'حساب الصرف'
+        'إجمالي الخصومات', 'صافي الراتب', 'المصروف', 'المتبقي', 'طريقة الصرف', 'حساب الصرف'
     ]
     rows = [
         [
@@ -3756,10 +3770,13 @@ def payroll_export_excel(request, pk):
             float(e.basic_salary), float(e.allowances), float(e.overtime), float(e.incentives_bonuses),
             float(e.gross_earnings), float(e.mobile_deduction), float(e.insurance_deduction),
             float(e.other_deductions), float(e.collection_custody_deduction), float(e.advance_deduction),
-            float(e.total_deductions), float(e.net_salary), float(e.paid_amount),
+            float(e.total_deductions), float(e.net_salary), float(e.paid_amount), float(e.remaining_to_pay),
             e.get_payout_method_display(), e.payout_reference,
         ]
-        for e in get_scoped_queryset(run.entries.select_related('employee', 'employee__job_title'), request.user, 'payrollentry', 'view')
+        for e in get_scoped_queryset(
+            run.entries.select_related('payroll_run', 'employee', 'employee__job_title'),
+            request.user, 'payrollentry', 'view',
+        )
     ]
     from accounts.services import AuditLogService
     AuditLogService.log(

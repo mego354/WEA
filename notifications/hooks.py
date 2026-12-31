@@ -71,6 +71,9 @@ AUDIT_ACTION_MAP = {
     'VAULT_WITHDRAWAL': ('treasury.vault_deposit_withdraw', 'treasury.Vault', 'vault_detail', 'vaults_list'),
     'VAULT_MANUAL_TRANSACTION': ('treasury.vault_deposit_withdraw', 'treasury.Vault', 'vault_detail', 'vaults_list'),
     'VAULT_TRANSACTION_REVERSED': ('treasury.transaction_reversed', 'treasury.VaultTransaction', None, 'vault_transactions_list'),
+    'VAULT_TRANSACTION_UPDATED': ('treasury.transaction_updated', 'treasury.VaultTransaction', None, 'vault_transactions_list'),
+    'VAULT_TRANSFER_REVERSED': ('treasury.transaction_reversed', 'treasury.VaultTransaction', None, 'vault_transactions_list'),
+    'VAULT_TRANSFER_UPDATED': ('treasury.transaction_updated', 'treasury.VaultTransaction', None, 'vault_transactions_list'),
     # Inventory
     'TRANSFER_REQUEST_CREATED': ('inventory.transfer_requested', 'inventory.ProductTransferRequest', 'product_transfer_detail', 'product_transfers_list'),
     'TRANSFER_REQUEST_APPROVED': ('inventory.transfer_approved', 'inventory.ProductTransferRequest', 'product_transfer_detail', 'product_transfers_list'),

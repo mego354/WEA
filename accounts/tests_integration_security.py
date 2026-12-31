@@ -249,7 +249,9 @@ class IntegrationPhase2SecurityTests(TestCase):
 
     def test_notifications_catalog_integrity(self):
         self.assertIn('accounting.vendor_bill_posted', NOTIFICATION_EVENTS_BY_CODE)
-        self.assertEqual(len(NOTIFICATION_EVENTS_CATALOG), 117)
+        self.assertIn('treasury.transaction_updated', NOTIFICATION_EVENTS_BY_CODE)
+        self.assertIn('hr.payroll_entry_adjusted', NOTIFICATION_EVENTS_BY_CODE)
+        self.assertEqual(len(NOTIFICATION_EVENTS_CATALOG), 119)
         self.assertIn('accountant', NOTIFICATION_EVENTS_BY_CODE['hr.meeting_scheduled']['default_roles'])
         self.assertNotIn('accountant', NOTIFICATION_EVENTS_BY_CODE['hr.leave_cancelled']['default_roles'])
         # Confirm auto_post_operational_entries defaults to False (Decision 2.1)

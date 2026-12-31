@@ -296,7 +296,20 @@ The `reports` app provides real-time field performance tracking, analytical comp
 - **Global Multi-Select Filter Standard (`templates/components/choice_multiselect.html`, `static/js/choice_multiselect.js`, `master_data/filter_utils.py`, `master_data/templatetags/erp_tags.py`)**:
   - Unified local + remote AJAX multi-select component (`account_type_multiselect.html` is a thin compatibility wrapper; legacy `static/js/account_type_multiselect.js` retired).
   - Backward-compatible query parsing across single, repeated, comma-separated, and bracketed (`[]`) params, paired with `url_remove_param` single-token removal and fail-closed `ScopeResolutionService` validation.
-  - Total registry counts: **270 permissions across 14 modules** (`accounts.0029`), **117 notification events across 12 modules** (`notifications.0012`), and additive HR vacation schema (`hr.0010`).
+  - Total registry counts: **271 permissions across 14 modules** (`accounts.0030`), **119 notification events across 12 modules** (`notifications.0014`), paired vault transfer FK (`treasury.0014`), and additive HR vacation/timing schema (`hr.0010`–`hr.0012`).
+
+---
+
+## Unified Treasury Transaction Orchestration & Posted HR Payroll Reconciliation (`treasury.0014`, `accounts.0030`, `notifications.0014`)
+
+- **Treasury Transaction Orchestrator (`treasury/transaction_orchestrator.py`)**:
+  - `VaultTransactionOrchestrator.resolve_batch(tx_list, user)` resolves parent domain records (`VendorPayment`, `Collection`, `ExpenseVoucher`, `RevenueVoucher`, `PayrollDisbursement`, `PayrollEntry`, `EmployeeAdvance`, `EndOfServiceSettlement`, paired `VaultTransaction`) in constant `O(1)` queries for `/treasury/vault-transactions/` and `/treasury/vaults/<pk>/`.
+  - `reverse_transaction()` and `delete_linked_record()` enforce owning-module RBAC and object-level `manage` DataScope before delegating to the authoritative domain service.
+  - `VaultTransaction.paired_transaction` (`OneToOneField('self', SET_NULL)`, `treasury.0014`) links outgoing and incoming internal transfer legs (`transfer_funds()`), powering `TreasuryService.reverse_vault_transfer()` and `update_vault_transfer()`, alongside immutable reverse-and-repost `update_manual_vault_transaction()`.
+- **HR Payroll Remaining & Posted-Row Editing (`hr/payroll_service.py`)**:
+  - Centralized SQL `Case/When` remaining engine (`_remaining_entry_expr`, `compute_runs_financial_summary`, `hydrate_runs_remaining`) powers `/hr/payroll/` (full-queryset KPIs across pagination), `/hr/payroll/<ID>/`, Excel export, and `employee_detail.html`.
+  - `PayrollService.update_posted_payroll_entry()` enables audited net-delta editing on `approved`, `partially_paid`, and `paid` rows (including fully paid rows) with canonical lock ordering (`PayrollRun -> PayrollEntry -> Vault -> EmployeeAdvance/Installment`), strict overpayment prevention, Column L/M reconciliation, balanced open-period GL delta JEs, `_recompute_run_status()`, and full unwind in `reverse_payroll_run()` / `delete_payroll_run()`.
+
 
 ---
 

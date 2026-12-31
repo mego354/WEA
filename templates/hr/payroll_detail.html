@@ -1,19 +1,6 @@
 {% extends 'layouts/base.html' %}
-{% load l10n %}
-{% block title %}كشف مرتبات {{ run.run_code }}{% if can_delete_payroll and run.status != 'draft' and run.status != 'submitted' %}
-<div id="payrollDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
-    <div class="flex items-center justify-between border-b pb-2"><h3 class="font-extrabold text-sm text-rose-700">تأكيد حذف كشف المرتبات ({{ run.run_code }})</h3><button type="button" onclick="document.getElementById('payrollDeleteModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button></div>
-    <p class="text-slate-600 leading-relaxed">سيتم عكس كافة سندات الصرف النشطة (المنصرف: <strong class="font-mono" dir="ltr">{{ run.total_paid|floatformat:2 }} ج.م</strong>)، واستعادة أرصدة الخزائن وعهد المناديب وأقساط السلف والتعديلات والحوافز، وعكس القيود المحاسبية ثم حذف كشف المرتبات نهائياً مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.</p>
-    <form method="post" action="{% url 'hr_payroll_delete' run.pk %}" class="space-y-3">
-      {% csrf_token %}
-      <div><label class="mat-like-label">سبب الحذف <span class="text-rose-500">*</span></label><input type="text" name="reason" required placeholder="اذكر سبب حذف كشف المرتبات..." class="mat-like-control"></div>
-      <div class="flex justify-end gap-2"><button type="button" onclick="document.getElementById('payrollDeleteModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border text-slate-600 font-bold">إلغاء</button><button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تأكيد الحذف النهائي</button></div>
-    </form>
-  </div>
-</div>
-{% endif %}
-{% endblock %}
+{% load humanize l10n %}
+{% block title %}كشف مرتبات {{ run.run_code }}{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <div class="erp-page-hero">
@@ -43,10 +30,28 @@
     </div>
   </div>
 
-  <div class="erp-stat-grid">
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي المستحقات (H)</span><span class="erp-stat-value font-bold" dir="ltr">{{ run.total_gross|floatformat:2 }}</span></div>
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">إجمالي الخصومات (N)</span><span class="erp-stat-value font-bold text-rose-600" dir="ltr">{{ run.total_deductions|floatformat:2 }}</span></div>
-    <div class="erp-stat-card"><span class="text-xs text-slate-500">صافي المستحق للصرف (O)</span><span class="erp-stat-value font-extrabold text-brand-700" dir="ltr">{{ run.total_net|floatformat:2 }}</span></div>
+  <!-- 5 Responsive KPI Cards: Gross, Deductions, Net, Paid, Remaining -->
+  <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-3">
+    <div class="erp-stat-card min-w-0">
+      <span class="text-[11px] font-bold text-slate-500">إجمالي المستحقات (H)</span>
+      <span class="erp-stat-value font-bold text-slate-900 font-mono" dir="ltr">{{ run.total_gross|floatformat:2|intcomma }}</span>
+    </div>
+    <div class="erp-stat-card min-w-0">
+      <span class="text-[11px] font-bold text-slate-500">إجمالي الخصومات (N)</span>
+      <span class="erp-stat-value font-bold text-rose-600 font-mono" dir="ltr">{{ run.total_deductions|floatformat:2|intcomma }}</span>
+    </div>
+    <div class="erp-stat-card min-w-0">
+      <span class="text-[11px] font-bold text-slate-500">صافي المستحق للصرف (O)</span>
+      <span class="erp-stat-value font-extrabold text-brand-700 font-mono" dir="ltr">{{ run.total_net|floatformat:2|intcomma }}</span>
+    </div>
+    <div class="erp-stat-card min-w-0">
+      <span class="text-[11px] font-bold text-slate-500">إجمالي المنصرف</span>
+      <span class="erp-stat-value font-extrabold text-emerald-700 font-mono" dir="ltr">{{ run.total_paid|floatformat:2|intcomma }}</span>
+    </div>
+    <div class="erp-stat-card min-w-0 col-span-2 sm:col-span-1 {% if run.remaining_amount > 0 %}border-amber-200 bg-amber-50/40{% endif %}">
+      <span class="text-[11px] font-bold text-slate-500">إجمالي المتبقي للصرف</span>
+      <span class="erp-stat-value font-extrabold font-mono {% if run.status == 'reversed' %}text-slate-400{% elif run.remaining_amount > 0 %}text-amber-700{% else %}text-emerald-700{% endif %}" dir="ltr">{{ run.remaining_amount|floatformat:2|intcomma }}</span>
+    </div>
   </div>
 
   {% if can_prepare and unadded_employees %}
@@ -73,7 +78,7 @@
   {% endif %}
 
   <div class="bg-white rounded-xl border border-slate-200 overflow-x-auto">
-    <table class="w-full text-right text-[11px]">
+    <table class="min-w-[1060px] w-full text-right text-[11px]">
       <thead class="bg-slate-50 border-b">
         <tr>
           {% if can_pay %}<th class="p-2 w-7"><input type="checkbox" id="pr-select-all" class="rounded"></th>{% endif %}
@@ -90,12 +95,13 @@
           <th class="p-2">سلفة (M)</th>
           <th class="p-2">الصافي (O)</th>
           <th class="p-2">المنصرف</th>
+          <th class="p-2">المتبقي</th>
           <th class="p-2">إجراءات</th>
         </tr>
       </thead>
       <tbody class="divide-y divide-slate-100">
         {% for e in entries %}
-        <tr>
+        <tr class="hover:bg-slate-50/70">
           {% if can_pay %}<td class="p-2">{% if e.remaining_to_pay > 0 %}<input type="checkbox" form="payroll-bulk-pay-form" name="entry_ids" value="{{ e.id }}" class="pr-cb rounded">{% endif %}</td>{% endif %}
           <td class="p-2 font-bold">
             <a href="{% url 'hr_payroll_entry_payslip' e.id %}" class="text-brand-700 hover:underline">{{ e.employee.full_name }}</a>
@@ -128,11 +134,22 @@
           <td class="p-2 font-mono" dir="ltr">{{ e.advance_deduction|floatformat:2 }}</td>
           <td class="p-2 font-mono font-extrabold text-brand-700" dir="ltr">{{ e.net_salary|floatformat:2 }}</td>
           <td class="p-2 font-mono text-emerald-700" dir="ltr">{{ e.paid_amount|floatformat:2 }}</td>
+          <td class="p-2 font-mono font-extrabold" dir="ltr">
+            {% if run.status == 'reversed' %}
+            <span class="text-slate-400">0.00</span>
+            {% elif e.remaining_to_pay > 0 %}
+            <span class="text-amber-700">{{ e.remaining_to_pay|floatformat:2 }}</span>
+            {% else %}
+            <span class="text-emerald-700">0.00</span>
+            {% endif %}
+          </td>
           <td class="p-2">
             <div class="flex flex-wrap items-center gap-1">
               <a href="{% url 'hr_payroll_entry_payslip' e.id %}" class="px-2 py-1 bg-slate-100 text-slate-700 rounded text-[10px] font-bold">قسيمة</a>
+              {% if e.can_edit_row %}
+              <button type="button" onclick="openPayrollEditModal({{ e.id }}, '{{ e.employee.full_name|escapejs }}', '{{ e.basic_salary|unlocalize }}', '{{ e.allowances|unlocalize }}', '{{ e.overtime|unlocalize }}', '{{ e.incentives_bonuses|unlocalize }}', '{{ e.mobile_deduction|unlocalize }}', '{{ e.insurance_deduction|unlocalize }}', '{{ e.other_deductions|unlocalize }}', '{{ e.collection_custody_deduction|unlocalize }}', '{{ e.advance_deduction|unlocalize }}', '{{ e.notes|escapejs }}', '{{ e.paid_amount|unlocalize }}', '{{ e.net_salary|unlocalize }}', '{% url 'hr_payroll_entry_payslip' e.id %}')" class="px-2 py-1 bg-amber-100 hover:bg-amber-200 text-amber-800 rounded text-[10px] font-bold">تعديل</button>
+              {% endif %}
               {% if can_prepare %}
-              <button type="button" onclick="openPayrollEditModal({{ e.id }}, '{{ e.employee.full_name|escapejs }}', '{{ e.basic_salary|unlocalize }}', '{{ e.allowances|unlocalize }}', '{{ e.overtime|unlocalize }}', '{{ e.incentives_bonuses|unlocalize }}', '{{ e.mobile_deduction|unlocalize }}', '{{ e.insurance_deduction|unlocalize }}', '{{ e.other_deductions|unlocalize }}', '{{ e.collection_custody_deduction|unlocalize }}', '{{ e.advance_deduction|unlocalize }}', '{{ e.notes|escapejs }}')" class="px-2 py-1 bg-amber-100 text-amber-800 rounded text-[10px] font-bold">تعديل</button>
               <button type="button" onclick="showConfirmDeleteModal({action: '{% url 'hr_payroll_entry_remove' e.id %}', title: 'استبعاد موظف من المسودة', itemName: '{{ e.employee.full_name|escapejs }}', message: 'استبعاد ({{ e.employee.full_name|escapejs }}) من مسودة كشف المرتبات؟ سيتم فك ربط البدلات والجزاءات المرتبطة بهذه القسيمة.', submitText: 'استبعاد'})" class="px-2 py-1 bg-rose-50 text-rose-700 rounded text-[10px] font-bold">استبعاد</button>
               {% endif %}
               {% if can_pay and e.remaining_to_pay > 0 %}
@@ -152,47 +169,134 @@
   </div>
 </div>
 
-{% if can_prepare %}
-<div id="payrollEditModal" class="hidden fixed inset-0 z-50 bg-slate-900/40 flex items-center justify-center p-4">
+{% if can_edit_any_entry %}
+<div id="payrollEditModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
   <div class="bg-white rounded-2xl max-w-lg w-full max-h-[90vh] overflow-y-auto p-5 space-y-3 shadow-xl">
-    <div class="flex items-center justify-between"><h2 class="font-bold text-sm text-slate-900" id="peModalTitle">تعديل قسيمة راتب</h2><button type="button" onclick="document.getElementById('payrollEditModal').classList.add('hidden')" class="text-slate-400">&times;</button></div>
-    <form method="post" id="peEditForm" class="space-y-2 text-xs">
+    <div class="flex items-center justify-between border-b border-slate-100 pb-2">
+      <h2 class="font-bold text-sm text-slate-900" id="peModalTitle">تعديل قسيمة راتب</h2>
+      <button type="button" onclick="document.getElementById('payrollEditModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 text-lg">&times;</button>
+    </div>
+
+    {% if is_posted_run %}
+    <div class="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-relaxed">
+      تعديل قسيمة معتمدة أو مصروفة لا يغيّر سندات الصرف التاريخية؛ يتم تسجيل قيد فرق محاسبي وتسوية التأثيرات المرتبطة وتحديث المتبقي تلقائياً.
+    </div>
+    <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px]">
+      <div><span class="text-slate-500 block">الصافي الحالي</span><strong id="peLiveOldNet" class="font-mono text-slate-800" dir="ltr">0.00</strong></div>
+      <div><span class="text-slate-500 block">المنصرف فعلياً</span><strong id="peLivePaid" class="font-mono text-emerald-700" dir="ltr">0.00</strong></div>
+      <div><span class="text-slate-500 block">الصافي الجديد</span><strong id="peLiveNewNet" class="font-mono text-brand-700" dir="ltr">0.00</strong></div>
+      <div><span class="text-slate-500 block">المتبقي الجديد</span><strong id="peLiveNewRem" class="font-mono text-amber-700" dir="ltr">0.00</strong></div>
+    </div>
+    <div id="peOverpayAlert" class="hidden p-2.5 rounded-xl bg-rose-50 border border-rose-200 text-rose-800 text-[11px] leading-relaxed">
+      <span id="peOverpayText"></span>
+      <a id="pePayslipLink" href="#" class="underline font-bold mr-1">فتح قسيمة الراتب لعكس الصرف الزائد</a>
+    </div>
+    {% endif %}
+
+    <form method="post" id="peEditForm" class="space-y-2.5 text-xs">
       {% csrf_token %}
       <div class="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        <div><label class="mat-like-label">الأساسي (D)</label><input type="number" step="0.01" min="0" name="basic_salary" id="pe_basic" class="mat-like-control"></div>
-        <div><label class="mat-like-label">بدلات (E)</label><input type="number" step="0.01" min="0" name="allowances" id="pe_allow" class="mat-like-control"></div>
-        <div><label class="mat-like-label">إضافي (F)</label><input type="number" step="0.01" min="0" name="overtime" id="pe_ot" class="mat-like-control"></div>
-        <div><label class="mat-like-label">حوافز/مكافآت (G)</label><input type="number" step="0.01" min="0" name="incentives_bonuses" id="pe_inc" class="mat-like-control"></div>
-        <div><label class="mat-like-label">موبايل (I)</label><input type="number" step="0.01" min="0" name="mobile_deduction" id="pe_mob" class="mat-like-control"></div>
-        <div><label class="mat-like-label">تأمينات (J)</label><input type="number" step="0.01" min="0" name="insurance_deduction" id="pe_ins" class="mat-like-control"></div>
-        <div><label class="mat-like-label">خصومات/جزاءات (K)</label><input type="number" step="0.01" min="0" name="other_deductions" id="pe_oth" class="mat-like-control"></div>
-        <div><label class="mat-like-label">عهدة تحصيلات (L)</label><input type="number" step="0.01" min="0" name="collection_custody_deduction" id="pe_cust" class="mat-like-control"></div>
-        <div><label class="mat-like-label">السلف (M)</label><input type="number" step="0.01" min="0" name="advance_deduction" id="pe_adv" class="mat-like-control"></div>
+        <div><label class="mat-like-label">الأساسي (D)</label><input type="number" step="0.01" min="0" name="basic_salary" id="pe_basic" dir="ltr" class="mat-like-control pe-calc-input"></div>
+        <div><label class="mat-like-label">بدلات (E)</label><input type="number" step="0.01" min="0" name="allowances" id="pe_allow" dir="ltr" class="mat-like-control pe-calc-input"></div>
+        <div><label class="mat-like-label">إضافي (F)</label><input type="number" step="0.01" min="0" name="overtime" id="pe_ot" dir="ltr" class="mat-like-control pe-calc-input"></div>
+        <div><label class="mat-like-label">حوافز/مكافآت (G)</label><input type="number" step="0.01" min="0" name="incentives_bonuses" id="pe_inc" dir="ltr" class="mat-like-control pe-calc-input"></div>
+        <div><label class="mat-like-label">موبايل (I)</label><input type="number" step="0.01" min="0" name="mobile_deduction" id="pe_mob" dir="ltr" class="mat-like-control pe-calc-input"></div>
+        <div><label class="mat-like-label">تأمينات (J)</label><input type="number" step="0.01" min="0" name="insurance_deduction" id="pe_ins" dir="ltr" class="mat-like-control pe-calc-input"></div>
+        <div><label class="mat-like-label">خصومات/جزاءات (K)</label><input type="number" step="0.01" min="0" name="other_deductions" id="pe_oth" dir="ltr" class="mat-like-control pe-calc-input"></div>
+        <div><label class="mat-like-label">عهدة تحصيلات (L)</label><input type="number" step="0.01" min="0" name="collection_custody_deduction" id="pe_cust" dir="ltr" class="mat-like-control pe-calc-input"></div>
+        <div><label class="mat-like-label">السلف (M)</label><input type="number" step="0.01" min="0" name="advance_deduction" id="pe_adv" dir="ltr" class="mat-like-control pe-calc-input"></div>
       </div>
       <div><label class="mat-like-label">ملاحظات (P)</label><input type="text" name="notes" id="pe_notes" class="mat-like-control"></div>
+      {% if is_posted_run %}
+      <div>
+        <label class="mat-like-label">سبب التعديل <span class="text-rose-500">*</span></label>
+        <input type="text" name="reason" id="pe_reason" required placeholder="اذكر سبب تعديل القسيمة المعتمدة/المصروفة..." class="mat-like-control">
+      </div>
+      {% endif %}
       <div class="flex justify-end gap-2 pt-2">
-        <button type="button" onclick="document.getElementById('payrollEditModal').classList.add('hidden')" class="px-4 py-2 rounded-lg border text-xs">إلغاء</button>
-        <button type="submit" class="px-4 py-2 rounded-lg bg-brand-500 text-white text-xs font-bold">حفظ التعديلات</button>
+        <button type="button" onclick="document.getElementById('payrollEditModal').classList.add('hidden')" class="px-4 py-2 rounded-lg border text-xs font-bold">إلغاء</button>
+        <button type="submit" id="peSubmitBtn" class="px-4 py-2 rounded-lg bg-brand-500 hover:bg-brand-600 text-white text-xs font-bold">حفظ التعديلات</button>
       </div>
     </form>
   </div>
 </div>
 <script>
-function openPayrollEditModal(id, name, b, al, ot, inc, mob, ins, oth, cust, adv, notes) {
-  document.getElementById('peModalTitle').textContent = 'تعديل قسيمة راتب: ' + name;
-  document.getElementById('peEditForm').action = '/hr/payroll/entry/' + id + '/edit/';
-  document.getElementById('pe_basic').value = b;
-  document.getElementById('pe_allow').value = al;
-  document.getElementById('pe_ot').value = ot;
-  document.getElementById('pe_inc').value = inc;
-  document.getElementById('pe_mob').value = mob;
-  document.getElementById('pe_ins').value = ins;
-  document.getElementById('pe_oth').value = oth;
-  document.getElementById('pe_cust').value = cust;
-  document.getElementById('pe_adv').value = adv;
-  document.getElementById('pe_notes').value = notes || '';
-  document.getElementById('payrollEditModal').classList.remove('hidden');
-}
+(function(){
+  let _pePaid = 0;
+  let _peOldNet = 0;
+  const isPosted = {% if is_posted_run %}true{% else %}false{% endif %};
+
+  function _num(id) {
+    const el = document.getElementById(id);
+    if (!el) return 0;
+    const v = parseFloat(String(el.value || '0').replace(',', '.'));
+    return Number.isFinite(v) ? v : 0;
+  }
+
+  function updatePostedPreview() {
+    if (!isPosted) return;
+    const gross = _num('pe_basic') + _num('pe_allow') + _num('pe_ot') + _num('pe_inc');
+    const ded = _num('pe_mob') + _num('pe_ins') + _num('pe_oth') + _num('pe_cust') + _num('pe_adv');
+    const newNet = Math.round((gross - ded) * 100) / 100;
+    const newRem = Math.max(0, Math.round((newNet - _pePaid) * 100) / 100);
+
+    const oldNetEl = document.getElementById('peLiveOldNet');
+    const paidEl = document.getElementById('peLivePaid');
+    const newNetEl = document.getElementById('peLiveNewNet');
+    const newRemEl = document.getElementById('peLiveNewRem');
+    const alertEl = document.getElementById('peOverpayAlert');
+    const alertTxt = document.getElementById('peOverpayText');
+    const submitBtn = document.getElementById('peSubmitBtn');
+
+    if (oldNetEl) oldNetEl.textContent = _peOldNet.toFixed(2);
+    if (paidEl) paidEl.textContent = _pePaid.toFixed(2);
+    if (newNetEl) newNetEl.textContent = newNet.toFixed(2);
+    if (newRemEl) newRemEl.textContent = newRem.toFixed(2);
+
+    if (newNet < _pePaid) {
+      const excess = Math.round((_pePaid - newNet) * 100) / 100;
+      if (alertTxt) {
+        alertTxt.textContent = 'الصافي الجديد (' + newNet.toFixed(2) + ' ج.م) أقل من المنصرف فعلياً (' + _pePaid.toFixed(2) + ' ج.م) بفارق زيادة قدره ' + excess.toFixed(2) + ' ج.م. يجب عكس سند الصرف الزائد أولاً.';
+      }
+      if (alertEl) alertEl.classList.remove('hidden');
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.classList.add('opacity-50', 'cursor-not-allowed'); }
+    } else if (newNet < 0) {
+      if (alertTxt) alertTxt.textContent = 'صافي الراتب لا يمكن أن يكون سالباً.';
+      if (alertEl) alertEl.classList.remove('hidden');
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.classList.add('opacity-50', 'cursor-not-allowed'); }
+    } else {
+      if (alertEl) alertEl.classList.add('hidden');
+      if (submitBtn) { submitBtn.disabled = false; submitBtn.classList.remove('opacity-50', 'cursor-not-allowed'); }
+    }
+  }
+
+  document.querySelectorAll('.pe-calc-input').forEach(inp => {
+    inp.addEventListener('input', updatePostedPreview);
+  });
+
+  window.openPayrollEditModal = function(id, name, b, al, ot, inc, mob, ins, oth, cust, adv, notes, paid, oldNet, payslipUrl) {
+    document.getElementById('peModalTitle').textContent = 'تعديل قسيمة راتب: ' + name;
+    document.getElementById('peEditForm').action = '/hr/payroll/entry/' + id + '/edit/';
+    document.getElementById('pe_basic').value = b;
+    document.getElementById('pe_allow').value = al;
+    document.getElementById('pe_ot').value = ot;
+    document.getElementById('pe_inc').value = inc;
+    document.getElementById('pe_mob').value = mob;
+    document.getElementById('pe_ins').value = ins;
+    document.getElementById('pe_oth').value = oth;
+    document.getElementById('pe_cust').value = cust;
+    document.getElementById('pe_adv').value = adv;
+    document.getElementById('pe_notes').value = notes || '';
+    const reasonEl = document.getElementById('pe_reason');
+    if (reasonEl) reasonEl.value = '';
+    const linkEl = document.getElementById('pePayslipLink');
+    if (linkEl && payslipUrl) linkEl.href = payslipUrl;
+    _pePaid = parseFloat(String(paid || '0').replace(',', '.')) || 0;
+    _peOldNet = parseFloat(String(oldNet || '0').replace(',', '.')) || 0;
+    updatePostedPreview();
+    document.getElementById('payrollEditModal').classList.remove('hidden');
+  };
+})();
 </script>
 {% endif %}
 {% if can_pay %}
@@ -228,7 +332,7 @@ function openPayrollEditModal(id, name, b, al, ot, inc, mob, ins, oth, cust, adv
 <div id="payrollReverseModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
   <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
     <div class="flex items-center justify-between border-b pb-2"><h3 class="font-extrabold text-sm text-rose-700">تأكيد عكس كشف المرتبات ({{ run.run_code }})</h3><button type="button" onclick="document.getElementById('payrollReverseModal').classList.add('hidden')" class="text-slate-400 text-lg">&times;</button></div>
-    <p class="text-slate-600 leading-relaxed">سيتم عكس قيد الاستحقاق المحاسبي واستعادة أقساط السلف وفك ربط البدلات والجزاءات والمكافآت وحوافز الأهداف (يتطلب عدم وجود سندات صرف نشطة).</p>
+    <p class="text-slate-600 leading-relaxed">سيتم عكس قيد الاستحقاق المحاسبي وكافة قيود التعديل المرتبطة، واستعادة عهد التحصيلات وأقساط السلف وفك ربط البدلات والجزاءات والمكافآت وحوافز الأهداف (يتطلب عدم وجود سندات صرف نشطة).</p>
     <form method="post" action="{% url 'hr_payroll_reverse' run.pk %}" class="space-y-3">
       {% csrf_token %}
       <div><label class="mat-like-label">سبب العكس <span class="text-rose-500">*</span></label><input type="text" name="reason" required placeholder="اذكر سبب عكس كشف المرتبات..." class="mat-like-control"></div>

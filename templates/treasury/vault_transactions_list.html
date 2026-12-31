@@ -1,5 +1,5 @@
 {% extends 'layouts/base.html' %}
-{% load humanize erp_tags %}
+{% load humanize l10n erp_tags %}
 
 {% block title %}سجل حركات النقدية والخزن{% endblock %}
 
@@ -14,7 +14,7 @@
                 <span class="material-symbols-outlined text-brand-600 text-2xl">history</span>
                 <span>سجل حركات النقدية والعمليات المالية</span>
             </h1>
-            <p class="text-sm text-slate-500 mt-1">سجل مقيد لكافة الإيداعات والمصروفات، التحويلات بين الخزن، والعمليات العكسية.</p>
+            <p class="text-sm text-slate-500 mt-1">سجل مقيد وموحد لكافة الإيداعات والمصروفات، التحويلات بين الخزن، والعمليات المرتبطة والعكسية.</p>
         </div>
         <div class="flex flex-wrap items-center gap-2">
             {% url 'vault_transactions_export' as vault_tx_export_url %}
@@ -44,7 +44,6 @@
 
     <!-- 2. Dedicated Statistics Cards Section -->
     <div class="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-4 mb-6">
-        <!-- Card 1: Total Transactions -->
         <div class="bg-white rounded-xl border border-slate-200/90 shadow-xs p-3 sm:p-4 flex flex-col justify-between hover:shadow-sm transition-all min-w-0 overflow-hidden">
             <div class="flex items-start justify-between gap-1.5 min-w-0">
                 <span class="text-[11px] sm:text-xs font-bold text-slate-500 leading-tight">إجمالي الحركات</span>
@@ -56,7 +55,6 @@
             </div>
         </div>
 
-        <!-- Card 2: Total Inflow -->
         <div class="bg-white rounded-xl border border-slate-200/90 shadow-xs p-3 sm:p-4 flex flex-col justify-between hover:shadow-sm transition-all min-w-0 overflow-hidden">
             <div class="flex items-start justify-between gap-1.5 min-w-0">
                 <span class="text-[11px] sm:text-xs font-bold text-slate-500 leading-tight">إجمالي الإيداعات</span>
@@ -68,7 +66,6 @@
             </div>
         </div>
 
-        <!-- Card 3: Total Outflow -->
         <div class="bg-white rounded-xl border border-slate-200/90 shadow-xs p-3 sm:p-4 flex flex-col justify-between hover:shadow-sm transition-all min-w-0 overflow-hidden">
             <div class="flex items-start justify-between gap-1.5 min-w-0">
                 <span class="text-[11px] sm:text-xs font-bold text-slate-500 leading-tight">إجمالي المنصرفات</span>
@@ -80,14 +77,13 @@
             </div>
         </div>
 
-        <!-- Card 4: Net Flow -->
         <div class="bg-white rounded-xl border border-slate-200/90 shadow-xs p-3 sm:p-4 flex flex-col justify-between hover:shadow-sm transition-all min-w-0 overflow-hidden">
             <div class="flex items-start justify-between gap-1.5 min-w-0">
                 <span class="text-[11px] sm:text-xs font-bold text-slate-500 leading-tight">صافي التدفق</span>
                 <span class="p-1.5 sm:p-2 bg-teal-50 text-[#27bebe] rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">account_balance_wallet</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
-                <span class="text-sm sm:text-lg lg:text-xl font-black {% if stats.net_flow >= 0 %}text-teal-700{% else %}text-rose-700{% endif %} font-mono tracking-tight break-words leading-snug block" title="{{ stats.net_flow|stat_number }} ج.م">{{ stats.net_flow|stat_number }} <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
+                <span class="text-sm sm:text-lg lg:text-xl font-black {% if stats.net_flow >= 0 %}text-teal-700{% else %}text-rose-700{% endif %} font-mono tracking-tight break-words leading-snug block" title="{{ stats.net_flow|stat_number }} ج.م"><span dir="ltr" class="inline-block">{{ stats.net_flow|stat_number }}</span> <span class="text-[10px] sm:text-xs font-normal">ج.م</span></span>
                 <span class="text-[10px] sm:text-xs {% if stats.net_flow >= 0 %}text-teal-600{% else %}text-rose-600{% endif %} font-semibold block leading-tight mt-0.5">فارق الإيداع والمنصرف</span>
             </div>
         </div>
@@ -97,8 +93,9 @@
     <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-sm">
         <div class="flex flex-wrap items-center justify-between gap-3">
             <form method="GET" class="flex-1 min-w-[220px] max-w-md relative">
-                {% if selected_vault_id %}<input type="hidden" name="vault_id" value="{{ selected_vault_id }}">{% endif %}
-                {% if selected_tx_type %}<input type="hidden" name="type" value="{{ selected_tx_type }}">{% endif %}
+                {% for vid in selected_vault_ids %}<input type="hidden" name="vault_id" value="{{ vid }}">{% endfor %}
+                {% for tt in selected_tx_types %}<input type="hidden" name="type" value="{{ tt }}">{% endfor %}
+                {% for sc in selected_source_categories %}<input type="hidden" name="source_category" value="{{ sc }}">{% endfor %}
                 {% if active_preset and active_preset != 'all_time' %}<input type="hidden" name="preset" value="{{ active_preset }}">{% endif %}
                 {% if date_from %}<input type="hidden" name="date_from" value="{{ date_from }}">{% endif %}
                 {% if date_to %}<input type="hidden" name="date_to" value="{{ date_to }}">{% endif %}
@@ -129,24 +126,42 @@
         </div>
 
         <div class="overflow-x-auto scrollbar-thin">
-            <table id="vault_transactions_table" data-col-table="vault_transactions_table" class="min-w-[850px] w-full text-right text-xs">
+            <table id="vault_transactions_table" data-col-table="vault_transactions_table" class="min-w-[980px] w-full text-right text-xs">
                 <thead class="bg-slate-50 text-slate-600 font-bold border-b border-slate-200">
                     <tr>
                         <th data-col="vault" data-col-label="الخزنة" data-col-required="true" class="py-3 px-4">الخزنة</th>
+                        <th data-col="source" data-col-label="المصدر / المرجع" class="py-3 px-4">المصدر / المرجع</th>
                         <th data-col="transaction_type" data-col-label="نوع الحركة" data-col-required="true" class="py-3 px-4">نوع الحركة</th>
                         <th data-col="amount" data-col-label="المبلغ" class="py-3 px-4">المبلغ</th>
                         <th data-col="running_balance" data-col-label="الرصيد بعد الحركة" class="py-3 px-4">الرصيد بعد الحركة</th>
                         <th data-col="description" data-col-label="البيان" class="py-3 px-4">البيان</th>
                         <th data-col="created_by" data-col-label="المسئول" class="py-3 px-4">المسئول</th>
                         <th data-col="created_at" data-col-label="تاريخ ووقت الحركة" class="py-3 px-4">تاريخ ووقت الحركة</th>
-                        <th data-col="status" data-col-label="الحالة" class="py-3 px-4 text-center">الحالة / الإجراء</th>
+                        <th data-col="status" data-col-label="الحالة / الإجراءات" class="py-3 px-4 text-center">الحالة / الإجراءات</th>
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100 text-slate-700">
                     {% for tx in transactions %}
                     <tr class="hover:bg-slate-50/70 {% if tx.is_reversed %}opacity-60 bg-slate-50/50{% endif %}">
-                        <td data-col="vault" class="py-3.5 px-4 font-bold text-slate-900">{{ tx.vault.name }}</td>
-                        <td data-col="transaction_type" class="py-3.5 px-4 font-bold">
+                        <td data-col="vault" class="py-3.5 px-4 font-bold text-slate-900 whitespace-nowrap">
+                            <a href="{% url 'vault_detail' tx.vault_id %}" class="hover:text-brand-600 hover:underline">{{ tx.vault.name }}</a>
+                            <span class="block text-[10px] font-mono text-slate-400 font-normal">#{{ tx.id }}</span>
+                        </td>
+                        <td data-col="source" class="py-3.5 px-4">
+                            <span class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border {{ tx.orch.category_badge }}">
+                                {{ tx.orch.category_label }}
+                            </span>
+                            {% if tx.orch.parent_label %}
+                            <div class="mt-1 text-[11px] max-w-[200px] truncate" title="{{ tx.orch.parent_label }}">
+                                {% if tx.orch.parent_url %}
+                                <a href="{{ tx.orch.parent_url }}" class="text-brand-700 hover:underline font-semibold">{{ tx.orch.parent_label }}</a>
+                                {% else %}
+                                <span class="text-slate-500">{{ tx.orch.parent_label }}</span>
+                                {% endif %}
+                            </div>
+                            {% endif %}
+                        </td>
+                        <td data-col="transaction_type" class="py-3.5 px-4 font-bold whitespace-nowrap">
                             {% if tx.transaction_type == 'inflow' %}
                             <span class="text-emerald-700 flex items-center gap-1 font-semibold">
                                 <span class="material-symbols-outlined text-sm">arrow_downward</span>
@@ -164,8 +179,8 @@
                             </span>
                             {% endif %}
                         </td>
-                        <td data-col="amount" class="py-3.5 px-4 font-mono font-black text-sm {% if tx.transaction_type == 'inflow' %}text-emerald-700{% elif tx.transaction_type == 'settlement' %}text-indigo-700{% else %}text-red-700{% endif %}">
-                            {{ tx.amount|intcomma }} ج.م
+                        <td data-col="amount" class="py-3.5 px-4 font-mono font-black text-sm whitespace-nowrap {% if tx.transaction_type == 'inflow' %}text-emerald-700{% elif tx.transaction_type == 'settlement' %}text-indigo-700{% else %}text-red-700{% endif %}">
+                            <span dir="ltr" class="inline-block">{{ tx.amount|intcomma }}</span> ج.م
                             {% if tx.transaction_type == 'settlement' and tx.previous_balance is not None %}
                             <span class="block text-[10px] font-normal text-slate-500">قبل التسوية: <span dir="ltr" class="inline-block">{{ tx.previous_balance|intcomma }}</span> ج.م</span>
                             {% endif %}
@@ -177,35 +192,92 @@
                             <span class="inline-block mt-1 text-[10px] font-bold text-rose-700 bg-rose-50 px-2 py-0.5 rounded border border-rose-200">
                                 تم عكسها بواسطة {% if tx.reversed_by %}{{ tx.reversed_by.get_full_name|default:tx.reversed_by.username }}{% else %}النظام{% endif %}
                             </span>
-                            {% elif tx.reference_type == 'reversal' or tx.reference_type == 'settlement_reversal' %}
+                            {% elif tx.orch.category == 'reversal' %}
                             <span class="inline-block mt-1 text-[10px] font-bold text-purple-700 bg-purple-50 px-2 py-0.5 rounded border border-purple-200">
                                 حركة تسوية / عكس مالية
                             </span>
                             {% endif %}
                         </td>
-                        <td data-col="created_by" class="py-3.5 px-4 text-slate-600">{% if tx.created_by %}{{ tx.created_by.get_full_name|default:tx.created_by.username }}{% else %}النظام{% endif %}</td>
-                        <td data-col="created_at" class="py-3.5 px-4 font-mono text-slate-500">{{ tx.created_at|date:"Y-m-d H:i" }}</td>
-                        <td data-col="status" class="py-3.5 px-4 text-center">
-                            {% if tx.is_reversed %}
-                            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-slate-100 text-slate-500 border border-slate-200">معكوسة</span>
-                            {% elif tx.transaction_type == 'settlement' and tx.reference_type != 'settlement_reversal' and can_reverse and can_settle_vault %}
-                            <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'vault_transaction_reverse' tx.id %}', title: 'عكس تسوية تصفير الرصيد', itemName: '#{{ tx.id }}', message: 'هل أنت متأكد من رغبتك في عكس تسوية تصفير الرصيد رقم #{{ tx.id }}؟ سيتم استعادة الرصيد الأصلي للخزينة.', submitText: 'نعم، عكس التسوية', submitColor: 'bg-amber-600 hover:bg-amber-700', icon: 'undo', iconColor: 'text-amber-600 bg-amber-50' })" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold rounded-lg border border-rose-200 transition-colors inline-flex items-center gap-1 min-h-[32px]" title="عكس هذه التسوية واستعادة الرصيد">
-                                <span class="material-symbols-outlined text-sm">undo</span>
-                                <span>عكس</span>
-                            </button>
-                            {% elif tx.transaction_type != 'settlement' and can_reverse and tx.reference_type != 'reversal' %}
-                            <button type="button" onclick="showConfirmDeleteModal({ action: '{% url 'vault_transaction_reverse' tx.id %}', title: 'عكس الحركة النقدية', itemName: '#{{ tx.id }}', message: 'هل أنت متأكد من رغبتك في عكس الحركة النقدية رقم #{{ tx.id }} مالياً؟ سيتم إنشاء قيد عكسي مطابق وموازنة رصيد الخزينة.', submitText: 'نعم، عكس الحركة', submitColor: 'bg-amber-600 hover:bg-amber-700', icon: 'undo', iconColor: 'text-amber-600 bg-amber-50' })" class="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 text-[11px] font-bold rounded-lg border border-rose-200 transition-colors inline-flex items-center gap-1 min-h-[32px]" title="عكس هذه الحركة مالياً">
-                                <span class="material-symbols-outlined text-sm">undo</span>
-                                <span>عكس</span>
-                            </button>
-                            {% else %}
-                            <span class="px-2.5 py-1 rounded-full text-[11px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">مقيدة</span>
-                            {% endif %}
+                        <td data-col="created_by" class="py-3.5 px-4 text-slate-600 whitespace-nowrap">{% if tx.created_by %}{{ tx.created_by.get_full_name|default:tx.created_by.username }}{% else %}النظام{% endif %}</td>
+                        <td data-col="created_at" class="py-3.5 px-4 font-mono text-slate-500 whitespace-nowrap" dir="ltr">{{ tx.created_at|date:"Y-m-d H:i" }}</td>
+                        <td data-col="status" class="py-3.5 px-4 text-center whitespace-nowrap">
+                            <div class="inline-flex items-center justify-center gap-1.5">
+                                {% if tx.is_reversed %}
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-500 border border-slate-200">معكوسة</span>
+                                {% elif tx.orch.category == 'reversal' %}
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-purple-50 text-purple-700 border border-purple-200">عكسية</span>
+                                {% else %}
+                                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">مقيدة</span>
+                                {% endif %}
+
+                                <div data-row-menu-host class="inline-flex items-center justify-center">
+                                    <button type="button" data-row-menu-trigger onclick="openRowActionMenu(this, event)" aria-haspopup="true" aria-expanded="false"
+                                            class="p-1.5 rounded-lg text-slate-500 hover:text-slate-800 hover:bg-slate-100 transition-colors min-w-[34px] min-h-[34px] inline-flex items-center justify-center" title="إجراءات الحركة">
+                                        <span class="material-symbols-outlined text-[19px]">more_vert</span>
+                                    </button>
+                                    <template class="row-menu-items">
+                                        {% if tx.orch.parent_url %}
+                                        <a href="{{ tx.orch.parent_url }}" class="w-full text-right px-3.5 py-2 hover:bg-slate-50 flex items-center gap-2">
+                                            <span class="material-symbols-outlined text-base text-slate-500">open_in_new</span>
+                                            <span>عرض العملية الأصلية</span>
+                                        </a>
+                                        {% endif %}
+                                        <button type="button" onclick="openAttachmentsModal('vaulttransaction', {{ tx.id }}, 'حركة خزنة #{{ tx.id }}')"
+                                                class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#27bebe] flex items-center gap-2">
+                                            <span class="material-symbols-outlined text-base text-[#27bebe]">attach_file</span>
+                                            <span>المرفقات</span>
+                                        </button>
+                                        {% if tx.orch.can_edit %}
+                                            {% if tx.orch.edit_mode == 'redirect' %}
+                                            <a href="{{ tx.orch.edit_url }}" class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#178c8c] flex items-center gap-2">
+                                                <span class="material-symbols-outlined text-base text-[#27bebe]">edit</span>
+                                                <span>تعديل العملية</span>
+                                            </a>
+                                            {% elif tx.orch.edit_mode == 'modal_manual' %}
+                                            <button type="button"
+                                                    onclick="openManualTxEditModal('{{ tx.orch.edit_url }}', '#{{ tx.id }}', '{{ tx.vault_id }}', '{{ tx.amount|unlocalize }}', '{{ tx.description|escapejs }}', '{{ tx.created_at|date:'Y-m-d' }}')"
+                                                    class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#178c8c] flex items-center gap-2">
+                                                <span class="material-symbols-outlined text-base text-[#27bebe]">edit</span>
+                                                <span>تعديل الحركة</span>
+                                            </button>
+                                            {% elif tx.orch.edit_mode == 'modal_transfer' %}
+                                            <button type="button"
+                                                    onclick="openTransferEditModal('{{ tx.orch.edit_url }}', '#{{ tx.id }}', '{{ tx.orch.transfer_src_vault_id }}', '{{ tx.orch.transfer_dst_vault_id }}', '{{ tx.amount|unlocalize }}', '{{ tx.description|escapejs }}')"
+                                                    class="w-full text-right px-3.5 py-2 hover:bg-teal-50 hover:text-[#178c8c] flex items-center gap-2">
+                                                <span class="material-symbols-outlined text-base text-[#27bebe]">swap_horiz</span>
+                                                <span>تعديل التحويل</span>
+                                            </button>
+                                            {% endif %}
+                                        {% endif %}
+                                        {% if tx.orch.can_reverse %}
+                                        <button type="button"
+                                                onclick="openVaultTxConfirmModal('{% url 'vault_transaction_reverse' tx.id %}', '{{ tx.orch.reverse_title|escapejs }}', '{{ tx.orch.reverse_warning|escapejs }}', 'تأكيد العكس المالي', 'bg-amber-600 hover:bg-amber-700', true)"
+                                                class="w-full text-right px-3.5 py-2 text-amber-700 hover:bg-amber-50 flex items-center gap-2">
+                                            <span class="material-symbols-outlined text-base">undo</span>
+                                            <span>عكس العملية</span>
+                                        </button>
+                                        {% endif %}
+                                        {% if tx.orch.can_delete %}
+                                        <button type="button"
+                                                onclick="openVaultTxConfirmModal('{% url 'vault_transaction_delete' tx.id %}', '{{ tx.orch.delete_title|escapejs }}', '{{ tx.orch.delete_warning|escapejs }}', 'تأكيد الحذف النهائي', 'bg-rose-600 hover:bg-rose-700', true)"
+                                                class="w-full text-right px-3.5 py-2 text-rose-600 hover:bg-rose-50 flex items-center gap-2">
+                                            <span class="material-symbols-outlined text-base">delete</span>
+                                            <span>حذف السند المرتبط</span>
+                                        </button>
+                                        {% endif %}
+                                        {% if not tx.orch.can_edit and not tx.orch.can_reverse and not tx.orch.can_delete and tx.orch.unavailable_reason %}
+                                        <div class="px-3.5 py-2 text-[11px] text-slate-400 border-t border-slate-100 leading-relaxed whitespace-normal max-w-[240px]">
+                                            {{ tx.orch.unavailable_reason }}
+                                        </div>
+                                        {% endif %}
+                                    </template>
+                                </div>
+                            </div>
                         </td>
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="8" class="py-12 text-center text-slate-400">
+                        <td colspan="9" class="py-12 text-center text-slate-400">
                             <span class="material-symbols-outlined text-4xl block mb-2 text-slate-300">receipt_long</span>
                             <span class="font-bold">لا توجد حركات نقدية مطابقة لمعايير البحث.</span>
                         </td>
@@ -220,6 +292,138 @@
     </div>
 
 </div>
+
+<!-- Reason-Capturing Reversal / Delete Confirmation Modal -->
+<div id="vaultTxActionModal" class="hidden fixed inset-0 z-[115] bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+    <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-2xl text-xs">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+            <h3 id="vtxActTitle" class="font-extrabold text-sm text-slate-900">تأكيد العملية المالية</h3>
+            <button type="button" onclick="document.getElementById('vaultTxActionModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 text-lg">&times;</button>
+        </div>
+        <div class="p-3 rounded-xl bg-amber-50/80 border border-amber-200 text-amber-950 leading-relaxed" id="vtxActWarning"></div>
+        <form method="POST" id="vtxActForm" class="space-y-3">
+            {% csrf_token %}
+            <div>
+                <label class="mat-like-label">السبب / التوثيق المحاسبي <span class="text-rose-500">*</span></label>
+                <input type="text" name="reason" id="vtxActReason" required placeholder="اذكر سبب تنفيذ هذا الإجراء..." class="mat-like-control">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="document.getElementById('vaultTxActionModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">إلغاء</button>
+                <button type="submit" id="vtxActSubmitBtn" class="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold">تأكيد</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<!-- Manual Vault Transaction Edit Modal -->
+{% if can_edit_tx %}
+<div id="manualTxEditModal" class="hidden fixed inset-0 z-[115] bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+    <div class="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 space-y-3 shadow-2xl text-xs">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+            <h3 id="mteTitle" class="font-extrabold text-sm text-slate-900">تعديل حركة خزينة يدوية</h3>
+            <button type="button" onclick="document.getElementById('manualTxEditModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 text-lg">&times;</button>
+        </div>
+        <div class="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 leading-relaxed text-[11px]">
+            يتم الحفاظ على الحركة الأصلية كسجل تدقيق دائم؛ سيتم عكسها ذرياً وتسجيل حركة بديلة محدثة مع تسوية القيود المحاسبية.
+        </div>
+        <form method="POST" id="mteForm" class="space-y-3">
+            {% csrf_token %}
+            <div>
+                <label class="mat-like-label">الخزنة <span class="text-rose-500">*</span></label>
+                <select name="vault_id" id="mteVault" required class="mat-like-control">
+                    {% for v in manageable_vaults %}
+                    <option value="{{ v.id }}">{{ v.name }}</option>
+                    {% endfor %}
+                </select>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                    <label class="mat-like-label">المبلغ (ج.م) <span class="text-rose-500">*</span></label>
+                    <input type="number" step="0.01" min="0.01" name="amount" id="mteAmount" required dir="ltr" class="mat-like-control">
+                </div>
+                <div>
+                    <label class="mat-like-label">تاريخ الحركة</label>
+                    <input type="date" name="transaction_date" id="mteDate" dir="ltr" class="mat-like-control">
+                </div>
+            </div>
+            <div>
+                <label class="mat-like-label">البيان <span class="text-rose-500">*</span></label>
+                <input type="text" name="description" id="mteDesc" required class="mat-like-control">
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                    <label class="mat-like-label">رقم المرجع (اختياري)</label>
+                    <input type="text" name="reference_number" id="mteRef" placeholder="مثال: REF-101" class="mat-like-control">
+                </div>
+                <div>
+                    <label class="mat-like-label">ملاحظات إضافية</label>
+                    <input type="text" name="notes" id="mteNotes" placeholder="اختياري..." class="mat-like-control">
+                </div>
+            </div>
+            <div>
+                <label class="mat-like-label">سبب التعديل <span class="text-rose-500">*</span></label>
+                <input type="text" name="reason" id="mteReason" required placeholder="اذكر سبب تعديل الحركة..." class="mat-like-control">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="document.getElementById('manualTxEditModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">إلغاء</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold">حفظ التعديل</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
+
+<!-- Paired Vault Transfer Edit Modal -->
+{% if can_edit_tx and can_transfer %}
+<div id="transferEditModal" class="hidden fixed inset-0 z-[115] bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
+    <div class="bg-white rounded-2xl max-w-md w-full max-h-[90vh] overflow-y-auto p-5 space-y-3 shadow-2xl text-xs">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-2.5">
+            <h3 id="teTitle" class="font-extrabold text-sm text-slate-900">تعديل تحويل بين الخزن</h3>
+            <button type="button" onclick="document.getElementById('transferEditModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 text-lg">&times;</button>
+        </div>
+        <div class="p-2.5 rounded-xl bg-sky-50 border border-sky-200 text-sky-900 leading-relaxed text-[11px]">
+            سيتم عكس طرفي التحويل السابقين ذرياً وإنشاء طرفي تحويل جديدين مع تحديث أرصدة الخزن والقيود المحاسبية دون حذف السجل التاريخي.
+        </div>
+        <form method="POST" id="teForm" class="space-y-3">
+            {% csrf_token %}
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                    <label class="mat-like-label">الخزنة المصدر <span class="text-rose-500">*</span></label>
+                    <select name="source_vault" id="teSrcVault" required class="mat-like-control">
+                        {% for v in manageable_vaults %}
+                        <option value="{{ v.id }}">{{ v.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+                <div>
+                    <label class="mat-like-label">الخزنة المستلمة <span class="text-rose-500">*</span></label>
+                    <select name="destination_vault" id="teDstVault" required class="mat-like-control">
+                        {% for v in manageable_vaults %}
+                        <option value="{{ v.id }}">{{ v.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+            </div>
+            <div>
+                <label class="mat-like-label">مبلغ التحويل (ج.م) <span class="text-rose-500">*</span></label>
+                <input type="number" step="0.01" min="0.01" name="amount" id="teAmount" required dir="ltr" class="mat-like-control">
+            </div>
+            <div>
+                <label class="mat-like-label">ملاحظة / بيان التحويل</label>
+                <input type="text" name="description" id="teDesc" placeholder="اختياري..." class="mat-like-control">
+            </div>
+            <div>
+                <label class="mat-like-label">سبب التعديل <span class="text-rose-500">*</span></label>
+                <input type="text" name="reason" id="teReason" required placeholder="اذكر سبب تعديل التحويل..." class="mat-like-control">
+            </div>
+            <div class="flex justify-end gap-2 pt-2">
+                <button type="button" onclick="document.getElementById('transferEditModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">إلغاء</button>
+                <button type="submit" class="px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold">حفظ تعديل التحويل</button>
+            </div>
+        </form>
+    </div>
+</div>
+{% endif %}
 
 <!-- Slide-out Filter Drawer (Contacts Style & Motion) -->
 <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
@@ -238,6 +442,8 @@
 
         {% include 'components/choice_multiselect.html' with component_id='vault_tx_vault' field_name='vault_id' label='الخزنة (اختيار متعدد)' options=vault_options selected_items=selected_vault_items selected_values=selected_vault_ids placeholder='كافة الخزن المتاحة...' %}
 
+        {% include 'components/choice_multiselect.html' with component_id='vault_tx_source' field_name='source_category' label='مصدر العملية (اختيار متعدد)' options=source_category_options selected_items=selected_source_category_items selected_values=selected_source_categories placeholder='كافة مصادر العمليات...' %}
+
         {% include 'components/choice_multiselect.html' with component_id='vault_tx_type' field_name='type' label='نوع الحركة (اختيار متعدد)' options=tx_type_options selected_items=selected_tx_type_items selected_values=selected_tx_types placeholder='كافة أنواع الحركات...' %}
 
         {% include 'components/date_range_filter.html' with active_preset=active_preset|default:'all_time' date_from=date_from date_to=date_to %}
@@ -248,4 +454,49 @@
         </div>
     </form>
 </aside>
+
+<script>
+function openVaultTxConfirmModal(actionUrl, title, warning, submitText, btnClass, requireReason) {
+    document.getElementById('vtxActForm').action = actionUrl;
+    document.getElementById('vtxActTitle').textContent = title;
+    document.getElementById('vtxActWarning').textContent = warning;
+    const btn = document.getElementById('vtxActSubmitBtn');
+    btn.textContent = submitText || 'تأكيد';
+    btn.className = 'px-4 py-2 rounded-xl text-white font-bold ' + (btnClass || 'bg-amber-600 hover:bg-amber-700');
+    const reasonEl = document.getElementById('vtxActReason');
+    reasonEl.value = '';
+    reasonEl.required = !!requireReason;
+    document.getElementById('vaultTxActionModal').classList.remove('hidden');
+}
+
+function openManualTxEditModal(actionUrl, label, vaultId, amount, desc, txDate) {
+    const modal = document.getElementById('manualTxEditModal');
+    if (!modal) return;
+    document.getElementById('mteTitle').textContent = 'تعديل حركة خزينة ' + label;
+    document.getElementById('mteForm').action = actionUrl;
+    document.getElementById('mteVault').value = vaultId;
+    document.getElementById('mteAmount').value = amount;
+    document.getElementById('mteDesc').value = desc || '';
+    document.getElementById('mteDate').value = txDate || '';
+    const refEl = document.getElementById('mteRef');
+    if (refEl) refEl.value = '';
+    const notesEl = document.getElementById('mteNotes');
+    if (notesEl) notesEl.value = '';
+    document.getElementById('mteReason').value = '';
+    modal.classList.remove('hidden');
+}
+
+function openTransferEditModal(actionUrl, label, srcId, dstId, amount, desc) {
+    const modal = document.getElementById('transferEditModal');
+    if (!modal) return;
+    document.getElementById('teTitle').textContent = 'تعديل التحويل النقدي ' + label;
+    document.getElementById('teForm').action = actionUrl;
+    document.getElementById('teSrcVault').value = srcId;
+    document.getElementById('teDstVault').value = dstId;
+    document.getElementById('teAmount').value = amount;
+    document.getElementById('teDesc').value = '';
+    document.getElementById('teReason').value = '';
+    modal.classList.remove('hidden');
+}
+</script>
 {% endblock %}

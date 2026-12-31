@@ -26,7 +26,7 @@ Domain Mutation (Sales / Purchases / Treasury / Inventory / Activities / Contact
 
 | Layer | Current Status | Where It Lives |
 |---|---|---|
-| Arabic message formatting (117 events across 12 modules) & `route_key` routing | **Implemented & Tested** | `notifications/formatters.py`, `hooks.py`, `signals.py` |
+| Arabic message formatting (119 events across 12 modules) & `route_key` routing | **Implemented & Tested** | `notifications/formatters.py`, `hooks.py`, `signals.py` |
 | Persistent inbox, 4-layer DataScope/RBAC, `/api/v1/notifications/*` | **Implemented & Tested** | `notifications/models.py`, `services.py`, `views.py` |
 | Device registration, `device_uid` token rotation & logout unregister | **Implemented & Tested** | `notifications/views.py`, `accounts/views.py`, `static/js/notifications_client.js` |
 | FCM HTTP v1 backend sender & delivery diagnostics | **Implemented & Tested** (requires live Firebase credentials in server env) | `notifications/fcm_provider.py`, `notifications/channels.py` |
@@ -224,7 +224,7 @@ All keys inside `message.data` are strictly strings (FCM HTTP v1 requirement):
 
 ## 6. How Django Generates Notifications
 
-1. **Event Registry (`notifications/registry.py`):** Catalogs all **111 events across 12 modules** (`sales`, `purchases`, `treasury`, `inventory`, `activities`, `contacts`, `catalog`, `accounts`, `master_data`, `reports`, `notifications`, `hr` — including 34 `hr.*` events and `hr.adjustment_*` covering penalties, rewards, and `بدل` allowances) with `required_permission`, optional `approval_permission`, `default_severity`, and `default_delivery_mode`. All notification views and JSON APIs require `notifications:notifications/view`.
+1. **Event Registry (`notifications/registry.py`):** Catalogs all **119 events across 12 modules** (`sales`, `purchases`, `treasury`, `inventory`, `activities`, `contacts`, `catalog`, `accounts`, `master_data`, `reports`, `notifications`, `hr` — including `treasury.transaction_updated` and `hr.payroll_entry_adjusted`) with `required_permission`, optional `approval_permission`, `default_severity`, and `default_delivery_mode`. All notification views and JSON APIs require `notifications:notifications/view`.
 2. **Arabic Formatter (`notifications/formatters.py`):** `build_arabic_notification()` formats clear, contextual Arabic `title` + `body` (currency `ج.م`, localized statuses, actor name, document number, next action) and assigns a canonical `route_key`.
 3. **Emission Entry Points:**
    - `notifications/hooks.py` (`post_save` on `SecurityAuditLog`) for audited business actions.
@@ -402,3 +402,6 @@ Verify across all 3 states on both Android and iOS:
   - `hr.attendance_exception_submitted`, `hr.attendance_exception_approved`, and `hr.attendance_exception_rejected` route via `hr.attendance_exceptions` to `/hr/attendance/?show_exceptions=1` so the exceptions panel opens automatically showing `manager_reason`.
   - `hr.meeting_absent` routes via `hr.meeting_detail` using `MeetingAttendance.meeting_id` directly to `/hr/meetings/<meeting_id>/`.
   - `accountant` is included in `default_roles` for `hr.meeting_scheduled`, `hr.meeting_updated`, `hr.meeting_cancelled`, `hr.meeting_reminder`, and `hr.meeting_absent` (matching Accountant's `hr:meetings/list` & `hr:meetings/checkin` permissions), backed by additive data migration `notifications.0013_enable_accountant_meeting_notifications` which creates missing rules or enables untouched default-disabled rows without overwriting any customized `RoleNotificationRule` records on existing production databases.
+- **Unified Treasury Transaction & Posted Payroll Edit Events (`notifications.0014` — 119 Events across 12 Modules):**
+  - `treasury.transaction_updated` (mapped from `VAULT_TRANSACTION_UPDATED` and `VAULT_TRANSFER_UPDATED`, plus `VAULT_TRANSFER_REVERSED` mapped to `treasury.transaction_reversed`; route `treasury.vault_transactions`, default roles `superadmin`, `accountant`, `manager`).
+  - `hr.payroll_entry_adjusted` (emitted by `PayrollService.update_posted_payroll_entry`; route `hr.payroll_detail`, default roles `superadmin`, `accountant`, `manager`). Delegated reversals/deletions via `VaultTransactionOrchestrator` reuse the owning service's existing notifications without duplication.

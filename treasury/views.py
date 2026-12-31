@@ -1259,7 +1259,11 @@ def vault_detail(request, pk):
         and can_user_access_object(request.user, vault, 'settle')
     )
 
-    recent_transactions = tx_qs[:20]
+    recent_transactions = list(tx_qs[:20])
+    from treasury.transaction_orchestrator import VaultTransactionOrchestrator
+    recent_meta = VaultTransactionOrchestrator.resolve_batch(recent_transactions, request.user)
+    for tx_item in recent_transactions:
+        tx_item.orch = recent_meta.get(tx_item.id, {})
 
     context = {
         'vault': vault,
@@ -1277,19 +1281,32 @@ def vault_detail(request, pk):
 @require_permission(['treasury:transactions/list', 'treasury:vaults/view'])
 def vault_transactions_list(request):
     """
-    Historical Vault Transactions with Dedicated Scoped Statistics Cards.
+    Historical Vault Transactions with Dedicated Scoped Statistics Cards
+    and Unified Orchestrated Management Actions.
     """
     from master_data.date_filter_utils import resolve_date_range
     from master_data.filter_utils import parse_multi_int, parse_multi_str
+    from treasury.transaction_orchestrator import (
+        SOURCE_CATEGORY_CHOICES,
+        VaultTransactionOrchestrator,
+        apply_source_category_filter,
+    )
+
     raw_vault_ids = parse_multi_int(request.GET, 'vault_id', 'vault')
     vault_id = str(raw_vault_ids[0]) if len(raw_vault_ids) == 1 else ''
     type_labels_map = {'inflow': 'إيداع', 'outflow': 'صرف', 'settlement': 'تسوية رصيد'}
     selected_tx_types = [t for t in parse_multi_str(request.GET, 'type') if t in type_labels_map]
     tx_type = selected_tx_types[0] if len(selected_tx_types) == 1 else ''
+    source_cat_map = dict(SOURCE_CATEGORY_CHOICES)
+    selected_source_categories = [
+        c for c in parse_multi_str(request.GET, 'source_category') if c in source_cat_map
+    ]
     parsed_from, parsed_to, active_preset, date_from, date_to = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
 
-    qs = VaultTransaction.objects.select_related('vault', 'created_by', 'reversal_transaction').order_by('-created_at')
+    qs = VaultTransaction.objects.select_related(
+        'vault', 'created_by', 'reversed_by', 'reversal_transaction', 'paired_transaction'
+    ).order_by('-created_at', '-id')
     qs = get_scoped_queryset(qs, request.user, 'vaulttransaction')
     scoped_vaults_qs = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury')
 
@@ -1312,6 +1329,11 @@ def vault_transactions_list(request):
         qs = qs.filter(transaction_type__in=selected_tx_types)
         for tt in selected_tx_types:
             active_filters.append({'label': 'نوع الحركة', 'value': type_labels_map[tt], 'param': 'type', 'remove_value': tt})
+
+    if selected_source_categories:
+        qs = apply_source_category_filter(qs, selected_source_categories)
+        for sc in selected_source_categories:
+            active_filters.append({'label': 'المصدر', 'value': source_cat_map[sc], 'param': 'source_category', 'remove_value': sc})
 
     if parsed_from:
         qs = qs.filter(created_at__date__gte=parsed_from)
@@ -1344,22 +1366,33 @@ def vault_transactions_list(request):
         selected_id=vault_id,
         limit=100,
     )
+    manageable_vaults = list(
+        ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage').order_by('name')
+    )
     can_reverse = has_perm_or_admin(request.user, 'treasury:transactions/reverse')
     can_settle_vault = has_explicit_role_permission(request.user, TreasuryService.VAULT_SETTLE_PERM)
     can_create_tx = has_perm_or_admin(request.user, 'treasury:transactions/create')
+    can_edit_tx = has_perm_or_admin(request.user, 'treasury:transactions/edit')
     can_transfer = has_perm_or_admin(request.user, 'treasury:vaults/transfer')
 
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
+    page_txs = list(page_obj.object_list)
+    meta_map = VaultTransactionOrchestrator.resolve_batch(page_txs, request.user)
+    for tx_item in page_txs:
+        tx_item.orch = meta_map.get(tx_item.id, {})
 
     vault_options = [{'value': str(v.id), 'label': v.name} for v in scoped_vaults_qs]
     tx_type_options = [{'value': k, 'label': v} for k, v in type_labels_map.items()]
     selected_tx_type_items = [o for o in tx_type_options if o['value'] in selected_tx_types]
+    source_category_options = [{'value': k, 'label': v} for k, v in SOURCE_CATEGORY_CHOICES]
+    selected_source_category_items = [o for o in source_category_options if o['value'] in selected_source_categories]
 
     context = {
-        'transactions': page_obj.object_list,
+        'transactions': page_txs,
         'page_obj': page_obj,
         'paginator': paginator,
         'vaults': vaults,
+        'manageable_vaults': manageable_vaults,
         'vault_options': vault_options,
         'selected_vault_id': vault_id,
         'selected_vault_ids': [str(x) for x in selected_vault_ids],
@@ -1368,6 +1401,9 @@ def vault_transactions_list(request):
         'tx_type_options': tx_type_options,
         'selected_tx_types': selected_tx_types,
         'selected_tx_type_items': selected_tx_type_items,
+        'source_category_options': source_category_options,
+        'selected_source_categories': selected_source_categories,
+        'selected_source_category_items': selected_source_category_items,
         'active_preset': active_preset,
         'selected_date_from': date_from,
         'selected_date_to': date_to,
@@ -1381,6 +1417,7 @@ def vault_transactions_list(request):
         'can_reverse': can_reverse,
         'can_settle_vault': can_settle_vault,
         'can_create_tx': can_create_tx,
+        'can_edit_tx': can_edit_tx,
         'can_transfer': can_transfer,
     }
     return render(request, 'treasury/vault_transactions_list.html', context)
@@ -1391,12 +1428,23 @@ def vault_transactions_export(request):
     """Export filtered and scoped vault transactions to Excel."""
     from master_data.date_filter_utils import resolve_date_range
     from master_data.filter_utils import parse_multi_int, parse_multi_str
+    from treasury.transaction_orchestrator import (
+        CATEGORY_META,
+        SOURCE_CATEGORY_CHOICES,
+        apply_source_category_filter,
+        classify_reference_type,
+    )
+
     raw_vault_ids = parse_multi_int(request.GET, 'vault_id', 'vault')
     selected_tx_types = [t for t in parse_multi_str(request.GET, 'type') if t in ('inflow', 'outflow', 'settlement')]
+    source_cat_map = dict(SOURCE_CATEGORY_CHOICES)
+    selected_source_categories = [
+        c for c in parse_multi_str(request.GET, 'source_category') if c in source_cat_map
+    ]
     parsed_from, parsed_to, _, _, _ = resolve_date_range(request, default_preset='all_time')
     search = request.GET.get('search', '').strip()
 
-    qs = VaultTransaction.objects.select_related('vault', 'created_by', 'reversal_transaction').order_by('-created_at')
+    qs = VaultTransaction.objects.select_related('vault', 'created_by', 'reversal_transaction').order_by('-created_at', '-id')
     qs = get_scoped_queryset(qs, request.user, 'vaulttransaction')
     if raw_vault_ids:
         auth_v_ids = list(
@@ -1407,6 +1455,8 @@ def vault_transactions_export(request):
         qs = qs.filter(vault_id__in=auth_v_ids) if auth_v_ids else qs.none()
     if selected_tx_types:
         qs = qs.filter(transaction_type__in=selected_tx_types)
+    if selected_source_categories:
+        qs = apply_source_category_filter(qs, selected_source_categories)
     if parsed_from:
         qs = qs.filter(created_at__date__gte=parsed_from)
     if parsed_to:
@@ -1422,11 +1472,13 @@ def vault_transactions_export(request):
     columns = [
         {'header': 'التاريخ والوقت', 'key': lambda t: t.created_at.strftime('%Y-%m-%d %H:%M') if t.created_at else '', 'width': 20, 'align': 'center'},
         {'header': 'الخزنة', 'key': lambda t: t.vault.name if t.vault else '', 'width': 24, 'align': 'right'},
+        {'header': 'المصدر', 'key': lambda t: CATEGORY_META.get(classify_reference_type(t.reference_type), ('أخرى', ''))[0], 'width': 18, 'align': 'center'},
         {'header': 'نوع الحركة', 'key': lambda t: tx_type_export_map.get(t.transaction_type, t.transaction_type), 'width': 22, 'align': 'center'},
         {'header': 'المبلغ (ج.م)', 'key': lambda t: float(t.amount or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'الرصيد قبل التسوية', 'key': lambda t: float(t.previous_balance) if t.previous_balance is not None else '', 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'الرصيد بعد الحركة', 'key': lambda t: float(t.running_balance or 0), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'البيان', 'key': lambda t: t.description or '', 'width': 36, 'align': 'right'},
+        {'header': 'الحالة', 'key': lambda t: 'معكوسة' if t.is_reversed else 'مقيدة', 'width': 12, 'align': 'center'},
         {'header': 'المسئول', 'key': lambda t: (t.created_by.name or t.created_by.username) if t.created_by else '', 'width': 22, 'align': 'right'},
     ]
     return export_to_excel_response(
@@ -1492,33 +1544,177 @@ def vault_transfer(request):
     return render(request, 'treasury/vault_transfer.html', context)
 
 
-@require_permission('treasury:transactions/reverse')
+@require_permission([
+    'treasury:transactions/reverse',
+    'treasury:payments/reverse',
+    'sales:collections/delete',
+    'accounting:expenses/reverse',
+    'accounting:journals/reverse',
+    'hr:payroll/reverse',
+])
 def vault_transaction_reverse(request, pk):
     """
-    Reverse an eligible vault transaction using financial reversal entry.
+    Unified orchestrated reversal endpoint for `/treasury/vault-transactions/<pk>/reverse/`.
+    Delegates each transaction strictly to its authoritative owning service while enforcing
+    exact owning-module permissions and object-level DataScope.
     """
     if request.method != 'POST':
         return JsonResponse({'error': 'MethodNotAllowed', 'detail': 'يجب استخدام طلب POST.'}, status=405)
 
-    tx = get_object_or_404(VaultTransaction.objects.select_related('vault'), pk=pk)
-    if tx.transaction_type == 'settlement':
-        if not has_explicit_role_permission(request.user, TreasuryService.VAULT_SETTLE_PERM):
-            return render_forbidden_response(request, "عكس تسوية تصفير رصيد الخزنة يتطلب صلاحية تصفير رصيد الخزنة.")
-        if not can_user_access_object(request.user, tx.vault, 'settle'):
-            return render_forbidden_response(request, "لا يمكنك عكس تسوية خزنة خارج نطاق صلاحياتك.")
-    elif not can_user_access_object(request.user, tx.vault, 'withdraw'):
-        return render_forbidden_response(request, "لا يمكنك إجراء عكس لحركة خزنة خارج نطاق صلاحياتك.")
+    scoped_txs = get_scoped_queryset(
+        VaultTransaction.objects.select_related('vault'),
+        request.user,
+        'vaulttransaction',
+        'view',
+    )
+    tx = get_object_or_404(scoped_txs, pk=pk)
+    reason = request.POST.get('reason', '').strip()
 
-    reason = request.POST.get('reason', '').strip() or 'عكس حركة خاطئة من قبل الإدارة'
+    from django.core.exceptions import PermissionDenied as _PermDenied
+    from treasury.transaction_orchestrator import VaultTransactionOrchestrator
 
     try:
-        reversal = TreasuryService.reverse_vault_transaction(tx_id=tx.id, user=request.user, reason=reason)
-        messages.success(request, f"تم عكس الحركة #{tx.id} بنجاح بحركة تسوية عكسية #{reversal.id}.")
+        res = VaultTransactionOrchestrator.reverse_transaction(
+            tx, request.user, reason=reason, request=request
+        )
+        messages.success(request, res['message'])
         if request.headers.get('x-requested-with') == 'XMLHttpRequest':
-            return JsonResponse({'success': True, 'reversal_id': reversal.id})
+            return JsonResponse({'success': True, 'reversal_id': res.get('reversal_id'), 'message': res['message']})
         return redirect('vault_transactions_list')
+    except _PermDenied as exc:
+        msg = str(exc) or "ليس لديك صلاحية تنفيذ هذا الإجراء."
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+            return JsonResponse({'error': 'PermissionDenied', 'detail': msg}, status=403)
+        return render_forbidden_response(request, msg)
     except (ValidationError, Exception) as e:
-        msg = str(e.message if hasattr(e, 'message') else e)
+        msg = ' '.join(e.messages) if hasattr(e, 'messages') else str(e)
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+            return JsonResponse({'error': 'ValidationError', 'detail': msg}, status=400)
+        messages.error(request, msg)
+        return redirect('vault_transactions_list')
+
+
+@require_permission(['treasury:transactions/edit', 'treasury:vaults/transfer'])
+def vault_transaction_edit(request, pk):
+    """
+    POST-only endpoint for editing standalone manual VaultTransactions (`deposit`,
+    `withdrawal`, `manual_entry`) or paired internal vault transfers (`vault_transfer_out`,
+    `vault_transfer_in`) via immutable reverse-and-repost.
+    """
+    if request.method != 'POST':
+        return JsonResponse({'error': 'MethodNotAllowed', 'detail': 'يجب استخدام طلب POST.'}, status=405)
+
+    scoped_txs = get_scoped_queryset(
+        VaultTransaction.objects.select_related('vault'),
+        request.user,
+        'vaulttransaction',
+        'view',
+    )
+    tx = get_object_or_404(scoped_txs, pk=pk)
+    reason = request.POST.get('reason', '').strip()
+
+    from django.core.exceptions import PermissionDenied as _PermDenied
+    from treasury.transaction_orchestrator import classify_reference_type
+
+    cat = classify_reference_type(tx.reference_type)
+    try:
+        if cat == 'transfer':
+            if not (
+                has_perm_or_admin(request.user, 'treasury:vaults/transfer')
+                and has_perm_or_admin(request.user, 'treasury:transactions/edit')
+            ):
+                raise _PermDenied("تعديل التحويل بين الخزن يتطلب صلاحيتي التحويل بين الخزن وتعديل حركات الخزينة.")
+            new_out, new_in = TreasuryService.update_vault_transfer(
+                tx_id=tx.id,
+                user=request.user,
+                source_vault=request.POST.get('source_vault') or None,
+                destination_vault=request.POST.get('destination_vault') or None,
+                amount=request.POST.get('amount'),
+                description=request.POST.get('description', ''),
+                reason=reason,
+                request=request,
+            )
+            msg = f"تم تعديل التحويل النقدي بنجاح (الحركتان الجديدتان #{new_out.id} و #{new_in.id})."
+            messages.success(request, msg)
+            if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+                return JsonResponse({'success': True, 'new_tx_id': new_out.id, 'message': msg})
+            return redirect('vault_transactions_list')
+
+        if cat == 'manual' and tx.reference_type in TreasuryService.STANDALONE_EDITABLE_REFERENCE_TYPES:
+            if not has_perm_or_admin(request.user, 'treasury:transactions/edit'):
+                raise _PermDenied("ليس لديك صلاحية تعديل حركات الخزينة.")
+            new_tx = TreasuryService.update_manual_vault_transaction(
+                tx_id=tx.id,
+                user=request.user,
+                amount=request.POST.get('amount'),
+                vault=request.POST.get('vault_id') or None,
+                description=request.POST.get('description'),
+                transaction_date=request.POST.get('transaction_date') or None,
+                reference_number=request.POST.get('reference_number') or None,
+                notes=request.POST.get('notes') or None,
+                reason=reason,
+                request=request,
+            )
+            msg = f"تم تعديل الحركة النقدية #{tx.id} بنجاح بالحركة البديلة #{new_tx.id}."
+            messages.success(request, msg)
+            if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+                return JsonResponse({'success': True, 'new_tx_id': new_tx.id, 'message': msg})
+            return redirect('vault_transactions_list')
+
+        raise ValidationError("لا يمكن تعديل هذا النوع من الحركات مباشرة؛ يرجى التعديل من خلال السند الأصلي المرتبط.")
+    except _PermDenied as exc:
+        msg = str(exc) or "ليس لديك صلاحية تعديل هذه الحركة."
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+            return JsonResponse({'error': 'PermissionDenied', 'detail': msg}, status=403)
+        return render_forbidden_response(request, msg)
+    except (ValidationError, Exception) as e:
+        msg = ' '.join(e.messages) if hasattr(e, 'messages') else str(e)
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+            return JsonResponse({'error': 'ValidationError', 'detail': msg}, status=400)
+        messages.error(request, msg)
+        return redirect('vault_transactions_list')
+
+
+@require_permission([
+    'accounting:expenses/delete',
+    'hr:advances/delete',
+    'sales:collections/delete',
+])
+def vault_transaction_delete(request, pk):
+    """
+    POST-only delegated deletion endpoint for owning business domains that support
+    financially safe deletion while preserving immutable VaultTransaction records.
+    """
+    if request.method != 'POST':
+        return JsonResponse({'error': 'MethodNotAllowed', 'detail': 'يجب استخدام طلب POST.'}, status=405)
+
+    scoped_txs = get_scoped_queryset(
+        VaultTransaction.objects.select_related('vault'),
+        request.user,
+        'vaulttransaction',
+        'view',
+    )
+    tx = get_object_or_404(scoped_txs, pk=pk)
+    reason = request.POST.get('reason', '').strip()
+
+    from django.core.exceptions import PermissionDenied as _PermDenied
+    from treasury.transaction_orchestrator import VaultTransactionOrchestrator
+
+    try:
+        res = VaultTransactionOrchestrator.delete_linked_record(
+            tx, request.user, reason=reason, request=request
+        )
+        messages.success(request, res['message'])
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+            return JsonResponse({'success': True, 'message': res['message']})
+        return redirect('vault_transactions_list')
+    except _PermDenied as exc:
+        msg = str(exc) or "ليس لديك صلاحية حذف السند المرتبط."
+        if request.headers.get('x-requested-with') == 'XMLHttpRequest':
+            return JsonResponse({'error': 'PermissionDenied', 'detail': msg}, status=403)
+        return render_forbidden_response(request, msg)
+    except (ValidationError, Exception) as e:
+        msg = ' '.join(e.messages) if hasattr(e, 'messages') else str(e)
         if request.headers.get('x-requested-with') == 'XMLHttpRequest':
             return JsonResponse({'error': 'ValidationError', 'detail': msg}, status=400)
         messages.error(request, msg)

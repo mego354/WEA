@@ -2497,6 +2497,29 @@ class CollectionService:
             description=f"عكس سند تحصيل #{collection.serial_num} ({collection.customer.name}) - {clean_reason}"[:255],
             created_by=user,
         )
+        # Synchronize reversal status on original & adjustment VaultTransactions for this collection
+        orig_vtxs = list(
+            VaultTransaction.objects.select_for_update()
+            .filter(
+                reference_id=collection.serial_num,
+                reference_type__in=('customer_collection', 'collection_adjustment'),
+                is_reversed=False,
+            )
+            .order_by('id')
+        )
+        primary_linked = False
+        for orig_vtx in orig_vtxs:
+            orig_vtx.is_reversed = True
+            orig_vtx.reversed_by = user
+            upd_fields = ['is_reversed', 'reversed_by']
+            if not primary_linked and orig_vtx.reference_type == 'customer_collection':
+                orig_vtx.reversal_transaction = rev_vault_tx
+                upd_fields.append('reversal_transaction')
+                primary_linked = True
+            orig_vtx.save(update_fields=upd_fields)
+        if not primary_linked and orig_vtxs:
+            orig_vtxs[0].reversal_transaction = rev_vault_tx
+            orig_vtxs[0].save(update_fields=['reversal_transaction'])
 
         # 2. Reverse CustomerAccount balance & post reversing CustomerTransaction
         new_balance = account.current_balance + collection.amount
@@ -2525,7 +2548,13 @@ class CollectionService:
         CustomerAccountService.sync_account_due_balances(account)
 
         from accounting.erp_integration import ERPAccountingBridge
-        ERPAccountingBridge.reverse_source_journals('collection', collection.pk, user, reason=clean_reason)
+        from accounting.posting_service import AccountingPostingService
+        open_rev_date = AccountingPostingService.resolve_open_posting_date(
+            max(timezone.localdate(), collection.collection_date)
+        )
+        ERPAccountingBridge.reverse_source_journals(
+            'collection', collection.pk, user, reason=clean_reason, reversal_date=open_rev_date
+        )
 
         audit_code = 'COLLECTION_DELETED' if action_label == 'delete' else 'COLLECTION_REVERSED'
         action_verb = 'حذف وعكس' if action_label == 'delete' else 'عكس'

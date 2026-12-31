@@ -193,6 +193,7 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     'treasury.vault_transfer': 'treasury.vault_detail',
     'treasury.vault_deposit_withdraw': 'treasury.vault_detail',
     'treasury.transaction_reversed': 'treasury.vault_transactions',
+    'treasury.transaction_updated': 'treasury.vault_transactions',
     'treasury.vendor_balance_zeroed': 'treasury.vendor_transactions',
     'treasury.vault_balance_settled': 'treasury.vault_detail',
     # Inventory (6)
@@ -281,6 +282,7 @@ EVENT_DEFAULT_ROUTE_KEY: Dict[str, str] = {
     'hr.payroll_approved': 'hr.payroll_detail',
     'hr.payroll_reversed': 'hr.payroll_detail',
     'hr.payroll_deleted': 'hr.payroll_list',
+    'hr.payroll_entry_adjusted': 'hr.payroll_detail',
     'hr.disbursement_reversed': 'hr.payroll_detail',
     'hr.payroll_paid': 'hr.my_profile',
     # Accounting (4)

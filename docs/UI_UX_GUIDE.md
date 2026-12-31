@@ -203,3 +203,16 @@ This document outlines the user interface specifications, front-end architecture
   - **Modal Layering & XSS Safety**: `#visit-answers-modal` uses `z-[70]` (above `z-50` start modals, below `z-[120]` confirmation modal), renders all dynamic Q&A via DOM `createElement` + `textContent` (zero raw HTML interpolation), displays `لا توجد إجابات مسجلة في استبيان هذه الزيارة.` when empty, and intercepts `Escape` in capture phase so closing the Q&A modal never closes the underlying start modal or wipes GPS coordinates.
 - **Collection Statement PDF Modal (`#collectionPdfModal` in `templates/components/pdf_export_modal.html`)**: Reused by both `/sales/collections/` toolbar (`طباعة PDF`, preserving full active `window.location.search` filters) and each row's `more_vert` action menu (`طباعة بيان التحصيل PDF`) with Simplified/Detailed toggle, optional customer-balance toggle (only when `sales:customers/accounting` is granted), and Preview/Download controls.
 - **Unified HTML Print Header (`templates/components/print_document_header.html`)**: Standardized A4 `12mm` print header with `company_logo_url`, legal registration metadata, document badge, and footer bar reused across `sales_order_print.html` and `payroll_payslip.html`.
+
+---
+
+## Unified Treasury Transactions Hub & HR Payroll Remaining / Posted Editing UX
+
+- **Treasury Vault Transactions (`/treasury/vault-transactions/` & `/treasury/vaults/<pk>/`)**:
+  - Adds a `المصدر / المرجع` column showing color-coded source category badges and permission-safe parent links (`عرض الأصل`), plus a `source_category` multi-select filter in the filter drawer (with hidden multi-value preservation on the top search form and Excel export parity).
+  - Replaces the unconditional Reverse button with the shared viewport-safe `more_vert` row action menu (`openRowActionMenu`), exposing only authorized & financially valid actions (`عرض الأصل`, `تعديل`, `عكس العملية`, `حذف السند`, `المرفقات`).
+  - Reason-capturing `#vaultTxActionModal` renders exact Arabic financial-impact warnings before executing any reversal or delegated deletion; `#manualTxEditModal` and `#transferEditModal` handle standalone manual and paired transfer edits via reverse-and-repost.
+- **HR Payroll Listing & Detail (`/hr/payroll/`, `/hr/payroll/<ID>/`, `employee_detail.html`)**:
+  - `/hr/payroll/` displays 4 responsive top KPI cards (`عدد الكشوف`, `إجمالي صافي الرواتب`, `إجمالي المنصرف`, `إجمالي المتبقي للصرف` with explicit `معتمد مستحق` vs `مسودات` breakdown) aggregated over the full filtered, scoped queryset plus a `المتبقي` table column.
+  - `/hr/payroll/<ID>/` displays 5 responsive top KPI cards (adding `إجمالي المنصرف` and `إجمالي المتبقي للصرف`), adds `المتبقي` right after `المصروف`, keeps `<title>` clean (single `#payrollDeleteModal`), and enables the `تعديل` button on eligible posted/paid rows (`hr:payroll/edit_posted`).
+  - Reuses the single `#payrollEditModal` for both draft and posted/paid rows: in posted mode it surfaces live `صافي المستحق`, `المنصرف سابقاً`, `المتبقي قبل/بعد التعديل`, mandatory `سبب التعديل`, and an inline rose overpayment warning with a Payslip link whenever live `new_net < paid_amount`. `employee_detail.html` (`?tab=financials`) displays `المنصرف` and `المتبقي` on both desktop tables and mobile cards.

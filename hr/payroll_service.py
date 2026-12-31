@@ -1635,6 +1635,130 @@ class EmployeeAdvanceService:
 
 
 class PayrollService:
+    @staticmethod
+    def _remaining_entry_expr():
+        """Cross-DB (MySQL & SQLite) SQL expression for entry-level max(0, net_salary - paid_amount)."""
+        from django.db.models import Case, DecimalField, F, Value, When
+        return Case(
+            When(net_salary__gt=F('paid_amount'), then=F('net_salary') - F('paid_amount')),
+            default=Value(Decimal('0.00')),
+            output_field=DecimalField(max_digits=14, decimal_places=2),
+        )
+
+    @classmethod
+    def compute_runs_financial_summary(cls, runs_qs, user) -> dict:
+        """
+        Authoritative set-based financial summary over the ENTIRE filtered, scoped
+        PayrollRun queryset (never limited to current pagination page):
+        - Excludes `status='reversed'` runs from payable financial totals (0.00 remaining).
+        - Includes `draft`, `submitted`, `approved`, `partially_paid`, and `paid` runs
+          in `total_remaining`, with explicit `approved_remaining` vs `draft_remaining`
+          breakdown (Decision 3).
+        - Aggregates per-entry max(0, net_salary - paid_amount) within `payrollentry`
+          view DataScope so an overpaid/unbalanced entry can never mask another row.
+        """
+        from django.db.models import Count
+        from accounts.permissions import get_scoped_queryset
+
+        zero = Decimal('0.00')
+        run_counts = runs_qs.aggregate(
+            total_runs=Count('id'),
+            reversed_runs=Count('id', filter=Q(status='reversed')),
+        )
+        total_runs = run_counts['total_runs'] or 0
+        reversed_runs = run_counts['reversed_runs'] or 0
+        active_runs = max(0, total_runs - reversed_runs)
+
+        active_run_ids_sq = runs_qs.exclude(status='reversed').values('id')
+        scoped_entries = get_scoped_queryset(
+            PayrollEntry.objects.filter(payroll_run_id__in=active_run_ids_sq),
+            user, 'payrollentry', 'view',
+        )
+        rem_expr = cls._remaining_entry_expr()
+        agg = scoped_entries.aggregate(
+            total_gross=Sum('gross_earnings'),
+            total_deductions=Sum('total_deductions'),
+            total_net=Sum('net_salary'),
+            total_paid=Sum('paid_amount'),
+            total_remaining=Sum(rem_expr),
+            approved_remaining=Sum(rem_expr, filter=Q(payroll_run__status__in=('approved', 'partially_paid'))),
+            draft_remaining=Sum(rem_expr, filter=Q(payroll_run__status__in=('draft', 'submitted'))),
+        )
+        return {
+            'total_runs': total_runs,
+            'active_runs': active_runs,
+            'reversed_runs': reversed_runs,
+            'total_gross': _q2(agg['total_gross'] or zero),
+            'total_deductions': _q2(agg['total_deductions'] or zero),
+            'total_net': _q2(agg['total_net'] or zero),
+            'total_paid': _q2(agg['total_paid'] or zero),
+            'total_remaining': _q2(agg['total_remaining'] or zero),
+            'approved_remaining': _q2(agg['approved_remaining'] or zero),
+            'draft_remaining': _q2(agg['draft_remaining'] or zero),
+        }
+
+    @classmethod
+    def hydrate_runs_remaining(cls, runs_list, user, *, is_full_hr_view: bool = False):
+        """
+        Attaches authoritative scoped `_remaining_amount` (and scoped gross/deductions/net/paid
+        for partial-scope viewers) onto each PayrollRun in `runs_list` in 1 SQL query.
+        Reversed runs always receive `_remaining_amount = 0.00`.
+        """
+        if not runs_list:
+            return
+        from accounts.permissions import get_scoped_queryset
+        zero = Decimal('0.00')
+        run_ids = [r.pk for r in runs_list]
+        rem_expr = cls._remaining_entry_expr()
+        scoped_sums = (
+            get_scoped_queryset(
+                PayrollEntry.objects.filter(payroll_run_id__in=run_ids),
+                user, 'payrollentry', 'view',
+            )
+            .values('payroll_run_id')
+            .annotate(
+                s_gross=Sum('gross_earnings'),
+                s_ded=Sum('total_deductions'),
+                s_net=Sum('net_salary'),
+                s_paid=Sum('paid_amount'),
+                s_rem=Sum(rem_expr),
+            )
+        )
+        sums_map = {row['payroll_run_id']: row for row in scoped_sums}
+        for r in runs_list:
+            sm = sums_map.get(r.pk) or {}
+            if not is_full_hr_view:
+                r.total_gross = _q2(sm.get('s_gross') or zero)
+                r.total_deductions = _q2(sm.get('s_ded') or zero)
+                r.total_net = _q2(sm.get('s_net') or zero)
+                r.total_paid = _q2(sm.get('s_paid') or zero)
+            if r.status == 'reversed':
+                r._remaining_amount = zero
+            else:
+                r._remaining_amount = _q2(sm.get('s_rem') or zero)
+
+    @classmethod
+    def _recompute_run_status(cls, run: PayrollRun):
+        """
+        Derives PayrollRun.status from per-entry completion (never solely from aggregate
+        total_paid >= total_net) for active posted runs (`approved`, `partially_paid`, `paid`).
+        """
+        if run.status in ('draft', 'submitted', 'reversed'):
+            return run.status
+        from django.db.models import F
+        has_unpaid = run.entries.filter(net_salary__gt=F('paid_amount')).exists()
+        has_any_paid = run.entries.filter(paid_amount__gt=Decimal('0.00')).exists()
+        if not has_unpaid and (has_any_paid or (run.total_net or Decimal('0.00')) == Decimal('0.00')):
+            new_status = 'paid'
+        elif has_any_paid:
+            new_status = 'partially_paid'
+        else:
+            new_status = 'approved'
+        if run.status != new_status:
+            run.status = new_status
+            run.save(update_fields=['status', 'updated_at'])
+        return run.status
+
     @classmethod
     def _refresh_run_totals(cls, run: PayrollRun):
         agg = run.entries.aggregate(
@@ -2080,8 +2204,8 @@ class PayrollService:
     @transaction.atomic
     def update_payroll_entry(cls, entry: PayrollEntry, *, actor, request=None, **updates) -> PayrollEntry:
         entry = PayrollEntry.objects.select_for_update().select_related('payroll_run', 'employee').get(pk=entry.pk)
-        if entry.payroll_run.status != 'draft':
-            raise ValidationError("لا يمكن تعديل قسيمة راتب بعد اعتماد كشف المرتبات.")
+        if entry.payroll_run.status not in ('draft', 'submitted'):
+            raise ValidationError("لا يمكن تعديل قسيمة راتب بعد اعتماد كشف المرتبات عبر مسار المسودة؛ استخدم مسار تعديل القسائم المعتمدة.")
 
         prev_snapshot = {
             'basic_salary': str(entry.basic_salary),
@@ -2142,6 +2266,484 @@ class PayrollService:
             description=f"تعديل مسودة قسيمة راتب {entry.employee.full_name} في الكشف {entry.payroll_run.run_code}",
             request=request,
         )
+        return entry
+
+    @classmethod
+    @transaction.atomic
+    def update_posted_payroll_entry(
+        cls,
+        entry: PayrollEntry,
+        *,
+        actor,
+        reason: str = '',
+        allow_negative_vault_balance: bool = False,
+        request=None,
+        **updates,
+    ) -> PayrollEntry:
+        """
+        Safely edits an individual PayrollEntry inside a posted PayrollRun
+        (`approved`, `partially_paid`, or `paid`) regardless of entry payment_status
+        (`unpaid`, `partial`, or `paid`), while maintaining complete financial integrity:
+        - Enforces `hr:payroll/edit_posted` + `manage` DataScope on BOTH PayrollRun and PayrollEntry.
+        - Requires a mandatory non-empty Arabic `reason`.
+        - Canonical row-locking order: PayrollRun -> PayrollEntry -> Vault -> EmployeeAdvance/Installment.
+        - Decision 1 (Strict Overpayment Safeguard): strictly rejects `new_net < active_paid_amount`
+          with exact excess amount; never modifies or deletes historical PayrollDisbursements.
+        - Reconciles Column L (`collection_custody_deduction`) via immutable net-delta
+          `VaultTransaction(reference_type='payroll_custody_offset_adjustment')`.
+        - Reconciles Column M (`advance_deduction`) via FIFO allocation on increases and
+          entry-scoped LIFO rollback on decreases (never touching cash repayments or other runs).
+        - Decision 2 (Cross-Period Adjustments): posts balanced net-delta GL `JournalEntry`
+          on `AccountingPostingService.resolve_open_posting_date(run.period_end)`.
+        - Recalculates `entry.payment_status` and `run.status` from per-entry completion.
+        - Logs `PAYROLL_ENTRY_POSTED_UPDATED` and emits `hr.payroll_entry_adjusted`.
+        """
+        import uuid as _uuid
+
+        if not has_perm_or_admin(actor, 'hr:payroll/edit_posted'):
+            raise ValidationError("تعديل قسائم الرواتب المعتمدة والمصروفة يتطلب صلاحية (hr:payroll/edit_posted).")
+
+        clean_reason = (reason or '').strip()
+        if not clean_reason:
+            raise ValidationError("يجب كتابة سبب تعديل قسيمة الراتب المعتمدة للتوثيق المالي.")
+
+        # Canonical lock order: PayrollRun -> PayrollEntry
+        entry_ref = PayrollEntry.objects.only('id', 'payroll_run_id').get(pk=entry.pk)
+        run = PayrollRun.objects.select_for_update().get(pk=entry_ref.payroll_run_id)
+        entry = (
+            PayrollEntry.objects.select_for_update()
+            .select_related('payroll_run', 'employee', 'employee__user', 'custody_vault')
+            .get(pk=entry.pk)
+        )
+
+        if actor and not (can_user_access_object(actor, run, 'manage') and can_user_access_object(actor, entry, 'manage')):
+            raise ValidationError("قسيمة الراتب أو كشف المرتبات خارج نطاق الصلاحيات الخاص بك.")
+
+        if run.status == 'reversed':
+            raise ValidationError("لا يمكن تعديل قسيمة راتب داخل كشف مرتبات معكوس.")
+        if run.status not in ('approved', 'partially_paid', 'paid'):
+            raise ValidationError("حالة كشف المرتبات لا تدعم مسار تعديل القسائم المعتمدة.")
+
+        # Decision 2 pre-cutover protection: once an opening balance cutover JE is posted,
+        # block posted edits on payroll runs strictly preceding cutover_date.
+        from accounting.models import JournalEntry as _JE
+        _acc_cfg = AccountingPostingService.get_settings()
+        if (
+            _acc_cfg.cutover_date
+            and run.period_end
+            and run.period_end < _acc_cfg.cutover_date
+            and _JE.objects.filter(
+                source_type='opening_balance',
+                status='posted',
+                entry_date__gte=_acc_cfg.cutover_date,
+            ).exists()
+        ):
+            raise ValidationError(
+                f"لا يمكن تعديل قسيمة راتب من كشف تاريخي ({run.run_code}) يسبق تاريخ قطع الأرصدة الافتتاحية ({_acc_cfg.cutover_date})."
+            )
+
+        # Verify persisted paid_amount against authoritative active PayrollDisbursement records
+        active_paid = _q2(
+            entry.disbursements.filter(is_reversed=False).aggregate(t=Sum('amount'))['t'] or Decimal('0.00')
+        )
+        if entry.paid_amount != active_paid:
+            entry.paid_amount = active_paid
+
+        old_basic = _q2(entry.basic_salary)
+        old_allowances = _q2(entry.allowances)
+        old_overtime = _q2(entry.overtime)
+        old_incentives = _q2(entry.incentives_bonuses)
+        old_gross = _q2(entry.gross_earnings)
+        old_mobile = _q2(entry.mobile_deduction)
+        old_insurance = _q2(entry.insurance_deduction)
+        old_other_ded = _q2(entry.other_deductions)
+        old_custody = _q2(entry.collection_custody_deduction)
+        old_advance = _q2(entry.advance_deduction)
+        old_total_ded = _q2(entry.total_deductions)
+        old_net = _q2(entry.net_salary)
+        old_payment_status = entry.payment_status
+        old_run_status = run.status
+
+        prev_snapshot = {
+            'basic_salary': str(old_basic),
+            'allowances': str(old_allowances),
+            'overtime': str(old_overtime),
+            'incentives_bonuses': str(old_incentives),
+            'gross_earnings': str(old_gross),
+            'mobile_deduction': str(old_mobile),
+            'insurance_deduction': str(old_insurance),
+            'other_deductions': str(old_other_ded),
+            'collection_custody_deduction': str(old_custody),
+            'advance_deduction': str(old_advance),
+            'total_deductions': str(old_total_ded),
+            'net_salary': str(old_net),
+            'paid_amount': str(active_paid),
+            'payment_status': old_payment_status,
+            'run_status': old_run_status,
+            'notes': entry.notes or '',
+        }
+
+        editable_decimal_fields = {
+            'basic_salary', 'allowances', 'overtime', 'incentives_bonuses',
+            'mobile_deduction', 'insurance_deduction', 'other_deductions',
+            'collection_custody_deduction', 'advance_deduction',
+        }
+        for k, v in updates.items():
+            if k in editable_decimal_fields:
+                val = _q2(v)
+                if val < Decimal('0.00'):
+                    raise ValidationError("لا يمكن إدخال قيم سالبة في مكونات الراتب.")
+                setattr(entry, k, val)
+            elif k in ('payout_method', 'payout_reference', 'notes'):
+                setattr(entry, k, v)
+
+        # Keep manual/fixed breakdown fields in sync without altering applied adjustments/awards
+        if 'allowances' in updates:
+            auto_allowances = _q2(entry.allowance_adjustments_amount or Decimal('0.00'))
+            entry.fixed_allowances_amount = max(Decimal('0.00'), _q2(entry.allowances - auto_allowances))
+        if 'incentives_bonuses' in updates:
+            auto_bonuses = _q2((entry.rewards_amount or Decimal('0.00')) + (entry.target_incentives_amount or Decimal('0.00')))
+            entry.manual_bonuses_amount = max(Decimal('0.00'), _q2(entry.incentives_bonuses - auto_bonuses))
+        if 'other_deductions' in updates:
+            auto_ded = _q2((entry.penalties_amount or Decimal('0.00')) + (entry.absence_unpaid_deduction_amount or Decimal('0.00')))
+            entry.manual_deductions_amount = max(Decimal('0.00'), _q2(entry.other_deductions - auto_ded))
+        if 'advance_deduction' in updates and _q2(entry.advance_deduction) != old_advance:
+            entry.manual_advance_override = True
+
+        entry.recalculate_totals()
+        new_gross = _q2(entry.gross_earnings)
+        new_mobile = _q2(entry.mobile_deduction)
+        new_insurance = _q2(entry.insurance_deduction)
+        new_other_ded = _q2(entry.other_deductions)
+        new_custody = _q2(entry.collection_custody_deduction)
+        new_advance = _q2(entry.advance_deduction)
+        new_net = _q2(entry.net_salary)
+
+        if new_net < Decimal('0.00'):
+            raise ValidationError(f"صافي راتب الموظف ({entry.employee.full_name}) لا يمكن أن يكون سالباً.")
+
+        # Decision 1: Strict Overpayment Safeguard
+        if new_net < active_paid:
+            excess = _q2(active_paid - new_net)
+            raise ValidationError(
+                f"لا يمكن تخفيض صافي راتب الموظف ({entry.employee.full_name}) إلى ({new_net:,.2f} ج.م) "
+                f"لأنه أقل من المبلغ المصروف فعلياً ({active_paid:,.2f} ج.م) بفارق زيادة قدره ({excess:,.2f} ج.م). "
+                f"يرجى فتح قسيمة راتب الموظف وعكس سند الصرف الزائد أولاً ثم إعادة التعديل."
+            )
+
+        d_gross = _q2(new_gross - old_gross)
+        d_mobile = _q2(new_mobile - old_mobile)
+        d_insurance = _q2(new_insurance - old_insurance)
+        d_other_ded = _q2(new_other_ded - old_other_ded)
+        d_custody = _q2(new_custody - old_custody)
+        d_advance = _q2(new_advance - old_advance)
+        d_net = _q2(new_net - old_net)
+
+        has_financial_delta = any(
+            d != Decimal('0.00') for d in (d_gross, d_mobile, d_insurance, d_other_ded, d_custody, d_advance, d_net)
+        )
+
+        # Decision 2: Cross-period open posting date
+        post_date = AccountingPostingService.resolve_open_posting_date(run.period_end)
+        if has_financial_delta:
+            FiscalPeriodService.assert_period_open(post_date)
+
+        # 1. Column L (Collection Custody Offset) delta reconciliation
+        custody_adj_vtx = None
+        custody_overdraft_meta = {}
+        if d_custody != Decimal('0.00'):
+            vault = entry.custody_vault
+            if not vault and entry.employee.user_id:
+                vault = (
+                    Vault.objects.filter(assigned_user_id=entry.employee.user_id, is_rep_vault=True, is_active=True)
+                    .order_by('-current_balance', 'id')
+                    .first()
+                )
+            if not vault:
+                raise ValidationError(
+                    f"الموظف ({entry.employee.full_name}) ليس لديه خزنة عهدة تحصيلات مرتبطة لتسوية فرق العهدة ({d_custody:,.2f} ج.م)."
+                )
+            vault = Vault.objects.select_for_update().get(pk=vault.pk)
+            if not vault.is_active:
+                raise ValidationError(f"خزنة عهدة المندوب ({vault.name}) غير مفعلة.")
+            prev_v_bal = vault.current_balance
+            if d_custody > Decimal('0.00'):
+                vault_exceeded = _validate_hr_vault_balance(
+                    vault,
+                    d_custody,
+                    actor,
+                    allow_negative_vault_balance,
+                    f"رصيد عهدة المندوب ({vault.name}: {vault.current_balance:,.2f} ج.م) أقل من زيادة خصم العهدة ({d_custody:,.2f} ج.م).",
+                )
+                vault.current_balance = _q2(prev_v_bal - d_custody)
+                vault.save(update_fields=['current_balance'])
+                custody_adj_vtx = VaultTransaction.objects.create(
+                    vault=vault,
+                    transaction_type='outflow',
+                    previous_balance=prev_v_bal,
+                    amount=d_custody,
+                    running_balance=vault.current_balance,
+                    reference_type='payroll_custody_offset_adjustment',
+                    reference_id=entry.pk,
+                    description=(
+                        f"تعديل زيادة عهدة تحصيلات راتب {run.run_code} - {entry.employee.full_name}: {clean_reason}"
+                    )[:255],
+                    created_by=actor,
+                )
+                custody_overdraft_meta = _vault_overdraft_audit_meta(prev_v_bal, vault.current_balance, vault_exceeded)
+            else:
+                refund_amt = abs(d_custody)
+                vault.current_balance = _q2(prev_v_bal + refund_amt)
+                vault.save(update_fields=['current_balance'])
+                custody_adj_vtx = VaultTransaction.objects.create(
+                    vault=vault,
+                    transaction_type='inflow',
+                    previous_balance=prev_v_bal,
+                    amount=refund_amt,
+                    running_balance=vault.current_balance,
+                    reference_type='payroll_custody_offset_adjustment',
+                    reference_id=entry.pk,
+                    description=(
+                        f"تعديل تخفيض عهدة تحصيلات راتب {run.run_code} - {entry.employee.full_name}: {clean_reason}"
+                    )[:255],
+                    created_by=actor,
+                )
+            entry.custody_vault = vault
+
+        # 2. Column M (Employee Advance Deduction) delta reconciliation
+        d_payroll_only_adv = Decimal('0.00')
+        d_vault_adv = Decimal('0.00')
+        advance_changes = []
+        if d_advance > Decimal('0.00'):
+            rem_add = d_advance
+            open_advs = list(
+                EmployeeAdvance.objects.select_for_update()
+                .filter(employee=entry.employee)
+                .filter(
+                    Q(payout_mode='vault_disbursement', status__in=('disbursed', 'partially_repaid'))
+                    | Q(payout_mode='payroll_only', status__in=('approved', 'partially_repaid'))
+                )
+                .order_by('advance_date', 'id')
+            )
+            total_open_adv = sum((a.remaining_amount for a in open_advs), Decimal('0.00'))
+            if rem_add > total_open_adv:
+                raise ValidationError(
+                    f"زيادة استقطاع السلف ({rem_add:,.2f} ج.م) للموظف ({entry.employee.full_name}) "
+                    f"تتجاوز رصيد السلف المفتوحة المتاح ({total_open_adv:,.2f} ج.م)."
+                )
+            for adv in open_advs:
+                if rem_add <= Decimal('0.00'):
+                    break
+                apply_amt = min(adv.remaining_amount, rem_add)
+                if adv.payout_mode == 'payroll_only':
+                    d_payroll_only_adv = _q2(d_payroll_only_adv + apply_amt)
+                else:
+                    d_vault_adv = _q2(d_vault_adv + apply_amt)
+                inst_rem = apply_amt
+                for inst in (
+                    adv.installments.select_for_update()
+                    .filter(status='pending')
+                    .filter(Q(payroll_entry__isnull=True) | Q(payroll_entry=entry))
+                    .order_by('year', 'month', 'id')
+                ):
+                    if inst_rem <= Decimal('0.00'):
+                        break
+                    due = _q2(inst.scheduled_amount - inst.paid_amount)
+                    pay_i = min(due, inst_rem)
+                    if pay_i > Decimal('0.00'):
+                        inst.paid_amount = _q2(inst.paid_amount + pay_i)
+                        inst.payroll_entry = entry
+                        if inst.paid_amount >= inst.scheduled_amount:
+                            inst.status = 'deducted'
+                        inst.save(update_fields=['paid_amount', 'payroll_entry', 'status'])
+                        inst_rem = _q2(inst_rem - pay_i)
+                if inst_rem > Decimal('0.00'):
+                    raise ValidationError(
+                        f"تعذر توزيع كامل زيادة استقطاع السلفة ({adv.advance_number}) على الأقساط غير المرتبطة بكشوف أخرى."
+                    )
+                adv.repaid_amount = _q2(adv.repaid_amount + apply_amt)
+                adv.remaining_amount = _q2(adv.amount - adv.repaid_amount)
+                adv.status = 'repaid' if adv.remaining_amount <= Decimal('0.00') else 'partially_repaid'
+                adv.save(update_fields=['repaid_amount', 'remaining_amount', 'status'])
+                advance_changes.append({'advance': adv.advance_number, 'delta': f"+{apply_amt}", 'payout_mode': adv.payout_mode})
+                rem_add = _q2(rem_add - apply_amt)
+        elif d_advance < Decimal('0.00'):
+            rem_restore = abs(d_advance)
+            linked_insts = list(
+                entry.advance_installments.select_for_update()
+                .select_related('advance')
+                .filter(paid_amount__gt=Decimal('0.00'))
+                .order_by('-year', '-month', '-id')
+            )
+            max_restorable = min(old_advance, sum((_q2(i.paid_amount) for i in linked_insts), Decimal('0.00')))
+            if rem_restore > max_restorable:
+                raise ValidationError(
+                    f"لا يمكن تخفيض استقطاع السلف بمقدار ({rem_restore:,.2f} ج.م) لأن إجمالي الأقساط المرتبطة "
+                    f"بهذه القسيمة فقط هو ({max_restorable:,.2f} ج.م)."
+                )
+            for inst in linked_insts:
+                if rem_restore <= Decimal('0.00'):
+                    break
+                adv = EmployeeAdvance.objects.select_for_update().get(pk=inst.advance_id)
+                restored = min(_q2(inst.paid_amount), rem_restore)
+                if restored <= Decimal('0.00'):
+                    continue
+                if adv.payout_mode == 'payroll_only':
+                    d_payroll_only_adv = _q2(d_payroll_only_adv - restored)
+                else:
+                    d_vault_adv = _q2(d_vault_adv - restored)
+                inst.paid_amount = max(Decimal('0.00'), _q2(inst.paid_amount - restored))
+                inst.status = 'pending' if inst.paid_amount < inst.scheduled_amount else 'deducted'
+                if inst.paid_amount == Decimal('0.00') or new_advance == Decimal('0.00'):
+                    inst.payroll_entry = None
+                inst.save(update_fields=['paid_amount', 'status', 'payroll_entry'])
+                adv.repaid_amount = max(Decimal('0.00'), _q2(adv.repaid_amount - restored))
+                adv.remaining_amount = _q2(adv.amount - adv.repaid_amount)
+                if adv.repaid_amount <= Decimal('0.00'):
+                    adv.status = 'approved' if adv.payout_mode == 'payroll_only' else 'disbursed'
+                else:
+                    adv.status = 'partially_repaid'
+                adv.save(update_fields=['repaid_amount', 'remaining_amount', 'status'])
+                advance_changes.append({'advance': adv.advance_number, 'delta': f"-{restored}", 'payout_mode': adv.payout_mode})
+                rem_restore = _q2(rem_restore - restored)
+            if new_advance == Decimal('0.00'):
+                entry.advance_installments.update(payroll_entry=None)
+
+        # 3. Balanced Net-Delta GL Journal Entry (Decision 2 open posting date)
+        delta_je = None
+        if has_financial_delta and AccountingPostingService.should_auto_post_operational(run.period_end):
+            acc_cfg = AccountingPostingService.get_settings()
+            lines_data = []
+
+            def _add_delta_line(account, delta_val, normal_side, desc, **extra):
+                val = _q2(delta_val)
+                if val == Decimal('0.00'):
+                    return
+                if normal_side == 'debit':
+                    dr, cr = (val, Decimal('0.00')) if val > 0 else (Decimal('0.00'), abs(val))
+                else:
+                    cr, dr = (val, Decimal('0.00')) if val > 0 else (Decimal('0.00'), abs(val))
+                line = {'account': account, 'debit': dr, 'credit': cr, 'description': desc[:200]}
+                line.update(extra)
+                lines_data.append(line)
+
+            d_salary_exp = _q2(d_gross - d_other_ded - d_payroll_only_adv)
+            _add_delta_line(
+                acc_cfg.salaries_expense_account or '6100', d_salary_exp, 'debit',
+                f"فرق تعديل مصروف راتب {run.run_code} - {entry.employee.full_name}",
+                employee=entry.employee,
+            )
+            _add_delta_line(
+                acc_cfg.mobile_recovery_account or '6200', d_mobile, 'credit',
+                f"فرق تعديل خط موبايل {run.run_code} - {entry.employee.full_name}",
+                employee=entry.employee,
+            )
+            _add_delta_line(
+                acc_cfg.insurance_payable_account or '2210', d_insurance, 'credit',
+                f"فرق تعديل تأمينات {run.run_code} - {entry.employee.full_name}",
+                employee=entry.employee,
+            )
+            _add_delta_line(
+                acc_cfg.rep_custody_account or '1130', d_custody, 'credit',
+                f"فرق تعديل عهدة تحصيلات {run.run_code} - {entry.employee.full_name}",
+                employee=entry.employee, vault=entry.custody_vault,
+            )
+            _add_delta_line(
+                acc_cfg.employee_advances_account or '1400', d_vault_adv, 'credit',
+                f"فرق تعديل استقطاع سلف {run.run_code} - {entry.employee.full_name}",
+                employee=entry.employee,
+            )
+            _add_delta_line(
+                acc_cfg.salaries_payable_account or '2200', d_net, 'credit',
+                f"فرق تعديل صافي راتب مستحق {run.run_code} - {entry.employee.full_name}",
+                employee=entry.employee,
+            )
+
+            if len(lines_data) >= 2:
+                delta_je = AccountingPostingService.post_journal_entry(
+                    entry_date=post_date,
+                    description=f"قيد فرق تعديل قسيمة راتب {run.run_code} - {entry.employee.full_name}: {clean_reason}"[:255],
+                    lines_data=lines_data,
+                    user=actor,
+                    source_type='payroll_accrual',
+                    source_model='payrollrun',
+                    source_id=run.pk,
+                    source_event_key=f"payroll_entry:edit:{entry.pk}:{_uuid.uuid4().hex[:10]}",
+                    reference=run.run_code,
+                    allow_control_account=True,
+                    request=request,
+                )
+
+        # 4. Update entry payment_status and run totals/status cleanly
+        entry.paid_amount = active_paid
+        if active_paid >= new_net and (active_paid > Decimal('0.00') or new_net == Decimal('0.00')):
+            entry.payment_status = 'paid'
+        elif active_paid > Decimal('0.00'):
+            entry.payment_status = 'partial'
+        else:
+            entry.payment_status = 'unpaid'
+        entry.save()
+
+        cls._refresh_run_totals(run)
+        cls._recompute_run_status(run)
+
+        AuditLogService.log(
+            action='update',
+            action_type='PAYROLL_ENTRY_POSTED_UPDATED',
+            module='hr',
+            actor=actor,
+            record_id=entry.pk,
+            record_name=f"{run.run_code}-{entry.employee.employee_code}",
+            previous_values=prev_snapshot,
+            new_values={
+                'basic_salary': str(entry.basic_salary),
+                'allowances': str(entry.allowances),
+                'overtime': str(entry.overtime),
+                'incentives_bonuses': str(entry.incentives_bonuses),
+                'gross_earnings': str(entry.gross_earnings),
+                'mobile_deduction': str(entry.mobile_deduction),
+                'insurance_deduction': str(entry.insurance_deduction),
+                'other_deductions': str(entry.other_deductions),
+                'collection_custody_deduction': str(entry.collection_custody_deduction),
+                'advance_deduction': str(entry.advance_deduction),
+                'total_deductions': str(entry.total_deductions),
+                'net_salary': str(entry.net_salary),
+                'paid_amount': str(entry.paid_amount),
+                'remaining_to_pay': str(entry.remaining_to_pay),
+                'payment_status': entry.payment_status,
+                'run_status': run.status,
+                'delta_net': str(d_net),
+                'delta_custody': str(d_custody),
+                'delta_advance': str(d_advance),
+                'custody_adjustment_vtx_id': custody_adj_vtx.pk if custody_adj_vtx else None,
+                'advance_changes': advance_changes,
+                'delta_journal': delta_je.entry_number if delta_je else None,
+                'post_date': str(post_date),
+                **custody_overdraft_meta,
+            },
+            reason=clean_reason,
+            description=(
+                f"تعديل قسيمة راتب معتمدة/مصروفة للموظف {entry.employee.full_name} في {run.run_code} "
+                f"(الصافي: {old_net:,.2f} ← {new_net:,.2f} ج.م | المنصرف: {active_paid:,.2f} ج.م | المتبقي: {entry.remaining_to_pay:,.2f} ج.م) "
+                f"- السبب: {clean_reason}"
+            ),
+            request=request,
+        )
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='hr.payroll_entry_adjusted',
+                target_obj=run,
+                actor=actor,
+                title=f"تعديل قسيمة راتب معتمدة ({run.run_code})",
+                body=(
+                    f"تم تعديل قسيمة راتب {entry.employee.full_name} في {run.run_code} "
+                    f"(الصافي من {old_net:,.2f} إلى {new_net:,.2f} ج.م، المتبقي: {entry.remaining_to_pay:,.2f} ج.م) - السبب: {clean_reason}"
+                ),
+                dedupe_key=f"hr.payroll_entry_adjusted:payrollentry:{entry.pk}:{_uuid.uuid4().hex[:8]}",
+            )
+        except Exception:
+            pass
         return entry
 
     @classmethod
@@ -2395,8 +2997,9 @@ class PayrollService:
         allow_negative_vault_balance: bool = False,
         request=None,
     ) -> PayrollDisbursement:
+        entry_ref = PayrollEntry.objects.only('id', 'payroll_run_id').get(pk=entry.pk)
+        run = PayrollRun.objects.select_for_update().get(pk=entry_ref.payroll_run_id)
         entry = PayrollEntry.objects.select_for_update().select_related('payroll_run', 'employee').get(pk=entry.pk)
-        run = PayrollRun.objects.select_for_update().get(pk=entry.payroll_run_id)
         if actor and not (can_user_access_object(actor, run, 'manage') and can_user_access_object(actor, entry, 'manage')):
             raise ValidationError("قسيمة الراتب خارج نطاق الصلاحيات الخاص بك.")
         if run.status not in ('approved', 'partially_paid'):
@@ -2479,8 +3082,7 @@ class PayrollService:
         entry.save(update_fields=['paid_amount', 'payment_status'])
 
         cls._refresh_run_totals(run)
-        run.status = 'paid' if run.total_paid >= run.total_net else 'partially_paid'
-        run.save(update_fields=['status', 'updated_at'])
+        cls._recompute_run_status(run)
 
         AuditLogService.log(
             action_type='PAYROLL_PAID',
@@ -2529,12 +3131,20 @@ class PayrollService:
         emit_notification: bool = True,
         request=None,
     ) -> PayrollDisbursement:
+        # Canonical lock order: PayrollRun -> PayrollEntry -> PayrollDisbursement -> Vault
+        disb_ref = PayrollDisbursement.objects.select_related('payroll_entry').only(
+            'id', 'payroll_entry_id', 'payroll_entry__payroll_run_id'
+        ).get(pk=disb.pk)
+        run = PayrollRun.objects.select_for_update().get(pk=disb_ref.payroll_entry.payroll_run_id)
+        entry = PayrollEntry.objects.select_for_update().get(pk=disb_ref.payroll_entry_id)
         disb = PayrollDisbursement.objects.select_for_update().select_related('payroll_entry', 'payroll_entry__payroll_run', 'vault').get(pk=disb.pk)
-        if actor and not (can_user_access_object(actor, disb.payroll_entry.payroll_run, 'manage') and can_user_access_object(actor, disb, 'manage')):
+        if actor and not (can_user_access_object(actor, run, 'manage') and can_user_access_object(actor, disb, 'manage')):
             raise ValidationError("سند صرف الراتب خارج نطاق الصلاحيات الخاص بك.")
         if disb.is_reversed:
             raise ValidationError("سند صرف الراتب معكوس بالفعل.")
-        rev_date = reversal_date or max(timezone.localdate(), disb.payment_date)
+        rev_date = reversal_date or AccountingPostingService.resolve_open_posting_date(
+            max(timezone.localdate(), disb.payment_date)
+        )
         FiscalPeriodService.assert_period_open(rev_date)
 
         vault = Vault.objects.select_for_update().get(pk=disb.vault_id)
@@ -2549,7 +3159,7 @@ class PayrollService:
             running_balance=vault.current_balance,
             reference_type='payroll_payment_reversal',
             reference_id=disb.pk,
-            description=f"عكس صرف راتب {disb.payroll_entry.payroll_run.run_code} - {disb.payroll_entry.employee.full_name}: {reason}",
+            description=f"عكس صرف راتب {run.run_code} - {disb.payroll_entry.employee.full_name}: {reason}",
             created_by=actor,
         )
         if disb.vault_transaction_id:
@@ -2570,15 +3180,12 @@ class PayrollService:
         disb.reversal_reason = reason
         disb.save(update_fields=['is_reversed', 'reversed_by', 'reversed_at', 'reversal_reason'])
 
-        entry = PayrollEntry.objects.select_for_update().get(pk=disb.payroll_entry_id)
         entry.paid_amount = max(Decimal('0.00'), _q2(entry.paid_amount - disb.amount))
         entry.payment_status = 'unpaid' if entry.paid_amount <= 0 else 'partial'
         entry.save(update_fields=['paid_amount', 'payment_status'])
 
-        run = PayrollRun.objects.select_for_update().get(pk=entry.payroll_run_id)
         cls._refresh_run_totals(run)
-        run.status = 'approved' if run.total_paid <= 0 else 'partially_paid'
-        run.save(update_fields=['status', 'updated_at'])
+        cls._recompute_run_status(run)
 
         AuditLogService.log(
             action_type='PAYROLL_REVERSED',
@@ -2627,35 +3234,56 @@ class PayrollService:
             raise ValidationError("كشف المرتبات معكوس بالفعل.")
         if PayrollDisbursement.objects.filter(payroll_entry__payroll_run=run, is_reversed=False).exists():
             raise ValidationError("لا يمكن عكس كشف مرتبات به سندات صرف نشطة. يرجى عكس سندات الصرف أولاً.")
-        rev_date = reversal_date or max(timezone.localdate(), run.period_end)
+        rev_date = reversal_date or AccountingPostingService.resolve_open_posting_date(max(timezone.localdate(), run.period_end))
         FiscalPeriodService.assert_period_open(rev_date)
 
         for entry in run.entries.select_for_update().select_related('custody_vault', 'custody_vault_transaction', 'employee'):
+            active_custody_vtxs = list(
+                VaultTransaction.objects.select_for_update()
+                .filter(
+                    reference_id=entry.pk,
+                    reference_type__in=('payroll_custody_offset', 'payroll_custody_offset_adjustment'),
+                    is_reversed=False,
+                )
+                .order_by('id')
+            )
             if (
                 entry.custody_vault_transaction_id
-                and entry.custody_vault_id
                 and not entry.custody_vault_transaction.is_reversed
+                and all(v.pk != entry.custody_vault_transaction_id for v in active_custody_vtxs)
             ):
-                vault = Vault.objects.select_for_update().get(pk=entry.custody_vault_id)
+                active_custody_vtxs.insert(0, VaultTransaction.objects.select_for_update().get(pk=entry.custody_vault_transaction_id))
+
+            # Reverse outflows FIRST (restoring vault liquidity) then inflows (net custody reductions)
+            ordered_custody_vtxs = (
+                [t for t in active_custody_vtxs if t.transaction_type == 'outflow']
+                + [t for t in active_custody_vtxs if t.transaction_type == 'inflow']
+            )
+            for orig_vtx in ordered_custody_vtxs:
+                vault = Vault.objects.select_for_update().get(pk=orig_vtx.vault_id)
                 prev_bal = vault.current_balance
-                vault.current_balance = _q2(prev_bal + entry.collection_custody_deduction)
+                if orig_vtx.transaction_type == 'outflow':
+                    vault.current_balance = _q2(prev_bal + orig_vtx.amount)
+                    rev_tx_type = 'inflow'
+                else:
+                    vault.current_balance = _q2(prev_bal - orig_vtx.amount)
+                    rev_tx_type = 'outflow'
                 vault.save(update_fields=['current_balance'])
                 rev_vtx = VaultTransaction.objects.create(
                     vault=vault,
-                    transaction_type='inflow',
+                    transaction_type=rev_tx_type,
                     previous_balance=prev_bal,
-                    amount=entry.collection_custody_deduction,
+                    amount=orig_vtx.amount,
                     running_balance=vault.current_balance,
                     reference_type='payroll_custody_offset_reversal',
                     reference_id=entry.pk,
-                    description=f"عكس تسوية عهدة تحصيلات {run.run_code} - {entry.employee.full_name}",
+                    description=f"عكس تسوية عهدة تحصيلات {run.run_code} - {entry.employee.full_name}"[:255],
                     created_by=actor,
                 )
-                orig = entry.custody_vault_transaction
-                orig.is_reversed = True
-                orig.reversed_by = actor
-                orig.reversal_transaction = rev_vtx
-                orig.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
+                orig_vtx.is_reversed = True
+                orig_vtx.reversed_by = actor
+                orig_vtx.reversal_transaction = rev_vtx
+                orig_vtx.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
 
             rem_entry_adv = _q2(entry.advance_deduction)
             for inst in entry.advance_installments.select_for_update().select_related('advance').order_by('-year', '-month', '-id'):
@@ -2681,9 +3309,28 @@ class PayrollService:
             entry.adjustments.filter(status__in=('approved', 'applied')).update(status='approved', payroll_entry=None)
             entry.incentive_awards.filter(status__in=('confirmed', 'applied')).update(status='confirmed', payroll_entry=None)
 
-        if run.accrual_journal_entry_id and run.accrual_journal_entry.status == 'posted':
+        # Reverse ALL posted payroll accrual & post-approval edit delta JEs for this run
+        from accounting.models import JournalEntry
+        posted_run_jes = list(
+            JournalEntry.objects.select_for_update()
+            .filter(
+                source_model='payrollrun',
+                source_id=run.pk,
+                source_type='payroll_accrual',
+                status='posted',
+            )
+            .order_by('id')
+        )
+        if (
+            run.accrual_journal_entry_id
+            and run.accrual_journal_entry.status == 'posted'
+            and all(j.pk != run.accrual_journal_entry_id for j in posted_run_jes)
+        ):
+            posted_run_jes.insert(0, run.accrual_journal_entry)
+        for pje in posted_run_jes:
+            je_rev_date = AccountingPostingService.resolve_open_posting_date(max(rev_date, pje.entry_date))
             AccountingPostingService.reverse_journal_entry(
-                run.accrual_journal_entry, user=actor, reason=reason, reversal_date=rev_date, request=request
+                pje, user=actor, reason=reason, reversal_date=je_rev_date, request=request
             )
 
         run.status = 'reversed'
@@ -2780,7 +3427,9 @@ class PayrollService:
             for disb in active_disbs:
                 if not can_user_access_object(actor, disb, 'manage'):
                     raise ValidationError("أحد سندات الصرف خارج نطاق الصلاحيات الخاص بك.")
-                disb_rev_date = reversal_date or max(timezone.localdate(), disb.payment_date)
+                disb_rev_date = reversal_date or AccountingPostingService.resolve_open_posting_date(
+                    max(timezone.localdate(), disb.payment_date)
+                )
                 FiscalPeriodService.assert_period_open(disb_rev_date)
                 cls.reverse_disbursement(
                     disb,
@@ -2800,7 +3449,9 @@ class PayrollService:
             if PayrollDisbursement.objects.filter(payroll_entry__payroll_run=run, is_reversed=False).exists():
                 raise ValidationError("تعذر عكس كافة سندات الصرف المرتبطة بكشف المرتبات.")
 
-            run_rev_date = reversal_date or max(timezone.localdate(), run.period_end)
+            run_rev_date = reversal_date or AccountingPostingService.resolve_open_posting_date(
+                max(timezone.localdate(), run.period_end)
+            )
             cls.reverse_payroll_run(
                 run,
                 actor=actor,
@@ -2812,14 +3463,23 @@ class PayrollService:
             run.refresh_from_db()
 
         elif run.status == 'reversed':
+            from accounting.models import JournalEntry
             if PayrollDisbursement.objects.filter(payroll_entry__payroll_run=run, is_reversed=False).exists():
                 raise ValidationError("لا يمكن حذف كشف المرتبات لوجود سندات صرف غير معكوسة.")
-            if run.accrual_journal_entry_id and run.accrual_journal_entry.status == 'posted':
-                raise ValidationError("لا يمكن حذف كشف المرتبات لوجود قيد استحقاق غير معكوس.")
-            for e in entries:
-                if e.custody_vault_transaction_id and not e.custody_vault_transaction.is_reversed:
-                    raise ValidationError("لا يمكن حذف كشف المرتبات لوجود حركة مقاصة عهدة غير معكوسة.")
+            if (
+                (run.accrual_journal_entry_id and run.accrual_journal_entry.status == 'posted')
+                or JournalEntry.objects.filter(
+                    source_model='payrollrun', source_id=run.pk, source_type='payroll_accrual', status='posted'
+                ).exists()
+            ):
+                raise ValidationError("لا يمكن حذف كشف المرتبات لوجود قيد استحقاق أو تعديل غير معكوس.")
             entry_ids = [e.pk for e in entries]
+            if entry_ids and VaultTransaction.objects.filter(
+                reference_id__in=entry_ids,
+                reference_type__in=('payroll_custody_offset', 'payroll_custody_offset_adjustment'),
+                is_reversed=False,
+            ).exists():
+                raise ValidationError("لا يمكن حذف كشف المرتبات لوجود حركة مقاصة عهدة غير معكوسة.")
             if entry_ids:
                 EmployeeAdjustment.objects.filter(payroll_entry_id__in=entry_ids, status='applied').update(status='approved', payroll_entry=None)
                 EmployeeIncentiveAward.objects.filter(payroll_entry_id__in=entry_ids, status='applied').update(status='confirmed', payroll_entry=None)
@@ -2953,8 +3613,9 @@ class PayrollService:
     def remove_draft_entry(cls, entry: PayrollEntry, *, actor, request=None) -> PayrollRun:
         if not has_perm_or_admin(actor, 'hr:payroll/prepare'):
             raise ValidationError("ليس لديك صلاحية تعديل مسودة كشف المرتبات.")
+        entry_ref = PayrollEntry.objects.only('id', 'payroll_run_id').get(pk=entry.pk)
+        run = PayrollRun.objects.select_for_update().get(pk=entry_ref.payroll_run_id)
         entry = PayrollEntry.objects.select_for_update().select_related('payroll_run', 'employee').get(pk=entry.pk)
-        run = PayrollRun.objects.select_for_update().get(pk=entry.payroll_run_id)
         if not (can_user_access_object(actor, run, 'manage') and can_user_access_object(actor, entry, 'manage')):
             raise ValidationError("قسيمة الراتب خارج نطاق الصلاحيات الخاص بك.")
         if run.status != 'draft':

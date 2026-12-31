@@ -757,6 +757,12 @@ class ExpenseService:
             orig_vtx.reversed_by = user
             orig_vtx.reversal_transaction = rev_vtx
             orig_vtx.save(update_fields=['is_reversed', 'reversed_by', 'reversal_transaction'])
+            # Mark any prior active edit-adjustment VaultTransactions for this voucher as reversed
+            VaultTransaction.objects.select_for_update().filter(
+                reference_id=voucher.pk,
+                reference_type__in=('expense_voucher', 'expense_voucher_edit'),
+                is_reversed=False,
+            ).exclude(pk=orig_vtx.pk).update(is_reversed=True, reversed_by=user)
 
         if voucher.journal_entry_id and voucher.journal_entry.status == 'posted':
             AccountingPostingService.reverse_journal_entry(

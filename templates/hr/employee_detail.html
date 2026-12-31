@@ -714,16 +714,18 @@
         <div class="p-3 font-bold text-xs border-b bg-slate-50/70">كشوف المرتبات</div>
         <div class="hidden md:block overflow-x-auto">
         <table class="w-full text-right text-xs">
-          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الكشف</th><th class="p-2.5">الإجمالي</th><th class="p-2.5">الصافي</th><th class="p-2.5">القسيمة</th></tr></thead>
+          <thead class="bg-slate-50 border-b"><tr><th class="p-2.5">الكشف</th><th class="p-2.5">الإجمالي</th><th class="p-2.5">الصافي</th><th class="p-2.5">المنصرف</th><th class="p-2.5">المتبقي</th><th class="p-2.5">القسيمة</th></tr></thead>
           <tbody class="divide-y divide-slate-100">
             {% for pe in payroll_entries %}
             <tr>
               <td class="p-2.5 font-mono font-bold">{% if can_view_payroll %}<a href="{% url 'hr_payroll_detail' pe.payroll_run_id %}" class="text-brand-700 hover:underline">{{ pe.payroll_run.run_code }}</a>{% else %}{{ pe.payroll_run.run_code }}{% endif %}</td>
               <td class="p-2.5 font-mono" dir="ltr">{{ pe.gross_earnings|floatformat:2 }}</td>
-              <td class="p-2.5 font-mono font-bold text-emerald-700" dir="ltr">{{ pe.net_salary|floatformat:2 }}</td>
+              <td class="p-2.5 font-mono font-bold text-slate-900" dir="ltr">{{ pe.net_salary|floatformat:2 }}</td>
+              <td class="p-2.5 font-mono text-emerald-700" dir="ltr">{{ pe.paid_amount|floatformat:2 }}</td>
+              <td class="p-2.5 font-mono font-bold {% if pe.remaining_to_pay > 0 %}text-amber-700{% else %}text-emerald-700{% endif %}" dir="ltr">{{ pe.remaining_to_pay|floatformat:2 }}</td>
               <td class="p-2.5"><a href="{% url 'hr_payroll_entry_payslip' pe.id %}" class="text-brand-600 font-bold hover:underline">عرض</a></td>
             </tr>
-            {% empty %}<tr><td colspan="4" class="p-4 text-center text-slate-400">لا توجد كشوف مرتبات</td></tr>{% endfor %}
+            {% empty %}<tr><td colspan="6" class="p-4 text-center text-slate-400">لا توجد كشوف مرتبات</td></tr>{% endfor %}
           </tbody>
         </table>
         </div>
@@ -732,7 +734,7 @@
           <div class="p-3 flex items-center justify-between gap-2 text-xs">
             <div>
               <div class="font-mono font-bold">{% if can_view_payroll %}<a href="{% url 'hr_payroll_detail' pe.payroll_run_id %}" class="text-brand-700">{{ pe.payroll_run.run_code }}</a>{% else %}{{ pe.payroll_run.run_code }}{% endif %}</div>
-              <div class="text-[11px] text-slate-500">إجمالي: <span class="font-mono" dir="ltr">{{ pe.gross_earnings|floatformat:2 }}</span> • صافي: <strong class="font-mono text-emerald-700" dir="ltr">{{ pe.net_salary|floatformat:2 }}</strong></div>
+              <div class="text-[11px] text-slate-500">صافي: <strong class="font-mono text-slate-900" dir="ltr">{{ pe.net_salary|floatformat:2 }}</strong> &bull; منصرف: <span class="font-mono text-emerald-700" dir="ltr">{{ pe.paid_amount|floatformat:2 }}</span> &bull; متبقي: <strong class="font-mono {% if pe.remaining_to_pay > 0 %}text-amber-700{% else %}text-emerald-700{% endif %}" dir="ltr">{{ pe.remaining_to_pay|floatformat:2 }}</strong></div>
             </div>
             <a href="{% url 'hr_payroll_entry_payslip' pe.id %}" class="px-2.5 py-1 rounded-lg bg-brand-50 text-brand-700 font-bold text-[11px]">القسيمة</a>
           </div>

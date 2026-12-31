@@ -234,6 +234,7 @@ class VaultTransaction(models.Model):
     is_reversed = models.BooleanField(default=False, verbose_name="حركة معكوسة")
     reversed_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="reversed_vault_transactions", verbose_name="المسئول عن العكس")
     reversal_transaction = models.OneToOneField('self', on_delete=models.SET_NULL, null=True, blank=True, related_name="original_transaction", verbose_name="حركة العكس المرتبطة")
+    paired_transaction = models.OneToOneField('self', on_delete=models.SET_NULL, null=True, blank=True, related_name="paired_counterpart", verbose_name="الحركة المقابلة (تحويل)")
     created_at = models.DateTimeField(auto_now_add=True, verbose_name="تاريخ الحركة")
 
     class Meta:

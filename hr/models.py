@@ -1403,6 +1403,15 @@ class PayrollRun(models.Model):
         verbose_name_plural = "كشوف المرتبات الشهرية"
         ordering = ['-year', '-month', '-id']
 
+    @property
+    def remaining_amount(self) -> Decimal:
+        annotated = getattr(self, '_remaining_amount', None)
+        if annotated is not None:
+            return annotated
+        if self.status == 'reversed':
+            return Decimal('0.00')
+        return max(Decimal('0.00'), (self.total_net or Decimal('0.00')) - (self.total_paid or Decimal('0.00')))
+
     def __str__(self):
         return f"{self.run_code} ({self.year}-{self.month:02d})"
 
@@ -1469,7 +1478,9 @@ class PayrollEntry(models.Model):
 
     @property
     def remaining_to_pay(self) -> Decimal:
-        return max(Decimal('0.00'), self.net_salary - self.paid_amount)
+        if self.payroll_run_id and getattr(self.payroll_run, 'status', None) == 'reversed':
+            return Decimal('0.00')
+        return max(Decimal('0.00'), (self.net_salary or Decimal('0.00')) - (self.paid_amount or Decimal('0.00')))
 
     def recalculate_totals(self):
         self.gross_earnings = self.basic_salary + self.allowances + self.overtime + self.incentives_bonuses
