@@ -9,11 +9,24 @@ Also supports company-configurable prefixes and zero-padding while preserving 10
 backward compatibility with existing WEA numbering conventions.
 """
 
+import time
 from typing import Callable, Optional, Tuple
 
-from django.db import IntegrityError, transaction
+from django.db import IntegrityError, OperationalError, connection, transaction
 
 from master_data.models import DocumentSequence
+
+
+def _is_retryable_db_lock_error(exc: Exception) -> bool:
+    """Detect transient InnoDB deadlock (1213) or lock-wait timeout (1205) errors."""
+    if not isinstance(exc, OperationalError):
+        return False
+    args = getattr(exc, 'args', ()) or ()
+    code = args[0] if args else None
+    if code in (1213, 1205):
+        return True
+    msg = str(exc).lower()
+    return ('deadlock found' in msg) or ('lock wait timeout' in msg)
 
 
 class DocumentSequenceService:
@@ -44,52 +57,68 @@ class DocumentSequenceService:
         min_start = max(1, int(default_start))
         pad = max(0, int(default_padding or 0))
 
-        with transaction.atomic():
-            seq_obj = (
-                DocumentSequence.objects.select_for_update()
-                .filter(doc_type=clean_type, scope_key=clean_scope)
-                .first()
-            )
-            if seq_obj is None:
-                seed_next = min_start
-                if existing_max_fn is not None:
-                    cur_max = existing_max_fn() or 0
-                    if cur_max >= seed_next:
-                        seed_next = int(cur_max) + 1
-                try:
-                    with transaction.atomic():
-                        DocumentSequence.objects.create(
-                            doc_type=clean_type,
-                            scope_key=clean_scope,
-                            prefix=default_prefix,
-                            padding=pad,
-                            next_number=seed_next,
-                            description=description,
-                        )
-                except IntegrityError:
-                    # Another concurrent worker created the same (doc_type, scope_key) row first.
-                    pass
+        def _allocate_once() -> Tuple[int, str]:
+            with transaction.atomic():
+                # Ensure the (doc_type, scope_key) row exists WITHOUT holding a
+                # `SELECT ... FOR UPDATE` gap lock first. Under InnoDB REPEATABLE READ,
+                # concurrent gap locks followed by INSERT cause Error 1213 deadlocks on
+                # cold-start sequence creation (e.g. first invoice of a new fiscal year).
+                if not DocumentSequence.objects.filter(
+                    doc_type=clean_type,
+                    scope_key=clean_scope,
+                ).exists():
+                    seed_next = min_start
+                    if existing_max_fn is not None:
+                        cur_max = existing_max_fn() or 0
+                        if cur_max >= seed_next:
+                            seed_next = int(cur_max) + 1
+                    DocumentSequence.objects.bulk_create(
+                        [
+                            DocumentSequence(
+                                doc_type=clean_type,
+                                scope_key=clean_scope,
+                                prefix=default_prefix,
+                                padding=pad,
+                                next_number=seed_next,
+                                description=description,
+                            )
+                        ],
+                        ignore_conflicts=True,
+                    )
+
                 seq_obj = DocumentSequence.objects.select_for_update().get(
                     doc_type=clean_type,
                     scope_key=clean_scope,
                 )
 
-            allocated = max(int(seq_obj.next_number), min_start)
-            if existing_max_fn is not None:
-                cur_max = existing_max_fn() or 0
-                if cur_max >= allocated:
-                    allocated = int(cur_max) + 1
+                allocated = max(int(seq_obj.next_number), min_start)
+                if existing_max_fn is not None:
+                    cur_max = existing_max_fn() or 0
+                    if cur_max >= allocated:
+                        allocated = int(cur_max) + 1
 
-            seq_obj.next_number = allocated + 1
-            seq_obj.save(update_fields=['next_number', 'updated_at'])
+                seq_obj.next_number = allocated + 1
+                seq_obj.save(update_fields=['next_number', 'updated_at'])
 
-            eff_prefix = seq_obj.prefix if seq_obj.prefix is not None else default_prefix
-            eff_padding = int(seq_obj.padding or 0)
-            if eff_padding > 0:
-                formatted = f"{eff_prefix}{allocated:0{eff_padding}d}"
-            else:
-                formatted = f"{eff_prefix}{allocated}"
-            return allocated, formatted
+                eff_prefix = seq_obj.prefix if seq_obj.prefix is not None else default_prefix
+                eff_padding = int(seq_obj.padding or 0)
+                if eff_padding > 0:
+                    formatted = f"{eff_prefix}{allocated:0{eff_padding}d}"
+                else:
+                    formatted = f"{eff_prefix}{allocated}"
+                return allocated, formatted
+
+        # When called at top-level (not nested in an outer atomic block), retry
+        # transient InnoDB deadlocks safely with brief exponential backoff.
+        max_attempts = 1 if connection.in_atomic_block else 5
+        for attempt in range(max_attempts):
+            try:
+                return _allocate_once()
+            except OperationalError as exc:
+                if attempt + 1 < max_attempts and _is_retryable_db_lock_error(exc):
+                    time.sleep(0.02 * (attempt + 1))
+                    continue
+                raise
 
     @classmethod
     def next_serial(

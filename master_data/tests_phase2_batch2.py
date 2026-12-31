@@ -501,21 +501,25 @@ class Batch2BackupManagementAndSecurityTests(TestCase):
                 self.assertNotIn('token=stale', stale_lock.read_text(encoding='utf-8'))
             self.assertFalse(stale_lock.exists())
 
-            # 4. Symlink / resolved-outside containment rejection
+            # 4. Symlink / resolved-outside containment rejection (real OS symlink where supported)
             escape_candidate = bdir / 'sqlite_escape_20261231_120000.sqlite3'
-            escape_candidate.write_bytes(b'x')
             outside_target = bdir.parent / 'outside_db.sqlite3'
             outside_target.write_bytes(b'SECRET')
             try:
-                orig_resolve = Path.resolve
-
-                def _fake_resolve(self_path, *args, **kwargs):
-                    if self_path.name == escape_candidate.name:
-                        return orig_resolve(outside_target, *args, **kwargs)
-                    return orig_resolve(self_path, *args, **kwargs)
-
-                with patch.object(Path, 'resolve', _fake_resolve):
+                try:
+                    escape_candidate.symlink_to(outside_target)
                     self.assertIsNone(resolve_safe_backup_path(escape_candidate.name, backup_dir=bdir))
+                except (OSError, NotImplementedError):
+                    escape_candidate.write_bytes(b'x')
+                    orig_resolve = Path.resolve
+
+                    def _fake_resolve(self_path, *args, **kwargs):
+                        if self_path.name == escape_candidate.name:
+                            return orig_resolve(outside_target, *args, **kwargs)
+                        return orig_resolve(self_path, *args, **kwargs)
+
+                    with patch.object(Path, 'resolve', _fake_resolve):
+                        self.assertIsNone(resolve_safe_backup_path(escape_candidate.name, backup_dir=bdir))
             finally:
                 outside_target.unlink(missing_ok=True)
 
@@ -559,19 +563,24 @@ class Batch2FiscalSequenceConcurrencyTests(TransactionTestCase):
                 )
         else:
             barrier = threading.Barrier(4)
+            lock = threading.Lock()
 
             def _worker(_idx):
                 close_old_connections()
                 try:
                     barrier.wait(timeout=5)
-                    inv_results.append(
-                        DocumentSequenceService.next_yearly_code('sales_fiscal_invoice', year=2028, base_prefix='INV', padding=5)
+                    inv_code = DocumentSequenceService.next_yearly_code(
+                        'sales_fiscal_invoice', year=2028, base_prefix='INV', padding=5
                     )
-                    cn_results.append(
-                        DocumentSequenceService.next_yearly_code('sales_credit_note', year=2028, base_prefix='CN', padding=5)
+                    cn_code = DocumentSequenceService.next_yearly_code(
+                        'sales_credit_note', year=2028, base_prefix='CN', padding=5
                     )
+                    with lock:
+                        inv_results.append(inv_code)
+                        cn_results.append(cn_code)
                 except Exception as exc:
-                    errors.append(exc)
+                    with lock:
+                        errors.append(exc)
                 finally:
                     close_old_connections()
 
