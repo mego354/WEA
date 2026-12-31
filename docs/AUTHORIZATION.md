@@ -32,8 +32,8 @@ Every protected HTTP view, AJAX endpoint, export, and action evaluates access in
 | `superadmin` | `ALL` / `ALL` across all enabled modules | Full governance, Role Settings, System Settings, Audit Logs, Backups |
 | `manager` | `AREA` / `AREA` on commercial, field, treasury, accounting, HR | Territory supervision across assigned Governorates & child Bricks |
 | `accountant` | `ALL` / `ALL` on sales, purchases, treasury, accounting; `ALL` / `OWN` on contacts, catalog, HR | Full financial, inventory, GL, and subledger administration |
-| `warehouse_keeper` (`أمين مخزن`) | `ALL` / `ALL` on `catalog`, `inventory`; `ALL` / `OWN` on `purchases` (view/receive); `OWN` / `OWN` on `hr` | Least-privilege warehouse stock, lots, memos, transfers, and receiving without financial/HR admin access |
-| `hr_specialist` (`أخصائي موارد بشرية`) | `ALL` / `ALL` on `hr`; `OWN` / `OWN` on other modules | Least-privilege employee records, attendance, leaves, schedules, meetings, and payroll drafting (without disbursement/accounting GL) |
+| `warehouse_keeper` (`أمين مخزن`) | `ALL` / `ALL` on `inventory`; `ALL` / `OWN` on `catalog`, `purchases`, `sales`; `OWN` / `OWN` on `hr` | Least-privilege warehouse stock, lots, memos, transfers, dispatch/receiving, and inventory reports without financial/margin/HR admin access |
+| `hr_specialist` (`أخصائي موارد بشرية`) | `ALL` / `ALL` on `hr`; `OWN` / `OWN` on other modules (plus `settings:hr/manage`) | Least-privilege employee records, HR settings, attendance, leaves, schedules, meetings, and payroll drafting (without disbursement/accounting GL) |
 | `rep` / `medical_rep` | `BRICK` on contacts; `OWN` on activities, sales, treasury, HR | Field operations, own visits, own sales orders/collections, own custody vault & warehouse |
 | `rep_bypass_gps` | Same as `rep` + 3 stage-specific visit GPS bypass permissions | Authorized field reps permitted to bypass GPS distance constraints with audited reason |
 
@@ -51,7 +51,7 @@ All roles and scopes are fully customizable per company via `/settings/roles/`. 
 - **Accounting General Ledger Granular Permissions & DataScope:**
   - `accounting:reports/view`, `accounting:reports/export`, `accounting:cashflow/view` (Cash Flow tab access) — **strictly require `accounting` `view_scope='all'`** (`403` for `AREA`/`BRICK`/`OWN` scopes so company-wide statements never leak across areas).
   - `accounting:accounts/view`, `accounting:accounts/manage` (Chart of Accounts — requires `accounting` `ALL` scope for view/manage).
-  - `accounting:journals/list`, `accounting:journals/create`, `accounting:journals/reverse` (Manual Journals — enforces `get_scoped_queryset(..., 'journalentry', ...)` plus scoped area/contact validation).
+  - `accounting:journals/list`, `accounting:journals/create`, `accounting:journals/reverse` (Manual Journals — viewing enforces `get_scoped_queryset(..., 'journalentry', ...)`; creating/editing/posting/reversing/deleting strictly require `accounting` `manage_scope='all'` plus scoped area/contact validation).
   - `accounting:periods/view`, `accounting:periods/manage` (Fiscal Years, Periods & Year-End Closing — requires `accounting` `ALL` scope).
 - **HR, Inventory & Contact Scope Hardening:**
   - `hr_attendance_payroll_summary` report gates payroll queries and columns strictly on `hr:payroll/view`, applies geographic/rep filters, and limits payroll figures to `approved`/`partially_paid`/`paid` runs.
@@ -61,4 +61,4 @@ All roles and scopes are fully customizable per company via `/settings/roles/`. 
 - **Vault Overdraft & Zero Settlement:**
   - `treasury:payments/allow_vault_balance_exceeding` (explicit-role-only; governs vendor payments, operating expenses, and HR payroll/advance disbursements)
   - `treasury:vaults/settle` (explicit-role-only; zeros a non-zero vault balance via audited `settlement` transaction without inflating inflows/outflows)
-- **Audit Trail:** Every sensitive mutation writes an immutable `accounts.SecurityAuditLog` entry with actor, module, action type, previous/new values, reason, validated IP address (via `CurrentRequestMiddleware` + `TRUST_X_FORWARDED_FOR` anti-spoofing guard), and user agent.
+- **Audit Trail:** Every sensitive mutation writes an immutable `accounts.SecurityAuditLog` entry with actor, module, action type, previous/new values, reason, validated IP address (via `CurrentRequestMiddleware` + `TRUST_X_FORWARDED_FOR` + right-side `TRUSTED_PROXY_COUNT` anti-spoofing guard), and user agent.

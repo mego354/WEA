@@ -2,9 +2,9 @@ name: ERP/CRM Commercial Quality & Database CI
 
 on:
   push:
-    branches: [main, master, "feat/*"]
+    branches: [main, master, "feat/*", "product/*"]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, "product/*"]
 
 jobs:
   static-js-and-release-gate:
@@ -36,8 +36,10 @@ jobs:
           python manage.py check
           python manage.py makemigrations --check --dry-run
 
-      - name: Run Node.js frontend unit tests
-        run: node --test static/js/tests/*.mjs
+      - name: Run Node.js frontend & landing-page unit tests
+        run: |
+          node --test static/js/tests/*.mjs
+          node --test marketing/landing-page/tests/*.mjs
 
       - name: Verify Clean-Room Release Packager (Option A & Option B)
         run: |
@@ -138,9 +140,10 @@ jobs:
         env:
           DJANGO_ENV: production
           DEBUG: "False"
-          SECRET_KEY: "ci-mariadb-ephemeral-production-secret-key-for-clean-install-gate"
+          DJANGO_SECRET_KEY: "ci-mariadb-ephemeral-production-secret-key-for-clean-install-gate"
           ALLOWED_HOSTS: "erp.ci.example"
-          STORAGE_BACKEND: local_protected
+          CSRF_TRUSTED_ORIGINS: "https://erp.ci.example"
+          MEDIA_STORAGE_MODE: local_protected
           BOOTSTRAP_ADMIN_PASSWORD: "CiAdmin!2026"
         run: |
           python manage.py migrate --noinput
@@ -148,15 +151,18 @@ jobs:
             --name "شركة اختبار ماريا دي بي" \
             --short-name "MDB" \
             --package complete_erp \
-            --preset general_trading \
+            --preset general_wholesale \
             --admin-username admin@ci.example \
             --admin-email admin@ci.example \
             --non-interactive
           python manage.py db_deploy_check
 
-      - name: Run Concurrency & Security Suites on MariaDB 10.11
+      - name: Run Concurrency, Security & Phase 2 Suites on MariaDB 10.11
         run: |
           python manage.py test \
             master_data.tests_stage_1c \
             accounts.tests_stage_1b_security \
+            master_data.tests_phase2_batch0 \
+            master_data.tests_phase2_batch1 \
+            master_data.tests_phase2_batch2 \
             --verbosity=2

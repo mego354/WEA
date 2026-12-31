@@ -10,7 +10,10 @@ Phase 2 — Batch 2 Verification Suite:
   `EXPLICIT_ROLE_ONLY_PERMISSIONS` enforcement on download, strict path-traversal rejection, `system.backup_failed` notification
 """
 
+import os
 import tempfile
+import threading
+import time
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -20,7 +23,8 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
-from django.test import TestCase, override_settings
+from django.db import close_old_connections, connection
+from django.test import TestCase, TransactionTestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -29,12 +33,20 @@ from accounts.permission_registry import EXPLICIT_ROLE_ONLY_PERMISSIONS
 from catalog.models import Product, ProductCategory
 from contacts.models import Contact
 from inventory.models import InventoryStock, Warehouse
-from master_data.db_ops.backup import resolve_safe_backup_path, run_logged_backup
+from master_data.db_ops.backup import (
+    BackupInProgressError,
+    _acquire_backup_lock,
+    resolve_safe_backup_path,
+    run_logged_backup,
+    sanitize_backup_error_message,
+)
 from master_data.invoice_context import build_order_invoice_context
 from master_data.models import Area, BackupRunLog, CompanyProfile, SalesSettings
 from master_data.pdf_service import generate_order_pdf
+from master_data.sequence_service import DocumentSequenceService
 from notifications.models import Notification
-from sales.models import SalesOrder, SalesOrderItem, SalesReturnOrder
+from purchases.services import PurchaseOrderService, PurchaseReturnOrderService
+from sales.models import CustomerTransaction, SalesOrder, SalesOrderItem, SalesReturnOrder
 from sales.services import SalesOrderService, SalesReturnOrderService
 
 User = get_user_model()
@@ -238,6 +250,95 @@ class Batch2SalesVATAndFiscalNumberingTests(TestCase):
         pdf_bytes, _ = generate_order_pdf('salesorder', so_2026_1, user=self.admin)
         self.assertTrue(pdf_bytes.startswith(b'%PDF'))
 
+        # 8. REV-P3-01: Invoice context uses uniform dd/mm/yyyy date format
+        ctx_2026 = build_order_invoice_context(so_2026_1, user=self.admin)
+        self.assertEqual(ctx_2026['order_date_str'], '11/05/2026')
+        self.assertEqual(ctx_2026['fiscal_date_str'], '11/05/2026')
+
+    def test_service_vat_bounds_on_purchases_and_returns_and_rejected_invoice_traceability(self):
+        """REV-P2-05: PurchaseOrder/PurchaseReturn/SalesReturn enforce 0..100 VAT; rejected fiscal invoice never reused."""
+        supplier = Contact.objects.create(name='مورد ضريبي B2', is_supplier=True, status='customer', area=self.gov)
+        base_so = SalesOrderService.create_order(
+            customer=self.customer,
+            source_warehouse=self.wh,
+            order_date=date(2026, 6, 1),
+            items_data=[{'product': self.prod, 'quantity': Decimal('3'), 'unit_price': Decimal('200.00'), 'tax_percentage': Decimal('14.00')}],
+            user=self.admin,
+        )
+        SalesOrderService.deliver_order(base_so, self.admin)
+        base_orig_item = base_so.items.first()
+
+        # PurchaseOrderService, PurchaseReturnOrderService & SalesReturnOrderService reject <0 and >100 VAT
+        for bad_tax in (Decimal('-1.00'), Decimal('101.00')):
+            with self.assertRaisesMessage(ValidationError, 'نسبة الضريبة'):
+                PurchaseOrderService.create_order(
+                    supplier=supplier,
+                    target_warehouse=self.wh,
+                    order_date=date(2026, 6, 1),
+                    items_data=[{'product': self.prod, 'quantity': Decimal('2'), 'unit_price': Decimal('100.00'), 'tax_percentage': bad_tax}],
+                    user=self.admin,
+                )
+            with self.assertRaisesMessage(ValidationError, 'نسبة الضريبة'):
+                PurchaseReturnOrderService.create_return_order(
+                    supplier=supplier,
+                    warehouse=self.wh,
+                    order_date=date(2026, 6, 1),
+                    items_data=[{'product': self.prod, 'quantity': Decimal('1'), 'unit_price': Decimal('100.00'), 'tax_percentage': bad_tax}],
+                    user=self.admin,
+                )
+            with self.assertRaisesMessage(ValidationError, 'نسبة الضريبة'):
+                SalesReturnOrderService.create_return_order(
+                    sales_order=base_so,
+                    customer=self.customer,
+                    target_warehouse=self.wh,
+                    order_date=date(2026, 6, 1),
+                    items_data=[{'original_item': base_orig_item, 'product': self.prod, 'quantity': Decimal('1'), 'unit_price': Decimal('100.00'), 'tax_percentage': bad_tax, 'condition': 'resalable'}],
+                    user=self.admin,
+                )
+
+        # Rejected pending order that posted financials on submission preserves invoice_number & never reuses it
+        scfg = SalesSettings.get_settings()
+        scfg.require_manager_approval = True
+        scfg.apply_stock_on_submission = False
+        scfg.apply_financial_on_submission = True
+        scfg.save()
+
+        rep_wh = self.rep.get_default_warehouse() or self.wh
+        if rep_wh.pk != self.wh.pk:
+            InventoryStock.objects.get_or_create(
+                warehouse=rep_wh, product=self.prod,
+                defaults={'qty_on_hand': Decimal('20.00'), 'product_cost': Decimal('120.00')},
+            )
+        pending_posted = SalesOrderService.create_order(
+            customer=self.customer,
+            source_warehouse=rep_wh,
+            order_date=date(2026, 7, 1),
+            items_data=[{'product': self.prod, 'quantity': Decimal('1'), 'unit_price': Decimal('200.00'), 'tax_percentage': Decimal('14.00')}],
+            user=self.rep,
+        )
+        allocated_inv = pending_posted.invoice_number
+        self.assertIsNotNone(allocated_inv)
+        self.assertTrue(allocated_inv.startswith('INV-2026-'))
+
+        SalesOrderService.reject_order(pending_posted, self.admin, reason='رفض إداري')
+        pending_posted.refresh_from_db()
+        self.assertEqual(pending_posted.status, 'rejected')
+        self.assertEqual(pending_posted.invoice_number, allocated_inv)
+
+        rev_tx = CustomerTransaction.objects.filter(sales_order=pending_posted, reason='adjustment', transaction_type='credit').order_by('-id').first()
+        self.assertIsNotNone(rev_tx)
+        self.assertIn(allocated_inv, rev_tx.description)
+
+        # Subsequent order receives the NEXT invoice number (allocated_inv is never reused)
+        next_so = SalesOrderService.create_order(
+            customer=self.customer,
+            source_warehouse=self.wh,
+            order_date=date(2026, 7, 2),
+            items_data=[{'product': self.prod, 'quantity': Decimal('1'), 'unit_price': Decimal('200.00'), 'tax_percentage': Decimal('14.00')}],
+            user=self.admin,
+        )
+        self.assertNotEqual(next_so.invoice_number, allocated_inv)
+
 
 class Batch2BackupManagementAndSecurityTests(TestCase):
     def setUp(self):
@@ -359,3 +460,127 @@ class Batch2BackupManagementAndSecurityTests(TestCase):
             self.assertTrue(
                 Notification.objects.filter(recipient=self.admin, event_code='system.backup_failed').exists()
             )
+
+            # REV-P2-03: Repeated scheduled failure on the same day is deduplicated (no notification storm)
+            before_notif_cnt = Notification.objects.filter(recipient=self.admin, event_code='system.backup_failed').count()
+            with patch(
+                'master_data.db_ops.backup.create_backup',
+                side_effect=RuntimeError('second scheduled failure'),
+            ):
+                with self.captureOnCommitCallbacks(execute=True):
+                    with self.assertRaises(RuntimeError):
+                        run_logged_backup(label='daily', trigger_type='scheduled', user=None, output_dir=bdir)
+            after_notif_cnt = Notification.objects.filter(recipient=self.admin, event_code='system.backup_failed').count()
+            self.assertEqual(after_notif_cnt, before_notif_cnt)
+
+    def test_backup_lock_sanitization_symlink_escape_and_manual_post_workflow(self):
+        """REV-P2-03 & P3-05: concurrency lock, stale recovery, path sanitization, symlink containment & POST /create/."""
+        # 1. Error sanitization strips both secrets and absolute filesystem paths
+        raw = r'Error opening C:\Users\secret\db.sqlite3 and /var/backups/secret.sql password=MySecret!'
+        sanitized = sanitize_backup_error_message(raw)
+        self.assertNotIn('MySecret!', sanitized)
+        self.assertNotIn(r'C:\Users\secret', sanitized)
+        self.assertNotIn('/var/backups/secret.sql', sanitized)
+
+        with tempfile.TemporaryDirectory(prefix='b2_bk_lock_') as tmpdir:
+            bdir = Path(tmpdir)
+            # 2. Overlapping lock rejected with BackupInProgressError and cleaned up after exit
+            with _acquire_backup_lock(bdir):
+                with self.assertRaises(BackupInProgressError):
+                    with _acquire_backup_lock(bdir):
+                        pass
+            self.assertFalse((bdir / '.backup.lock').exists())
+
+            # 3. Stale lock (>1800s old) is safely recovered
+            stale_lock = bdir / '.backup.lock'
+            stale_lock.write_text('pid=99999 token=stale', encoding='utf-8')
+            old_ts = time.time() - 3600
+            os.utime(stale_lock, (old_ts, old_ts))
+            with _acquire_backup_lock(bdir):
+                self.assertTrue(stale_lock.exists())
+                self.assertNotIn('token=stale', stale_lock.read_text(encoding='utf-8'))
+            self.assertFalse(stale_lock.exists())
+
+            # 4. Symlink / resolved-outside containment rejection
+            escape_candidate = bdir / 'sqlite_escape_20261231_120000.sqlite3'
+            escape_candidate.write_bytes(b'x')
+            outside_target = bdir.parent / 'outside_db.sqlite3'
+            outside_target.write_bytes(b'SECRET')
+            try:
+                orig_resolve = Path.resolve
+
+                def _fake_resolve(self_path, *args, **kwargs):
+                    if self_path.name == escape_candidate.name:
+                        return orig_resolve(outside_target, *args, **kwargs)
+                    return orig_resolve(self_path, *args, **kwargs)
+
+                with patch.object(Path, 'resolve', _fake_resolve):
+                    self.assertIsNone(resolve_safe_backup_path(escape_candidate.name, backup_dir=bdir))
+            finally:
+                outside_target.unlink(missing_ok=True)
+
+            # 5. Manual POST /settings/backups/create/ sanitizes failures and handles BackupInProgressError
+            self.client.force_login(self.admin)
+            with override_settings(DB_BACKUP_DIR=bdir):
+                with patch(
+                    'master_data.backup_views.run_logged_backup',
+                    side_effect=RuntimeError(r'failed at C:\secret\path\db.sql password=LeakMe99'),
+                ):
+                    res_fail = self.client.post(reverse('backup_create_now'), follow=True)
+                    self.assertEqual(res_fail.status_code, 200)
+                    body = res_fail.content.decode('utf-8')
+                    self.assertNotIn('LeakMe99', body)
+                    self.assertNotIn(r'C:\secret\path', body)
+
+                with patch(
+                    'master_data.backup_views.run_logged_backup',
+                    side_effect=BackupInProgressError('عملية نسخ احتياطي أخرى قيد التنفيذ حالياً.'),
+                ):
+                    res_busy = self.client.post(reverse('backup_create_now'), follow=True)
+                    self.assertEqual(res_busy.status_code, 200)
+                    self.assertContains(res_busy, 'قيد التنفيذ')
+
+
+class Batch2FiscalSequenceConcurrencyTests(TransactionTestCase):
+    """REV-P3-05: Concurrent allocation of INV-YYYY-00001 and CN-YYYY-00001 produces unique strictly sequential numbers."""
+
+    def test_concurrent_fiscal_invoice_and_credit_note_sequences_unique(self):
+        inv_results = []
+        cn_results = []
+        errors = []
+
+        if connection.vendor == 'sqlite':
+            for _ in range(4):
+                inv_results.append(
+                    DocumentSequenceService.next_yearly_code('sales_fiscal_invoice', year=2028, base_prefix='INV', padding=5)
+                )
+                cn_results.append(
+                    DocumentSequenceService.next_yearly_code('sales_credit_note', year=2028, base_prefix='CN', padding=5)
+                )
+        else:
+            barrier = threading.Barrier(4)
+
+            def _worker(_idx):
+                close_old_connections()
+                try:
+                    barrier.wait(timeout=5)
+                    inv_results.append(
+                        DocumentSequenceService.next_yearly_code('sales_fiscal_invoice', year=2028, base_prefix='INV', padding=5)
+                    )
+                    cn_results.append(
+                        DocumentSequenceService.next_yearly_code('sales_credit_note', year=2028, base_prefix='CN', padding=5)
+                    )
+                except Exception as exc:
+                    errors.append(exc)
+                finally:
+                    close_old_connections()
+
+            threads = [threading.Thread(target=_worker, args=(i,)) for i in range(4)]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(timeout=15)
+
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(inv_results), ['INV-2028-00001', 'INV-2028-00002', 'INV-2028-00003', 'INV-2028-00004'])
+        self.assertEqual(sorted(cn_results), ['CN-2028-00001', 'CN-2028-00002', 'CN-2028-00003', 'CN-2028-00004'])
