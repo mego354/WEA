@@ -102,7 +102,7 @@ jobs:
           python manage.py test --verbosity=1 2>&1 | tee /tmp/mysql_full_test.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
-            grep -E '^(FAIL|ERROR|AssertionError|OperationalError|IntegrityError|ValidationError|TypeError|KeyError|AttributeError|ValueError|Ran |FAILED)' /tmp/mysql_full_test.log | tail -n 25 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -E '^(FAIL:|ERROR:|FAILED |Ran |django\.db\.|AssertionError|OperationalError|IntegrityError|TransactionManagementError|ValidationError|TypeError|KeyError|AttributeError|ValueError)' /tmp/mysql_full_test.log | head -n 10 | while IFS= read -r line; do echo "::error::$line"; done
           fi
           exit "$rc"
 
@@ -178,6 +178,6 @@ jobs:
             --verbosity=2 2>&1 | tee /tmp/mariadb_test.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then
-            grep -E '^(FAIL|ERROR|AssertionError|OperationalError|IntegrityError|ValidationError|TypeError|KeyError|AttributeError|ValueError|  File "|Ran |FAILED)' /tmp/mariadb_test.log | tail -n 30 | while IFS= read -r line; do echo "::error::$line"; done
+            grep -E '^(FAIL:|ERROR:|FAILED |Ran |django\.db\.|AssertionError|OperationalError|IntegrityError|TransactionManagementError|ValidationError|TypeError|KeyError|AttributeError|ValueError)' /tmp/mariadb_test.log | head -n 10 | while IFS= read -r line; do echo "::error::$line"; done
           fi
           exit "$rc"
