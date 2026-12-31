@@ -1963,7 +1963,7 @@ SECTION_REGISTRY = [
         'category_label': 'التقارير التجارية والموارد',
         'icon': 'trending_up',
         'required_modules': ('sales', 'inventory'),
-        'required_any_perms': ('sales:orders/list',),
+        'required_any_perms': ('sales:customers/accounting', 'accounting:reports/view'),
         'handler': _handle_sales_margin_breakdown,
     },
     {
@@ -1983,7 +1983,7 @@ SECTION_REGISTRY = [
         'category_label': 'التقارير التجارية والموارد',
         'icon': 'local_shipping',
         'required_modules': ('purchases', 'treasury'),
-        'required_any_perms': ('purchases:orders/list', 'treasury:payments/list'),
+        'required_any_perms': ('treasury:payments/list', 'treasury:vendors/accounting', 'accounting:reports/view'),
         'handler': _handle_purchases_vendor_summary,
     },
     {
@@ -2031,6 +2031,16 @@ def normalize_enabled_sections(raw_sections):
             seen.add(ks)
             cleaned.append(ks)
     return cleaned
+
+
+def user_can_access_section(user, section_key) -> bool:
+    """Return True iff `section_key` is module-enabled AND `user` holds any required permission."""
+    meta = SECTION_MAP.get(section_key)
+    if not meta:
+        return False
+    if not is_section_module_enabled(section_key):
+        return False
+    return _user_has_any_perm(user, meta.get('required_any_perms'))
 
 
 def execute_section(section_key, user, rf, ctx):

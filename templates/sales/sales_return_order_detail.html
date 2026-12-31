@@ -195,7 +195,7 @@
                         <tfoot class="bg-slate-50/80 font-bold border-t border-slate-200 text-slate-900">
                             <tr>
                                 <td colspan="3" class="py-3 px-4 text-left">الإجمالي:</td>
-                                <td class="py-3 px-4 text-center font-mono text-brand-500 font-black">{{ return_order.items_quantity|floatformat:0 }}</td>
+                                <td class="py-3 px-4 text-center font-mono text-brand-500 font-black">{{ return_order.effective_items_quantity|floatformat:"-2"|intcomma }}</td>
                                 <td colspan="3"></td>
                                 <td class="py-3 px-4 text-left font-mono font-black text-emerald-700">{{ return_order.grand_total|stat_number }} {{ currency_symbol }}</td>
                             </tr>

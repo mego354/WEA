@@ -10,6 +10,8 @@ Security controls:
 - Honest local-storage operational messaging (no off-site/managed service claims).
 """
 
+import logging
+
 from django.conf import settings
 from django.contrib import messages
 from django.db import connection
@@ -25,12 +27,16 @@ from accounts.permissions import (
 )
 from accounts.services import AuditLogService
 from master_data.db_ops.backup import (
+    BackupInProgressError,
     get_backup_dir,
     list_backups,
     resolve_safe_backup_path,
     run_logged_backup,
+    sanitize_backup_error_message,
 )
 from master_data.models import BackupRunLog
+
+logger = logging.getLogger(__name__)
 
 
 def _format_size_human(size_bytes: int) -> str:
@@ -100,8 +106,12 @@ def backup_create_now_view(request):
             request,
             f"تم إنشاء النسخة الاحتياطية والتحقق من سلامتها بنجاح: {res['filename']} ({_format_size_human(res['size_bytes'])}).",
         )
+    except BackupInProgressError as exc:
+        messages.warning(request, str(exc))
     except Exception as exc:
-        messages.error(request, f"تعذر إنشاء النسخة الاحتياطية لقاعدة البيانات: {exc}")
+        logger.error("Web manual backup failed: %s", exc, exc_info=True)
+        safe_msg = sanitize_backup_error_message(exc)
+        messages.error(request, f"تعذر إنشاء النسخة الاحتياطية لقاعدة البيانات: {safe_msg}")
     return redirect('backups_settings')
 
 

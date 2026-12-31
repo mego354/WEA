@@ -70,9 +70,9 @@ def _format_cell_value(val, fmt=None):
         return "—"
     if isinstance(val, (datetime, timezone.datetime)):
         dt = timezone.localtime(val) if timezone.is_aware(val) else val
-        return dt.strftime("%Y-%m-%d %H:%M")
+        return dt.strftime("%d/%m/%Y %H:%M")
     if isinstance(val, date):
-        return val.strftime("%Y-%m-%d")
+        return val.strftime("%d/%m/%Y")
     if isinstance(val, bool):
         return "نعم" if val else "لا"
     if isinstance(val, (Decimal, float, int)):

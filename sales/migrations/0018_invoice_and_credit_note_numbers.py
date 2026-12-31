@@ -16,7 +16,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='salesorder',
             name='invoice_number',
-            field=models.CharField(blank=True, db_index=True, max_length=50, null=True, unique=True, verbose_name='رقم الفاتورة الضريبية'),
+            field=models.CharField(blank=True, max_length=50, null=True, unique=True, verbose_name='رقم الفاتورة الضريبية'),
         ),
         migrations.AddField(
             model_name='salesreturnorder',
@@ -26,6 +26,6 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='salesreturnorder',
             name='credit_note_number',
-            field=models.CharField(blank=True, db_index=True, max_length=50, null=True, unique=True, verbose_name='رقم الإشعار الدائن'),
+            field=models.CharField(blank=True, max_length=50, null=True, unique=True, verbose_name='رقم الإشعار الدائن'),
         ),
     ]

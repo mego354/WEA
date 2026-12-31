@@ -264,7 +264,7 @@ class NumberedCanvas(canvas.Canvas):
         super().__init__(*args, **kwargs)
         self._saved_page_states = []
         self._footer_user = footer_user
-        now_str = timezone.localtime(timezone.now()).strftime("%Y-%m-%d %H:%M")
+        now_str = timezone.localtime(timezone.now()).strftime("%d/%m/%Y %H:%M")
         if footer_user:
             self._footer_meta = f"{now_str}  |  {ar('بواسطة: ' + footer_user, escape_xml=False)}"
         else:

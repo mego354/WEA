@@ -450,7 +450,7 @@ def generate_account_statement_pdf(
     )
 
     story = []
-    period_str = f"{start_date.strftime('%Y-%m-%d')}  ->  {end_date.strftime('%Y-%m-%d')}"
+    period_str = f"{start_date.strftime('%d/%m/%Y')}  ->  {end_date.strftime('%d/%m/%Y')}"
     cat_labels = {
         "all": "جميع الحركات",
         "orders": "الفواتير فقط",
@@ -532,7 +532,7 @@ def generate_account_statement_pdf(
 
         t_rows.append([
             Paragraph(f"#{tx.serial}", styles["td_c"]),
-            Paragraph(tx.transaction_date.strftime("%Y-%m-%d"), styles["td_c"]),
+            Paragraph(tx.transaction_date.strftime("%d/%m/%Y"), styles["td_c"]),
             Paragraph(ar(reason_label), styles["td_c"]),
             Paragraph(ar(desc_text), styles["td_r"]),
             Paragraph(fmt_money(tx.debit), styles["td_c"]),
