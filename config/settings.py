@@ -186,6 +186,10 @@ if DB_ENGINE == 'mysql':
                 'init_command': "SET sql_mode='STRICT_TRANS_TABLES'",
                 'connect_timeout': int(os.getenv('DB_CONNECT_TIMEOUT', '10')),
             },
+            'TEST': {
+                'CHARSET': 'utf8mb4',
+                'COLLATION': 'utf8mb4_unicode_ci',
+            },
         }
     }
     # MySQL 8.0+ / MariaDB 10.6+ InnoDB DYNAMIC row format supports 3072-byte index keys (768 utf8mb4 chars).

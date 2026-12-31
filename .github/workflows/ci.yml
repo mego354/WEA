@@ -58,8 +58,6 @@ jobs:
         ports:
           - 3306:3306
         options: >-
-          --character-set-server=utf8mb4
-          --collation-server=utf8mb4_unicode_ci
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci_root_password"
           --health-interval=10s
           --health-timeout=5s
@@ -83,6 +81,9 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev pkg-config build-essential
           pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Ensure utf8mb4 database charset on MySQL 8.0
+        run: python -c "import MySQLdb; c = MySQLdb.connect(host='127.0.0.1', port=3306, user='root', passwd='ci_root_password'); cur = c.cursor(); cur.execute('ALTER DATABASE erp_ci_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'); c.close()"
 
       - name: Run InnoDB Concurrency, Security & Productization Suites on MySQL 8.0
         run: |
@@ -110,9 +111,7 @@ jobs:
         ports:
           - 3306:3306
         options: >-
-          --character-set-server=utf8mb4
-          --collation-server=utf8mb4_unicode_ci
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-cmd="mariadb-admin ping -h 127.0.0.1 -uroot -pci_root_password"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
@@ -135,6 +134,9 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev pkg-config build-essential
           pip install --upgrade pip && pip install -r requirements.txt
+
+      - name: Ensure utf8mb4 database charset on MariaDB 10.11
+        run: python -c "import MySQLdb; c = MySQLdb.connect(host='127.0.0.1', port=3306, user='root', passwd='ci_root_password'); cur = c.cursor(); cur.execute('ALTER DATABASE erp_ci_mariadb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'); c.close()"
 
       - name: Clean-slate Production Migrate, Bootstrap Company & Deploy Check on MariaDB 10.11
         env:
