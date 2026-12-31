@@ -133,6 +133,12 @@
             <span>التخزين السحابي R2</span>
         </a>
         {% endif %}
+        {% if request.user|has_permission:'settings:backups/view' %}
+        <a href="{% url 'backups_settings' %}" class="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold transition-colors min-h-[40px] whitespace-nowrap {% if active_tab == 'backups' %}bg-brand-500 text-white shadow-xs{% else %}text-slate-600 hover:bg-slate-50 hover:text-slate-900{% endif %}">
+            <span class="material-symbols-outlined text-base">backup</span>
+            <span>النسخ الاحتياطي</span>
+        </a>
+        {% endif %}
     </div>
 </nav>
 {% endif %}

@@ -95,6 +95,14 @@ services:
           if [ "${ENABLE_PUSH_NOTIFICATIONS:-False}" = "True" ]; then
             python manage.py process_push_queue --max-batches 5 || true;
           fi;
+          TODAY="$(date +%Y-%m-%d)";
+          MARKER="/app/backups/db/.last_daily_backup_day";
+          if [ ! -f "$MARKER" ] || [ "$(cat "$MARKER" 2>/dev/null)" != "$TODAY" ]; then
+            if python manage.py db_backup --label daily; then
+              python manage.py db_backup_clean --apply --confirm CLEAN || true;
+              echo "$TODAY" > "$MARKER";
+            fi;
+          fi;
           sleep 300;
         done
 

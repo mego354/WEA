@@ -831,6 +831,8 @@ class SalesOrderService:
             price = Decimal(str(item['unit_price']))
             disc = Decimal(str(item.get('discount_percentage', 0)))
             tax_pct = Decimal(str(item.get('tax_percentage', 0)))
+            if tax_pct < Decimal('0.00') or tax_pct > Decimal('100.00'):
+                raise ValidationError(f"نسبة الضريبة للصنف '{product.name}' يجب أن تكون بين 0% و 100%.")
 
             SalesOrderItem.objects.create(
                 order=order,
@@ -1504,6 +1506,29 @@ class SalesOrderService:
         return memo
 
     @classmethod
+    def _assign_invoice_number_if_missing(cls, order: SalesOrder, invoice_date=None):
+        """
+        Allocates an independent yearly sequential fiscal invoice number (`INV-YYYY-00001`)
+        strictly when `order.invoice_number` is empty. Must be called inside `@transaction.atomic`
+        with `order` row-locked. Never overwrites an already-assigned invoice number.
+        """
+        if order.invoice_number:
+            return order.invoice_number
+        from master_data.sequence_service import DocumentSequenceService
+        eff_date = _coerce_local_date(invoice_date or order.order_date or timezone.localdate())
+        inv_code = DocumentSequenceService.next_yearly_code(
+            'sales_invoice',
+            year=eff_date.year,
+            base_prefix='INV',
+            padding=5,
+            description='تسلسل أرقام فواتير المبيعات',
+            exists_fn=lambda c: SalesOrder.objects.filter(invoice_number=c).exists(),
+        )
+        order.invoice_number = inv_code
+        order.invoice_date = order.invoice_date or eff_date
+        return inv_code
+
+    @classmethod
     def _post_financials(cls, order: SalesOrder, user):
         """
         Idempotently posts debit CustomerTransaction for SalesOrder inside @transaction.atomic.
@@ -1513,16 +1538,23 @@ class SalesOrderService:
         account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_sales_order_transaction(order, account=account)
         if order.financial_posted or existing_tx:
+            update_f = []
             if not order.financial_posted:
                 order.financial_posted = True
                 order.financial_posted_at = order.financial_posted_at or timezone.now()
-                order.save(update_fields=['financial_posted', 'financial_posted_at'])
+                update_f.extend(['financial_posted', 'financial_posted_at'])
+            if not order.invoice_number:
+                cls._assign_invoice_number_if_missing(order, invoice_date=order.order_date)
+                update_f.extend(['invoice_number', 'invoice_date'])
+            if update_f:
+                order.save(update_fields=update_f)
             return existing_tx
 
         now_dt = timezone.now()
         tx_date = _coerce_local_date(order.order_date)
         prev_last_date = _coerce_local_date(account.last_transaction_date) if account.last_transaction_date else None
         new_balance = account.current_balance + order.grand_total
+        cls._assign_invoice_number_if_missing(order, invoice_date=tx_date)
         tx = CustomerTransaction.objects.create(
             account=account,
             sales_order=order,
@@ -1533,7 +1565,7 @@ class SalesOrderService:
             debit=order.grand_total,
             credit=Decimal('0.00'),
             running_balance=new_balance,
-            description=f"فاتورة مبيعات أمر بيع #{order.order_number}",
+            description=f"فاتورة مبيعات {order.invoice_number} (أمر بيع #{order.order_number})",
             created_by=user,
         )
         account.current_balance = new_balance
@@ -1545,7 +1577,7 @@ class SalesOrderService:
 
         order.financial_posted = True
         order.financial_posted_at = now_dt
-        order.save(update_fields=['financial_posted', 'financial_posted_at'])
+        order.save(update_fields=['financial_posted', 'financial_posted_at', 'invoice_number', 'invoice_date'])
         from accounting.erp_integration import ERPAccountingBridge
         ERPAccountingBridge.on_sales_order_financial_posted(order, user)
         CustomerAccountService.sync_account_due_balances(account)
@@ -2021,6 +2053,7 @@ class SalesOrderService:
         account = CustomerAccount.get_or_create_for_customer(order.customer)
         account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_sales_order_transaction(order, account=account)
+        cls._assign_invoice_number_if_missing(order, invoice_date=order.order_date or now_dt.date())
         if not existing_tx:
             new_balance = account.current_balance + order.grand_total
             CustomerTransaction.objects.create(
@@ -2033,7 +2066,7 @@ class SalesOrderService:
                 debit=order.grand_total,
                 credit=Decimal('0.00'),
                 running_balance=new_balance,
-                description=f"فاتورة مبيعات أمر بيع #{order.order_number}",
+                description=f"فاتورة مبيعات {order.invoice_number} (أمر بيع #{order.order_number})",
                 created_by=user
             )
             account.current_balance = new_balance
@@ -2045,7 +2078,7 @@ class SalesOrderService:
         order.status = 'invoiced'
         order.financial_posted = True
         order.financial_posted_at = order.financial_posted_at or now_dt
-        order.save(update_fields=['status', 'financial_posted', 'financial_posted_at', 'updated_at'])
+        order.save(update_fields=['status', 'financial_posted', 'financial_posted_at', 'invoice_number', 'invoice_date', 'updated_at'])
         from accounting.erp_integration import ERPAccountingBridge
         ERPAccountingBridge.on_sales_order_financial_posted(order, user)
         CustomerAccountService.sync_account_due_balances(account)
@@ -3444,22 +3477,51 @@ class SalesReturnOrderService:
         return memo
 
     @classmethod
+    def _assign_credit_note_number_if_missing(cls, locked_order: SalesReturnOrder, cn_date=None):
+        """
+        Allocates an independent yearly sequential credit note number (`CN-YYYY-00001`)
+        strictly when `locked_order.credit_note_number` is empty. Never overwrites existing values.
+        """
+        if locked_order.credit_note_number:
+            return locked_order.credit_note_number
+        from master_data.sequence_service import DocumentSequenceService
+        eff_date = _coerce_local_date(cn_date or locked_order.order_date or timezone.localdate())
+        cn_code = DocumentSequenceService.next_yearly_code(
+            'sales_credit_note',
+            year=eff_date.year,
+            base_prefix='CN',
+            padding=5,
+            description='تسلسل إشعارات الدائن لمرتجعات المبيعات',
+            exists_fn=lambda c: SalesReturnOrder.objects.filter(credit_note_number=c).exists(),
+        )
+        locked_order.credit_note_number = cn_code
+        locked_order.credit_note_date = locked_order.credit_note_date or eff_date
+        return cn_code
+
+    @classmethod
     def _post_financials(cls, locked_order: SalesReturnOrder, user):
         """Idempotently posts credit CustomerTransaction for a SalesReturnOrder."""
         account = CustomerAccount.get_or_create_for_customer(locked_order.customer)
         account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_sales_return_transaction(locked_order, account=account)
         if locked_order.financial_posted or existing_tx:
+            update_f = []
             if not locked_order.financial_posted:
                 locked_order.financial_posted = True
                 locked_order.financial_posted_at = locked_order.financial_posted_at or locked_order.settled_at or timezone.now()
-                locked_order.save(update_fields=['financial_posted', 'financial_posted_at'])
+                update_f.extend(['financial_posted', 'financial_posted_at'])
+            if not locked_order.credit_note_number:
+                cls._assign_credit_note_number_if_missing(locked_order, cn_date=locked_order.order_date)
+                update_f.extend(['credit_note_number', 'credit_note_date'])
+            if update_f:
+                locked_order.save(update_fields=update_f)
             return existing_tx
 
         now_dt = timezone.now()
         tx_date = _coerce_local_date(locked_order.order_date)
         prev_last_date = _coerce_local_date(account.last_transaction_date) if account.last_transaction_date else None
         new_balance = account.current_balance - locked_order.grand_total
+        cls._assign_credit_note_number_if_missing(locked_order, cn_date=tx_date)
         tx = CustomerTransaction.objects.create(
             account=account,
             sales_return_order=locked_order,
@@ -3469,7 +3531,7 @@ class SalesReturnOrderService:
             credit=locked_order.grand_total,
             debit=Decimal('0.00'),
             running_balance=new_balance,
-            description=f"إشعار دائن مرتجع مبيعات {locked_order.order_number}" + (f" (أمر بيع #{locked_order.sales_order.order_number})" if locked_order.sales_order else ""),
+            description=f"إشعار دائن {locked_order.credit_note_number} مرتجع مبيعات {locked_order.order_number}" + (f" (أمر بيع #{locked_order.sales_order.order_number})" if locked_order.sales_order else ""),
             created_by=user,
         )
         account.current_balance = new_balance
@@ -3482,7 +3544,7 @@ class SalesReturnOrderService:
         locked_order.settled_at = locked_order.settled_at or now_dt
         locked_order.financial_posted = True
         locked_order.financial_posted_at = now_dt
-        locked_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        locked_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at', 'credit_note_number', 'credit_note_date'])
         from accounting.erp_integration import ERPAccountingBridge
         ERPAccountingBridge.on_sales_return_financial_posted(locked_order, user)
         CustomerAccountService.sync_account_due_balances(

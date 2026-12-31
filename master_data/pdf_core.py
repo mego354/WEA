@@ -376,13 +376,23 @@ def _build_header(story, styles, doc_title, doc_number, doc_date_str, include_co
         if company.address:
             comp_lines.append(Paragraph(ar_multiline(company.address, font_size=7.5, max_width=comp_w), styles["small_muted"]))
         if include_company_legal_info:
-            contact_parts = [p for p in [company.phone, company.email] if p]
+            contact_parts = []
+            if company.phone:
+                contact_parts.append(f"هاتف: {company.phone}")
+            if company.email:
+                contact_parts.append(f"بريد: {company.email}")
         else:
-            contact_parts = [p for p in [company.email] if p]
+            contact_parts = [f"بريد: {company.email}"] if company.email else []
         if contact_parts:
             comp_lines.append(Paragraph(ar_multiline(" | ".join(contact_parts), font_size=7.5, max_width=comp_w), styles["small_muted"]))
         if include_company_legal_info:
-            reg_parts = [p for p in [company.commercial_registry, company.tax_id] if p]
+            reg_parts = []
+            if company.commercial_registry:
+                cr_txt = company.commercial_registry.strip()
+                reg_parts.append(cr_txt if ("سجل" in cr_txt or "س.ت" in cr_txt) else f"س.ت: {cr_txt}")
+            if company.tax_id:
+                tax_txt = company.tax_id.strip()
+                reg_parts.append(tax_txt if ("ضريب" in tax_txt or "ب.ض" in tax_txt) else f"ب.ض / تسجيل ضريبي: {tax_txt}")
             if reg_parts:
                 comp_lines.append(Paragraph(ar_multiline(" | ".join(reg_parts), font_size=7.5, max_width=comp_w), styles["small_muted"]))
 

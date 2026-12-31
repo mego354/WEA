@@ -863,9 +863,9 @@
                     </a>
                     {% endif %}
 
-                    {# Hub 8: System & Audit (Security Audit Logs, Cloudflare R2 Storage) #}
-                    {% if request.user|is_super_admin or request.user|has_permission:'settings:storage/manage' %}
-                    <a href="{% if request.user|is_super_admin %}{% url 'audit_logs_list' %}{% else %}{% url 'r2_storage_settings' %}{% endif %}" data-erp-nav-item="settings_system_hub" {% if active_nav.item == 'settings_system_hub' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'settings_system_hub' %}bg-teal-50 text-brand-500 font-bold border-r-2 border-brand-500{% else %}text-slate-600 hover:text-brand-500 hover:bg-slate-50{% endif %} min-h-[36px]">
+                    {# Hub 8: System & Audit (Security Audit Logs, Cloudflare R2 Storage, Database Backups) #}
+                    {% if request.user|is_super_admin or request.user|has_permission:'settings:storage/manage' or request.user|has_permission:'settings:backups/view' %}
+                    <a href="{% if request.user|is_super_admin %}{% url 'audit_logs_list' %}{% elif request.user|has_permission:'settings:storage/manage' %}{% url 'r2_storage_settings' %}{% else %}{% url 'backups_settings' %}{% endif %}" data-erp-nav-item="settings_system_hub" {% if active_nav.item == 'settings_system_hub' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'settings_system_hub' %}bg-teal-50 text-brand-500 font-bold border-r-2 border-brand-500{% else %}text-slate-600 hover:text-brand-500 hover:bg-slate-50{% endif %} min-h-[36px]">
                         <span class="material-symbols-outlined text-base {% if active_nav.item == 'settings_system_hub' %}text-brand-500 material-symbols-fill{% endif %}">tune</span>
                         <span>النظام والتدقيق</span>
                     </a>

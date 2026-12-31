@@ -1,0 +1,184 @@
+{% extends 'layouts/base.html' %}
+{% load erp_tags %}
+
+{% block title %}النسخ الاحتياطي لقاعدة البيانات | {{ company.company_name|default:"النظام" }}{% endblock %}
+
+{% block content %}
+<div class="max-w-6xl mx-auto space-y-6">
+    {% include 'components/settings_hub_tabs.html' with hub='system' active_tab='backups' %}
+
+    <!-- Header -->
+    <div class="erp-page-hero">
+        <div class="flex items-start gap-3">
+            <div class="w-11 h-11 rounded-2xl bg-brand-50 text-brand-600 border border-brand-200 flex items-center justify-center shrink-0">
+                <span class="material-symbols-outlined text-2xl">backup</span>
+            </div>
+            <div>
+                <h1 class="text-xl font-black text-slate-900">النسخ الاحتياطي لقاعدة البيانات</h1>
+                <p class="text-xs text-slate-500 mt-0.5">إنشاء ومتابعة وتنزيل النسخ الاحتياطية المحلية الموثّقة ببصمة SHA-256</p>
+            </div>
+        </div>
+        {% if can_create %}
+        <div class="erp-hero-actions">
+            <form method="post" action="{% url 'backup_create_now' %}">
+                {% csrf_token %}
+                <button type="submit" class="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold shadow-sm transition-colors min-h-[42px]">
+                    <span class="material-symbols-outlined text-base">add_circle</span>
+                    <span>إنشاء نسخة احتياطية الآن</span>
+                </button>
+            </form>
+        </div>
+        {% endif %}
+    </div>
+
+    <!-- Honest Local-Storage Operational Notice -->
+    <div class="bg-amber-50 border border-amber-200/90 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-900">
+        <span class="material-symbols-outlined text-amber-600 text-xl shrink-0 mt-0.5">info</span>
+        <div class="space-y-1">
+            <p class="font-bold">تنبيه تشغيلي: التخزين محلي على خادم التركيب فقط</p>
+            <p class="text-amber-800 leading-relaxed">
+                تُحفظ النسخ الاحتياطية داخل مجلد النسخ الاحتياطي المحلي على الخادم وتُفحص تلقائياً ببصمة <strong>SHA-256</strong>.
+                للحماية الكاملة من أعطال الخادم، يُنصح بتنزيل نسخة دورياً أو نسخ مجلد النسخ الاحتياطي إلى وسيلة حفظ خارجية آمنة بواسطة مسؤول النظام لديكم.
+            </p>
+        </div>
+    </div>
+
+    <!-- KPI Cards -->
+    <div class="erp-stat-grid">
+        <div class="erp-stat-card">
+            <span class="erp-stat-label">محرك قاعدة البيانات</span>
+            <span class="erp-stat-value text-slate-900 uppercase">{{ db_engine }}</span>
+        </div>
+        <div class="erp-stat-card">
+            <span class="erp-stat-label">عدد النسخ المحفوظة محلياً</span>
+            <span class="erp-stat-value text-brand-700">{{ artifacts_count }}</span>
+        </div>
+        <div class="erp-stat-card">
+            <span class="erp-stat-label">إجمالي المساحة المستخدمة</span>
+            <span class="erp-stat-value text-slate-900" dir="ltr">{{ total_size_human }}</span>
+        </div>
+        <div class="erp-stat-card">
+            <span class="erp-stat-label">آخر نسخة ناجحة</span>
+            {% if last_success %}
+            <span class="erp-stat-value text-emerald-700 text-sm" dir="ltr">{{ last_success.started_at|erp_datetime }}</span>
+            {% else %}
+            <span class="erp-stat-value text-slate-400 text-sm">لا توجد بعد</span>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Local Backup Files Table -->
+    <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+            <h2 class="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                <span class="material-symbols-outlined text-brand-600 text-lg">folder_zip</span>
+                <span>ملفات النسخ الاحتياطي المتاحة محلياً</span>
+            </h2>
+            <span class="text-[11px] font-bold text-slate-500">سياسة الاحتفاظ القياسية: 14 يومي • 8 أسبوعي • 12 شهري</span>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-right text-xs">
+                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                    <tr>
+                        <th class="py-2.5 px-4">اسم الملف</th>
+                        <th class="py-2.5 px-3 text-center">المحرك</th>
+                        <th class="py-2.5 px-3 text-center">التصنيف</th>
+                        <th class="py-2.5 px-3 text-center">التاريخ والوقت</th>
+                        <th class="py-2.5 px-3 text-center">الحجم</th>
+                        <th class="py-2.5 px-3 text-center">التحقق SHA-256</th>
+                        {% if can_download %}<th class="py-2.5 px-4 text-center">تنزيل</th>{% endif %}
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for item in artifacts %}
+                    <tr class="hover:bg-slate-50/70">
+                        <td class="py-2.5 px-4 font-mono font-bold text-slate-800" dir="ltr">{{ item.filename }}</td>
+                        <td class="py-2.5 px-3 text-center uppercase font-mono text-[11px]">{{ item.engine }}</td>
+                        <td class="py-2.5 px-3 text-center">
+                            <span class="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 font-bold text-[10px]">{{ item.label }}</span>
+                        </td>
+                        <td class="py-2.5 px-3 text-center font-mono text-slate-600" dir="ltr">{{ item.timestamp|date:"d/m/Y H:i" }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono font-bold text-slate-700" dir="ltr">{{ item.size_human }}</td>
+                        <td class="py-2.5 px-3 text-center">
+                            {% if item.has_sha256 %}
+                            <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">
+                                <span class="material-symbols-outlined text-xs">verified</span>
+                                <span>موثّق</span>
+                            </span>
+                            {% else %}
+                            <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold text-[10px]">بدون بصمة</span>
+                            {% endif %}
+                        </td>
+                        {% if can_download %}
+                        <td class="py-2.5 px-4 text-center">
+                            <a href="{% url 'backup_download' item.filename %}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 font-bold text-[11px] transition-colors">
+                                <span class="material-symbols-outlined text-sm">download</span>
+                                <span>تنزيل</span>
+                            </a>
+                        </td>
+                        {% endif %}
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="{% if can_download %}7{% else %}6{% endif %}" class="py-8 text-center text-slate-400">
+                            لا توجد ملفات نسخ احتياطي محفوظة في المجلد المحلي حالياً.
+                        </td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+
+    <!-- Backup Run History Table -->
+    <div class="bg-white rounded-2xl border border-slate-200/90 shadow-xs overflow-hidden">
+        <div class="px-5 py-3.5 border-b border-slate-100">
+            <h2 class="text-sm font-extrabold text-slate-900 flex items-center gap-2">
+                <span class="material-symbols-outlined text-brand-600 text-lg">history</span>
+                <span>سجل عمليات النسخ الاحتياطي (آخر 30 عملية)</span>
+            </h2>
+        </div>
+        <div class="overflow-x-auto">
+            <table class="w-full text-right text-xs">
+                <thead class="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold">
+                    <tr>
+                        <th class="py-2.5 px-4">الوقت</th>
+                        <th class="py-2.5 px-3 text-center">المصدر</th>
+                        <th class="py-2.5 px-3 text-center">الحالة</th>
+                        <th class="py-2.5 px-3">الملف</th>
+                        <th class="py-2.5 px-3 text-center">الحجم</th>
+                        <th class="py-2.5 px-3">المنفّذ / الملاحظات</th>
+                    </tr>
+                </thead>
+                <tbody class="divide-y divide-slate-100">
+                    {% for log in run_logs %}
+                    <tr class="hover:bg-slate-50/70">
+                        <td class="py-2.5 px-4 font-mono text-slate-700" dir="ltr">{{ log.started_at|erp_datetime }}</td>
+                        <td class="py-2.5 px-3 text-center">{{ log.get_trigger_type_display }}</td>
+                        <td class="py-2.5 px-3 text-center">
+                            {% if log.status == 'success' %}
+                            <span class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">مكتمل وموثّق</span>
+                            {% elif log.status == 'failed' %}
+                            <span class="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[10px]">فشل</span>
+                            {% else %}
+                            <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold text-[10px]">قيد التنفيذ</span>
+                            {% endif %}
+                        </td>
+                        <td class="py-2.5 px-3 font-mono text-[11px] text-slate-700" dir="ltr">{{ log.artifact_filename|default:"—" }}</td>
+                        <td class="py-2.5 px-3 text-center font-mono" dir="ltr">{% if log.size_bytes %}{{ log.size_human }}{% else %}—{% endif %}</td>
+                        <td class="py-2.5 px-3 text-slate-600">
+                            {% if log.triggered_by %}<span class="font-bold text-slate-800">{{ log.triggered_by.get_full_name|default:log.triggered_by.username }}</span>{% else %}<span class="text-slate-400">النظام / CLI</span>{% endif %}
+                            {% if log.error_message %}<div class="text-[11px] text-rose-600 mt-0.5">{{ log.error_message }}</div>{% endif %}
+                        </td>
+                    </tr>
+                    {% empty %}
+                    <tr>
+                        <td colspan="6" class="py-8 text-center text-slate-400">لا توجد عمليات نسخ احتياطي مسجلة حتى الآن.</td>
+                    </tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -68,15 +68,24 @@ DEMO_MODES = {
 }
 
 
-def _generate_demo_logo_svg(short_name: str, primary_color: str) -> str:
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="180" height="60" viewBox="0 0 180 60">'
-        f'<rect width="180" height="60" rx="12" fill="{primary_color}"/>'
-        f'<circle cx="30" cy="30" r="14" fill="#ffffff" fill-opacity="0.22"/>'
-        f'<path d="M22 30 L28 36 L39 24" stroke="#ffffff" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-        f'<text x="110" y="37" fill="#ffffff" font-family="Arial, sans-serif" font-size="18" font-weight="bold" text-anchor="middle">{short_name}</text>'
-        f'</svg>'
-    )
+def _generate_demo_logo_png(path: Path, primary_color: str, short_code: str = "ERP") -> None:
+    """Generate a crisp raster PNG logo compatible with both HTML templates and ReportLab PDFs."""
+    h = (primary_color or '#0d9488').lstrip('#')
+    try:
+        rgb = (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except Exception:
+        rgb = (13, 148, 136)
+    try:
+        from PIL import Image, ImageDraw
+        img = Image.new('RGBA', (240, 240), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle([12, 12, 228, 228], radius=44, fill=rgb + (255,))
+        draw.ellipse([52, 52, 188, 188], outline=(255, 255, 255, 220), width=8)
+        draw.line([(86, 124), (112, 150), (160, 94)], fill=(255, 255, 255, 255), width=12)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        img.save(path, format='PNG')
+    except Exception:
+        _generate_product_thumbnail_png(path, rgb, short_code)
 
 
 def _generate_product_thumbnail_png(path: Path, bg_rgb: tuple, label_text: str) -> None:
@@ -300,8 +309,7 @@ class Command(BaseCommand):
         profile.tagline = mode_cfg['tagline']
         profile.commercial_registry = 'سجل تجاري 000000'
         profile.tax_id = '000-000-000'
-        profile.phone_1 = '01000000000'
-        profile.phone_2 = '01000000001'
+        profile.phone = '01000000000'
         profile.address = 'القاهرة الجديدة — التجمع الخامس (بيانات تجريبية)'
         profile.email = mode_cfg['email']
         profile.enable_pharma_fields = mode_cfg['enable_pharma_fields']
@@ -309,10 +317,9 @@ class Command(BaseCommand):
         profile.use_expiry_date = True
 
         media_root = Path(settings.MEDIA_ROOT)
-        logo_rel = f"branding/demo_logo_{mode_key}.svg"
+        logo_rel = f"branding/demo_logo_{mode_key}.png"
         logo_path = media_root / logo_rel
-        logo_path.parent.mkdir(parents=True, exist_ok=True)
-        logo_path.write_text(_generate_demo_logo_svg(mode_cfg['short_name'], mode_cfg['primary_color']), encoding='utf-8')
+        _generate_demo_logo_png(logo_path, mode_cfg['primary_color'], mode_cfg['export_prefix'])
         profile.logo = logo_rel
         profile.save()
 

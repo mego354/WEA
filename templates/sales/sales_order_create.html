@@ -116,6 +116,7 @@
                             <th class="py-2.5 px-2 w-24 text-center">الكمية</th>
                             <th class="py-2.5 px-2 w-28 text-center">سعر الوحدة</th>
                             <th class="py-2.5 px-2 w-20 text-center">الخصم %</th>
+                            <th class="py-2.5 px-2 w-20 text-center">ض.ق.م %</th>
                             <th class="py-2.5 px-3 w-32 text-left">المجموع</th>
                             <th class="py-2.5 px-2 w-12 text-center">حذف</th>
                         </tr>
@@ -182,6 +183,10 @@
                 <span id="customDiscountAmountDisplay" class="font-bold text-rose-600 font-mono">- 0.00 {{ currency_symbol }}</span>
             </div>
             <div class="flex items-center justify-between text-slate-600">
+                <span>إجمالي الضريبة (ض.ق.م):</span>
+                <span id="taxTotalDisplay" class="font-bold text-slate-800 font-mono">+ 0.00 {{ currency_symbol }}</span>
+            </div>
+            <div class="flex items-center justify-between text-slate-600">
                 <span>مصاريف الشحن:</span>
                 <span id="shippingFeesDisplay" class="font-bold text-slate-800 font-mono">+ 0.00 {{ currency_symbol }}</span>
             </div>
@@ -214,7 +219,8 @@
             id: "{{ p.id }}",
             name: "{{ p.name|escapejs }}",
             sku: "{{ p.sku_code }}",
-            price: {{ p.retail_price|stringformat:".2f" }}
+            price: {{ p.retail_price|stringformat:".2f" }},
+            tax: {{ p.tax_percentage|default:0|stringformat:".2f" }}
         },
         {% endfor %}
     ];
@@ -285,12 +291,13 @@
         let options = '<option value="">-- اختر الصنف --</option>';
         availableProducts.forEach(p => {
             const selected = itemData && String(itemData.productId || itemData.product_id) === String(p.id) ? 'selected' : '';
-            options += `<option value="${p.id}" data-price="${p.price}" ${selected}>[${p.sku}] ${p.name}</option>`;
+            options += `<option value="${p.id}" data-price="${p.price}" data-tax="${p.tax}" ${selected}>[${p.sku}] ${p.name}</option>`;
         });
 
         const qty = itemData ? (itemData.quantity || 1) : 1;
         const price = itemData ? (itemData.unitPrice || itemData.unit_price || '0.00') : '0.00';
         const disc = itemData ? (itemData.discountPercentage || itemData.discount_percentage || '0') : '0';
+        const tax = itemData ? (itemData.taxPercentage !== undefined ? itemData.taxPercentage : (itemData.tax_percentage !== undefined ? itemData.tax_percentage : '0')) : '0';
 
         return `
             <tr id="row-${index}" class="item-row block md:table-row bg-slate-50/60 md:bg-transparent p-4 md:p-0 rounded-xl md:rounded-none border border-slate-200 md:border-none shadow-xs md:shadow-none mb-3 md:mb-0 space-y-2 md:space-y-0">
@@ -323,7 +330,7 @@
 
                 <!-- Inputs Grid on Mobile -->
                 <td class="block md:table-cell py-1.5 md:py-2 px-2">
-                    <div class="grid grid-cols-3 md:grid-cols-1 gap-2">
+                    <div class="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-1 gap-2">
                         <!-- Qty -->
                         <div>
                             <label class="block md:hidden text-[10px] font-bold text-slate-600 mb-1">الكمية</label>
@@ -342,6 +349,12 @@
                             <input type="number" step="0.01" min="0" max="100" name="discount_percentage_mobile_${index}" value="${disc}" oninput="syncMobileDiscount(${index}, this)"
                                    class="w-full text-center px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:border-brand-500">
                         </div>
+                        <!-- VAT Tax on Mobile -->
+                        <div class="md:hidden">
+                            <label class="block text-[10px] font-bold text-slate-600 mb-1">ض.ق.م %</label>
+                            <input type="number" step="0.01" min="0" max="100" name="tax_percentage_mobile_${index}" value="${tax}" oninput="syncMobileTax(${index}, this)"
+                                   class="w-full text-center px-2 py-1.5 bg-white border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:border-brand-500">
+                        </div>
                     </div>
                 </td>
 
@@ -357,10 +370,16 @@
                            class="w-full text-center px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:border-brand-500">
                 </td>
 
+                <!-- VAT Tax Percentage (Desktop) -->
+                <td class="hidden md:table-cell py-2 px-2">
+                    <input type="number" step="0.01" min="0" max="100" name="tax_percentage[]" value="${tax}" oninput="calculateRow(${index})"
+                           class="w-full text-center px-2 py-1.5 bg-slate-50 border border-slate-200 rounded-lg text-xs font-mono focus:outline-none focus:border-brand-500">
+                </td>
+
                 <!-- Row Subtotal -->
                 <td class="block md:table-cell py-1.5 md:py-2 px-2">
                     <div class="flex items-center justify-between md:justify-start">
-                        <span class="md:hidden text-[11px] font-bold text-slate-600">المجموع بعد الخصم:</span>
+                        <span class="md:hidden text-[11px] font-bold text-slate-600">إجمالي البند (شامل الضريبة):</span>
                         <span class="font-mono font-bold text-slate-900 text-xs" id="subtotal-${index}">0.00 {{ currency_symbol|escapejs }}</span>
                     </div>
                 </td>
@@ -396,12 +415,19 @@
     function onProductSelect(index, selectEl) {
         const selected = selectEl.options[selectEl.selectedIndex];
         const price = selected.getAttribute('data-price') || '0.00';
+        const tax = selected.getAttribute('data-tax');
         const row = document.getElementById(`row-${index}`);
         if (row) {
             const priceDesktop = row.querySelector('input[name="unit_price[]"]');
             const priceMobile = row.querySelector(`input[name="unit_price_mobile_${index}"]`);
             if (priceDesktop) priceDesktop.value = price;
             if (priceMobile) priceMobile.value = price;
+            if (tax !== null && tax !== '') {
+                const taxDesktop = row.querySelector('input[name="tax_percentage[]"]');
+                const taxMobile = row.querySelector(`input[name="tax_percentage_mobile_${index}"]`);
+                if (taxDesktop) taxDesktop.value = tax;
+                if (taxMobile) taxMobile.value = tax;
+            }
             calculateRow(index);
         }
         updateRowStockDisplay(index);
@@ -425,6 +451,15 @@
         }
     }
 
+    function syncMobileTax(index, input) {
+        const row = document.getElementById(`row-${index}`);
+        if (row) {
+            const taxDesktop = row.querySelector('input[name="tax_percentage[]"]');
+            if (taxDesktop) taxDesktop.value = input.value;
+            calculateRow(index);
+        }
+    }
+
     function calculateRow(index) {
         const row = document.getElementById(`row-${index}`);
         if (!row) return;
@@ -432,20 +467,26 @@
         const qtyInput = row.querySelector('input[name="quantity[]"]');
         const priceInput = row.querySelector('input[name="unit_price[]"]');
         const discInput = row.querySelector('input[name="discount_percentage[]"]');
+        const taxInput = row.querySelector('input[name="tax_percentage[]"]');
 
         const qty = parseFloat(qtyInput ? qtyInput.value : 0) || 0;
         const price = parseFloat(priceInput ? priceInput.value : 0) || 0;
         let discPct = parseFloat(discInput ? discInput.value : 0) || 0;
         if (discPct < 0) discPct = 0;
         if (discPct > 100) discPct = 100;
+        let taxPct = parseFloat(taxInput ? taxInput.value : 0) || 0;
+        if (taxPct < 0) taxPct = 0;
+        if (taxPct > 100) taxPct = 100;
 
         const gross = qty * price;
-        const discAmt = gross * (discPct / 100);
-        const subtotal = gross - discAmt;
+        const discAmt = window.ERPOrderCalc.round2(gross * (discPct / 100));
+        const netLine = Math.max(0, gross - discAmt);
+        const taxAmt = window.ERPOrderCalc.round2(netLine * (taxPct / 100));
+        const lineTotal = window.ERPOrderCalc.round2(netLine + taxAmt);
 
         const subtotalEl = document.getElementById(`subtotal-${index}`);
         if (subtotalEl) {
-            subtotalEl.innerText = subtotal.toFixed(2) + ' {{ currency_symbol|escapejs }}';
+            subtotalEl.innerText = lineTotal.toFixed(2) + ' {{ currency_symbol|escapejs }}';
         }
 
         const mobilePrice = row.querySelector(`input[name="unit_price_mobile_${index}"]`);
@@ -456,6 +497,10 @@
         if (mobileDisc && discInput && mobileDisc.value !== discInput.value) {
             mobileDisc.value = discInput.value;
         }
+        const mobileTax = row.querySelector(`input[name="tax_percentage_mobile_${index}"]`);
+        if (mobileTax && taxInput && mobileTax.value !== taxInput.value) {
+            mobileTax.value = taxInput.value;
+        }
 
         updateRowStockDisplay(index);
         calculateGrandTotal();
@@ -464,24 +509,32 @@
     function calculateGrandTotal() {
         let grossSubtotal = 0;
         let itemsDiscountTotal = 0;
+        let itemsTaxTotal = 0;
 
         const rows = document.querySelectorAll('#itemsTableBody .item-row');
         rows.forEach(r => {
             const qtyInput = r.querySelector('input[name="quantity[]"]');
             const priceInput = r.querySelector('input[name="unit_price[]"]');
             const discInput = r.querySelector('input[name="discount_percentage[]"]');
+            const taxInput = r.querySelector('input[name="tax_percentage[]"]');
 
             const qty = parseFloat(qtyInput ? qtyInput.value : 0) || 0;
             const price = parseFloat(priceInput ? priceInput.value : 0) || 0;
             let discPct = parseFloat(discInput ? discInput.value : 0) || 0;
             if (discPct < 0) discPct = 0;
             if (discPct > 100) discPct = 100;
+            let taxPct = parseFloat(taxInput ? taxInput.value : 0) || 0;
+            if (taxPct < 0) taxPct = 0;
+            if (taxPct > 100) taxPct = 100;
 
-            const gross = qty * price;
-            const discAmt = gross * (discPct / 100);
+            const gross = window.ERPOrderCalc.round2(qty * price);
+            const discAmt = window.ERPOrderCalc.round2(gross * (discPct / 100));
+            const netLine = Math.max(0, gross - discAmt);
+            const taxAmt = window.ERPOrderCalc.round2(netLine * (taxPct / 100));
 
             grossSubtotal += gross;
             itemsDiscountTotal += discAmt;
+            itemsTaxTotal += taxAmt;
         });
 
         const netItems = Math.max(0, window.ERPOrderCalc.round2(grossSubtotal - itemsDiscountTotal));
@@ -517,13 +570,16 @@
         let shippingFees = window.ERPOrderCalc.parseNum(shippingInput ? shippingInput.value : 0, 0);
         if (shippingFees < 0) shippingFees = 0;
 
-        const grandTotal = Math.max(0, window.ERPOrderCalc.round2(netItems - customDiscAmt + shippingFees));
+        const afterAllDisc = Math.max(0, window.ERPOrderCalc.round2(netItems - customDiscAmt));
+        const grandTotal = window.ERPOrderCalc.round2(afterAllDisc + itemsTaxTotal + shippingFees);
 
         document.getElementById('grossSubtotalDisplay').innerText = grossSubtotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' {{ currency_symbol|escapejs }}';
         document.getElementById('itemsDiscountDisplay').innerText = '- ' + itemsDiscountTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' {{ currency_symbol|escapejs }}';
         document.getElementById('netItemsDisplay').innerText = netItems.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' {{ currency_symbol|escapejs }}';
         document.getElementById('customDiscountPctDisplay').innerText = customDiscPct.toFixed(2);
         document.getElementById('customDiscountAmountDisplay').innerText = '- ' + customDiscAmt.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' {{ currency_symbol|escapejs }}';
+        const taxEl = document.getElementById('taxTotalDisplay');
+        if (taxEl) taxEl.innerText = '+ ' + itemsTaxTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' {{ currency_symbol|escapejs }}';
         document.getElementById('shippingFeesDisplay').innerText = '+ ' + shippingFees.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' {{ currency_symbol|escapejs }}';
         document.getElementById('grandTotalDisplay').innerText = grandTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' {{ currency_symbol|escapejs }}';
     }
@@ -554,7 +610,8 @@
                     productId: "{{ item.product_id|escapejs }}",
                     quantity: window.ERPOrderCalc.parseNum("{{ item.quantity|default:'1'|escapejs }}", 1),
                     unitPrice: window.ERPOrderCalc.parseNum("{{ item.unit_price|default:'0.00'|escapejs }}", 0),
-                    discountPercentage: window.ERPOrderCalc.parseNum("{{ item.discount_percentage|default:'0.00'|escapejs }}", 0)
+                    discountPercentage: window.ERPOrderCalc.parseNum("{{ item.discount_percentage|default:'0.00'|escapejs }}", 0),
+                    taxPercentage: window.ERPOrderCalc.parseNum("{{ item.tax_percentage|default:'0.00'|escapejs }}", 0)
                 },
                 {% endfor %}
             ];

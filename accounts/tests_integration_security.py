@@ -127,18 +127,23 @@ class IntegrationPhase2SecurityTests(TestCase):
         res_draft = self.client.get(reverse('hr_payroll_entry_payslip', args=[entry_giza.pk]))
         self.assertEqual(res_draft.status_code, 403)
 
-    def test_accounting_statements_redirects_to_scoped_dashboard(self):
+    def test_accounting_statements_enforces_all_scope_isolation(self):
+        """BONUS-02: Company-wide GL statements & exports strictly require accounting view_scope='all'."""
         from django.contrib.auth.models import Permission
         self.mgr_role.permissions.add(
             Permission.objects.get(codename='module:accounting'),
             Permission.objects.get(codename='accounting:reports/view'),
             Permission.objects.get(codename='accounting:reports/export'),
         )
+        # Cairo area manager (accounting view_scope='area') MUST be blocked from company-wide GL statements
         self.client.force_login(self.cairo_mgr)
-        r_stmt = self.client.get(reverse('accounting_statements'))
-        self.assertEqual(r_stmt.status_code, 200)
-        r_exp = self.client.get(reverse('accounting_statements_export'))
-        self.assertEqual(r_exp.status_code, 200)
+        self.assertEqual(self.client.get(reverse('accounting_statements')).status_code, 403)
+        self.assertEqual(self.client.get(reverse('accounting_statements_export')).status_code, 403)
+
+        # Accountant with accounting view_scope='all' accesses statements & exports cleanly
+        self.client.force_login(self.accountant)
+        self.assertEqual(self.client.get(reverse('accounting_statements')).status_code, 200)
+        self.assertEqual(self.client.get(reverse('accounting_statements_export')).status_code, 200)
 
     def test_meeting_invited_user_cannot_manage_hq_meeting(self):
         hq_meeting = Meeting.objects.create(
@@ -247,7 +252,8 @@ class IntegrationPhase2SecurityTests(TestCase):
 
     def test_notifications_catalog_integrity(self):
         self.assertIn('accounting.vendor_bill_posted', NOTIFICATION_EVENTS_BY_CODE)
-        self.assertEqual(len(NOTIFICATION_EVENTS_CATALOG), 117)
+        self.assertIn('system.backup_failed', NOTIFICATION_EVENTS_BY_CODE)
+        self.assertEqual(len(NOTIFICATION_EVENTS_CATALOG), 118)
         self.assertIn('accountant', NOTIFICATION_EVENTS_BY_CODE['hr.meeting_scheduled']['default_roles'])
         self.assertNotIn('accountant', NOTIFICATION_EVENTS_BY_CODE['hr.leave_cancelled']['default_roles'])
         # Confirm auto_post_operational_entries defaults to False (Decision 2.1)

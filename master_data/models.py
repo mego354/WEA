@@ -1,5 +1,7 @@
+from django.conf import settings
 from django.db import models
 from django.core.validators import MinValueValidator, MaxValueValidator, RegexValidator
+from django.utils import timezone
 
 
 def default_duplicate_visit_account_types():
@@ -1157,6 +1159,69 @@ class ModuleEntitlement(models.Model):
     def get_settings(cls):
         obj, _ = cls.objects.get_or_create(id=1)
         return obj
+
+
+class BackupRunLog(models.Model):
+    """
+    Operational log of local database backup executions (CLI, scheduled cron, or Web UI).
+    Stores strictly sanitized metadata (basename only — never server paths or credentials).
+    """
+    TRIGGER_CHOICES = [
+        ('manual', 'يدوي من لوحة التحكم'),
+        ('scheduled', 'مجدول تلقائياً'),
+        ('cli', 'أمر سطر الأوامر (CLI)'),
+    ]
+    STATUS_CHOICES = [
+        ('running', 'قيد التنفيذ'),
+        ('success', 'مكتمل وموثّق'),
+        ('failed', 'فشل التنفيذ'),
+    ]
+
+    trigger_type = models.CharField(
+        max_length=20, choices=TRIGGER_CHOICES, default='cli', db_index=True,
+        verbose_name="مصدر التشغيل",
+    )
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default='running', db_index=True,
+        verbose_name="الحالة",
+    )
+    engine = models.CharField(max_length=20, blank=True, default='', verbose_name="محرك قاعدة البيانات")
+    label = models.CharField(max_length=60, blank=True, default='manual', verbose_name="التصنيف")
+    artifact_filename = models.CharField(max_length=255, blank=True, default='', verbose_name="اسم ملف النسخة")
+    size_bytes = models.BigIntegerField(default=0, verbose_name="الحجم (بايت)")
+    sha256 = models.CharField(max_length=64, blank=True, default='', verbose_name="بصمة التحقق SHA-256")
+    verified = models.BooleanField(default=False, verbose_name="تم التحقق من السلامة")
+    error_message = models.TextField(blank=True, default='', verbose_name="رسالة الخطأ (آمنة)")
+    triggered_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='backup_runs',
+        verbose_name="نُفّذ بواسطة",
+    )
+    started_at = models.DateTimeField(default=timezone.now, db_index=True, verbose_name="وقت البدء")
+    finished_at = models.DateTimeField(null=True, blank=True, verbose_name="وقت الانتهاء")
+
+    class Meta:
+        verbose_name = "سجل عملية نسخ احتياطي"
+        verbose_name_plural = "سجل عمليات النسخ الاحتياطي"
+        ordering = ['-started_at', '-id']
+
+    def __str__(self):
+        return f"[{self.get_status_display()}] {self.artifact_filename or self.label} ({self.started_at:%Y-%m-%d %H:%M})"
+
+    @property
+    def size_human(self) -> str:
+        size = float(self.size_bytes or 0)
+        if size >= 1024 * 1024 * 1024:
+            return f"{size / (1024 * 1024 * 1024):.2f} GB"
+        if size >= 1024 * 1024:
+            return f"{size / (1024 * 1024):.2f} MB"
+        if size >= 1024:
+            return f"{size / 1024:.1f} KB"
+        return f"{int(size)} B"
+
 
 
 

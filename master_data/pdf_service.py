@@ -94,7 +94,12 @@ def generate_order_pdf(doc_type, order, options=None, user=None):
     )
 
     story = []
-    extra_meta = [("الحالة", status_label), ("المخزن", wh_name)]
+    extra_meta = []
+    if ctx.get("fiscal_number"):
+        extra_meta.append((ctx.get("fiscal_label") or "رقم الفاتورة", ctx["fiscal_number"]))
+        if ctx.get("fiscal_date_str"):
+            extra_meta.append(("تاريخ الإصدار", ctx["fiscal_date_str"]))
+    extra_meta.extend([("الحالة", status_label), ("المخزن", wh_name)])
     if ctx["payment_status_ar"]:
         extra_meta.append(("حالة السداد", ctx["payment_status_ar"]))
     if ctx["due_date_str"]:
@@ -129,10 +134,12 @@ def generate_order_pdf(doc_type, order, options=None, user=None):
                 ),
             ],
         ]
-        if ctx["party_tax_card"]:
+        if ctx.get("party_tax_id") or ctx.get("party_tax_card") or ctx.get("party_commercial_registry"):
+            tax_val = ctx.get("party_tax_id") or ctx.get("party_tax_card") or ""
+            cr_val = ctx.get("party_commercial_registry") or ""
             party_rows.append([
-                Paragraph("", styles["body"]),
-                rtl_kv_paragraph("البطاقة الضريبية", ctx["party_tax_card"], styles["body"], value_is_ltr=True),
+                rtl_kv_paragraph("السجل التجاري", cr_val, styles["body"], value_is_ltr=True) if cr_val else Paragraph("", styles["body"]),
+                rtl_kv_paragraph("التسجيل / البطاقة الضريبية", tax_val, styles["body"], value_is_ltr=True) if tax_val else Paragraph("", styles["body"]),
             ])
         ptbl = Table(party_rows, colWidths=[85 * mm, 97 * mm])
         ptbl.setStyle(TableStyle([

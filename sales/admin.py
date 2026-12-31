@@ -48,18 +48,18 @@ class SalesOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
         from sales.services import SalesOrderService
         SalesOrderService.delete_order(obj, request.user)
     list_display = (
-        'order_number', 'customer', 'source_warehouse', 'order_date',
+        'order_number', 'invoice_number', 'customer', 'source_warehouse', 'order_date',
         'status_badge', 'payment_status_badge', 'grand_total_display', 'created_by',
         'approved_by', 'approved_at'
     )
     list_select_related = ('customer', 'source_warehouse', 'created_by', 'approved_by')
     raw_id_fields = ('customer', 'delivery_address', 'memo')
     list_filter = ('status', 'payment_status', 'source_warehouse', 'order_date')
-    search_fields = ('order_number', 'serial_num', 'customer__name', 'customer__code', 'notes')
+    search_fields = ('order_number', 'invoice_number', 'serial_num', 'customer__name', 'customer__code', 'notes')
     date_hierarchy = 'order_date'
     inlines = [SalesOrderItemInline]
     readonly_fields = (
-        'serial_num', 'order_number', 'customer', 'delivery_address', 'source_warehouse',
+        'serial_num', 'order_number', 'invoice_number', 'invoice_date', 'customer', 'delivery_address', 'source_warehouse',
         'order_date', 'delivery_date', 'due_date', 'status', 'payment_status', 'memo',
         'stock_posted', 'stock_posted_at', 'financial_posted', 'financial_posted_at', 'posting_policy_snapshot',
         'subtotal', 'items_discount_total', 'custom_discount_percentage', 'custom_discount_amount',
@@ -73,7 +73,7 @@ class SalesOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin):
 
     fieldsets = (
         ('معلومات أمر البيع', {
-            'fields': ('serial_num', 'order_number', 'customer', 'delivery_address', 'source_warehouse', 'order_date', 'delivery_date', 'status', 'payment_status')
+            'fields': ('serial_num', 'order_number', 'invoice_number', 'invoice_date', 'customer', 'delivery_address', 'source_warehouse', 'order_date', 'delivery_date', 'status', 'payment_status')
         }),
         ('الربط المخزني والمالي', {
             'fields': (
@@ -286,13 +286,13 @@ class SalesReturnOrderAdmin(ControlledServiceDeleteAdminMixin, admin.ModelAdmin)
     def perform_service_delete(self, request, obj):
         from sales.services import SalesReturnOrderService
         SalesReturnOrderService.delete_return_order(obj, request.user)
-    list_display = ('order_number', 'customer', 'target_warehouse', 'order_date', 'status', 'grand_total', 'created_by')
+    list_display = ('order_number', 'credit_note_number', 'customer', 'target_warehouse', 'order_date', 'status', 'grand_total', 'created_by')
     list_filter = ('status', 'target_warehouse', 'order_date')
-    search_fields = ('order_number', 'customer__name')
+    search_fields = ('order_number', 'credit_note_number', 'customer__name')
     date_hierarchy = 'order_date'
     inlines = [SalesReturnOrderItemInline]
     readonly_fields = (
-        'serial_num', 'order_number', 'sales_order', 'customer', 'target_warehouse',
+        'serial_num', 'order_number', 'credit_note_number', 'credit_note_date', 'sales_order', 'customer', 'target_warehouse',
         'order_date', 'status', 'memo', 'stock_posted', 'stock_posted_at',
         'financial_posted', 'financial_posted_at', 'posting_policy_snapshot',
         'subtotal', 'discount_total', 'tax_amount', 'grand_total',

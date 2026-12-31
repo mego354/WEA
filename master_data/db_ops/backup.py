@@ -231,6 +231,131 @@ def create_backup(label: str = 'manual', output_dir: str | Path | None = None) -
     raise RuntimeError(f"Unsupported database vendor for backup: {vendor}")
 
 
+def _sanitize_error_message(exc: Exception) -> str:
+    """Return a concise, secret-free error summary safe for DB logs and notifications."""
+    raw = str(exc or exc.__class__.__name__).strip()
+    raw = re.sub(r'(password|passwd|pwd|secret|token|key)\s*[:=]\s*\S+', r'\1=[REDACTED]', raw, flags=re.IGNORECASE)
+    raw = re.sub(r'://[^/\s]+@', '://[REDACTED]@', raw)
+    return raw[:500]
+
+
+def resolve_safe_backup_path(filename: str, backup_dir: str | Path | None = None) -> Path | None:
+    """
+    Strictly resolve a backup filename inside `DB_BACKUP_DIR`, rejecting any directory
+    separators, `..` traversal, symlinks escaping `backup_dir`, or filenames not
+    matching `BACKUP_FILENAME_RE`.
+    """
+    raw = str(filename or '').strip()
+    if not raw or '/' in raw or '\\' in raw or '..' in raw:
+        return None
+    if not BACKUP_FILENAME_RE.match(raw):
+        return None
+    bdir = get_backup_dir(backup_dir).resolve()
+    candidate = (bdir / raw).resolve()
+    if candidate.parent != bdir or not candidate.is_file():
+        return None
+    return candidate
+
+
+def run_logged_backup(
+    *,
+    label: str = 'manual',
+    trigger_type: str = 'cli',
+    user=None,
+    output_dir: str | Path | None = None,
+    request=None,
+) -> dict[str, Any]:
+    """
+    Execute a verified local database backup while recording a `BackupRunLog` row,
+    writing `SecurityAuditLog`, and emitting `system.backup_failed` on failure.
+    Never leaks database passwords or server paths into error logs.
+    """
+    from django.utils import timezone as dj_tz
+    from accounts.services import AuditLogService
+
+    if trigger_type not in ('manual', 'scheduled', 'cli'):
+        trigger_type = 'cli'
+
+    run_log = None
+    try:
+        from master_data.models import BackupRunLog
+        run_log = BackupRunLog.objects.create(
+            trigger_type=trigger_type,
+            status='running',
+            engine=connection.vendor,
+            label=_sanitize_label(label),
+            triggered_by=user if (user and getattr(user, 'is_authenticated', False)) else None,
+            started_at=dj_tz.now(),
+        )
+    except Exception:
+        run_log = None
+
+    try:
+        res = create_backup(label=label, output_dir=output_dir)
+        artifact_name = Path(res['path']).name
+        if run_log is not None:
+            run_log.status = 'success'
+            run_log.engine = res.get('vendor', connection.vendor)
+            run_log.artifact_filename = artifact_name
+            run_log.size_bytes = int(res.get('size_bytes') or 0)
+            run_log.sha256 = str(res.get('sha256') or '')[:64]
+            run_log.verified = bool(res.get('verified', False))
+            run_log.finished_at = dj_tz.now()
+            run_log.save()
+        AuditLogService.log(
+            action_type='DB_BACKUP_CREATED',
+            module='settings',
+            actor=user if (user and getattr(user, 'is_authenticated', False)) else None,
+            record_id=run_log.pk if run_log else None,
+            record_name=artifact_name,
+            description=f"تم إنشاء والتحقق من النسخة الاحتياطية لقاعدة البيانات ({artifact_name})",
+            new_values={
+                'trigger_type': trigger_type,
+                'engine': res.get('vendor'),
+                'size_bytes': res.get('size_bytes'),
+                'sha256': res.get('sha256'),
+                'verified': res.get('verified'),
+            },
+            request=request,
+        )
+        res['run_log_id'] = run_log.pk if run_log else None
+        res['filename'] = artifact_name
+        return res
+    except Exception as exc:
+        safe_err = _sanitize_error_message(exc)
+        if run_log is not None:
+            run_log.status = 'failed'
+            run_log.error_message = safe_err
+            run_log.finished_at = dj_tz.now()
+            run_log.save(update_fields=['status', 'error_message', 'finished_at'])
+        AuditLogService.log(
+            action_type='DB_BACKUP_FAILED',
+            module='settings',
+            actor=user if (user and getattr(user, 'is_authenticated', False)) else None,
+            record_id=run_log.pk if run_log else None,
+            record_name=_sanitize_label(label),
+            status='FAILED',
+            reason=safe_err,
+            description=f"فشل تنفيذ النسخ الاحتياطي لقاعدة البيانات ({label}): {safe_err}",
+            request=request,
+        )
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='system.backup_failed',
+                target_obj=run_log,
+                actor=user if (user and getattr(user, 'is_authenticated', False)) else None,
+                title="فشل النسخ الاحتياطي لقاعدة البيانات",
+                body=f"تعذر إنشاء النسخة الاحتياطية ({_sanitize_label(label)}): {safe_err}",
+                action_url='/settings/backups/',
+                severity='danger',
+                dedupe_key=f"system.backup_failed:{run_log.pk if run_log else dj_tz.now().strftime('%Y%m%d%H%M')}",
+            )
+        except Exception:
+            pass
+        raise
+
+
 def verify_backup(backup_path: str | Path) -> dict[str, Any]:
     """
     Thoroughly verify a MySQL (.sql.gz) or SQLite (.sqlite3) backup:

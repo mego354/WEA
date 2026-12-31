@@ -757,6 +757,7 @@ _NAV_URL_MAP = {
     'audit_logs_export': ('submenu-settings', 'settings_system_hub'),
     'audit_log_detail': ('submenu-settings', 'settings_system_hub'),
     'r2_storage_settings': ('submenu-settings', 'settings_system_hub'),
+    'backups_settings': ('submenu-settings', 'settings_system_hub'),
     'hr_settings': ('submenu-settings', 'settings_hr_hub'),
     'accounting_settings': ('submenu-settings', 'settings_accounting_hub'),
     # HR (الموارد البشرية)
