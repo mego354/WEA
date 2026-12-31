@@ -34,3 +34,17 @@
     font-family: 'Cairo', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
   }
 }
+
+@media print {
+  #sidebar,
+  #sidebar-overlay,
+  .quick-add,
+  #quick-add-backdrop,
+  #quick-add-sheet {
+    display: none !important;
+  }
+
+  body {
+    background: #ffffff !important;
+  }
+}

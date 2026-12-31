@@ -17,15 +17,20 @@
             <p class="text-xs text-slate-500 mt-1">مراقبة الاستهلاك المسجل وتقدير التكلفة الشهرية وفق افتراضات تسعير Cloudflare R2.</p>
         </div>
         <div class="flex items-center gap-2">
-            {% if r2_enabled %}
+            {% if storage_status_tone == 'cloud' %}
             <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
                 <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-                <span>Cloudflare R2 مفعل ({{ bucket_name }})</span>
+                <span>{{ storage_status_label }}</span>
             </span>
-            {% else %}
+            {% elif storage_status_tone == 'dev' %}
             <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-amber-50 text-amber-800 border border-amber-200">
                 <span class="w-2 h-2 rounded-full bg-amber-500"></span>
-                <span>وضع التطوير المحلي (FileSystemStorage)</span>
+                <span>{{ storage_status_label }}</span>
+            </span>
+            {% else %}
+            <span class="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700 border border-slate-200">
+                <span class="w-2 h-2 rounded-full bg-brand-600"></span>
+                <span>{{ storage_status_label }}</span>
             </span>
             {% endif %}
         </div>

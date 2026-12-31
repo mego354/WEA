@@ -2,6 +2,7 @@ from django.urls import path
 from django.shortcuts import redirect
 from . import views
 from . import attachment_views
+from . import backup_views
 from . import list_search_api
 from . import excel_views
 from reports import views_reports as reports_settings_views
@@ -11,9 +12,12 @@ urlpatterns = [
     path('settings/', lambda request: redirect('users_list'), name='settings_root'),
     path('settings/users/', lambda request: redirect('users_settings'), name='settings_users_redirect'),
 
-    # Company Branding & R2 Storage Calculator
+    # Company Branding, R2 Storage Calculator & Database Backups
     path('settings/branding/', views.branding_settings_view, name='branding_settings'),
     path('settings/storage/', attachment_views.r2_storage_settings_view, name='r2_storage_settings'),
+    path('settings/backups/', backup_views.backups_settings_view, name='backups_settings'),
+    path('settings/backups/create/', backup_views.backup_create_now_view, name='backup_create_now'),
+    path('settings/backups/download/<str:filename>/', backup_views.backup_download_view, name='backup_download'),
 
     # Unified Protected Attachments (R2 / Local)
     path('attachments/<str:model_key>/<int:object_id>/upload/', attachment_views.erp_attachment_upload, name='erp_attachment_upload'),

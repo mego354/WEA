@@ -68,15 +68,24 @@ DEMO_MODES = {
 }
 
 
-def _generate_demo_logo_svg(short_name: str, primary_color: str) -> str:
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" width="180" height="60" viewBox="0 0 180 60">'
-        f'<rect width="180" height="60" rx="12" fill="{primary_color}"/>'
-        f'<circle cx="30" cy="30" r="14" fill="#ffffff" fill-opacity="0.22"/>'
-        f'<path d="M22 30 L28 36 L39 24" stroke="#ffffff" stroke-width="3.5" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
-        f'<text x="110" y="37" fill="#ffffff" font-family="Arial, sans-serif" font-size="18" font-weight="bold" text-anchor="middle">{short_name}</text>'
-        f'</svg>'
-    )
+def _generate_demo_logo_png(path: Path, primary_color: str, short_code: str = "ERP") -> None:
+    """Generate a crisp raster PNG logo compatible with both HTML templates and ReportLab PDFs."""
+    h = (primary_color or '#0d9488').lstrip('#')
+    try:
+        rgb = (int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    except Exception:
+        rgb = (13, 148, 136)
+    try:
+        from PIL import Image, ImageDraw
+        img = Image.new('RGBA', (240, 240), (0, 0, 0, 0))
+        draw = ImageDraw.Draw(img)
+        draw.rounded_rectangle([12, 12, 228, 228], radius=44, fill=rgb + (255,))
+        draw.ellipse([52, 52, 188, 188], outline=(255, 255, 255, 220), width=8)
+        draw.line([(86, 124), (112, 150), (160, 94)], fill=(255, 255, 255, 255), width=12)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        img.save(path, format='PNG')
+    except Exception:
+        _generate_product_thumbnail_png(path, rgb, short_code)
 
 
 def _generate_product_thumbnail_png(path: Path, bg_rgb: tuple, label_text: str) -> None:
@@ -300,8 +309,7 @@ class Command(BaseCommand):
         profile.tagline = mode_cfg['tagline']
         profile.commercial_registry = 'سجل تجاري 000000'
         profile.tax_id = '000-000-000'
-        profile.phone_1 = '01000000000'
-        profile.phone_2 = '01000000001'
+        profile.phone = '01000000000'
         profile.address = 'القاهرة الجديدة — التجمع الخامس (بيانات تجريبية)'
         profile.email = mode_cfg['email']
         profile.enable_pharma_fields = mode_cfg['enable_pharma_fields']
@@ -309,10 +317,9 @@ class Command(BaseCommand):
         profile.use_expiry_date = True
 
         media_root = Path(settings.MEDIA_ROOT)
-        logo_rel = f"branding/demo_logo_{mode_key}.svg"
+        logo_rel = f"branding/demo_logo_{mode_key}.png"
         logo_path = media_root / logo_rel
-        logo_path.parent.mkdir(parents=True, exist_ok=True)
-        logo_path.write_text(_generate_demo_logo_svg(mode_cfg['short_name'], mode_cfg['primary_color']), encoding='utf-8')
+        _generate_demo_logo_png(logo_path, mode_cfg['primary_color'], mode_cfg['export_prefix'])
         profile.logo = logo_rel
         profile.save()
 
@@ -412,11 +419,13 @@ class Command(BaseCommand):
             obj, _ = JobTitle.objects.get_or_create(title=name, defaults={'is_active': True})
             job_titles.append(obj)
 
-        # 4. 12 Fictional Users (4 Roles) & 12 Linked Employees
+        # 4. 12 Fictional Users (6 Roles) & 12 Linked Employees
         sa_role = Role.objects.get(name='superadmin')
         mgr_role = Role.objects.filter(name='manager').first() or sa_role
         acc_role = Role.objects.filter(name='accountant').first() or sa_role
         rep_role = Role.objects.filter(name__in=('rep', 'medical_rep')).first() or sa_role
+        wh_role = Role.objects.filter(name='warehouse_keeper').first() or acc_role
+        hr_role = Role.objects.filter(name='hr_specialist').first() or mgr_role
 
         admin_user = User.objects.get(username='admin@demo.local')
         admin_user.name = 'أحمد المنصور'
@@ -435,8 +444,8 @@ class Command(BaseCommand):
             ('rep3@demo.local', 'مصطفى', 'نبيل', rep_role, [bricks[3], bricks[4]], depts[0], job_titles[4], branches[0], Decimal('9200.00'), '01000001008'),
             ('rep4@demo.local', 'مريم', 'شريف', rep_role, [bricks[5]], depts[0], job_titles[4], branches[2], Decimal('9000.00'), '01000001009'),
             ('rep5@demo.local', 'حسام', 'الدين', rep_role, [bricks[6], bricks[7], bricks[8]], depts[0], job_titles[4], branches[1], Decimal('9800.00'), '01000001010'),
-            ('warehouse@demo.local', 'إبراهيم', 'فتحي', acc_role, govs, depts[3], job_titles[6], branches[0], Decimal('11000.00'), '01000001011'),
-            ('hr@demo.local', 'دينا', 'يوسف', mgr_role, govs, depts[4], job_titles[7], branches[0], Decimal('13000.00'), '01000001012'),
+            ('warehouse@demo.local', 'إبراهيم', 'فتحي', wh_role, govs, depts[3], job_titles[6], branches[0], Decimal('11000.00'), '01000001011'),
+            ('hr@demo.local', 'دينا', 'يوسف', hr_role, govs, depts[4], job_titles[7], branches[0], Decimal('13000.00'), '01000001012'),
         ]
 
         users_by_email = {'admin@demo.local': admin_user}
@@ -801,6 +810,7 @@ class Command(BaseCommand):
                 approved_by=admin_user if st_val != 'pending' else None,
             )
             PurchaseOrderItem.objects.create(order=po, product=prod_a, quantity=qty, unit_price=prod_a.default_purchase_cost)
+            po.recalculate_totals()
             if st_val in ('picked', 'settled'):
                 va = VendorAccount.get_or_create_for_supplier(sup)
                 va.current_balance += total_val
@@ -835,6 +845,7 @@ class Command(BaseCommand):
                 return_order=pr, original_item=orig_it, product=orig_it.product,
                 quantity=Decimal('2.00'), unit_price=orig_it.unit_price, total_price=ret_val,
             )
+            pr.recalculate_totals()
 
         for vp_i in range(10):
             po = pos[vp_i]
@@ -898,6 +909,7 @@ class Command(BaseCommand):
                 approved_by=users_by_email['manager@demo.local'] if st in ('delivered', 'invoiced') else None,
             )
             SalesOrderItem.objects.create(order=so, product=prod, quantity=qty, unit_price=prod.retail_price)
+            so.recalculate_totals()
             if st in ('delivered', 'invoiced'):
                 ca = CustomerAccount.get_or_create_for_customer(cust)
                 ca.current_balance += line_total
@@ -950,6 +962,7 @@ class Command(BaseCommand):
                 order=sr, original_item=orig_it, product=orig_it.product,
                 condition=cond, quantity=Decimal('1.00'), unit_price=orig_it.unit_price,
             )
+            sr.recalculate_totals()
 
         for col_i in range(42):
             so = sos[col_i]
@@ -1031,8 +1044,13 @@ class Command(BaseCommand):
             if not tpl.questions.filter(system_key='visit_outcome').exists():
                 VisitTemplateQuestion.objects.create(
                     template=tpl, system_key='visit_outcome',
-                    text_ar='نتيجة الزيارة', question_type='single_choice',
-                    options=['زيارة ناجحة', 'زيارة غير ناجحة'], is_required=True, order=1,
+                    text_ar='نتيجة الزيارة', text_en='Visit Outcome',
+                    question_type='single_choice',
+                    options=[
+                        {'value': 'successful', 'text_ar': 'زيارة ناجحة', 'text_en': 'Successful Visit'},
+                        {'value': 'unsuccessful', 'text_ar': 'زيارة غير ناجحة', 'text_en': 'Unsuccessful Visit'},
+                    ],
+                    is_required=True, order=1,
                 )
             for q_ord, q_txt in [
                 (2, 'هل تم استعراض العروض والمنتجات الجديدة؟'),
@@ -1285,6 +1303,7 @@ class Command(BaseCommand):
                 },
             )
             if created:
+                from hr.payroll_service import PayrollService
                 for emp in employees:
                     gross = emp.basic_salary + emp.default_allowances
                     net = gross - Decimal('400.00')
@@ -1293,6 +1312,7 @@ class Command(BaseCommand):
                         employee=emp,
                         basic_salary=emp.basic_salary,
                         allowances=emp.default_allowances,
+                        fixed_allowances_amount=emp.default_allowances,
                         gross_earnings=gross,
                         insurance_deduction=Decimal('400.00'),
                         total_deductions=Decimal('400.00'),
@@ -1300,6 +1320,7 @@ class Command(BaseCommand):
                         paid_amount=net if pr_status == 'paid' else Decimal('0.00'),
                         payment_status='paid' if pr_status == 'paid' else 'unpaid',
                     )
+                PayrollService._refresh_run_totals(prun)
 
         # 2 Sales Target Rules + Incentive Award
         rule1, _ = RoleSalesTargetRule.objects.get_or_create(

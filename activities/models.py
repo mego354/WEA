@@ -289,6 +289,55 @@ class VisitTemplate(models.Model):
         ).order_by('order', 'id')
 
 
+def normalize_question_options(raw_options):
+    """
+    Normalize VisitTemplateQuestion.options into a safe, template-friendly list of dicts:
+        [{'value': str, 'text_ar': str, 'text_en': str}, ...]
+    Safely handles:
+    - Canonical dicts: {'value': 'successful', 'text_ar': 'زيارة ناجحة', 'text_en': '...'}
+    - Preset dicts using 'label': {'value': 'successful', 'label': 'زيارة ناجحة'}
+    - Partial dicts (only 'text_ar' or only 'value')
+    - Legacy/demo bare strings: ['زيارة ناجحة', 'زيارة غير ناجحة']
+    - Malformed / None / non-iterable values (returns [], never raises)
+    """
+    if not isinstance(raw_options, (list, tuple)):
+        return []
+    normalized = []
+    for item in raw_options:
+        if isinstance(item, dict):
+            text_ar = str(
+                item.get('text_ar')
+                or item.get('label')
+                or item.get('text')
+                or item.get('name')
+                or item.get('value')
+                or ''
+            ).strip()
+            value = str(
+                item.get('value')
+                if item.get('value') not in (None, '')
+                else text_ar
+            ).strip()
+            text_en = str(item.get('text_en') or '').strip()
+            if not value and not text_ar:
+                continue
+            normalized.append({
+                'value': value or text_ar,
+                'text_ar': text_ar or value,
+                'text_en': text_en,
+            })
+        elif isinstance(item, (str, int, float)):
+            s = str(item).strip()
+            if not s:
+                continue
+            normalized.append({
+                'value': s,
+                'text_ar': s,
+                'text_en': '',
+            })
+    return normalized
+
+
 class VisitTemplateQuestion(models.Model):
     QUESTION_TYPES = [
         ('single_choice', 'اختيار واحد من متعدد'),
@@ -370,10 +419,17 @@ class VisitTemplateQuestion(models.Model):
                     'system_key': f"يوجد بالفعل سؤال آخر بالمفتاح النظامي '{self.system_key}' في هذا النموذج."
                 })
 
+    @property
+    def normalized_options(self):
+        """Always returns a template-safe list of {'value', 'text_ar', 'text_en'} dicts."""
+        return normalize_question_options(self.options)
+
     def save(self, *args, **kwargs):
         from django.db import transaction
         clean_key = (self.system_key or '').strip()
         self.active_system_key = clean_key or None
+        if self.question_type in ('single_choice', 'multiple_choice') and self.options is not None:
+            self.options = normalize_question_options(self.options)
         update_fields = kwargs.get('update_fields')
         if update_fields is not None:
             uf = set(update_fields)

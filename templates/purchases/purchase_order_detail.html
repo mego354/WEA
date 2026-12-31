@@ -271,7 +271,7 @@
                 </div>
                 <div class="flex items-center justify-between text-slate-400 text-[11px] pt-1">
                     <span>عدد القطع</span>
-                    <span class="font-bold font-mono text-slate-700">{{ order.items_quantity|intcomma }}</span>
+                    <span class="font-bold font-mono text-slate-700">{{ order.effective_items_quantity|floatformat:0|intcomma }}</span>
                 </div>
             </div>
 

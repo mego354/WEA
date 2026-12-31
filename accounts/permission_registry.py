@@ -10,6 +10,7 @@ from typing import Dict, List, Any
 EXPLICIT_ROLE_ONLY_PERMISSIONS = frozenset({
     'treasury:payments/allow_vault_balance_exceeding',
     'treasury:vaults/settle',
+    'settings:backups/download',
 })
 
 # Single authoritative alias mapping for legacy / redundant permission codenames.
@@ -472,6 +473,14 @@ ERP_PERMISSIONS_CATALOG = {
                 'name_ar': 'التخزين السحابي وحاسبة تكلفة Cloudflare R2',
                 'actions': [
                     ('settings:storage/manage', 'عرض وتعديل إعدادات وحاسبة تكلفة التخزين السحابي (R2)', 'admin'),
+                ]
+            },
+            'backups': {
+                'name_ar': 'النسخ الاحتياطي لقاعدة البيانات',
+                'actions': [
+                    ('settings:backups/view', 'عرض حالة وسجل النسخ الاحتياطي لقاعدة البيانات', 'read'),
+                    ('settings:backups/create', 'إنشاء نسخة احتياطية فورية لقاعدة البيانات', 'admin'),
+                    ('settings:backups/download', 'تنزيل ملفات النسخ الاحتياطي لقاعدة البيانات', 'admin'),
                 ]
             },
             'report_groups': {

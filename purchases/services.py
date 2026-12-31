@@ -1807,26 +1807,39 @@ class PurchaseReturnOrderService:
             created_by=user,
         )
 
+        from inventory.services import InventoryLotService
+
         for item in items:
             st = stocks_map[(return_order.warehouse_id, item.product_id)]
             wac = (st.product_cost if (st.product_cost and st.product_cost > 0) else item.unit_price) or Decimal('0.00')
-            InventoryMemoItem.objects.create(
-                memo=memo,
-                product=item.product,
-                quantity=item.quantity,
-                unit_cost=wac,
-                batch_number=item.product_batch_number,
-                expiry_date=item.product_expiry_date,
-            )
             st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand - item.quantity)
             st.save(update_fields=['qty_on_hand', 'updated_at'])
             if item.product_batch_number:
+                InventoryMemoItem.objects.create(
+                    memo=memo,
+                    product=item.product,
+                    quantity=item.quantity,
+                    unit_cost=wac,
+                    batch_number=item.product_batch_number,
+                    expiry_date=item.product_expiry_date,
+                )
                 lot = InventoryLot.objects.select_for_update().filter(
                     stock=st, batch_number=item.product_batch_number
                 ).first()
                 if lot:
                     lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
                     lot.save(update_fields=['quantity'])
+            else:
+                fefo_slices = InventoryLotService.allocate_fefo_lots(st, item.quantity)
+                for sl in fefo_slices:
+                    InventoryMemoItem.objects.create(
+                        memo=memo,
+                        product=item.product,
+                        quantity=sl['quantity'],
+                        unit_cost=wac,
+                        batch_number=sl['batch_number'],
+                        expiry_date=sl['expiry_date'],
+                    )
 
         return_order.memo = memo
         return_order.dispatched_at = return_order.dispatched_at or now_dt

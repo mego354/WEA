@@ -105,6 +105,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'accounts.middleware.CurrentRequestMiddleware',
     'master_data.middleware.ModuleEntitlementMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
@@ -248,6 +249,8 @@ LANGUAGE_CODE = os.getenv('LANGUAGE_CODE', 'ar').strip() or 'ar'
 TIME_ZONE = os.getenv('TIME_ZONE', 'Africa/Cairo').strip() or 'Africa/Cairo'
 USE_I18N = True
 USE_TZ = True
+FORMAT_MODULE_PATH = ['config.formats']
+USE_THOUSAND_SEPARATOR = False
 
 # Static & Media
 STATIC_URL = '/static/'
@@ -349,6 +352,8 @@ SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = False  # Read by AJAX fetch() helpers when needed
 X_FRAME_OPTIONS = 'DENY'
 SECURE_CONTENT_TYPE_NOSNIFF = True
+# Only trust X-Forwarded-For client IP headers behind a configured reverse proxy (production default).
+TRUST_X_FORWARDED_FOR = _env_bool('TRUST_X_FORWARDED_FOR', default=IS_PRODUCTION)
 
 if IS_PRODUCTION:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')

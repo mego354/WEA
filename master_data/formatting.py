@@ -174,3 +174,48 @@ def format_money(
         return num_str
     sym = symbol if symbol is not None else get_currency_symbol(company=company)
     return f"{num_str} {sym}".strip()
+
+
+def format_number(value: Any, decimals: int = 2) -> str:
+    """Format a number with English dot decimal separator and comma thousands (`12,345.67`)."""
+    return format_money(value, include_symbol=False, decimals=decimals)
+
+
+def format_date_display(value: Any, default: str = "—") -> str:
+    """Format a date/datetime consistently as `dd/mm/yyyy`."""
+    if not value:
+        return default
+    import datetime as _dt
+    from django.utils import timezone as _tz
+    if isinstance(value, _dt.datetime):
+        try:
+            value = _tz.localtime(value)
+        except Exception:
+            pass
+        return value.strftime("%d/%m/%Y")
+    if isinstance(value, _dt.date):
+        return value.strftime("%d/%m/%Y")
+    raw = str(value).strip()
+    if len(raw) >= 10:
+        try:
+            return _dt.date.fromisoformat(raw[:10]).strftime("%d/%m/%Y")
+        except ValueError:
+            pass
+    return raw or default
+
+
+def format_datetime_display(value: Any, default: str = "—") -> str:
+    """Format a datetime consistently as `dd/mm/yyyy HH:MM`."""
+    if not value:
+        return default
+    import datetime as _dt
+    from django.utils import timezone as _tz
+    if isinstance(value, _dt.datetime):
+        try:
+            value = _tz.localtime(value)
+        except Exception:
+            pass
+        return value.strftime("%d/%m/%Y %H:%M")
+    if isinstance(value, _dt.date):
+        return value.strftime("%d/%m/%Y")
+    return str(value) or default

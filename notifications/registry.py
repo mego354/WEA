@@ -1227,6 +1227,16 @@ NOTIFICATION_EVENTS_CATALOG: List[Dict[str, Any]] = [
         'default_delivery_mode': 'all_in_scope',
         'default_roles': ['superadmin', 'accountant'],
     },
+    {
+        'code': 'system.backup_failed',
+        'module': 'master_data',
+        'name_ar': 'فشل عملية النسخ الاحتياطي لقاعدة البيانات',
+        'target_model': 'backuprunlog',
+        'required_permission': 'settings:backups/view',
+        'default_severity': 'danger',
+        'default_delivery_mode': 'all_in_scope',
+        'default_roles': ['superadmin'],
+    },
 ]
 
 NOTIFICATION_EVENTS_BY_CODE: Dict[str, Dict[str, Any]] = {

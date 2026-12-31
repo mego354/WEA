@@ -121,6 +121,8 @@ class SalesOrder(models.Model):
 
     serial_num = models.PositiveIntegerField(unique=True, db_index=True, verbose_name="رقم المسلسل")
     order_number = models.CharField(max_length=50, unique=True, verbose_name="رقم أمر البيع")
+    invoice_number = models.CharField(max_length=50, unique=True, null=True, blank=True, db_index=True, verbose_name="رقم الفاتورة الضريبية")
+    invoice_date = models.DateField(null=True, blank=True, verbose_name="تاريخ الفاتورة")
     customer = models.ForeignKey(Contact, on_delete=models.PROTECT, related_name="sales_orders", verbose_name="العميل")
     delivery_address = models.ForeignKey(ContactAddress, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="عنوان التوصيل")
     source_warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, related_name="sales_orders", verbose_name="مخزن الصرف")
@@ -605,6 +607,8 @@ class SalesReturnOrder(models.Model):
 
     serial_num = models.PositiveIntegerField(unique=True, db_index=True, verbose_name="رقم المسلسل")
     order_number = models.CharField(max_length=50, unique=True, verbose_name="رقم إشعار المرتجع")
+    credit_note_number = models.CharField(max_length=50, unique=True, null=True, blank=True, db_index=True, verbose_name="رقم الإشعار الدائن")
+    credit_note_date = models.DateField(null=True, blank=True, verbose_name="تاريخ الإشعار الدائن")
     sales_order = models.ForeignKey(SalesOrder, on_delete=models.PROTECT, null=True, blank=True, related_name="return_orders", verbose_name="أمر البيع الأصلي")
     customer = models.ForeignKey(Contact, on_delete=models.PROTECT, related_name="sales_return_orders", verbose_name="العميل")
     target_warehouse = models.ForeignKey(Warehouse, on_delete=models.PROTECT, null=True, blank=True, related_name="sales_return_orders", verbose_name="مخزن الاستلام")
@@ -693,6 +697,15 @@ class SalesReturnOrder(models.Model):
         self.tax_amount = items_tax
         self.grand_total = after_all_disc + self.tax_amount
         self.save(update_fields=['items_count', 'items_quantity', 'subtotal', 'discount_total', 'tax_amount', 'grand_total'])
+
+    @property
+    def effective_items_quantity(self):
+        """Authoritative returned piece count with live fallback when cached items_quantity is 0."""
+        if self.items_quantity and self.items_quantity > Decimal('0.00'):
+            return self.items_quantity
+        if hasattr(self, '_prefetched_objects_cache') and 'items' in self._prefetched_objects_cache:
+            return sum((it.quantity for it in self.items.all()), Decimal('0.00'))
+        return self.items.aggregate(q=models.Sum('quantity'))['q'] or Decimal('0.00')
 
     @property
     def status_display_ar(self):

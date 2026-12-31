@@ -321,7 +321,7 @@ def warehouses_list(request):
     }
 
     from accounts.scope_service import ScopeResolutionService
-    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates')
+    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', context_module='inventory')
     assignee_options = [{'value': str(u.id), 'label': u.get_full_name() or u.username} for u in assignees]
     selected_assigned_str = [str(x) for x in selected_assigned_user_ids]
     selected_assigned_items = [o for o in assignee_options if o['value'] in selected_assigned_str]
@@ -433,7 +433,7 @@ def warehouse_create(request):
         except Exception as e:
             messages.error(request, f"حدث خطأ أثناء حفظ المخزن: {e}")
 
-    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates')
+    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', context_module='inventory')
     assignees = get_visible_assignees_queryset(request.user, 'inventory')
     return render(request, 'inventory/warehouse_form.html', {
         'is_create': True,
@@ -462,7 +462,7 @@ def warehouse_edit(request, pk):
         except Exception as e:
             messages.error(request, f"حدث خطأ أثناء تحديث بيانات المخزن: {e}")
 
-    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates')
+    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', context_module='inventory')
     assignees = get_visible_assignees_queryset(request.user, 'inventory')
     return render(request, 'inventory/warehouse_form.html', {
         'is_create': False,
@@ -660,7 +660,7 @@ def inventory_memo_create(request):
         if not can_user_perform_stock_out(request.user):
             return render_forbidden_response(request, "غير مصرح لك بإنشاء إذن صرف مخزني.")
 
-    scoped_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse').order_by('name')
+    scoped_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse', scope_type='manage').order_by('name')
     products = Product.objects.filter(is_active=True).order_by('name')
 
     from master_data.models import CompanyProfile
@@ -1227,7 +1227,7 @@ def product_transfer_create(request):
     # Resolve default destination warehouse for representative
     user_rep_wh = get_representative_warehouse(request.user) if is_representative(request.user) else None
 
-    dest_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse')
+    dest_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse', scope_type='manage')
     dest_main_area = user_rep_wh.main_area if user_rep_wh else None
 
     # Available source warehouses (reps may request from Main or non-rep regional hubs in their main area, never peer rep custody warehouses)
@@ -1240,7 +1240,7 @@ def product_transfer_create(request):
             )
         ]
     else:
-        source_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse')
+        source_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse', scope_type='manage')
 
     products = Product.objects.filter(is_active=True).order_by('name')
 
@@ -1319,7 +1319,8 @@ def product_transfer_create(request):
                 destination_warehouse=destination_warehouse,
                 source_warehouse=source_warehouse,
                 items_data=items_data,
-                notes=notes
+                notes=notes,
+                request=request,
             )
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request_safe
@@ -1360,7 +1361,7 @@ def product_transfer_edit(request, pk):
     if is_representative(request.user) and not is_super_req:
         user_rep_wh = get_representative_warehouse(request.user)
 
-    dest_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse')
+    dest_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse', scope_type='manage')
     if user_rep_wh:
         dest_main_area = user_rep_wh.main_area
         all_active_whs = Warehouse.objects.filter(is_active=True, is_rep_warehouse=False).select_related('assigned_user', 'area', 'area__parent')
@@ -1371,7 +1372,7 @@ def product_transfer_edit(request, pk):
             )
         ]
     else:
-        source_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse')
+        source_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse', scope_type='manage')
 
     products = Product.objects.filter(is_active=True).order_by('name')
 
@@ -1455,6 +1456,7 @@ def product_transfer_edit(request, pk):
                 destination_warehouse=destination_warehouse,
                 items_data=items_data,
                 notes=notes,
+                request=request,
             )
             messages.success(request, f"تم تعديل التحويل المخزني {transfer_req.reference_number} وتسوية فروق الأرصدة بنجاح.")
             return redirect('product_transfer_detail', pk=transfer_req.pk)
@@ -1561,7 +1563,7 @@ def product_transfer_action(request, pk, action):
     try:
         if action == 'approve':
             notes = request.POST.get('approval_notes', '').strip()
-            ProductTransferService.approve_request(transfer_req, request.user, notes=notes)
+            ProductTransferService.approve_request(transfer_req, request.user, notes=notes, request=request)
             msg = f"تم اعتماد طلب التحويل المخزني {transfer_req.reference_number} بنجاح."
             if is_ajax:
                 return JsonResponse({'success': True, 'message': msg, 'status': transfer_req.status})
@@ -1575,7 +1577,7 @@ def product_transfer_action(request, pk, action):
                     return JsonResponse({'success': False, 'message': msg}, status=400)
                 messages.error(request, msg)
                 return redirect('product_transfer_detail', pk=transfer_req.pk)
-            ProductTransferService.reject_request(transfer_req, request.user, reason=reason)
+            ProductTransferService.reject_request(transfer_req, request.user, reason=reason, request=request)
             msg = f"تم رفض طلب التحويل المخزني {transfer_req.reference_number}."
             if is_ajax:
                 return JsonResponse({'success': True, 'message': msg, 'status': transfer_req.status})
@@ -1583,14 +1585,14 @@ def product_transfer_action(request, pk, action):
 
         elif action in ('cancel', 'reverse'):
             reason = request.POST.get('cancellation_reason', '').strip() or request.POST.get('reason', '').strip()
-            ProductTransferService.cancel_request(transfer_req, request.user, reason=reason)
+            ProductTransferService.cancel_request(transfer_req, request.user, reason=reason, request=request)
             msg = f"تم إلغاء وعكس التحويل المخزني {transfer_req.reference_number} وإعادة الأرصدة بنجاح."
             if is_ajax:
                 return JsonResponse({'success': True, 'message': msg, 'status': transfer_req.status})
             messages.warning(request, msg)
 
         elif action == 'execute':
-            ProductTransferService.execute_transfer(transfer_req, request.user)
+            ProductTransferService.execute_transfer(transfer_req, request.user, request=request)
             msg = f"تم تنفيذ التحويل المخزني {transfer_req.reference_number} بنجاح، وتم خصم وإضافة الكميات وتوليد أذونات المخازن المقابلة."
             if is_ajax:
                 return JsonResponse({'success': True, 'message': msg, 'status': transfer_req.status})

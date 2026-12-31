@@ -499,7 +499,7 @@ class ScopeResolutionService:
 
         # HR config & salary default models enforce explicit permission guards even when scope == 'all'
         if m_name in (
-            'hrsettings', 'administration', 'department', 'jobtitle', 'companybranch',
+            'hrsettings', 'administration', 'department', 'jobtitle',
             'workschedule', 'leavetype', 'leaveentitlementrule', 'publicholiday',
             'attendancepenaltyrule', 'rolesalarydefault', 'rolesalestargetrule',
             'companypolicycategory', 'companypolicyitem', 'companypolicyrevision',
@@ -919,6 +919,8 @@ class ScopeResolutionService:
             if scope == 'own':
                 return queryset.filter(created_by=user)
             elif scope == 'brick':
+                if not user_bricks.exists():
+                    return queryset.filter(created_by=user)
                 return queryset.filter(
                     Q(created_by=user) |
                     Q(supplier__brick__in=user_bricks) |
@@ -940,6 +942,8 @@ class ScopeResolutionService:
             if scope == 'own':
                 return queryset.filter(created_by=user)
             elif scope == 'brick':
+                if not user_bricks.exists():
+                    return queryset.filter(created_by=user)
                 return queryset.filter(
                     Q(created_by=user) |
                     Q(account__supplier__brick__in=user_bricks) |
@@ -1131,6 +1135,8 @@ class ScopeResolutionService:
             if scope == 'own':
                 return queryset.filter(created_by=user)
             elif scope == 'brick':
+                if not user_bricks.exists():
+                    return queryset.filter(created_by=user)
                 return queryset.filter(
                     Q(created_by=user)
                     | Q(supplier__brick__in=user_bricks)
@@ -1149,6 +1155,44 @@ class ScopeResolutionService:
             return queryset.filter(created_by=user)
 
         # 24. HR Models (OWN / BRICK / AREA + direct_manager hierarchy / ALL)
+        elif m_name == 'companybranch':
+            if scope_type == 'manage':
+                if not user.has_permission('settings:hr/manage'):
+                    return queryset.none()
+                if scope == 'area':
+                    area_ids = cls.get_user_managed_area_ids(user, 'area')
+                    if not area_ids:
+                        return queryset.none()
+                    return queryset.filter(Q(area_id__in=area_ids) | Q(brick_id__in=area_ids)).distinct()
+                if scope == 'brick':
+                    brick_ids = cls.get_user_brick_ids(user)
+                    if not brick_ids:
+                        return queryset.none()
+                    return queryset.filter(Q(brick_id__in=brick_ids) | Q(area_id__in=brick_ids)).distinct()
+                return queryset.none()
+            # View scope: own assigned branches are always visible for attendance check-in,
+            # plus area/brick branches within user's geographic scope.
+            from hr.models import Employee
+            own_branch_q = (
+                Q(employees__user=user)
+                | Q(pk__in=Employee.objects.filter(user=user, assigned_branch__isnull=False).values('assigned_branch_id'))
+            )
+            if scope == 'own':
+                return queryset.filter(own_branch_q).distinct()
+            elif scope == 'brick':
+                brick_ids = cls.get_user_brick_ids(user)
+                q = own_branch_q
+                if brick_ids:
+                    q |= Q(brick_id__in=brick_ids) | Q(area_id__in=brick_ids)
+                return queryset.filter(q).distinct()
+            elif scope == 'area':
+                area_ids = cls.get_user_managed_area_ids(user, 'area')
+                q = own_branch_q
+                if area_ids:
+                    q |= Q(area_id__in=area_ids) | Q(brick_id__in=area_ids)
+                return queryset.filter(q).distinct()
+            return queryset.none()
+
         elif m_name == 'employee':
             non_global_user_q = (
                 Q(region__isnull=True, brick__isnull=True, user__is_superuser=False)
@@ -1161,7 +1205,12 @@ class ScopeResolutionService:
                 q = Q(user=user) | Q(direct_manager__user=user)
                 brick_ids = cls.get_user_brick_ids(user)
                 if brick_ids:
-                    q |= Q(brick_id__in=brick_ids) | (non_global_user_q & Q(user__assigned_areas__id__in=brick_ids))
+                    q |= (
+                        Q(brick_id__in=brick_ids)
+                        | Q(assigned_branch__brick_id__in=brick_ids)
+                        | Q(branches__brick_id__in=brick_ids)
+                        | (non_global_user_q & Q(user__assigned_areas__id__in=brick_ids))
+                    )
                 return queryset.filter(q).distinct()
             elif scope == 'area':
                 q = Q(user=user) | Q(direct_manager__user=user)
@@ -1170,6 +1219,8 @@ class ScopeResolutionService:
                     q |= (
                         Q(region_id__in=area_ids)
                         | Q(brick_id__in=area_ids)
+                        | Q(assigned_branch__area_id__in=area_ids)
+                        | Q(branches__area_id__in=area_ids)
                         | (non_global_user_q & Q(user__assigned_areas__id__in=area_ids))
                     )
                 return queryset.filter(q).distinct()

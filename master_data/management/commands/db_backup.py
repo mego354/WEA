@@ -1,6 +1,6 @@
 import json
 from django.core.management.base import BaseCommand, CommandError
-from master_data.db_ops.backup import create_backup
+from master_data.db_ops.backup import run_logged_backup
 
 
 class Command(BaseCommand):
@@ -12,8 +12,14 @@ class Command(BaseCommand):
         parser.add_argument('--json', action='store_true', dest='as_json', help='Output JSON result.')
 
     def handle(self, *args, **options):
+        label = options['label']
+        trigger = 'scheduled' if str(label).strip().lower() in ('daily', 'scheduled', 'weekly', 'monthly') else 'cli'
         try:
-            res = create_backup(label=options['label'], output_dir=options['output_dir'])
+            res = run_logged_backup(
+                label=label,
+                trigger_type=trigger,
+                output_dir=options['output_dir'],
+            )
         except Exception as exc:
             raise CommandError(str(exc)) from exc
 

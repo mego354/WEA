@@ -229,7 +229,23 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
     effective_address = delivery_address or party_general_addr or "—"
     party_phone = (getattr(party, 'mobile', '') or getattr(party, 'phone', '') or "—") if party else "—"
     party_area = party.area.name if (party and getattr(party, 'area', None)) else "—"
+    party_tax_id = (getattr(party, 'tax_id', '') or '').strip() if party else ''
     party_tax_card = (getattr(party, 'tax_card', '') or '').strip() if party else ''
+    party_commercial_registry = (getattr(party, 'commercial_registry', '') or '').strip() if party else ''
+
+    fiscal_number = ''
+    fiscal_label = ''
+    fiscal_date_str = ''
+    if model_name == 'salesorder':
+        fiscal_number = (getattr(order, 'invoice_number', '') or '').strip()
+        fiscal_label = 'رقم الفاتورة'
+        inv_dt = getattr(order, 'invoice_date', None)
+        fiscal_date_str = inv_dt.strftime('%d/%m/%Y') if inv_dt else ''
+    elif model_name == 'salesreturnorder':
+        fiscal_number = (getattr(order, 'credit_note_number', '') or '').strip()
+        fiscal_label = 'رقم الإشعار الدائن'
+        cn_dt = getattr(order, 'credit_note_date', None)
+        fiscal_date_str = cn_dt.strftime('%d/%m/%Y') if cn_dt else ''
 
     memo = getattr(order, 'memo', None)
     memo_number = getattr(memo, 'memo_number', '') if memo else ''
@@ -305,6 +321,10 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
         'doc_title': doc_title,
         'order': order,
         'order_number': order.order_number,
+        'fiscal_number': fiscal_number,
+        'fiscal_label': fiscal_label,
+        'fiscal_date_str': fiscal_date_str,
+        'display_number': fiscal_number or order.order_number,
         'order_date_str': order.order_date.strftime('%Y-%m-%d') if order.order_date else '—',
         'due_date_str': due_date.strftime('%Y-%m-%d') if due_date else '',
         'status_ar': get_order_status_ar(order),
@@ -320,7 +340,9 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
         'party_phone': party_phone,
         'party_area': party_area,
         'party_address': effective_address,
+        'party_tax_id': party_tax_id,
         'party_tax_card': party_tax_card,
+        'party_commercial_registry': party_commercial_registry,
         'notes': (getattr(order, 'notes', '') or '').strip(),
         'lines': lines,
         'show_batch_expiry': show_batch_expiry,

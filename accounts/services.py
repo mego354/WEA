@@ -213,14 +213,36 @@ def redact_sensitive_data(data):
 
 class AuditLogService:
     @staticmethod
-    def get_client_ip(request):
-        """Extract remote client IP address from request, prioritizing X-Forwarded-For."""
+    def _clean_ip(raw_ip):
+        """Return a normalized valid IPv4/IPv6 string or None."""
+        if not raw_ip:
+            return None
+        import ipaddress
+        candidate = str(raw_ip).strip()
+        if not candidate:
+            return None
+        try:
+            return str(ipaddress.ip_address(candidate))
+        except ValueError:
+            return None
+
+    @classmethod
+    def get_client_ip(cls, request):
+        """
+        Extract remote client IP address from request.
+        Only trusts HTTP_X_FORWARDED_FOR when settings.TRUST_X_FORWARDED_FOR is True;
+        otherwise strictly uses REMOTE_ADDR to prevent client-header IP spoofing.
+        """
         if not request:
             return None
-        x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
-        if x_forwarded_for:
-            return x_forwarded_for.split(',')[0].strip()
-        return request.META.get('REMOTE_ADDR')
+        from django.conf import settings
+        if getattr(settings, 'TRUST_X_FORWARDED_FOR', False):
+            x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
+            if x_forwarded_for:
+                first_ip = cls._clean_ip(x_forwarded_for.split(',')[0])
+                if first_ip:
+                    return first_ip
+        return cls._clean_ip(request.META.get('REMOTE_ADDR'))
 
     @classmethod
     def log(cls, action_type: str = '', module: str = 'accounts', actor=None, description: str = '',
@@ -229,11 +251,13 @@ class AuditLogService:
             request=None, action=None, user=None, ip_address=None, user_agent=None, **kwargs):
         """
         Centralized, atomic, and reusable audit logging across all ERP modules.
-        Automatically captures IP and User Agent from request, and redacts sensitive data.
+        Automatically captures IP and User Agent from explicit request or active
+        CurrentRequestMiddleware contextvar fallback, and redacts sensitive data.
         Supports both action/action_type and user/actor aliases.
         """
         try:
             from accounts.models import SecurityAuditLog
+            from accounts.middleware import get_current_request
 
             action_val = action_type or action or 'action'
             actor_val = user or actor
@@ -241,15 +265,19 @@ class AuditLogService:
             record_name_val = record_name or kwargs.get('resource_name', '')
             description_val = description or kwargs.get('details', '')
 
-            ip_val = ip_address
+            explicit_request = request
+            effective_request = explicit_request or get_current_request()
+
+            ip_val = cls._clean_ip(ip_address) if ip_address is not None else None
             ua_val = user_agent or ''
-            if request:
-                if not actor_val and hasattr(request, 'user') and request.user.is_authenticated:
-                    actor_val = request.user
+            if explicit_request:
+                if not actor_val and hasattr(explicit_request, 'user') and explicit_request.user.is_authenticated:
+                    actor_val = explicit_request.user
+            if effective_request:
                 if not ip_val:
-                    ip_val = cls.get_client_ip(request)
+                    ip_val = cls.get_client_ip(effective_request)
                 if not ua_val:
-                    ua_val = request.META.get('HTTP_USER_AGENT', '')
+                    ua_val = (effective_request.META.get('HTTP_USER_AGENT') or '')[:500]
 
             cleaned_prev = redact_sensitive_data(previous_values) if previous_values else None
             cleaned_new = redact_sensitive_data(new_values) if new_values else None

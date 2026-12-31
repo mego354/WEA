@@ -385,10 +385,10 @@
     </script>
 
     <!-- SIDEBAR BACKDROP OVERLAY -->
-    <div id="sidebar-overlay" onclick="toggleSidebar()" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 hidden transition-opacity duration-300 lg:hidden"></div>
+    <div id="sidebar-overlay" onclick="toggleSidebar()" class="fixed inset-0 bg-slate-900/50 backdrop-blur-xs z-40 hidden transition-opacity duration-300 lg:hidden print:hidden"></div>
 
     <!-- SIDEBAR -->
-    <aside id="sidebar" class="w-72 bg-white border-l border-slate-200 h-full h-[100dvh] max-h-screen flex flex-col fixed inset-y-0 right-0 z-50 transition-transform duration-300 ease-in-out translate-x-full lg:translate-x-0 shadow-2xl lg:shadow-none">
+    <aside id="sidebar" class="w-72 bg-white border-l border-slate-200 h-full h-[100dvh] max-h-screen flex flex-col fixed inset-y-0 right-0 z-50 transition-transform duration-300 ease-in-out translate-x-full lg:translate-x-0 shadow-2xl lg:shadow-none print:hidden">
         <!-- Logo Header -->
         <div class="h-16 flex items-center justify-between px-6 border-b border-slate-100 bg-white">
             <a href="{% url 'home' %}" class="flex items-center gap-3 min-w-0">
@@ -863,9 +863,9 @@
                     </a>
                     {% endif %}
 
-                    {# Hub 8: System & Audit (Security Audit Logs, Cloudflare R2 Storage) #}
-                    {% if request.user|is_super_admin or request.user|has_permission:'settings:storage/manage' %}
-                    <a href="{% if request.user|is_super_admin %}{% url 'audit_logs_list' %}{% else %}{% url 'r2_storage_settings' %}{% endif %}" data-erp-nav-item="settings_system_hub" {% if active_nav.item == 'settings_system_hub' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'settings_system_hub' %}bg-teal-50 text-brand-500 font-bold border-r-2 border-brand-500{% else %}text-slate-600 hover:text-brand-500 hover:bg-slate-50{% endif %} min-h-[36px]">
+                    {# Hub 8: System & Audit (Security Audit Logs, Cloudflare R2 Storage, Database Backups) #}
+                    {% if request.user|is_super_admin or request.user|has_permission:'settings:storage/manage' or request.user|has_permission:'settings:backups/view' %}
+                    <a href="{% if request.user|is_super_admin %}{% url 'audit_logs_list' %}{% elif request.user|has_permission:'settings:storage/manage' %}{% url 'r2_storage_settings' %}{% else %}{% url 'backups_settings' %}{% endif %}" data-erp-nav-item="settings_system_hub" {% if active_nav.item == 'settings_system_hub' %}data-erp-active-link="1"{% endif %} class="flex items-center gap-2 px-3 py-1.5 text-xs rounded-lg transition-colors {% if active_nav.item == 'settings_system_hub' %}bg-teal-50 text-brand-500 font-bold border-r-2 border-brand-500{% else %}text-slate-600 hover:text-brand-500 hover:bg-slate-50{% endif %} min-h-[36px]">
                         <span class="material-symbols-outlined text-base {% if active_nav.item == 'settings_system_hub' %}text-brand-500 material-symbols-fill{% endif %}">tune</span>
                         <span>النظام والتدقيق</span>
                     </a>
@@ -911,9 +911,9 @@
     </aside>
 
     <!-- MAIN WRAPPER -->
-    <div class="flex-1 flex flex-col min-w-0 mr-0 lg:mr-72 transition-all duration-300">
+    <div class="flex-1 flex flex-col min-w-0 mr-0 lg:mr-72 print:mr-0 transition-all duration-300">
         <!-- TOPBAR -->
-        <header class="h-16 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between sticky top-0 z-30">
+        <header class="h-16 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between sticky top-0 z-30 print:hidden">
             <div class="flex items-center gap-3 min-w-0 flex-1">
                 <button id="mobileMenuToggle" onclick="toggleSidebar()" class="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 transition-colors shrink-0" aria-label="فتح القائمة">
                     <span class="material-symbols-outlined text-2xl">menu</span>
@@ -961,13 +961,13 @@
         {% endif %}
 
         <!-- PAGE CONTENT -->
-        <main class="flex-1 p-3 sm:p-4 lg:p-6 pb-24 lg:pb-6 max-w-full min-w-0">
+        <main class="flex-1 p-3 sm:p-4 lg:p-6 pb-24 lg:pb-6 print:p-0 max-w-full min-w-0">
             {% block content %}{% endblock %}
         </main>
     </div>
 
     <!-- MOBILE BOTTOM NAVIGATION BAR (<1024px) — Aligned with UI_UX_GUIDE.md -->
-    <nav class="lg:hidden fixed bottom-0 inset-x-0 w-full max-w-full overflow-hidden bg-white/95 backdrop-blur-md border-t border-slate-200 z-30 h-16 px-1 sm:px-2 flex items-center justify-around shadow-lg">
+    <nav class="lg:hidden fixed bottom-0 inset-x-0 w-full max-w-full overflow-hidden bg-white/95 backdrop-blur-md border-t border-slate-200 z-30 h-16 px-1 sm:px-2 flex items-center justify-around shadow-lg print:hidden">
         <!-- Home -->
         <a href="{% url 'home' %}" class="flex flex-col items-center justify-center flex-1 py-1 min-h-[44px] transition-colors {% if active_nav.item == 'home' %}text-brand-600 font-bold{% else %}text-slate-500 hover:text-slate-900{% endif %}">
             <span class="material-symbols-outlined text-2xl {% if active_nav.item == 'home' %}material-symbols-fill{% endif %}">home</span>
@@ -1006,7 +1006,7 @@
     </nav>
 
     <!-- GLOBAL BOTTOM-LEFT FLOATING ACTION BUTTON (FAB) (Matching Reference ERP) -->
-    <div class="quick-add fixed bottom-20 lg:bottom-6 left-4 lg:left-6 z-40">
+    <div class="quick-add fixed bottom-20 lg:bottom-6 left-4 lg:left-6 z-40 print:hidden">
         <button type="button" onclick="openQuickAdd()"
                 class="w-14 h-14 rounded-full bg-brand-500 hover:bg-brand-600 text-white flex items-center justify-center shadow-lg transition-transform transform hover:scale-105 active:scale-95 focus:outline-none ring-4 ring-teal-500/20 mat-fab mdc-fab"
                 style="box-shadow: rgba(0, 0, 0, 0.2) 0px 3px 5px -1px, rgba(0, 0, 0, 0.14) 0px 6px 10px 0px, rgba(0, 0, 0, 0.12) 0px 1px 18px 0px;"
