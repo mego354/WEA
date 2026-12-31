@@ -1319,7 +1319,8 @@ def product_transfer_create(request):
                 destination_warehouse=destination_warehouse,
                 source_warehouse=source_warehouse,
                 items_data=items_data,
-                notes=notes
+                notes=notes,
+                request=request,
             )
             if request.FILES.getlist('attachments'):
                 from master_data.media_service import store_attachments_from_request_safe
@@ -1455,6 +1456,7 @@ def product_transfer_edit(request, pk):
                 destination_warehouse=destination_warehouse,
                 items_data=items_data,
                 notes=notes,
+                request=request,
             )
             messages.success(request, f"تم تعديل التحويل المخزني {transfer_req.reference_number} وتسوية فروق الأرصدة بنجاح.")
             return redirect('product_transfer_detail', pk=transfer_req.pk)
@@ -1561,7 +1563,7 @@ def product_transfer_action(request, pk, action):
     try:
         if action == 'approve':
             notes = request.POST.get('approval_notes', '').strip()
-            ProductTransferService.approve_request(transfer_req, request.user, notes=notes)
+            ProductTransferService.approve_request(transfer_req, request.user, notes=notes, request=request)
             msg = f"تم اعتماد طلب التحويل المخزني {transfer_req.reference_number} بنجاح."
             if is_ajax:
                 return JsonResponse({'success': True, 'message': msg, 'status': transfer_req.status})
@@ -1575,7 +1577,7 @@ def product_transfer_action(request, pk, action):
                     return JsonResponse({'success': False, 'message': msg}, status=400)
                 messages.error(request, msg)
                 return redirect('product_transfer_detail', pk=transfer_req.pk)
-            ProductTransferService.reject_request(transfer_req, request.user, reason=reason)
+            ProductTransferService.reject_request(transfer_req, request.user, reason=reason, request=request)
             msg = f"تم رفض طلب التحويل المخزني {transfer_req.reference_number}."
             if is_ajax:
                 return JsonResponse({'success': True, 'message': msg, 'status': transfer_req.status})
@@ -1583,14 +1585,14 @@ def product_transfer_action(request, pk, action):
 
         elif action in ('cancel', 'reverse'):
             reason = request.POST.get('cancellation_reason', '').strip() or request.POST.get('reason', '').strip()
-            ProductTransferService.cancel_request(transfer_req, request.user, reason=reason)
+            ProductTransferService.cancel_request(transfer_req, request.user, reason=reason, request=request)
             msg = f"تم إلغاء وعكس التحويل المخزني {transfer_req.reference_number} وإعادة الأرصدة بنجاح."
             if is_ajax:
                 return JsonResponse({'success': True, 'message': msg, 'status': transfer_req.status})
             messages.warning(request, msg)
 
         elif action == 'execute':
-            ProductTransferService.execute_transfer(transfer_req, request.user)
+            ProductTransferService.execute_transfer(transfer_req, request.user, request=request)
             msg = f"تم تنفيذ التحويل المخزني {transfer_req.reference_number} بنجاح، وتم خصم وإضافة الكميات وتوليد أذونات المخازن المقابلة."
             if is_ajax:
                 return JsonResponse({'success': True, 'message': msg, 'status': transfer_req.status})

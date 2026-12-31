@@ -19,10 +19,12 @@ from django.utils import timezone
 from django.views.decorators.http import require_POST
 
 from accounts.permissions import (
+    get_scoped_queryset,
     has_perm_or_admin,
     render_forbidden_response,
     require_permission,
 )
+from accounts.scope_service import ScopeResolutionService
 from accounts.services import AuditLogService
 from accounting.models import (
     Account,
@@ -513,12 +515,44 @@ def _compute_statement_tab_data(tab: str, params: dict) -> dict:
     return data
 
 
+def _require_gl_all_scope(request, scope_type: str = 'view'):
+    """
+    Company-wide General Ledger statements, Chart of Accounts, and Fiscal Periods
+    strictly require `accounting` DataScope == 'all' (matching ScopeResolutionService
+    rules for `account`, `fiscalyear`, and `fiscalperiod`).
+    """
+    scope = ScopeResolutionService.get_user_scope(request.user, 'accounting', scope_type)
+    if scope != 'all':
+        return render_forbidden_response(
+            request,
+            "الوصول إلى القوائم المالية ودليل الحسابات والفترات المحاسبية يتطلب نطاق وصول شامل (ALL) لوحدة المحاسبة.",
+        )
+    return None
+
+
+def _get_scoped_journal_or_forbidden(request, pk, scope_type: str = 'view', qs=None):
+    base_qs = qs if qs is not None else JournalEntry.objects.all()
+    entry = get_object_or_404(base_qs, pk=pk)
+    allowed = get_scoped_queryset(
+        JournalEntry.objects.filter(pk=entry.pk), request.user, 'journalentry', scope_type
+    ).exists()
+    if not allowed:
+        return None, render_forbidden_response(
+            request,
+            "لا تملك صلاحية الوصول إلى هذا القيد المحاسبي ضمن نطاق صلاحياتك.",
+        )
+    return entry, None
+
+
 # ==============================================================================
 # 1. FINANCIAL STATEMENTS UI & EXPORTS (/finance/statements/)
 # ==============================================================================
 
 @require_permission(['accounting:reports/view', 'accounting:cashflow/view'])
 def accounting_statements(request):
+    denied = _require_gl_all_scope(request, 'view')
+    if denied:
+        return denied
     AccountingSeedService.ensure_chart_of_accounts()
     try:
         params = _resolve_statement_params(request)
@@ -566,8 +600,14 @@ def accounting_statements(request):
 
 @require_permission(['accounting:reports/export', 'accounting:dashboard/export'])
 def accounting_statements_export(request):
+    denied = _require_gl_all_scope(request, 'view')
+    if denied:
+        return denied
     AccountingSeedService.ensure_chart_of_accounts()
-    params = _resolve_statement_params(request)
+    try:
+        params = _resolve_statement_params(request)
+    except PermissionDenied as exc:
+        return render_forbidden_response(request, str(exc))
     tab = params['tab']
     fmt = (request.GET.get('format') or 'excel').strip().lower()
     if fmt not in ('excel', 'pdf'):
@@ -605,6 +645,9 @@ def accounting_statements_export(request):
 
 @require_permission('accounting:accounts/view')
 def accounting_accounts_list(request):
+    denied = _require_gl_all_scope(request, 'view')
+    if denied:
+        return denied
     AccountingSeedService.ensure_chart_of_accounts()
     q = (request.GET.get('q') or '').strip()
     acc_type = (request.GET.get('account_type') or '').strip()
@@ -689,6 +732,9 @@ def _render_account_form(request, account=None, form_data=None):
 
 @require_permission('accounting:accounts/manage')
 def accounting_account_create(request):
+    denied = _require_gl_all_scope(request, 'manage')
+    if denied:
+        return denied
     AccountingSeedService.ensure_chart_of_accounts()
     if request.method == 'POST':
         parent_id = (request.POST.get('parent') or '').strip()
@@ -716,6 +762,9 @@ def accounting_account_create(request):
 
 @require_permission('accounting:accounts/manage')
 def accounting_account_edit(request, pk):
+    denied = _require_gl_all_scope(request, 'manage')
+    if denied:
+        return denied
     AccountingSeedService.ensure_chart_of_accounts()
     account = get_object_or_404(Account, pk=pk)
     if request.method == 'POST':
@@ -745,6 +794,9 @@ def accounting_account_edit(request, pk):
 @require_POST
 @require_permission('accounting:accounts/manage')
 def accounting_account_toggle(request, pk):
+    denied = _require_gl_all_scope(request, 'manage')
+    if denied:
+        return denied
     account = get_object_or_404(Account, pk=pk)
     try:
         acc = ChartOfAccountsService.toggle_active(account, request.user, request=request)
@@ -757,6 +809,9 @@ def accounting_account_toggle(request, pk):
 @require_POST
 @require_permission('accounting:accounts/manage')
 def accounting_account_delete(request, pk):
+    denied = _require_gl_all_scope(request, 'manage')
+    if denied:
+        return denied
     account = get_object_or_404(Account, pk=pk)
     try:
         label = str(account)
@@ -772,9 +827,14 @@ def accounting_account_delete(request, pk):
 # ==============================================================================
 
 def _filtered_journals_qs(request):
-    qs = JournalEntry.objects.select_related(
-        'fiscal_period', 'created_by', 'posted_by', 'reversed_by', 'reversed_entry'
-    ).order_by('-entry_date', '-id')
+    qs = get_scoped_queryset(
+        JournalEntry.objects.select_related(
+            'fiscal_period', 'created_by', 'posted_by', 'reversed_by', 'reversed_entry'
+        ).order_by('-entry_date', '-id'),
+        request.user,
+        'journalentry',
+        'view',
+    )
 
     q = (request.GET.get('q') or '').strip()
     status = (request.GET.get('status') or '').strip()
@@ -916,8 +976,12 @@ def _extract_journal_lines_from_post(request):
     area_id_ints = [int(a) for a in area_ids if str(a).strip().isdigit()]
 
     acc_map = {a.id: a for a in Account.objects.filter(pk__in=acc_id_ints)}
-    contact_map = {c.id: c for c in Contact.objects.filter(pk__in=contact_id_ints)} if contact_id_ints else {}
-    area_map = {a.id: a for a in Area.objects.filter(pk__in=area_id_ints)} if area_id_ints else {}
+    scoped_contacts_qs = get_scoped_queryset(Contact.objects.all(), request.user, 'contact', 'view')
+    scoped_areas_qs = ScopeResolutionService.get_scoped_choices(
+        request.user, 'governorates', context_module='accounting'
+    )
+    contact_map = {c.id: c for c in scoped_contacts_qs.filter(pk__in=contact_id_ints)} if contact_id_ints else {}
+    area_map = {a.id: a for a in scoped_areas_qs.filter(pk__in=area_id_ints)} if area_id_ints else {}
 
     lines_data = []
     for i in range(count):
@@ -933,6 +997,18 @@ def _extract_journal_lines_from_post(request):
         if not raw_acc.isdigit() or int(raw_acc) not in acc_map:
             raise ValidationError(f"يرجى اختيار حساب محاسبي صالح في السطر رقم {i + 1}.")
 
+        contact_obj = None
+        if raw_contact:
+            if not raw_contact.isdigit() or int(raw_contact) not in contact_map:
+                raise ValidationError(f"جهة التعامل المحددة في السطر رقم {i + 1} غير صالحة أو خارج نطاق صلاحياتك.")
+            contact_obj = contact_map[int(raw_contact)]
+
+        area_obj = None
+        if raw_area:
+            if not raw_area.isdigit() or int(raw_area) not in area_map:
+                raise ValidationError(f"المنطقة المحددة في السطر رقم {i + 1} غير صالحة أو خارج نطاق صلاحياتك.")
+            area_obj = area_map[int(raw_area)]
+
         dr = parse_decimal_input(raw_dr, required=False) if raw_dr else Decimal('0.00')
         cr = parse_decimal_input(raw_cr, required=False) if raw_cr else Decimal('0.00')
         if dr is None:
@@ -945,8 +1021,8 @@ def _extract_journal_lines_from_post(request):
             'debit': dr,
             'credit': cr,
             'description': raw_desc,
-            'contact': contact_map.get(int(raw_contact)) if raw_contact.isdigit() else None,
-            'area': area_map.get(int(raw_area)) if raw_area.isdigit() else None,
+            'contact': contact_obj,
+            'area': area_obj,
         })
     return lines_data
 
@@ -955,8 +1031,19 @@ def _render_journal_form(request, entry=None, posted_lines=None):
     postable_accounts = list(
         Account.objects.filter(is_active=True, is_control_account=False, allow_manual_posting=True).order_by('code')
     )
-    areas = list(Area.objects.filter(parent__isnull=True).order_by('name'))
-    contacts = list(Contact.objects.filter(status__in=('customer', 'lead')).order_by('name')[:300])
+    areas = list(
+        ScopeResolutionService.get_scoped_choices(
+            request.user, 'governorates', context_module='accounting'
+        ).order_by('name')
+    )
+    contacts = list(
+        get_scoped_queryset(
+            Contact.objects.filter(status__in=('customer', 'lead')),
+            request.user,
+            'contact',
+            'view',
+        ).order_by('name')[:300]
+    )
 
     if posted_lines is not None:
         initial_lines = posted_lines
@@ -1046,31 +1133,42 @@ def accounting_journal_create(request):
 
 @require_permission('accounting:journals/list')
 def accounting_journal_detail(request, pk):
-    entry = get_object_or_404(
-        JournalEntry.objects.select_related(
+    entry, denied = _get_scoped_journal_or_forbidden(
+        request,
+        pk,
+        'view',
+        qs=JournalEntry.objects.select_related(
             'fiscal_period', 'created_by', 'posted_by', 'reversed_by', 'reversed_entry'
         ),
-        pk=pk,
     )
+    if denied:
+        return denied
     lines = list(entry.lines.select_related('account', 'contact', 'area', 'vault').all())
     reversing_entry = getattr(entry, 'reversing_entry', None)
+    can_manage_entry = get_scoped_queryset(
+        JournalEntry.objects.filter(pk=entry.pk), request.user, 'journalentry', 'manage'
+    ).exists()
     return render(request, 'accounting/journal_detail.html', {
         'entry': entry,
         'lines': lines,
         'reversing_entry': reversing_entry,
-        'can_edit': entry.status == 'draft' and has_perm_or_admin(request.user, 'accounting:journals/create'),
-        'can_post': entry.status == 'draft' and has_perm_or_admin(request.user, 'accounting:journals/create'),
-        'can_reverse': entry.status == 'posted' and has_perm_or_admin(request.user, 'accounting:journals/reverse'),
-        'can_view_reports': has_perm_or_admin(request.user, 'accounting:reports/view'),
+        'can_edit': can_manage_entry and entry.status == 'draft' and has_perm_or_admin(request.user, 'accounting:journals/create'),
+        'can_post': can_manage_entry and entry.status == 'draft' and has_perm_or_admin(request.user, 'accounting:journals/create'),
+        'can_reverse': can_manage_entry and entry.status == 'posted' and has_perm_or_admin(request.user, 'accounting:journals/reverse'),
+        'can_view_reports': has_perm_or_admin(request.user, 'accounting:reports/view') and ScopeResolutionService.get_user_scope(request.user, 'accounting', 'view') == 'all',
     })
 
 
 @require_permission('accounting:journals/list')
 def accounting_journal_pdf(request, pk):
-    entry = get_object_or_404(
-        JournalEntry.objects.select_related('fiscal_period', 'created_by', 'posted_by'),
-        pk=pk,
+    entry, denied = _get_scoped_journal_or_forbidden(
+        request,
+        pk,
+        'view',
+        qs=JournalEntry.objects.select_related('fiscal_period', 'created_by', 'posted_by'),
     )
+    if denied:
+        return denied
     lines = list(entry.lines.select_related('account', 'contact', 'area').all())
     curr = get_currency_symbol()
     prefix = get_export_prefix()
@@ -1120,7 +1218,9 @@ def accounting_journal_pdf(request, pk):
 
 @require_permission('accounting:journals/create')
 def accounting_journal_edit(request, pk):
-    entry = get_object_or_404(JournalEntry, pk=pk)
+    entry, denied = _get_scoped_journal_or_forbidden(request, pk, 'manage')
+    if denied:
+        return denied
     if entry.status != 'draft':
         messages.error(request, "لا يمكن تعديل قيد مرحّل أو معكوس. استخدم خيار العكس المحاسبي بدلاً من التعديل.")
         return redirect('accounting_journal_detail', pk=entry.pk)
@@ -1158,7 +1258,9 @@ def accounting_journal_edit(request, pk):
 @require_POST
 @require_permission('accounting:journals/create')
 def accounting_journal_post(request, pk):
-    entry = get_object_or_404(JournalEntry, pk=pk)
+    entry, denied = _get_scoped_journal_or_forbidden(request, pk, 'manage')
+    if denied:
+        return denied
     try:
         je = AccountingPostingService.post_draft_entry(entry, request.user, request=request)
         messages.success(request, f"تم ترحيل القيد اليومي ({je.entry_number}) بنجاح.")
@@ -1170,7 +1272,9 @@ def accounting_journal_post(request, pk):
 @require_POST
 @require_permission('accounting:journals/reverse')
 def accounting_journal_reverse(request, pk):
-    entry = get_object_or_404(JournalEntry, pk=pk)
+    entry, denied = _get_scoped_journal_or_forbidden(request, pk, 'manage')
+    if denied:
+        return denied
     reason = (request.POST.get('reason') or '').strip()
     raw_rev_date = (request.POST.get('reversal_date') or '').strip()
     rev_date = _parse_iso_date(raw_rev_date, None) if raw_rev_date else None
@@ -1193,7 +1297,9 @@ def accounting_journal_reverse(request, pk):
 @require_POST
 @require_permission('accounting:journals/create')
 def accounting_journal_delete(request, pk):
-    entry = get_object_or_404(JournalEntry, pk=pk)
+    entry, denied = _get_scoped_journal_or_forbidden(request, pk, 'manage')
+    if denied:
+        return denied
     try:
         num = entry.entry_number
         AccountingPostingService.delete_draft_entry(entry, request.user, request=request)
@@ -1210,6 +1316,9 @@ def accounting_journal_delete(request, pk):
 
 @require_permission('accounting:periods/view')
 def accounting_periods_list(request):
+    denied = _require_gl_all_scope(request, 'view')
+    if denied:
+        return denied
     AccountingSeedService.ensure_chart_of_accounts()
     fiscal_years = list(
         FiscalYear.objects.select_related('closed_by').prefetch_related('periods').order_by('-start_date')
@@ -1267,6 +1376,9 @@ def accounting_periods_list(request):
 @require_POST
 @require_permission('accounting:periods/manage')
 def accounting_fiscal_year_create(request):
+    denied = _require_gl_all_scope(request, 'manage')
+    if denied:
+        return denied
     raw_year = (request.POST.get('year') or '').strip()
     try:
         if not raw_year.isdigit():
@@ -1281,6 +1393,9 @@ def accounting_fiscal_year_create(request):
 @require_POST
 @require_permission('accounting:periods/manage')
 def accounting_period_close(request, pk):
+    denied = _require_gl_all_scope(request, 'manage')
+    if denied:
+        return denied
     period = get_object_or_404(FiscalPeriod, pk=pk)
     try:
         FiscalPeriodService.close_period(period, request.user, request=request)
@@ -1293,6 +1408,9 @@ def accounting_period_close(request, pk):
 @require_POST
 @require_permission('accounting:periods/manage')
 def accounting_period_reopen(request, pk):
+    denied = _require_gl_all_scope(request, 'manage')
+    if denied:
+        return denied
     period = get_object_or_404(FiscalPeriod, pk=pk)
     reason = (request.POST.get('reason') or '').strip()
     try:
@@ -1306,6 +1424,9 @@ def accounting_period_reopen(request, pk):
 @require_POST
 @require_permission('accounting:periods/manage')
 def accounting_fiscal_year_close(request, pk):
+    denied = _require_gl_all_scope(request, 'manage')
+    if denied:
+        return denied
     fy = get_object_or_404(FiscalYear, pk=pk)
     re_id = (request.POST.get('retained_earnings_account') or '').strip()
     re_acc = Account.objects.filter(pk=int(re_id)).first() if re_id.isdigit() else None

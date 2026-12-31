@@ -1031,8 +1031,13 @@ class Command(BaseCommand):
             if not tpl.questions.filter(system_key='visit_outcome').exists():
                 VisitTemplateQuestion.objects.create(
                     template=tpl, system_key='visit_outcome',
-                    text_ar='نتيجة الزيارة', question_type='single_choice',
-                    options=['زيارة ناجحة', 'زيارة غير ناجحة'], is_required=True, order=1,
+                    text_ar='نتيجة الزيارة', text_en='Visit Outcome',
+                    question_type='single_choice',
+                    options=[
+                        {'value': 'successful', 'text_ar': 'زيارة ناجحة', 'text_en': 'Successful Visit'},
+                        {'value': 'unsuccessful', 'text_ar': 'زيارة غير ناجحة', 'text_en': 'Unsuccessful Visit'},
+                    ],
+                    is_required=True, order=1,
                 )
             for q_ord, q_txt in [
                 (2, 'هل تم استعراض العروض والمنتجات الجديدة؟'),

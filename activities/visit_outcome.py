@@ -147,7 +147,7 @@ def evaluate_visit_outcome_answer(raw_answer, question_options=None) -> str:
                 if not isinstance(opt, dict):
                     continue
                 val = _norm(opt.get('value', ''))
-                lbl_ar = _norm(opt.get('text_ar', ''))
+                lbl_ar = _norm(opt.get('text_ar') or opt.get('label') or '')
                 lbl_en = _norm(opt.get('text_en', ''))
                 if val == 'unsuccessful':
                     if lbl_ar:

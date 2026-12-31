@@ -16,7 +16,7 @@ from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 
-from accounts.models import Role, SecurityAuditLog
+from accounts.models import Role, RoleModuleScope, SecurityAuditLog
 from accounting.erp_integration import ERPAccountingBridge
 from accounting.models import (
     Account,
@@ -57,6 +57,9 @@ class Stage6BGeneralLedgerUITests(TestCase):
         )
 
         self.cf_role = Role.objects.create(name='cashflow_only_role', is_super=False)
+        RoleModuleScope.objects.create(
+            role=self.cf_role, module='accounting', view_scope='all', manage_scope='own'
+        )
         for codename in ('module:accounting', 'accounting:cashflow/view'):
             p = Permission.objects.filter(codename=codename).order_by('id').first()
             if p:

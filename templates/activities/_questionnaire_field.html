@@ -9,18 +9,18 @@ Supports: boolean, yes_no, single_choice, multiple_choice, rating, number, date,
     {% with field_prefix='preview_ans_' %}
     {% if q.question_type == 'single_choice' %}
     <div class="flex flex-wrap gap-2 pt-1">
-        {% for opt in q.options %}
+        {% for opt in q.normalized_options %}
         <label class="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer text-xs font-bold text-slate-700">
-            <input type="radio" name="{{ field_prefix }}{{ q.id }}" value="{{ opt.value|default:opt.text_ar }}" onchange="onPreviewAnswerChanged('{{ q.id }}', this.value)" class="text-teal-600 focus:ring-teal-500">
+            <input type="radio" name="{{ field_prefix }}{{ q.id }}" value="{{ opt.value }}" onchange="onPreviewAnswerChanged('{{ q.id }}', this.value)" class="text-teal-600 focus:ring-teal-500">
             <span>{{ opt.text_ar }}</span>
         </label>
         {% endfor %}
     </div>
     {% elif q.question_type == 'multiple_choice' %}
     <div class="flex flex-wrap gap-2 pt-1">
-        {% for opt in q.options %}
+        {% for opt in q.normalized_options %}
         <label class="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer text-xs font-bold text-slate-700">
-            <input type="checkbox" name="{{ field_prefix }}{{ q.id }}" value="{{ opt.value|default:opt.text_ar }}" class="text-teal-600 focus:ring-teal-500 rounded">
+            <input type="checkbox" name="{{ field_prefix }}{{ q.id }}" value="{{ opt.value }}" class="text-teal-600 focus:ring-teal-500 rounded">
             <span>{{ opt.text_ar }}</span>
         </label>
         {% endfor %}
@@ -64,22 +64,22 @@ Supports: boolean, yes_no, single_choice, multiple_choice, rating, number, date,
     <select name="question_{{ q.id }}" class="{% if mode == 'active' %}question-input {% endif %}w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-medium text-slate-800 focus:border-brand-500 focus:ring-1 focus:ring-brand-500"
             onchange="{% if mode == 'active' %}handleQuestionChange({{ q.id }}){% else %}evaluateModalConditionalQuestions(){% endif %}">
         <option value="">-- اختر الإجابة --</option>
-        {% for opt in q.options %}
-        <option value="{{ opt.value|default:opt.text_ar }}"
-            {% for resp in questionnaire_responses %}{% if resp.question.id == q.id and resp.raw_answer == opt.value %}selected{% endif %}{% endfor %}>
-            {{ opt.text_ar|default:opt.value }}
+        {% for opt in q.normalized_options %}
+        <option value="{{ opt.value }}"
+            {% for resp in questionnaire_responses %}{% if resp.question.id == q.id %}{% if resp.raw_answer == opt.value or resp.raw_answer == opt.text_ar %}selected{% endif %}{% endif %}{% endfor %}>
+            {{ opt.text_ar }}
         </option>
         {% endfor %}
     </select>
     {% elif q.question_type == 'multiple_choice' %}
     <input type="hidden" name="question_{{ q.id }}_present" value="1">
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
-        {% for opt in q.options %}
+        {% for opt in q.normalized_options %}
         <label class="inline-flex items-center gap-2 p-2.5 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 cursor-pointer text-xs min-h-[42px]">
-            <input type="checkbox" name="question_{{ q.id }}" value="{{ opt.value|default:opt.text_ar }}" class="{% if mode == 'active' %}question-input {% endif %}text-brand-500 rounded focus:ring-brand-500"
+            <input type="checkbox" name="question_{{ q.id }}" value="{{ opt.value }}" class="{% if mode == 'active' %}question-input {% endif %}text-brand-500 rounded focus:ring-brand-500"
                    onchange="{% if mode == 'active' %}handleQuestionChange({{ q.id }}){% else %}evaluateModalConditionalQuestions(){% endif %}"
-                   {% for resp in questionnaire_responses %}{% if resp.question.id == q.id and opt.value in resp.raw_answer %}checked{% endif %}{% endfor %}>
-            <span class="text-slate-700 font-medium">{{ opt.text_ar|default:opt.value }}</span>
+                   {% for resp in questionnaire_responses %}{% if resp.question.id == q.id %}{% if opt.value in resp.raw_answer or opt.text_ar in resp.raw_answer %}checked{% endif %}{% endif %}{% endfor %}>
+            <span class="text-slate-700 font-medium">{{ opt.text_ar }}</span>
         </label>
         {% endfor %}
     </div>

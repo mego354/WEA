@@ -1,0 +1,29 @@
+{% load static %}<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>خطأ غير متوقع في الخادم (500)</title>
+    <link rel="stylesheet" href="{% static 'css/fonts.css' %}" />
+    <link rel="stylesheet" href="{% static 'css/app.min.css' %}" />
+</head>
+<body class="bg-slate-50 min-h-screen flex items-center justify-center p-4 antialiased">
+    <div class="max-w-md w-full bg-white rounded-2xl border border-slate-200 shadow-sm p-8 text-center space-y-4">
+        <div class="w-14 h-14 rounded-2xl bg-rose-50 text-rose-600 mx-auto flex items-center justify-center font-black text-xl">
+            500
+        </div>
+        <h1 class="text-lg font-extrabold text-slate-900">حدث خطأ غير متوقع أثناء معالجة الطلب</h1>
+        <p class="text-xs text-slate-500 leading-relaxed">
+            تم تسجيل الخطأ تلقائياً لفريق الدعم الفني. يمكنك العودة إلى الصفحة الرئيسية والمحاولة مرة أخرى.
+        </p>
+        <div class="pt-2 flex items-center justify-center gap-3">
+            <a href="/" class="px-4 py-2.5 rounded-xl bg-brand-600 hover:bg-brand-700 text-white text-xs font-bold">
+                العودة للرئيسية
+            </a>
+            <button type="button" onclick="window.history.back()" class="px-4 py-2.5 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold">
+                الرجوع للصفحة السابقة
+            </button>
+        </div>
+    </div>
+</body>
+</html>
