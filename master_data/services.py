@@ -252,9 +252,17 @@ class SettingsService:
         if files and 'logo' in files:
             from master_data.media_service import replace_model_file
             replace_model_file(profile, 'logo', files['logo'])
+        elif str(data.get('clear_logo', '')).strip().lower() in ('1', 'true', 'on', 'yes'):
+            from master_data.media_service import clear_model_file
+            clear_model_file(profile, 'logo')
 
         profile.save()
         cls.clear_cache('company_profile')
+        try:
+            from master_data.pdf_core import clear_logo_cache
+            clear_logo_cache()
+        except Exception:
+            pass
 
         new_values = {
             'company_name': profile.company_name,
@@ -699,6 +707,12 @@ class SettingsService:
 
 def _on_settings_model_changed(sender, **kwargs):
     SettingsService.clear_cache()
+    if sender is CompanyProfile:
+        try:
+            from master_data.pdf_core import clear_logo_cache
+            clear_logo_cache()
+        except Exception:
+            pass
 
 
 for _model_cls in (

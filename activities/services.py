@@ -2459,3 +2459,110 @@ def build_agreement_timeline(agreement):
     return events
 
 
+def get_previous_visit_payload(user, contact, exclude_visit_id=None, include_answers=True):
+    """
+    Resolve the most recent eligible previous visit for `contact` within `user`'s
+    authorized `visit` view DataScope (Decision D1).
+
+    Eligibility:
+    - `status='finished'` (excludes `planned`, `started`, `cancelled`)
+    - `approval_status != 'disapproved'`
+    - Includes unsuccessful finished visits with explicit Arabic outcome badge:
+      * `'counted'` -> `'زيارة ناجحة'` (`emerald`)
+      * `'unsuccessful'` -> `'زيارة غير ناجحة'` (`rose`)
+      * `'unknown'` / other finished -> `'مكتملة'` (`slate`)
+    - Ordered via canonical `apply_visits_ordering` (date DESC, ended_at DESC, started_at DESC, id DESC).
+    - Reuses `preload_visit_qa_product_map`, `Visit.get_qa_display_list`, and `extract_visit_notes`.
+    """
+    from django.urls import reverse
+    from accounts.permissions import can_user_access_object, has_perm_or_admin
+    from accounts.scope_service import ScopeResolutionService
+    from activities.models import Visit
+    from reports.section_registry import extract_visit_notes
+
+    if not user or not getattr(user, 'is_authenticated', False) or not contact:
+        return {'has_previous': False, 'visit': None}
+
+    base_qs = (
+        Visit.objects.filter(contact=contact, status='finished')
+        .exclude(approval_status='disapproved')
+    )
+    if exclude_visit_id:
+        try:
+            base_qs = base_qs.exclude(pk=int(exclude_visit_id))
+        except (TypeError, ValueError):
+            pass
+
+    scoped_qs = ScopeResolutionService.get_scoped_queryset(base_qs, user, 'visit', 'view')
+    scoped_qs = apply_visits_ordering(
+        scoped_qs.select_related('template', 'owner', 'contact', 'contact_address')
+        .prefetch_related('template__questions', 'detailed_products')
+    )
+
+    prev = scoped_qs.first()
+    if prev is None:
+        return {'has_previous': False, 'visit': None}
+
+    qa_list = []
+    if include_answers:
+        preload_visit_qa_product_map([prev])
+        raw_qa = getattr(prev, 'qa_display_list', None)
+        if raw_qa is None:
+            raw_qa = prev.get_qa_display_list()
+        for item in raw_qa:
+            qa_list.append({
+                'question_text': str(item.get('question_text') or ''),
+                'answer': str(item.get('answer') or ''),
+                'question_type': str(item.get('question_type') or ''),
+                'order': int(item.get('order') or 0),
+            })
+
+    elig = getattr(prev, 'outcome_eligibility', '') or ''
+    if elig == 'unsuccessful':
+        outcome_label = 'زيارة غير ناجحة'
+        outcome_tone = 'rose'
+    elif elig == 'counted':
+        outcome_label = 'زيارة ناجحة'
+        outcome_tone = 'emerald'
+    else:
+        outcome_label = 'مكتملة'
+        outcome_tone = 'slate'
+
+    raw_notes = extract_visit_notes(prev)
+    notes_clean = '' if not raw_notes or raw_notes.strip() == '—' else raw_notes.strip()
+    notes_excerpt = (notes_clean[:140].rstrip() + '…') if len(notes_clean) > 140 else notes_clean
+
+    owner_name = ''
+    if prev.owner_id and prev.owner:
+        owner_name = (prev.owner.get_full_name() or prev.owner.username or '').strip()
+
+    template_name = 'بدون قالب'
+    if prev.template_id and prev.template:
+        template_name = (prev.template.display_name_ar or prev.template.name or 'بدون قالب').strip()
+
+    detail_url = ''
+    if has_perm_or_admin(user, 'activities:visits/view') and can_user_access_object(user, prev, 'view'):
+        detail_url = reverse('visit_detail', args=[prev.pk])
+
+    return {
+        'has_previous': True,
+        'visit': {
+            'id': prev.pk,
+            'serial_num': prev.serial_num,
+            'date': prev.date.strftime('%Y-%m-%d') if prev.date else '',
+            'outcome_eligibility': elig or 'unknown',
+            'outcome_label': outcome_label,
+            'outcome_tone': outcome_tone,
+            'template_name': template_name,
+            'owner_name': owner_name,
+            'contact_name': prev.contact.name if prev.contact_id and prev.contact else (contact.name or ''),
+            'notes': notes_clean,
+            'notes_excerpt': notes_excerpt,
+            'qa_list': qa_list,
+            'answers_count': len(qa_list),
+            'detail_url': detail_url,
+        },
+    }
+
+
+

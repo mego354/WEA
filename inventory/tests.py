@@ -841,8 +841,32 @@ class WarehouseCrudAndScopingTests(TestCase):
         self.assertTrue(Warehouse.objects.filter(id=self.wh_nasr.id).exists())
 
     def test_warehouses_list_advanced_filters(self):
-        """Advanced filters drawer correctly isolates warehouse types, statuses, areas, and users."""
+        """Advanced filters drawer defaults to active warehouses and supports all/inactive/type/area/user."""
         self.client.force_login(self.superadmin)
+
+        # Default (no status param): active warehouses only
+        res_default = self.client.get(reverse('warehouses_list'))
+        self.assertEqual(res_default.status_code, 200)
+        self.assertEqual(res_default.context['selected_status'], 'active')
+        self.assertContains(res_default, self.wh_main.name)
+        self.assertContains(res_default, self.wh_nasr.name)
+        self.assertNotContains(res_default, self.wh_giza.name)
+
+        # Explicit status=all shows both active and inactive
+        res_all = self.client.get(reverse('warehouses_list') + '?status=all')
+        self.assertEqual(res_all.context['selected_status'], 'all')
+        self.assertContains(res_all, self.wh_main.name)
+        self.assertContains(res_all, self.wh_giza.name)
+
+        # Export parity: default export includes active only; ?status=all includes inactive too
+        import io, openpyxl
+        wb_def = openpyxl.load_workbook(io.BytesIO(self.client.get(reverse('warehouses_export')).content))
+        txt_def = ' '.join(str(c) for r in wb_def.active.iter_rows(values_only=True) for c in r if c is not None)
+        self.assertIn(self.wh_main.name, txt_def)
+        self.assertNotIn(self.wh_giza.name, txt_def)
+        wb_all = openpyxl.load_workbook(io.BytesIO(self.client.get(reverse('warehouses_export') + '?status=all').content))
+        txt_all = ' '.join(str(c) for r in wb_all.active.iter_rows(values_only=True) for c in r if c is not None)
+        self.assertIn(self.wh_giza.name, txt_all)
 
         # Filter by type: main
         res_main = self.client.get(reverse('warehouses_list') + '?type=main')

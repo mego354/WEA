@@ -1,0 +1,62 @@
+{% comment %}
+Reusable Company Brand Logo Component.
+Renders the dynamic CompanyProfile.logo (with object-contain aspect-ratio preservation
+and transparent-image friendly neutral surface) and falls back cleanly to a branded
+monogram when no logo is configured or if the image fails to load.
+Variants: 'sidebar' (default), 'topbar', 'login'.
+{% endcomment %}
+{% if variant == 'login' %}
+    {% if company_logo_url %}
+    <div class="w-20 h-20 rounded-2xl bg-white border border-slate-200/90 shadow-lg shadow-slate-200/60 mx-auto flex items-center justify-center p-2 mb-4 overflow-hidden">
+        <img src="{{ company_logo_url }}"
+             alt="{{ company_display_name|default:'WEA Pharma' }}"
+             loading="eager"
+             decoding="async"
+             class="max-h-full max-w-full w-auto h-auto object-contain"
+             onerror="this.parentElement.classList.add('hidden'); if (this.parentElement.nextElementSibling) { this.parentElement.nextElementSibling.classList.remove('hidden'); }">
+    </div>
+    <div class="hidden w-16 h-16 rounded-2xl bg-gradient-to-tr from-brand-600 to-brand-500 mx-auto flex items-center justify-center text-white shadow-lg shadow-brand-500/25 mb-4 text-3xl font-extrabold" aria-hidden="true">
+        {{ company_monogram|default:'W' }}
+    </div>
+    {% else %}
+    <div class="w-16 h-16 rounded-2xl bg-gradient-to-tr from-brand-600 to-brand-500 mx-auto flex items-center justify-center text-white shadow-lg shadow-brand-500/25 mb-4 text-3xl font-extrabold" aria-hidden="true">
+        {{ company_monogram|default:'W' }}
+    </div>
+    {% endif %}
+{% elif variant == 'topbar' %}
+    {% if company_logo_url %}
+    <div class="w-8 h-8 rounded-lg bg-white border border-slate-200/80 flex items-center justify-center p-0.5 shrink-0 overflow-hidden shadow-2xs">
+        <img src="{{ company_logo_url }}"
+             alt="{{ company_display_name|default:'WEA Pharma' }}"
+             loading="eager"
+             decoding="async"
+             class="max-h-full max-w-full w-auto h-auto object-contain"
+             onerror="this.parentElement.classList.add('hidden'); if (this.parentElement.nextElementSibling) { this.parentElement.nextElementSibling.classList.remove('hidden'); }">
+    </div>
+    <div class="hidden w-8 h-8 rounded-lg bg-gradient-to-tr from-brand-600 to-brand-400 flex items-center justify-center text-white font-bold text-sm shrink-0 shadow-xs" aria-hidden="true">
+        {{ company_monogram|default:'W' }}
+    </div>
+    {% else %}
+    <div class="w-8 h-8 rounded-lg bg-gradient-to-tr from-brand-600 to-brand-400 flex items-center justify-center text-white font-bold text-sm shrink-0 shadow-xs" aria-hidden="true">
+        {{ company_monogram|default:'W' }}
+    </div>
+    {% endif %}
+{% else %}
+    {% if company_logo_url %}
+    <div class="w-11 h-11 rounded-xl bg-white border border-slate-200/90 flex items-center justify-center p-1 shrink-0 overflow-hidden shadow-xs">
+        <img src="{{ company_logo_url }}"
+             alt="{{ company_display_name|default:'WEA Pharma' }}"
+             loading="eager"
+             decoding="async"
+             class="max-h-full max-w-full w-auto h-auto object-contain"
+             onerror="this.parentElement.classList.add('hidden'); if (this.parentElement.nextElementSibling) { this.parentElement.nextElementSibling.classList.remove('hidden'); }">
+    </div>
+    <div class="hidden w-10 h-10 rounded-xl bg-gradient-to-tr from-brand-600 to-brand-400 flex items-center justify-center text-white shadow-md shadow-brand-500/20 font-bold text-xl shrink-0" aria-hidden="true">
+        {{ company_monogram|default:'W' }}
+    </div>
+    {% else %}
+    <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-brand-600 to-brand-400 flex items-center justify-center text-white shadow-md shadow-brand-500/20 font-bold text-xl shrink-0" aria-hidden="true">
+        {{ company_monogram|default:'W' }}
+    </div>
+    {% endif %}
+{% endif %}

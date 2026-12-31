@@ -204,7 +204,17 @@ def warehouses_list(request):
     search = request.GET.get('search', '').strip()
     selected_wh_types = [t for t in parse_multi_str(request.GET, 'type') if t in ('main', 'rep', 'standard')]
     wh_type = selected_wh_types[0] if len(selected_wh_types) == 1 else ''
-    status = request.GET.get('status', '').strip()
+    raw_status = request.GET.get('status')
+    if raw_status is None:
+        status = 'active'
+    else:
+        raw_status_clean = raw_status.strip().lower()
+        if raw_status_clean in ('active', 'inactive', 'all'):
+            status = raw_status_clean
+        elif raw_status_clean == '':
+            status = 'all'
+        else:
+            status = 'active'
     main_area_ids, brick_ids, selected_main_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
         request, 'inventory',
         area_params=('main_area', 'area', 'area_id', 'governorate'),
@@ -237,10 +247,11 @@ def warehouses_list(request):
 
     if status == 'active':
         qs = qs.filter(is_active=True)
-        active_filters.append({'label': 'الحالة', 'value': 'نشط', 'param': 'status'})
     elif status == 'inactive':
         qs = qs.filter(is_active=False)
         active_filters.append({'label': 'الحالة', 'value': 'معطل', 'param': 'status'})
+    elif status == 'all':
+        active_filters.append({'label': 'الحالة', 'value': 'جميع الحالات', 'param': 'status'})
 
     from master_data.models import Area
     if main_area_ids:
@@ -333,7 +344,17 @@ def warehouses_export(request):
     from master_data.filter_utils import parse_multi_int, parse_multi_str, resolve_scoped_area_brick_filters
     search = request.GET.get('search', '').strip()
     selected_wh_types = [t for t in parse_multi_str(request.GET, 'type') if t in ('main', 'rep', 'standard')]
-    status = request.GET.get('status', '').strip()
+    raw_status = request.GET.get('status')
+    if raw_status is None:
+        status = 'active'
+    else:
+        raw_status_clean = raw_status.strip().lower()
+        if raw_status_clean in ('active', 'inactive', 'all'):
+            status = raw_status_clean
+        elif raw_status_clean == '':
+            status = 'all'
+        else:
+            status = 'active'
     main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
         request, 'inventory',
         area_params=('main_area', 'area', 'area_id', 'governorate'),

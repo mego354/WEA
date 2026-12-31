@@ -116,9 +116,75 @@
     </div>
 </div>
 
+<!-- Reusable Collection Statement PDF Modal (Single Voucher & Filtered List) -->
+<div id="collectionPdfModal" role="dialog" aria-modal="true" aria-labelledby="collectionPdfModalTitle"
+     class="fixed inset-0 z-[105] hidden bg-slate-900/60 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4" dir="rtl"
+     onclick="if (event.target === this) closeCollectionPdfModal();">
+    <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-md w-full p-5 shadow-2xl border border-slate-200 space-y-4">
+        <div class="flex items-center justify-between border-b border-slate-100 pb-3">
+            <h3 class="text-sm font-bold text-slate-900 flex items-center gap-2 min-w-0">
+                <span class="material-symbols-outlined text-[#27bebe] shrink-0">picture_as_pdf</span>
+                <span id="collectionPdfModalTitle" class="truncate">طباعة بيان التحصيل PDF</span>
+            </h3>
+            <button type="button" onclick="closeCollectionPdfModal()" class="p-1 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 min-w-[36px] min-h-[36px] flex items-center justify-center">
+                <span class="material-symbols-outlined text-lg">close</span>
+            </button>
+        </div>
+
+        <form id="collectionPdfForm" method="GET" target="_blank" class="space-y-3.5 text-xs">
+            <div class="space-y-2">
+                <span class="block font-bold text-slate-700">اختر صيغة البيان</span>
+                <label class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-[#27bebe] cursor-pointer transition-colors">
+                    <input type="radio" name="format" value="simple" checked onchange="syncCollectionPdfOptions()" class="mt-0.5 text-[#27bebe] focus:ring-[#27bebe]">
+                    <div>
+                        <span class="block font-bold text-slate-800">مختصر — بدون تفاصيل</span>
+                        <span id="colPdfSimpleDesc" class="block text-[11px] text-slate-500 mt-0.5">بيانات السند الأساسية (العميل، المبلغ، الخزنة، طريقة الدفع، المحصل، الحالة)</span>
+                    </div>
+                </label>
+                <label class="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 hover:border-[#27bebe] cursor-pointer transition-colors">
+                    <input type="radio" name="format" value="detailed" onchange="syncCollectionPdfOptions()" class="mt-0.5 text-[#27bebe] focus:ring-[#27bebe]">
+                    <div>
+                        <span class="block font-bold text-slate-800">مفصل — بالتفاصيل الكاملة</span>
+                        <span id="colPdfDetailedDesc" class="block text-[11px] text-slate-500 mt-0.5">يشمل الملاحظات، تفاصيل أمر البيع والأصناف، المراجع المالية، المرفقات، وتفاصيل العكس إن وجدت</span>
+                    </div>
+                </label>
+            </div>
+
+            <div id="colPdfSingleOptions" class="grid grid-cols-2 gap-2">
+                <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
+                    <input type="checkbox" name="include_company_info" value="1" checked class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <span class="font-bold text-slate-700">بيانات الشركة</span>
+                </label>
+                <label class="flex items-center gap-2 p-2 rounded-lg bg-slate-50 border border-slate-200 cursor-pointer">
+                    <input type="checkbox" name="include_signatures" value="1" class="rounded text-[#27bebe] focus:ring-[#27bebe]">
+                    <span class="font-bold text-slate-700">خانات التوقيعات</span>
+                </label>
+                <label id="colPdfBalanceWrap" class="hidden col-span-2 flex items-center gap-2 p-2 rounded-lg bg-indigo-50/60 border border-indigo-200 cursor-pointer">
+                    <input type="checkbox" name="include_customer_balance" value="1" class="rounded text-indigo-600 focus:ring-indigo-500">
+                    <span class="font-bold text-indigo-900">إظهار ملخص رصيد حساب العميل الإجمالي (اختياري)</span>
+                </label>
+            </div>
+
+            <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button type="button" onclick="submitCollectionPdf(true)" class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold rounded-xl transition-colors min-h-[40px]">
+                    <span class="material-symbols-outlined text-base">download</span>
+                    <span>تحميل مباشر</span>
+                </button>
+                <button type="button" onclick="submitCollectionPdf(false)" class="inline-flex items-center gap-1.5 px-4 py-2.5 bg-[#27bebe] hover:bg-[#1fa8a8] text-white font-bold rounded-xl shadow-xs transition-colors min-h-[40px]">
+                    <span class="material-symbols-outlined text-base">open_in_new</span>
+                    <span>معاينة PDF</span>
+                </button>
+            </div>
+        </form>
+    </div>
+</div>
+
 <script>
 window._activeOrderPdfUrl = '';
 window._activeStatementPdfUrl = '';
+window._activeCollectionPdfUrl = '';
+window._activeCollectionPdfMode = 'single';
+window._activeCollectionCanBalance = false;
 
 function openOrderPdfModal(pdfUrl, title, docType) {
     window._activeOrderPdfUrl = pdfUrl;
@@ -182,5 +248,79 @@ function submitStatementPdf(download) {
     if (download) params.set('download', '1');
     window.open(window._activeStatementPdfUrl + '?' + params.toString(), '_blank');
     closeStatementPdfModal();
+}
+
+function syncCollectionPdfOptions() {
+    const form = document.getElementById('collectionPdfForm');
+    if (!form) return;
+    const isSingle = window._activeCollectionPdfMode === 'single';
+    const selectedFmt = (form.querySelector('input[name="format"]:checked') || {}).value || 'simple';
+    const singleOpts = document.getElementById('colPdfSingleOptions');
+    const balWrap = document.getElementById('colPdfBalanceWrap');
+    if (singleOpts) singleOpts.classList.toggle('hidden', !isSingle);
+    if (balWrap) {
+        const showBal = isSingle && window._activeCollectionCanBalance && selectedFmt === 'detailed';
+        balWrap.classList.toggle('hidden', !showBal);
+        if (!showBal) {
+            const cb = balWrap.querySelector('input[type="checkbox"]');
+            if (cb) cb.checked = false;
+        }
+    }
+}
+
+function openCollectionPdfModal(pdfUrl, title, mode, canIncludeBalance) {
+    window._activeCollectionPdfUrl = pdfUrl;
+    window._activeCollectionPdfMode = mode === 'list' ? 'list' : 'single';
+    window._activeCollectionCanBalance = Boolean(canIncludeBalance);
+    const modal = document.getElementById('collectionPdfModal');
+    const titleEl = document.getElementById('collectionPdfModalTitle');
+    const simpleDesc = document.getElementById('colPdfSimpleDesc');
+    const detDesc = document.getElementById('colPdfDetailedDesc');
+    if (titleEl && title) titleEl.textContent = 'تصدير PDF — ' + title;
+    if (simpleDesc && detDesc) {
+        if (window._activeCollectionPdfMode === 'list') {
+            simpleDesc.textContent = 'جدول مختصر بالسندات المفلترة حالياً مع ملخص المؤشرات والإجمالي النشط';
+            detDesc.textContent = 'جدول أفقي مفصل يشمل أمر البيع، المنطقة/الخط، المحصل، الملاحظات، وتحليل الخزن وطرق الدفع';
+        } else {
+            simpleDesc.textContent = 'بيانات السند الأساسية (العميل، المبلغ، الخزنة، طريقة الدفع، المحصل، الحالة)';
+            detDesc.textContent = 'يشمل الملاحظات، تفاصيل أمر البيع والأصناف، المراجع المالية، المرفقات، وتفاصيل العكس إن وجدت';
+        }
+    }
+    const form = document.getElementById('collectionPdfForm');
+    if (form) {
+        const simpleRadio = form.querySelector('input[name="format"][value="simple"]');
+        if (simpleRadio) simpleRadio.checked = true;
+        const balCb = form.querySelector('input[name="include_customer_balance"]');
+        if (balCb) balCb.checked = false;
+    }
+    syncCollectionPdfOptions();
+    if (modal) modal.classList.remove('hidden');
+}
+
+function closeCollectionPdfModal() {
+    const modal = document.getElementById('collectionPdfModal');
+    if (modal) modal.classList.add('hidden');
+}
+
+function submitCollectionPdf(download) {
+    const form = document.getElementById('collectionPdfForm');
+    if (!form || !window._activeCollectionPdfUrl) return;
+    const isList = window._activeCollectionPdfMode === 'list';
+    const params = isList ? new URLSearchParams(window.location.search) : new URLSearchParams();
+    params.delete('page');
+    const selectedFmt = (form.querySelector('input[name="format"]:checked') || {}).value || 'simple';
+    params.set('format', selectedFmt);
+    if (!isList) {
+        form.querySelectorAll('input[type="checkbox"]').forEach(cb => {
+            params.set(cb.name, cb.checked ? '1' : '0');
+        });
+    }
+    if (download) {
+        params.set('download', '1');
+    } else {
+        params.delete('download');
+    }
+    window.open(window._activeCollectionPdfUrl + '?' + params.toString(), '_blank');
+    closeCollectionPdfModal();
 }
 </script>

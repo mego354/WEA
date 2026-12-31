@@ -241,6 +241,11 @@
                         <div id="visit-address-options" class="space-y-1.5"></div>
                     </div>
                 </div>
+
+                <!-- Previous Visit Overview Card (Feature 1) -->
+                <div class="mt-3">
+                    {% include 'components/previous_visit_card.html' with slot_id='unplanned-prev-visit' %}
+                </div>
             </div>
 
             <!-- FIELD 3 & 4: VISIT TEMPLATE & VISIT DATE (Section 4.B, 4.C, Requirement 1 & 4) -->
@@ -474,6 +479,9 @@
     document.addEventListener('DOMContentLoaded', function() {
         if (currentCustomer && Array.isArray(currentCustomer.addresses)) {
             renderVisitAddressSelector(currentCustomer.addresses, preselectedContactAddressId);
+        }
+        if (currentCustomer && currentCustomer.id && window.ERPPreviousVisit) {
+            window.ERPPreviousVisit.load('unplanned-prev-visit', currentCustomer.id, "{{ visit.pk|default:'' }}");
         }
         if (!isEditMode) {
             acquireDeviceLocation();
@@ -1127,10 +1135,16 @@
 
         filterTemplatesByCustomer(currentCustomer);
         checkDuplicateVisitOnDate();
+        if (window.ERPPreviousVisit) {
+            window.ERPPreviousVisit.load('unplanned-prev-visit', currentCustomer.id, "{{ visit.pk|default:'' }}");
+        }
     }
 
     function clearCustomerSelection() {
         currentCustomer = null;
+        if (window.ERPPreviousVisit) {
+            window.ERPPreviousVisit.clear('unplanned-prev-visit');
+        }
         const djangoSelect = document.getElementById('visit-contact-select') || document.getElementById('id_contact') || document.querySelector('select[name="contact"]');
         if (djangoSelect) {
             djangoSelect.value = '';
@@ -1459,6 +1473,7 @@
         updateGeofenceCheck();
     }
 </script>
+{% include 'components/visit_answers_modal.html' %}
 {% if can_add_contact_address %}
 {% include 'components/contact_add_address_modal.html' %}
 {% endif %}

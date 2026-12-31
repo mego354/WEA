@@ -1,17 +1,23 @@
 from datetime import date, timedelta
 
 from django.core.exceptions import PermissionDenied
-from django.http import HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.dateparse import parse_date
 from django.utils import timezone
 
-from accounts.permissions import can_user_access_object, require_permission
+from accounts.permissions import can_user_access_object, get_scoped_queryset, require_permission
 from accounts.services import AuditLogService
 from contacts.models import Contact
-from master_data.pdf_service import generate_account_statement_pdf, generate_order_pdf
+from master_data.pdf_builder import render_report_payload_to_pdf
+from master_data.pdf_core import pdf_http_response
+from master_data.pdf_service import (
+    build_collections_list_pdf_payload,
+    generate_account_statement_pdf,
+    generate_collection_pdf,
+    generate_order_pdf,
+)
 from purchases.models import PurchaseOrder, PurchaseReturnOrder
-from sales.models import SalesOrder, SalesReturnOrder
+from sales.models import Collection, SalesOrder, SalesReturnOrder
 
 
 def _parse_bool(val, default=True):
@@ -34,11 +40,7 @@ def _extract_order_pdf_options(request):
 
 
 def _pdf_response(request, pdf_bytes, filename):
-    disposition = "attachment" if _parse_bool(request.GET.get("download"), False) else "inline"
-    resp = HttpResponse(pdf_bytes, content_type="application/pdf")
-    resp["Content-Disposition"] = f'{disposition}; filename="{filename}"'
-    resp["X-Content-Type-Options"] = "nosniff"
-    return resp
+    return pdf_http_response(request, pdf_bytes, filename)
 
 
 @require_permission("sales:orders/pdf")
@@ -201,6 +203,92 @@ def vendor_statement_pdf(request, pk):
         record_id=str(contact.pk),
         record_name=contact.name,
         description=f"تصدير كشف حساب مورد PDF ({contact.name}) من {start_date} إلى {end_date}",
+        request=request,
+    )
+    return _pdf_response(request, pdf_bytes, filename)
+
+
+@require_permission("sales:collections/pdf")
+def collection_pdf(request, pk):
+    """Print/export a single Collection statement PDF in simplified or detailed format."""
+    scoped_qs = get_scoped_queryset(
+        Collection.objects.select_related(
+            "customer",
+            "customer__area",
+            "customer__brick",
+            "vault",
+            "sales_order",
+            "sales_order__source_warehouse",
+            "created_by",
+            "updated_by",
+            "reversed_by",
+        ),
+        request.user,
+        "collection",
+        "view",
+    )
+    collection = get_object_or_404(scoped_qs, pk=pk)
+    if not can_user_access_object(request.user, collection, "view"):
+        raise PermissionDenied("ليس لديك صلاحية للوصول إلى سند التحصيل هذا.")
+
+    fmt = (request.GET.get("format") or "simple").strip().lower()
+    if fmt not in ("simple", "detailed"):
+        fmt = "simple"
+    opts = {
+        "include_company_info": _parse_bool(request.GET.get("include_company_info"), True),
+        "include_signatures": _parse_bool(request.GET.get("include_signatures"), False),
+        "include_customer_balance": _parse_bool(request.GET.get("include_customer_balance"), False),
+    }
+    pdf_bytes, filename = generate_collection_pdf(
+        collection,
+        fmt=fmt,
+        options=opts,
+        user=request.user,
+    )
+    AuditLogService.log(
+        actor=request.user,
+        action_type="PDF_GENERATED",
+        module="sales",
+        record_id=str(collection.pk),
+        record_name=f"Collection #{collection.serial_num}",
+        new_values={"format": fmt, "download": _parse_bool(request.GET.get("download"), False)},
+        description=f"تصدير بيان تحصيل PDF (#{collection.serial_num} — {'مفصل' if fmt == 'detailed' else 'مختصر'})",
+        request=request,
+    )
+    return _pdf_response(request, pdf_bytes, filename)
+
+
+@require_permission("sales:collections/pdf")
+def collections_list_pdf(request):
+    """Print/export filtered Collections list statement PDF reusing `_apply_collections_list_filters`."""
+    from sales.views import _apply_collections_list_filters
+
+    qs = get_scoped_queryset(Collection.objects.all(), request.user, "collection", "view")
+    qs, f_state = _apply_collections_list_filters(request, qs)
+
+    fmt = (request.GET.get("format") or "simple").strip().lower()
+    if fmt not in ("simple", "detailed"):
+        fmt = "simple"
+
+    payload = build_collections_list_pdf_payload(qs, f_state, fmt=fmt, user=request.user)
+    orientation = "landscape" if fmt == "detailed" else "portrait"
+    pdf_bytes, filename = render_report_payload_to_pdf(
+        payload,
+        user=request.user,
+        orientation=orientation,
+        include_company_legal_info=True,
+    )
+    AuditLogService.log(
+        actor=request.user,
+        action_type="PDF_GENERATED",
+        module="sales",
+        record_name="collections_list",
+        new_values={
+            "format": fmt,
+            "filters_count": len(f_state.get("active_filters") or []),
+            "download": _parse_bool(request.GET.get("download"), False),
+        },
+        description=f"تصدير كشف سندات التحصيل PDF ({'مفصل' if fmt == 'detailed' else 'مختصر'})",
         request=request,
     )
     return _pdf_response(request, pdf_bytes, filename)

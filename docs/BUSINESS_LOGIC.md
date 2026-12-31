@@ -405,7 +405,7 @@ Historical and operational ERP records from the Bricks-Rep WEA exports (`wea dat
 
 ## 16. Field Performance Analytics, Visit Reporting, Account-Type Groups & Dashboard Statistics
 
-All visit execution and account-coverage metrics are calculated centrally by `reports.visit_analytics.VisitAnalyticsService` and reused across `/performance/*`, `/home/`, and `/reports/customer-360/`.
+All visit execution and account-coverage metrics are calculated centrally by `reports.visit_analytics.VisitAnalyticsService` and reused across `/performance/overview/`, `/reports/<slug>/`, and `/home/`.
 
 ### 16.1 Qualifying Counted Visit Definition & Separate Unsuccessful Finished Visits
 - **Qualifying Counted Visit (`COMPLETED_VISIT_Q`)**: `status == 'finished'`, `approval_status != 'disapproved'`, AND `outcome_eligibility != 'unsuccessful'`.
@@ -462,27 +462,24 @@ All visit execution and account-coverage metrics are calculated centrally by `re
 
 ---
 
-## 17. Standalone Reports Financial Rules, Pagination & Unified Exports (Phase 2.4)
+## 17. Previous Visit Information (Decision D1) & Collection Statement PDFs (Decision D2)
 
-All 8 standalone operational/financial reports (`reports/services.py`, `reports/views_reports.py`) follow these authoritative rules:
+### 17.1 Previous Visit Selection Rules (`activities.services.get_previous_visit_payload`)
+- **Eligibility**: Most recent `Visit` for the same `Contact` with `status='finished'` AND `approval_status != 'disapproved'` (excludes `planned`, `started`, `cancelled`, and `disapproved`), excluding `exclude_visit_id` when starting an existing planned visit.
+- **Unsuccessful Finished Visits Included**: Finished visits with `outcome_eligibility='unsuccessful'` ARE shown so field reps understand why the prior visit did not succeed, labeled clearly as `زيارة غير ناجحة` (`rose`), alongside `زيارة ناجحة` (`emerald` for `'counted'`) and `مكتملة` (`slate` for `'unknown'`).
+- **Ordering & Scope**: Ordered via canonical `apply_visits_ordering` (`-date`, `ended_at DESC NULLS LAST`, `started_at DESC NULLS LAST`, `-id`) and strictly scoped via `ScopeResolutionService.get_scoped_queryset(..., 'visit', 'view')` (Rep `OWN`, Manager `AREA`, SuperAdmin `ALL`).
+- **Empty Q&A Handling**: When the eligible previous visit has zero questionnaire answers, the overview card still renders; opening the shared Q&A popup displays `لا توجد إجابات مسجلة في استبيان هذه الزيارة.`. When no eligible previous visit exists, no empty placeholder is displayed.
 
-- **AR Aging (`get_ar_aging_report_data`)**:
-  - Excludes reversed debit transactions (`is_reversed=True`) before FIFO aging bucket allocation (`1-30`, `31-60`, `61-90`, `91-120`, `>120`).
-  - Uses constant-query batch loading (`select_related('customer__created_by').prefetch_related('customer__assigned_team')` + single `.values('account_id', 'debit', 'due_date')` query — 4 queries total regardless of account count).
-- **Net Sales Profitability & Item Sales by Customer (`allocate_invoice_custom_discounts`)**:
-  - Pro-rates `SalesOrder.custom_discount_amount` across order lines using each line's post-line-discount net amount as the allocation basis, with deterministic `ROUND_HALF_UP` + residual penny distribution (`sum(allocated) == min(custom_discount_amount, sum(line_net))`).
-  - Quantity-weighted COGS per product across positive-stock warehouses only (`SUM(qty_on_hand * product_cost) / SUM(qty_on_hand)` for `qty_on_hand > 0`), falling back to `Product.default_purchase_cost` when total positive stock is 0.
-- **Item Purchases (`get_item_purchases_report_data`)**:
-  - Unions purchased AND returned `(product_id, supplier_id)` keys so return-only items appear accurately with negative net quantity and negative net spend (never silently dropped or clamped to 0).
-- **Agreements ROI (`get_agreements_roi_report_data`)**:
-  - Deterministic non-double-counting attribution: each qualifying `SalesOrder` (`delivered`/`invoiced`) is attributed to at most one agreement — the latest active agreement for that customer with `agreement.date <= order.order_date` (tie-broken by highest `agreement.id`).
-- **Customer 360 (`get_customer_360_report_data`)**:
-  - Realized net sales = `delivered`/`invoiced` orders (`subtotal - items_discount_total - custom_discount_amount`) minus `delivered`/`settled` returns (`pending`/`cancelled` orders excluded).
-- **Scope Validation, Pagination & Unified Exports**:
-  - Tampered `area`, `brick`, `rep`, or `warehouse_id` outside the user's `ScopeResolutionService` fails closed (empty result on screen, export, and print).
-  - Silent `[:500]` / `[:300]` dataset caps are removed. Screen views paginate via `paginate_queryset` (`default_per_page=25`, `max_per_page=100`) while summary KPIs and Excel exports reflect the full filtered dataset.
-  - All 8 Excel exports route through `master_data.excel_utils.export_multisheet_excel_response` (branded RTL, bold `summary_row`, formula-injection sanitization, numeric Excel percentages `'0.0%'`, `MAX_EXPORT_RANGE_DAYS=732` guardrail) and record `SecurityAuditLog(action_type='REPORT_EXPORTED')`.
-  - Additive reversible DB indexes added on report date columns in `sales/migrations/0009_report_date_indexes.py` and `purchases/migrations/0008_report_date_indexes.py`.
+### 17.2 Collection Statement PDF Formats (`master_data/pdf_service.py`)
+- **Single Collection (`GET /sales/collections/<pk>/pdf/`)**:
+  - **Simplified (`format=simple`)**: Company header/logo, collection serial/date/status, customer name/area/brick/phone, collected amount, payment method, vault, linked sales order reference (if any), collector, optional signatures (`include_signatures=1`).
+  - **Detailed (`format=detailed`)**: All simplified fields plus notes, due date, creation/update timestamps, reversal audit info (when reversed), linked `SalesOrder` commercial/line-item breakdown + sibling collections via `build_order_invoice_context()` (only if caller passes `can_user_access_object(order, 'view')`), linked `VaultTransaction`/`CustomerTransaction` audit references, attachment filenames only (never private R2 URLs), and strictly opt-in customer overall account balance (`include_customer_balance=1`, only when user holds `sales:customers/accounting` + `CustomerAccount` view scope).
+- **Filtered Collections List (`GET /sales/collections/pdf/`)**:
+  - Reuses `_apply_collections_list_filters(request, scoped_qs)` verbatim — zero separate filter logic.
+  - **Active Total Rule**: Active total amount and counts strictly exclude reversed collections (`is_reversed=False`), matching `/sales/collections/` KPIs while reporting reversed counts separately.
+  - **Simplified (A4 Portrait)** includes header, period, active filters, 4 KPI cards, collections table, and active grand total.
+  - **Detailed (A4 Landscape)** adds area/brick, linked order, collector, due date, notes/reversal reason, plus a second authoritative **Vault × Payment Method** active breakdown table. Respects `DEFAULT_MAX_PDF_ROWS = 2500`.
+- **Unchanged Financial Rules**: Existing collection posting, reversal-as-delete (`sales:collections/delete`), vault balance locking, per-order remaining balance caps, and manual `payment_status` rules remain 100% unchanged.
 
 
 ---

@@ -14,6 +14,11 @@
   </div>
 
   <div class="bg-white p-5 rounded-2xl border border-slate-200 space-y-4">
+    <!-- Unified Branded Company Header (matching ERP PDF design system) -->
+    {% with m_str=run.month|stringformat:"02d" %}{% with period_lbl=run.year|stringformat:"s"|add:"-"|add:m_str %}
+    {% include 'components/print_document_header.html' with print_doc_title="قسيمة راتب شهرية" print_doc_number=run.run_code print_doc_date=period_lbl %}
+    {% endwith %}{% endwith %}
+
     <div class="flex flex-wrap justify-between gap-2 border-b pb-3 text-xs">
       <div>
         <div class="font-extrabold text-base text-slate-900">{{ entry.employee.full_name }}</div>
@@ -65,6 +70,12 @@
       <div><span class="text-xs text-slate-300 block">المتبقي للصرف</span><span class="text-lg font-bold font-mono text-amber-300" dir="ltr">{{ entry.remaining_to_pay|floatformat:2 }} ج.م</span></div>
     </div>
     {% if entry.notes %}<div class="p-3 rounded-lg bg-slate-50 text-xs text-slate-700"><strong>ملاحظات:</strong> {{ entry.notes }}</div>{% endif %}
+
+    <!-- Unified Print Footer -->
+    <div class="erp-print-footer-bar hidden print:flex pt-3 mt-4 border-t border-slate-200 items-center justify-between text-[11px] text-slate-500">
+      <span>{{ company_display_name|default:"WEA Pharma" }}</span>
+      <span dir="ltr" class="font-mono">{% now "Y-m-d H:i" %}</span>
+    </div>
   </div>
 
   {% if entry_adjustments %}

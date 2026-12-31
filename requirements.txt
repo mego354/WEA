@@ -10,9 +10,7 @@ sqlparse==0.5.3
 openpyxl==3.1.5
 et-xmlfile==2.0.0
 
-# Data Validation, Parsing & Migration
-pandas==2.2.3
-numpy==2.2.6
+# Date Parsing & Compatibility (required transitively by botocore / boto3)
 python-dateutil==2.9.0.post0
 six==1.17.0
 

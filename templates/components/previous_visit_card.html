@@ -1,0 +1,212 @@
+<!-- Reusable Previous Visit Overview Card (Feature 1)
+     Parameters:
+     - slot_id: unique DOM id prefix (e.g. 'unplanned-prev-visit', 'detail-start-prev-visit', 'agenda-start-prev-visit')
+-->
+<div id="{{ slot_id }}-root" class="hidden rounded-xl border border-teal-200/90 bg-gradient-to-l from-teal-50/70 via-white to-slate-50/70 p-3 sm:p-3.5 shadow-2xs transition-all" data-prev-visit-slot="{{ slot_id }}">
+    <!-- Loading shimmer (brief, non-blocking) -->
+    <div id="{{ slot_id }}-loading" class="hidden items-center gap-2 text-[11px] font-semibold text-teal-700 py-1">
+        <span class="material-symbols-outlined text-base animate-spin">progress_activity</span>
+        <span>جاري تحميل ملخص آخر زيارة سابقة...</span>
+    </div>
+
+    <!-- Populated Overview -->
+    <div id="{{ slot_id }}-content" class="hidden space-y-2">
+        <div class="flex flex-wrap items-start justify-between gap-2">
+            <div class="flex items-center gap-2 min-w-0">
+                <span class="w-7 h-7 rounded-lg bg-[#27bebe]/15 text-[#27bebe] flex items-center justify-center shrink-0">
+                    <span class="material-symbols-outlined text-base">history</span>
+                </span>
+                <div class="min-w-0">
+                    <div class="flex flex-wrap items-center gap-1.5">
+                        <span class="text-[11px] font-black text-slate-900">آخر زيارة سابقة</span>
+                        <span id="{{ slot_id }}-serial" class="text-[11px] font-mono font-bold text-[#27bebe] dir-ltr"></span>
+                        <span id="{{ slot_id }}-outcome" class="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border"></span>
+                    </div>
+                    <div class="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px] text-slate-500 font-medium mt-0.5">
+                        <span id="{{ slot_id }}-date" class="dir-ltr font-mono"></span>
+                        <span id="{{ slot_id }}-template" class="truncate max-w-[180px] sm:max-w-[240px]"></span>
+                        <span id="{{ slot_id }}-owner" class="truncate max-w-[160px]"></span>
+                    </div>
+                </div>
+            </div>
+
+            <button type="button" id="{{ slot_id }}-open-qa-btn"
+                    class="inline-flex items-center justify-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl bg-white hover:bg-teal-50 text-[#1b8f8f] border border-teal-200 text-[11px] font-bold shadow-2xs transition-colors shrink-0 w-full sm:w-auto">
+                <span class="material-symbols-outlined text-sm">quiz</span>
+                <span>الأسئلة والإجابات</span>
+                <span id="{{ slot_id }}-qa-count" class="px-1.5 py-0.5 rounded-md bg-teal-50 text-[#1b8f8f] text-[10px] font-black">0</span>
+            </button>
+        </div>
+
+        <p id="{{ slot_id }}-notes" class="hidden text-[11px] text-slate-600 bg-white/80 border border-slate-200/70 rounded-lg px-2.5 py-1.5 leading-relaxed break-words"></p>
+    </div>
+</div>
+
+<script>
+if (!window.ERPPreviousVisit) {
+    window.ERPPreviousVisit = (function() {
+        const _cache = new Map();
+        const _controllers = new Map();
+        const _slotPayloads = new Map();
+
+        function _getEls(slotId) {
+            return {
+                root: document.getElementById(`${slotId}-root`),
+                loading: document.getElementById(`${slotId}-loading`),
+                content: document.getElementById(`${slotId}-content`),
+                serial: document.getElementById(`${slotId}-serial`),
+                outcome: document.getElementById(`${slotId}-outcome`),
+                date: document.getElementById(`${slotId}-date`),
+                template: document.getElementById(`${slotId}-template`),
+                owner: document.getElementById(`${slotId}-owner`),
+                notes: document.getElementById(`${slotId}-notes`),
+                qaCount: document.getElementById(`${slotId}-qa-count`),
+                openBtn: document.getElementById(`${slotId}-open-qa-btn`),
+            };
+        }
+
+        function clear(slotId) {
+            const ctrl = _controllers.get(slotId);
+            if (ctrl) {
+                try { ctrl.abort(); } catch (_) {}
+                _controllers.delete(slotId);
+            }
+            _slotPayloads.delete(slotId);
+            const els = _getEls(slotId);
+            if (els.root) els.root.classList.add('hidden');
+            if (els.loading) {
+                els.loading.classList.add('hidden');
+                els.loading.classList.remove('flex');
+            }
+            if (els.content) els.content.classList.add('hidden');
+        }
+
+        function render(slotId, payload) {
+            const els = _getEls(slotId);
+            if (!els.root) return;
+            if (els.loading) {
+                els.loading.classList.add('hidden');
+                els.loading.classList.remove('flex');
+            }
+            if (!payload || !payload.has_previous || !payload.visit) {
+                els.root.classList.add('hidden');
+                if (els.content) els.content.classList.add('hidden');
+                _slotPayloads.delete(slotId);
+                return;
+            }
+
+            const v = payload.visit;
+            _slotPayloads.set(slotId, v);
+
+            if (els.serial) els.serial.textContent = v.serial_num ? `#${v.serial_num}` : '';
+            if (els.outcome) {
+                const toneMap = {
+                    emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                    rose: 'bg-rose-50 text-rose-700 border-rose-200',
+                    slate: 'bg-slate-100 text-slate-700 border-slate-200',
+                };
+                els.outcome.className = `inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold border ${toneMap[v.outcome_tone] || toneMap.slate}`;
+                els.outcome.textContent = v.outcome_label || 'مكتملة';
+            }
+            if (els.date) els.date.textContent = v.date ? `التاريخ: ${v.date}` : '';
+            if (els.template) els.template.textContent = v.template_name ? `• ${v.template_name}` : '';
+            if (els.owner) els.owner.textContent = v.owner_name ? `• ${v.owner_name}` : '';
+
+            if (els.notes) {
+                const excerpt = v.notes_excerpt || v.notes || '';
+                if (excerpt) {
+                    els.notes.textContent = excerpt;
+                    els.notes.classList.remove('hidden');
+                } else {
+                    els.notes.textContent = '';
+                    els.notes.classList.add('hidden');
+                }
+            }
+
+            const count = typeof v.answers_count === 'number'
+                ? v.answers_count
+                : (Array.isArray(v.qa_list) ? v.qa_list.length : 0);
+            if (els.qaCount) els.qaCount.textContent = String(count);
+
+            if (els.openBtn) {
+                els.openBtn.onclick = function(ev) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    const latest = _slotPayloads.get(slotId);
+                    if (latest && typeof window.openVisitAnswersModalWithData === 'function') {
+                        window.openVisitAnswersModalWithData(latest);
+                    }
+                };
+            }
+
+            if (els.content) els.content.classList.remove('hidden');
+            els.root.classList.remove('hidden');
+        }
+
+        async function load(slotId, contactId, excludeVisitId) {
+            const cid = contactId ? String(contactId).trim() : '';
+            const exId = excludeVisitId ? String(excludeVisitId).trim() : '';
+            if (!cid) {
+                clear(slotId);
+                return;
+            }
+
+            const prevCtrl = _controllers.get(slotId);
+            if (prevCtrl) {
+                try { prevCtrl.abort(); } catch (_) {}
+                _controllers.delete(slotId);
+            }
+
+            const cacheKey = `${cid}:${exId}`;
+            if (_cache.has(cacheKey)) {
+                render(slotId, _cache.get(cacheKey));
+                return;
+            }
+
+            const els = _getEls(slotId);
+            if (!els.root) return;
+
+            // Show lightweight loading indicator without blocking visit controls
+            if (els.content) els.content.classList.add('hidden');
+            if (els.loading) {
+                els.loading.classList.remove('hidden');
+                els.loading.classList.add('flex');
+            }
+            els.root.classList.remove('hidden');
+
+            const controller = new AbortController();
+            _controllers.set(slotId, controller);
+
+            try {
+                const params = new URLSearchParams({ contact_id: cid });
+                if (exId) params.set('exclude_visit_id', exId);
+                const res = await fetch(`/visits/api/previous-visit/?${params.toString()}`, {
+                    method: 'GET',
+                    credentials: 'same-origin',
+                    signal: controller.signal,
+                    headers: {
+                        'X-Requested-With': 'XMLHttpRequest',
+                        'X-Skip-Global-Loader': '1',
+                    },
+                });
+                if (!res.ok) {
+                    clear(slotId);
+                    return;
+                }
+                const data = await res.json();
+                _cache.set(cacheKey, data);
+                if (_controllers.get(slotId) === controller) {
+                    _controllers.delete(slotId);
+                    render(slotId, data);
+                }
+            } catch (err) {
+                if (err && err.name === 'AbortError') return;
+                // Non-blocking: silently hide card on transient network error
+                clear(slotId);
+            }
+        }
+
+        return { load, render, clear };
+    })();
+}
+</script>

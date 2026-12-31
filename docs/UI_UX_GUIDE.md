@@ -141,16 +141,9 @@ This document outlines the user interface specifications, front-end architecture
   - Create/edit forms and active visit completion forms (`visit_detail.html`) place primary submit actions at the bottom below all questions and fields across desktop, tablet, and mobile (with `save_draft` and unanswered-question client-side notices removed).
 - **Inventory Memo Form Consistency (`templates/inventory/memo_create.html`)**:
   - Uses the unified white `ملخص الإجماليات` breakdown card, responsive desktop-table / mobile-card item rows with `md:hidden` mobile cost fields, generous column widths (`min-w-[260px]` product, `min-w-[145px]` expiry date), and read-only stock-cost display for outward memos.
-- **Configurable PDF Invoices & Account Statements (`templates/components/pdf_export_modal.html`, `master_data/pdf_service.py`)**:
-  - A4 RTL ReportLab PDFs with Arabic reshaping/BiDi, `CompanyProfile` branding, page numbers (`صفحة X من Y`), section toggles for orders/returns, and opening/running/closing balance statements.
-
-
-## Reports Hub, Consolidated Sidebar & Standalone Report UX (Phase 2.4)
-
-- **Consolidated Sidebar (`templates/layouts/base.html`)**: Replaced 13 nested performance/report submenu items (`#submenu-performance`, `#submenu-reports`) with 2 top-level permission-aware links: `الأداء الميداني` (`performance_hub`) and `التقارير` (`reports_hub`).
-- **Shared Performance Hub Tabs (`templates/components/performance_hub_tabs.html`)**: Reused across all 4 performance views (`overview`, `analysis`, `daily`, `detailed`) with permission gating and active tab highlighting.
-- **Categorized Searchable Reports Hub (`templates/reports/reports_hub.html`)**: Organizes all 8 standalone reports, Customer Statement PDFs, and Field Performance into 5 Arabic categories with instant client-side Arabic-normalized search and accurate `Excel`/`طباعة`/`PDF` capability badges.
-- **Standalone Report UX (`templates/reports/report_*.html`)**: All 8 reports include server-side pagination (`components/pagination.html`), compact search + reset controls, query-preserving Excel/Print toolbar links, and permission-gated Customer Statement PDF deep links (`sales:statements/pdf`) on AR Aging, Trial Balance, and Customer 360.
+- **Configurable PDF Invoices, Collections & Account Statements (`templates/components/pdf_export_modal.html`, `master_data/pdf_core.py`, `master_data/pdf_service.py`)**:
+  - Unified A4 RTL ReportLab PDF visual architecture (`12mm/12mm/17mm` margins, bundled `DejaVuSans` Arabic TTF fonts, Pillow-normalized `CompanyProfile` logo, margin-aligned `صفحة X من Y` footer) powering invoices, returns, statements, composable reports, performance overview, financial dashboard, and both single-record & filtered-list Collection Statement PDFs (`#collectionPdfModal`, Simplified/Detailed + Preview/Download).
+  - Active HTML browser-print views (`sales_order_print.html`, `payroll_payslip.html`) share `templates/components/print_document_header.html`.
 
 
 ## Redesigned Reports Hub, Runner, Overview Export & Settings UI
@@ -198,3 +191,15 @@ This document outlines the user interface specifications, front-end architecture
 
 - **Shared GPS Status Widget (`templates/hr/_attendance_gps_status_widget.html`, `static/js/hr_attendance_gps.js`)**: Reusable mobile-first 2×2 metric strip (Required Location, Allowed Radius, Current Distance, Excess Distance / GPS Accuracy) backed by server-side `gps-preview` POST endpoints with a `تحديث الموقع` retry button and clear Arabic permission-denied recovery instructions.
 - **Always-Discoverable Attendance States**: `meeting_detail.html` always renders `#attendance-card` with clear status pills, exact window opening time for prescheduled meetings, double-click locked submit button, authorized GPS bypass box, and reason-capturing cancel modal (`#cancelMeetingModal`). `meetings_list.html` surfaces per-card status badges and direct attend CTAs; `attendance_list.html` surfaces today's invited meetings strip, overnight shift badges, prominent rejected-exception banners (`manager_reason`, reviewer, `مرفوض` tab); `employee_detail.html` displays shift rejection and meeting override reasons plus own-profile quick shortcuts; `base.html` places `الاجتماعات` directly beneath `الحضور والانصراف`.
+
+---
+
+## Dynamic Company Branding, Previous Visit Overview & Collection PDF UX
+
+- **Shared Company Brand Logo (`templates/components/company_brand_logo.html`)**: Renders `company_logo_url` (`object-contain` on a clean neutral surface supporting transparent PNG/WEBP) with automatic `onerror` fallback to `company_monogram` across desktop sidebar (`variant='sidebar'`), mobile drawer, mobile sticky topbar (`variant='topbar'`, `lg:hidden`, 375px-safe alongside hamburger & breadcrumbs), login page (`variant='login'`), and browser `<link rel="icon">`.
+- **Previous Visit Overview Card (`templates/components/previous_visit_card.html`) & Shared Q&A Modal (`templates/components/visit_answers_modal.html`)**:
+  - Displayed across all 3 visit-start entry points (`visit_form.html`, `visit_detail.html` inside `#start-visit-modal`, and `agenda.html` inside `#agenda-start-modal`) with non-blocking `AbortController` + per-contact cache and `X-Skip-Global-Loader: 1`.
+  - Shows previous visit serial, date, Arabic outcome badge (`زيارة ناجحة` emerald / `زيارة غير ناجحة` rose / `مكتملة` slate), template, rep, notes excerpt, and a mobile-friendly button (`min-h-[36px]`) opening `#visit-answers-modal`.
+  - **Modal Layering & XSS Safety**: `#visit-answers-modal` uses `z-[70]` (above `z-50` start modals, below `z-[120]` confirmation modal), renders all dynamic Q&A via DOM `createElement` + `textContent` (zero raw HTML interpolation), displays `لا توجد إجابات مسجلة في استبيان هذه الزيارة.` when empty, and intercepts `Escape` in capture phase so closing the Q&A modal never closes the underlying start modal or wipes GPS coordinates.
+- **Collection Statement PDF Modal (`#collectionPdfModal` in `templates/components/pdf_export_modal.html`)**: Reused by both `/sales/collections/` toolbar (`طباعة PDF`, preserving full active `window.location.search` filters) and each row's `more_vert` action menu (`طباعة بيان التحصيل PDF`) with Simplified/Detailed toggle, optional customer-balance toggle (only when `sales:customers/accounting` is granted), and Preview/Download controls.
+- **Unified HTML Print Header (`templates/components/print_document_header.html`)**: Standardized A4 `12mm` print header with `company_logo_url`, legal registration metadata, document badge, and footer bar reused across `sales_order_print.html` and `payroll_payslip.html`.

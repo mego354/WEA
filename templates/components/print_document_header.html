@@ -1,0 +1,84 @@
+{% comment %}
+Shared Branded HTML Print Header Component (matches ReportLab `build_erp_header` visual identity).
+Expects:
+- `print_doc_title`: Document title (e.g. "فاتورة مبيعات / أمر بيع" or "قسيمة راتب")
+- `print_doc_number`: Optional document number (rendered LTR mono)
+- `print_doc_date`: Optional date/period string
+- `print_meta_rows`: Optional list/handled via extra block or inline variables
+- `print_company`: CompanyProfile instance (falls back to `company` context)
+- `print_include_legal`: Defaults to True (shows commercial_registry, tax_id, phone, email)
+{% endcomment %}
+{% with comp=print_company|default:company %}
+<style>
+@page {
+    size: A4 portrait;
+    margin: 12mm;
+}
+@media print {
+    body {
+        background: #ffffff !important;
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+    }
+    .erp-print-header-box {
+        background-color: #f8fafc !important;
+        border: 1px solid #e2e8f0 !important;
+        border-top: 3px solid #27bebe !important;
+        break-inside: avoid;
+    }
+    .erp-print-footer-bar {
+        border-top: 1px solid #e2e8f0 !important;
+        color: #64748b !important;
+    }
+}
+</style>
+
+<div class="erp-print-header-box bg-slate-50 border border-slate-200 border-t-[3px] border-t-[#27bebe] rounded-xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-start justify-between gap-4">
+    <!-- Right side (RTL): Company logo + company details -->
+    <div class="flex items-start gap-3.5 min-w-0">
+        {% if company_logo_url %}
+        <div class="w-16 h-14 rounded-xl bg-white border border-slate-200/80 flex items-center justify-center p-1.5 shrink-0 overflow-hidden">
+            <img src="{{ company_logo_url }}"
+                 alt="{{ comp.company_name|default:company_display_name|default:'WEA Pharma' }}"
+                 class="max-h-full max-w-full w-auto h-auto object-contain"
+                 onerror="this.parentElement.classList.add('hidden'); if (this.parentElement.nextElementSibling) { this.parentElement.nextElementSibling.classList.remove('hidden'); }">
+        </div>
+        <div class="hidden w-12 h-12 rounded-xl bg-gradient-to-tr from-[#1fa8a8] to-[#27bebe] flex items-center justify-center text-white font-extrabold text-xl shrink-0">
+            {{ company_monogram|default:'W' }}
+        </div>
+        {% else %}
+        <div class="w-12 h-12 rounded-xl bg-gradient-to-tr from-[#1fa8a8] to-[#27bebe] flex items-center justify-center text-white font-extrabold text-xl shrink-0">
+            {{ company_monogram|default:'W' }}
+        </div>
+        {% endif %}
+        <div class="space-y-0.5 min-w-0 text-xs">
+            <h1 class="text-lg sm:text-xl font-black text-slate-900 leading-tight">{{ comp.company_name|default:company_display_name|default:"WEA Pharma" }}</h1>
+            {% if comp.address %}<p class="text-slate-500">{{ comp.address }}</p>{% endif %}
+            {% if comp.phone or comp.email %}
+            <p class="text-slate-500">
+                {% if comp.phone %}<span>هاتف: <span dir="ltr" class="inline-block font-mono">{{ comp.phone }}</span></span>{% endif %}
+                {% if comp.phone and comp.email %} | {% endif %}
+                {% if comp.email %}<span dir="ltr" class="inline-block font-mono">{{ comp.email }}</span>{% endif %}
+            </p>
+            {% endif %}
+            {% if comp.commercial_registry or comp.tax_id %}
+            <p class="text-slate-500">
+                {{ comp.commercial_registry }}{% if comp.commercial_registry and comp.tax_id %} | {% endif %}{{ comp.tax_id }}
+            </p>
+            {% endif %}
+        </div>
+    </div>
+
+    <!-- Left side (RTL): Document title, number, date & extra metadata -->
+    <div class="sm:text-left space-y-0.5 text-xs shrink-0">
+        <h2 class="text-base sm:text-lg font-extrabold text-[#178c8c]">{{ print_doc_title }}</h2>
+        {% if print_doc_number %}<p class="font-bold text-slate-900 text-sm">الرقم: <span dir="ltr" class="inline-block font-mono">{{ print_doc_number }}</span></p>{% endif %}
+        {% if print_doc_date %}<p class="text-slate-600">التاريخ / الفترة: <span dir="ltr" class="inline-block font-mono">{{ print_doc_date }}</span></p>{% endif %}
+        {% if print_doc_status %}<p class="text-slate-600">الحالة: <span class="font-bold text-slate-900">{{ print_doc_status }}</span></p>{% endif %}
+        {% if print_payment_status %}<p class="text-slate-600">حالة السداد: <span class="font-bold text-slate-900">{{ print_payment_status }}</span></p>{% endif %}
+        {% if print_due_date %}<p class="text-slate-600">تاريخ الاستحقاق: <span dir="ltr" class="inline-block font-mono">{{ print_due_date }}</span></p>{% endif %}
+        {% if print_memo_number %}<p class="text-slate-600">إذن المخزن: <span dir="ltr" class="inline-block font-mono">{{ print_memo_number }}</span></p>{% endif %}
+        {% if print_extra_line %}<p class="text-slate-600">{{ print_extra_line }}</p>{% endif %}
+    </div>
+</div>
+{% endwith %}

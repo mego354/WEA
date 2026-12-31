@@ -99,7 +99,7 @@ python manage.py collectstatic --noinput
 > **Production Safety Guards**: Production detection is strictly based on `DJANGO_ENV == 'production'` (never `DEBUG`, so guards remain active even if `DEBUG=True` temporarily). In production:
 > - `setup_permissions` (without `--permissions-only`), `migrate_to_canonical_roles`, and `seed_notification_rules --overwrite` refuse to run unless explicit destructive confirmation flags (`--force-reset-roles --confirm-reset`, `--confirm-destructive`, or `--confirm-overwrite`) are passed.
 > - Development/seeding/cleanup commands (`seed_activities`, `setup_egypt_areas`, `cleanup_test_activities`, `hr_bootstrap_employees` without explicit external `--workbook`) are blocked in production.
-> - `db_deploy_check` performs read-only host configuration integrity checks (269 registered permissions, active canonical `superadmin` role, readable core singleton settings `CompanyProfile`, `LocationSettings`, `SalesSettings`, `PurchaseSettings`, `AccountingSettings`, seeded 37-account COA, and `auto_post_operational_entries` state) without mutating any records.
+> - `db_deploy_check` performs read-only host configuration integrity checks (270 registered permissions, active canonical `superadmin` role, readable core singleton settings `CompanyProfile`, `LocationSettings`, `SalesSettings`, `PurchaseSettings`, `AccountingSettings`, seeded 37-account COA, and `auto_post_operational_entries` state) without mutating any records.
 > - **Fresh-DB Bootstrap Limitation**: Historical applied migrations `accounts.0005` and `accounts.0011` invoke `setup_permissions`, which is blocked under `DJANGO_ENV=production`. On existing live databases they are already applied and skipped; for a fresh disaster-recovery database, restore from a verified production MySQL backup rather than running `migrate` from scratch under `DJANGO_ENV=production`.
 
 ---
@@ -126,8 +126,8 @@ application = get_wsgi_application()
 
 ### Static & Media File Mapping
 Configure web server static routing:
-- **URL**: `/static/` ➔ **Directory**: `/home/username/ERP/staticfiles/`
-- **URL**: `/media/` ➔ **Directory**: `/home/username/ERP/media/`
+- **URL**: `/static/` ➔ **Directory**: `/home/Projecting/WEA/staticfiles/` (rebuilt cleanly on every deploy by `collectstatic --noinput --clear --ignore=js/tests/*`; `staticfiles/` is NOT tracked in Git).
+- **Media Storage (`MEDIA_STORAGE_MODE=r2_strict`)**: Production media is served exclusively from **Cloudflare R2** via `boto3` (`CLOUDFLARE_R2_*` env vars). Do **not** rely on local filesystem `/media/` in production; local `/media/` is used only in development when `ALLOW_LOCAL_MEDIA_DEV=1`.
 
 ---
 
@@ -322,10 +322,33 @@ Management commands summary:
 ```
 
 ### Verification & Enabling Live GL Auto-Posting
-1. Open `/finance/statements/?tab=reconciliation` and confirm **all 6 control accounts** (`1200` AR, `2100` AP, `1110+1120+1130` Vaults/Banks/Custody, `1300` Inventory, `1400` Employee Advances, `2200` Salaries Payable) report **`0.00` variance (`متطابق`)**.
-2. Open `/finance/statements/?tab=trial_balance&start_date=2027-01-01&end_date=2027-01-01` and `/finance/statements/?tab=balance_sheet&end_date=2027-01-01` and confirm both report **balanced (`متوازن`)**.
+1. Verify all 6 control accounts (`1200` AR, `2100` AP, `1110+1120+1130` Vaults/Banks/Custody, `1300` Inventory, `1400` Employee Advances, `2200` Salaries Payable) report **`0.00` variance** via `accounting_init_opening_balances` output / `FinancialReportingService.get_subledger_reconciliation()` and confirm `/finance/dashboard/` displays balanced totals (`legacy /finance/statements/` redirects 302 to `/finance/dashboard/`).
+2. Confirm Trial Balance and Balance Sheet balance via `FinancialReportingService.get_trial_balance(...)` and `get_balance_sheet(...)` for `2027-01-01`.
 3. Only after verification passes, open `/settings/accounting/` and enable **`ترحيل القيود المحاسبية تلقائياً من العمليات`** (`auto_post_operational_entries = True`).
 4. Note: Any pre-cutover transaction dated before `2027-01-01` is automatically skipped by `AccountingPostingService.should_auto_post_operational()` so historical 2026 edits cannot double-count balances captured in the `2027-01-01` opening entry.
+
+---
+
+## 10. Hosting Storage Optimization, R2 Parity Hard Gate & Backup Retention
+
+### Safe Automated Deployment Practices (`scripts/pa_safe_deploy.sh`)
+- `INSTALL_DEPS=1` runs `pip install --no-cache-dir -r requirements.txt` (prevents pip wheel cache bloat in `~/.cache/pip/`).
+- `pandas` and `numpy` have been removed from `requirements.txt` (~115 MB saved in virtualenv; `openpyxl` handles `.xlsx` supplier ingestion while `python-dateutil` and `six` remain pinned for `botocore`). On an existing virtualenv, reclaim space once via:
+  ```bash
+  /home/Projecting/.virtualenvs/myenv/bin/python -m pip uninstall -y pandas numpy
+  rm -rf /home/Projecting/.cache/pip
+  ```
+- `collectstatic --noinput --clear --ignore=js/tests/*` rebuilds `staticfiles/` cleanly before WSGI reload (`staticfiles/` is untracked in Git; the legacy `git checkout -- staticfiles/` workaround is no longer needed).
+- **Never rewrite Git history** (`filter-repo`/`BFG`/force-push). If host `.git/` disk usage must be reduced without altering remote history, an optional fresh shallow single-branch clone (`git clone --single-branch --branch main --depth 1`) can be planned during maintenance.
+
+### Read-Only Host Disk Audit & R2 Media Parity Hard Gate
+Before untracking or removing any legacy local `media/` files on PythonAnywhere or in Git, operators MUST run:
+```bash
+du -h --max-depth=2 /home/Projecting | sort -hr | head -n 40
+/home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py audit_r2_media --check-r2-orphans
+```
+- **Hard Gate**: Proceed ONLY when `Missing in Active Storage = 0`. If any files are missing in R2, run the project's R2 migration command with `--verify` and re-run `audit_r2_media` first.
+- **Backup Retention**: Always inspect backups first with `db_backup_list`, verify the latest valid backup exists with `db_verify_backup --latest`, and run `db_backup_clean` in dry-run mode before pruning old backups. Never delete live MySQL databases, production `.env`, Firebase credentials, active virtualenvs, or the latest verified backup.
 
 ### Rollback Procedure (If Cutover Must Be Aborted Before Live 2027 Posting)
 1. Keep or switch `auto_post_operational_entries = False` in `/settings/accounting/`.

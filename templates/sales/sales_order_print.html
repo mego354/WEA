@@ -26,26 +26,8 @@
     </div>
 
     <div class="max-w-4xl mx-auto bg-white p-6 sm:p-8 rounded-2xl shadow border border-slate-200 text-xs space-y-5">
-        <!-- Header -->
-        <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-4">
-            <div class="space-y-0.5">
-                <h1 class="text-xl font-black text-slate-900">{{ invoice.company.company_name|default:"WEA Pharma" }}</h1>
-                {% if invoice.company.address %}<p class="text-slate-500">{{ invoice.company.address }}</p>{% endif %}
-                <p class="text-slate-500">
-                    {{ invoice.company.commercial_registry }} {% if invoice.company.tax_id %}| {{ invoice.company.tax_id }}{% endif %}
-                </p>
-                {% if invoice.company.phone %}<p class="text-slate-500">هاتف: <span dir="ltr" class="inline-block font-mono">{{ invoice.company.phone }}</span></p>{% endif %}
-            </div>
-            <div class="sm:text-left space-y-0.5">
-                <h2 class="text-lg font-extrabold text-teal-700">{{ invoice.doc_title }}</h2>
-                <p class="font-bold text-slate-900 text-sm">الرقم: <span dir="ltr" class="inline-block font-mono">{{ invoice.order_number }}</span></p>
-                <p class="text-slate-600">التاريخ: <span dir="ltr" class="inline-block font-mono">{{ invoice.order_date_str }}</span></p>
-                <p class="text-slate-600">الحالة: <span class="font-bold text-slate-900">{{ invoice.status_ar }}</span></p>
-                {% if invoice.payment_status_ar %}<p class="text-slate-600">حالة السداد: <span class="font-bold text-slate-900">{{ invoice.payment_status_ar }}</span></p>{% endif %}
-                {% if invoice.due_date_str %}<p class="text-slate-600">تاريخ الاستحقاق: <span dir="ltr" class="inline-block font-mono">{{ invoice.due_date_str }}</span></p>{% endif %}
-                {% if invoice.memo_number %}<p class="text-slate-600">إذن المخزن: <span dir="ltr" class="inline-block font-mono">{{ invoice.memo_number }}</span></p>{% endif %}
-            </div>
-        </div>
+        <!-- Unified Branded Header -->
+        {% include 'components/print_document_header.html' with print_company=invoice.company print_doc_title=invoice.doc_title print_doc_number=invoice.order_number print_doc_date=invoice.order_date_str print_doc_status=invoice.status_ar print_payment_status=invoice.payment_status_ar print_due_date=invoice.due_date_str print_memo_number=invoice.memo_number %}
 
         <!-- Party & Warehouse Info -->
         <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 p-3.5 bg-slate-50 rounded-xl border border-slate-200/70">
@@ -205,6 +187,12 @@
             <div><p class="font-bold mb-8">توقيع العميل / المستلم</p><div class="border-b border-dashed border-slate-300 w-32 mx-auto"></div></div>
             <div><p class="font-bold mb-8">اعتماد الحسابات</p><div class="border-b border-dashed border-slate-300 w-32 mx-auto"></div></div>
             <div><p class="font-bold mb-8">توقيع المسئول</p><div class="border-b border-dashed border-slate-300 w-32 mx-auto"></div></div>
+        </div>
+
+        <!-- Unified Print Footer -->
+        <div class="erp-print-footer-bar pt-3 mt-4 border-t border-slate-200 flex items-center justify-between text-[11px] text-slate-500">
+            <span>{{ invoice.company.company_name|default:company_display_name|default:"WEA Pharma" }}</span>
+            <span dir="ltr" class="font-mono">{% now "Y-m-d H:i" %}</span>
         </div>
     </div>
 

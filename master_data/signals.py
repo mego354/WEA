@@ -5,7 +5,7 @@ only AFTER the database transaction commits and only when reference count == 0.
 """
 
 from django.contrib.contenttypes.models import ContentType
-from django.db.models.signals import post_delete
+from django.db.models.signals import post_delete, post_save
 from django.dispatch import receiver
 
 from master_data.media_service import schedule_storage_deletion
@@ -74,3 +74,19 @@ def cleanup_erp_attachments_on_parent_delete(sender, instance, **kwargs):
         ct = ContentType.objects.get_for_model(sender, for_concrete_model=False)
         for att in ERPAttachment.objects.filter(content_type=ct, object_id=instance.pk):
             att.delete()
+
+
+@receiver(post_save)
+def invalidate_company_branding_caches_on_save(sender, instance, **kwargs):
+    """Ensure CompanyProfile changes (via Settings or Django Admin) immediately clear Settings & PDF logo caches."""
+    if getattr(sender._meta, 'app_label', '') == 'master_data' and getattr(sender._meta, 'model_name', '') == 'companyprofile':
+        try:
+            from master_data.services import SettingsService
+            SettingsService.clear_cache('company_profile')
+        except Exception:
+            pass
+        try:
+            from master_data.pdf_core import clear_logo_cache
+            clear_logo_cache()
+        except Exception:
+            pass

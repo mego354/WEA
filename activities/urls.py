@@ -48,6 +48,7 @@ urlpatterns = [
     path('visits/', views.visits_list, name='visits_list'),
     path('visits/create/', views.visit_create, name='visit_create'),
     path('visits/api/check-duplicate/', views.visit_check_duplicate_api, name='visit_check_duplicate_api'),
+    path('visits/api/previous-visit/', views.visit_previous_info_api, name='visit_previous_info_api'),
     path('visits/export/', views.visits_export, name='visits_export'),
     path('visits/<int:pk>/', views.visit_detail, name='visit_detail'),
     path('visits/<int:pk>/edit/', views.visit_edit, name='visit_edit'),

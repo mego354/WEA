@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}نظام إدارة الموارد المؤسسي{% endblock %} - WEA Pharma ERP</title>
+    <title>{% block title %}نظام إدارة الموارد المؤسسي{% endblock %} - {{ company_display_name|default:"WEA Pharma" }} ERP</title>
+    {% if company_logo_url %}<link rel="icon" href="{{ company_logo_url }}">{% endif %}
 
     <!-- Google Fonts: Cairo -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -424,17 +425,15 @@
     <!-- SIDEBAR -->
     <aside id="sidebar" class="w-72 bg-white border-l border-slate-200 h-full h-[100dvh] max-h-screen flex flex-col fixed inset-y-0 right-0 z-50 transition-transform duration-300 ease-in-out translate-x-full lg:translate-x-0 shadow-2xl lg:shadow-none">
         <!-- Logo Header -->
-        <div class="h-16 flex items-center justify-between px-6 border-b border-slate-100 bg-white">
-            <a href="{% url 'home' %}" class="flex items-center gap-3">
-                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-brand-600 to-brand-400 flex items-center justify-center text-white shadow-md shadow-brand-500/20 font-bold text-xl">
-                    W
-                </div>
-                <div>
-                    <h1 class="text-base font-bold text-slate-900 leading-tight">WEA PHARMA</h1>
-                    <span class="text-xs text-brand-600 font-medium">نظام الموارد المتكامل</span>
+        <div class="h-16 flex items-center justify-between px-4 sm:px-5 border-b border-slate-100 bg-white gap-2">
+            <a href="{% url 'home' %}" class="flex items-center gap-3 min-w-0 flex-1">
+                {% include 'components/company_brand_logo.html' with variant='sidebar' %}
+                <div class="min-w-0 flex-1">
+                    <h1 class="text-sm sm:text-base font-bold text-slate-900 leading-tight truncate" title="{{ company_display_name|default:'WEA Pharma' }}">{{ company_display_name|default:"WEA PHARMA" }}</h1>
+                    <span class="text-xs text-brand-600 font-medium block truncate">نظام الموارد المتكامل</span>
                 </div>
             </a>
-            <button onclick="toggleSidebar()" class="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100">
+            <button onclick="toggleSidebar()" class="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 shrink-0" aria-label="إغلاق القائمة">
                 <span class="material-symbols-outlined text-2xl">close</span>
             </button>
         </div>
@@ -918,10 +917,13 @@
     <div class="flex-1 flex flex-col min-w-0 mr-0 lg:mr-72 transition-all duration-300">
         <!-- TOPBAR -->
         <header class="h-16 bg-white border-b border-slate-200 px-3 sm:px-6 flex items-center justify-between sticky top-0 z-30">
-            <div class="flex items-center gap-3 min-w-0 flex-1">
+            <div class="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                 <button id="mobileMenuToggle" onclick="toggleSidebar()" class="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-600 hover:bg-slate-100 transition-colors shrink-0" aria-label="فتح القائمة">
                     <span class="material-symbols-outlined text-2xl">menu</span>
                 </button>
+                <a href="{% url 'home' %}" class="lg:hidden flex items-center shrink-0" aria-label="{{ company_display_name|default:'WEA Pharma' }}" title="{{ company_display_name|default:'WEA Pharma' }}">
+                    {% include 'components/company_brand_logo.html' with variant='topbar' %}
+                </a>
                 {% include 'components/breadcrumbs.html' %}
             </div>
 

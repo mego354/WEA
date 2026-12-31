@@ -9,7 +9,7 @@ This document describes the concrete system architecture and technical design of
 ```text
 ERP/
 ├── accounting/             # Chart of Accounts, fiscal periods, immutable double-entry GL, ERP-to-GL bridge, consolidated 8-source financial dashboard (with visible charts, monthly operational breakdown, category breakdown, drill-downs), expenses, supplier statement
-├── accounts/               # Users, canonical roles, 269 granular permissions, RBAC/ABAC scope resolution, security audit trail
+├── accounts/               # Users, canonical roles, 270 granular permissions, RBAC/ABAC scope resolution, security audit trail
 ├── activities/             # Field visits, visit templates, GPS verification, agenda, approval workflows
 ├── catalog/                # Pharmaceutical products, categories, volume discounts, packaging units
 ├── contacts/               # Healthcare professionals (doctors), pharmacies, suppliers, UDF, timeline, todos
@@ -239,23 +239,7 @@ The `reports` app provides real-time field performance tracking, analytical comp
   - `CoachingEvaluation`: Joint double-visit field evaluations assessing product knowledge, selling skills, detailing clarity, objection handling, and action plans.
 - **Centralized Visit Analytics Engine (`reports/visit_analytics.py`)**:
   - Single source of truth for qualifying completed visit predicates (`COMPLETED_VISIT_Q`, `PLANNED_COMPLETED_Q`, `PLANNED_INCOMPLETE_Q`, `UNPLANNED_COMPLETED_Q`, `UNPLANNED_IN_PROGRESS_Q`, `UNLINKED_PLANNED_ITEM_Q`), strictly scope-validated filter resolution (`resolve_performance_filters`), set-based `VisitAnalyticsService.get_analytics_bundle()`, correlated-subquery accounts drill-down (`get_accounts_drilldown_queryset`), and visit-detail inspection (`get_account_visit_details_queryset`).
-  - Reused consistently across `/performance/*`, `/home/` dashboard visit statistics, and `/reports/customer-360/`.
-- **Performance Modules (`/performance/*`)**:
-  - `overview/`: Clean compact Arabic RTL field performance dashboard with quick period & account-status pills, 6-card core KPI strip (Completed Visits, Planned Completed + Plan Completion %, Planned Not Completed, Unplanned Completed, Working Days + Avg Visits/Working Day & Calendar Day, Account Coverage), dynamic `AccountTypeReportGroup` breakdown cards (including auto-appended `أنواع أخرى غير مصنفة` when unassigned accounts/visits exist), bundled `static/libs/echarts.min.js` continuous Daily Visit Activity chart, AJAX Visited/Unvisited/All Eligible accounts drill-down (`/performance/overview/accounts-api/`), combinable `.erp-filter-drawer`, and selective multi-sheet `.xlsx` export (`/performance/overview/export/`).
-  - `analysis/`: Comparative visual charts across representatives + representative performance comparison table built via constant `O(1)` set-based queries with Excel export.
-  - `daily/`: Day picker (`prev`/`today`/`next`), Today vs Yesterday comparative KPI cards, daily representative activity matrix with Excel export, and drilldown sub-tabs (Visits, Customers, Calls, Expenses, Tasks, Approvals, Orders, Collections).
-  - `detailed/`: Full performance matrix with dynamic `AccountTypeReportGroup` columns (no hardcoded account types), `planned_incomplete`, and dual-visit coaching evaluations audit log + Excel export.
-- **Reports Section (`/reports/*`)**:
-  - `reports_hub`: Unified enterprise portal categorizing reports into Financial, Commercial, Supply Chain, and Activity categories (including direct shortcut to Field Visits & Performance Report) with permission-aware cards.
-  - **8 Standalone Reports**:
-    1. AR Aging (`/reports/ar-aging/` + `/export/` + `/print/`): 5 overdue aging buckets + DSO.
-    2. Trial Balance (`/reports/trial-balance/` + `/export/` + `/print/`): Opening, debit, credit, and closing balances.
-    3. Net Sales & Profitability (`/reports/net-sales/` + `/export/`): Delivered sales minus returns, COGS, gross profit, and margin % per product.
-    4. Customer 360 (`/reports/customer-360/` + `/export/`): 18-column comprehensive client financial and operational audit (using `COMPLETED_VISIT_Q` and excluding `inactive`).
-    5. Item Sales by Customer (`/reports/item-sales-by-customer/` + `/export/`): Product distribution matrix across clinics and pharmacies.
-    6. Delivery Stock Availability (`/reports/delivery-stock/` + `/export/`): Open orders allocation against on-hand, reserved, and free stock with warehouse filtering.
-    7. Item Purchases & Vendors (`/reports/item-purchases/` + `/export/`): Purchase order volumes, vendor spend, and average purchase unit cost.
-    8. Agreements ROI (`/reports/agreements-roi/` + `/export/`): Budget vs actual sales and ROI % (batched `O(1)` aggregation).
+  - Reused consistently across `/performance/overview/`, `/reports/<slug>/`, and `/home/` dashboard visit statistics.
 - **Data Scoping**: Every report, KPI, drill-down API, and export strictly enforces `ScopeResolutionService` (`get_scoped_queryset` and validated filter choices), ensuring complete data isolation across governorates, bricks, and representatives.
 
 
@@ -312,4 +296,20 @@ The `reports` app provides real-time field performance tracking, analytical comp
 - **Global Multi-Select Filter Standard (`templates/components/choice_multiselect.html`, `static/js/choice_multiselect.js`, `master_data/filter_utils.py`, `master_data/templatetags/erp_tags.py`)**:
   - Unified local + remote AJAX multi-select component (`account_type_multiselect.html` is a thin compatibility wrapper; legacy `static/js/account_type_multiselect.js` retired).
   - Backward-compatible query parsing across single, repeated, comma-separated, and bracketed (`[]`) params, paired with `url_remove_param` single-token removal and fail-closed `ScopeResolutionService` validation.
-  - Total registry counts: **269 permissions across 14 modules** (`accounts.0028`), **117 notification events across 12 modules** (`notifications.0012`), and additive HR vacation schema (`hr.0010`).
+  - Total registry counts: **270 permissions across 14 modules** (`accounts.0029`), **117 notification events across 12 modules** (`notifications.0012`), and additive HR vacation schema (`hr.0010`).
+
+---
+
+## Unified PDF Design System, Dynamic Branding, Collection PDFs & Previous Visit Service
+
+- **Dynamic Company Branding (`master_data/context_processors.py`, `templates/components/company_brand_logo.html`)**:
+  - Single branding source (`CompanyProfile.get_settings()`, cached via `SettingsService`) resolves `company_logo_url` through exception-safe `_safe_resolve_logo_url()` (shielding all pages from R2/storage outages), `company_display_name`, and `company_monogram`.
+  - Rendered via `company_brand_logo.html` (`object-contain` + `onerror` monogram fallback) across desktop sidebar, mobile sidebar, mobile topbar, login screen, and favicon. `master_data/signals.py` + `CompanyProfileAdmin.save_model` invalidate both `SettingsService` and `pdf_core.clear_logo_cache()`.
+- **Unified PDF Visual Core (`master_data/pdf_core.py`, `master_data/fonts/`)**:
+  - Single visual truth (`PDF_THEME` with `12mm` horizontal / `12mm` top / `17mm` bottom margins, margin-aligned `NumberedCanvas`, Pillow RGBA/PNG/JPEG/WEBP logo normalization, `create_erp_pdf_doc()`, `build_erp_header()`, `build_section_banner()`, `build_kpi_strip()`, `build_rtl_table()`, `resolve_footer_user()`, centralized `pdf_http_response()`).
+  - Bundles open-license `DejaVuSans.ttf` / `DejaVuSans-Bold.ttf` (`master_data/fonts/LICENSE_DEJAVU.txt`) for deterministic cross-platform Arabic Presentation Forms-B rendering (Windows/Linux/PythonAnywhere).
+  - Powers all 11 ReportLab PDF types across `pdf_service.py` (Orders, Returns, Customer/Vendor Statements, Single Collection Statement, Filtered Collections List Statement) and `pdf_builder.py` (Composable Reports, Performance Overview, Financial Dashboard). Active HTML print views (`sales_order_print.html`, `payroll_payslip.html`) share `templates/components/print_document_header.html`; 3 dead print templates were removed.
+- **Previous Visit Service (`activities/services.py::get_previous_visit_payload`)**:
+  - Centralized `O(1)` scoped lookup (`ScopeResolutionService` `visit` view scope + `apply_visits_ordering` + `preload_visit_qa_product_map` + `Visit.get_qa_display_list` + `extract_visit_notes`) consumed by `GET /visits/api/previous-visit/` (`visit_form.html`, `agenda.html`) and server-side preload on `visit_detail.html` (via XSS-safe `json_script`), backed by existing composite indexes on `activities.Visit` (zero DB migration needed).
+- **Dependency & Staticfiles Hygiene**:
+  - `contacts/services.py::_read_supplier_entries_from_file` uses `openpyxl` (`read_only=True, data_only=True`) instead of `pandas`; `pandas` and `numpy` removed from `requirements.txt` while keeping `python-dateutil` and `six` for `botocore`. Generated `staticfiles/` is untracked in Git and rebuilt cleanly by `collectstatic --noinput --clear --ignore=js/tests/*`.

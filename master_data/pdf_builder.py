@@ -12,13 +12,12 @@ import io
 from datetime import date, datetime
 from decimal import Decimal
 
-from django.http import HttpResponse
 from django.utils import timezone
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
-from reportlab.platypus import KeepTogether, Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
+from reportlab.platypus import KeepTogether, Paragraph, Spacer, Table, TableStyle
 
 from master_data.pdf_core import (
     AMBER_700,
@@ -27,6 +26,7 @@ from master_data.pdf_core import (
     EMERALD_SOFT,
     INDIGO_700,
     INDIGO_SOFT,
+    PDF_THEME,
     ROSE_700,
     ROSE_SOFT,
     SLATE_50,
@@ -38,30 +38,24 @@ from master_data.pdf_core import (
     TEAL_BRAND,
     TEAL_DARK,
     TEAL_SOFT,
+    TONE_STYLES,
     NumberedCanvas,
-    _build_header,
     _ensure_arabic_fonts,
     _get_styles,
     _xml_escape,
     ar,
+    build_erp_header,
+    build_kpi_strip,
+    build_section_banner,
+    create_erp_pdf_doc,
     fmt_money,
     fmt_qty,
+    pdf_http_response,
     rtl_kv_paragraph,
-    ar,
 )
 
 
 DEFAULT_MAX_PDF_ROWS = 2500
-
-TONE_STYLES = {
-    "teal": (TEAL_SOFT, TEAL_DARK),
-    "brand": (TEAL_SOFT, TEAL_DARK),
-    "emerald": (EMERALD_SOFT, EMERALD_700),
-    "rose": (ROSE_SOFT, ROSE_700),
-    "amber": (AMBER_SOFT, AMBER_700),
-    "indigo": (INDIGO_SOFT, INDIGO_700),
-    "slate": (SLATE_50, SLATE_900),
-}
 
 
 def _format_cell_value(val, fmt=None):
@@ -128,9 +122,9 @@ class ERPReportPDFBuilder:
         self.max_rows_per_table = max_rows_per_table
 
         self.pagesize = landscape(A4) if self.orientation == "landscape" else A4
-        self.margin_x = 12 * mm
-        self.margin_top = 12 * mm
-        self.margin_bottom = 17 * mm
+        self.margin_x = PDF_THEME["margin_x"]
+        self.margin_top = PDF_THEME["margin_top"]
+        self.margin_bottom = PDF_THEME["margin_bottom"]
         self.content_width = self.pagesize[0] - (2 * self.margin_x)
 
         self.styles = _get_styles()
@@ -143,7 +137,7 @@ class ERPReportPDFBuilder:
             extra_meta.append(("الوصف", self.subtitle))
         if self.filter_summary:
             extra_meta.append(("الفلاتر", self.filter_summary))
-        _build_header(
+        build_erp_header(
             self.story,
             self.styles,
             doc_title=self.title,
@@ -156,32 +150,7 @@ class ERPReportPDFBuilder:
         )
 
     def _section_banner(self, title, badge_text=""):
-        title_p = Paragraph(ar(title), self.styles["h2"])
-        if badge_text:
-            badge_p = Paragraph(f"<b>{ar(badge_text)}</b>", self.styles["td_bold_c"])
-            t = Table([[badge_p, title_p]], colWidths=[36 * mm, self.content_width - 36 * mm])
-            t.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, -1), SLATE_100),
-                ("BACKGROUND", (0, 0), (0, 0), TEAL_SOFT),
-                ("LINEAFTER", (1, 0), (1, 0), 3, TEAL_BRAND),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-            ]))
-        else:
-            t = Table([[title_p]], colWidths=[self.content_width])
-            t.setStyle(TableStyle([
-                ("BACKGROUND", (0, 0), (-1, -1), SLATE_100),
-                ("LINEAFTER", (0, 0), (0, 0), 3, TEAL_BRAND),
-                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-                ("TOPPADDING", (0, 0), (-1, -1), 5),
-                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
-                ("LEFTPADDING", (0, 0), (-1, -1), 6),
-                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
-            ]))
-        return t
+        return build_section_banner(title, self.content_width, self.styles, badge_text=badge_text)
 
     def add_callout(self, text, tone="slate"):
         bg, fg = TONE_STYLES.get(tone, (SLATE_50, SLATE_700))
@@ -212,7 +181,7 @@ class ERPReportPDFBuilder:
         self.story.append(Spacer(1, 4 * mm))
 
     def add_kpi_grid(self, cards, title=None, cols=4):
-        """Render tinted metric cards in RTL order (cols per row)."""
+        """Render tinted metric cards in RTL order (cols per row) via shared pdf_core.build_kpi_strip."""
         if title:
             self.story.append(self._section_banner(title))
             self.story.append(Spacer(1, 2.5 * mm))
@@ -220,50 +189,10 @@ class ERPReportPDFBuilder:
             self.add_empty_state()
             return
 
-        cols = max(1, min(cols, len(cards)))
-        col_w = self.content_width / cols
-
-        rows_data = []
-        style_cmds = [
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
-            ("GRID", (0, 0), (-1, -1), 0.5, SLATE_200),
-            ("TOPPADDING", (0, 0), (-1, -1), 6),
-            ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
-            ("LEFTPADDING", (0, 0), (-1, -1), 6),
-            ("RIGHTPADDING", (0, 0), (-1, -1), 7),
-        ]
-
-        for row_idx in range(0, len(cards), cols):
-            chunk = list(cards[row_idx:row_idx + cols])
-            while len(chunk) < cols:
-                chunk.append(None)
-            # Reverse for RTL visual order (first card on right)
-            rtl_chunk = list(reversed(chunk))
-            pdf_row = []
-            r_num = row_idx // cols
-            for c_idx, card in enumerate(rtl_chunk):
-                if card is None:
-                    pdf_row.append("")
-                    style_cmds.append(("BACKGROUND", (c_idx, r_num), (c_idx, r_num), colors.white))
-                    continue
-                bg, accent = TONE_STYLES.get(card.get("tone", "slate"), (SLATE_50, SLATE_900))
-                cell_parts = [
-                    Paragraph(ar(card.get("label", "")), self.styles["kpi_label"]),
-                    Paragraph(
-                        f'<font color="{accent.hexval()}">{ar(_format_cell_value(card.get("value"), card.get("format")))}</font>',
-                        self.styles["kpi_val"],
-                    ),
-                ]
-                if card.get("sub"):
-                    cell_parts.append(Paragraph(ar(card["sub"]), self.styles["kpi_sub"]))
-                pdf_row.append(cell_parts)
-                style_cmds.append(("BACKGROUND", (c_idx, r_num), (c_idx, r_num), bg))
-            rows_data.append(pdf_row)
-
-        tbl = Table(rows_data, colWidths=[col_w] * cols)
-        tbl.setStyle(TableStyle(style_cmds))
-        self.story.append(tbl)
-        self.story.append(Spacer(1, 4.5 * mm))
+        tbl = build_kpi_strip(cards, self.content_width, self.styles, cols=cols)
+        if tbl is not None:
+            self.story.append(tbl)
+            self.story.append(Spacer(1, 4.5 * mm))
 
     def add_key_value_grid(self, items, title=None, cols=2):
         """Render key-value profile pairs cleanly in RTL grid."""
@@ -544,23 +473,13 @@ class ERPReportPDFBuilder:
 
     def build_bytes(self):
         buf = io.BytesIO()
-        footer_user = ""
-        if self.user:
-            footer_user = getattr(self.user, "name", "") or self.user.get_full_name() or self.user.username
-
-        doc = SimpleDocTemplate(
+        doc, _, canvasmaker = create_erp_pdf_doc(
             buf,
-            pagesize=self.pagesize,
-            rightMargin=self.margin_x,
-            leftMargin=self.margin_x,
-            topMargin=self.margin_top,
-            bottomMargin=self.margin_bottom,
             title=self.title,
+            orientation=self.orientation,
+            user=self.user,
         )
-        doc.build(
-            self.story,
-            canvasmaker=lambda *args, **kwargs: NumberedCanvas(*args, footer_user=footer_user, **kwargs),
-        )
+        doc.build(self.story, canvasmaker=canvasmaker)
         return buf.getvalue()
 
 
@@ -628,13 +547,3 @@ def render_report_payload_to_pdf(payload, user=None, orientation="auto", include
     today_s = timezone.localdate().strftime("%Y%m%d")
     return pdf_bytes, f"{slug}_{today_s}.pdf"
 
-
-def pdf_http_response(request, pdf_bytes, filename):
-    """Consistent HTTP response for inline preview or attachment download (?download=1)."""
-    download = str(request.GET.get("download", "")).strip().lower() in ("1", "true", "yes", "on")
-    disposition = "attachment" if download else "inline"
-    clean_name = filename if filename.endswith(".pdf") else f"{filename}.pdf"
-    resp = HttpResponse(pdf_bytes, content_type="application/pdf")
-    resp["Content-Disposition"] = f'{disposition}; filename="{clean_name}"'
-    resp["X-Content-Type-Options"] = "nosniff"
-    return resp

@@ -856,11 +856,35 @@ class VaultCrudAndScopingTests(TestCase):
         self.assertTrue(Vault.objects.filter(id=self.vault_rep_nasr.id).exists())
 
     def test_vaults_list_advanced_filters(self):
-        """Advanced filters drawer correctly filters by vault_type, custody_type, status, area, and balance ranges."""
+        """Advanced filters drawer defaults to active vaults and filters by vault_type, custody_type, status, area, and balance ranges."""
         self.client.force_login(self.superadmin)
 
-        # Filter by vault_type: bank
-        res_bank = self.client.get(reverse('vaults_list') + '?vault_type=bank')
+        # Default (no status param): active vaults only (excludes inactive vault_bank_giza)
+        res_default = self.client.get(reverse('vaults_list'))
+        self.assertEqual(res_default.status_code, 200)
+        self.assertEqual(res_default.context['selected_status'], 'active')
+        self.assertContains(res_default, self.vault_cairo.name)
+        self.assertContains(res_default, self.vault_rep_nasr.name)
+        self.assertNotContains(res_default, self.vault_bank_giza.name)
+
+        # Explicit status=all shows both active and inactive vaults
+        res_all = self.client.get(reverse('vaults_list') + '?status=all')
+        self.assertEqual(res_all.context['selected_status'], 'all')
+        self.assertContains(res_all, self.vault_cairo.name)
+        self.assertContains(res_all, self.vault_bank_giza.name)
+
+        # Export parity: default export includes active only; ?status=all includes inactive too
+        import io, openpyxl
+        wb_def = openpyxl.load_workbook(io.BytesIO(self.client.get(reverse('vaults_export')).content))
+        txt_def = ' '.join(str(c) for r in wb_def.active.iter_rows(values_only=True) for c in r if c is not None)
+        self.assertIn(self.vault_cairo.name, txt_def)
+        self.assertNotIn(self.vault_bank_giza.name, txt_def)
+        wb_all = openpyxl.load_workbook(io.BytesIO(self.client.get(reverse('vaults_export') + '?status=all').content))
+        txt_all = ' '.join(str(c) for r in wb_all.active.iter_rows(values_only=True) for c in r if c is not None)
+        self.assertIn(self.vault_bank_giza.name, txt_all)
+
+        # Filter by vault_type: bank (with status=all since vault_bank_giza is inactive)
+        res_bank = self.client.get(reverse('vaults_list') + '?vault_type=bank&status=all')
         self.assertContains(res_bank, self.vault_bank_giza.name)
         self.assertNotContains(res_bank, self.vault_cairo.name)
 
@@ -880,8 +904,8 @@ class VaultCrudAndScopingTests(TestCase):
         self.assertContains(res_area, self.vault_rep_nasr.name)
         self.assertNotContains(res_area, self.vault_bank_giza.name)
 
-        # Filter by balance range: balance_min >= 100000
-        res_bal = self.client.get(reverse('vaults_list') + '?balance_min=100000.00')
+        # Filter by balance range: balance_min >= 100000 (with status=all since vault_bank_giza is inactive)
+        res_bal = self.client.get(reverse('vaults_list') + '?balance_min=100000.00&status=all')
         self.assertContains(res_bal, self.vault_bank_giza.name)
         self.assertNotContains(res_bal, self.vault_cairo.name)
         self.assertNotContains(res_bal, self.vault_rep_nasr.name)

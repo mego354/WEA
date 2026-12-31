@@ -225,7 +225,7 @@ class Command(BaseCommand):
             'purchases:returns/list', 'purchases:returns/view', 'purchases:returns/create', 'purchases:returns/manage', 'purchases:returns/export',
             'module:sales', 'sales:orders/list', 'sales:orders/view', 'sales:orders/invoice',
             'sales:returns/list', 'sales:returns/view', 'sales:returns/manage', 'sales:returns/export',
-            'sales:collections/list', 'sales:collections/create', 'sales:collections/export',
+            'sales:collections/list', 'sales:collections/create', 'sales:collections/export', 'sales:collections/pdf',
             'sales:customers/accounting', 'sales:customers/accounting_export',
             'sales:customers/transactions', 'sales:customers/transactions_export',
             'module:contacts', 'contacts:contacts/list', 'contacts:contacts/view', 'contacts:contacts/export',

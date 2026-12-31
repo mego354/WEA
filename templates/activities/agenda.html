@@ -812,6 +812,9 @@ function openAgendaStartModal(visitId, serialNum, contactName, contactLat, conta
     const modal = document.getElementById('agenda-start-modal');
     if (modal) {
         modal.classList.remove('hidden');
+        if (window.ERPPreviousVisit) {
+            window.ERPPreviousVisit.load('agenda-start-prev-visit', contactId, visitId);
+        }
         acquireAgendaStartCoordinates();
     }
 }
@@ -821,6 +824,9 @@ function closeAgendaStartModal() {
     if (modal) {
         modal.classList.add('hidden');
         resetAgendaStartBypassState();
+        if (window.ERPPreviousVisit) {
+            window.ERPPreviousVisit.clear('agenda-start-prev-visit');
+        }
     }
 }
 
@@ -887,6 +893,9 @@ function handleAgendaStartSubmit(e) {
                     </div>
                 </div>
             </div>
+
+            <!-- Previous Visit Overview Card (Feature 1 — loaded asynchronously in parallel with GPS) -->
+            {% include 'components/previous_visit_card.html' with slot_id='agenda-start-prev-visit' %}
 
             <!-- GPS Live Status -->
             <div class="p-3 rounded-xl bg-teal-50/60 border border-teal-200 flex items-center justify-between">
@@ -977,6 +986,7 @@ function handleAgendaStartSubmit(e) {
         </form>
     </div>
 </div>
+{% include 'components/visit_answers_modal.html' %}
 {% if can_add_contact_address %}
 {% include 'components/contact_add_address_modal.html' %}
 {% endif %}

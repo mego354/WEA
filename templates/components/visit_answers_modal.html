@@ -1,6 +1,6 @@
 <!-- Shared Interactive Visit Questionnaire Answers Modal -->
 <div id="visit-answers-modal" role="dialog" aria-modal="true" aria-labelledby="visit-answers-modal-title"
-     class="fixed inset-0 z-50 overflow-y-auto bg-slate-900/40 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 hidden"
+     class="fixed inset-0 z-[70] overflow-y-auto bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 hidden"
      onclick="if (event.target === this) closeVisitAnswersModal();">
     <div class="bg-white rounded-t-3xl sm:rounded-2xl max-w-lg w-full shadow-2xl overflow-hidden max-h-[90dvh] flex flex-col">
         <div class="px-5 sm:px-6 py-4 border-b border-slate-100 flex items-center justify-between bg-teal-50/70 shrink-0">
@@ -11,7 +11,7 @@
                     <p class="text-[11px] text-slate-500 font-medium truncate" id="visit-answers-modal-sub"></p>
                 </div>
             </div>
-            <button type="button" onclick="closeVisitAnswersModal()" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg min-w-[36px] min-h-[36px] flex items-center justify-center">
+            <button type="button" onclick="closeVisitAnswersModal()" class="text-slate-400 hover:text-slate-600 p-1 rounded-lg min-w-[36px] min-h-[36px] flex items-center justify-center" aria-label="إغلاق">
                 <span class="material-symbols-outlined">close</span>
             </button>
         </div>
@@ -21,11 +21,11 @@
 
         <div class="px-5 sm:px-6 py-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between gap-2 shrink-0">
             <a id="visit-answers-modal-detail-link" href="#"
-               class="hidden inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#27bebe] hover:bg-[#209e9e] text-white rounded-xl text-xs font-bold transition-colors">
+               class="hidden inline-flex items-center gap-1.5 px-3.5 py-2 bg-[#27bebe] hover:bg-[#209e9e] text-white rounded-xl text-xs font-bold transition-colors min-h-[36px]">
                 <span class="material-symbols-outlined text-sm">open_in_new</span>
                 <span>عرض تفاصيل الزيارة</span>
             </a>
-            <button type="button" onclick="closeVisitAnswersModal()" class="mr-auto px-4 py-2 bg-white border border-slate-200 rounded-xl text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors">
+            <button type="button" onclick="closeVisitAnswersModal()" class="mr-auto px-4 py-2 bg-white border border-slate-200 rounded-xl text-slate-700 text-xs font-bold hover:bg-slate-100 transition-colors min-h-[36px]">
                 إغلاق
             </button>
         </div>
@@ -59,16 +59,136 @@ if (typeof window.openVisitAnswersModal !== 'function') {
         if (modal) modal.classList.remove('hidden');
     };
 }
+
+if (typeof window.openVisitAnswersModalWithData !== 'function') {
+    window.openVisitAnswersModalWithData = function(visit) {
+        if (!visit || typeof visit !== 'object') return;
+        const modal = document.getElementById('visit-answers-modal');
+        const titleEl = document.getElementById('visit-answers-modal-title');
+        const subEl = document.getElementById('visit-answers-modal-sub');
+        const bodyEl = document.getElementById('visit-answers-modal-body');
+        const linkEl = document.getElementById('visit-answers-modal-detail-link');
+
+        const serialText = visit.serial_num ? `#${visit.serial_num}` : '';
+        if (titleEl) titleEl.textContent = `الزيارة السابقة ${serialText} — إجابات الاستبيان`.trim();
+
+        const subParts = [];
+        if (visit.contact_name) subParts.push(visit.contact_name);
+        if (visit.date) subParts.push(visit.date);
+        if (visit.template_name) subParts.push(`قالب: ${visit.template_name}`);
+        if (subEl) subEl.textContent = subParts.join(' • ');
+
+        if (bodyEl) {
+            bodyEl.textContent = '';
+
+            // Compact meta header (outcome badge + rep + date) built strictly via textContent
+            const metaBar = document.createElement('div');
+            metaBar.className = 'flex flex-wrap items-center gap-2 pb-3 border-b border-slate-100';
+
+            const outcomeBadge = document.createElement('span');
+            const tone = visit.outcome_tone || 'slate';
+            const toneClasses = {
+                emerald: 'bg-emerald-50 text-emerald-700 border-emerald-200',
+                rose: 'bg-rose-50 text-rose-700 border-rose-200',
+                slate: 'bg-slate-100 text-slate-700 border-slate-200',
+            };
+            outcomeBadge.className = `inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold border ${toneClasses[tone] || toneClasses.slate}`;
+            outcomeBadge.textContent = visit.outcome_label || 'مكتملة';
+            metaBar.appendChild(outcomeBadge);
+
+            if (visit.date) {
+                const dateChip = document.createElement('span');
+                dateChip.className = 'inline-flex items-center px-2 py-1 rounded-lg text-[11px] font-semibold bg-slate-50 text-slate-600 border border-slate-200 dir-ltr';
+                dateChip.textContent = visit.date;
+                metaBar.appendChild(dateChip);
+            }
+
+            if (visit.owner_name) {
+                const repChip = document.createElement('span');
+                repChip.className = 'inline-flex items-center px-2 py-1 rounded-lg text-[11px] font-semibold bg-teal-50/70 text-teal-800 border border-teal-200/70';
+                repChip.textContent = `المندوب: ${visit.owner_name}`;
+                metaBar.appendChild(repChip);
+            }
+            bodyEl.appendChild(metaBar);
+
+            // Notes summary block if present
+            if (visit.notes) {
+                const notesBox = document.createElement('div');
+                notesBox.className = 'p-3 rounded-xl bg-amber-50/70 border border-amber-200/80 space-y-1';
+                const notesLabel = document.createElement('div');
+                notesLabel.className = 'text-[11px] font-bold text-amber-800';
+                notesLabel.textContent = 'ملاحظات الزيارة السابقة';
+                const notesText = document.createElement('p');
+                notesText.className = 'text-xs text-slate-700 whitespace-pre-line break-words leading-relaxed';
+                notesText.textContent = visit.notes;
+                notesBox.appendChild(notesLabel);
+                notesBox.appendChild(notesText);
+                bodyEl.appendChild(notesBox);
+            }
+
+            // Q&A items or Arabic empty state
+            const qaList = Array.isArray(visit.qa_list) ? visit.qa_list : [];
+            if (qaList.length === 0) {
+                const emptyBox = document.createElement('div');
+                emptyBox.className = 'p-5 rounded-xl bg-slate-50 border border-dashed border-slate-200 text-center space-y-1.5';
+                const emptyIcon = document.createElement('span');
+                emptyIcon.className = 'material-symbols-outlined text-2xl text-slate-400';
+                emptyIcon.textContent = 'speaker_notes_off';
+                const emptyMsg = document.createElement('p');
+                emptyMsg.className = 'text-xs font-bold text-slate-500';
+                emptyMsg.textContent = 'لا توجد إجابات مسجلة في استبيان هذه الزيارة.';
+                emptyBox.appendChild(emptyIcon);
+                emptyBox.appendChild(emptyMsg);
+                bodyEl.appendChild(emptyBox);
+            } else {
+                qaList.forEach(function(item) {
+                    const card = document.createElement('div');
+                    card.className = 'p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1';
+                    const qEl = document.createElement('div');
+                    qEl.className = 'text-[11px] font-bold text-slate-500 break-words';
+                    qEl.textContent = item.question_text || '';
+                    const aEl = document.createElement('div');
+                    aEl.className = 'text-xs font-bold text-slate-800 whitespace-pre-line break-words leading-relaxed';
+                    aEl.textContent = item.answer || '—';
+                    card.appendChild(qEl);
+                    card.appendChild(aEl);
+                    bodyEl.appendChild(card);
+                });
+            }
+        }
+
+        if (linkEl) {
+            const detailUrl = visit.detail_url || '';
+            if (detailUrl) {
+                linkEl.href = detailUrl;
+                linkEl.classList.remove('hidden');
+            } else {
+                linkEl.href = '#';
+                linkEl.classList.add('hidden');
+            }
+        }
+        if (modal) modal.classList.remove('hidden');
+    };
+}
+
 if (typeof window.closeVisitAnswersModal !== 'function') {
     window.closeVisitAnswersModal = function() {
         const modal = document.getElementById('visit-answers-modal');
         if (modal) modal.classList.add('hidden');
     };
 }
+
 if (!window._visitAnswersModalEscBound) {
     window._visitAnswersModalEscBound = true;
     document.addEventListener('keydown', function(e) {
-        if (e.key === 'Escape') window.closeVisitAnswersModal();
-    });
+        if (e.key !== 'Escape') return;
+        const modal = document.getElementById('visit-answers-modal');
+        if (modal && !modal.classList.contains('hidden')) {
+            e.preventDefault();
+            e.stopPropagation();
+            e.stopImmediatePropagation();
+            window.closeVisitAnswersModal();
+        }
+    }, true);
 }
 </script>

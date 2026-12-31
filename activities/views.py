@@ -3046,8 +3046,19 @@ def visit_detail(request, pk):
         if can_add_contact_address else Area.objects.none()
     )
 
+    previous_visit_data = {'has_previous': False, 'visit': None}
+    if visit.status == 'planned' and can_start_visit_val and visit.contact_id:
+        from .services import get_previous_visit_payload
+        previous_visit_data = get_previous_visit_payload(
+            request.user,
+            visit.contact,
+            exclude_visit_id=visit.pk,
+            include_answers=True,
+        )
+
     return render(request, 'activities/visit_detail.html', {
         'visit': visit,
+        'previous_visit_data': previous_visit_data,
         'can_view_contact': can_view_contact,
         'can_add_contact_address': can_add_contact_address,
         'contact_address_governorates': contact_address_governorates,
@@ -3142,6 +3153,52 @@ def visit_check_duplicate_api(request):
         'matched_account_type': dup['matched_account_type'],
         'message': dup['message'],
     })
+
+
+@require_permission(['activities:visits/create', 'activities:visits/view', 'activities:visits/list', 'activities:planned/list'])
+def visit_previous_info_api(request):
+    """
+    Read-only AJAX endpoint returning the most recent eligible finished previous visit
+    for a contact within the requesting user's authorized DataScope (Decision D1).
+
+    Security:
+    - Validates `contact_id` & optional `exclude_visit_id` safely (never HTTP 500).
+    - Enforces contact access FIRST (`can_user_access_contact_for_visit` OR `can_user_access_object(contact, 'view')`).
+    - Returns non-disclosing `{'has_previous': False, 'visit': None}` for missing or out-of-scope contacts.
+    - Independently enforces `visit` view DataScope via `get_previous_visit_payload`.
+    """
+    empty_resp = {'has_previous': False, 'visit': None}
+    raw_contact_id = (request.GET.get('contact_id') or request.GET.get('contact') or '').strip()
+    raw_exclude_id = (request.GET.get('exclude_visit_id') or '').strip()
+
+    if not raw_contact_id or not raw_contact_id.isdigit():
+        return JsonResponse(empty_resp)
+
+    exclude_visit_id = None
+    if raw_exclude_id:
+        if not raw_exclude_id.isdigit():
+            return JsonResponse(empty_resp)
+        exclude_visit_id = int(raw_exclude_id)
+
+    contact = Contact.objects.filter(pk=int(raw_contact_id)).select_related('area', 'area__parent', 'brick').first()
+    if not contact:
+        return JsonResponse(empty_resp)
+
+    has_contact_access = (
+        can_user_access_contact_for_visit(request.user, contact)
+        or can_user_access_object(request.user, contact, 'view')
+    )
+    if not has_contact_access:
+        return JsonResponse(empty_resp)
+
+    from .services import get_previous_visit_payload
+    payload = get_previous_visit_payload(
+        request.user,
+        contact,
+        exclude_visit_id=exclude_visit_id,
+        include_answers=True,
+    )
+    return JsonResponse(payload)
 
 
 @require_permission('activities:visits/create')

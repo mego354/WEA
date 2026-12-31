@@ -209,6 +209,7 @@ ERP_PERMISSIONS_CATALOG = {
                     ('sales:collections/edit', 'تعديل سند تحصيل عميل', 'financial'),
                     ('sales:collections/delete', 'حذف سند تحصيل عميل وعكس أثره', 'delete'),
                     ('sales:collections/export', 'تصدير سجل التحصيلات إلى Excel', 'export'),
+                    ('sales:collections/pdf', 'إصدار وطباعة بيان / سند التحصيل PDF', 'export'),
                     ('sales:collections/import', 'استيراد التحصيلات من Excel', 'financial'),
                 ]
             },

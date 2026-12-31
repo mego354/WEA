@@ -52,7 +52,7 @@ echo "Updated Git SHA: ${PREV_SHA} -> ${NEW_SHA}"
 
 echo "=== 3. Checking dependencies (optional: set INSTALL_DEPS=1 to run pip) ==="
 if [ "${INSTALL_DEPS:-0}" = "1" ]; then
-  "${VENV_PYTHON}" -m pip install -r requirements.txt
+  "${VENV_PYTHON}" -m pip install --no-cache-dir -r requirements.txt
 fi
 
 echo "=== 4. Previewing pending migrations ==="
@@ -70,8 +70,8 @@ echo "=== 6b. Safely syncing missing permission definitions (non-destructive) ==
 "${VENV_PYTHON}" manage.py sync_permissions --no-audit
 "${VENV_PYTHON}" manage.py seed_notification_rules
 
-echo "=== 7. Collecting static files ==="
-"${VENV_PYTHON}" manage.py collectstatic --noinput
+echo "=== 7. Collecting static files (clean rebuild excluding JS test specs) ==="
+"${VENV_PYTHON}" manage.py collectstatic --noinput --clear --ignore=js/tests/*
 
 echo "=== 8. Reloading PythonAnywhere web app ==="
 if [ -f "${WSGI_FILE}" ]; then

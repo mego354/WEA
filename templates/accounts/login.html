@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>تسجيل الدخول - WEA Pharma ERP</title>
+    <title>تسجيل الدخول - {{ company_display_name|default:"WEA Pharma" }} ERP</title>
+    {% if company_logo_url %}<link rel="icon" href="{{ company_logo_url }}">{% endif %}
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -35,10 +36,8 @@
     <div class="w-full max-w-md">
         <!-- Logo & Brand Header -->
         <div class="text-center mb-8">
-            <div class="w-16 h-16 rounded-2xl bg-gradient-to-tr from-brand-600 to-brand-500 mx-auto flex items-center justify-center text-white shadow-lg shadow-brand-500/25 mb-4 text-3xl font-extrabold">
-                W
-            </div>
-            <h1 class="text-2xl font-bold text-slate-900 tracking-tight">WEA PHARMA</h1>
+            {% include 'components/company_brand_logo.html' with variant='login' %}
+            <h1 class="text-2xl font-bold text-slate-900 tracking-tight">{{ company_display_name|default:"WEA PHARMA" }}</h1>
             <p class="text-sm text-slate-500 mt-1">نظام إدارة الموارد المؤسسي والعمليات الدوائية</p>
         </div>
 
@@ -96,7 +95,7 @@
         </div>
 
         <p class="text-center text-xs text-slate-400 mt-6">
-            &copy; 2026 WEA Pharma. جميع الحقوق محفوظة.
+            &copy; {% now "Y" %} {{ company_display_name|default:"WEA Pharma" }}. جميع الحقوق محفوظة.
         </p>
     </div>
 

@@ -995,7 +995,17 @@ def vaults_list(request):
     selected_vault_types = [v for v in parse_multi_str(request.GET, 'vault_type') if v in ('cash', 'bank')]
     vault_type = selected_vault_types[0] if len(selected_vault_types) == 1 else ''
     custody_type = request.GET.get('custody_type', '').strip()
-    status = request.GET.get('status', '').strip()
+    raw_status = request.GET.get('status')
+    if raw_status is None:
+        status = 'active'
+    else:
+        raw_status_clean = raw_status.strip().lower()
+        if raw_status_clean in ('active', 'inactive', 'all'):
+            status = raw_status_clean
+        elif raw_status_clean == '':
+            status = 'all'
+        else:
+            status = 'active'
     main_area_ids, brick_ids, selected_main_areas_chips, selected_bricks_chips = resolve_scoped_area_brick_filters(
         request, 'treasury',
         area_params=('main_area', 'area', 'area_id', 'governorate'),
@@ -1030,10 +1040,11 @@ def vaults_list(request):
 
     if status == 'active':
         qs = qs.filter(is_active=True)
-        active_filters.append({'label': 'الحالة', 'value': 'مفعلة', 'param': 'status'})
     elif status == 'inactive':
         qs = qs.filter(is_active=False)
         active_filters.append({'label': 'الحالة', 'value': 'معطلة', 'param': 'status'})
+    elif status == 'all':
+        active_filters.append({'label': 'الحالة', 'value': 'جميع الحالات', 'param': 'status'})
 
     from master_data.models import Area
     if main_area_ids:
@@ -1144,7 +1155,17 @@ def vaults_export(request):
     search = request.GET.get('search', '').strip()
     selected_vault_types = [v for v in parse_multi_str(request.GET, 'vault_type') if v in ('cash', 'bank')]
     custody_type = request.GET.get('custody_type', '').strip()
-    status = request.GET.get('status', '').strip()
+    raw_status = request.GET.get('status')
+    if raw_status is None:
+        status = 'active'
+    else:
+        raw_status_clean = raw_status.strip().lower()
+        if raw_status_clean in ('active', 'inactive', 'all'):
+            status = raw_status_clean
+        elif raw_status_clean == '':
+            status = 'all'
+        else:
+            status = 'active'
     main_area_ids, brick_ids, _, _ = resolve_scoped_area_brick_filters(
         request, 'treasury',
         area_params=('main_area', 'area', 'area_id', 'governorate'),

@@ -39,8 +39,48 @@ class AreaAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
 
 @admin.register(CompanyProfile)
 class CompanyProfileAdmin(SingletonSettingsAdminMixin, admin.ModelAdmin):
-    list_display = ('company_name', 'default_branch', 'phone', 'email', 'commercial_registry', 'tax_id', 'currency', 'use_batch_number', 'use_expiry_date')
+    list_display = ('logo_thumbnail', 'company_name', 'default_branch', 'phone', 'email', 'commercial_registry', 'tax_id', 'currency', 'use_batch_number', 'use_expiry_date')
+    readonly_fields = ('logo_preview',)
     exclude = ('roles_can_stock_in', 'roles_can_stock_out', 'roles_can_transfer')
+
+    def _safe_logo_url(self, obj):
+        if not obj or not getattr(obj, 'logo', None) or not getattr(obj.logo, 'name', ''):
+            return ''
+        try:
+            return obj.logo.url or ''
+        except Exception:
+            return ''
+
+    def logo_thumbnail(self, obj):
+        url = self._safe_logo_url(obj)
+        if not url:
+            return format_html('<span class="admin-pill admin-pill-neutral">بدون شعار</span>')
+        return format_html(
+            '<img src="{}" alt="{}" style="height:28px;max-width:48px;object-fit:contain;border-radius:6px;background:#fff;border:1px solid #e2e8f0;padding:2px;" />',
+            url,
+            obj.company_name or 'Logo',
+        )
+    logo_thumbnail.short_description = "الشعار"
+
+    def logo_preview(self, obj):
+        url = self._safe_logo_url(obj)
+        if not url:
+            return format_html('<span class="admin-pill admin-pill-neutral">لا يوجد شعار مرفوع حالياً</span>')
+        return format_html(
+            '<div style="display:inline-flex;align-items:center;justify-content:center;padding:8px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">'
+            '<img src="{}" alt="{}" style="max-height:72px;max-width:180px;object-fit:contain;" />'
+            '</div>',
+            url,
+            obj.company_name or 'Logo',
+        )
+    logo_preview.short_description = "معاينة الشعار الحالي"
+
+    def save_model(self, request, obj, form, change):
+        super().save_model(request, obj, form, change)
+        from master_data.services import SettingsService
+        from master_data.pdf_core import clear_logo_cache
+        SettingsService.clear_cache('company_profile')
+        clear_logo_cache()
 
     def formfield_for_foreignkey(self, db_field, request, **kwargs):
         if db_field.name == 'default_branch':

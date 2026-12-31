@@ -1428,6 +1428,14 @@ function openStartVisitModal() {
             pillEl.textContent = 'بانتظار الحساب';
         }
         modal.classList.remove('hidden');
+        if (window.ERPPreviousVisit) {
+            const prevEl = document.getElementById('detail-previous-visit-data');
+            if (prevEl) {
+                try {
+                    window.ERPPreviousVisit.render('detail-start-prev-visit', JSON.parse(prevEl.textContent));
+                } catch (_) {}
+            }
+        }
         acquireStartCoordinates();
     }
 }
@@ -1920,6 +1928,9 @@ document.addEventListener('DOMContentLoaded', function() {
                 </div>
             </div>
 
+            <!-- Previous Visit Overview Card (Feature 1 — preloaded server-side for planned visits) -->
+            {% include 'components/previous_visit_card.html' with slot_id='detail-start-prev-visit' %}
+
             <!-- GPS Live Status in Modal -->
             <div class="p-3 rounded-xl bg-teal-50/60 border border-teal-200 flex items-center justify-between">
                 <div class="flex items-center gap-2">
@@ -1983,6 +1994,8 @@ document.addEventListener('DOMContentLoaded', function() {
         </form>
     </div>
 </div>
+{{ previous_visit_data|json_script:"detail-previous-visit-data" }}
+{% include 'components/visit_answers_modal.html' %}
 {% if can_add_contact_address %}
 {% include 'components/contact_add_address_modal.html' %}
 {% endif %}

@@ -477,29 +477,56 @@ All performance and reporting views provide standard OpenXML Excel downloads (`.
 - `POST /settings/report-groups/<int:pk>/reorder/` (`report_group_reorder`) — Moves display order `up` or `down` + `REPORT_GROUP_REORDERED`.
 - `POST /settings/report-groups/<int:pk>/delete/` (`report_group_delete`) — Deletes group + `REPORT_GROUP_DELETED`.
 
-### 6.3 Other Performance & Standalone Reports Exports
-- **Performance Analytical Export**: `GET /performance/analysis/export/?period=...&area=...`
-  - Permission: `performance:analysis/export`
-- **Performance Daily Activity Export**: `GET /performance/daily/export/?date=YYYY-MM-DD`
-  - Permission: `performance:daily/export`
-- **Performance Detailed Matrix Export**: `GET /performance/detailed/export/?period=...&area=...`
-  - Permission: `performance:detailed/export`
-- **AR Aging Export & Print**: `GET /reports/ar-aging/export/` & `GET /reports/ar-aging/print/`
-  - Permission: `reports:financial/export`
-- **Trial Balance Export & Print**: `GET /reports/trial-balance/export/` & `GET /reports/trial-balance/print/`
-  - Permission: `reports:financial/export`
-- **Net Sales & Profitability Export**: `GET /reports/net-sales/export/`
-  - Permission: `reports:financial/export` (and `/reports/net-sales/` requires `reports:financial/view`)
-- **Customer 360 Export**: `GET /reports/customer-360/export/`
-  - Permission: `reports:sales/export`
-- **Item Sales by Customer Export**: `GET /reports/item-sales-by-customer/export/`
-  - Permission: `reports:sales/export`
-- **Delivery Stock Availability Export**: `GET /reports/delivery-stock/export/`
-  - Permission: `reports:inventory/export`
-- **Item Purchases Export**: `GET /reports/item-purchases/export/`
-  - Permission: `reports:inventory/export`
-- **Agreements ROI Export**: `GET /reports/agreements-roi/export/`
-  - Permission: `reports:activities/export`
+### 6.3 Previous Visit Overview & Collection Statement PDF Endpoints
+
+#### Previous Visit Information API
+- **`GET /visits/api/previous-visit/`** (alias: `/activities/visits/api/previous-visit/`, URL name: `visit_previous_info_api`)
+  - **Permissions**: Any of `activities:visits/create`, `activities:visits/view`, `activities:visits/list`, `activities:planned/list`.
+  - **Query Parameters**:
+    - `contact_id` (required integer; also accepts `contact`)
+    - `exclude_visit_id` (optional integer; excludes the current visit when starting a planned visit)
+  - **Security & DataScope**: Validates contact access first (`can_user_access_contact_for_visit` or `can_user_access_object(contact, 'view')`) and independently applies `ScopeResolutionService.get_scoped_queryset(..., 'visit', 'view')`. Returns non-disclosing `{"has_previous": false, "visit": null}` for missing, malformed, or out-of-scope contacts (never HTTP 500).
+  - **Response (`200 OK`)**:
+    ```json
+    {
+      "has_previous": true,
+      "visit": {
+        "id": 42,
+        "serial_num": 1085,
+        "date": "2026-12-20",
+        "outcome_eligibility": "counted",
+        "outcome_label": "زيارة ناجحة",
+        "outcome_tone": "emerald",
+        "template_name": "قالب زيارة طبيب",
+        "owner_name": "أحمد محمد",
+        "contact_name": "د. حسام",
+        "notes": "متابعة العينات",
+        "notes_excerpt": "متابعة العينات",
+        "qa_list": [{"question_text": "...", "answer": "...", "question_type": "text", "order": 1}],
+        "answers_count": 1,
+        "detail_url": "/visits/42/"
+      }
+    }
+    ```
+
+#### Single Collection Statement PDF
+- **`GET /sales/collections/<int:pk>/pdf/`** (URL name: `collection_pdf`)
+  - **Permission**: `sales:collections/pdf` + `collection` view DataScope + `can_user_access_object(collection, 'view')` (HTTP 403 without permission; HTTP 404 outside DataScope).
+  - **Query Parameters**:
+    - `format`: `simple` (default) | `detailed`
+    - `download`: `0` (inline preview, default) | `1` (attachment download)
+    - `include_company_info`: `1` (default) | `0`
+    - `include_signatures`: `0` (default) | `1`
+    - `include_customer_balance`: `0` (default) | `1` (honored only if caller holds `sales:customers/accounting` and `CustomerAccount` view scope)
+  - **Audit**: Logs `SecurityAuditLog(action_type='PDF_GENERATED', module='sales')`.
+
+#### Filtered Collections List Statement PDF
+- **`GET /sales/collections/pdf/`** (URL name: `collections_list_pdf`)
+  - **Permission**: `sales:collections/pdf` + `collection` view DataScope.
+  - **Query Parameters**: Preserves all `_apply_collections_list_filters` parameters (`search`, `customer`, `vault`, `payment_method`, `main_area`, `brick`, `created_by`, `responsible_user`, `date_preset`, `date_from`, `date_to`, etc.) plus `format=simple|detailed` and `download=0|1`.
+  - **Output**: A4 Portrait (`simple`) or A4 Landscape with Vault × Payment Method breakdown (`detailed`), excluding reversed collections from active totals, respecting `DEFAULT_MAX_PDF_ROWS=2500`, and logging `PDF_GENERATED`.
+
+*(Note: Legacy `/performance/{analysis,daily,detailed}/export/` and legacy 8 standalone report endpoints `/reports/{ar-aging,trial-balance,net-sales,customer-360,item-sales-by-customer,delivery-stock,item-purchases,agreements-roi}/*` have been retired and replaced by `/performance/overview/export/` and the composable `/reports/<slug>/export/` engine.)*
 
 ---
 

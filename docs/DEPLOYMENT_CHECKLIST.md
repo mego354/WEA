@@ -17,14 +17,15 @@ Use this short checklist every time you deploy or sync your local database.
 
 ### 2. On PythonAnywhere (Bash)
 - [ ] First-time check: verify `.env` has all 4 `CLOUDFLARE_R2_*` keys, `MEDIA_STORAGE_MODE=r2_strict`, and `FIREBASE_SERVICE_ACCOUNT_PATH`.
-- [ ] Run safe deploy with `bash` (no `chmod` needed; ignores untracked `media/` uploads; pulls code, backs up MySQL, migrates, collects static, reloads site):
-  ```bash
-  git pull --ff-only origin main
-  ```
+- [ ] Run safe deploy with `bash` (pulls `main`, backs up & verifies MySQL, installs deps with `--no-cache-dir` when `INSTALL_DEPS=1`, migrates, syncs permissions & notifications, rebuilds `staticfiles/` via `collectstatic --noinput --clear`, reloads WSGI, and runs `db_deploy_check`):
   ```bash
   sed -i 's/\r$//' /home/Projecting/WEA/.env
-  git checkout -- staticfiles/
   INSTALL_DEPS=1 bash /home/Projecting/WEA/scripts/pa_safe_deploy.sh
+  ```
+- [ ] Optional one-time virtualenv storage cleanup (after deploying the `openpyxl` supplier reader):
+  ```bash
+  /home/Projecting/.virtualenvs/myenv/bin/python -m pip uninstall -y pandas numpy
+  rm -rf /home/Projecting/.cache/pip
   ```
 - [ ] Sync missing permission definitions & notification rules safely (already run automatically inside `pa_safe_deploy.sh`; **NEVER** run `setup_permissions` on production as it resets customized Role Settings and deactivates custom roles):
   ```bash
@@ -33,9 +34,17 @@ Use this short checklist every time you deploy or sync your local database.
   ```
 
 ### 3. Quick Verify
-- [ ] Open `https://projecting.pythonanywhere.com` → login → check Sales, Purchases, Stock, Vaults, HR, Accounting, User Detail HR Profile link, and `/notifications/`.
-- [ ] Confirm `db_deploy_check` printed `Deployment check PASSED` and `auto_post_operational_entries=OFF (safe default)`.
+- [ ] Open `https://projecting.pythonanywhere.com` → login → verify real Company Logo in desktop/mobile navbar & login, Previous Visit card on visit start, Collection Statement PDF preview/download, Sales, Purchases, Stock, Vaults, HR, Accounting, and `/notifications/`.
+- [ ] Confirm `db_deploy_check` printed `Deployment check PASSED` (270 registered permissions) and `auto_post_operational_entries=OFF (safe default)`.
 - [ ] Confirm PythonAnywhere Scheduled Task is configured for `cd /home/Projecting/WEA && /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py finalize_meeting_attendance`.
+
+### 4. Periodic Storage & Backup Hygiene (Operator-Verified Only)
+- [ ] Audit disk usage & Cloudflare R2 parity before any local `media/` cleanup (`Missing in Active Storage = 0` required):
+  ```bash
+  du -h --max-depth=2 /home/Projecting | sort -hr | head -n 40
+  /home/Projecting/.virtualenvs/myenv/bin/python /home/Projecting/WEA/manage.py audit_r2_media --check-r2-orphans
+  ```
+- [ ] Review backup retention (`db_backup_list` → `db_verify_backup --latest` → dry-run `db_backup_clean` first; always preserve the latest verified backup).
 
 ---
 
