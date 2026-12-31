@@ -1582,7 +1582,7 @@ def visit_templates_api(request):
                     'text_ar': q.text_ar,
                     'text_en': q.text_en,
                     'question_type': q.question_type,
-                    'options': q.options or [],
+                    'options': q.normalized_options,
                     'is_required': q.is_required,
                     'is_conditional': q.is_conditional,
                     'conditional_parent_id': q.conditional_parent_id,

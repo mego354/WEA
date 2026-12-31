@@ -326,7 +326,7 @@ def normalize_question_options(raw_options):
                 'text_ar': text_ar or value,
                 'text_en': text_en,
             })
-        elif isinstance(item, (str, int, float)):
+        elif isinstance(item, (str, int, float)) and not isinstance(item, bool):
             s = str(item).strip()
             if not s:
                 continue
@@ -1044,14 +1044,14 @@ class Visit(models.Model):
                 q_type_map[qid_str] = q.question_type
                 if q.question_type == 'suggested_products' and q.is_active:
                     has_sp_question = True
-                if isinstance(q.options, list):
+                norm_opts = q.normalized_options
+                if norm_opts:
                     lookup = {}
-                    for opt in q.options:
-                        if isinstance(opt, dict):
-                            val_k = str(opt.get('value', '')).strip()
-                            lbl = opt.get('text_ar') or opt.get('text_en') or val_k
-                            if val_k:
-                                lookup[val_k.lower()] = lbl
+                    for opt in norm_opts:
+                        val_k = str(opt.get('value', '')).strip()
+                        lbl = opt.get('text_ar') or opt.get('text_en') or val_k
+                        if val_k:
+                            lookup[val_k.lower()] = lbl
                     opt_map[qid_str] = lookup
 
         answers = self.questionnaire_answers or {}

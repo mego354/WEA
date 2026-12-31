@@ -9,15 +9,16 @@ def normalize_options_forward(apps, schema_editor):
     """
     from activities.models import normalize_question_options
 
+    db_alias = schema_editor.connection.alias
     VisitTemplateQuestion = apps.get_model('activities', 'VisitTemplateQuestion')
-    qs = VisitTemplateQuestion.objects.filter(
+    qs = VisitTemplateQuestion.objects.using(db_alias).filter(
         question_type__in=('single_choice', 'multiple_choice')
     )
     for q in qs.iterator():
         raw = q.options
         normalized = normalize_question_options(raw)
         if normalized != raw:
-            VisitTemplateQuestion.objects.filter(pk=q.pk).update(options=normalized)
+            VisitTemplateQuestion.objects.using(db_alias).filter(pk=q.pk).update(options=normalized)
 
 
 def normalize_options_reverse(apps, schema_editor):

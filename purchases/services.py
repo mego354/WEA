@@ -184,6 +184,9 @@ class PurchaseOrderService:
             disc = Decimal(str(itm.get('discount_percentage', 0)))
             if disc < 0 or disc > 100:
                 raise ValidationError(f"نسبة الخصم في البند #{idx} يجب أن تكون بين 0% و 100%.")
+            tax_pct = Decimal(str(itm.get('tax_percentage', 0)))
+            if tax_pct < Decimal('0.00') or tax_pct > Decimal('100.00'):
+                raise ValidationError(f"نسبة الضريبة في البند #{idx} يجب أن تكون بين 0% و 100%.")
 
         # Financial credit limit check on supplier (Requirement B5)
         account = VendorAccount.get_or_create_for_supplier(supplier)
@@ -390,7 +393,7 @@ class PurchaseOrderService:
             if disc < 0 or disc > 100:
                 raise ValidationError(f"نسبة الخصم في البند #{idx} يجب أن تكون بين 0% و 100%.")
             tax_pct = Decimal(str(itm.get('tax_percentage', 0)))
-            if tax_pct < 0 or tax_pct > 100:
+            if tax_pct < Decimal('0.00') or tax_pct > Decimal('100.00'):
                 raise ValidationError(f"نسبة الضريبة في البند #{idx} يجب أن تكون بين 0% و 100%.")
 
             line_sub = (qty * price).quantize(Decimal('0.01'))
@@ -1922,10 +1925,50 @@ class PurchaseReturnOrderService:
         return tx
 
     @staticmethod
+    def _restore_memo_lots(return_order: PurchaseReturnOrder, items, stocks_map, wh_id):
+        """
+        Restore exact InventoryLot quantities previously deducted by a PurchaseReturnOrder.
+        Uses `return_order.memo.items` as the authoritative record of explicit + FEFO slices
+        (falling back to `item.product_batch_number` only when no memo exists).
+        """
+        from inventory.services import InventoryLotService
+
+        if return_order.memo_id:
+            memo_batched = list(
+                return_order.memo.items.filter(batch_number__gt='').select_related('product')
+            )
+            if memo_batched:
+                by_prod = {}
+                for mi in memo_batched:
+                    by_prod.setdefault(mi.product_id, []).append(mi)
+                for pid, mi_list in sorted(by_prod.items()):
+                    st = stocks_map.get((wh_id, pid))
+                    if st is None:
+                        st = InventoryStock.objects.select_for_update().filter(
+                            warehouse_id=wh_id, product_id=pid
+                        ).first()
+                    if st is not None:
+                        InventoryLotService.restore_fefo_lots(st, mi_list)
+                return
+
+        for item in items:
+            if item.product_batch_number:
+                st = stocks_map.get((wh_id, item.product_id))
+                if st is not None:
+                    InventoryLotService.restore_fefo_lots(
+                        st,
+                        [{
+                            'batch_number': item.product_batch_number,
+                            'expiry_date': item.product_expiry_date,
+                            'quantity': item.quantity,
+                        }],
+                    )
+
+    @staticmethod
     def _reverse_stock(return_order: PurchaseReturnOrder, user):
         """
         Idempotent outward stock reversal for PurchaseReturnOrder:
-        - Restores qty_on_hand & InventoryLot to the warehouse.
+        - Restores qty_on_hand & exact InventoryLot slices (explicit + FEFO) to the warehouse.
         - Marks memo reversed and clears stock_posted flags.
         """
         from inventory.services import InventoryMemoService
@@ -1936,20 +1979,19 @@ class PurchaseReturnOrderService:
         items = list(return_order.items.select_related('product'))
         wh_id = return_order.memo.warehouse_id if return_order.memo_id else return_order.warehouse_id
         product_map = {item.product_id: item.product for item in items}
-        keys = [(wh_id, item.product_id) for item in items]
+        keys = {(wh_id, item.product_id) for item in items}
+        if return_order.memo_id:
+            for mi in return_order.memo.items.select_related('product'):
+                product_map.setdefault(mi.product_id, mi.product)
+                keys.add((wh_id, mi.product_id))
         stocks_map = InventoryMemoService.lock_stocks_canonical(keys, product_map=product_map)
 
         for item in items:
             st = stocks_map[(wh_id, item.product_id)]
             st.qty_on_hand += item.quantity
             st.save(update_fields=['qty_on_hand', 'updated_at'])
-            if item.product_batch_number:
-                lot = InventoryLot.objects.select_for_update().filter(
-                    stock=st, batch_number=item.product_batch_number
-                ).first()
-                if lot:
-                    lot.quantity += item.quantity
-                    lot.save(update_fields=['quantity'])
+
+        PurchaseReturnOrderService._restore_memo_lots(return_order, items, stocks_map, wh_id)
 
         if return_order.memo_id:
             memo = return_order.memo
@@ -2132,6 +2174,10 @@ class PurchaseReturnOrderService:
                 if disc_pct <= Decimal('0.00') and (orig_item.discount_amount or Decimal('0.00')) > Decimal('0.00') and orig_item.quantity > Decimal('0.00'):
                     disc_amt = ((orig_item.discount_amount * qty) / orig_item.quantity).quantize(Decimal('0.01'))
 
+            tax_pct = Decimal(str(itm.get('tax_percentage', 0)))
+            if tax_pct < Decimal('0.00') or tax_pct > Decimal('100.00'):
+                raise ValidationError(f"نسبة الضريبة للصنف '{itm['product'].name}' يجب أن تكون بين 0% و 100%.")
+
             PurchaseReturnOrderItem.objects.create(
                 return_order=return_order,
                 original_item=orig_item,
@@ -2143,7 +2189,7 @@ class PurchaseReturnOrderService:
                 product_expiry_date=itm.get('expiry_date') or None,
                 discount_percentage=disc_pct,
                 discount_amount=disc_amt,
-                tax_percentage=Decimal(str(itm.get('tax_percentage', 0)))
+                tax_percentage=tax_pct
             )
 
         return_order.recalculate_totals()
@@ -2352,8 +2398,15 @@ class PurchaseReturnOrderService:
             )
         return_order.recalculate_totals()
 
-        # Apply net stock & lot deltas
+        # Apply net stock & lot deltas (restore exact prior explicit + FEFO slices, then re-allocate)
         if was_stocked and old_wh:
+            from inventory.services import InventoryLotService
+
+            # 1. Restore all previously deducted explicit & FEFO lots from existing memo before rebuilding
+            old_memo_wh_id = return_order.memo.warehouse_id if return_order.memo_id else old_wh.id
+            PurchaseReturnOrderService._restore_memo_lots(return_order, old_items, stocks_map, old_memo_wh_id)
+
+            # 2. Apply net-delta qty_on_hand changes (WAC untouched)
             for (wh_id, pid), delta in sorted(net_stock_deltas.items()):
                 if delta == Decimal('0.00'):
                     continue
@@ -2361,41 +2414,52 @@ class PurchaseReturnOrderService:
                 st.qty_on_hand = max(Decimal('0.00'), st.qty_on_hand + delta)
                 st.save(update_fields=['qty_on_hand', 'updated_at'])
 
-            lot_deltas = {}
-            for (pid, b), q in old_lot_qty.items():
-                lot_deltas[(old_wh.id, pid, b)] = lot_deltas.get((old_wh.id, pid, b), Decimal('0.00')) + q
-            for (pid, b), q in new_lot_qty.items():
-                lot_deltas[(new_wh.id, pid, b)] = lot_deltas.get((new_wh.id, pid, b), Decimal('0.00')) - q
-            for (wh_id, pid, b), ldelta in sorted(lot_deltas.items()):
-                if ldelta == Decimal('0.00'):
-                    continue
-                st = stocks_map[(wh_id, pid)]
-                if ldelta > Decimal('0.00'):
-                    lot, _ = InventoryLot.objects.select_for_update().get_or_create(
-                        stock=st, batch_number=b, defaults={'quantity': Decimal('0.00')}
+            # 3. Allocate explicit batches & FEFO slices for updated return items on new_wh
+            new_memo_slices = []
+            for itm in return_order.items.select_related('product'):
+                st = stocks_map.get((new_wh.id, itm.product_id))
+                if st is None:
+                    st = InventoryStock.objects.select_for_update().get(
+                        warehouse=new_wh, product=itm.product
                     )
-                    lot.quantity += ldelta
-                    lot.save(update_fields=['quantity'])
-                else:
-                    lot = InventoryLot.objects.select_for_update().filter(stock=st, batch_number=b).first()
+                wac = (st.product_cost if (st.product_cost and st.product_cost > 0) else itm.unit_price) or Decimal('0.00')
+                if itm.product_batch_number:
+                    lot = InventoryLot.objects.select_for_update().filter(
+                        stock=st, batch_number=itm.product_batch_number
+                    ).first()
                     if lot:
-                        lot.quantity = max(Decimal('0.00'), lot.quantity + ldelta)
+                        lot.quantity = max(Decimal('0.00'), lot.quantity - itm.quantity)
                         lot.save(update_fields=['quantity'])
+                    new_memo_slices.append({
+                        'product': itm.product,
+                        'quantity': itm.quantity,
+                        'unit_cost': wac,
+                        'batch_number': itm.product_batch_number,
+                        'expiry_date': itm.product_expiry_date,
+                    })
+                else:
+                    fefo_slices = InventoryLotService.allocate_fefo_lots(st, itm.quantity)
+                    for sl in fefo_slices:
+                        new_memo_slices.append({
+                            'product': itm.product,
+                            'quantity': sl['quantity'],
+                            'unit_cost': wac,
+                            'batch_number': sl['batch_number'],
+                            'expiry_date': sl['expiry_date'],
+                        })
 
             if return_order.memo:
                 return_order.memo.warehouse = new_wh
                 return_order.memo.save(update_fields=['warehouse'])
                 return_order.memo.items.all().delete()
-                for itm in return_order.items.select_related('product'):
-                    st = stocks_map.get((new_wh.id, itm.product_id))
-                    wac = (st.product_cost if (st and st.product_cost and st.product_cost > 0) else itm.unit_price) or Decimal('0.00')
+                for sl in new_memo_slices:
                     InventoryMemoItem.objects.create(
                         memo=return_order.memo,
-                        product=itm.product,
-                        quantity=itm.quantity,
-                        unit_cost=wac,
-                        batch_number=itm.product_batch_number,
-                        expiry_date=itm.product_expiry_date,
+                        product=sl['product'],
+                        quantity=sl['quantity'],
+                        unit_cost=sl['unit_cost'],
+                        batch_number=sl['batch_number'],
+                        expiry_date=sl['expiry_date'],
                     )
 
         # Reconcile VendorAccount, VendorTransaction & VendorInstallments
@@ -2799,23 +2863,23 @@ class PurchaseReturnOrderService:
         was_stocked = return_order.stock_posted or bool(return_order.memo_id) or return_order.status in ('delivered', 'settled')
         was_settled = return_order.financial_posted or return_order.status == 'settled'
 
-        # 1. Restore stock to warehouse ONLY if stock was deducted
-        if was_stocked and return_order.warehouse:
-            for item in return_order.items.select_related('product'):
-                stock, _ = InventoryStock.objects.select_for_update().get_or_create(
-                    warehouse=return_order.warehouse,
-                    product=item.product,
-                    defaults={'product_cost': item.unit_price, 'qty_on_hand': Decimal('0.00'), 'qty_reserved': Decimal('0.00')}
-                )
+        # 1. Restore stock & exact explicit + FEFO lots to warehouse ONLY if stock was deducted
+        if was_stocked and (return_order.memo_id or return_order.warehouse_id):
+            from inventory.services import InventoryMemoService
+            items_list = list(return_order.items.select_related('product'))
+            wh_id = return_order.memo.warehouse_id if return_order.memo_id else return_order.warehouse_id
+            product_map = {item.product_id: item.product for item in items_list}
+            keys = {(wh_id, item.product_id) for item in items_list}
+            if return_order.memo_id:
+                for mi in return_order.memo.items.select_related('product'):
+                    product_map.setdefault(mi.product_id, mi.product)
+                    keys.add((wh_id, mi.product_id))
+            stocks_map = InventoryMemoService.lock_stocks_canonical(keys, product_map=product_map)
+            for item in items_list:
+                stock = stocks_map[(wh_id, item.product_id)]
                 stock.qty_on_hand += item.quantity
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
-                if item.product_batch_number:
-                    lot = InventoryLot.objects.select_for_update().filter(
-                        stock=stock, batch_number=item.product_batch_number
-                    ).first()
-                    if lot:
-                        lot.quantity += item.quantity
-                        lot.save(update_fields=['quantity'])
+            PurchaseReturnOrderService._restore_memo_lots(return_order, items_list, stocks_map, wh_id)
 
         # 2. Reverse vendor financial balance ONLY if settled/financially posted (FK lookup first, token regex fallback)
         account_to_sync = None

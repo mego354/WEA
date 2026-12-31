@@ -1649,6 +1649,7 @@ class SalesOrderService:
         if orig_tx and not orig_tx.is_reversed:
             rev_amount = orig_tx.debit
             new_balance = account.current_balance - rev_amount
+            inv_ref = f"فاتورة {order.invoice_number} (أمر بيع #{order.order_number})" if order.invoice_number else f"أمر بيع #{order.order_number}"
             rev_tx = CustomerTransaction.objects.create(
                 account=account,
                 sales_order=order,
@@ -1658,7 +1659,7 @@ class SalesOrderService:
                 debit=Decimal('0.00'),
                 credit=rev_amount,
                 running_balance=new_balance,
-                description=f"عكس قيد أمر بيع #{order.order_number}" + (f" - {reason}" if reason else ""),
+                description=f"عكس قيد {inv_ref}" + (f" - {reason}" if reason else ""),
                 created_by=user,
             )
             orig_tx.is_reversed = True
@@ -2824,6 +2825,8 @@ class SalesReturnOrderService:
             unit_price = Decimal(str(itm.get('unit_price', orig_item.unit_price)))
             disc_pct = Decimal(str(itm.get('discount_percentage', orig_item.discount_percentage or 0)))
             tax_pct = Decimal(str(itm.get('tax_percentage', orig_item.tax_percentage or 0)))
+            if tax_pct < Decimal('0.00') or tax_pct > Decimal('100.00'):
+                raise ValidationError(f"نسبة الضريبة للصنف '{orig_item.product.name}' يجب أن تكون بين 0% و 100%.")
             condition = itm.get('condition')
             if not condition:
                 condition = 'damaged' if itm.get('is_damaged') else 'resalable'
@@ -2912,6 +2915,44 @@ class SalesReturnOrderService:
         )
         return return_order
 
+    @staticmethod
+    def _collect_applied_return_lots(return_order: SalesReturnOrder, items_list) -> dict:
+        """
+        Compute the exact `(product_id, batch_number) -> quantity` map that was
+        previously added to `InventoryLot` by this SalesReturnOrder (combining
+        explicit resalable batched lines AND unbatched FEFO parent-restored slices
+        recorded on `return_order.memo.items`, while excluding damaged lines and
+        never double-counting or skipping mixed batched/unbatched lines of the
+        same product).
+        """
+        lot_qty = {}
+        non_fefo_memo_qty = {}
+        for it in items_list:
+            b_clean = (it.batch_number or '').strip()
+            if it.condition == 'resalable' and (b_clean or it.expiry_date):
+                lk = (it.product_id, b_clean or 'DEFAULT')
+                lot_qty[lk] = lot_qty.get(lk, Decimal('0.00')) + it.quantity
+                if b_clean:
+                    mk = (it.product_id, b_clean)
+                    non_fefo_memo_qty[mk] = non_fefo_memo_qty.get(mk, Decimal('0.00')) + it.quantity
+            elif it.condition != 'resalable' and b_clean:
+                mk = (it.product_id, b_clean)
+                non_fefo_memo_qty[mk] = non_fefo_memo_qty.get(mk, Decimal('0.00')) + it.quantity
+
+        if return_order.memo_id:
+            for mi in return_order.memo.items.filter(batch_number__gt=''):
+                mk = (mi.product_id, mi.batch_number.strip())
+                already_accounted = non_fefo_memo_qty.get(mk, Decimal('0.00'))
+                if already_accounted > Decimal('0.00'):
+                    consumed = min(already_accounted, mi.quantity)
+                    non_fefo_memo_qty[mk] = already_accounted - consumed
+                    fefo_rem = mi.quantity - consumed
+                else:
+                    fefo_rem = mi.quantity
+                if fefo_rem > Decimal('0.00'):
+                    lot_qty[mk] = lot_qty.get(mk, Decimal('0.00')) + fefo_rem
+        return lot_qty
+
     @classmethod
     @transaction.atomic
     def update_return_order(cls, return_order, items_data, user, target_warehouse=None, order_date=None, notes=None, return_date=None):
@@ -2949,26 +2990,12 @@ class SalesReturnOrderService:
         product_map = {oi.product_id: oi.product for oi in old_items}
         old_resalable_by_prod = {}
         old_qty_by_prod = {}
-        old_lot_qty = {}
         for oi in old_items:
             old_qty_by_prod[oi.product_id] = old_qty_by_prod.get(oi.product_id, Decimal('0.00')) + oi.quantity
             if oi.condition == 'resalable':
                 old_resalable_by_prod[oi.product_id] = old_resalable_by_prod.get(oi.product_id, Decimal('0.00')) + oi.quantity
-                if oi.batch_number or oi.expiry_date:
-                    lk = (oi.product_id, (oi.batch_number or '').strip() or 'DEFAULT')
-                    old_lot_qty[lk] = old_lot_qty.get(lk, Decimal('0.00')) + oi.quantity
 
-        # Also capture FEFO parent-restored lots recorded on the existing inward memo
-        # when original return items omitted explicit batch_number/expiry_date.
-        if was_stocked and return_order.memo_id:
-            explicit_old_batched_pids = {
-                oi.product_id for oi in old_items if oi.condition == 'resalable' and (oi.batch_number or oi.expiry_date)
-            }
-            for mi in return_order.memo.items.filter(batch_number__gt=''):
-                if mi.product_id in explicit_old_batched_pids:
-                    continue
-                lk = (mi.product_id, mi.batch_number.strip())
-                old_lot_qty[lk] = old_lot_qty.get(lk, Decimal('0.00')) + mi.quantity
+        old_lot_qty = cls._collect_applied_return_lots(return_order, old_items) if was_stocked else {}
 
         # Validate returnable quantities (linked vs standalone)
         normalized_items = []
@@ -3268,7 +3295,8 @@ class SalesReturnOrderService:
         was_settled = return_order.financial_posted or return_order.status == 'settled'
 
         if was_stocked and return_order.target_warehouse:
-            resalable_items = [i for i in return_order.items.select_related('product') if i.condition == 'resalable']
+            all_items = list(return_order.items.select_related('product'))
+            resalable_items = [i for i in all_items if i.condition == 'resalable']
             qty_by_prod = {}
             prod_names = {}
             for item in resalable_items:
@@ -3290,34 +3318,23 @@ class SalesReturnOrderService:
                 )
                 stock.qty_on_hand -= item.quantity
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
-                if item.batch_number or item.expiry_date:
+
+            # Reverse exact applied lots (both explicit batched lines and FEFO parent-restored slices)
+            applied_lots = cls._collect_applied_return_lots(return_order, all_items)
+            for (pid, batch_key), lot_q in sorted(applied_lots.items()):
+                if lot_q <= Decimal('0.00'):
+                    continue
+                stock = InventoryStock.objects.select_for_update().filter(
+                    warehouse=return_order.target_warehouse,
+                    product_id=pid,
+                ).first()
+                if stock:
                     lot = InventoryLot.objects.select_for_update().filter(
-                        stock=stock, batch_number=item.batch_number or 'DEFAULT'
+                        stock=stock, batch_number=batch_key
                     ).first()
                     if lot:
-                        lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
+                        lot.quantity = max(Decimal('0.00'), lot.quantity - lot_q)
                         lot.save(update_fields=['quantity'])
-
-            # Also reverse any FEFO parent-restored lots recorded on the linked inward memo
-            # when return items omitted explicit batch_number/expiry_date.
-            if return_order.memo_id:
-                explicit_batched_pids = {
-                    it.product_id for it in resalable_items if (it.batch_number or it.expiry_date)
-                }
-                for mi in return_order.memo.items.filter(batch_number__gt='').select_related('product'):
-                    if mi.product_id in explicit_batched_pids:
-                        continue
-                    stock = InventoryStock.objects.select_for_update().filter(
-                        warehouse=return_order.target_warehouse,
-                        product_id=mi.product_id,
-                    ).first()
-                    if stock:
-                        lot = InventoryLot.objects.select_for_update().filter(
-                            stock=stock, batch_number=mi.batch_number
-                        ).first()
-                        if lot:
-                            lot.quantity = max(Decimal('0.00'), lot.quantity - mi.quantity)
-                            lot.save(update_fields=['quantity'])
 
         account_to_sync = None
         if was_settled:
@@ -3586,14 +3603,17 @@ class SalesReturnOrderService:
                 stock = stocks_map[(locked_order.target_warehouse_id, pid)]
                 stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - qty)
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
-            for item in items_list:
-                if item.condition == 'resalable' and (item.batch_number or item.expiry_date):
-                    stock = stocks_map[(locked_order.target_warehouse_id, item.product_id)]
+            applied_lots = cls._collect_applied_return_lots(locked_order, items_list)
+            for (pid, batch_key), lot_q in sorted(applied_lots.items()):
+                if lot_q <= Decimal('0.00'):
+                    continue
+                stock = stocks_map.get((locked_order.target_warehouse_id, pid))
+                if stock:
                     lot = InventoryLot.objects.select_for_update().filter(
-                        stock=stock, batch_number=item.batch_number or 'DEFAULT'
+                        stock=stock, batch_number=batch_key
                     ).first()
                     if lot:
-                        lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
+                        lot.quantity = max(Decimal('0.00'), lot.quantity - lot_q)
                         lot.save(update_fields=['quantity'])
 
         if locked_order.memo_id:
