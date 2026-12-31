@@ -3365,7 +3365,7 @@ class AuditSecurityHardeningRegressionTests(TestCase):
         self.client.force_login(super_admin)
         resp = self.client.get(reverse('user_detail', args=[self.rep.pk]))
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, '4321,50')
+        self.assertContains(resp, '4321.50')
         self.assertContains(resp, 'عملية تدقيق تجريبية لصفحة تفاصيل المستخدم')
 
         deleted_templates = [

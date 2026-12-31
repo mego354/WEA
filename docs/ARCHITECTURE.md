@@ -16,15 +16,15 @@ This platform is engineered as a **single-company, independently deployed Django
 
 | App | Module Key | Core Responsibilities |
 |---|---|---|
-| `accounts` | `core` | Custom `User`, `Role`, 276 registered permissions, `RoleModuleScope` (4-tier DataScope), `ScopeResolutionService`, `SecurityAuditLog`, session revocation |
-| `master_data` | `core` | `CompanyProfile`, `ModuleEntitlement`, `DocumentSequence`, `Area` (Governorate -> Brick), `ERPAttachment`, `AccountTypeReportGroup`, classifications, global Excel import engine, PDF/Excel builders, `bootstrap_company`, `db_deploy_check` |
-| `notifications` | `core` / `push_notifications` | Event registry (117 events across 12 modules), Role Settings rules, 4-layer DataScope dispatch, in-app inbox & `/api/v1/notifications/`, optional FCM HTTP v1 push |
+| `accounts` | `core` | Custom `User`, `Role` (7 canonical roles), 279 registered permissions, `RoleModuleScope` (4-tier DataScope), `ScopeResolutionService`, `SecurityAuditLog`, `CurrentRequestMiddleware` (IP/UA capture), session revocation |
+| `master_data` | `core` | `CompanyProfile`, `ModuleEntitlement`, `DocumentSequence`, `BackupRunLog`, `Area` (Governorate -> Brick), `ERPAttachment`, `AccountTypeReportGroup`, classifications, global Excel import engine, PDF/Excel builders, `/settings/backups/`, `bootstrap_company`, `db_deploy_check` |
+| `notifications` | `core` / `push_notifications` | Event registry (118 events across 12 modules), Role Settings rules, 4-layer DataScope dispatch, in-app inbox & `/api/v1/notifications/`, optional FCM HTTP v1 push |
 | `contacts` | `contacts` | Customers/suppliers, canonical statuses (`customer`, `lead`, `inactive`), multi-address per-address GPS, Gold VIP flag, UDF custom fields (`ContactFieldSetting`), unified 360° detail & timeline |
 | `activities` | `activities` | Planned & unplanned visits, atomic single-open-visit sentinel (`active_open_owner_id`), stage-specific GPS verification, visit templates/Q&A, visit plans with controlled edit & copy, agreements, agenda |
 | `catalog` | `catalog` | Products, categories, volume discount tiers, price lists, Excel import/export |
 | `inventory` | `inventory` | Multi-warehouse stock, Weighted Average Cost (WAC), `InventoryLot` FEFO allocation & restoration, inward/outward memos with audited reversal, atomic inter-warehouse transfers |
 | `treasury` | `treasury` | Cash, bank, e-wallet, and rep custody vaults; deposits, withdrawals, transfers, zero-balance settlements, vendor accounts/transactions, vendor payments with order caps & immutable reversals |
-| `sales` | `sales` | Sales orders, sales returns, FEFO lot deduction, configurable customer credit limit enforcement (`off`/`warn`/`block`), collections, customer accounts/transactions, non-cash settlements |
+| `sales` | `sales` | Sales orders (per-line VAT UI + `INV-YYYY-00001` fiscal invoice numbering), sales returns (`CN-YYYY-00001` credit notes + FEFO lot reconciliation), FEFO lot deduction, configurable customer credit limit enforcement (`off`/`warn`/`block`), collections, customer accounts/transactions, non-cash settlements |
 | `purchases` | `purchases` | Purchase orders/returns, stock receiving with batch/expiry lot creation, supplier invoice posting/undo, vendor installment schedules |
 | `accounting` | `accounting` | Chart of Accounts, fiscal years/periods & year-end closing wizard, immutable double-entry General Ledger, ERP-to-GL bridge, unified 7-source Financial Dashboard, operating expenses, 6 GL Financial Statements (HTML/PDF/Excel) |
 | `hr` | `hr` | Employees, branches & geofenced schedules, GPS attendance & exception workflow, leave balances & requests, payroll runs/disbursements, advances, adjustments, sales targets & incentives, meetings, company policies |
@@ -57,7 +57,9 @@ HTTP Request
 
 ## 4. Concurrency, Sequences & Storage Architecture
 
-- **Document Numbering (`master_data.DocumentSequence`):** All business document serials (`SalesOrder`, `PurchaseOrder`, `Collection`, `VendorPayment`, `JournalEntry`, `ExpenseVoucher`, `TransferRequest`, `Contact`, `Agreement`) allocate collision-free numbers under row-level `select_for_update()` locking (`DocumentSequenceService`), configurable per installation.
+- **Document Numbering (`master_data.DocumentSequence`):** All business document serials (`SalesOrder`, `PurchaseOrder`, `Collection`, `VendorPayment`, `JournalEntry`, `ExpenseVoucher`, `TransferRequest`, `Contact`, `Agreement`) plus independent fiscal invoice (`INV-YYYY-00001`) and credit note (`CN-YYYY-00001`) numbers allocate collision-free sequences under row-level `select_for_update()` locking (`DocumentSequenceService`), configurable per installation.
+- **Centralized Arabic Locale Formatting (`config/formats/ar/formats.py`):** Configured via `FORMAT_MODULE_PATH = ['config.formats']` with `USE_THOUSAND_SEPARATOR = False` so `DECIMAL_SEPARATOR = "."`, `THOUSAND_SEPARATOR = ","`, and `DATE_FORMAT = "d/m/Y"` remain consistent across Arabic RTL views, inputs, and PDFs.
+- **Audit Context Middleware (`accounts/middleware.py::CurrentRequestMiddleware`):** Captures active request context via `contextvars` so service-layer `AuditLogService.log()` calls record validated client IP (honoring `TRUST_X_FORWARDED_FOR` only behind trusted reverse proxies) and User-Agent even when `request` is omitted.
 - **MySQL 8.0+ / MariaDB 10.6+ Compatibility:** Zero PostgreSQL/SQLite-only partial unique constraints; single-open-visit uniqueness uses nullable `Visit.active_open_owner_id`, and `VendorPayment` / `Vault` / `PurchaseOrder` / `VendorInstallment` follow a strict canonical lock ordering to eliminate InnoDB deadlocks.
 - **Zero-CDN Frontend Pipeline:** Local Tailwind CSS (`static/css/app.min.css`), self-hosted Cairo & Material Symbols fonts, bundled Leaflet JS/CSS, and bundled Cairo TTF fonts for ReportLab PDFs (`static/fonts/`).
 - **Protected Media Storage (`STORAGE_BACKEND`):**

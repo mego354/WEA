@@ -55,6 +55,8 @@ DB_ROOT_PASSWORD=<strong-root-password>
 MEDIA_STORAGE_MODE=local_protected
 TIME_ZONE=Africa/Cairo
 ENABLE_PUSH_NOTIFICATIONS=False
+# Set True only when running behind a trusted reverse proxy (Nginx / Cloudflare)
+TRUST_X_FORWARDED_FOR=True
 
 # Optional: lock enabled modules from environment (overrides DB flags)
 # ENABLED_MODULES=complete_erp
@@ -389,5 +391,7 @@ python scripts/build_customer_release.py --mode option-b --version 1.0.0 --outpu
 
 ## 8. Backups, Disaster Recovery & Safe Upgrades
 
-- **Daily Backups:** `./scripts/backup.sh` creates timestamped `.sql.gz` dumps + `.sha256` checksums compatible with both MySQL 8.0 (`mysqldump`) and MariaDB 10.6+ (`mariadb-dump`). Always back up `MEDIA_ROOT` alongside the SQL dump when using `MEDIA_STORAGE_MODE=local_protected`.
+- **Automated Daily Backups (Docker `cron` & VPS):** The Docker `cron` service automatically runs a daily logged backup (`db_backup --label daily`) and retention cleanup (`db_backup_clean --apply --confirm CLEAN`) once per UTC/local day. On bare-metal VPS deployments, `./scripts/backup.sh` executes the same backup + `--apply --confirm CLEAN` rotation.
+- **Web Backup Console (`/settings/backups/`):** Administrators with `settings:backups/view`, `settings:backups/create`, and explicit-role-only `settings:backups/download` can inspect `BackupRunLog` history, trigger on-demand backups, and download files directly from `BACKUP_DIR`. Failures automatically emit the `system.backup_failed` notification.
+- **Local-Only Storage Disclaimer:** Both CLI and Web UI backups are saved on local server storage (`BACKUP_DIR`). Always copy backups offsite (or sync `BACKUP_DIR` + `PROTECTED_MEDIA_ROOT` to external storage) for disaster recovery.
 - **Zero-Data-Loss Upgrades:** Follow [`UPGRADE_RUNBOOK.md`](UPGRADE_RUNBOOK.md) using `./scripts/upgrade_instance.sh` (backup → `migrate` → `sync_permissions` → additive `seed_notification_rules` → `collectstatic` → `db_deploy_check`).
