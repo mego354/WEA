@@ -25,7 +25,10 @@ def _filter_fields_for_model(model_cls, values: dict) -> dict:
     return {k: v for k, v in values.items() if k in concrete_names}
 
 
-_CANONICAL_ROLE_KEYS = ('superadmin', 'manager', 'accountant', 'rep', 'medical_rep')
+_CANONICAL_ROLE_KEYS = (
+    'superadmin', 'manager', 'accountant', 'rep', 'medical_rep',
+    'warehouse_keeper', 'hr_specialist',
+)
 
 _DEFAULT_MODULE_SCOPES_BY_ROLE = {
     'superadmin': {
@@ -87,6 +90,30 @@ _DEFAULT_MODULE_SCOPES_BY_ROLE = {
         'accounts': ('own', 'own'),
         'accounting': ('own', 'own'),
         'hr': ('own', 'own'),
+    },
+    'warehouse_keeper': {
+        'contacts': ('own', 'own'),
+        'activities': ('own', 'own'),
+        'sales': ('all', 'own'),
+        'purchases': ('all', 'own'),
+        'inventory': ('all', 'all'),
+        'treasury': ('own', 'own'),
+        'catalog': ('all', 'own'),
+        'accounts': ('own', 'own'),
+        'accounting': ('own', 'own'),
+        'hr': ('own', 'own'),
+    },
+    'hr_specialist': {
+        'contacts': ('own', 'own'),
+        'activities': ('own', 'own'),
+        'sales': ('own', 'own'),
+        'purchases': ('own', 'own'),
+        'inventory': ('own', 'own'),
+        'treasury': ('own', 'own'),
+        'catalog': ('own', 'own'),
+        'accounts': ('own', 'own'),
+        'accounting': ('own', 'own'),
+        'hr': ('all', 'all'),
     },
 }
 
@@ -195,10 +222,51 @@ _REP_CODENAMES = [
     'hr:targets/view', 'hr:company_lists/view',
 ]
 
+_WAREHOUSE_KEEPER_CODENAMES = [
+    'module:inventory', 'inventory:stocks/view', 'inventory:stocks/export',
+    'inventory:warehouses/manage', 'inventory:warehouses/export',
+    'inventory:memos/manage', 'inventory:memos/edit', 'inventory:memos/reverse', 'inventory:memos/export',
+    'inventory:transfers/list', 'inventory:transfers/view', 'inventory:transfers/create',
+    'inventory:transfers/edit', 'inventory:transfers/execute', 'inventory:transfers/cancel', 'inventory:transfers/export',
+    'module:catalog', 'catalog:products/list', 'catalog:products/view',
+    'module:purchases', 'purchases:orders/list', 'purchases:orders/view', 'purchases:orders/pick',
+    'purchases:returns/list', 'purchases:returns/view',
+    'module:sales', 'sales:orders/list', 'sales:orders/view', 'sales:orders/deliver',
+    'sales:returns/list', 'sales:returns/view',
+    'module:reports', 'reports:hub/view',
+    'module:notifications', 'notifications:notifications/view',
+    'module:hr', 'hr:self_service/view',
+    'hr:leaves/create', 'hr:leaves/edit',
+    'hr:attendance/checkin', 'hr:attendance/request_exception',
+    'hr:meetings/list', 'hr:meetings/checkin',
+    'hr:advances/list', 'hr:advances/create',
+]
 
-def _provision_canonical_roles(perm_map, *, apps=None, schema_editor=None, deactivate_non_canonical=True):
+_HR_SPECIALIST_CODENAMES = [
+    'module:hr', 'hr:dashboard/view',
+    'hr:employees/list', 'hr:employees/view', 'hr:employees/create', 'hr:employees/edit',
+    'hr:employees/change_branch', 'hr:employees/export',
+    'hr:leaves/list', 'hr:leaves/create', 'hr:leaves/edit', 'hr:leaves/approve',
+    'hr:leaves/calendar', 'hr:leaves/export',
+    'hr:attendance/list', 'hr:attendance/view_gps_details', 'hr:attendance/checkin',
+    'hr:attendance/request_exception', 'hr:attendance/approve_exception',
+    'hr:attendance/correct', 'hr:attendance/approve', 'hr:attendance/run_absence_detection',
+    'hr:attendance/export',
+    'hr:meetings/list', 'hr:meetings/manage', 'hr:meetings/checkin', 'hr:meetings/override',
+    'hr:advances/list', 'hr:advances/create', 'hr:advances/edit', 'hr:advances/approve',
+    'hr:adjustments/list', 'hr:adjustments/create', 'hr:adjustments/edit', 'hr:adjustments/approve',
+    'hr:payroll/view', 'hr:payroll/prepare', 'hr:payroll/export',
+    'hr:targets/view', 'hr:targets/manage',
+    'hr:company_lists/view', 'hr:company_lists/manage',
+    'hr:self_service/view',
+    'module:reports', 'reports:hub/view', 'reports:hub/export',
+    'module:notifications', 'notifications:notifications/view',
+]
+
+
+def _provision_canonical_roles(perm_map, *, apps=None, schema_editor=None, deactivate_non_canonical=True, role_keys=None):
     """
-    Provisions or synchronizes the 5 canonical roles and their default module scopes.
+    Provisions or synchronizes the canonical roles and their default module scopes.
     When `apps` is passed (from historical migrations), uses ONLY historical
     `apps.get_model()` models and filters attributes against each historical model's
     concrete fields — guaranteeing future migrations on `accounts.Role` never break
@@ -278,10 +346,33 @@ def _provision_canonical_roles(perm_map, *, apps=None, schema_editor=None, deact
             },
             [perm_map[c] for c in _REP_CODENAMES if c in perm_map],
         ),
+        (
+            'warehouse_keeper',
+            {
+                'display_name': 'أمين مخزن',
+                'description': 'إدارة أرصدة المخازن والتشغيلات وأذونات الصرف والإضافة والتحويلات واستلام وتسليم الطلبات دون صلاحيات مالية أو خزينة.',
+                'is_system': True,
+                'is_active': True,
+            },
+            [perm_map[c] for c in _WAREHOUSE_KEEPER_CODENAMES if c in perm_map],
+        ),
+        (
+            'hr_specialist',
+            {
+                'display_name': 'أخصائي موارد بشرية',
+                'description': 'إدارة شؤون الموظفين والحضور والانصراف والإجازات والجزاءات وإعداد مسودات الرواتب دون صلاحيات صرف مالي أو تجاري.',
+                'is_system': True,
+                'is_active': True,
+            },
+            [perm_map[c] for c in _HR_SPECIALIST_CODENAMES if c in perm_map],
+        ),
     ]
 
+    selected_keys = tuple(role_keys) if role_keys is not None else _CANONICAL_ROLE_KEYS
     super_admin = None
     for role_name, raw_attrs, perm_objs in role_specs:
+        if role_name not in selected_keys:
+            continue
         safe_attrs = _filter_fields_for_model(RoleModel, raw_attrs)
         role_obj, _ = role_mgr.get_or_create(name=role_name, defaults=safe_attrs)
         for k, v in safe_attrs.items():
@@ -358,11 +449,15 @@ def bootstrap_permissions_for_migration(apps=None, schema_editor=None):
 
     perm_mgr.filter(codename='activities:visits/evidence').delete()
     if not role_mgr.exists():
+        # Historical accounts.0005/0011 provision the original 5 roles;
+        # `warehouse_keeper` and `hr_specialist` are provisioned cleanly at
+        # `accounts.0030` after `RoleModuleScope` and `RoleNotificationRule` exist.
         _provision_canonical_roles(
             perm_map,
             apps=apps,
             schema_editor=schema_editor,
             deactivate_non_canonical=False,
+            role_keys=('superadmin', 'manager', 'accountant', 'rep', 'medical_rep'),
         )
     return perm_map
 
@@ -442,15 +537,17 @@ class Command(BaseCommand):
 
     def setup_standard_roles(self, perm_map):
         """
-        Configures exactly the five canonical supported enterprise roles:
+        Configures the seven canonical supported enterprise roles:
         1. superadmin
         2. manager
         3. accountant
         4. rep
         5. medical_rep
+        6. warehouse_keeper
+        7. hr_specialist
         """
         _provision_canonical_roles(perm_map, apps=None, schema_editor=None, deactivate_non_canonical=True)
-        self.stdout.write(self.style.SUCCESS("Canonical 5 enterprise roles configured and synchronized successfully."))
+        self.stdout.write(self.style.SUCCESS("Canonical 7 enterprise roles configured and synchronized successfully."))
 
     def sync_standard_scopes(self):
         from django.db import connection

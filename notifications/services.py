@@ -894,14 +894,19 @@ class NotificationService:
             is_super = bool(role.is_super or r_name == 'superadmin')
             for ev in NOTIFICATION_EVENTS_CATALOG:
                 default_roles = [x.lower() for x in ev.get('default_roles', [])]
-                enabled = is_super or (r_name in default_roles)
+                enabled = (
+                    is_super
+                    or (r_name in default_roles)
+                    or (r_name == 'warehouse_keeper' and ev.get('module') == 'inventory')
+                    or (r_name == 'hr_specialist' and ev.get('module') == 'hr')
+                )
                 mode = ev.get('default_delivery_mode', 'all_in_scope')
                 if is_super and mode == 'record_owner_only':
                     mode = 'all_in_scope'
                 defaults = {
                     'is_enabled': enabled,
                     'delivery_mode': mode,
-                    'same_area_only': not is_super and r_name != 'accountant',
+                    'same_area_only': not is_super and r_name not in ('accountant', 'warehouse_keeper', 'hr_specialist'),
                     'include_record_owner': mode == 'record_owner_only',
                     'include_actor': False,
                 }

@@ -412,11 +412,13 @@ class Command(BaseCommand):
             obj, _ = JobTitle.objects.get_or_create(title=name, defaults={'is_active': True})
             job_titles.append(obj)
 
-        # 4. 12 Fictional Users (4 Roles) & 12 Linked Employees
+        # 4. 12 Fictional Users (6 Roles) & 12 Linked Employees
         sa_role = Role.objects.get(name='superadmin')
         mgr_role = Role.objects.filter(name='manager').first() or sa_role
         acc_role = Role.objects.filter(name='accountant').first() or sa_role
         rep_role = Role.objects.filter(name__in=('rep', 'medical_rep')).first() or sa_role
+        wh_role = Role.objects.filter(name='warehouse_keeper').first() or acc_role
+        hr_role = Role.objects.filter(name='hr_specialist').first() or mgr_role
 
         admin_user = User.objects.get(username='admin@demo.local')
         admin_user.name = 'أحمد المنصور'
@@ -435,8 +437,8 @@ class Command(BaseCommand):
             ('rep3@demo.local', 'مصطفى', 'نبيل', rep_role, [bricks[3], bricks[4]], depts[0], job_titles[4], branches[0], Decimal('9200.00'), '01000001008'),
             ('rep4@demo.local', 'مريم', 'شريف', rep_role, [bricks[5]], depts[0], job_titles[4], branches[2], Decimal('9000.00'), '01000001009'),
             ('rep5@demo.local', 'حسام', 'الدين', rep_role, [bricks[6], bricks[7], bricks[8]], depts[0], job_titles[4], branches[1], Decimal('9800.00'), '01000001010'),
-            ('warehouse@demo.local', 'إبراهيم', 'فتحي', acc_role, govs, depts[3], job_titles[6], branches[0], Decimal('11000.00'), '01000001011'),
-            ('hr@demo.local', 'دينا', 'يوسف', mgr_role, govs, depts[4], job_titles[7], branches[0], Decimal('13000.00'), '01000001012'),
+            ('warehouse@demo.local', 'إبراهيم', 'فتحي', wh_role, govs, depts[3], job_titles[6], branches[0], Decimal('11000.00'), '01000001011'),
+            ('hr@demo.local', 'دينا', 'يوسف', hr_role, govs, depts[4], job_titles[7], branches[0], Decimal('13000.00'), '01000001012'),
         ]
 
         users_by_email = {'admin@demo.local': admin_user}
@@ -801,6 +803,7 @@ class Command(BaseCommand):
                 approved_by=admin_user if st_val != 'pending' else None,
             )
             PurchaseOrderItem.objects.create(order=po, product=prod_a, quantity=qty, unit_price=prod_a.default_purchase_cost)
+            po.recalculate_totals()
             if st_val in ('picked', 'settled'):
                 va = VendorAccount.get_or_create_for_supplier(sup)
                 va.current_balance += total_val
@@ -835,6 +838,7 @@ class Command(BaseCommand):
                 return_order=pr, original_item=orig_it, product=orig_it.product,
                 quantity=Decimal('2.00'), unit_price=orig_it.unit_price, total_price=ret_val,
             )
+            pr.recalculate_totals()
 
         for vp_i in range(10):
             po = pos[vp_i]
@@ -898,6 +902,7 @@ class Command(BaseCommand):
                 approved_by=users_by_email['manager@demo.local'] if st in ('delivered', 'invoiced') else None,
             )
             SalesOrderItem.objects.create(order=so, product=prod, quantity=qty, unit_price=prod.retail_price)
+            so.recalculate_totals()
             if st in ('delivered', 'invoiced'):
                 ca = CustomerAccount.get_or_create_for_customer(cust)
                 ca.current_balance += line_total
@@ -950,6 +955,7 @@ class Command(BaseCommand):
                 order=sr, original_item=orig_it, product=orig_it.product,
                 condition=cond, quantity=Decimal('1.00'), unit_price=orig_it.unit_price,
             )
+            sr.recalculate_totals()
 
         for col_i in range(42):
             so = sos[col_i]
@@ -1290,6 +1296,7 @@ class Command(BaseCommand):
                 },
             )
             if created:
+                from hr.payroll_service import PayrollService
                 for emp in employees:
                     gross = emp.basic_salary + emp.default_allowances
                     net = gross - Decimal('400.00')
@@ -1298,6 +1305,7 @@ class Command(BaseCommand):
                         employee=emp,
                         basic_salary=emp.basic_salary,
                         allowances=emp.default_allowances,
+                        fixed_allowances_amount=emp.default_allowances,
                         gross_earnings=gross,
                         insurance_deduction=Decimal('400.00'),
                         total_deductions=Decimal('400.00'),
@@ -1305,6 +1313,7 @@ class Command(BaseCommand):
                         paid_amount=net if pr_status == 'paid' else Decimal('0.00'),
                         payment_status='paid' if pr_status == 'paid' else 'unpaid',
                     )
+                PayrollService._refresh_run_totals(prun)
 
         # 2 Sales Target Rules + Incentive Award
         rule1, _ = RoleSalesTargetRule.objects.get_or_create(

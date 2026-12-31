@@ -321,7 +321,7 @@ def warehouses_list(request):
     }
 
     from accounts.scope_service import ScopeResolutionService
-    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates')
+    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', context_module='inventory')
     assignee_options = [{'value': str(u.id), 'label': u.get_full_name() or u.username} for u in assignees]
     selected_assigned_str = [str(x) for x in selected_assigned_user_ids]
     selected_assigned_items = [o for o in assignee_options if o['value'] in selected_assigned_str]
@@ -433,7 +433,7 @@ def warehouse_create(request):
         except Exception as e:
             messages.error(request, f"حدث خطأ أثناء حفظ المخزن: {e}")
 
-    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates')
+    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', context_module='inventory')
     assignees = get_visible_assignees_queryset(request.user, 'inventory')
     return render(request, 'inventory/warehouse_form.html', {
         'is_create': True,
@@ -462,7 +462,7 @@ def warehouse_edit(request, pk):
         except Exception as e:
             messages.error(request, f"حدث خطأ أثناء تحديث بيانات المخزن: {e}")
 
-    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates')
+    areas = ScopeResolutionService.get_scoped_choices(request.user, 'governorates', context_module='inventory')
     assignees = get_visible_assignees_queryset(request.user, 'inventory')
     return render(request, 'inventory/warehouse_form.html', {
         'is_create': False,
@@ -660,7 +660,7 @@ def inventory_memo_create(request):
         if not can_user_perform_stock_out(request.user):
             return render_forbidden_response(request, "غير مصرح لك بإنشاء إذن صرف مخزني.")
 
-    scoped_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse').order_by('name')
+    scoped_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse', scope_type='manage').order_by('name')
     products = Product.objects.filter(is_active=True).order_by('name')
 
     from master_data.models import CompanyProfile
@@ -1227,7 +1227,7 @@ def product_transfer_create(request):
     # Resolve default destination warehouse for representative
     user_rep_wh = get_representative_warehouse(request.user) if is_representative(request.user) else None
 
-    dest_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse')
+    dest_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse', scope_type='manage')
     dest_main_area = user_rep_wh.main_area if user_rep_wh else None
 
     # Available source warehouses (reps may request from Main or non-rep regional hubs in their main area, never peer rep custody warehouses)
@@ -1240,7 +1240,7 @@ def product_transfer_create(request):
             )
         ]
     else:
-        source_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse')
+        source_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse', scope_type='manage')
 
     products = Product.objects.filter(is_active=True).order_by('name')
 
@@ -1361,7 +1361,7 @@ def product_transfer_edit(request, pk):
     if is_representative(request.user) and not is_super_req:
         user_rep_wh = get_representative_warehouse(request.user)
 
-    dest_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse')
+    dest_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse', scope_type='manage')
     if user_rep_wh:
         dest_main_area = user_rep_wh.main_area
         all_active_whs = Warehouse.objects.filter(is_active=True, is_rep_warehouse=False).select_related('assigned_user', 'area', 'area__parent')
@@ -1372,7 +1372,7 @@ def product_transfer_edit(request, pk):
             )
         ]
     else:
-        source_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse')
+        source_warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse', scope_type='manage')
 
     products = Product.objects.filter(is_active=True).order_by('name')
 

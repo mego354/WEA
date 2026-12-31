@@ -2,7 +2,7 @@ import io
 import re
 from decimal import Decimal
 
-from django.db.models import Sum
+from django.db.models import Q, Sum
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
@@ -329,6 +329,7 @@ def generate_account_statement_pdf(
 
         period_txs = list(
             base_qs.filter(transaction_date__gte=start_date, transaction_date__lte=end_date)
+            .select_related("sales_order", "sales_return_order")
             .order_by("transaction_date", "id")
         )
 
@@ -338,36 +339,51 @@ def generate_account_statement_pdf(
         total_credit = Decimal("0.00")
         enriched = []
         cat_map = {
-            "orders": "sales",
-            "returns": "sales_return",
-            "payments": "collection",
+            "orders": ("sales",),
+            "returns": ("sales_return",),
+            "payments": ("collection",),
+            "adjustments": ("adjustment", "settlement"),
         }
-        target_reason = cat_map.get(category)
+        target_reasons = cat_map.get(category)
 
         for tx in period_txs:
             running = running + (tx.debit or Decimal("0.00")) - (tx.credit or Decimal("0.00"))
             total_debit += tx.debit or Decimal("0.00")
             total_credit += tx.credit or Decimal("0.00")
-            if target_reason is None or tx.reason == target_reason:
+            if target_reasons is None or tx.reason in target_reasons:
                 enriched.append((tx, running))
         closing_balance = running
 
         # Batch prefetch linked SalesOrder / SalesReturnOrder line items if requested
         items_by_ref = {}
+        items_by_so_id = {}
+        items_by_sret_id = {}
         if include_line_details and enriched:
+            so_ids = set()
+            sret_ids = set()
             order_nums = set()
             ret_nums = set()
             for tx, _ in enriched:
+                if getattr(tx, "sales_order_id", None):
+                    so_ids.add(tx.sales_order_id)
+                if getattr(tx, "sales_return_order_id", None):
+                    sret_ids.add(tx.sales_return_order_id)
                 for m in re.findall(r"SO-[A-Za-z0-9-]+", tx.description or ""):
                     order_nums.add(m)
-                for m in re.findall(r"SRO-[A-Za-z0-9-]+", tx.description or ""):
+                for m in re.findall(r"(?:SRET|SRO)-[A-Za-z0-9-]+", tx.description or ""):
                     ret_nums.add(m)
-            if order_nums:
-                for o in SalesOrder.objects.filter(customer=contact, order_number__in=order_nums).prefetch_related("items__product"):
-                    items_by_ref[o.order_number] = list(o.items.all())
-            if ret_nums:
-                for r in SalesReturnOrder.objects.filter(customer=contact, order_number__in=ret_nums).prefetch_related("items__product"):
-                    items_by_ref[r.order_number] = list(r.items.all())
+            if so_ids or order_nums:
+                so_q = Q(id__in=so_ids) | Q(order_number__in=order_nums)
+                for o in SalesOrder.objects.filter(customer=contact).filter(so_q).prefetch_related("items__product"):
+                    it_list = list(o.items.all())
+                    items_by_so_id[o.id] = it_list
+                    items_by_ref[o.order_number] = it_list
+            if sret_ids or ret_nums:
+                sret_q = Q(id__in=sret_ids) | Q(order_number__in=ret_nums)
+                for r in SalesReturnOrder.objects.filter(customer=contact).filter(sret_q).prefetch_related("items__product"):
+                    it_list = list(r.items.all())
+                    items_by_sret_id[r.id] = it_list
+                    items_by_ref[r.order_number] = it_list
 
     elif party_type == "vendor":
         from purchases.models import PurchaseOrder
@@ -489,10 +505,15 @@ def generate_account_statement_pdf(
             if party_type == "vendor" and getattr(tx, "purchase_order_id", None):
                 matched_items = items_by_ref.get(tx.purchase_order_id, [])
             elif party_type == "customer":
-                for ref_key, ref_items in items_by_ref.items():
-                    if ref_key in (tx.description or ""):
-                        matched_items = ref_items
-                        break
+                if getattr(tx, "sales_return_order_id", None) and tx.sales_return_order_id in items_by_sret_id:
+                    matched_items = items_by_sret_id[tx.sales_return_order_id]
+                elif getattr(tx, "sales_order_id", None) and tx.sales_order_id in items_by_so_id:
+                    matched_items = items_by_so_id[tx.sales_order_id]
+                else:
+                    for ref_key, ref_items in items_by_ref.items():
+                        if ref_key in (tx.description or ""):
+                            matched_items = ref_items
+                            break
             if matched_items:
                 sub_lines = [
                     f"• {it.product.name} ({fmt_qty(it.quantity)} × {fmt_money(it.unit_price)})"

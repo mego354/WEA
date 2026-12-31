@@ -267,7 +267,7 @@
                     <div class="py-2.5 space-y-0.5">
                         <div class="flex items-center justify-between">
                             <span class="font-bold text-slate-800">{{ log.get_action_type_display|default:log.action_type }}</span>
-                            <span class="text-[10px] text-slate-400 font-mono">{{ log.created_at|date:"m/d H:i" }}</span>
+                            <span class="text-[10px] text-slate-400 font-mono">{{ log.created_at|date:"d/m/Y H:i" }}</span>
                         </div>
                         <p class="text-[11px] text-slate-500 truncate">{{ log.description }}</p>
                     </div>

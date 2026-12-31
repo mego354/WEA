@@ -156,6 +156,15 @@ class PurchaseOrder(models.Model):
         ])
 
     @property
+    def effective_items_quantity(self):
+        """Authoritative piece count with live fallback when cached items_quantity is 0."""
+        if self.items_quantity and self.items_quantity > Decimal('0.00'):
+            return self.items_quantity
+        if hasattr(self, '_prefetched_objects_cache') and 'items' in self._prefetched_objects_cache:
+            return sum((it.quantity for it in self.items.all()), Decimal('0.00'))
+        return self.items.aggregate(q=models.Sum('quantity'))['q'] or Decimal('0.00')
+
+    @property
     def status_label_en(self):
         labels = {
             'pending': 'Pending',
@@ -630,6 +639,15 @@ class PurchaseReturnOrder(models.Model):
         self.tax_amount = items_tax
         self.grand_total = after_all_disc + self.tax_amount
         self.save(update_fields=['items_count', 'items_quantity', 'subtotal', 'discount_total', 'tax_amount', 'grand_total'])
+
+    @property
+    def effective_items_quantity(self):
+        """Authoritative returned piece count with live fallback when cached items_quantity is 0."""
+        if self.items_quantity and self.items_quantity > Decimal('0.00'):
+            return self.items_quantity
+        if hasattr(self, '_prefetched_objects_cache') and 'items' in self._prefetched_objects_cache:
+            return sum((it.quantity for it in self.items.all()), Decimal('0.00'))
+        return self.items.aggregate(q=models.Sum('quantity'))['q'] or Decimal('0.00')
 
     @property
     def status_label_en(self):

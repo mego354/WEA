@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n %}
 
 {% block title %}تسجيل سند تحصيل نقدية{% endblock %}
 
@@ -70,10 +71,11 @@
                     {% for o in orders %}
                     <option value="{{ o.id }}"
                             data-customer="{{ o.customer_id }}"
+                            data-outstanding="{{ o.outstanding_balance|floatformat:2|unlocalize }}"
                             data-due="{{ o.due_date|date:'Y-m-d'|default:'' }}"
                             data-payment-status="{{ o.payment_status }}"
                             {% if selected_order_id == o.id %}selected{% endif %}>
-                        أمر بيع {{ o.order_number }} - الإجمالي: {{ o.grand_total|floatformat:2 }} {{ currency_symbol }}{% if o.due_date %} (استحقاق: {{ o.due_date|date:'Y-m-d' }}){% endif %}
+                        أمر بيع {{ o.order_number }} — المتبقي: {{ o.outstanding_balance|num }} {{ currency_symbol }} (الإجمالي: {{ o.grand_total|num }} {{ currency_symbol }}){% if o.due_date %} • استحقاق: {{ o.due_date|date:'d/m/Y' }}{% endif %}
                     </option>
                     {% endfor %}
                 </select>

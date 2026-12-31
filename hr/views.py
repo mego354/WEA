@@ -254,20 +254,21 @@ def employees_export(request):
             row.extend([float(emp.basic_salary), float(emp.default_allowances)])
         rows.append(row)
     from accounts.services import AuditLogService
+    from master_data.formatting import get_export_prefix
+    export_prefix = get_export_prefix()
     AuditLogService.log(
         action_type='REPORT_EXPORTED',
         module='hr',
         actor=request.user,
-        record_name='WEA_Employees',
+        record_name=f'{export_prefix}_Employees',
         new_values={'row_count': len(rows)},
         description=f"تصدير دليل الموظفين ({len(rows)} سجل)",
         request=request,
     )
-    from master_data.formatting import get_export_prefix
     return _export_excel_rows(
         headers=headers,
         rows=rows,
-        filename=f"{get_export_prefix()}_Employees_{timezone.localdate()}",
+        filename=f"{export_prefix}_Employees_{timezone.localdate()}",
         title="دليل الموظفين",
         user=request.user,
     )
@@ -1621,20 +1622,21 @@ def leaves_export(request):
         ]
         for lr in qs
     ]
+    from master_data.formatting import get_export_prefix
+    export_prefix = get_export_prefix()
     AuditLogService.log(
         action_type='REPORT_EXPORTED',
         module='hr',
         actor=request.user,
-        record_name='WEA_Leaves',
+        record_name=f'{export_prefix}_Leaves',
         new_values={'row_count': len(rows)},
         description=f"تصدير سجل الإجازات ({len(rows)} سجل)",
         request=request,
     )
-    from master_data.formatting import get_export_prefix
     return _export_excel_rows(
         headers=headers,
         rows=rows,
-        filename=f"{get_export_prefix()}_Leaves_{timezone.localdate()}",
+        filename=f"{export_prefix}_Leaves_{timezone.localdate()}",
         title="سجل طلبات الإجازات",
         user=request.user,
     )
@@ -2472,19 +2474,20 @@ def attendance_export(request):
             row.extend([ci_coords, co_coords, a.get_gps_integrity_status_display()])
         rows.append(row)
     from accounts.services import AuditLogService
+    from master_data.formatting import get_export_prefix
+    export_prefix = get_export_prefix()
     AuditLogService.log(
         action_type='REPORT_EXPORTED',
         module='hr',
         actor=request.user,
-        record_name='WEA_Attendance',
+        record_name=f'{export_prefix}_Attendance',
         new_values={'row_count': len(rows)},
         description=f"تصدير سجل الحضور والانصراف ({len(rows)} سجل)",
         request=request,
     )
-    from master_data.formatting import get_export_prefix
     return _export_excel_rows(
         headers=headers, rows=rows,
-        filename=f"{get_export_prefix()}_Attendance_{timezone.localdate()}",
+        filename=f"{export_prefix}_Attendance_{timezone.localdate()}",
         title="سجل الحضور والانصراف",
         user=request.user,
     )
@@ -3236,13 +3239,9 @@ def payroll_list(request):
 
     active_filters = build_active_filters(search=search, extra_chips=extra_chips)
     paginator, page_obj = paginate_queryset(request, qs, default_per_page=20)
-    # Scope displayed totals to user's visible PayrollEntry rows when not viewing company-wide
-    is_full_hr_view = bool(
-        getattr(request.user, 'is_superuser', False)
-        or getattr(request.user, 'is_super_admin', False)
-        or ScopeResolutionService.get_user_scope(request.user, 'hr', 'view') == 'all'
-    )
-    if not is_full_hr_view and page_obj.object_list:
+    # Always compute authoritative live run totals from visible PayrollEntry rows in 1 grouped query
+    # so draft/seeded runs never show stale 0.00 KPI totals.
+    if page_obj.object_list:
         from django.db.models import Sum
         page_run_ids = [r.pk for r in page_obj.object_list]
         scoped_sums = (
@@ -3424,23 +3423,17 @@ def payroll_detail(request, pk):
         run.entries.select_related('employee', 'employee__job_title', 'custody_vault', 'branch_snapshot', 'role_snapshot'),
         request.user, 'payrollentry', 'view'
     )
-    is_full_hr_view = bool(
-        getattr(request.user, 'is_superuser', False)
-        or getattr(request.user, 'is_super_admin', False)
-        or ScopeResolutionService.get_user_scope(request.user, 'hr', 'view') == 'all'
+    from django.db.models import Sum
+    agg = entries.aggregate(
+        s_gross=Sum('gross_earnings'),
+        s_ded=Sum('total_deductions'),
+        s_net=Sum('net_salary'),
+        s_paid=Sum('paid_amount'),
     )
-    if not is_full_hr_view:
-        from django.db.models import Sum
-        agg = entries.aggregate(
-            s_gross=Sum('gross_earnings'),
-            s_ded=Sum('total_deductions'),
-            s_net=Sum('net_salary'),
-            s_paid=Sum('paid_amount'),
-        )
-        run.total_gross = agg['s_gross'] or Decimal('0.00')
-        run.total_deductions = agg['s_ded'] or Decimal('0.00')
-        run.total_net = agg['s_net'] or Decimal('0.00')
-        run.total_paid = agg['s_paid'] or Decimal('0.00')
+    run.total_gross = agg['s_gross'] or Decimal('0.00')
+    run.total_deductions = agg['s_ded'] or Decimal('0.00')
+    run.total_net = agg['s_net'] or Decimal('0.00')
+    run.total_paid = agg['s_paid'] or Decimal('0.00')
     vaults = ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
     can_manage_run = can_user_access_object(request.user, run, 'manage')
     can_prepare_run = run.status == 'draft' and can_manage_run and has_perm_or_admin(request.user, 'hr:payroll/prepare')

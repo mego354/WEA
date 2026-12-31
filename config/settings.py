@@ -249,6 +249,8 @@ LANGUAGE_CODE = os.getenv('LANGUAGE_CODE', 'ar').strip() or 'ar'
 TIME_ZONE = os.getenv('TIME_ZONE', 'Africa/Cairo').strip() or 'Africa/Cairo'
 USE_I18N = True
 USE_TZ = True
+FORMAT_MODULE_PATH = ['config.formats']
+USE_THOUSAND_SEPARATOR = False
 
 # Static & Media
 STATIC_URL = '/static/'

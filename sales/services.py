@@ -2305,6 +2305,7 @@ class CollectionService:
         # Customer ledger credit
         CustomerTransaction.objects.create(
             account=account,
+            sales_order=sales_order,
             transaction_type='credit',
             reason='collection',
             transaction_date=actual_date,
@@ -2924,6 +2925,18 @@ class SalesReturnOrderService:
                     lk = (oi.product_id, (oi.batch_number or '').strip() or 'DEFAULT')
                     old_lot_qty[lk] = old_lot_qty.get(lk, Decimal('0.00')) + oi.quantity
 
+        # Also capture FEFO parent-restored lots recorded on the existing inward memo
+        # when original return items omitted explicit batch_number/expiry_date.
+        if was_stocked and return_order.memo_id:
+            explicit_old_batched_pids = {
+                oi.product_id for oi in old_items if oi.condition == 'resalable' and (oi.batch_number or oi.expiry_date)
+            }
+            for mi in return_order.memo.items.filter(batch_number__gt=''):
+                if mi.product_id in explicit_old_batched_pids:
+                    continue
+                lk = (mi.product_id, mi.batch_number.strip())
+                old_lot_qty[lk] = old_lot_qty.get(lk, Decimal('0.00')) + mi.quantity
+
         # Validate returnable quantities (linked vs standalone)
         normalized_items = []
         new_resalable_by_prod = {}
@@ -3080,19 +3093,55 @@ class SalesReturnOrderService:
                         lot.quantity = max(Decimal('0.00'), lot.quantity + ldelta)
                         lot.save(update_fields=['quantity'])
 
+            from inventory.services import InventoryLotService
+            parent_memo = getattr(parent_order, 'memo', None) if parent_order else None
+            restored_slices_by_item = {}
+            for itm in return_order.items.select_related('product'):
+                if itm.condition == 'resalable' and not (itm.batch_number or itm.expiry_date) and parent_memo is not None:
+                    st = stocks_map.get((new_wh.id, itm.product_id))
+                    if st is not None:
+                        slices = InventoryLotService.restore_lots_from_parent_memo(
+                            st, parent_memo, itm.product_id, itm.quantity
+                        )
+                        if slices:
+                            restored_slices_by_item[itm.id] = slices
+
             if return_order.memo:
                 return_order.memo.warehouse = new_wh
                 return_order.memo.save(update_fields=['warehouse'])
                 return_order.memo.items.all().delete()
                 for itm in return_order.items.select_related('product'):
-                    InventoryMemoItem.objects.create(
-                        memo=return_order.memo,
-                        product=itm.product,
-                        quantity=itm.quantity,
-                        unit_cost=itm.product.default_purchase_cost,
-                        batch_number=itm.batch_number or '',
-                        expiry_date=itm.expiry_date,
-                    )
+                    slices = restored_slices_by_item.get(itm.id)
+                    if slices:
+                        restored_qty = sum((s['quantity'] for s in slices), Decimal('0.00'))
+                        for sl in slices:
+                            InventoryMemoItem.objects.create(
+                                memo=return_order.memo,
+                                product=itm.product,
+                                quantity=sl['quantity'],
+                                unit_cost=itm.product.default_purchase_cost,
+                                batch_number=sl['batch_number'],
+                                expiry_date=sl['expiry_date'],
+                            )
+                        rem_unbatched = (itm.quantity - restored_qty).quantize(Decimal('0.01'))
+                        if rem_unbatched > Decimal('0.00'):
+                            InventoryMemoItem.objects.create(
+                                memo=return_order.memo,
+                                product=itm.product,
+                                quantity=rem_unbatched,
+                                unit_cost=itm.product.default_purchase_cost,
+                                batch_number='',
+                                expiry_date=None,
+                            )
+                    else:
+                        InventoryMemoItem.objects.create(
+                            memo=return_order.memo,
+                            product=itm.product,
+                            quantity=itm.quantity,
+                            unit_cost=itm.product.default_purchase_cost,
+                            batch_number=itm.batch_number or '',
+                            expiry_date=itm.expiry_date,
+                        )
 
         # Apply net customer ledger delta (return credit reduces balance, so balance_delta = old_total - new_total)
         if was_settled:
@@ -3215,6 +3264,27 @@ class SalesReturnOrderService:
                     if lot:
                         lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
                         lot.save(update_fields=['quantity'])
+
+            # Also reverse any FEFO parent-restored lots recorded on the linked inward memo
+            # when return items omitted explicit batch_number/expiry_date.
+            if return_order.memo_id:
+                explicit_batched_pids = {
+                    it.product_id for it in resalable_items if (it.batch_number or it.expiry_date)
+                }
+                for mi in return_order.memo.items.filter(batch_number__gt='').select_related('product'):
+                    if mi.product_id in explicit_batched_pids:
+                        continue
+                    stock = InventoryStock.objects.select_for_update().filter(
+                        warehouse=return_order.target_warehouse,
+                        product_id=mi.product_id,
+                    ).first()
+                    if stock:
+                        lot = InventoryLot.objects.select_for_update().filter(
+                            stock=stock, batch_number=mi.batch_number
+                        ).first()
+                        if lot:
+                            lot.quantity = max(Decimal('0.00'), lot.quantity - mi.quantity)
+                            lot.save(update_fields=['quantity'])
 
         account_to_sync = None
         if was_settled:

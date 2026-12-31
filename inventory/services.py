@@ -1133,6 +1133,19 @@ class ProductTransferService:
             request=request,
         )
 
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='inventory.transfer_executed',
+                target_obj=transfer_request,
+                actor=requesting_user,
+                title=f"تنفيذ تحويل مخزني ({transfer_request.reference_number})",
+                body=f"تم نقل {len(resolved_items)} صنف من {source_warehouse.name} إلى {destination_warehouse.name}.",
+                dedupe_key=f"inventory.transfer_executed:{transfer_request.pk}",
+            )
+        except Exception:
+            pass
+
         return transfer_request
 
     @classmethod
@@ -1420,6 +1433,19 @@ class ProductTransferService:
             request=request,
         )
 
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='inventory.transfer_approved',
+                target_obj=transfer_request,
+                actor=user,
+                title=f"اعتماد طلب تحويل مخزني ({transfer_request.reference_number})",
+                body=f"تم اعتماد طلب التحويل من {transfer_request.source_warehouse.name} إلى {transfer_request.destination_warehouse.name}.",
+                dedupe_key=f"inventory.transfer_approved:{transfer_request.pk}",
+            )
+        except Exception:
+            pass
+
         return transfer_request
 
     @classmethod
@@ -1456,6 +1482,19 @@ class ProductTransferService:
             details={'reason': clean_reason},
             request=request,
         )
+
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='inventory.transfer_rejected',
+                target_obj=transfer_request,
+                actor=user,
+                title=f"رفض طلب تحويل مخزني ({transfer_request.reference_number})",
+                body=f"تم رفض طلب التحويل {transfer_request.reference_number}: {clean_reason}",
+                dedupe_key=f"inventory.transfer_rejected:{transfer_request.pk}",
+            )
+        except Exception:
+            pass
 
         return transfer_request
 
@@ -1698,6 +1737,19 @@ class ProductTransferService:
             },
             request=request,
         )
+
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='inventory.transfer_executed',
+                target_obj=transfer_request,
+                actor=user,
+                title=f"تنفيذ تحويل مخزني ({transfer_request.reference_number})",
+                body=f"تم نقل {len(items)} صنف من {transfer_request.source_warehouse.name} إلى {transfer_request.destination_warehouse.name}.",
+                dedupe_key=f"inventory.transfer_executed:{transfer_request.pk}",
+            )
+        except Exception:
+            pass
 
         return transfer_request
 

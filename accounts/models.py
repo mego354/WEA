@@ -17,12 +17,14 @@ class RoleTag(models.Model):
 
 
 class Role(models.Model):
-    # The 5 Canonical Supported Business Roles
+    # The 7 Canonical Supported Business Roles
     ROLE_SUPERADMIN = 'superadmin'
     ROLE_MANAGER = 'manager'
     ROLE_ACCOUNTANT = 'accountant'
     ROLE_REP = 'rep'
     ROLE_MEDICAL_REP = 'medical_rep'
+    ROLE_WAREHOUSE_KEEPER = 'warehouse_keeper'
+    ROLE_HR_SPECIALIST = 'hr_specialist'
 
     CANONICAL_ROLE_KEYS = [
         ROLE_SUPERADMIN,
@@ -30,6 +32,8 @@ class Role(models.Model):
         ROLE_ACCOUNTANT,
         ROLE_REP,
         ROLE_MEDICAL_REP,
+        ROLE_WAREHOUSE_KEEPER,
+        ROLE_HR_SPECIALIST,
     ]
 
     CANONICAL_ROLES = [
@@ -38,6 +42,8 @@ class Role(models.Model):
         (ROLE_ACCOUNTANT, 'محاسب'),
         (ROLE_REP, 'مندوب مبيعات'),
         (ROLE_MEDICAL_REP, 'مندوب دعاية طبية'),
+        (ROLE_WAREHOUSE_KEEPER, 'أمين مخزن'),
+        (ROLE_HR_SPECIALIST, 'أخصائي موارد بشرية'),
     ]
 
     name = models.CharField(max_length=100, unique=True, verbose_name="اسم الدور البرمجي")

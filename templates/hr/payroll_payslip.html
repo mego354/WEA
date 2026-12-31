@@ -28,9 +28,9 @@
     <div class="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
       <div class="p-3 rounded-xl bg-emerald-50/40 border border-emerald-100 space-y-1.5">
         <h2 class="font-bold text-emerald-800 border-b border-emerald-200 pb-1">المستحقات</h2>
-        <div class="flex justify-between"><span>الراتب الأساسي (D)</span><span class="font-mono font-bold" dir="ltr">{{ entry.basic_salary|floatformat:2 }} {{ currency_symbol }}</span></div>
+        <div class="flex justify-between"><span>الراتب الأساسي</span><span class="font-mono font-bold" dir="ltr">{{ entry.basic_salary|floatformat:2 }} {{ currency_symbol }}</span></div>
         <div class="flex justify-between">
-          <span>البدلات (E)</span>
+          <span>البدلات</span>
           <span class="font-mono" dir="ltr">{{ entry.allowances|floatformat:2 }} {{ currency_symbol }}</span>
         </div>
         {% if entry.allowance_adjustments_amount > 0 %}
@@ -38,29 +38,29 @@
           <span>— بدلات ثابتة: {{ entry.fixed_allowances_amount|floatformat:2 }} | بدلات إضافية معتمدة: {{ entry.allowance_adjustments_amount|floatformat:2 }}</span>
         </div>
         {% endif %}
-        <div class="flex justify-between"><span>إضافي (F)</span><span class="font-mono" dir="ltr">{{ entry.overtime|floatformat:2 }} {{ currency_symbol }}</span></div>
-        <div class="flex justify-between"><span>حوافز / مكافآت (G)</span><span class="font-mono" dir="ltr">{{ entry.incentives_bonuses|floatformat:2 }} {{ currency_symbol }}</span></div>
+        <div class="flex justify-between"><span>الإضافي</span><span class="font-mono" dir="ltr">{{ entry.overtime|floatformat:2 }} {{ currency_symbol }}</span></div>
+        <div class="flex justify-between"><span>حوافز / مكافآت</span><span class="font-mono" dir="ltr">{{ entry.incentives_bonuses|floatformat:2 }} {{ currency_symbol }}</span></div>
         {% if entry.rewards_amount > 0 or entry.target_incentives_amount > 0 %}
         <div class="flex justify-between text-[11px] text-emerald-700 pr-2">
           <span>— مكافآت: {{ entry.rewards_amount|floatformat:2 }} | حوافز أهداف: {{ entry.target_incentives_amount|floatformat:2 }}</span>
         </div>
         {% endif %}
-        <div class="flex justify-between pt-2 border-t border-emerald-200 font-extrabold text-emerald-900"><span>إجمالي المستحقات (H)</span><span class="font-mono" dir="ltr">{{ entry.gross_earnings|floatformat:2 }} {{ currency_symbol }}</span></div>
+        <div class="flex justify-between pt-2 border-t border-emerald-200 font-extrabold text-emerald-900"><span>إجمالي المستحقات</span><span class="font-mono" dir="ltr">{{ entry.gross_earnings|floatformat:2 }} {{ currency_symbol }}</span></div>
       </div>
 
       <div class="p-3 rounded-xl bg-rose-50/40 border border-rose-100 space-y-1.5">
         <h2 class="font-bold text-rose-800 border-b border-rose-200 pb-1">الاستقطاعات والخصومات</h2>
-        <div class="flex justify-between"><span>خط الموبايل (I)</span><span class="font-mono" dir="ltr">{{ entry.mobile_deduction|floatformat:2 }} {{ currency_symbol }}</span></div>
-        <div class="flex justify-between"><span>التأمين الطبي/الاجتماعي (J)</span><span class="font-mono" dir="ltr">{{ entry.insurance_deduction|floatformat:2 }} {{ currency_symbol }}</span></div>
-        <div class="flex justify-between"><span>خصومات / غياب (K)</span><span class="font-mono" dir="ltr">{{ entry.other_deductions|floatformat:2 }} {{ currency_symbol }}</span></div>
-        <div class="flex justify-between"><span>عهدة تحصيلات (L)</span><span class="font-mono" dir="ltr">{{ entry.collection_custody_deduction|floatformat:2 }} {{ currency_symbol }}</span></div>
-        <div class="flex justify-between"><span>أقساط السلف (M)</span><span class="font-mono" dir="ltr">{{ entry.advance_deduction|floatformat:2 }} {{ currency_symbol }}</span></div>
-        <div class="flex justify-between pt-2 border-t border-rose-200 font-extrabold text-rose-900"><span>إجمالي الخصومات (N)</span><span class="font-mono" dir="ltr">{{ entry.total_deductions|floatformat:2 }} {{ currency_symbol }}</span></div>
+        <div class="flex justify-between"><span>خط الموبايل</span><span class="font-mono" dir="ltr">{{ entry.mobile_deduction|floatformat:2 }} {{ currency_symbol }}</span></div>
+        <div class="flex justify-between"><span>التأمين الطبي/الاجتماعي</span><span class="font-mono" dir="ltr">{{ entry.insurance_deduction|floatformat:2 }} {{ currency_symbol }}</span></div>
+        <div class="flex justify-between"><span>خصومات / غياب</span><span class="font-mono" dir="ltr">{{ entry.other_deductions|floatformat:2 }} {{ currency_symbol }}</span></div>
+        <div class="flex justify-between"><span>عهدة تحصيلات</span><span class="font-mono" dir="ltr">{{ entry.collection_custody_deduction|floatformat:2 }} {{ currency_symbol }}</span></div>
+        <div class="flex justify-between"><span>أقساط السلف</span><span class="font-mono" dir="ltr">{{ entry.advance_deduction|floatformat:2 }} {{ currency_symbol }}</span></div>
+        <div class="flex justify-between pt-2 border-t border-rose-200 font-extrabold text-rose-900"><span>إجمالي الخصومات</span><span class="font-mono" dir="ltr">{{ entry.total_deductions|floatformat:2 }} {{ currency_symbol }}</span></div>
       </div>
     </div>
 
     <div class="p-4 rounded-xl bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3">
-      <div><span class="text-xs text-slate-300 block">صافي الراتب المستحق (O)</span><span class="text-2xl font-extrabold font-mono" dir="ltr">{{ entry.net_salary|floatformat:2 }} {{ currency_symbol }}</span></div>
+      <div><span class="text-xs text-slate-300 block">صافي الراتب المستحق</span><span class="text-2xl font-extrabold font-mono" dir="ltr">{{ entry.net_salary|floatformat:2 }} {{ currency_symbol }}</span></div>
       <div><span class="text-xs text-slate-300 block">المصروف فعلياً</span><span class="text-lg font-bold font-mono text-emerald-400" dir="ltr">{{ entry.paid_amount|floatformat:2 }} {{ currency_symbol }}</span></div>
       <div><span class="text-xs text-slate-300 block">المتبقي للصرف</span><span class="text-lg font-bold font-mono text-amber-300" dir="ltr">{{ entry.remaining_to_pay|floatformat:2 }} {{ currency_symbol }}</span></div>
     </div>
