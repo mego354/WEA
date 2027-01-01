@@ -1,0 +1,2 @@
+# Ensure shell scripts always check out with Unix LF line endings (Linux / Docker / PythonAnywhere)
+*.sh text eol=lf

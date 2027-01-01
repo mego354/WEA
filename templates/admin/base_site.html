@@ -210,6 +210,11 @@
             <span>{{ company.company_name|default:site_header|default:_('بوابة إدارة النظام') }}</span>
         </a>
         <span class="admin-erp-badge">{{ company.short_name|default:company.company_name|default:"ERP" }}</span>
+        {% if demo_mode %}
+        <span class="admin-erp-badge" style="background: rgba(245, 158, 11, 0.25); border-color: rgba(251, 191, 36, 0.65); color: #fef3c7;">
+            نسخة تجريبية • للقراءة فقط
+        </span>
+        {% endif %}
 
         <div class="admin-quick-nav">
             <a href="{% url 'home' %}" title="الانتقال إلى الواجهة الرئيسية للنظام">

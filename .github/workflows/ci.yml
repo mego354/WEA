@@ -2,9 +2,9 @@ name: ERP/CRM Commercial Quality & Database CI
 
 on:
   push:
-    branches: [main, master, "feat/*", "product/*"]
+    branches: [main, master, "feat/*", "product/*", "demo/*"]
   pull_request:
-    branches: [main, master, "product/*"]
+    branches: [main, master, "product/*", "demo/*"]
 
 jobs:
   static-js-and-release-gate:
@@ -175,6 +175,7 @@ jobs:
             master_data.tests_phase2_batch0 \
             master_data.tests_phase2_batch1 \
             master_data.tests_phase2_batch2 \
+            master_data.tests_live_demo_branch \
             --verbosity=2 2>&1 | tee /tmp/mariadb_test.log
           rc=${PIPESTATUS[0]}
           if [ "$rc" -ne 0 ]; then

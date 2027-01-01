@@ -176,7 +176,22 @@ It automatically keeps `.env` and `demo_data/` safe, skips `pip install` unless 
 
 ---
 
-## Live Visitor Experience After Reload
-- **`https://<username>.pythonanywhere.com/`** → Commercial Arabic RTL Landing Page with live EGP pricing, 5-step selector, 16 real screenshots, 4 MP4 videos, and top **1-Click Role Launcher Bar**.
-- **`https://<username>.pythonanywhere.com/login/`** → Full 6-Role **1-Click Demo Login** cards + manual login form (`Demo@2026!`).
-- **Inside the ERP (`/home/`, `/finance/statements/`, `/agenda/`, etc.)** → Compact top **Live Demo Role Switcher Bar** letting prospects jump between SuperAdmin, Area Manager, Accountant, Field Rep GPS, Warehouse, and HR in a single click!
+## Live Visitor Experience & Tier 1 Security Guardrails (`SYS-07`)
+- **`https://<username>.pythonanywhere.com/`** → Commercial Arabic RTL Landing Page with live EGP pricing, 5-step selector, 16 real screenshots, 4 MP4 videos, and top **1-Click Role Launcher Bar** with persistent `نسخة تجريبية` indicator.
+- **`https://<username>.pythonanywhere.com/login/`** → Full 6-Role **1-Click Demo Login** cards (SuperAdmin, Area Manager, Accountant, Field Rep GPS, Warehouse Keeper [`warehouse_keeper`], HR Specialist [`hr_specialist`]) — public credentials are never displayed on `/login/`.
+- **Inside the ERP (`/home/`, `/finance/statements/`, `/agenda/`, etc.)** → Persistent top **Demo Indicator & Role Switcher Bar** (`نسخة تجريبية`, snap-scrolling 6-role switcher, landing link, and CSRF-protected POST logout button). On mobile (`<1024px`), the Quick-Add `+` trigger sits cleanly in the top header bar so it never overlaps dashboard KPI cards.
+- **Shared SQLite & Tier 1 Guardrails (`DemoSafetyMiddleware`):**
+  - The public demo uses a **shared** SQLite database reset daily via `scripts/pa_reset_demo.sh` (**Tier 2 per-visitor database isolation is not implemented**; visitors sharing the same day may see each other's non-destructive operational tests until the daily reset).
+  - When `DEMO_MODE=True`, `DemoSafetyMiddleware` enforces Tier 1 write guardrails independently of `is_superuser=True`:
+    - Blocks `/admin/` mutations (Django Admin remains read-only with a persistent demo badge; `/admin/logout/` remains allowed).
+    - Blocks user deletion, password resets, status toggles, and edits to seeded `@demo.local` / superuser accounts.
+    - Blocks role deletion and edits to the 7 canonical system roles.
+    - Blocks branding (`branding_settings`) and storage (`r2_storage_settings`) mutations.
+    - Blocks database backup creation (`backup_create_now`) and download (`backup_download`) across all HTTP methods.
+    - Enforces a 2 MB demo upload cap (`DEMO_MAX_UPLOAD_SIZE_MB`) and blocks executable/script/archive/database uploads.
+  - Ordinary interactive ERP workflows (sales orders, visits, collections, purchases, inventory transfers, contacts) remain fully testable.
+- **How to test all 6 roles locally (isolated disposable SQLite):**
+  ```bash
+  DJANGO_ENV=demo DEMO_MODE=1 DB_ENGINE=sqlite SQLITE_DB_PATH=/tmp/test_demo.sqlite3 python manage.py reset_live_demo
+  DJANGO_ENV=demo DEMO_MODE=1 DB_ENGINE=sqlite SQLITE_DB_PATH=/tmp/test_demo.sqlite3 python manage.py runserver
+  ```

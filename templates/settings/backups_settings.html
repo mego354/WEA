@@ -18,7 +18,7 @@
                 <p class="text-xs text-slate-500 mt-0.5">إنشاء ومتابعة وتنزيل النسخ الاحتياطية المحلية الموثّقة ببصمة SHA-256</p>
             </div>
         </div>
-        {% if can_create %}
+        {% if can_create and not demo_mode %}
         <div class="erp-hero-actions">
             <form method="post" action="{% url 'backup_create_now' %}">
                 {% csrf_token %}
@@ -30,6 +30,16 @@
         </div>
         {% endif %}
     </div>
+
+    {% if demo_mode %}
+    <div class="bg-slate-100 border border-slate-300 rounded-2xl p-4 flex items-start gap-3 text-xs text-slate-700">
+        <span class="material-symbols-outlined text-brand-600 text-xl shrink-0 mt-0.5">shield_lock</span>
+        <div class="space-y-0.5">
+            <p class="font-bold text-slate-900">حماية النسخة التجريبية (للعرض فقط)</p>
+            <p class="leading-relaxed">إنشاء النسخ الاحتياطية وتنزيل ملفات قاعدة البيانات معطّل ومحمّي في النسخة التجريبية العامة، ومتاح بالكامل عند التركيب على خادم شركتكم.</p>
+        </div>
+    </div>
+    {% endif %}
 
     <!-- Honest Local-Storage Operational Notice -->
     <div class="bg-amber-50 border border-amber-200/90 rounded-2xl p-4 flex items-start gap-3 text-xs text-amber-900">
@@ -86,7 +96,7 @@
                         <th class="py-2.5 px-3 text-center">التاريخ والوقت</th>
                         <th class="py-2.5 px-3 text-center">الحجم</th>
                         <th class="py-2.5 px-3 text-center">التحقق SHA-256</th>
-                        {% if can_download %}<th class="py-2.5 px-4 text-center">تنزيل</th>{% endif %}
+                        {% if can_download and not demo_mode %}<th class="py-2.5 px-4 text-center">تنزيل</th>{% endif %}
                     </tr>
                 </thead>
                 <tbody class="divide-y divide-slate-100">
@@ -109,7 +119,7 @@
                             <span class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 font-bold text-[10px]">بدون بصمة</span>
                             {% endif %}
                         </td>
-                        {% if can_download %}
+                        {% if can_download and not demo_mode %}
                         <td class="py-2.5 px-4 text-center">
                             <a href="{% url 'backup_download' item.filename %}" class="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-brand-50 hover:bg-brand-100 text-brand-700 border border-brand-200 font-bold text-[11px] transition-colors">
                                 <span class="material-symbols-outlined text-sm">download</span>

@@ -44,9 +44,21 @@
   display: none;
 }
 
+.demo-bar-scroll-wrap::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: 24px;
+  pointer-events: none;
+  background: linear-gradient(to right, #f8fafc 20%, rgba(248, 250, 252, 0));
+}
+
 @media print {
   #sidebar,
   #sidebar-overlay,
+  #demo-persistent-bar,
   .quick-add,
   #quick-add-backdrop,
   #quick-add-sheet {

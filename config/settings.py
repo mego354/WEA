@@ -2,7 +2,10 @@ from pathlib import Path
 import logging
 import os
 
+import sys as _sys
+
 BASE_DIR = Path(__file__).resolve().parent.parent
+_IS_TEST_RUN = len(_sys.argv) >= 2 and _sys.argv[1] == 'test'
 
 
 def _load_dotenv_file(env_path: Path) -> None:
@@ -42,7 +45,9 @@ if DJANGO_ENV not in ('local', 'demo', 'production'):
     raise RuntimeError(f"Invalid DJANGO_ENV={DJANGO_ENV!r}. Expected 'local', 'demo', or 'production'.")
 IS_PRODUCTION = DJANGO_ENV == 'production'
 IS_DEMO = DJANGO_ENV == 'demo'
-DEMO_MODE = _env_bool('DEMO_MODE', default=IS_DEMO)
+# Live demo defaults to DEMO_MODE=True; Django test runner defaults to False unless DEMO_MODE=1
+# so the full commercial regression suite runs unblocked while demo tests opt in via @override_settings(DEMO_MODE=True).
+DEMO_MODE = _env_bool('DEMO_MODE', default=(IS_DEMO and not _IS_TEST_RUN))
 
 SECRET_KEY = os.getenv('DJANGO_SECRET_KEY', 'django-insecure-local-dev-change-me-in-production')
 
@@ -122,6 +127,7 @@ MIDDLEWARE = [
     'accounts.middleware.CurrentRequestMiddleware',
     'master_data.middleware.ModuleEntitlementMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'master_data.middleware.DemoSafetyMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
@@ -292,6 +298,7 @@ MEDIA_ROOT = Path(_media_root_raw) if _media_root_raw else _default_media_root
 if not MEDIA_ROOT.is_absolute():
     MEDIA_ROOT = (BASE_DIR / MEDIA_ROOT).resolve()
 MEDIA_MAX_UPLOAD_SIZE_MB = int(os.getenv('MEDIA_MAX_UPLOAD_SIZE_MB', '10'))
+DEMO_MAX_UPLOAD_SIZE_MB = int(os.getenv('DEMO_MAX_UPLOAD_SIZE_MB', '2'))
 NGINX_INTERNAL_MEDIA_PREFIX = os.getenv('NGINX_INTERNAL_MEDIA_PREFIX', '').strip()
 
 # Media Storage Configuration (Portable: r2 / r2_strict / s3 / local_protected / local_dev)
@@ -301,8 +308,6 @@ CLOUDFLARE_R2_BUCKET_NAME = os.getenv('CLOUDFLARE_R2_BUCKET_NAME', '').strip()
 CLOUDFLARE_R2_ENDPOINT_URL = os.getenv('CLOUDFLARE_R2_ENDPOINT_URL', '').strip()
 CLOUDFLARE_R2_CUSTOM_DOMAIN = os.getenv('CLOUDFLARE_R2_CUSTOM_DOMAIN', '').strip()
 
-import sys as _sys
-_IS_TEST_RUN = len(_sys.argv) >= 2 and _sys.argv[1] == 'test'
 if IS_PRODUCTION and _IS_TEST_RUN:
     raise RuntimeError("SAFETY BLOCK: Running Django test runner with DJANGO_ENV=production is forbidden.")
 

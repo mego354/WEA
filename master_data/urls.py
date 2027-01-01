@@ -14,6 +14,7 @@ urlpatterns = [
 
     # Company Branding, R2 Storage Calculator & Database Backups
     path('settings/branding/', views.branding_settings_view, name='branding_settings'),
+    path('home/settings/branding/', views.branding_settings_view),  # Legacy URL parity alias (nameless so reverse stays /settings/branding/)
     path('settings/storage/', attachment_views.r2_storage_settings_view, name='r2_storage_settings'),
     path('settings/backups/', backup_views.backups_settings_view, name='backups_settings'),
     path('settings/backups/create/', backup_views.backup_create_now_view, name='backup_create_now'),

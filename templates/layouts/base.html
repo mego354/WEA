@@ -935,6 +935,11 @@
                 </div>
                 {% endif %}
 
+                <!-- Mobile Quick-Add Trigger (LP-15: prevents floating FAB from overlapping mobile KPI cards) -->
+                <button type="button" id="mobileQuickAddBtn" onclick="openQuickAdd()" class="lg:hidden min-w-[40px] min-h-[40px] px-2.5 flex items-center justify-center rounded-xl bg-brand-600 hover:bg-brand-700 text-white shadow-xs transition-all active:scale-95" title="إضافة سريعة" aria-label="إضافة سريعة">
+                    <span class="material-symbols-outlined text-xl">add</span>
+                </button>
+
                 <!-- Mobile Header Refresh Button -->
                 <button type="button" onclick="handleMobileRefresh(this)" class="lg:hidden min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-500 hover:text-brand-500 hover:bg-slate-100 rounded-xl transition-all active:scale-95" title="تحديث الصفحة" aria-label="تحديث الصفحة">
                     <span class="material-symbols-outlined text-xl transition-transform duration-300">refresh</span>
@@ -949,24 +954,44 @@
         </header>
 
         {% if demo_mode and demo_roles %}
-        <!-- LIVE DEMO 1-CLICK ROLE SWITCHER BAR -->
-        <div class="bg-slate-50 text-slate-700 px-3 sm:px-6 py-2 border-b border-slate-200 flex items-center justify-between gap-3 text-xs">
-            <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar min-w-0">
-                <span class="font-bold text-slate-500 whitespace-nowrap shrink-0 pl-1">تبديل الدور:</span>
-                {% for dr in demo_roles %}
-                <form method="POST" action="{% url 'demo_quick_login' dr.key %}" class="m-0 inline-flex shrink-0">
+        <!-- LP-15 / LP-16: PERSISTENT LIVE DEMO INDICATOR, SNAP-SCROLL ROLE SWITCHER & POST EXIT CONTROL -->
+        <div id="demo-persistent-bar" role="region" aria-label="شريط النسخة التجريبية وتبديل الأدوار"
+             class="bg-slate-50 text-slate-700 px-3 sm:px-6 py-2 border-b border-slate-200 flex items-center justify-between gap-2 sm:gap-3 text-xs print:hidden">
+            <div class="demo-bar-scroll-wrap relative flex-1 min-w-0">
+                <div class="flex items-center gap-1.5 overflow-x-auto no-scrollbar snap-x snap-proximity pl-5 min-w-0">
+                    <span title="قاعدة بيانات تجريبية مشتركة تُعاد تهيئتها يومياً"
+                          class="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-[10px] whitespace-nowrap shrink-0 snap-start">
+                        <span class="w-1.5 h-1.5 rounded-full bg-amber-500"></span>
+                        <span>نسخة تجريبية</span>
+                    </span>
+                    <span class="hidden sm:inline font-bold text-slate-500 whitespace-nowrap shrink-0 pl-0.5">تبديل الدور:</span>
+                    {% for dr in demo_roles %}
+                    <form method="POST" action="{% url 'demo_quick_login' dr.key %}" class="m-0 inline-flex shrink-0 snap-start">
+                        {% csrf_token %}
+                        <button type="submit"
+                                title="{{ dr.scope_desc }}"
+                                class="px-2.5 py-1 rounded-lg font-bold text-[11px] whitespace-nowrap transition-colors border {% if demo_active_role_key == dr.key %}bg-brand-600 text-white border-brand-600{% else %}bg-white text-slate-700 border-slate-200 hover:border-brand-500 hover:text-brand-700{% endif %}">
+                            {{ dr.short_title }}
+                        </button>
+                    </form>
+                    {% endfor %}
+                </div>
+            </div>
+            <div class="flex items-center gap-2 shrink-0">
+                <a href="/" class="hidden md:inline-flex items-center gap-1 font-bold text-[11px] text-brand-700 hover:underline whitespace-nowrap">
+                    <span>الصفحة التعريفية</span>
+                    <span aria-hidden="true">←</span>
+                </a>
+                <form method="POST" action="{% url 'logout' %}" class="m-0 inline-flex shrink-0">
                     {% csrf_token %}
                     <button type="submit"
-                            title="{{ dr.scope_desc }}"
-                            class="px-2.5 py-1 rounded-lg font-bold text-[11px] whitespace-nowrap transition-colors border {% if demo_active_role_key == dr.key %}bg-brand-600 text-white border-brand-600{% else %}bg-white text-slate-700 border-slate-200 hover:border-brand-500 hover:text-brand-700{% endif %}">
-                        {{ dr.short_title }}
+                            title="الخروج من النسخة التجريبية"
+                            class="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-300 bg-white hover:bg-rose-50 hover:border-rose-300 hover:text-rose-700 text-slate-700 font-bold text-[11px] whitespace-nowrap transition-colors">
+                        <span class="material-symbols-outlined text-sm leading-none">logout</span>
+                        <span>خروج</span>
                     </button>
                 </form>
-                {% endfor %}
             </div>
-            <a href="/" class="font-bold text-[11px] text-brand-700 hover:underline whitespace-nowrap shrink-0">
-                الصفحة التعريفية ←
-            </a>
         </div>
         {% endif %}
 
@@ -1027,8 +1052,8 @@
         </button>
     </nav>
 
-    <!-- GLOBAL BOTTOM-LEFT FLOATING ACTION BUTTON (FAB) (Matching Reference ERP) -->
-    <div class="quick-add fixed bottom-20 lg:bottom-6 left-4 lg:left-6 z-40 print:hidden">
+    <!-- GLOBAL BOTTOM-LEFT FLOATING ACTION BUTTON (FAB) — Desktop >=1024px (LP-15: mobile trigger lives in top header to eliminate KPI card overlap) -->
+    <div class="quick-add hidden lg:block fixed bottom-6 left-6 z-40 print:hidden">
         <button type="button" onclick="openQuickAdd()"
                 class="w-14 h-14 rounded-full bg-brand-500 hover:bg-brand-600 text-white flex items-center justify-center shadow-lg transition-transform transform hover:scale-105 active:scale-95 focus:outline-none ring-4 ring-teal-500/20 mat-fab mdc-fab"
                 style="box-shadow: rgba(0, 0, 0, 0.2) 0px 3px 5px -1px, rgba(0, 0, 0, 0.14) 0px 6px 10px 0px, rgba(0, 0, 0, 0.12) 0px 1px 18px 0px;"

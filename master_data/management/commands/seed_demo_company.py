@@ -140,20 +140,115 @@ class Command(BaseCommand):
                     f"BLOCKED: Active database ({db_name!r}) matches a protected company database name."
                 )
 
+    def _run_quality_and_reconciliation_checks(self) -> list:
+        """Read-only SYS-12 data quality, role mapping, notification, and GL reconciliation verifier."""
+        from decimal import Decimal
+        from accounting.reporting_service import FinancialReportingService
+        from activities.models import Visit
+        from django.contrib.auth import get_user_model
+        from hr.models import PayrollEntry, PayrollRun
+        from master_data.models import CompanyProfile
+        from notifications.models import Notification
+        from notifications.registry import NOTIFICATION_EVENTS_BY_CODE
+        from sales.models import SalesOrder, SalesReturnOrder
+
+        issues = []
+        User = get_user_model()
+
+        # 1. CompanyProfile phone & PNG logo
+        prof = CompanyProfile.objects.filter(pk=1).first()
+        if not prof or not (prof.phone or '').strip():
+            issues.append("[PROFILE_PHONE] CompanyProfile.phone is empty.")
+        if not prof or not str(getattr(prof, 'logo', '') or '').lower().endswith('.png'):
+            issues.append(f"[PROFILE_LOGO] CompanyProfile.logo must be a ReportLab-compatible PNG (got {getattr(prof, 'logo', '')!r}).")
+
+        # 2. Canonical demo persona role mappings
+        expected_roles = {
+            'admin@demo.local': ('superadmin',),
+            'manager@demo.local': ('manager',),
+            'accountant@demo.local': ('accountant',),
+            'rep1@demo.local': ('rep', 'medical_rep'),
+            'warehouse@demo.local': ('warehouse_keeper',),
+            'hr@demo.local': ('hr_specialist',),
+        }
+        for uname, allowed_roles in expected_roles.items():
+            u = User.objects.select_related('role').filter(username=uname, is_active=True).first()
+            rname = (u.role.name if (u and u.role) else '')
+            if not u or rname not in allowed_roles:
+                issues.append(f"[DEMO_ROLE] {uname} mapped to {rname!r}, expected one of {allowed_roles}.")
+
+        # 3. Fiscal invoice & credit note numbers + VAT presence
+        missing_inv = SalesOrder.objects.filter(financial_posted=True).filter(invoice_number__isnull=True).count()
+        if missing_inv:
+            issues.append(f"[FISCAL_INV] {missing_inv} financially-posted SalesOrder(s) missing invoice_number.")
+        missing_cn = SalesReturnOrder.objects.filter(financial_posted=True).filter(credit_note_number__isnull=True).count()
+        if missing_cn:
+            issues.append(f"[FISCAL_CN] {missing_cn} financially-posted SalesReturnOrder(s) missing credit_note_number.")
+        if not SalesOrder.objects.filter(financial_posted=True, tax_amount__gt=Decimal('0.00')).exists():
+            issues.append("[SALES_VAT] No financially-posted SalesOrder carries 14% VAT (tax_amount > 0).")
+
+        # 4. Visits quality (duration, outcome eligibility, no hanging started visits)
+        bad_dur = Visit.objects.filter(status='finished', duration__lte=0).count()
+        if bad_dur:
+            issues.append(f"[VISIT_DURATION] {bad_dur} finished Visit(s) have duration <= 0.")
+        bad_outcome = Visit.objects.filter(status='finished', outcome_eligibility='unknown').count()
+        if bad_outcome:
+            issues.append(f"[VISIT_OUTCOME] {bad_outcome} finished Visit(s) have outcome_eligibility='unknown'.")
+        open_started = Visit.objects.filter(status='started').count()
+        if open_started:
+            issues.append(f"[VISIT_OPEN] {open_started} Visit(s) left open in 'started' status.")
+
+        # 5. Payroll run totals & fixed_allowances_amount
+        zero_runs = PayrollRun.objects.filter(total_net__lte=Decimal('0.00')).count()
+        if zero_runs:
+            issues.append(f"[PAYROLL_TOTALS] {zero_runs} PayrollRun(s) have total_net <= 0.")
+        missing_fixed = PayrollEntry.objects.filter(allowances__gt=Decimal('0.00'), fixed_allowances_amount__lte=Decimal('0.00')).count()
+        if missing_fixed:
+            issues.append(f"[PAYROLL_ALLOW] {missing_fixed} PayrollEntry row(s) missing fixed_allowances_amount.")
+
+        # 6. Notifications quality (<= 4 unread, all event_codes valid & registered)
+        unread_cnt = Notification.objects.filter(is_read=False).count()
+        if unread_cnt > 4:
+            issues.append(f"[NOTIF_UNREAD] Found {unread_cnt} unread notifications (max 4 allowed in clean demo).")
+        invalid_codes = sorted({
+            code for code in Notification.objects.values_list('event_code', flat=True).distinct()
+            if code not in NOTIFICATION_EVENTS_BY_CODE
+        })
+        if invalid_codes:
+            issues.append(f"[NOTIF_INVALID_CODE] Unregistered notification event_code(s): {invalid_codes}.")
+
+        # 7. Trial Balance & AR/AP/Subledger reconciliation
+        today_d = timezone.localdate()
+        tb = FinancialReportingService.get_trial_balance(today_d - timedelta(days=365), today_d + timedelta(days=30))
+        if not tb.get('is_balanced'):
+            issues.append(
+                f"[TRIAL_BALANCE] Unbalanced Trial Balance: DR={tb.get('total_debit')} CR={tb.get('total_credit')}."
+            )
+        rec_rows = FinancialReportingService.get_subledger_reconciliation()
+        for row in rec_rows:
+            if not row['is_matched']:
+                issues.append(
+                    f"[RECONCILIATION] {row['label']}: GL={row['gl_balance']} vs Subledger={row['subledger_balance']} (variance={row['variance']})."
+                )
+        return issues
+
     def handle(self, *args, **options):
         if options['verify_only']:
             report = verify_demo_privacy()
+            quality_issues = self._run_quality_and_reconciliation_checks()
+            all_issues = list(report['violations']) + quality_issues
             s = report['stats']
+            passed = len(all_issues) == 0
             self.stdout.write(
-                f"Demo Privacy Sign-Off: {'PASSED' if report['passed'] else 'FAILED'} | "
+                f"Demo Privacy & Quality Sign-Off: {'PASSED' if passed else 'FAILED'} | "
                 f"Company={s['company_name']} ({s['company_email']}) | "
                 f"Users={s['users_count']} | Contacts={s['contacts_count']} | "
                 f"Employees={s['employees_count']} | FCM Devices={s['notification_devices_count']}"
             )
-            if not report['passed']:
-                for v in report['violations']:
+            if not passed:
+                for v in all_issues:
                     self.stderr.write(f"  - {v}")
-                raise CommandError(f"Demo privacy verification failed with {len(report['violations'])} violation(s).")
+                raise CommandError(f"Demo verification failed with {len(all_issues)} violation(s).")
             return
 
         self._assert_safe_environment()
@@ -194,12 +289,14 @@ class Command(BaseCommand):
         from notifications.models import NotificationDevice
         NotificationDevice.objects.all().delete()
         report = verify_demo_privacy()
-        if not report['passed']:
-            raise CommandError(f"Demo privacy verification failed: {report['violations'][:5]}")
+        quality_issues = self._run_quality_and_reconciliation_checks()
+        all_issues = list(report['violations']) + quality_issues
+        if all_issues:
+            raise CommandError(f"Demo privacy/quality verification failed: {all_issues[:8]}")
         s = report['stats']
         self.stdout.write(
             self.style.SUCCESS(
-                f"Demo Privacy Verification PASSED (0 violations) — "
+                f"Demo Privacy & Quality Verification PASSED (0 violations) — "
                 f"Company: {s['company_name']} | Users: {s['users_count']} | "
                 f"Contacts: {s['contacts_count']} | Employees: {s['employees_count']} | "
                 f"FCM Devices: {s['notification_devices_count']}"
@@ -558,6 +655,8 @@ class Command(BaseCommand):
             cat_idx = i % len(cats)
             cost = Decimal(str(45 + (i * 17) % 180)).quantize(Decimal('0.01'))
             price = (cost * Decimal('1.45')).quantize(Decimal('0.01'))
+            # Apply Egyptian standard 14% VAT to taxable commercial items; keep 4 items 0% tax-exempt
+            tax_pct = Decimal('14.00') if i < 16 else Decimal('0.00')
             prod, _ = Product.objects.get_or_create(
                 sku_code=f"SKU-{101 + i}",
                 defaults={
@@ -565,6 +664,7 @@ class Command(BaseCommand):
                     'category': cats[cat_idx],
                     'default_purchase_cost': cost,
                     'retail_price': price,
+                    'tax_percentage': tax_pct,
                     'thumbnail': thumb_rels[cat_idx],
                     'is_active': True,
                 },
@@ -725,7 +825,11 @@ class Command(BaseCommand):
             VendorAccount.get_or_create_for_supplier(sup)
             suppliers.append(sup)
 
-        # 9. Enable Accounting GL Auto-Post & Seed Balanced Opening Balance Entry (90 days ago)
+        # 9. Enable Accounting GL Auto-Post & Prepare Opening Balance Reconciliation Tracker
+        from django.db.models import F, Sum
+        from activities.visit_outcome import sync_visit_outcome_fields
+        from sales.services import SalesOrderService, SalesReturnOrderService
+
         acc_cfg = AccountingSettings.get_settings()
         acc_cfg.auto_post_operational_entries = True
         acc_cfg.cutover_date = today - timedelta(days=95)
@@ -735,21 +839,16 @@ class Command(BaseCommand):
         open_date = today - timedelta(days=92)
         FiscalPeriodService.ensure_fiscal_year(open_date.year)
         FiscalPeriodService.ensure_fiscal_year(today.year)
-        AccountingPostingService.post_journal_entry(
-            entry_date=open_date,
-            description='قيد الأرصدة الافتتاحية التجريبي (رأس المال والأرصدة الأولية)',
-            lines_data=[
-                {'account': '1110', 'debit': Decimal('185000.00'), 'credit': Decimal('0.00')},
-                {'account': '1120', 'debit': Decimal('462500.00'), 'credit': Decimal('0.00')},
-                {'account': '1130', 'debit': Decimal('60000.00'), 'credit': Decimal('0.00')},
-                {'account': '1300', 'debit': Decimal('250000.00'), 'credit': Decimal('0.00')},
-                {'account': '3100', 'debit': Decimal('0.00'), 'credit': Decimal('957500.00')},
-            ],
-            user=admin_user,
-            source_type='opening_balance',
-            source_event_key='demo:opening_balance',
-            allow_control_account=True,
-        )
+
+        # Capture exact initial vault balances & subledger inventory value before transactional GL postings
+        init_cash_gl = v_cash.current_balance
+        init_bank_gl = v_bank1.current_balance + v_wallet.current_balance
+        init_custody_gl = sum((rv.current_balance for rv in rep_vaults), Decimal('0.00'))
+        target_sub_inv = (
+            InventoryStock.objects.aggregate(t=Sum(F('qty_on_hand') * F('product_cost')))['t']
+            or Decimal('0.00')
+        ).quantize(Decimal('0.01'))
+        net_inv_gl_delta = Decimal('0.00')
 
         # 10. Manual Memos (8) & Inter-Warehouse Transfers (6)
         for m_i in range(8):
@@ -785,15 +884,15 @@ class Command(BaseCommand):
                 transferred_quantity=Decimal('10.00'),
             )
 
-        # 11. Purchases: 14 Purchase Orders + 2 Purchase Returns + 10 Vendor Payments
+        # 11. Purchases: 14 Purchase Orders + 2 Purchase Returns + 10 Vendor Payments (100% AP + GL reconciled)
         pos = []
+        po_returned_map = {}
         for p_i in range(14):
             sup = suppliers[p_i % len(suppliers)]
             po_date = today - timedelta(days=max(1, 85 - p_i * 6))
             st_val = 'settled' if p_i < 8 else ('picked' if p_i < 12 else 'pending')
             prod_a = products[p_i % len(products)]
             qty = Decimal(str(15 + (p_i % 4) * 5))
-            total_val = (qty * prod_a.default_purchase_cost).quantize(Decimal('0.01'))
             po = PurchaseOrder.objects.create(
                 order_number=f"PO-DEMO-{p_i + 1:04d}",
                 supplier=sup,
@@ -801,8 +900,6 @@ class Command(BaseCommand):
                 order_date=po_date,
                 due_date=po_date + timedelta(days=30),
                 status=st_val,
-                subtotal=total_val,
-                grand_total=total_val,
                 stock_posted=(st_val in ('picked', 'settled')),
                 financial_posted=(st_val in ('picked', 'settled')),
                 invoiced_at=timezone.now() if st_val == 'settled' else None,
@@ -811,6 +908,8 @@ class Command(BaseCommand):
             )
             PurchaseOrderItem.objects.create(order=po, product=prod_a, quantity=qty, unit_price=prod_a.default_purchase_cost)
             po.recalculate_totals()
+            po.refresh_from_db()
+            total_val = po.grand_total
             if st_val in ('picked', 'settled'):
                 va = VendorAccount.get_or_create_for_supplier(sup)
                 va.current_balance += total_val
@@ -822,21 +921,35 @@ class Command(BaseCommand):
                     transaction_date=po_date, description=f"فاتورة شراء {po.order_number}",
                     created_by=users_by_email['accountant@demo.local'],
                 )
+                AccountingPostingService.post_journal_entry(
+                    entry_date=po_date,
+                    description=f"إثبات فاتورة شراء {po.order_number} — {sup.name}",
+                    lines_data=[
+                        {'account': '1300', 'debit': total_val, 'credit': Decimal('0.00')},
+                        {'account': '2100', 'debit': Decimal('0.00'), 'credit': total_val, 'contact': sup},
+                    ],
+                    user=users_by_email['accountant@demo.local'],
+                    source_type='purchase_order',
+                    source_model='purchaseorder',
+                    source_id=po.pk,
+                    source_event_key=f"demo:po:{po.pk}",
+                    allow_control_account=True,
+                )
+                net_inv_gl_delta += total_val
             pos.append(po)
 
         for r_i in range(2):
             orig_po = pos[r_i]
             orig_it = orig_po.items.first()
             ret_val = (Decimal('2.00') * orig_it.unit_price).quantize(Decimal('0.01'))
+            pr_date = min(today, orig_po.order_date + timedelta(days=3))
             pr = PurchaseReturnOrder.objects.create(
                 order_number=f"PR-DEMO-{r_i + 1:04d}",
                 purchase_order=orig_po,
                 supplier=orig_po.supplier,
                 warehouse=wh_main,
-                order_date=orig_po.order_date + timedelta(days=3),
+                order_date=pr_date,
                 status='settled',
-                subtotal=ret_val,
-                grand_total=ret_val,
                 stock_posted=True,
                 financial_posted=True,
                 created_by=users_by_email['accountant@demo.local'],
@@ -846,23 +959,56 @@ class Command(BaseCommand):
                 quantity=Decimal('2.00'), unit_price=orig_it.unit_price, total_price=ret_val,
             )
             pr.recalculate_totals()
+            pr.refresh_from_db()
+            ret_total = pr.grand_total
+            po_returned_map[orig_po.pk] = po_returned_map.get(orig_po.pk, Decimal('0.00')) + ret_total
+
+            va = VendorAccount.get_or_create_for_supplier(orig_po.supplier)
+            va.current_balance -= ret_total
+            va.last_transaction_date = pr_date
+            va.save()
+            VendorTransaction.objects.create(
+                account=va, purchase_order=orig_po, transaction_type='debit', reason='purchase_return',
+                debit=ret_total, running_balance=va.current_balance,
+                transaction_date=pr_date, description=f"مرتجع مشتريات {pr.order_number}",
+                created_by=users_by_email['accountant@demo.local'],
+            )
+            AccountingPostingService.post_journal_entry(
+                entry_date=pr_date,
+                description=f"إثبات مرتجع مشتريات {pr.order_number} — {orig_po.supplier.name}",
+                lines_data=[
+                    {'account': '2100', 'debit': ret_total, 'credit': Decimal('0.00'), 'contact': orig_po.supplier},
+                    {'account': '1300', 'debit': Decimal('0.00'), 'credit': ret_total},
+                ],
+                user=users_by_email['accountant@demo.local'],
+                source_type='purchase_return',
+                source_model='purchasereturnorder',
+                source_id=pr.pk,
+                source_event_key=f"demo:pr:{pr.pk}",
+                allow_control_account=True,
+            )
+            net_inv_gl_delta -= ret_total
 
         for vp_i in range(10):
             po = pos[vp_i]
-            amt = (po.grand_total * Decimal('0.60')).quantize(Decimal('0.01'))
-            vp_date = po.order_date + timedelta(days=5)
+            po_rem = max(Decimal('0.00'), po.grand_total - po_returned_map.get(po.pk, Decimal('0.00')))
+            va = VendorAccount.get_or_create_for_supplier(po.supplier)
+            amt = min((po_rem * Decimal('0.60')).quantize(Decimal('0.01')), va.current_balance)
+            if amt <= Decimal('0.00'):
+                continue
+            vp_date = min(today, po.order_date + timedelta(days=5))
             vlt = v_bank1 if vp_i % 2 == 0 else v_cash
-            VendorPayment.objects.create(
+            vp = VendorPayment.objects.create(
                 supplier=po.supplier, purchase_order=po, vault=vlt,
                 amount=amt, payment_date=vp_date, payment_method='bank_transfer' if vlt == v_bank1 else 'cash',
                 status='cleared', notes=f"سداد دفعة مورد لأمر {po.order_number}",
                 created_by=users_by_email['accountant2@demo.local'],
             )
-            va = VendorAccount.get_or_create_for_supplier(po.supplier)
-            va.current_balance = max(Decimal('0.00'), va.current_balance - amt)
+            va.current_balance -= amt
+            va.last_transaction_date = vp_date
             va.save()
             VendorTransaction.objects.create(
-                account=va, purchase_order=po, transaction_type='debit', reason='payment',
+                account=va, purchase_order=po, vendor_payment=vp, transaction_type='debit', reason='payment',
                 debit=amt, running_balance=va.current_balance,
                 transaction_date=vp_date, description=f"دفعة سداد مورد {po.order_number}",
                 created_by=users_by_email['accountant2@demo.local'],
@@ -876,24 +1022,43 @@ class Command(BaseCommand):
                 description=f"دفعة مورد {po.supplier.name}", reference_type='vendor_payment',
                 created_by=users_by_email['accountant2@demo.local'],
             )
+            AccountingPostingService.post_journal_entry(
+                entry_date=vp_date,
+                description=f"سداد مورد {po.supplier.name} — {po.order_number}",
+                lines_data=[
+                    {'account': '2100', 'debit': amt, 'credit': Decimal('0.00'), 'contact': po.supplier},
+                    {'account': AccountingPostingService.get_vault_gl_account(vlt), 'debit': Decimal('0.00'), 'credit': amt, 'vault': vlt},
+                ],
+                user=users_by_email['accountant2@demo.local'],
+                source_type='vendor_payment',
+                source_model='vendorpayment',
+                source_id=vp.pk,
+                source_event_key=f"demo:vp:{vp.pk}",
+                allow_control_account=True,
+            )
 
-        # 12. Sales: 65 Sales Orders + 5 Sales Returns + 42 Collections + 2 Non-Cash Settlements
+        # 12. Sales: 65 Sales Orders (14% VAT + real INV-YYYY-XXXXX fiscal numbers, realistic newest orders)
+        #     + 5 Sales Returns (real CN-YYYY-XXXXX credit notes + AR/GL) + 45 Collections + 2 Settlements
         sos = []
+        posted_sos = []
+        so_returned_map = {}
         for s_i in range(65):
             cust = customers_active[s_i % len(customers_active)]
             rep_u = reps[s_i % len(reps)]
             so_date = today - timedelta(days=max(0, 88 - int(s_i * 1.35)))
-            if s_i < 42:
-                st = 'invoiced'
-            elif s_i < 55:
-                st = 'delivered'
-            elif s_i < 62:
-                st = 'pending'
-            else:
+            # Place historical rejected/pending earlier so the NEWEST orders are realistic invoiced
+            # orders spanning unpaid, partially paid, and fully paid states!
+            if s_i < 3:
                 st = 'rejected'
+            elif s_i < 10:
+                st = 'pending'
+            elif s_i < 23:
+                st = 'delivered'
+            else:
+                st = 'invoiced'
             prod = products[(s_i * 3) % len(products)]
             qty = Decimal(str(3 + (s_i % 6)))
-            line_total = (qty * prod.retail_price).quantize(Decimal('0.01'))
+            is_posted = st in ('delivered', 'invoiced')
             so = SalesOrder.objects.create(
                 customer=cust,
                 delivery_address=cust.main_address,
@@ -901,37 +1066,53 @@ class Command(BaseCommand):
                 order_date=so_date,
                 due_date=so_date + timedelta(days=21),
                 status=st,
-                subtotal=line_total,
-                grand_total=line_total,
-                stock_posted=(st in ('delivered', 'invoiced')),
-                financial_posted=(st in ('delivered', 'invoiced')),
+                stock_posted=is_posted,
+                financial_posted=is_posted,
                 created_by=rep_u,
-                approved_by=users_by_email['manager@demo.local'] if st in ('delivered', 'invoiced') else None,
+                approved_by=users_by_email['manager@demo.local'] if is_posted else None,
             )
-            SalesOrderItem.objects.create(order=so, product=prod, quantity=qty, unit_price=prod.retail_price)
+            SalesOrderItem.objects.create(
+                order=so,
+                product=prod,
+                quantity=qty,
+                unit_price=prod.retail_price,
+                tax_percentage=prod.tax_percentage,
+            )
             so.recalculate_totals()
-            if st in ('delivered', 'invoiced'):
+            so.refresh_from_db()
+            if is_posted:
+                SalesOrderService._assign_invoice_number_if_missing(so, invoice_date=so_date)
+                so.save(update_fields=['invoice_number', 'invoice_date'])
+                grand_val = so.grand_total
+                tax_val = so.tax_amount
+                net_rev = (grand_val - tax_val).quantize(Decimal('0.01'))
+
                 ca = CustomerAccount.get_or_create_for_customer(cust)
-                ca.current_balance += line_total
+                ca.current_balance += grand_val
                 ca.last_transaction_date = so_date
                 ca.save()
                 CustomerTransaction.objects.create(
                     account=ca, sales_order=so, transaction_type='debit', reason='sales',
-                    debit=line_total, running_balance=ca.current_balance,
-                    transaction_date=so_date, description=f"فاتورة مبيعات {so.order_number}",
+                    debit=grand_val, running_balance=ca.current_balance,
+                    transaction_date=so_date,
+                    description=f"فاتورة مبيعات {so.invoice_number} (أمر بيع #{so.order_number})",
                     created_by=rep_u,
                 )
-                # Post balanced GL sales revenue + COGS entry so GL P&L & Balance Sheet shine
                 cogs_val = (qty * prod.default_purchase_cost).quantize(Decimal('0.01'))
+                so_gl_lines = [
+                    {'account': '1200', 'debit': grand_val, 'credit': Decimal('0.00'), 'contact': cust},
+                    {'account': '4100', 'debit': Decimal('0.00'), 'credit': net_rev, 'contact': cust},
+                ]
+                if tax_val > Decimal('0.00'):
+                    so_gl_lines.append({'account': '2220', 'debit': Decimal('0.00'), 'credit': tax_val, 'contact': cust})
+                so_gl_lines.extend([
+                    {'account': '5100', 'debit': cogs_val, 'credit': Decimal('0.00')},
+                    {'account': '1300', 'debit': Decimal('0.00'), 'credit': cogs_val},
+                ])
                 AccountingPostingService.post_journal_entry(
                     entry_date=so_date,
-                    description=f"إثبات مبيعات وتكلفة {so.order_number} — {cust.name}",
-                    lines_data=[
-                        {'account': '1200', 'debit': line_total, 'credit': Decimal('0.00'), 'contact': cust},
-                        {'account': '4100', 'debit': Decimal('0.00'), 'credit': line_total, 'contact': cust},
-                        {'account': '5100', 'debit': cogs_val, 'credit': Decimal('0.00')},
-                        {'account': '1300', 'debit': Decimal('0.00'), 'credit': cogs_val},
-                    ],
+                    description=f"إثبات مبيعات وتكلفة {so.invoice_number} — {cust.name}",
+                    lines_data=so_gl_lines,
                     user=rep_u,
                     source_type='sales_order',
                     source_model='salesorder',
@@ -939,54 +1120,136 @@ class Command(BaseCommand):
                     source_event_key=f"demo:so:{so.pk}",
                     allow_control_account=True,
                 )
+                net_inv_gl_delta -= cogs_val
+                posted_sos.append(so)
             sos.append(so)
 
+        # 5 Sales Returns with real CN-YYYY-00001 fiscal credit notes + AR & GL reversals
         for sr_i in range(5):
-            orig_so = sos[sr_i]
+            orig_so = posted_sos[sr_i]
             orig_it = orig_so.items.first()
             cond = 'damaged' if sr_i == 4 else 'resalable'
-            ret_val = orig_it.unit_price
+            sr_date = min(today, orig_so.order_date + timedelta(days=2))
             sr = SalesReturnOrder.objects.create(
                 sales_order=orig_so,
                 customer=orig_so.customer,
                 target_warehouse=wh_main,
-                order_date=orig_so.order_date + timedelta(days=2),
+                order_date=sr_date,
                 status='settled',
-                subtotal=ret_val,
-                grand_total=ret_val,
                 stock_posted=True,
                 financial_posted=True,
                 created_by=orig_so.created_by,
             )
             SalesReturnOrderItem.objects.create(
                 order=sr, original_item=orig_it, product=orig_it.product,
-                condition=cond, quantity=Decimal('1.00'), unit_price=orig_it.unit_price,
+                condition=cond, quantity=Decimal('1.00'),
+                unit_price=orig_it.unit_price,
+                tax_percentage=orig_it.tax_percentage,
             )
             sr.recalculate_totals()
+            sr.refresh_from_db()
+            SalesReturnOrderService._assign_credit_note_number_if_missing(sr, cn_date=sr_date)
+            sr.save(update_fields=['credit_note_number', 'credit_note_date'])
+            ret_grand = sr.grand_total
+            ret_tax = sr.tax_amount
+            ret_net = (ret_grand - ret_tax).quantize(Decimal('0.01'))
+            so_returned_map[orig_so.pk] = so_returned_map.get(orig_so.pk, Decimal('0.00')) + ret_grand
 
-        for col_i in range(42):
-            so = sos[col_i]
-            amt = (so.grand_total * Decimal('0.70')).quantize(Decimal('0.01'))
+            ca = CustomerAccount.get_or_create_for_customer(orig_so.customer)
+            ca.current_balance -= ret_grand
+            ca.last_transaction_date = sr_date
+            ca.save()
+            CustomerTransaction.objects.create(
+                account=ca, sales_return_order=sr, transaction_type='credit', reason='sales_return',
+                credit=ret_grand, running_balance=ca.current_balance,
+                transaction_date=sr_date,
+                description=f"إشعار دائن {sr.credit_note_number} مرتجع مبيعات {sr.order_number} (أمر بيع #{orig_so.order_number})",
+                created_by=orig_so.created_by,
+            )
+            ret_cogs = orig_it.product.default_purchase_cost.quantize(Decimal('0.01'))
+            sr_gl_lines = [
+                {'account': '4110', 'debit': ret_net, 'credit': Decimal('0.00'), 'contact': orig_so.customer},
+            ]
+            if ret_tax > Decimal('0.00'):
+                sr_gl_lines.append({'account': '2220', 'debit': ret_tax, 'credit': Decimal('0.00'), 'contact': orig_so.customer})
+            sr_gl_lines.append({'account': '1200', 'debit': Decimal('0.00'), 'credit': ret_grand, 'contact': orig_so.customer})
+            if cond == 'resalable':
+                sr_gl_lines.extend([
+                    {'account': '1300', 'debit': ret_cogs, 'credit': Decimal('0.00')},
+                    {'account': '5100', 'debit': Decimal('0.00'), 'credit': ret_cogs},
+                ])
+                net_inv_gl_delta += ret_cogs
+            else:
+                sr_gl_lines.extend([
+                    {'account': '5300', 'debit': ret_cogs, 'credit': Decimal('0.00')},
+                    {'account': '5100', 'debit': Decimal('0.00'), 'credit': ret_cogs},
+                ])
+            AccountingPostingService.post_journal_entry(
+                entry_date=sr_date,
+                description=f"إشعار دائن {sr.credit_note_number} مرتجع مبيعات — {orig_so.customer.name}",
+                lines_data=sr_gl_lines,
+                user=orig_so.created_by,
+                source_type='sales_return',
+                source_model='salesreturnorder',
+                source_id=sr.pk,
+                source_event_key=f"demo:sr:{sr.pk}",
+                allow_control_account=True,
+            )
+
+        # Collections across posted Sales Orders:
+        # - Older orders mostly collected (70%-100%)
+        # - Newest 6 posted orders cleanly showcase ALL 3 live states:
+        #   [-6, -5] fully paid (100%), [-4, -3] partially paid (50%), [-2, -1] invoiced/unpaid (0%)
+        total_posted = len(posted_sos)
+        for p_idx, so in enumerate(posted_sos):
+            order_rem = max(Decimal('0.00'), so.grand_total - so_returned_map.get(so.pk, Decimal('0.00')))
+            if order_rem <= Decimal('0.00'):
+                continue
+            if p_idx >= total_posted - 2:
+                # Newest 2 orders: invoiced & unpaid (realistic remaining balance!)
+                continue
+            elif p_idx >= total_posted - 4:
+                # Next 2 newest orders: partially paid (50%)
+                ratio = Decimal('0.50')
+                target_pay_status = 'partial'
+            elif p_idx >= total_posted - 6:
+                # Next 2 newest orders: fully paid (100%)
+                ratio = Decimal('1.00')
+                target_pay_status = 'paid'
+            elif p_idx < 38:
+                ratio = Decimal('1.00') if p_idx % 3 == 0 else Decimal('0.70')
+                target_pay_status = 'paid' if ratio == Decimal('1.00') else 'partial'
+            else:
+                continue
+
+            ca = CustomerAccount.get_or_create_for_customer(so.customer)
+            amt = min((order_rem * ratio).quantize(Decimal('0.01')), order_rem, ca.current_balance)
+            if amt <= Decimal('0.00'):
+                continue
             c_date = min(today, so.order_date + timedelta(days=4))
-            vlt = rep_vaults[col_i % len(rep_vaults)] if col_i % 3 == 0 else (v_cash if col_i % 2 == 0 else v_bank1)
-            Collection.objects.create(
-                sales_order=so if col_i < 35 else None,
+            vlt = rep_vaults[p_idx % len(rep_vaults)] if p_idx % 3 == 0 else (v_cash if p_idx % 2 == 0 else v_bank1)
+            col = Collection.objects.create(
+                sales_order=so,
                 customer=so.customer,
                 vault=vlt,
                 amount=amt,
                 collection_date=c_date,
                 payment_method='bank_transfer' if vlt == v_bank1 else 'cash',
-                notes=f"تحصيل تجريبي للعميل {so.customer.name}",
+                notes=f"تحصيل تجريبي لفاتورة {so.invoice_number or so.order_number}",
                 created_by=so.created_by,
             )
-            ca = CustomerAccount.get_or_create_for_customer(so.customer)
-            ca.current_balance = max(Decimal('0.00'), ca.current_balance - amt)
+            so.payment_status = target_pay_status
+            so.save(update_fields=['payment_status'])
+
+            ca.current_balance -= amt
+            ca.last_transaction_date = c_date
             ca.save()
             CustomerTransaction.objects.create(
-                account=ca, sales_order=so if col_i < 35 else None,
+                account=ca, sales_order=so,
                 transaction_type='credit', reason='collection',
                 credit=amt, running_balance=ca.current_balance,
-                transaction_date=c_date, description=f"تحصيل نقدي للعميل {so.customer.name}",
+                transaction_date=c_date,
+                description=f"تحصيل نقدي لفاتورة {so.invoice_number or so.order_number}",
                 created_by=so.created_by,
             )
             prev_b = vlt.current_balance
@@ -1000,30 +1263,52 @@ class Command(BaseCommand):
             )
             AccountingPostingService.post_journal_entry(
                 entry_date=c_date,
-                description=f"تحصيل عميل {so.customer.name}",
+                description=f"تحصيل عميل {so.customer.name} — {so.invoice_number or so.order_number}",
                 lines_data=[
                     {'account': AccountingPostingService.get_vault_gl_account(vlt), 'debit': amt, 'credit': Decimal('0.00'), 'vault': vlt},
                     {'account': '1200', 'debit': Decimal('0.00'), 'credit': amt, 'contact': so.customer},
                 ],
                 user=so.created_by,
                 source_type='collection',
-                source_event_key=f"demo:col:{col_i}",
+                source_model='collection',
+                source_id=col.pk,
+                source_event_key=f"demo:col:{col.pk}",
                 allow_control_account=True,
             )
 
-        # 2 non-cash customer settlements & 1 vault zero-balance settlement tx
-        for st_i in range(2):
-            ca = CustomerAccount.get_or_create_for_customer(customers_active[st_i])
+        # 2 non-cash customer settlements (with matching GL entries -> 0.00 AR variance!)
+        settled_cnt = 0
+        for cust in customers_active:
+            if settled_cnt >= 2:
+                break
+            ca = CustomerAccount.get_or_create_for_customer(cust)
+            if ca.current_balance < Decimal('150.00'):
+                continue
             s_amt = Decimal('150.00')
-            ca.current_balance = max(Decimal('0.00'), ca.current_balance - s_amt)
+            s_date = today - timedelta(days=5)
+            ca.current_balance -= s_amt
             ca.save()
             CustomerTransaction.objects.create(
                 account=ca, transaction_type='credit', reason='settlement',
                 credit=s_amt, running_balance=ca.current_balance,
-                transaction_date=today - timedelta(days=5),
+                transaction_date=s_date,
                 description='خصم تسوية حساب غير نقدي',
                 created_by=users_by_email['accountant@demo.local'],
             )
+            AccountingPostingService.post_journal_entry(
+                entry_date=s_date,
+                description=f"تسوية غير نقدية لحساب العميل {cust.name}",
+                lines_data=[
+                    {'account': '4110', 'debit': s_amt, 'credit': Decimal('0.00'), 'contact': cust},
+                    {'account': '1200', 'debit': Decimal('0.00'), 'credit': s_amt, 'contact': cust},
+                ],
+                user=users_by_email['accountant@demo.local'],
+                source_type='customer_settlement',
+                source_event_key=f"demo:cust_settle:{cust.pk}:{settled_cnt}",
+                allow_control_account=True,
+            )
+            settled_cnt += 1
+
         VaultTransaction.objects.create(
             vault=v_wallet, transaction_type='settlement', amount=Decimal('500.00'),
             previous_balance=v_wallet.current_balance, running_balance=v_wallet.current_balance,
@@ -1062,6 +1347,7 @@ class Command(BaseCommand):
                     defaults={'question_type': 'text', 'order': q_ord},
                 )
         q_out_gen = tpl_gen.questions.get(system_key='visit_outcome')
+        q_out_key = tpl_key.questions.get(system_key='visit_outcome')
 
         # 18 Visit Plans
         for vp_i in range(18):
@@ -1082,55 +1368,46 @@ class Command(BaseCommand):
                 notes='زيارة مجدولة ضمن خطة التغطية',
             )
 
-        # 120 Visits across 90 days (95 counted successful, 12 unsuccessful, 8 planned today, 3 started [1 per rep], 2 GPS bypassed)
-        now_dt = timezone.now()
+        # 120 Visits across 90 days:
+        # - 98 counted successful finished (incl. 2 GPS-bypassed), 12 unsuccessful finished, 10 planned today
+        # - ZERO visits left open in 'started' status so visitors can freely test creating/starting new visits!
+        # - Realistic 35-min duration (2100s) + exact template question IDs + sync_visit_outcome_fields()
         for v_i in range(120):
             rep_u = reps[v_i % len(reps)]
             cust = customers_active[v_i % len(customers_active)]
             addr = cust.main_address
-            if v_i < 95:
+            chosen_tpl = tpl_gen if v_i % 3 else tpl_key
+            q_out = q_out_gen if chosen_tpl.pk == tpl_gen.pk else q_out_key
+            if v_i < 98:
                 v_date = today - timedelta(days=1 + (v_i % 85))
                 st, app_st = 'finished', 'approved'
-                ans = {str(q_out_gen.id): 'زيارة ناجحة'}
+                ans = {str(q_out.id): 'successful'}
                 is_succ = True
-                ver_st = 'verified'
-            elif v_i < 107:
+                ver_st = 'force_bypassed' if v_i >= 96 else 'verified'
+            elif v_i < 110:
                 v_date = today - timedelta(days=2 + (v_i % 60))
                 st, app_st = 'finished', 'approved'
-                ans = {str(q_out_gen.id): 'زيارة غير ناجحة'}
+                ans = {str(q_out.id): 'unsuccessful'}
                 is_succ = False
                 ver_st = 'verified'
-            elif v_i < 115:
+            else:
                 v_date = today
                 st, app_st = 'planned', 'approved'
                 ans = {}
                 is_succ = False
                 ver_st = 'unverified'
-            elif v_i < 118:
-                # 3 started visits on 3 distinct reps (rep 0, 1, 2) to respect single-open-visit uniqueness!
-                rep_u = reps[v_i - 115]
-                v_date = today
-                st, app_st = 'started', 'approved'
-                ans = {}
-                is_succ = False
-                ver_st = 'verified'
-            else:
-                v_date = today - timedelta(days=3 + (v_i % 10))
-                st, app_st = 'finished', 'approved'
-                ans = {str(q_out_gen.id): 'زيارة ناجحة'}
-                is_succ = True
-                ver_st = 'force_bypassed'
 
-            started_dt = timezone.make_aware(datetime.combine(v_date, time(10, 0))) if st in ('started', 'finished') else None
-            ended_dt = started_dt + timedelta(minutes=35) if st == 'finished' else None
-            Visit.objects.create(
+            started_dt = timezone.make_aware(datetime.combine(v_date, time(10, 0))) if st == 'finished' else None
+            ended_dt = started_dt + timedelta(seconds=2100) if st == 'finished' else None
+            dur_secs = 2100 if st == 'finished' else 0
+            visit_obj = Visit(
                 contact=cust,
                 contact_address=addr,
                 contact_address_title=addr.title if addr else '',
                 contact_address_text=addr.street_address if addr else '',
                 customer_latitude_snapshot=addr.latitude if addr else None,
                 customer_longitude_snapshot=addr.longitude if addr else None,
-                template=tpl_gen if v_i % 3 else tpl_key,
+                template=chosen_tpl,
                 owner=rep_u,
                 created_by=rep_u,
                 date=v_date,
@@ -1141,9 +1418,12 @@ class Command(BaseCommand):
                 questionnaire_answers=ans,
                 started_at=started_dt,
                 ended_at=ended_dt,
+                duration=dur_secs,
                 verification_status=ver_st,
                 bypass_reason='اجتماع خارجي معتمد مع العميل' if ver_st == 'force_bypassed' else '',
             )
+            sync_visit_outcome_fields(visit_obj)
+            visit_obj.save()
 
         ag_type, _ = AgreementType.objects.get_or_create(name='اتفاقية توريد وخصم سنوي', defaults={'is_active': True})
         for a_i in range(8):
@@ -1287,8 +1567,9 @@ class Command(BaseCommand):
                 created_by=admin_user,
             )
 
-        # 3 Payroll Runs (2 finalized/paid + 1 draft for current month)
-        for offset, pr_status in ((2, 'paid'), (1, 'paid'), (0, 'draft')):
+        # 3 Payroll Runs (1 paid + 1 partially_paid + 1 draft for current month)
+        unpaid_salaries_liability = Decimal('0.00')
+        for offset, pr_status in ((2, 'paid'), (1, 'partially_paid'), (0, 'draft')):
             ref_d = (today.replace(day=1) - timedelta(days=offset * 28)).replace(day=1)
             next_m = (ref_d + timedelta(days=32)).replace(day=1) - timedelta(days=1)
             prun, created = PayrollRun.objects.get_or_create(
@@ -1299,14 +1580,24 @@ class Command(BaseCommand):
                     'period_end': next_m,
                     'status': pr_status,
                     'created_by': users_by_email['hr@demo.local'],
-                    'approved_by': admin_user if pr_status == 'paid' else None,
+                    'approved_by': admin_user if pr_status in ('paid', 'partially_paid') else None,
                 },
             )
             if created:
                 from hr.payroll_service import PayrollService
-                for emp in employees:
+                for e_idx, emp in enumerate(employees):
                     gross = emp.basic_salary + emp.default_allowances
                     net = gross - Decimal('400.00')
+                    if pr_status == 'paid':
+                        paid_val, p_stat = net, 'paid'
+                    elif pr_status == 'partially_paid':
+                        if e_idx < 6:
+                            paid_val, p_stat = net, 'paid'
+                        else:
+                            paid_val, p_stat = Decimal('0.00'), 'unpaid'
+                            unpaid_salaries_liability += net
+                    else:
+                        paid_val, p_stat = Decimal('0.00'), 'unpaid'
                     PayrollEntry.objects.create(
                         payroll_run=prun,
                         employee=emp,
@@ -1317,10 +1608,62 @@ class Command(BaseCommand):
                         insurance_deduction=Decimal('400.00'),
                         total_deductions=Decimal('400.00'),
                         net_salary=net,
-                        paid_amount=net if pr_status == 'paid' else Decimal('0.00'),
-                        payment_status='paid' if pr_status == 'paid' else 'unpaid',
+                        paid_amount=paid_val,
+                        payment_status=p_stat,
                     )
                 PayrollService._refresh_run_totals(prun)
+
+        if unpaid_salaries_liability > Decimal('0.00'):
+            AccountingPostingService.post_journal_entry(
+                entry_date=today - timedelta(days=2),
+                description='استحقاق رواتب شهرية مستحقة الصرف (كشف مدفوع جزئياً)',
+                lines_data=[
+                    {'account': '6100', 'debit': unpaid_salaries_liability, 'credit': Decimal('0.00')},
+                    {'account': '2200', 'debit': Decimal('0.00'), 'credit': unpaid_salaries_liability},
+                ],
+                user=admin_user,
+                source_type='payroll_run',
+                source_event_key='demo:payroll_accrual_partial',
+                allow_control_account=True,
+            )
+
+        # Post balanced Opening Balance Journal Entry so ALL 6 subledger reconciliation rows match 0.00 EGP!
+        opening_inv_gl = (target_sub_inv - net_inv_gl_delta).quantize(Decimal('0.01'))
+        sub_adv_total = (
+            EmployeeAdvance.objects.filter(
+                payout_mode='vault_disbursement',
+                status__in=('disbursed', 'partially_repaid'),
+            ).aggregate(t=Sum('remaining_amount'))['t']
+            or Decimal('0.00')
+        ).quantize(Decimal('0.01'))
+        opening_lines = [
+            {'account': '1110', 'debit': init_cash_gl, 'credit': Decimal('0.00')},
+            {'account': '1120', 'debit': init_bank_gl, 'credit': Decimal('0.00')},
+            {'account': '1130', 'debit': init_custody_gl, 'credit': Decimal('0.00')},
+        ]
+        if opening_inv_gl >= Decimal('0.00'):
+            opening_lines.append({'account': '1300', 'debit': opening_inv_gl, 'credit': Decimal('0.00')})
+        else:
+            opening_lines.append({'account': '1300', 'debit': Decimal('0.00'), 'credit': abs(opening_inv_gl)})
+        if sub_adv_total > Decimal('0.00'):
+            opening_lines.append({'account': '1400', 'debit': sub_adv_total, 'credit': Decimal('0.00')})
+        total_open_dr = sum((l['debit'] for l in opening_lines), Decimal('0.00'))
+        total_open_cr = sum((l['credit'] for l in opening_lines), Decimal('0.00'))
+        equity_plug = (total_open_dr - total_open_cr).quantize(Decimal('0.01'))
+        if equity_plug >= Decimal('0.00'):
+            opening_lines.append({'account': '3100', 'debit': Decimal('0.00'), 'credit': equity_plug})
+        else:
+            opening_lines.append({'account': '3100', 'debit': abs(equity_plug), 'credit': Decimal('0.00')})
+
+        AccountingPostingService.post_journal_entry(
+            entry_date=open_date,
+            description='قيد الأرصدة الافتتاحية التجريبي (رأس المال والأرصدة الأولية)',
+            lines_data=opening_lines,
+            user=admin_user,
+            source_type='opening_balance',
+            source_event_key='demo:opening_balance',
+            allow_control_account=True,
+        )
 
         # 2 Sales Target Rules + Incentive Award
         rule1, _ = RoleSalesTargetRule.objects.get_or_create(
@@ -1373,25 +1716,28 @@ class Command(BaseCommand):
                 defaults={'category': pol_cat, 'title': p_title, 'content': p_body, 'display_order': p_ord, 'created_by': admin_user},
             )
 
-        # 16. 25 Synthetic In-App Notifications (and strictly ZERO NotificationDevice rows)
+        # 16. Clean Synthetic In-App Notifications:
+        # Clear any incidental signal notifications created during bulk seeding, then create
+        # strictly registered notifications with <= 4 unread items (and strictly ZERO NotificationDevice rows).
+        Notification.objects.all().delete()
         notif_samples = [
-            ('sales.order_created', 'أمر بيع جديد', 'تم تسجيل أمر بيع تجريبي جديد للعميل وبانتظار المراجعة.', '/sales/'),
-            ('activities.visit_created', 'زيارة ميدانية مكتملة', 'تم إنهاء زيارة ميدانية بنجاح ضمن خطة التغطية.', '/visits/'),
-            ('accounting.expense_pending', 'مصروف بانتظار الاعتماد', 'يوجد سند مصروف تشغيلي يتجاوز حد الاعتماد المالي.', '/finance/expenses/'),
-            ('hr.leave_requested', 'طلب إجازة جديد', 'تم تقديم طلب إجازة اعتيادية جديد وبانتظار الموافقة.', '/hr/leaves/'),
-            ('inventory.low_stock', 'تنبيه انخفاض مخزون', 'انخفض رصيد أحد الأصناف بالمخزن الرئيسي دون الحد الأدنى.', '/inventory/stock/'),
+            ('sales.order_created', admin_user, 'فاتورة مبيعات جديدة', 'تم إصدار فاتورة مبيعات جديدة بضريبة قيمة مضافة 14% وترقيم ضريبي تسلسلي.', '/sales/', False),
+            ('accounting.expense_pending', admin_user, 'مصروف تشغيلي بانتظار الاعتماد', 'يوجد سند مصروف تشغيلي يتجاوز حد الاعتماد المالي وبانتظار المراجعة.', '/finance/expenses/', False),
+            ('inventory.low_stock_alert', users_by_email['warehouse@demo.local'], 'تنبيه انخفاض رصيد مخزون', 'انخفض رصيد أحد الأصناف بالمخزن الرئيسي دون الحد الأدنى المطلوب.', '/inventory/stock/', False),
+            ('hr.leave_requested', users_by_email['hr@demo.local'], 'طلب إجازة جديد للمراجعة', 'تم تقديم طلب إجازة اعتيادية جديد وبانتظار الاعتماد.', '/hr/leaves/', False),
+            ('activities.visit_created', users_by_email['manager@demo.local'], 'زيارة ميدانية مكتملة', 'تم إنهاء زيارة ميدانية بنجاح ضمن خطة التغطية الأسبوعية.', '/visits/', True),
+            ('purchases.order_created', users_by_email['accountant@demo.local'], 'أمر شراء معتمد', 'تم توريد ومطابقة أمر الشراء مع رصيد المورد والأستاذ العام.', '/purchases/', True),
         ]
-        for n_i in range(25):
-            ev_key, n_title, n_body, n_url = notif_samples[n_i % len(notif_samples)]
+        for ev_key, recip, n_title, n_body, n_url, is_read_flag in notif_samples:
             Notification.objects.create(
-                recipient=admin_user if n_i % 2 == 0 else users_by_email['manager@demo.local'],
-                actor=reps[n_i % len(reps)],
+                recipient=recip,
+                actor=reps[0],
                 event_code=ev_key,
                 module=ev_key.split('.')[0],
-                title=f"{n_title} #{n_i + 1}",
+                title=n_title,
                 body=n_body,
                 action_url=n_url,
-                is_read=(n_i < 12),
+                is_read=is_read_flag,
             )
 
         NotificationDevice.objects.all().delete()

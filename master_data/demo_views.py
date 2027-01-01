@@ -36,7 +36,7 @@ DEMO_ROLE_PROFILES: List[Dict[str, str]] = [
         'title': 'المدير العام',
         'short_title': 'المدير العام',
         'badge': 'SuperAdmin • ALL',
-        'scope_desc': 'جميع الوحدات الـ 12 والمحافظات و 276 صلاحية',
+        'scope_desc': 'جميع الوحدات الـ 12 والمحافظات و 279 صلاحية',
         'landing_url': '/home/',
         'icon': 'shield_person',
         'color': '#0d9488',
@@ -90,8 +90,8 @@ DEMO_ROLE_PROFILES: List[Dict[str, str]] = [
         'username': 'hr@demo.local',
         'title': 'أخصائي الموارد البشرية',
         'short_title': 'الموارد البشرية',
-        'badge': 'HR • GPS',
-        'scope_desc': 'ملفات الموظفين والحضور بالـ GPS والإجازات والاجتماعات',
+        'badge': 'HR • GPS & Payroll',
+        'scope_desc': 'ملفات الموظفين والحضور بالـ GPS والإجازات والرواتب وإعدادات الموارد البشرية',
         'landing_url': '/hr/attendance/',
         'icon': 'badge',
         'color': '#db2777',
@@ -140,17 +140,48 @@ def _build_landing_demo_bar_html(csrf_token: str, current_user) -> str:
     justify-content: space-between;
     gap: 10px;
   }}
+  .live-demo-launcher__scroll-wrap {{
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+  }}
+  .live-demo-launcher__scroll-wrap::after {{
+    content: "";
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    left: 0;
+    width: 24px;
+    pointer-events: none;
+    background: linear-gradient(to right, #f8fafc 20%, rgba(248, 250, 252, 0));
+  }}
   .live-demo-launcher__scroll {{
     display: flex;
     align-items: center;
     gap: 8px;
     overflow-x: auto;
+    scroll-snap-type: x proximity;
+    padding-inline-end: 20px;
     -webkit-overflow-scrolling: touch;
     scrollbar-width: none;
     min-width: 0;
   }}
   .live-demo-launcher__scroll::-webkit-scrollbar {{
     display: none;
+  }}
+  .live-demo-launcher__badge {{
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 9999px;
+    background: #fef3c7;
+    border: 1px solid #fcd34d;
+    color: #92400e;
+    font-size: 0.72rem;
+    font-weight: 800;
+    white-space: nowrap;
+    flex-shrink: 0;
   }}
   .live-demo-launcher__label {{
     font-size: 0.78rem;
@@ -162,6 +193,7 @@ def _build_landing_demo_bar_html(csrf_token: str, current_user) -> str:
   .demo-role-chip {{
     display: inline-flex;
     align-items: center;
+    scroll-snap-align: start;
     padding: 4px 10px;
     border-radius: 7px;
     border: 1px solid #cbd5e1;
@@ -193,9 +225,12 @@ def _build_landing_demo_bar_html(csrf_token: str, current_user) -> str:
 </style>
 <div class="live-demo-launcher" role="region" aria-label="دخول تجريبي سريع للأدوار">
   <div class="live-demo-launcher__inner">
-    <div class="live-demo-launcher__scroll">
-      <span class="live-demo-launcher__label">معاينة حية:</span>
-      {''.join(buttons_html)}
+    <div class="live-demo-launcher__scroll-wrap">
+      <div class="live-demo-launcher__scroll">
+        <span class="live-demo-launcher__badge">نسخة تجريبية</span>
+        <span class="live-demo-launcher__label">معاينة حية:</span>
+        {''.join(buttons_html)}
+      </div>
     </div>
     {auth_btn}
   </div>

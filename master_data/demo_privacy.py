@@ -64,7 +64,7 @@ def verify_demo_privacy() -> Dict[str, Any]:
             )
         profile_blob = ' | '.join(
             str(getattr(profile, f, '') or '')
-            for f in ('company_name', 'short_name', 'tagline', 'commercial_registry', 'tax_id', 'phone_1', 'phone_2', 'address', 'email', 'export_prefix')
+            for f in ('company_name', 'short_name', 'tagline', 'commercial_registry', 'tax_id', 'phone', 'address', 'email', 'export_prefix')
         )
         _scan_text('CompanyProfile', profile_blob, violations)
 
