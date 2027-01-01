@@ -166,7 +166,8 @@ class IntegrationPhase3GLReconciliationTests(TestCase):
     def test_payroll_draft_sync_preserves_manual_edits_and_opening_balance_guard(self):
         self._enable_gl(True)
         emp = EmployeeService.create_employee(
-            actor=self.admin, full_name='موظف اختبار رواتب', region=self.gov, basic_salary=Decimal('5000.00')
+            actor=self.admin, full_name='موظف اختبار رواتب', region=self.gov,
+            basic_salary=Decimal('5000.00'), hiring_date=date(2026, 12, 1),
         )
         run = PayrollService.generate_payroll_run(year=2026, month=12, actor=self.admin)
         entry = run.entries.get(employee=emp)

@@ -42,11 +42,14 @@ class Command(BaseCommand):
 
     def handle(self, *args, **options):
         assert_not_production_command('setup_egypt_areas')
-        # 1. Mark and isolate company internal locations safely
-        co_areas = Area.objects.filter(code__in=COMPANY_AREA_CODES)
-        co_areas.update(is_company_area=True)
-        Area.objects.filter(parent__in=co_areas).update(is_company_area=True)
-        self.stdout.write(self.style.SUCCESS(f"Preserved {co_areas.count()} company internal areas."))
+        # 1. Mark and isolate company internal locations safely.
+        # Materialize IDs before updating child rows to avoid MySQL 8.0 Error 1093
+        # ("You can't specify target table 'master_data_area' for update in FROM clause").
+        co_area_ids = list(Area.objects.filter(code__in=COMPANY_AREA_CODES).values_list('id', flat=True))
+        if co_area_ids:
+            Area.objects.filter(id__in=co_area_ids).update(is_company_area=True)
+            Area.objects.filter(parent_id__in=co_area_ids).update(is_company_area=True)
+        self.stdout.write(self.style.SUCCESS(f"Preserved {len(co_area_ids)} company internal areas."))
 
         # 2. Synchronize the 27 Egyptian Governorates
         created_count = 0
