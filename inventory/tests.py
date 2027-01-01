@@ -1017,3 +1017,277 @@ class Phase2InventoryMemosAndExportsTests(TestCase):
         res_out = self.client.get(reverse('inventory_memo_create') + '?memo_type=outward')
         self.assertEqual(res_out.status_code, 200)
         self.assertContains(res_out, 'readonly tabindex="-1"')
+
+
+class InventoryStockAsOfDateFilterTests(TestCase):
+    """
+    Tests for inline Warehouse + Specific Day (`as_of_date`) filters on `/inventory/`
+    and `/inventory/export/` backed by `InventoryStockQueryService`.
+    """
+
+    def setUp(self):
+        from datetime import datetime, time, timedelta
+        from django.utils import timezone
+        from accounts.models import Role, Permission, RoleModuleScope, User
+        from master_data.models import Area
+        from catalog.models import Product, ProductCategory
+        from inventory.models import Warehouse, InventoryStock, InventoryMemo, InventoryMemoItem
+
+        self.today = timezone.localdate()
+        self.day_minus_10 = self.today - timedelta(days=10)
+        self.day_minus_5 = self.today - timedelta(days=5)
+        self.day_minus_3 = self.today - timedelta(days=3)
+        self.day_minus_2 = self.today - timedelta(days=2)
+        self.day_minus_1 = self.today - timedelta(days=1)
+
+        def at_noon(d):
+            return timezone.make_aware(datetime.combine(d, time(12, 0)))
+
+        self.at_noon = at_noon
+
+        self.cairo = Area.objects.create(name='القاهرة', code='CAI-HIST', parent=None)
+        self.giza = Area.objects.create(name='الجيزة', code='GIZ-HIST', parent=None)
+
+        self.super_role, _ = Role.objects.get_or_create(name='superadmin', defaults={'display_name': 'Super Admin', 'is_super': True})
+        self.mgr_role, _ = Role.objects.get_or_create(name='area_mgr_hist', defaults={'display_name': 'Area Manager Hist', 'is_super': False})
+        perms = Permission.objects.filter(codename__in=[
+            'module:inventory', 'inventory:stocks/view', 'inventory:stocks/export',
+        ])
+        self.mgr_role.permissions.add(*perms)
+        RoleModuleScope.objects.update_or_create(
+            role=self.mgr_role,
+            module='inventory',
+            defaults={'view_scope': 'area', 'manage_scope': 'area'},
+        )
+
+        self.superadmin = User.objects.create_superuser(
+            username='hist_super', email='hist_super@wea.com', password='TestPassword123!', role=self.super_role
+        )
+        self.cairo_mgr = User.objects.create_user(
+            username='hist_cairo_mgr', email='hist_cairo@wea.com', password='TestPassword123!', role=self.mgr_role
+        )
+        self.cairo_mgr.assigned_areas.add(self.cairo)
+
+        self.cat = ProductCategory.objects.create(name='أدوية تاريخية', code='CAT-HIST')
+        self.prod_a = Product.objects.create(
+            name='منتج ألف', sku_code='SKU-HIST-A', category=self.cat,
+            retail_price=Decimal('100.00'), default_purchase_cost=Decimal('40.00')
+        )
+        self.prod_b = Product.objects.create(
+            name='منتج باء', sku_code='SKU-HIST-B', category=self.cat,
+            retail_price=Decimal('80.00'), default_purchase_cost=Decimal('25.00')
+        )
+
+        self.wh_cairo = Warehouse.objects.create(name='مخزن القاهرة الرئيسي', code='WH-HIST-CAI', area=self.cairo, is_active=True)
+        self.wh_giza = Warehouse.objects.create(name='مخزن الجيزة الفرعي', code='WH-HIST-GIZ', area=self.giza, is_active=True)
+
+        # Product A in Cairo warehouse:
+        #   Opening balance (no memo): 100
+        #   Day -5: inward +50 (applied)  -> end of day -5 = 150
+        #   Day -3: outward -30 (applied) -> end of day -3 = 120
+        #   Day -1: inward +20 (applied)  -> end of day -1 = 140
+        #   Plus live reservation of 15 -> current qty_on_hand=140, qty_reserved=15, qty_available=125
+        self.stock_cairo_a = InventoryStock.objects.create(
+            warehouse=self.wh_cairo, product=self.prod_a,
+            qty_on_hand=Decimal('140.00'), qty_reserved=Decimal('15.00'), product_cost=Decimal('40.00'),
+        )
+        m1 = InventoryMemo.objects.create(
+            memo_number='MEM-HIST-1', memo_type='inward', warehouse=self.wh_cairo,
+            statement='إضافة يوم -5', status='applied', applied_at=at_noon(self.day_minus_5), created_by=self.superadmin
+        )
+        InventoryMemoItem.objects.create(memo=m1, product=self.prod_a, quantity=Decimal('50.00'), unit_cost=Decimal('40.00'))
+
+        m2 = InventoryMemo.objects.create(
+            memo_number='MEM-HIST-2', memo_type='outward', warehouse=self.wh_cairo,
+            statement='صرف يوم -3', status='applied', applied_at=at_noon(self.day_minus_3), created_by=self.superadmin
+        )
+        InventoryMemoItem.objects.create(memo=m2, product=self.prod_a, quantity=Decimal('30.00'), unit_cost=Decimal('40.00'))
+
+        m3 = InventoryMemo.objects.create(
+            memo_number='MEM-HIST-3', memo_type='inward', warehouse=self.wh_cairo,
+            statement='إضافة يوم -1', status='applied', applied_at=at_noon(self.day_minus_1), created_by=self.superadmin
+        )
+        InventoryMemoItem.objects.create(memo=m3, product=self.prod_a, quantity=Decimal('20.00'), unit_cost=Decimal('40.00'))
+
+        # Draft memo & never-applied cancelled memo must be ignored completely
+        m_draft = InventoryMemo.objects.create(
+            memo_number='MEM-HIST-DRAFT', memo_type='inward', warehouse=self.wh_cairo,
+            statement='مسودة', status='draft', applied_at=None, created_by=self.superadmin
+        )
+        InventoryMemoItem.objects.create(memo=m_draft, product=self.prod_a, quantity=Decimal('999.00'), unit_cost=Decimal('40.00'))
+
+        m_cancel_draft = InventoryMemo.objects.create(
+            memo_number='MEM-HIST-CDRAFT', memo_type='outward', warehouse=self.wh_cairo,
+            statement='مسودة ملغاة', status='cancelled', applied_at=None, created_by=self.superadmin
+        )
+        InventoryMemoItem.objects.create(memo=m_cancel_draft, product=self.prod_a, quantity=Decimal('555.00'), unit_cost=Decimal('40.00'))
+
+        # Product B in Cairo warehouse:
+        #   Opening balance: 10
+        #   Day -5: inward +25 applied, then REVERSED on Day -2 (status='cancelled', reversed_at=Day -2)
+        #   So:
+        #     Day -10: 10
+        #     Day -5 and Day -3: 35 (was active before Day -2 reversal!)
+        #     Day -2 and Day -1 and today: 10
+        self.stock_cairo_b = InventoryStock.objects.create(
+            warehouse=self.wh_cairo, product=self.prod_b,
+            qty_on_hand=Decimal('10.00'), qty_reserved=Decimal('0.00'), product_cost=Decimal('25.00'),
+        )
+        m_rev = InventoryMemo.objects.create(
+            memo_number='MEM-HIST-REV', memo_type='inward', warehouse=self.wh_cairo,
+            statement='إضافة معكوسة لاحقاً', status='cancelled',
+            applied_at=at_noon(self.day_minus_5),
+            reversed_at=at_noon(self.day_minus_2),
+            created_by=self.superadmin,
+        )
+        InventoryMemoItem.objects.create(memo=m_rev, product=self.prod_b, quantity=Decimal('25.00'), unit_cost=Decimal('25.00'))
+
+        # Product A in Giza warehouse (separate warehouse + separate area for DataScope check):
+        #   Opening 40, Day -1 outward -10 -> live=30, Day -3=40
+        self.stock_giza_a = InventoryStock.objects.create(
+            warehouse=self.wh_giza, product=self.prod_a,
+            qty_on_hand=Decimal('30.00'), qty_reserved=Decimal('0.00'), product_cost=Decimal('40.00'),
+        )
+        m_giza = InventoryMemo.objects.create(
+            memo_number='MEM-HIST-GIZA', memo_type='outward', warehouse=self.wh_giza,
+            statement='صرف الجيزة', status='applied', applied_at=at_noon(self.day_minus_1), created_by=self.superadmin
+        )
+        InventoryMemoItem.objects.create(memo=m_giza, product=self.prod_a, quantity=Decimal('10.00'), unit_cost=Decimal('40.00'))
+
+    def test_specific_warehouse_at_specific_historical_days(self):
+        from django.urls import reverse
+        self.client.force_login(self.superadmin)
+        url = reverse('inventory_stock_list')
+
+        expected_by_day = [
+            # (as_of_date, prod_a_qty, prod_b_qty)
+            (self.day_minus_10, Decimal('100.00'), Decimal('10.00')),
+            (self.day_minus_5, Decimal('150.00'), Decimal('35.00')),
+            (self.day_minus_3, Decimal('120.00'), Decimal('35.00')),
+            (self.day_minus_2, Decimal('120.00'), Decimal('10.00')),
+            (self.day_minus_1, Decimal('140.00'), Decimal('10.00')),
+        ]
+        for day, exp_a, exp_b in expected_by_day:
+            resp = self.client.get(url, {'warehouse': self.wh_cairo.id, 'as_of_date': day.isoformat()})
+            self.assertEqual(resp.status_code, 200)
+            self.assertTrue(resp.context['is_historical_snapshot'])
+            by_sku = {s.product.sku_code: s for s in resp.context['stocks']}
+            self.assertEqual(by_sku['SKU-HIST-A'].display_qty_on_hand, exp_a, f"Day {day} prod A mismatch")
+            self.assertEqual(by_sku['SKU-HIST-A'].display_qty_reserved, Decimal('0.00'))
+            self.assertEqual(by_sku['SKU-HIST-A'].display_qty_available, exp_a)
+            self.assertEqual(by_sku['SKU-HIST-B'].display_qty_on_hand, exp_b, f"Day {day} prod B mismatch")
+            self.assertEqual(resp.context['stats']['total_qty_on_hand'], exp_a + exp_b)
+            self.assertEqual(resp.context['stats']['total_qty_available'], exp_a + exp_b)
+            expected_cost = (exp_a * Decimal('40.00') + exp_b * Decimal('25.00')).quantize(Decimal('0.01'))
+            self.assertEqual(resp.context['stats']['total_cost_value'], expected_cost)
+            self.assertContains(resp, f'عرض رصيد المخزون بنهاية يوم')
+            self.assertContains(resp, day.isoformat())
+
+    def test_live_mode_when_today_or_omitted_or_invalid_date(self):
+        from django.urls import reverse
+        self.client.force_login(self.superadmin)
+        url = reverse('inventory_stock_list')
+
+        for params in [
+            {'warehouse': self.wh_cairo.id},
+            {'warehouse': self.wh_cairo.id, 'as_of_date': self.today.isoformat()},
+            {'warehouse': self.wh_cairo.id, 'as_of_date': 'not-a-date'},
+        ]:
+            resp = self.client.get(url, params)
+            self.assertEqual(resp.status_code, 200)
+            self.assertFalse(resp.context['is_historical_snapshot'])
+            by_sku = {s.product.sku_code: s for s in resp.context['stocks']}
+            self.assertEqual(by_sku['SKU-HIST-A'].display_qty_on_hand, Decimal('140.00'))
+            self.assertEqual(by_sku['SKU-HIST-A'].display_qty_reserved, Decimal('15.00'))
+            self.assertEqual(by_sku['SKU-HIST-A'].display_qty_available, Decimal('125.00'))
+            self.assertContains(resp, 'id="stockInlineWarehouse"')
+            self.assertContains(resp, 'id="stockInlineAsOfDate"')
+
+    def test_historical_stock_status_filter_and_excel_export_parity(self):
+        import io
+        import openpyxl
+        from django.urls import reverse
+        from inventory.models import InventoryMemo, InventoryMemoItem
+
+        # Add a product that was 0 on day_minus_5 and became 3 on day_minus_1
+        prod_c = Product.objects.create(
+            name='منتج جيم', sku_code='SKU-HIST-C', category=self.cat,
+            retail_price=Decimal('50.00'), default_purchase_cost=Decimal('10.00')
+        )
+        InventoryStock.objects.create(
+            warehouse=self.wh_cairo, product=prod_c,
+            qty_on_hand=Decimal('3.00'), qty_reserved=Decimal('0.00'), product_cost=Decimal('10.00')
+        )
+        mc = InventoryMemo.objects.create(
+            memo_number='MEM-HIST-C1', memo_type='inward', warehouse=self.wh_cairo,
+            statement='إضافة جيم', status='applied', applied_at=self.at_noon(self.day_minus_1), created_by=self.superadmin
+        )
+        InventoryMemoItem.objects.create(memo=mc, product=prod_c, quantity=Decimal('3.00'), unit_cost=Decimal('10.00'))
+
+        self.client.force_login(self.superadmin)
+        # On day_minus_5, prod_c was out_of_stock (0), while prod_a=150 & prod_b=35
+        resp = self.client.get(reverse('inventory_stock_list'), {
+            'warehouse': self.wh_cairo.id,
+            'as_of_date': self.day_minus_5.isoformat(),
+            'stock_status': 'out_of_stock',
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual([s.product.sku_code for s in resp.context['stocks']], ['SKU-HIST-C'])
+        self.assertEqual(resp.context['stats']['total_items'], 1)
+        self.assertEqual(resp.context['stats']['total_qty_on_hand'], Decimal('0.00'))
+
+        # Export Excel for Cairo warehouse on day_minus_3 -> A=120, B=35, C=0
+        exp_resp = self.client.get(reverse('inventory_stock_export'), {
+            'warehouse': self.wh_cairo.id,
+            'as_of_date': self.day_minus_3.isoformat(),
+        })
+        self.assertEqual(exp_resp.status_code, 200)
+        self.assertIn(f'inventory_stock_{self.day_minus_3.isoformat()}', exp_resp['Content-Disposition'])
+        wb = openpyxl.load_workbook(io.BytesIO(exp_resp.content))
+        ws = wb.active
+        rows = list(ws.iter_rows(values_only=True))
+        flat_text = ' '.join(str(cell) for row in rows for cell in row if cell is not None)
+        self.assertIn(self.day_minus_3.isoformat(), flat_text)
+        sku_qty_map = {}
+        for row in rows:
+            if row and len(row) >= 5 and row[1] in ('SKU-HIST-A', 'SKU-HIST-B', 'SKU-HIST-C'):
+                sku_qty_map[row[1]] = row[4]
+        self.assertEqual(sku_qty_map, {'SKU-HIST-A': 120, 'SKU-HIST-B': 35, 'SKU-HIST-C': 0})
+
+    def test_datascope_isolation_blocks_other_area_warehouse_on_historical_date(self):
+        from django.urls import reverse
+        self.client.force_login(self.cairo_mgr)
+
+        # Cairo manager attempting to query Giza warehouse via URL parameter must see 0 rows & no Giza chip
+        resp = self.client.get(reverse('inventory_stock_list'), {
+            'warehouse': self.wh_giza.id,
+            'as_of_date': self.day_minus_3.isoformat(),
+        })
+        self.assertEqual(resp.status_code, 200)
+        self.assertEqual(len(resp.context['stocks']), 0)
+        self.assertNotContains(resp, 'مخزن الجيزة الفرعي')
+
+        # Cairo manager querying Cairo warehouse on day_minus_3 works accurately
+        ok_resp = self.client.get(reverse('inventory_stock_list'), {
+            'warehouse': self.wh_cairo.id,
+            'as_of_date': self.day_minus_3.isoformat(),
+        })
+        self.assertEqual(ok_resp.status_code, 200)
+        by_sku = {s.product.sku_code: s for s in ok_resp.context['stocks']}
+        self.assertEqual(by_sku['SKU-HIST-A'].display_qty_on_hand, Decimal('120.00'))
+
+    def test_historical_snapshot_query_count_is_bounded(self):
+        from django.urls import reverse
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+
+        self.client.force_login(self.superadmin)
+        with CaptureQueriesContext(connection) as ctx:
+            resp = self.client.get(reverse('inventory_stock_list'), {
+                'warehouse': self.wh_cairo.id,
+                'as_of_date': self.day_minus_3.isoformat(),
+            })
+        self.assertEqual(resp.status_code, 200)
+        # Bounded query count (no per-stock N+1 queries)
+        self.assertLessEqual(len(ctx), 20)
+

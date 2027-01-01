@@ -22,87 +22,37 @@ from .models import (
     Warehouse, InventoryStock, InventoryLot, InventoryMemo,
     ProductTransferRequest, ProductTransferRequestItem
 )
-from .services import ProductTransferService, InventoryMemoService, AuditLogService, WarehouseService, build_transfer_timeline
+from .services import (
+    ProductTransferService, InventoryMemoService, InventoryStockQueryService,
+    AuditLogService, WarehouseService, build_transfer_timeline,
+)
 
 
 @require_permission('inventory:stocks/view')
 def inventory_stock_list(request):
-    from master_data.filter_utils import parse_multi_int, parse_multi_str
     from catalog.models import ProductCategory
 
-    selected_warehouse_ids = parse_multi_int(request.GET, 'warehouse')
+    snapshot = InventoryStockQueryService.build_stock_snapshot(request.GET, request.user, compute_stats=True)
+    if snapshot['invalid_date']:
+        messages.warning(request, "صيغة التاريخ المدخلة غير صحيحة. تم عرض الرصيد الحالي للمخزون.")
+
+    selected_warehouse_ids = snapshot['selected_warehouse_ids']
     warehouse_id = str(selected_warehouse_ids[0]) if len(selected_warehouse_ids) == 1 else ''
-    selected_category_ids = parse_multi_int(request.GET, 'category')
-    selected_stock_statuses = [s for s in parse_multi_str(request.GET, 'stock_status') if s in ('low_stock', 'out_of_stock', 'in_stock')]
+    selected_category_ids = snapshot['selected_category_ids']
+    selected_stock_statuses = snapshot['selected_stock_statuses']
     stock_status = selected_stock_statuses[0] if len(selected_stock_statuses) == 1 else ''
-    search = request.GET.get('search', '').strip()
-
-    qs = InventoryStock.objects.select_related('warehouse', 'product', 'product__category').order_by('warehouse__name', 'product__name')
-    qs = get_scoped_queryset(qs, request.user, 'inventorystock')
-
-    active_filters = []
-
-    if selected_warehouse_ids:
-        qs = qs.filter(warehouse_id__in=selected_warehouse_ids)
-        scoped_whs_for_chips = get_scoped_queryset(Warehouse.objects.filter(id__in=selected_warehouse_ids), request.user, 'warehouse')
-        for wh in scoped_whs_for_chips:
-            active_filters.append({'label': 'المخزن', 'value': wh.name, 'param': 'warehouse', 'remove_value': str(wh.id)})
-
-    if selected_category_ids:
-        qs = qs.filter(product__category_id__in=selected_category_ids)
-        for cat in ProductCategory.objects.filter(id__in=selected_category_ids):
-            active_filters.append({'label': 'التصنيف', 'value': cat.name, 'param': 'category', 'remove_value': str(cat.id)})
-
-    if selected_stock_statuses:
-        qs = qs.annotate(
-            avail=ExpressionWrapper(F('qty_on_hand') - F('qty_reserved'), output_field=DecimalField(max_digits=12, decimal_places=2))
-        )
-        stock_q = Q()
-        ss_labels = {'low_stock': 'مخزون منخفض (≤ 5)', 'out_of_stock': 'نفد المخزون', 'in_stock': 'متوفر بالمخزن'}
-        if 'low_stock' in selected_stock_statuses:
-            stock_q |= Q(avail__gt=0, avail__lte=5)
-        if 'out_of_stock' in selected_stock_statuses:
-            stock_q |= Q(avail__lte=0)
-        if 'in_stock' in selected_stock_statuses:
-            stock_q |= Q(avail__gt=0)
-        qs = qs.filter(stock_q)
-        for ss in selected_stock_statuses:
-            active_filters.append({'label': 'الحالة', 'value': ss_labels.get(ss, ss), 'param': 'stock_status', 'remove_value': ss})
-
-    if search:
-        qs = filter_by_arabic_search(qs, search, ['product__name', 'product__sku_code'])
-        active_filters.append({'label': f'بحث: {search}', 'param': 'search'})
+    search = snapshot['search']
+    active_filters = snapshot['active_filters']
+    stats = snapshot['stats']
+    is_historical_snapshot = snapshot['is_historical_snapshot']
 
     # Scoped warehouses available for filter dropdown
     warehouses = get_scoped_queryset(Warehouse.objects.filter(is_active=True), request.user, 'warehouse').order_by('name')
 
-    # Real scoped statistics matching active filters
-    stock_aggregates = qs.aggregate(
-        total_items=Count('id'),
-        total_qty_on_hand=Sum('qty_on_hand'),
-        total_qty_reserved=Sum('qty_reserved'),
-    )
-    tot_on_hand = stock_aggregates['total_qty_on_hand'] or Decimal('0.00')
-    tot_reserved = stock_aggregates['total_qty_reserved'] or Decimal('0.00')
-    tot_available = max(Decimal('0.00'), tot_on_hand - tot_reserved)
-
-    total_cost_val = qs.annotate(
-        val=ExpressionWrapper(F('qty_on_hand') * F('product_cost'), output_field=DecimalField(max_digits=14, decimal_places=2))
-    ).aggregate(tot=Sum('val'))['tot'] or Decimal('0.00')
-
-    low_stock_count = qs.annotate(
-        avail=ExpressionWrapper(F('qty_on_hand') - F('qty_reserved'), output_field=DecimalField(max_digits=12, decimal_places=2))
-    ).filter(avail__lte=5).count()
-
-    stats = {
-        'total_items': stock_aggregates['total_items'] or 0,
-        'total_qty_on_hand': tot_on_hand,
-        'total_qty_available': tot_available,
-        'total_cost_value': total_cost_val,
-        'low_stock_count': low_stock_count,
-    }
-
-    paginator, page_obj = paginate_queryset(request, qs, default_per_page=25, max_per_page=100)
+    paginator, page_obj = paginate_queryset(request, snapshot['records'], default_per_page=25, max_per_page=100)
+    page_stocks = list(page_obj.object_list)
+    if not is_historical_snapshot:
+        InventoryStockQueryService.hydrate_live_display_fields(page_stocks)
 
     categories = ProductCategory.objects.all().order_by('name')
     warehouse_options = [{'value': str(w.id), 'label': w.name} for w in warehouses]
@@ -121,7 +71,7 @@ def inventory_stock_list(request):
     selected_ss_items = [o for o in stock_status_options if o['value'] in selected_stock_statuses]
 
     context = {
-        'stocks': page_obj.object_list,
+        'stocks': page_stocks,
         'page_obj': page_obj,
         'paginator': paginator,
         'warehouses': warehouses,
@@ -137,6 +87,10 @@ def inventory_stock_list(request):
         'selected_warehouse_id': warehouse_id,
         'selected_stock_status': stock_status,
         'search_query': search,
+        'as_of_date': snapshot['as_of_date'],
+        'as_of_date_str': snapshot['as_of_date_str'],
+        'is_historical_snapshot': is_historical_snapshot,
+        'today_str': snapshot['today_str'],
         'active_filters': active_filters,
         'total_count': paginator.count,
         'stats': stats,
@@ -146,49 +100,43 @@ def inventory_stock_list(request):
 
 @require_permission('inventory:stocks/export')
 def inventory_stock_export(request):
-    from master_data.filter_utils import parse_multi_int, parse_multi_str
-    selected_warehouse_ids = parse_multi_int(request.GET, 'warehouse')
-    selected_category_ids = parse_multi_int(request.GET, 'category')
-    selected_stock_statuses = [s for s in parse_multi_str(request.GET, 'stock_status') if s in ('low_stock', 'out_of_stock', 'in_stock')]
-    search = request.GET.get('search', '').strip()
+    snapshot = InventoryStockQueryService.build_stock_snapshot(request.GET, request.user, compute_stats=False)
+    is_historical = snapshot['is_historical_snapshot']
+    as_of_date_str = snapshot['as_of_date_str']
 
-    qs = InventoryStock.objects.select_related('warehouse', 'product', 'product__category').order_by('warehouse__name', 'product__name')
-    qs = get_scoped_queryset(qs, request.user, 'inventorystock')
+    records = snapshot['records']
+    if not is_historical:
+        records = list(records)
+        InventoryStockQueryService.hydrate_live_display_fields(records)
 
-    if selected_warehouse_ids:
-        qs = qs.filter(warehouse_id__in=selected_warehouse_ids)
-    if selected_category_ids:
-        qs = qs.filter(product__category_id__in=selected_category_ids)
-    if selected_stock_statuses:
-        qs = qs.annotate(
-            avail=ExpressionWrapper(F('qty_on_hand') - F('qty_reserved'), output_field=DecimalField(max_digits=12, decimal_places=2))
-        )
-        stock_q = Q()
-        if 'low_stock' in selected_stock_statuses:
-            stock_q |= Q(avail__gt=0, avail__lte=5)
-        if 'out_of_stock' in selected_stock_statuses:
-            stock_q |= Q(avail__lte=0)
-        if 'in_stock' in selected_stock_statuses:
-            stock_q |= Q(avail__gt=0)
-        qs = qs.filter(stock_q)
-    if search:
-        qs = filter_by_arabic_search(qs, search, ['product__name', 'product__sku_code'])
+    qty_on_hand_header = f"الكمية الفعلية بتاريخ {as_of_date_str}" if is_historical else 'الكمية الفعلية بالمخزن'
+    qty_avail_header = f"الكمية المتاحة بتاريخ {as_of_date_str}" if is_historical else 'الكمية المتاحة للبيع'
 
     columns = [
         {'header': 'المخزن', 'key': lambda s: s.warehouse.name, 'width': 22, 'align': 'right'},
         {'header': 'كود المنتج (SKU)', 'key': lambda s: s.product.sku_code, 'width': 18, 'align': 'center'},
         {'header': 'اسم المنتج', 'key': lambda s: s.product.name, 'width': 35, 'align': 'right'},
         {'header': 'التصنيف', 'key': lambda s: s.product.category.name if s.product.category else '', 'width': 20, 'align': 'right'},
-        {'header': 'الكمية الفعلية بالمخزن', 'key': lambda s: int(s.qty_on_hand), 'format': '#,##0', 'width': 20, 'align': 'right'},
-        {'header': 'الكمية المحجوزة', 'key': lambda s: int(s.qty_reserved), 'format': '#,##0', 'width': 18, 'align': 'right'},
-        {'header': 'الكمية المتاحة للبيع', 'key': lambda s: int(s.qty_available), 'format': '#,##0', 'width': 20, 'align': 'right'},
+        {'header': qty_on_hand_header, 'key': lambda s: int(s.display_qty_on_hand), 'format': '#,##0', 'width': 22, 'align': 'right'},
+        {'header': 'الكمية المحجوزة', 'key': lambda s: int(s.display_qty_reserved), 'format': '#,##0', 'width': 18, 'align': 'right'},
+        {'header': qty_avail_header, 'key': lambda s: int(s.display_qty_available), 'format': '#,##0', 'width': 22, 'align': 'right'},
         {'header': 'سعر تكلفة الوحدة', 'key': lambda s: float(s.product_cost), 'format': '#,##0.00', 'width': 18, 'align': 'right'},
-        {'header': 'إجمالي قيمة التكلفة', 'key': lambda s: float(s.total_cost), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
+        {'header': 'إجمالي قيمة التكلفة', 'key': lambda s: float(s.display_total_cost), 'format': '#,##0.00', 'width': 20, 'align': 'right'},
         {'header': 'سعر البيع للجمهور', 'key': lambda s: float(s.product.retail_price) if s.product.retail_price else 0.0, 'format': '#,##0.00', 'width': 18, 'align': 'right'},
         {'header': 'تاريخ آخر حركة', 'key': lambda s: s.updated_at.strftime('%Y-%m-%d %H:%M') if s.updated_at else '', 'width': 20, 'align': 'center'},
     ]
 
-    return export_to_excel_response(qs, columns, filename="inventory_stock_export", sheet_title="أرصدة المخزون")
+    filename = f"inventory_stock_{as_of_date_str}" if is_historical else "inventory_stock_export"
+    report_title = f"أرصدة المخزون بنهاية يوم {as_of_date_str}" if is_historical else "أرصدة المخزون"
+
+    return export_to_excel_response(
+        records,
+        columns,
+        filename=filename,
+        sheet_title="أرصدة المخزون",
+        report_title=report_title,
+        user=request.user,
+    )
 
 
 @require_permission(['inventory:warehouses/manage', 'inventory:stocks/view'])

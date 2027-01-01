@@ -1,8 +1,10 @@
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from django.db import transaction
 from django.utils import timezone
 from django.core.exceptions import ValidationError
-from django.db.models import Max, Q
+from django.db.models import Max, Q, Count, Sum, F, Case, When, Value, ExpressionWrapper, DecimalField
+from django.db.models.functions import Coalesce
 
 from .models import (
     Warehouse, InventoryStock, InventoryLot, InventoryMemo, InventoryMemoItem,
@@ -1379,15 +1381,22 @@ class ProductTransferService:
                     src_lot.quantity += q
                     src_lot.save(update_fields=['quantity'])
 
-            # Mark linked memos as cancelled (preserving immutable audit trace)
+            # Mark linked memos as cancelled (preserving immutable audit trace & accurate reversal timestamp)
+            now_rev_dt = timezone.now()
             if transfer_request.outward_memo:
                 transfer_request.outward_memo.status = 'cancelled'
+                transfer_request.outward_memo.reversed_at = now_rev_dt
+                transfer_request.outward_memo.reversed_by = user
+                transfer_request.outward_memo.reversal_reason = clean_reason
                 transfer_request.outward_memo.notes = f"{transfer_request.outward_memo.notes}\n[تم عكس التحويل: {clean_reason}]".strip()
-                transfer_request.outward_memo.save(update_fields=['status', 'notes'])
+                transfer_request.outward_memo.save(update_fields=['status', 'reversed_at', 'reversed_by', 'reversal_reason', 'notes', 'updated_at'])
             if transfer_request.inward_memo:
                 transfer_request.inward_memo.status = 'cancelled'
+                transfer_request.inward_memo.reversed_at = now_rev_dt
+                transfer_request.inward_memo.reversed_by = user
+                transfer_request.inward_memo.reversal_reason = clean_reason
                 transfer_request.inward_memo.notes = f"{transfer_request.inward_memo.notes}\n[تم عكس التحويل: {clean_reason}]".strip()
-                transfer_request.inward_memo.save(update_fields=['status', 'notes'])
+                transfer_request.inward_memo.save(update_fields=['status', 'reversed_at', 'reversed_by', 'reversal_reason', 'notes', 'updated_at'])
 
         transfer_request.status = 'cancelled'
         if clean_reason:
@@ -1800,3 +1809,343 @@ class WarehouseService:
             request=request
         )
         return True
+
+
+class InventoryStockQueryService:
+    """
+    Single source of truth for querying and summarizing warehouse stock balances,
+    supporting both live stock and historical end-of-day snapshots (`as_of_date`)
+    in `Africa/Cairo` timezone. Used identically by `/inventory/` and `/inventory/export/`.
+    """
+
+    STOCK_STATUS_LABELS = {
+        'low_stock': 'مخزون منخفض (≤ 5)',
+        'out_of_stock': 'نفد المخزون',
+        'in_stock': 'متوفر بالمخزن',
+    }
+
+    @staticmethod
+    def parse_as_of_date(raw_value):
+        """
+        Parse `as_of_date` query param (YYYY-MM-DD).
+        Returns `(parsed_date, invalid_flag)`.
+        """
+        cleaned = (raw_value or '').strip()
+        if not cleaned:
+            return None, False
+        try:
+            return date.fromisoformat(cleaned), False
+        except (ValueError, TypeError):
+            return None, True
+
+    @staticmethod
+    def hydrate_live_display_fields(stocks):
+        """Attach uniform `display_*` attributes onto live `InventoryStock` objects."""
+        for stock in stocks:
+            stock.current_qty_on_hand = stock.qty_on_hand
+            stock.display_qty_on_hand = stock.qty_on_hand
+            stock.display_qty_reserved = stock.qty_reserved
+            stock.display_qty_available = stock.qty_available
+            stock.display_total_cost = stock.total_cost
+            stock.is_historical_snapshot = False
+        return stocks
+
+    @classmethod
+    def build_stock_snapshot(cls, params, user, compute_stats=True):
+        """
+        Resolve scoped `InventoryStock` records, active filter chips, and full-set KPI stats
+        for live mode or historical end-of-day mode (`as_of_date < today`).
+
+        Historical end-of-day backward-roll formula (1 bounded SQL aggregation query on
+        `InventoryMemoItem` scoped to visible warehouses/products):
+            cutoff_dt = aware start of (as_of_date + 1 day) in Africa/Cairo
+            hist_qty = max(
+                0,
+                current_qty_on_hand
+                - applied_inward_after_cutoff
+                + applied_outward_after_cutoff
+                + reversed_inward_active_on_day
+                - reversed_outward_active_on_day
+            )
+        Preserves opening balances that were seeded without an InventoryMemo and accurately
+        accounts for memos reversed/cancelled after `as_of_date`.
+        """
+        from accounts.permissions import get_scoped_queryset
+        from catalog.models import ProductCategory
+        from master_data.filter_utils import parse_multi_int, parse_multi_str
+        from master_data.search_utils import filter_by_arabic_search
+
+        selected_warehouse_ids = parse_multi_int(params, 'warehouse')
+        selected_category_ids = parse_multi_int(params, 'category')
+        selected_stock_statuses = [
+            s for s in parse_multi_str(params, 'stock_status')
+            if s in cls.STOCK_STATUS_LABELS
+        ]
+        search = (params.get('search') or '').strip()
+        as_of_date, invalid_date = cls.parse_as_of_date(params.get('as_of_date'))
+
+        today = timezone.localdate()
+        is_historical = bool(as_of_date and as_of_date < today)
+        as_of_date_str = as_of_date.isoformat() if as_of_date else ''
+
+        qs = InventoryStock.objects.select_related(
+            'warehouse', 'product', 'product__category'
+        ).order_by('warehouse__name', 'product__name')
+        qs = get_scoped_queryset(qs, user, 'inventorystock')
+
+        active_filters = []
+
+        if selected_warehouse_ids:
+            qs = qs.filter(warehouse_id__in=selected_warehouse_ids)
+            scoped_whs_for_chips = get_scoped_queryset(
+                Warehouse.objects.filter(id__in=selected_warehouse_ids), user, 'warehouse'
+            )
+            for wh in scoped_whs_for_chips:
+                active_filters.append({
+                    'label': 'المخزن',
+                    'value': wh.name,
+                    'param': 'warehouse',
+                    'remove_value': str(wh.id),
+                })
+
+        if as_of_date:
+            active_filters.append({
+                'label': 'بتاريخ',
+                'value': as_of_date_str,
+                'param': 'as_of_date',
+            })
+
+        if selected_category_ids:
+            qs = qs.filter(product__category_id__in=selected_category_ids)
+            for cat in ProductCategory.objects.filter(id__in=selected_category_ids):
+                active_filters.append({
+                    'label': 'التصنيف',
+                    'value': cat.name,
+                    'param': 'category',
+                    'remove_value': str(cat.id),
+                })
+
+        if selected_stock_statuses:
+            for ss in selected_stock_statuses:
+                active_filters.append({
+                    'label': 'الحالة',
+                    'value': cls.STOCK_STATUS_LABELS.get(ss, ss),
+                    'param': 'stock_status',
+                    'remove_value': ss,
+                })
+
+        if search:
+            qs = filter_by_arabic_search(qs, search, ['product__name', 'product__sku_code'])
+            active_filters.append({'label': f'بحث: {search}', 'param': 'search'})
+
+        if not is_historical:
+            if selected_stock_statuses:
+                qs = qs.annotate(
+                    avail=ExpressionWrapper(
+                        F('qty_on_hand') - F('qty_reserved'),
+                        output_field=DecimalField(max_digits=12, decimal_places=2),
+                    )
+                )
+                stock_q = Q()
+                if 'low_stock' in selected_stock_statuses:
+                    stock_q |= Q(avail__gt=0, avail__lte=5)
+                if 'out_of_stock' in selected_stock_statuses:
+                    stock_q |= Q(avail__lte=0)
+                if 'in_stock' in selected_stock_statuses:
+                    stock_q |= Q(avail__gt=0)
+                qs = qs.filter(stock_q)
+
+            stats = None
+            if compute_stats:
+                stock_aggregates = qs.aggregate(
+                    total_items=Count('id'),
+                    total_qty_on_hand=Sum('qty_on_hand'),
+                    total_qty_reserved=Sum('qty_reserved'),
+                )
+                tot_on_hand = stock_aggregates['total_qty_on_hand'] or Decimal('0.00')
+                tot_reserved = stock_aggregates['total_qty_reserved'] or Decimal('0.00')
+                tot_available = max(Decimal('0.00'), tot_on_hand - tot_reserved)
+
+                total_cost_val = qs.annotate(
+                    val=ExpressionWrapper(
+                        F('qty_on_hand') * F('product_cost'),
+                        output_field=DecimalField(max_digits=14, decimal_places=2),
+                    )
+                ).aggregate(tot=Sum('val'))['tot'] or Decimal('0.00')
+
+                low_stock_count = qs.annotate(
+                    avail=ExpressionWrapper(
+                        F('qty_on_hand') - F('qty_reserved'),
+                        output_field=DecimalField(max_digits=12, decimal_places=2),
+                    )
+                ).filter(avail__lte=5).count()
+
+                stats = {
+                    'total_items': stock_aggregates['total_items'] or 0,
+                    'total_qty_on_hand': tot_on_hand,
+                    'total_qty_available': tot_available,
+                    'total_cost_value': total_cost_val,
+                    'low_stock_count': low_stock_count,
+                }
+
+            return {
+                'records': qs,
+                'is_queryset': True,
+                'stats': stats,
+                'active_filters': active_filters,
+                'selected_warehouse_ids': selected_warehouse_ids,
+                'selected_category_ids': selected_category_ids,
+                'selected_stock_statuses': selected_stock_statuses,
+                'search': search,
+                'as_of_date': as_of_date,
+                'as_of_date_str': as_of_date_str,
+                'is_historical_snapshot': False,
+                'invalid_date': invalid_date,
+                'today_str': today.isoformat(),
+            }
+
+        # Historical end-of-day snapshot mode (as_of_date < today)
+        base_stocks = list(qs)
+        deltas = {}
+        if base_stocks:
+            wh_ids = {s.warehouse_id for s in base_stocks}
+            prod_ids = {s.product_id for s in base_stocks}
+            cutoff_dt = timezone.make_aware(
+                datetime.combine(as_of_date + timedelta(days=1), time.min)
+            )
+            zero_dec = Value(Decimal('0.00'), output_field=DecimalField(max_digits=14, decimal_places=2))
+            was_applied_q = Q(memo__applied_at__isnull=False) | Q(memo__status='reversed')
+
+            movement_rows = (
+                InventoryMemoItem.objects
+                .filter(
+                    memo__warehouse_id__in=wh_ids,
+                    product_id__in=prod_ids,
+                )
+                .annotate(
+                    eff_ts=Coalesce('memo__applied_at', 'memo__created_at'),
+                    rev_ts=Coalesce('memo__reversed_at', 'memo__updated_at'),
+                )
+                .values('memo__warehouse_id', 'product_id')
+                .annotate(
+                    applied_in_after=Coalesce(Sum(Case(
+                        When(
+                            memo__status='applied',
+                            memo__memo_type='inward',
+                            eff_ts__gte=cutoff_dt,
+                            then=F('quantity'),
+                        ),
+                        default=zero_dec,
+                        output_field=DecimalField(max_digits=14, decimal_places=2),
+                    )), zero_dec),
+                    applied_out_after=Coalesce(Sum(Case(
+                        When(
+                            memo__status='applied',
+                            memo__memo_type='outward',
+                            eff_ts__gte=cutoff_dt,
+                            then=F('quantity'),
+                        ),
+                        default=zero_dec,
+                        output_field=DecimalField(max_digits=14, decimal_places=2),
+                    )), zero_dec),
+                    rev_in_active=Coalesce(Sum(Case(
+                        When(
+                            Q(memo__status__in=('reversed', 'cancelled'))
+                            & was_applied_q
+                            & Q(memo__memo_type='inward', eff_ts__lt=cutoff_dt, rev_ts__gte=cutoff_dt),
+                            then=F('quantity'),
+                        ),
+                        default=zero_dec,
+                        output_field=DecimalField(max_digits=14, decimal_places=2),
+                    )), zero_dec),
+                    rev_out_active=Coalesce(Sum(Case(
+                        When(
+                            Q(memo__status__in=('reversed', 'cancelled'))
+                            & was_applied_q
+                            & Q(memo__memo_type='outward', eff_ts__lt=cutoff_dt, rev_ts__gte=cutoff_dt),
+                            then=F('quantity'),
+                        ),
+                        default=zero_dec,
+                        output_field=DecimalField(max_digits=14, decimal_places=2),
+                    )), zero_dec),
+                )
+            )
+            deltas = {
+                (r['memo__warehouse_id'], r['product_id']): r
+                for r in movement_rows
+            }
+
+        filtered_stocks = []
+        tot_on_hand = Decimal('0.00')
+        tot_available = Decimal('0.00')
+        tot_cost_val = Decimal('0.00')
+        low_stock_count = 0
+
+        for stock in base_stocks:
+            d = deltas.get((stock.warehouse_id, stock.product_id))
+            hist_qty = stock.qty_on_hand
+            if d:
+                hist_qty = (
+                    hist_qty
+                    - (d['applied_in_after'] or Decimal('0.00'))
+                    + (d['applied_out_after'] or Decimal('0.00'))
+                    + (d['rev_in_active'] or Decimal('0.00'))
+                    - (d['rev_out_active'] or Decimal('0.00'))
+                )
+            if hist_qty < Decimal('0.00'):
+                hist_qty = Decimal('0.00')
+
+            stock.current_qty_on_hand = stock.qty_on_hand
+            stock.display_qty_on_hand = hist_qty
+            stock.display_qty_reserved = Decimal('0.00')
+            stock.display_qty_available = hist_qty
+            stock.display_total_cost = (
+                hist_qty * (stock.product_cost or Decimal('0.00'))
+            ).quantize(Decimal('0.01'))
+            stock.is_historical_snapshot = True
+
+            if selected_stock_statuses:
+                avail = stock.display_qty_available
+                matched = False
+                if 'low_stock' in selected_stock_statuses and Decimal('0.00') < avail <= Decimal('5.00'):
+                    matched = True
+                if 'out_of_stock' in selected_stock_statuses and avail <= Decimal('0.00'):
+                    matched = True
+                if 'in_stock' in selected_stock_statuses and avail > Decimal('0.00'):
+                    matched = True
+                if not matched:
+                    continue
+
+            filtered_stocks.append(stock)
+            if compute_stats:
+                tot_on_hand += stock.display_qty_on_hand
+                tot_available += stock.display_qty_available
+                tot_cost_val += stock.display_total_cost
+                if stock.display_qty_available <= Decimal('5.00'):
+                    low_stock_count += 1
+
+        stats = None
+        if compute_stats:
+            stats = {
+                'total_items': len(filtered_stocks),
+                'total_qty_on_hand': tot_on_hand,
+                'total_qty_available': tot_available,
+                'total_cost_value': tot_cost_val,
+                'low_stock_count': low_stock_count,
+            }
+
+        return {
+            'records': filtered_stocks,
+            'is_queryset': False,
+            'stats': stats,
+            'active_filters': active_filters,
+            'selected_warehouse_ids': selected_warehouse_ids,
+            'selected_category_ids': selected_category_ids,
+            'selected_stock_statuses': selected_stock_statuses,
+            'search': search,
+            'as_of_date': as_of_date,
+            'as_of_date_str': as_of_date_str,
+            'is_historical_snapshot': True,
+            'invalid_date': invalid_date,
+            'today_str': today.isoformat(),
+        }

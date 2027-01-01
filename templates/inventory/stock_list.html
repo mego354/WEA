@@ -44,12 +44,12 @@
         <!-- Card 2: Total Qty On Hand -->
         <div class="bg-white rounded-xl border border-slate-200/90 shadow-xs p-3 sm:p-4 flex flex-col justify-between hover:shadow-sm transition-all min-w-0 overflow-hidden">
             <div class="flex items-start justify-between gap-1.5 min-w-0">
-                <span class="text-[11px] sm:text-xs font-bold text-slate-500 leading-tight">الرصيد الفعلي</span>
+                <span class="text-[11px] sm:text-xs font-bold text-slate-500 leading-tight">{% if is_historical_snapshot %}الرصيد بتاريخ {{ as_of_date_str }}{% else %}الرصيد الفعلي{% endif %}</span>
                 <span class="p-1.5 sm:p-2 bg-emerald-50 text-emerald-600 rounded-lg material-symbols-outlined text-base sm:text-lg shrink-0">fact_check</span>
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
                 <span class="text-sm sm:text-lg lg:text-xl font-black text-emerald-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_qty_on_hand|default:0|stat_number }}">{{ stats.total_qty_on_hand|default:0|stat_number }}</span>
-                <span class="text-[10px] sm:text-xs text-emerald-600 font-semibold block leading-tight mt-0.5">إجمالي الوحدات الفعلية</span>
+                <span class="text-[10px] sm:text-xs text-emerald-600 font-semibold block leading-tight mt-0.5">{% if is_historical_snapshot %}بنهاية يوم {{ as_of_date_str }}{% else %}إجمالي الوحدات الفعلية{% endif %}</span>
             </div>
         </div>
 
@@ -61,7 +61,7 @@
             </div>
             <div class="mt-2 sm:mt-3 min-w-0">
                 <span class="text-sm sm:text-lg lg:text-xl font-black text-blue-700 font-mono tracking-tight break-words leading-snug block" title="{{ stats.total_qty_available|default:0|stat_number }}">{{ stats.total_qty_available|default:0|stat_number }}</span>
-                <span class="text-[10px] sm:text-xs text-blue-600 font-semibold block leading-tight mt-0.5">غير محجوز للطلبات</span>
+                <span class="text-[10px] sm:text-xs text-blue-600 font-semibold block leading-tight mt-0.5">{% if is_historical_snapshot %}الرصيد التاريخي (دون حجز){% else %}غير محجوز للطلبات{% endif %}</span>
             </div>
         </div>
 
@@ -78,24 +78,77 @@
         </div>
     </div>
 
-    <!-- Search & Filter Drawer Trigger Toolbar -->
+    <!-- Search, Inline Warehouse & Specific-Day Toolbar -->
     <div class="bg-white p-3.5 rounded-2xl border border-slate-200/80 shadow-sm">
-        <div class="flex flex-wrap items-center justify-between gap-3">
-            <form method="GET" class="flex-1 min-w-[220px] max-w-md relative">
-                {% for wid in selected_warehouse_ids %}<input type="hidden" name="warehouse" value="{{ wid }}">{% endfor %}
+        <div class="flex flex-wrap items-center justify-between gap-2.5">
+            <form id="stockQuickFilterForm" method="GET" class="flex-1 flex flex-wrap items-center gap-2 min-w-0">
+                {% if selected_warehouse_ids|length > 1 %}
+                    {% for wid in selected_warehouse_ids %}<input type="hidden" name="warehouse" value="{{ wid }}" data-multi-wh-hidden="1">{% endfor %}
+                {% endif %}
                 {% for cid in selected_category_ids %}<input type="hidden" name="category" value="{{ cid }}">{% endfor %}
                 {% for ss in selected_stock_statuses %}<input type="hidden" name="stock_status" value="{{ ss }}">{% endfor %}
-                <span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg">search</span>
-                <input type="text" name="search" value="{{ search_query }}" placeholder="البحث باسم المنتج، كود الصنف (SKU)..."
-                       data-smart-search-module="inventory_stocks"
-                       class="w-full pl-4 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white transition-all">
+
+                <!-- Search -->
+                <div class="flex-1 min-w-[200px] max-w-sm relative">
+                    <span class="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 text-lg pointer-events-none">search</span>
+                    <input type="text" name="search" value="{{ search_query }}" placeholder="البحث باسم المنتج، كود الصنف (SKU)..."
+                           data-smart-search-module="inventory_stocks"
+                           class="w-full pl-4 pr-10 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-medium min-h-[38px] focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white transition-all">
+                </div>
+
+                <!-- Inline Warehouse Filter -->
+                <div class="relative min-w-[170px] sm:min-w-[195px] flex-1 sm:flex-none">
+                    <span class="material-symbols-outlined absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-base pointer-events-none">warehouse</span>
+                    <select id="stockInlineWarehouse"
+                            {% if selected_warehouse_ids|length <= 1 %}name="warehouse"{% endif %}
+                            aria-label="تصفية حسب المخزن"
+                            onchange="handleStockInlineWarehouseChange(this)"
+                            class="w-full pr-8 pl-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 min-h-[38px] focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white transition-all cursor-pointer">
+                        {% if selected_warehouse_ids|length > 1 %}
+                        <option value="__multi__" selected>{{ selected_warehouse_ids|length }} مخازن محددة</option>
+                        {% endif %}
+                        <option value="" {% if not selected_warehouse_ids %}selected{% endif %}>جميع المخازن</option>
+                        {% for wh in warehouses %}
+                        <option value="{{ wh.id }}" {% if selected_warehouse_id == wh.id|stringformat:"s" %}selected{% endif %}>{{ wh.name }}</option>
+                        {% endfor %}
+                    </select>
+                </div>
+
+                <!-- Inline Specific Day (As-Of Date) Filter -->
+                <div class="relative min-w-[165px] sm:min-w-[180px] flex-1 sm:flex-none">
+                    <span class="material-symbols-outlined absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 text-base pointer-events-none">calendar_today</span>
+                    <input type="date"
+                           id="stockInlineAsOfDate"
+                           name="as_of_date"
+                           value="{{ as_of_date_str }}"
+                           max="{{ today_str }}"
+                           aria-label="رصيد المخزون بتاريخ"
+                           title="عرض رصيد المخزن بنهاية يوم محدد"
+                           onchange="this.form.submit()"
+                           class="w-full pr-8 pl-2.5 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-bold text-slate-700 font-mono min-h-[38px] focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white transition-all">
+                </div>
             </form>
-            <div class="flex items-center gap-2">
+            <div class="flex items-center gap-2 shrink-0">
                 {% include 'components/filter_drawer_toggle.html' with active_count=active_filters|length %}
                 {% include 'components/table_column_picker.html' with table_id='stock_table' %}
             </div>
         </div>
     </div>
+
+    {% if is_historical_snapshot %}
+    <div class="flex flex-wrap items-center justify-between gap-2.5 px-4 py-2.5 bg-teal-50/90 border border-teal-200 rounded-xl text-xs">
+        <div class="flex items-center gap-2 text-teal-900 min-w-0">
+            <span class="material-symbols-outlined text-lg text-[#27bebe] shrink-0">history</span>
+            <span class="font-bold">عرض رصيد المخزون بنهاية يوم <span class="font-mono">{{ as_of_date_str }}</span></span>
+            <span class="text-teal-700 hidden md:inline">— محتسب تاريخياً من حركات الأذونات المخزنية (المحجوز يعكس الرصيد الحالي فقط)</span>
+        </div>
+        <a href="{% url_remove_param 'as_of_date' page=1 %}"
+           class="inline-flex items-center gap-1 px-3 py-1.5 bg-white hover:bg-teal-100/70 text-teal-800 border border-teal-200 rounded-lg font-bold transition-colors shrink-0">
+            <span class="material-symbols-outlined text-sm">today</span>
+            <span>العودة للرصيد الحالي</span>
+        </a>
+    </div>
+    {% endif %}
 
     <!-- Slide-out Filter Drawer (Contacts Style & Motion) -->
     <div id="filterDrawerBackdrop" onclick="toggleErpFilterDrawer('filterDrawer', 'filterDrawerBackdrop')" class="fixed inset-0 bg-slate-900/40 backdrop-blur-xs z-40 hidden"></div>
@@ -111,6 +164,12 @@
         </div>
         <form method="GET" class="flex-1 overflow-y-auto p-5 space-y-4 text-xs">
             {% if search_query %}<input type="hidden" name="search" value="{{ search_query }}">{% endif %}
+            <div>
+                <label for="drawerAsOfDate" class="block text-xs font-bold text-slate-700 mb-1.5">رصيد المخزن بتاريخ محدد (نهاية اليوم)</label>
+                <input type="date" id="drawerAsOfDate" name="as_of_date" value="{{ as_of_date_str }}" max="{{ today_str }}"
+                       class="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-xl text-xs font-mono font-bold text-slate-700 focus:outline-none focus:ring-2 focus:ring-[#27bebe] focus:bg-white transition-all">
+                <p class="text-[11px] text-slate-400 mt-1">اتركه فارغاً لعرض الرصيد الفعلي الحالي.</p>
+            </div>
             {% include 'components/choice_multiselect.html' with component_id='stock_wh' field_name='warehouse' label='المخزن (اختيار متعدد)' options=warehouse_options selected_items=selected_warehouse_items selected_values=selected_warehouse_ids placeholder='جميع المخازن...' %}
             {% include 'components/choice_multiselect.html' with component_id='stock_cat' field_name='category' label='التصنيف (اختيار متعدد)' options=category_options selected_items=selected_category_items selected_values=selected_category_ids placeholder='جميع التصنيفات...' %}
             {% include 'components/choice_multiselect.html' with component_id='stock_status' field_name='stock_status' label='حالة الرصيد (اختيار متعدد)' options=stock_status_options selected_items=selected_ss_items selected_values=selected_stock_statuses placeholder='الكل...' %}
@@ -134,7 +193,7 @@
                         <th data-col="category" data-col-label="التصنيف" class="py-3.5 px-4">التصنيف</th>
                         <th data-col="warehouse" data-col-label="المخزن" class="py-3.5 px-4">المخزن</th>
                         <th data-col="name" data-col-label="اسم المنتج" data-required="true" class="py-3.5 px-4">اسم المنتج</th>
-                        <th data-col="qty_on_hand" data-col-label="الرصيد الفعلي" class="py-3.5 px-4 text-center">الرصيد الفعلي</th>
+                        <th data-col="qty_on_hand" data-col-label="الرصيد الفعلي" class="py-3.5 px-4 text-center">{% if is_historical_snapshot %}الرصيد بتاريخ {{ as_of_date_str }}{% else %}الرصيد الفعلي{% endif %}</th>
                         <th data-col="qty_reserved" data-col-label="المحجوز" class="py-3.5 px-4 text-center">المحجوز</th>
                         <th data-col="qty_available" data-col-label="المتاح للبيع" class="py-3.5 px-4 text-center">المتاح للبيع</th>
                         <th data-col="cost" data-col-label="متوسط التكلفة" class="py-3.5 px-4 text-left">متوسط التكلفة</th>
@@ -161,26 +220,29 @@
                             {{ stock.product.name }}
                         </td>
                         <td data-col="qty_on_hand" class="py-3.5 px-4 text-center font-bold text-slate-900">
-                            {{ stock.qty_on_hand|floatformat:0 }} <span class="text-xs text-slate-400">{{ stock.product.unit }}</span>
+                            <div>{{ stock.display_qty_on_hand|floatformat:0 }} <span class="text-xs text-slate-400">{{ stock.product.unit }}</span></div>
+                            {% if is_historical_snapshot and stock.display_qty_on_hand != stock.current_qty_on_hand %}
+                            <div class="text-[10px] font-normal text-slate-400 mt-0.5">الحالي: {{ stock.current_qty_on_hand|floatformat:0 }}</div>
+                            {% endif %}
                         </td>
-                        <td data-col="qty_reserved" class="py-3.5 px-4 text-center text-amber-600 font-semibold">
-                            {{ stock.qty_reserved|floatformat:0 }}
+                        <td data-col="qty_reserved" class="py-3.5 px-4 text-center {% if is_historical_snapshot %}text-slate-300{% else %}text-amber-600 font-semibold{% endif %}">
+                            {% if is_historical_snapshot %}—{% else %}{{ stock.display_qty_reserved|floatformat:0 }}{% endif %}
                         </td>
                         <td data-col="qty_available" class="py-3.5 px-4 text-center font-bold text-emerald-600">
-                            {{ stock.qty_available|floatformat:0 }}
+                            {{ stock.display_qty_available|floatformat:0 }}
                         </td>
                         <td data-col="cost" class="py-3.5 px-4 text-left font-mono text-xs">
                             {{ stock.product_cost|floatformat:2 }} ج.م
                         </td>
                         <td data-col="total_value" class="py-3.5 px-4 text-left font-mono font-bold text-slate-900">
-                            {{ stock.total_cost|floatformat:2 }} ج.م
+                            {{ stock.display_total_cost|floatformat:2 }} ج.م
                         </td>
                         <td data-col="status" class="py-3.5 px-4 text-center">
-                            {% if stock.qty_available > 5 %}
+                            {% if stock.display_qty_available > 5 %}
                             <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-emerald-50 text-emerald-700 border border-emerald-200/60">
                                 متوفر
                             </span>
-                            {% elif stock.qty_available > 0 %}
+                            {% elif stock.display_qty_available > 0 %}
                             <span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-bold bg-amber-50 text-amber-700 border border-amber-200/60">
                                 رصيد منخفض
                             </span>
@@ -208,4 +270,15 @@
     </div>
 
 </div>
+<script>
+function handleStockInlineWarehouseChange(selectEl) {
+    if (!selectEl || !selectEl.form) return;
+    if (selectEl.value === '__multi__') return;
+    selectEl.form.querySelectorAll('input[data-multi-wh-hidden="1"]').forEach(function(el) {
+        el.remove();
+    });
+    selectEl.setAttribute('name', 'warehouse');
+    selectEl.form.submit();
+}
+</script>
 {% endblock %}

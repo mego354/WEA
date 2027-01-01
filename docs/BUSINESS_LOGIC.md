@@ -221,6 +221,12 @@ stateDiagram-v2
    - Any sales orders (`SalesOrder`) or purchase orders (`PurchaseOrder`) reference the warehouse.
 3. **Advanced Filters & Scoped Statistics**: The list view (`warehouses_list`) includes an off-canvas drawer filtering by type (`main`, `rep`, `standard`), status (`active`, `inactive`), governorate/area, assigned custodian, and search terms, with dynamically calculated stats cards.
 
+### 4.2 Warehouse Stock Listing & Historical Specific-Day Snapshot (`/inventory/`, `/inventory/export/`)
+- **Single Source of Truth (`InventoryStockQueryService.build_stock_snapshot`)**: Both `/inventory/` (`inventory_stock_list`) and `/inventory/export/` (`inventory_stock_export`) share one service enforcing `get_scoped_queryset(..., 'inventorystock')` DataScope and supporting inline **Warehouse** (`warehouse`) and **Specific Day** (`as_of_date`) filters alongside multi-select drawer filters (`warehouse`, `category`, `stock_status`) and Arabic search.
+- **Historical End-of-Day Reconstruction (`as_of_date < today` in `Africa/Cairo`)**: Executes one bounded `InventoryMemoItem` SQL aggregation over visible `(warehouse_id, product_id)` pairs using cutoff `as_of_date + 1 day 00:00:00 Africa/Cairo`:
+  $$\text{Stock}_{\text{as-of}} = \max\!\bigl(0,\; \text{qty\_on\_hand}_{\text{now}} - \text{AppliedIn}_{\ge \text{cutoff}} + \text{AppliedOut}_{\ge \text{cutoff}} + \text{ReversedIn}_{\text{active on day}} - \text{ReversedOut}_{\text{active on day}}\bigr)$$
+  This preserves opening balances seeded without a memo, accurately accounts for memos reversed/cancelled after `as_of_date`, ignores draft/never-applied cancelled memos, displays `—` for live-only reservations (`display_qty_reserved = 0`), reconciles KPI cards and `stock_status` filtering across the full filtered set, and carries exact date-labeled columns/filename into Excel exports.
+
 ---
 
 ## 5. Treasury Operations (`treasury`)
