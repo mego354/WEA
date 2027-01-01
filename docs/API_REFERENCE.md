@@ -33,6 +33,9 @@ All API endpoints require an authenticated session (`@login_required`), pass thr
 | `GET` | `/attachments/<attachment_id>/view/` | `core` | Model view perm | Stream attachment inline (authenticated & scope-checked) |
 | `GET` | `/attachments/<attachment_id>/download/` | `core` | Model view perm | Download attachment with safe `Content-Disposition` |
 | `POST` | `/attachments/<attachment_id>/delete/` | `core` | Model manage perm | Delete attachment and enqueue storage cleanup |
+| `GET` | `/settings/backups/` (alias `/home/settings/backups/`) | `core` | `settings:backups/view` | Database backup console, run history (`BackupRunLog`), and local backup file listing |
+| `POST` | `/settings/backups/create/` | `core` | `settings:backups/create` | Trigger synchronous logged database backup (`run_logged_backup`) |
+| `GET` | `/settings/backups/download/<filename>/` | `core` | `settings:backups/download` (explicit-role-only) | Path-safe authenticated download of a backup artifact from `DB_BACKUP_DIR` |
 
 ---
 
@@ -55,6 +58,7 @@ All API endpoints require an authenticated session (`@login_required`), pass thr
 | Method | Path | Module | Permission | Purpose |
 |---|---|---|---|---|
 | `GET` | `/sales/api/customers/search/` | `sales` | `sales:orders/create` / `sales:orders/list` | Customer-only (`status='customer'`) autocomplete |
+| `GET` | `/sales/api/search/orders/` | `sales` | `sales:orders/list` / `sales:collections/create` | Scoped sales order search (`?unpaid_only=1` filters authoritative `_annotated_remaining > 0` and surfaces remaining balance first) |
 | `GET` | `/sales/api/customer-balance/<pk>/` | `sales` | `sales:customers/accounting` / `sales:orders/create` | Live `CustomerAccount` balance, credit limit & open orders |
 | `GET` | `/inventory/api/warehouse-stock/` | `inventory` | `inventory:stocks/view` / `sales:orders/create` | Order-aware warehouse stock availability (`?edit_sales_order_id=...`) |
 | `GET` | `/treasury/api/vendors/<pk>/balance/` | `treasury` | `treasury:vendors/accounting` / `treasury:payments/create` | Live `VendorAccount` balance & unpaid purchase orders |

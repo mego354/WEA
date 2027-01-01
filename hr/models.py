@@ -1429,7 +1429,7 @@ class PayrollRun(models.Model):
 
 
 class PayrollEntry(models.Model):
-    """Per-employee monthly payslip matching every column (D..Q) of مرتبات 2027."""
+    """Per-employee monthly payslip with earnings, deductions, net payable, and payout metadata."""
     PAYMENT_STATUS_CHOICES = [
         ('unpaid', 'غير مصروف'),
         ('partial', 'مصروف جزئياً'),
@@ -1439,23 +1439,23 @@ class PayrollEntry(models.Model):
     payroll_run = models.ForeignKey(PayrollRun, on_delete=models.CASCADE, related_name='entries', verbose_name="كشف المرتبات")
     employee = models.ForeignKey(Employee, on_delete=models.PROTECT, related_name='payroll_entries', verbose_name="الموظف")
 
-    # Earnings (Cols D, E, F, G -> H)
-    basic_salary = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="الراتب الأساسي (D)")
-    allowances = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="بدلات (E)")
-    overtime = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="إضافي (F)")
-    incentives_bonuses = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="حوافز / مكافآت (G)")
-    gross_earnings = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="إجمالي المستحقات (H)")
+    # Earnings
+    basic_salary = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="الراتب الأساسي")
+    allowances = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="بدلات")
+    overtime = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="إضافي")
+    incentives_bonuses = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="حوافز / مكافآت")
+    gross_earnings = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="إجمالي المستحقات")
 
-    # Deductions (Cols I, J, K, L, M -> N)
-    mobile_deduction = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), verbose_name="خط الموبايل (I)")
-    insurance_deduction = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), verbose_name="التأمين الطبي/الاجتماعي (J)")
-    other_deductions = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="الخصومات / الغياب (K)")
-    collection_custody_deduction = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="عهدة تحصيلات (L)")
-    advance_deduction = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="السلف (M)")
-    total_deductions = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="إجمالي الخصومات (N)")
+    # Deductions
+    mobile_deduction = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), verbose_name="خط الموبايل")
+    insurance_deduction = models.DecimalField(max_digits=10, decimal_places=2, default=Decimal('0.00'), verbose_name="التأمين الطبي/الاجتماعي")
+    other_deductions = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="الخصومات / الغياب")
+    collection_custody_deduction = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="عهدة تحصيلات")
+    advance_deduction = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="السلف")
+    total_deductions = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="إجمالي الخصومات")
 
-    # Net Payable (Col O) & Payout Metadata (Col P, Q)
-    net_salary = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="صافي الراتب (O)")
+    # Net Payable & Payout Metadata
+    net_salary = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="صافي الراتب")
     paid_amount = models.DecimalField(max_digits=12, decimal_places=2, default=Decimal('0.00'), verbose_name="المبلغ المصروف")
     payment_status = models.CharField(max_length=15, choices=PAYMENT_STATUS_CHOICES, default='unpaid', verbose_name="حالة الصرف")
     payout_method = models.CharField(max_length=20, choices=Employee.PAYOUT_METHODS, default='instapay', verbose_name="طريقة الصرف")

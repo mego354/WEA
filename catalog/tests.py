@@ -299,7 +299,7 @@ class CatalogModelsAndViewsTestCase(TestCase):
         detail_resp = self.client.get(reverse('product_detail', args=[p.id]))
         self.assertEqual(detail_resp.status_code, 200)
         self.assertContains(detail_resp, 'VIP Pharmacies')
-        self.assertContains(detail_resp, '15,00%')
+        self.assertContains(detail_resp, '15.00%')
         self.assertTrue(p.volume_discounts.filter(discount_percentage=Decimal('15.00')).exists())
 
     def test_products_list_stats_respect_filters(self):

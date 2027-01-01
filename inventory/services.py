@@ -999,7 +999,7 @@ class ProductTransferService:
 
     @classmethod
     @transaction.atomic
-    def create_request(cls, requesting_user, destination_warehouse, source_warehouse, items_data, notes=''):
+    def create_request(cls, requesting_user, destination_warehouse, source_warehouse, items_data, notes='', *, request=None):
         """
         Creates and immediately executes an inter-warehouse transfer atomically,
         reusing InventoryMemoService._apply_memo_core with deterministic locking.
@@ -1129,14 +1129,28 @@ class ProductTransferService:
                 'items_count': len(resolved_items),
                 'outward_memo': memo_out.memo_number,
                 'inward_memo': memo_in.memo_number,
-            }
+            },
+            request=request,
         )
+
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='inventory.transfer_executed',
+                target_obj=transfer_request,
+                actor=requesting_user,
+                title=f"تنفيذ تحويل مخزني ({transfer_request.reference_number})",
+                body=f"تم نقل {len(resolved_items)} صنف من {source_warehouse.name} إلى {destination_warehouse.name}.",
+                dedupe_key=f"inventory.transfer_executed:{transfer_request.pk}",
+            )
+        except Exception:
+            pass
 
         return transfer_request
 
     @classmethod
     @transaction.atomic
-    def update_transfer(cls, transfer_request, user, source_warehouse, destination_warehouse, items_data, notes=''):
+    def update_transfer(cls, transfer_request, user, source_warehouse, destination_warehouse, items_data, notes='', *, request=None):
         """
         Net-delta editing for a transferred (or pending/approved) inter-warehouse transfer.
         Reconciles only net differences per (warehouse_id, product_id) without failing when
@@ -1346,14 +1360,15 @@ class ProductTransferService:
                 'destination_warehouse': destination_warehouse.name,
                 'items_count': len(resolved_items),
                 'changes': changes,
-            }
+            },
+            request=request,
         )
 
         return transfer_request
 
     @classmethod
     @transaction.atomic
-    def approve_request(cls, transfer_request, user, approved_quantities=None, notes=''):
+    def approve_request(cls, transfer_request, user, approved_quantities=None, notes='', *, request=None):
         """Legacy compatibility for any pre-existing pending transfer requests."""
         transfer_request = ProductTransferRequest.objects.select_for_update().get(pk=transfer_request.pk)
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
@@ -1414,14 +1429,28 @@ class ProductTransferService:
             resource_type='ProductTransferRequest',
             resource_id=str(transfer_request.id),
             resource_name=transfer_request.reference_number,
-            details={'notes': notes}
+            details={'notes': notes},
+            request=request,
         )
+
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='inventory.transfer_approved',
+                target_obj=transfer_request,
+                actor=user,
+                title=f"اعتماد طلب تحويل مخزني ({transfer_request.reference_number})",
+                body=f"تم اعتماد طلب التحويل من {transfer_request.source_warehouse.name} إلى {transfer_request.destination_warehouse.name}.",
+                dedupe_key=f"inventory.transfer_approved:{transfer_request.pk}",
+            )
+        except Exception:
+            pass
 
         return transfer_request
 
     @classmethod
     @transaction.atomic
-    def reject_request(cls, transfer_request, user, reason=''):
+    def reject_request(cls, transfer_request, user, reason='', *, request=None):
         """Legacy compatibility for any pre-existing pending/approved transfer requests."""
         transfer_request = ProductTransferRequest.objects.select_for_update().get(pk=transfer_request.pk)
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
@@ -1450,14 +1479,28 @@ class ProductTransferService:
             resource_type='ProductTransferRequest',
             resource_id=str(transfer_request.id),
             resource_name=transfer_request.reference_number,
-            details={'reason': clean_reason}
+            details={'reason': clean_reason},
+            request=request,
         )
+
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='inventory.transfer_rejected',
+                target_obj=transfer_request,
+                actor=user,
+                title=f"رفض طلب تحويل مخزني ({transfer_request.reference_number})",
+                body=f"تم رفض طلب التحويل {transfer_request.reference_number}: {clean_reason}",
+                dedupe_key=f"inventory.transfer_rejected:{transfer_request.pk}",
+            )
+        except Exception:
+            pass
 
         return transfer_request
 
     @classmethod
     @transaction.atomic
-    def cancel_request(cls, transfer_request, user, reason=''):
+    def cancel_request(cls, transfer_request, user, reason='', *, request=None):
         """
         Cancels a pending/approved transfer OR safely reverses an already-transferred movement
         (validating destination warehouse available stock & lots before reversing).
@@ -1575,19 +1618,20 @@ class ProductTransferService:
                 'was_transferred': was_transferred,
                 'source_warehouse': transfer_request.source_warehouse.name,
                 'destination_warehouse': transfer_request.destination_warehouse.name,
-            }
+            },
+            request=request,
         )
 
         return transfer_request
 
     @classmethod
-    def reverse_transfer(cls, transfer_request, user, reason=''):
+    def reverse_transfer(cls, transfer_request, user, reason='', *, request=None):
         """Alias for cancelling/reversing a transferred inter-warehouse movement."""
-        return cls.cancel_request(transfer_request, user, reason=reason)
+        return cls.cancel_request(transfer_request, user, reason=reason, request=request)
 
     @classmethod
     @transaction.atomic
-    def execute_transfer(cls, transfer_request, user):
+    def execute_transfer(cls, transfer_request, user, *, request=None):
         """Legacy compatibility for any pre-existing approved transfer requests."""
         transfer_request = ProductTransferRequest.objects.select_for_update().get(pk=transfer_request.pk)
         is_super = user.is_superuser or getattr(user, 'is_super_admin', False)
@@ -1690,8 +1734,22 @@ class ProductTransferService:
                 'source_warehouse': transfer_request.source_warehouse.name,
                 'destination_warehouse': transfer_request.destination_warehouse.name,
                 'items_count': len(items)
-            }
+            },
+            request=request,
         )
+
+        try:
+            from notifications.services import NotificationService
+            NotificationService.emit(
+                event_code='inventory.transfer_executed',
+                target_obj=transfer_request,
+                actor=user,
+                title=f"تنفيذ تحويل مخزني ({transfer_request.reference_number})",
+                body=f"تم نقل {len(items)} صنف من {transfer_request.source_warehouse.name} إلى {transfer_request.destination_warehouse.name}.",
+                dedupe_key=f"inventory.transfer_executed:{transfer_request.pk}",
+            )
+        except Exception:
+            pass
 
         return transfer_request
 

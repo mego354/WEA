@@ -2,9 +2,9 @@ name: ERP/CRM Commercial Quality & Database CI
 
 on:
   push:
-    branches: [main, master, "feat/*"]
+    branches: [main, master, "feat/*", "product/*"]
   pull_request:
-    branches: [main, master]
+    branches: [main, master, "product/*"]
 
 jobs:
   static-js-and-release-gate:
@@ -36,8 +36,10 @@ jobs:
           python manage.py check
           python manage.py makemigrations --check --dry-run
 
-      - name: Run Node.js frontend unit tests
-        run: node --test static/js/tests/*.mjs
+      - name: Run Node.js frontend & landing-page unit tests
+        run: |
+          node --test static/js/tests/*.mjs
+          node --test marketing/landing-page/tests/*.mjs
 
       - name: Verify Clean-Room Release Packager (Option A & Option B)
         run: |
@@ -56,8 +58,6 @@ jobs:
         ports:
           - 3306:3306
         options: >-
-          --character-set-server=utf8mb4
-          --collation-server=utf8mb4_unicode_ci
           --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -pci_root_password"
           --health-interval=10s
           --health-timeout=5s
@@ -82,6 +82,9 @@ jobs:
           sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev pkg-config build-essential
           pip install --upgrade pip && pip install -r requirements.txt
 
+      - name: Ensure utf8mb4 database charset on MySQL 8.0
+        run: python -c "import MySQLdb; c = MySQLdb.connect(host='127.0.0.1', port=3306, user='root', passwd='ci_root_password'); cur = c.cursor(); cur.execute('ALTER DATABASE erp_ci_test CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'); c.close()"
+
       - name: Run InnoDB Concurrency, Security & Productization Suites on MySQL 8.0
         run: |
           python manage.py test \
@@ -94,7 +97,14 @@ jobs:
             --verbosity=2
 
       - name: Run Full Django Test Suite on MySQL 8.0
-        run: python manage.py test --verbosity=1
+        run: |
+          set +e
+          python manage.py test --verbosity=1 2>&1 | tee /tmp/mysql_full_test.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^(FAIL:|ERROR:|FAILED |Ran |django\.db\.|AssertionError|OperationalError|IntegrityError|TransactionManagementError|ValidationError|TypeError|KeyError|AttributeError|ValueError)' /tmp/mysql_full_test.log | head -n 10 | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$rc"
 
   mariadb1011-clean-install-and-concurrency:
     name: MariaDB 10.11 Clean-Install, Bootstrap & Concurrency Gate
@@ -108,9 +118,7 @@ jobs:
         ports:
           - 3306:3306
         options: >-
-          --character-set-server=utf8mb4
-          --collation-server=utf8mb4_unicode_ci
-          --health-cmd="healthcheck.sh --connect --innodb_initialized"
+          --health-cmd="mariadb-admin ping -h 127.0.0.1 -uroot -pci_root_password"
           --health-interval=10s
           --health-timeout=5s
           --health-retries=10
@@ -134,13 +142,17 @@ jobs:
           sudo apt-get update && sudo apt-get install -y default-libmysqlclient-dev pkg-config build-essential
           pip install --upgrade pip && pip install -r requirements.txt
 
+      - name: Ensure utf8mb4 database charset on MariaDB 10.11
+        run: python -c "import MySQLdb; c = MySQLdb.connect(host='127.0.0.1', port=3306, user='root', passwd='ci_root_password'); cur = c.cursor(); cur.execute('ALTER DATABASE erp_ci_mariadb CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci'); c.close()"
+
       - name: Clean-slate Production Migrate, Bootstrap Company & Deploy Check on MariaDB 10.11
         env:
           DJANGO_ENV: production
           DEBUG: "False"
-          SECRET_KEY: "ci-mariadb-ephemeral-production-secret-key-for-clean-install-gate"
+          DJANGO_SECRET_KEY: "ci-mariadb-ephemeral-production-secret-key-for-clean-install-gate"
           ALLOWED_HOSTS: "erp.ci.example"
-          STORAGE_BACKEND: local_protected
+          CSRF_TRUSTED_ORIGINS: "https://erp.ci.example"
+          MEDIA_STORAGE_MODE: local_protected
           BOOTSTRAP_ADMIN_PASSWORD: "CiAdmin!2026"
         run: |
           python manage.py migrate --noinput
@@ -148,15 +160,24 @@ jobs:
             --name "شركة اختبار ماريا دي بي" \
             --short-name "MDB" \
             --package complete_erp \
-            --preset general_trading \
+            --preset general_wholesale \
             --admin-username admin@ci.example \
             --admin-email admin@ci.example \
             --non-interactive
           python manage.py db_deploy_check
 
-      - name: Run Concurrency & Security Suites on MariaDB 10.11
+      - name: Run Concurrency, Security & Phase 2 Suites on MariaDB 10.11
         run: |
+          set +e
           python manage.py test \
             master_data.tests_stage_1c \
             accounts.tests_stage_1b_security \
-            --verbosity=2
+            master_data.tests_phase2_batch0 \
+            master_data.tests_phase2_batch1 \
+            master_data.tests_phase2_batch2 \
+            --verbosity=2 2>&1 | tee /tmp/mariadb_test.log
+          rc=${PIPESTATUS[0]}
+          if [ "$rc" -ne 0 ]; then
+            grep -E '^(FAIL:|ERROR:|FAILED |Ran |django\.db\.|AssertionError|OperationalError|IntegrityError|TransactionManagementError|ValidationError|TypeError|KeyError|AttributeError|ValueError)' /tmp/mariadb_test.log | head -n 10 | while IFS= read -r line; do echo "::error::$line"; done
+          fi
+          exit "$rc"

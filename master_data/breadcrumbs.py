@@ -290,6 +290,7 @@ BREADCRUMB_ROUTES = {
     'visit_template_preview': [('الإعدادات', 'settings_root', None), ('قوالب الزيارات', 'visit_templates_list', None), ('معاينة قالب', None, None)],
     'agreements_settings': [('الإعدادات', 'settings_root', None), ('أنواع الاتفاقيات', None, None)],
     'r2_storage_settings': [('الإعدادات', 'settings_root', None), ('التخزين السحابي', None, None)],
+    'backups_settings': [('الإعدادات', 'settings_root', None), ('النسخ الاحتياطي لقاعدة البيانات', None, None)],
 }
 
 

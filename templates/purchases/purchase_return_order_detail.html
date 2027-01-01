@@ -195,6 +195,10 @@
                         <span>قيمة المرتجع النهائية:</span>
                         <span class="font-mono text-brand-500 text-base">{{ return_order.grand_total|intcomma }} {{ currency_symbol }}</span>
                     </div>
+                    <div class="flex items-center justify-between text-slate-400 text-[11px] pt-1">
+                        <span>عدد القطع:</span>
+                        <span class="font-bold font-mono text-slate-700">{{ return_order.effective_items_quantity|floatformat:"-2"|intcomma }}</span>
+                    </div>
                 </div>
             </div>
 

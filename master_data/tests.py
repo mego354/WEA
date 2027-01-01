@@ -319,21 +319,31 @@ class SettingsServiceAndCacheTests(TestCase):
 
     def test_settings_service_request_lifecycle_and_invalidation(self):
         """SettingsService must not retain stale cache across test transactions or outside requests."""
+        from django.db import close_old_connections
+
         p1 = SettingsService.get_company_profile()
         self.assertFalse(getattr(_thread_locals, 'in_request', False))
 
-        request_started.send(sender=self.__class__)
-        self.assertTrue(getattr(_thread_locals, 'in_request', False))
+        # Mirror django.test.Client: prevent close_old_connections from tearing down
+        # TestCase's atomic DB connection on MySQL/MariaDB when firing request signals directly.
+        request_started.disconnect(close_old_connections)
+        request_finished.disconnect(close_old_connections)
+        try:
+            request_started.send(sender=self.__class__)
+            self.assertTrue(getattr(_thread_locals, 'in_request', False))
 
-        p2 = SettingsService.get_company_profile()
-        self.assertIn('company_profile', SettingsService._get_cache())
+            p2 = SettingsService.get_company_profile()
+            self.assertIn('company_profile', SettingsService._get_cache())
 
-        p2.company_name = "New Company Name Test"
-        p2.save()
-        self.assertNotIn('company_profile', getattr(_thread_locals, 'settings_cache', {}))
+            p2.company_name = "New Company Name Test"
+            p2.save()
+            self.assertNotIn('company_profile', getattr(_thread_locals, 'settings_cache', {}))
 
-        request_finished.send(sender=self.__class__)
-        self.assertFalse(getattr(_thread_locals, 'in_request', False))
+            request_finished.send(sender=self.__class__)
+            self.assertFalse(getattr(_thread_locals, 'in_request', False))
+        finally:
+            request_started.connect(close_old_connections)
+            request_finished.connect(close_old_connections)
 
     def test_dashboard_purchase_statistics_calculation(self):
         """Dashboard home_view computes accurate purchase and financial metrics matching DB state."""

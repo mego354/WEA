@@ -1,40 +1,7 @@
 {% extends 'layouts/base.html' %}
 {% load erp_tags %}
 {% load l10n %}
-{% block title %}سلف وقروض الموظفين{% if can_delete %}
-<div id="advanceDeleteModal" class="hidden fixed inset-0 z-50 bg-slate-900/50 flex items-center justify-center p-4" role="dialog" aria-modal="true">
-  <div class="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl text-xs">
-    <div class="flex items-center justify-between border-b pb-2.5">
-      <h3 class="font-extrabold text-sm text-rose-700">تأكيد حذف سلفة وعكس آثارها المالية</h3>
-      <button type="button" onclick="document.getElementById('advanceDeleteModal').classList.add('hidden')" class="text-slate-400 hover:text-slate-600 text-lg">&times;</button>
-    </div>
-    <p id="advDelSummary" class="text-slate-600 leading-relaxed"></p>
-    <form method="post" id="advDelForm" class="space-y-3">
-      {% csrf_token %}
-      <input type="hidden" name="next" id="advDelNext" value="">
-      <div>
-        <label class="mat-like-label">سبب الحذف <span class="text-rose-500">*</span></label>
-        <input type="text" name="reason" id="advDelReason" required placeholder="اذكر سبب حذف السلفة..." class="mat-like-control">
-      </div>
-      <div class="flex justify-end gap-2 pt-2">
-        <button type="button" onclick="document.getElementById('advanceDeleteModal').classList.add('hidden')" class="px-3.5 py-2 rounded-xl border border-slate-200 text-slate-600 font-bold">إلغاء</button>
-        <button type="submit" class="px-4 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold">تأكيد الحذف النهائي</button>
-      </div>
-    </form>
-  </div>
-</div>
-<script>
-function openAdvanceDeleteModal(actionUrl, advNumber, empName, amount, repaid, vaultName, nextUrl) {
-  document.getElementById('advDelForm').action = actionUrl;
-  document.getElementById('advDelNext').value = nextUrl || '';
-  document.getElementById('advDelReason').value = '';
-  document.getElementById('advDelSummary').textContent =
-    'سيتم حذف السلفة (' + advNumber + ') للموظف (' + empName + ') بقيمة ' + amount + ' {{ currency_symbol|escapejs }} (المسدد نقداً: ' + repaid + ' {{ currency_symbol|escapejs }} — الخزنة: ' + vaultName + '). سيتم تلقائياً رد مبلغ الصرف وعكس كافة حركات السداد النقدي والقيود المحاسبية المرتبطة في عملية ذرية واحدة مع الاحتفاظ بحركات الخزينة والقيود العكسية وسجل التدقيق.';
-  document.getElementById('advanceDeleteModal').classList.remove('hidden');
-}
-</script>
-{% endif %}
-{% endblock %}
+{% block title %}سلف وقروض الموظفين{% endblock %}
 {% block content %}
 <div class="space-y-4">
   <div class="erp-page-hero">

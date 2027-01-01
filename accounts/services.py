@@ -213,14 +213,61 @@ def redact_sensitive_data(data):
 
 class AuditLogService:
     @staticmethod
-    def get_client_ip(request):
-        """Extract remote client IP address from request, prioritizing X-Forwarded-For."""
+    def _clean_ip(raw_ip):
+        """Return a normalized valid IPv4/IPv6 string or None."""
+        if not raw_ip:
+            return None
+        import ipaddress
+        candidate = str(raw_ip).strip()
+        if not candidate:
+            return None
+        try:
+            return str(ipaddress.ip_address(candidate))
+        except ValueError:
+            return None
+
+    @classmethod
+    def get_client_ip(cls, request):
+        """
+        Extract remote client IP address from request.
+        - When `settings.TRUST_X_FORWARDED_FOR` is False: strictly returns validated `REMOTE_ADDR`.
+        - When `settings.TRUST_X_FORWARDED_FOR` is True: parses `HTTP_X_FORWARDED_FOR` from the
+          right using `settings.TRUSTED_PROXY_COUNT` (positive int, default 1 for Nginx
+          `$proxy_add_x_forwarded_for`), preventing clients from spoofing the leftmost entry.
+          Falls back to `HTTP_X_REAL_IP` only when `TRUSTED_PROXY_COUNT == 1`, then `REMOTE_ADDR`.
+        """
         if not request:
             return None
+        from django.conf import settings
+
+        remote_addr = cls._clean_ip(request.META.get('REMOTE_ADDR'))
+        if not getattr(settings, 'TRUST_X_FORWARDED_FOR', False):
+            return remote_addr
+
+        raw_hops = getattr(settings, 'TRUSTED_PROXY_COUNT', 1)
+        if isinstance(raw_hops, bool):
+            return remote_addr
+        try:
+            trusted_hops = int(raw_hops)
+        except (TypeError, ValueError):
+            return remote_addr
+        if trusted_hops < 1:
+            return remote_addr
+
         x_forwarded_for = request.META.get('HTTP_X_FORWARDED_FOR')
         if x_forwarded_for:
-            return x_forwarded_for.split(',')[0].strip()
-        return request.META.get('REMOTE_ADDR')
+            raw_parts = [part.strip() for part in str(x_forwarded_for).split(',') if part.strip()]
+            if len(raw_parts) >= trusted_hops:
+                candidate_ip = cls._clean_ip(raw_parts[-trusted_hops])
+                if candidate_ip:
+                    return candidate_ip
+
+        if trusted_hops == 1:
+            x_real_ip = cls._clean_ip(request.META.get('HTTP_X_REAL_IP'))
+            if x_real_ip:
+                return x_real_ip
+
+        return remote_addr
 
     @classmethod
     def log(cls, action_type: str = '', module: str = 'accounts', actor=None, description: str = '',
@@ -229,11 +276,13 @@ class AuditLogService:
             request=None, action=None, user=None, ip_address=None, user_agent=None, **kwargs):
         """
         Centralized, atomic, and reusable audit logging across all ERP modules.
-        Automatically captures IP and User Agent from request, and redacts sensitive data.
+        Automatically captures IP and User Agent from explicit request or active
+        CurrentRequestMiddleware contextvar fallback, and redacts sensitive data.
         Supports both action/action_type and user/actor aliases.
         """
         try:
             from accounts.models import SecurityAuditLog
+            from accounts.middleware import get_current_request
 
             action_val = action_type or action or 'action'
             actor_val = user or actor
@@ -241,15 +290,19 @@ class AuditLogService:
             record_name_val = record_name or kwargs.get('resource_name', '')
             description_val = description or kwargs.get('details', '')
 
-            ip_val = ip_address
+            explicit_request = request
+            effective_request = explicit_request or get_current_request()
+
+            ip_val = cls._clean_ip(ip_address) if ip_address is not None else None
             ua_val = user_agent or ''
-            if request:
-                if not actor_val and hasattr(request, 'user') and request.user.is_authenticated:
-                    actor_val = request.user
+            if explicit_request:
+                if not actor_val and hasattr(explicit_request, 'user') and explicit_request.user.is_authenticated:
+                    actor_val = explicit_request.user
+            if effective_request:
                 if not ip_val:
-                    ip_val = cls.get_client_ip(request)
+                    ip_val = cls.get_client_ip(effective_request)
                 if not ua_val:
-                    ua_val = request.META.get('HTTP_USER_AGENT', '')
+                    ua_val = (effective_request.META.get('HTTP_USER_AGENT') or '')[:500]
 
             cleaned_prev = redact_sensitive_data(previous_values) if previous_values else None
             cleaned_new = redact_sensitive_data(new_values) if new_values else None

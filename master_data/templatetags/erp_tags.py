@@ -241,6 +241,31 @@ def money_filter(value, include_symbol=True):
     return format_money(value, include_symbol=bool(inc))
 
 
+@register.filter(name='num')
+def num_filter(value, decimals=2):
+    """Format a number with Western dot decimal separator and comma thousands (`12,345.67`)."""
+    from master_data.formatting import format_number
+    try:
+        dec = int(decimals)
+    except (TypeError, ValueError):
+        dec = 2
+    return format_number(value, decimals=dec)
+
+
+@register.filter(name='erp_date')
+def erp_date_filter(value):
+    """Format date/datetime uniformly as `dd/mm/yyyy`."""
+    from master_data.formatting import format_date_display
+    return format_date_display(value)
+
+
+@register.filter(name='erp_datetime')
+def erp_datetime_filter(value):
+    """Format datetime uniformly as `dd/mm/yyyy HH:MM`."""
+    from master_data.formatting import format_datetime_display
+    return format_datetime_display(value)
+
+
 @register.simple_tag(name='currency_symbol')
 def currency_symbol_tag():
     """Return the active CompanyProfile.currency_symbol."""
@@ -732,6 +757,7 @@ _NAV_URL_MAP = {
     'audit_logs_export': ('submenu-settings', 'settings_system_hub'),
     'audit_log_detail': ('submenu-settings', 'settings_system_hub'),
     'r2_storage_settings': ('submenu-settings', 'settings_system_hub'),
+    'backups_settings': ('submenu-settings', 'settings_system_hub'),
     'hr_settings': ('submenu-settings', 'settings_hr_hub'),
     'accounting_settings': ('submenu-settings', 'settings_accounting_hub'),
     # HR (الموارد البشرية)

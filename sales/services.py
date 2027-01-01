@@ -831,6 +831,8 @@ class SalesOrderService:
             price = Decimal(str(item['unit_price']))
             disc = Decimal(str(item.get('discount_percentage', 0)))
             tax_pct = Decimal(str(item.get('tax_percentage', 0)))
+            if tax_pct < Decimal('0.00') or tax_pct > Decimal('100.00'):
+                raise ValidationError(f"نسبة الضريبة للصنف '{product.name}' يجب أن تكون بين 0% و 100%.")
 
             SalesOrderItem.objects.create(
                 order=order,
@@ -1504,6 +1506,29 @@ class SalesOrderService:
         return memo
 
     @classmethod
+    def _assign_invoice_number_if_missing(cls, order: SalesOrder, invoice_date=None):
+        """
+        Allocates an independent yearly sequential fiscal invoice number (`INV-YYYY-00001`)
+        strictly when `order.invoice_number` is empty. Must be called inside `@transaction.atomic`
+        with `order` row-locked. Never overwrites an already-assigned invoice number.
+        """
+        if order.invoice_number:
+            return order.invoice_number
+        from master_data.sequence_service import DocumentSequenceService
+        eff_date = _coerce_local_date(invoice_date or order.order_date or timezone.localdate())
+        inv_code = DocumentSequenceService.next_yearly_code(
+            'sales_invoice',
+            year=eff_date.year,
+            base_prefix='INV',
+            padding=5,
+            description='تسلسل أرقام فواتير المبيعات',
+            exists_fn=lambda c: SalesOrder.objects.filter(invoice_number=c).exists(),
+        )
+        order.invoice_number = inv_code
+        order.invoice_date = order.invoice_date or eff_date
+        return inv_code
+
+    @classmethod
     def _post_financials(cls, order: SalesOrder, user):
         """
         Idempotently posts debit CustomerTransaction for SalesOrder inside @transaction.atomic.
@@ -1513,16 +1538,23 @@ class SalesOrderService:
         account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_sales_order_transaction(order, account=account)
         if order.financial_posted or existing_tx:
+            update_f = []
             if not order.financial_posted:
                 order.financial_posted = True
                 order.financial_posted_at = order.financial_posted_at or timezone.now()
-                order.save(update_fields=['financial_posted', 'financial_posted_at'])
+                update_f.extend(['financial_posted', 'financial_posted_at'])
+            if not order.invoice_number:
+                cls._assign_invoice_number_if_missing(order, invoice_date=order.order_date)
+                update_f.extend(['invoice_number', 'invoice_date'])
+            if update_f:
+                order.save(update_fields=update_f)
             return existing_tx
 
         now_dt = timezone.now()
         tx_date = _coerce_local_date(order.order_date)
         prev_last_date = _coerce_local_date(account.last_transaction_date) if account.last_transaction_date else None
         new_balance = account.current_balance + order.grand_total
+        cls._assign_invoice_number_if_missing(order, invoice_date=tx_date)
         tx = CustomerTransaction.objects.create(
             account=account,
             sales_order=order,
@@ -1533,7 +1565,7 @@ class SalesOrderService:
             debit=order.grand_total,
             credit=Decimal('0.00'),
             running_balance=new_balance,
-            description=f"فاتورة مبيعات أمر بيع #{order.order_number}",
+            description=f"فاتورة مبيعات {order.invoice_number} (أمر بيع #{order.order_number})",
             created_by=user,
         )
         account.current_balance = new_balance
@@ -1545,7 +1577,7 @@ class SalesOrderService:
 
         order.financial_posted = True
         order.financial_posted_at = now_dt
-        order.save(update_fields=['financial_posted', 'financial_posted_at'])
+        order.save(update_fields=['financial_posted', 'financial_posted_at', 'invoice_number', 'invoice_date'])
         from accounting.erp_integration import ERPAccountingBridge
         ERPAccountingBridge.on_sales_order_financial_posted(order, user)
         CustomerAccountService.sync_account_due_balances(account)
@@ -1617,6 +1649,7 @@ class SalesOrderService:
         if orig_tx and not orig_tx.is_reversed:
             rev_amount = orig_tx.debit
             new_balance = account.current_balance - rev_amount
+            inv_ref = f"فاتورة {order.invoice_number} (أمر بيع #{order.order_number})" if order.invoice_number else f"أمر بيع #{order.order_number}"
             rev_tx = CustomerTransaction.objects.create(
                 account=account,
                 sales_order=order,
@@ -1626,7 +1659,7 @@ class SalesOrderService:
                 debit=Decimal('0.00'),
                 credit=rev_amount,
                 running_balance=new_balance,
-                description=f"عكس قيد أمر بيع #{order.order_number}" + (f" - {reason}" if reason else ""),
+                description=f"عكس قيد {inv_ref}" + (f" - {reason}" if reason else ""),
                 created_by=user,
             )
             orig_tx.is_reversed = True
@@ -2021,6 +2054,7 @@ class SalesOrderService:
         account = CustomerAccount.get_or_create_for_customer(order.customer)
         account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_sales_order_transaction(order, account=account)
+        cls._assign_invoice_number_if_missing(order, invoice_date=order.order_date or now_dt.date())
         if not existing_tx:
             new_balance = account.current_balance + order.grand_total
             CustomerTransaction.objects.create(
@@ -2033,7 +2067,7 @@ class SalesOrderService:
                 debit=order.grand_total,
                 credit=Decimal('0.00'),
                 running_balance=new_balance,
-                description=f"فاتورة مبيعات أمر بيع #{order.order_number}",
+                description=f"فاتورة مبيعات {order.invoice_number} (أمر بيع #{order.order_number})",
                 created_by=user
             )
             account.current_balance = new_balance
@@ -2045,7 +2079,7 @@ class SalesOrderService:
         order.status = 'invoiced'
         order.financial_posted = True
         order.financial_posted_at = order.financial_posted_at or now_dt
-        order.save(update_fields=['status', 'financial_posted', 'financial_posted_at', 'updated_at'])
+        order.save(update_fields=['status', 'financial_posted', 'financial_posted_at', 'invoice_number', 'invoice_date', 'updated_at'])
         from accounting.erp_integration import ERPAccountingBridge
         ERPAccountingBridge.on_sales_order_financial_posted(order, user)
         CustomerAccountService.sync_account_due_balances(account)
@@ -2305,6 +2339,7 @@ class CollectionService:
         # Customer ledger credit
         CustomerTransaction.objects.create(
             account=account,
+            sales_order=sales_order,
             transaction_type='credit',
             reason='collection',
             transaction_date=actual_date,
@@ -2790,6 +2825,8 @@ class SalesReturnOrderService:
             unit_price = Decimal(str(itm.get('unit_price', orig_item.unit_price)))
             disc_pct = Decimal(str(itm.get('discount_percentage', orig_item.discount_percentage or 0)))
             tax_pct = Decimal(str(itm.get('tax_percentage', orig_item.tax_percentage or 0)))
+            if tax_pct < Decimal('0.00') or tax_pct > Decimal('100.00'):
+                raise ValidationError(f"نسبة الضريبة للصنف '{orig_item.product.name}' يجب أن تكون بين 0% و 100%.")
             condition = itm.get('condition')
             if not condition:
                 condition = 'damaged' if itm.get('is_damaged') else 'resalable'
@@ -2878,6 +2915,44 @@ class SalesReturnOrderService:
         )
         return return_order
 
+    @staticmethod
+    def _collect_applied_return_lots(return_order: SalesReturnOrder, items_list) -> dict:
+        """
+        Compute the exact `(product_id, batch_number) -> quantity` map that was
+        previously added to `InventoryLot` by this SalesReturnOrder (combining
+        explicit resalable batched lines AND unbatched FEFO parent-restored slices
+        recorded on `return_order.memo.items`, while excluding damaged lines and
+        never double-counting or skipping mixed batched/unbatched lines of the
+        same product).
+        """
+        lot_qty = {}
+        non_fefo_memo_qty = {}
+        for it in items_list:
+            b_clean = (it.batch_number or '').strip()
+            if it.condition == 'resalable' and (b_clean or it.expiry_date):
+                lk = (it.product_id, b_clean or 'DEFAULT')
+                lot_qty[lk] = lot_qty.get(lk, Decimal('0.00')) + it.quantity
+                if b_clean:
+                    mk = (it.product_id, b_clean)
+                    non_fefo_memo_qty[mk] = non_fefo_memo_qty.get(mk, Decimal('0.00')) + it.quantity
+            elif it.condition != 'resalable' and b_clean:
+                mk = (it.product_id, b_clean)
+                non_fefo_memo_qty[mk] = non_fefo_memo_qty.get(mk, Decimal('0.00')) + it.quantity
+
+        if return_order.memo_id:
+            for mi in return_order.memo.items.filter(batch_number__gt=''):
+                mk = (mi.product_id, mi.batch_number.strip())
+                already_accounted = non_fefo_memo_qty.get(mk, Decimal('0.00'))
+                if already_accounted > Decimal('0.00'):
+                    consumed = min(already_accounted, mi.quantity)
+                    non_fefo_memo_qty[mk] = already_accounted - consumed
+                    fefo_rem = mi.quantity - consumed
+                else:
+                    fefo_rem = mi.quantity
+                if fefo_rem > Decimal('0.00'):
+                    lot_qty[mk] = lot_qty.get(mk, Decimal('0.00')) + fefo_rem
+        return lot_qty
+
     @classmethod
     @transaction.atomic
     def update_return_order(cls, return_order, items_data, user, target_warehouse=None, order_date=None, notes=None, return_date=None):
@@ -2915,14 +2990,12 @@ class SalesReturnOrderService:
         product_map = {oi.product_id: oi.product for oi in old_items}
         old_resalable_by_prod = {}
         old_qty_by_prod = {}
-        old_lot_qty = {}
         for oi in old_items:
             old_qty_by_prod[oi.product_id] = old_qty_by_prod.get(oi.product_id, Decimal('0.00')) + oi.quantity
             if oi.condition == 'resalable':
                 old_resalable_by_prod[oi.product_id] = old_resalable_by_prod.get(oi.product_id, Decimal('0.00')) + oi.quantity
-                if oi.batch_number or oi.expiry_date:
-                    lk = (oi.product_id, (oi.batch_number or '').strip() or 'DEFAULT')
-                    old_lot_qty[lk] = old_lot_qty.get(lk, Decimal('0.00')) + oi.quantity
+
+        old_lot_qty = cls._collect_applied_return_lots(return_order, old_items) if was_stocked else {}
 
         # Validate returnable quantities (linked vs standalone)
         normalized_items = []
@@ -3080,19 +3153,55 @@ class SalesReturnOrderService:
                         lot.quantity = max(Decimal('0.00'), lot.quantity + ldelta)
                         lot.save(update_fields=['quantity'])
 
+            from inventory.services import InventoryLotService
+            parent_memo = getattr(parent_order, 'memo', None) if parent_order else None
+            restored_slices_by_item = {}
+            for itm in return_order.items.select_related('product'):
+                if itm.condition == 'resalable' and not (itm.batch_number or itm.expiry_date) and parent_memo is not None:
+                    st = stocks_map.get((new_wh.id, itm.product_id))
+                    if st is not None:
+                        slices = InventoryLotService.restore_lots_from_parent_memo(
+                            st, parent_memo, itm.product_id, itm.quantity
+                        )
+                        if slices:
+                            restored_slices_by_item[itm.id] = slices
+
             if return_order.memo:
                 return_order.memo.warehouse = new_wh
                 return_order.memo.save(update_fields=['warehouse'])
                 return_order.memo.items.all().delete()
                 for itm in return_order.items.select_related('product'):
-                    InventoryMemoItem.objects.create(
-                        memo=return_order.memo,
-                        product=itm.product,
-                        quantity=itm.quantity,
-                        unit_cost=itm.product.default_purchase_cost,
-                        batch_number=itm.batch_number or '',
-                        expiry_date=itm.expiry_date,
-                    )
+                    slices = restored_slices_by_item.get(itm.id)
+                    if slices:
+                        restored_qty = sum((s['quantity'] for s in slices), Decimal('0.00'))
+                        for sl in slices:
+                            InventoryMemoItem.objects.create(
+                                memo=return_order.memo,
+                                product=itm.product,
+                                quantity=sl['quantity'],
+                                unit_cost=itm.product.default_purchase_cost,
+                                batch_number=sl['batch_number'],
+                                expiry_date=sl['expiry_date'],
+                            )
+                        rem_unbatched = (itm.quantity - restored_qty).quantize(Decimal('0.01'))
+                        if rem_unbatched > Decimal('0.00'):
+                            InventoryMemoItem.objects.create(
+                                memo=return_order.memo,
+                                product=itm.product,
+                                quantity=rem_unbatched,
+                                unit_cost=itm.product.default_purchase_cost,
+                                batch_number='',
+                                expiry_date=None,
+                            )
+                    else:
+                        InventoryMemoItem.objects.create(
+                            memo=return_order.memo,
+                            product=itm.product,
+                            quantity=itm.quantity,
+                            unit_cost=itm.product.default_purchase_cost,
+                            batch_number=itm.batch_number or '',
+                            expiry_date=itm.expiry_date,
+                        )
 
         # Apply net customer ledger delta (return credit reduces balance, so balance_delta = old_total - new_total)
         if was_settled:
@@ -3186,7 +3295,8 @@ class SalesReturnOrderService:
         was_settled = return_order.financial_posted or return_order.status == 'settled'
 
         if was_stocked and return_order.target_warehouse:
-            resalable_items = [i for i in return_order.items.select_related('product') if i.condition == 'resalable']
+            all_items = list(return_order.items.select_related('product'))
+            resalable_items = [i for i in all_items if i.condition == 'resalable']
             qty_by_prod = {}
             prod_names = {}
             for item in resalable_items:
@@ -3208,12 +3318,22 @@ class SalesReturnOrderService:
                 )
                 stock.qty_on_hand -= item.quantity
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
-                if item.batch_number or item.expiry_date:
+
+            # Reverse exact applied lots (both explicit batched lines and FEFO parent-restored slices)
+            applied_lots = cls._collect_applied_return_lots(return_order, all_items)
+            for (pid, batch_key), lot_q in sorted(applied_lots.items()):
+                if lot_q <= Decimal('0.00'):
+                    continue
+                stock = InventoryStock.objects.select_for_update().filter(
+                    warehouse=return_order.target_warehouse,
+                    product_id=pid,
+                ).first()
+                if stock:
                     lot = InventoryLot.objects.select_for_update().filter(
-                        stock=stock, batch_number=item.batch_number or 'DEFAULT'
+                        stock=stock, batch_number=batch_key
                     ).first()
                     if lot:
-                        lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
+                        lot.quantity = max(Decimal('0.00'), lot.quantity - lot_q)
                         lot.save(update_fields=['quantity'])
 
         account_to_sync = None
@@ -3374,22 +3494,51 @@ class SalesReturnOrderService:
         return memo
 
     @classmethod
+    def _assign_credit_note_number_if_missing(cls, locked_order: SalesReturnOrder, cn_date=None):
+        """
+        Allocates an independent yearly sequential credit note number (`CN-YYYY-00001`)
+        strictly when `locked_order.credit_note_number` is empty. Never overwrites existing values.
+        """
+        if locked_order.credit_note_number:
+            return locked_order.credit_note_number
+        from master_data.sequence_service import DocumentSequenceService
+        eff_date = _coerce_local_date(cn_date or locked_order.order_date or timezone.localdate())
+        cn_code = DocumentSequenceService.next_yearly_code(
+            'sales_credit_note',
+            year=eff_date.year,
+            base_prefix='CN',
+            padding=5,
+            description='تسلسل إشعارات الدائن لمرتجعات المبيعات',
+            exists_fn=lambda c: SalesReturnOrder.objects.filter(credit_note_number=c).exists(),
+        )
+        locked_order.credit_note_number = cn_code
+        locked_order.credit_note_date = locked_order.credit_note_date or eff_date
+        return cn_code
+
+    @classmethod
     def _post_financials(cls, locked_order: SalesReturnOrder, user):
         """Idempotently posts credit CustomerTransaction for a SalesReturnOrder."""
         account = CustomerAccount.get_or_create_for_customer(locked_order.customer)
         account = CustomerAccount.objects.select_for_update().get(pk=account.pk)
         existing_tx = find_existing_sales_return_transaction(locked_order, account=account)
         if locked_order.financial_posted or existing_tx:
+            update_f = []
             if not locked_order.financial_posted:
                 locked_order.financial_posted = True
                 locked_order.financial_posted_at = locked_order.financial_posted_at or locked_order.settled_at or timezone.now()
-                locked_order.save(update_fields=['financial_posted', 'financial_posted_at'])
+                update_f.extend(['financial_posted', 'financial_posted_at'])
+            if not locked_order.credit_note_number:
+                cls._assign_credit_note_number_if_missing(locked_order, cn_date=locked_order.order_date)
+                update_f.extend(['credit_note_number', 'credit_note_date'])
+            if update_f:
+                locked_order.save(update_fields=update_f)
             return existing_tx
 
         now_dt = timezone.now()
         tx_date = _coerce_local_date(locked_order.order_date)
         prev_last_date = _coerce_local_date(account.last_transaction_date) if account.last_transaction_date else None
         new_balance = account.current_balance - locked_order.grand_total
+        cls._assign_credit_note_number_if_missing(locked_order, cn_date=tx_date)
         tx = CustomerTransaction.objects.create(
             account=account,
             sales_return_order=locked_order,
@@ -3399,7 +3548,7 @@ class SalesReturnOrderService:
             credit=locked_order.grand_total,
             debit=Decimal('0.00'),
             running_balance=new_balance,
-            description=f"إشعار دائن مرتجع مبيعات {locked_order.order_number}" + (f" (أمر بيع #{locked_order.sales_order.order_number})" if locked_order.sales_order else ""),
+            description=f"إشعار دائن {locked_order.credit_note_number} مرتجع مبيعات {locked_order.order_number}" + (f" (أمر بيع #{locked_order.sales_order.order_number})" if locked_order.sales_order else ""),
             created_by=user,
         )
         account.current_balance = new_balance
@@ -3412,7 +3561,7 @@ class SalesReturnOrderService:
         locked_order.settled_at = locked_order.settled_at or now_dt
         locked_order.financial_posted = True
         locked_order.financial_posted_at = now_dt
-        locked_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at'])
+        locked_order.save(update_fields=['settled_at', 'financial_posted', 'financial_posted_at', 'credit_note_number', 'credit_note_date'])
         from accounting.erp_integration import ERPAccountingBridge
         ERPAccountingBridge.on_sales_return_financial_posted(locked_order, user)
         CustomerAccountService.sync_account_due_balances(
@@ -3454,14 +3603,17 @@ class SalesReturnOrderService:
                 stock = stocks_map[(locked_order.target_warehouse_id, pid)]
                 stock.qty_on_hand = max(Decimal('0.00'), stock.qty_on_hand - qty)
                 stock.save(update_fields=['qty_on_hand', 'updated_at'])
-            for item in items_list:
-                if item.condition == 'resalable' and (item.batch_number or item.expiry_date):
-                    stock = stocks_map[(locked_order.target_warehouse_id, item.product_id)]
+            applied_lots = cls._collect_applied_return_lots(locked_order, items_list)
+            for (pid, batch_key), lot_q in sorted(applied_lots.items()):
+                if lot_q <= Decimal('0.00'):
+                    continue
+                stock = stocks_map.get((locked_order.target_warehouse_id, pid))
+                if stock:
                     lot = InventoryLot.objects.select_for_update().filter(
-                        stock=stock, batch_number=item.batch_number or 'DEFAULT'
+                        stock=stock, batch_number=batch_key
                     ).first()
                     if lot:
-                        lot.quantity = max(Decimal('0.00'), lot.quantity - item.quantity)
+                        lot.quantity = max(Decimal('0.00'), lot.quantity - lot_q)
                         lot.save(update_fields=['quantity'])
 
         if locked_order.memo_id:

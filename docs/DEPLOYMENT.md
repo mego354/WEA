@@ -55,6 +55,10 @@ DB_ROOT_PASSWORD=<strong-root-password>
 MEDIA_STORAGE_MODE=local_protected
 TIME_ZONE=Africa/Cairo
 ENABLE_PUSH_NOTIFICATIONS=False
+# Set True only when running behind a trusted reverse proxy (Nginx / Cloudflare)
+TRUST_X_FORWARDED_FOR=True
+# Number of trusted reverse proxies appending to X-Forwarded-For (1 for Nginx -> Gunicorn, 2 for CDN -> Nginx -> Gunicorn)
+TRUSTED_PROXY_COUNT=1
 
 # Optional: lock enabled modules from environment (overrides DB flags)
 # ENABLED_MODULES=complete_erp
@@ -389,5 +393,7 @@ python scripts/build_customer_release.py --mode option-b --version 1.0.0 --outpu
 
 ## 8. Backups, Disaster Recovery & Safe Upgrades
 
-- **Daily Backups:** `./scripts/backup.sh` creates timestamped `.sql.gz` dumps + `.sha256` checksums compatible with both MySQL 8.0 (`mysqldump`) and MariaDB 10.6+ (`mariadb-dump`). Always back up `MEDIA_ROOT` alongside the SQL dump when using `MEDIA_STORAGE_MODE=local_protected`.
+- **Automated Daily Backups (Docker `cron` & VPS):** The Docker `cron` service automatically runs a daily logged backup (`db_backup --label daily`) and retention cleanup (`db_backup_clean --apply --confirm CLEAN`) once per day, with a bounded failure policy (max 3 attempts per day with a 1-hour cooldown between failed attempts, resetting automatically the next day or on success). On bare-metal VPS deployments, `./scripts/backup.sh` executes the same backup + `--apply --confirm CLEAN` rotation.
+- **Web Backup Console (`/settings/backups/`):** Administrators with `settings:backups/view`, `settings:backups/create`, and explicit-role-only `settings:backups/download` can inspect `BackupRunLog` history, trigger on-demand backups (guarded by a non-blocking cross-process lock), and download files directly from `DB_BACKUP_DIR`. Failures automatically emit the `system.backup_failed` notification (deduplicated daily for scheduled runs).
+- **Local-Only Storage Disclaimer:** Both CLI and Web UI backups are saved on local server storage (`DB_BACKUP_DIR`). Always copy backups offsite (or sync `DB_BACKUP_DIR` + `MEDIA_ROOT` to external storage) for disaster recovery.
 - **Zero-Data-Loss Upgrades:** Follow [`UPGRADE_RUNBOOK.md`](UPGRADE_RUNBOOK.md) using `./scripts/upgrade_instance.sh` (backup → `migrate` → `sync_permissions` → additive `seed_notification_rules` → `collectstatic` → `db_deploy_check`).

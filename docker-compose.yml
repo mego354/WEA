@@ -95,6 +95,30 @@ services:
           if [ "${ENABLE_PUSH_NOTIFICATIONS:-False}" = "True" ]; then
             python manage.py process_push_queue --max-batches 5 || true;
           fi;
+          TODAY="$(date +%Y-%m-%d)";
+          NOW_TS="$(date +%s)";
+          MARKER="/app/backups/db/.last_daily_backup_day";
+          FAIL_STATE="/app/backups/db/.daily_backup_fail_state";
+          if [ ! -f "$MARKER" ] || [ "$(cat "$MARKER" 2>/dev/null)" != "$TODAY" ]; then
+            FAIL_DAY=""; FAIL_CNT=0; LAST_FAIL_TS=0;
+            if [ -f "$FAIL_STATE" ]; then
+              read -r FAIL_DAY FAIL_CNT LAST_FAIL_TS < "$FAIL_STATE" || true;
+            fi;
+            if [ "$FAIL_DAY" != "$TODAY" ]; then
+              FAIL_CNT=0; LAST_FAIL_TS=0;
+            fi;
+            ELAPSED=$((NOW_TS - LAST_FAIL_TS));
+            if [ "$FAIL_CNT" -lt 3 ] && [ "$ELAPSED" -ge 3600 ]; then
+              if python manage.py db_backup --label daily; then
+                python manage.py db_backup_clean --apply --confirm CLEAN || true;
+                echo "$TODAY" > "$MARKER";
+                rm -f "$FAIL_STATE";
+              else
+                FAIL_CNT=$((FAIL_CNT + 1));
+                echo "$TODAY $FAIL_CNT $NOW_TS" > "$FAIL_STATE";
+              fi;
+            fi;
+          fi;
           sleep 300;
         done
 

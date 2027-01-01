@@ -3453,7 +3453,7 @@ def sales_orders_search_api(request):
     if customer_id and str(customer_id).isdigit():
         qs = qs.filter(customer_id=int(customer_id))
     if unpaid_only:
-        qs = qs.exclude(payment_status__in=['paid', 'returned'])
+        qs = qs.filter(_annotated_remaining__gt=Decimal('0.00'))
     if q:
         qs = filter_by_arabic_search(
             qs,
@@ -3483,12 +3483,13 @@ def sales_orders_search_api(request):
         paid = o.total_paid
         returned = o.total_returned
         due_str = o.due_date.isoformat() if o.due_date else ''
-        due_part = f" • استحقاق: {due_str}" if due_str else ''
+        due_display = o.due_date.strftime('%d/%m/%Y') if o.due_date else ''
+        due_part = f" • استحقاق: {due_display}" if due_display else ''
         return {
             'id': o.id,
             'name': f"{o.order_number} ({o.customer.name})",
-            'text': f"أمر بيع {o.order_number} - الإجمالي: {o.grand_total:,.2f} {_curr()} - المتبقي: {bal:,.2f} {_curr()}{due_part}",
-            'subtext': f"{o.customer.name} • {o.order_date} • {o.status_display_ar} • المتبقي: {bal:,.2f} {_curr()}",
+            'text': f"أمر بيع {o.order_number} — المتبقي: {bal:,.2f} {_curr()} (الإجمالي: {o.grand_total:,.2f} {_curr()}){due_part}",
+            'subtext': f"{o.customer.name} • {o.order_date.strftime('%d/%m/%Y') if o.order_date else ''} • {o.status_display_ar} • المتبقي: {bal:,.2f} {_curr()}",
             'order_number': o.order_number,
             'customer_id': o.customer_id,
             'customer_name': o.customer.name,

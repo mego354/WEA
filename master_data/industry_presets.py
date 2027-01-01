@@ -333,8 +333,8 @@ def apply_industry_preset(
                     question_type='single_choice',
                     stage='end_only',
                     options=[
-                        {'value': 'successful', 'label': 'زيارة ناجحة'},
-                        {'value': 'unsuccessful', 'label': 'زيارة غير ناجحة'},
+                        {'value': 'successful', 'text_ar': 'زيارة ناجحة', 'text_en': 'Successful Visit'},
+                        {'value': 'unsuccessful', 'text_ar': 'زيارة غير ناجحة', 'text_en': 'Unsuccessful Visit'},
                     ],
                     is_required=True,
                     is_active=True,

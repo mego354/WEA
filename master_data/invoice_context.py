@@ -229,7 +229,23 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
     effective_address = delivery_address or party_general_addr or "—"
     party_phone = (getattr(party, 'mobile', '') or getattr(party, 'phone', '') or "—") if party else "—"
     party_area = party.area.name if (party and getattr(party, 'area', None)) else "—"
+    party_tax_id = (getattr(party, 'tax_id', '') or '').strip() if party else ''
     party_tax_card = (getattr(party, 'tax_card', '') or '').strip() if party else ''
+    party_commercial_registry = (getattr(party, 'commercial_registry', '') or '').strip() if party else ''
+
+    fiscal_number = ''
+    fiscal_label = ''
+    fiscal_date_str = ''
+    if model_name == 'salesorder':
+        fiscal_number = (getattr(order, 'invoice_number', '') or '').strip()
+        fiscal_label = 'رقم الفاتورة'
+        inv_dt = getattr(order, 'invoice_date', None)
+        fiscal_date_str = inv_dt.strftime('%d/%m/%Y') if inv_dt else ''
+    elif model_name == 'salesreturnorder':
+        fiscal_number = (getattr(order, 'credit_note_number', '') or '').strip()
+        fiscal_label = 'رقم الإشعار الدائن'
+        cn_dt = getattr(order, 'credit_note_date', None)
+        fiscal_date_str = cn_dt.strftime('%d/%m/%Y') if cn_dt else ''
 
     memo = getattr(order, 'memo', None)
     memo_number = getattr(memo, 'memo_number', '') if memo else ''
@@ -275,7 +291,7 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
             'tax_amount': tax_amt,
             'net_total': net_total,
             'batch_number': str(batch_num).strip(),
-            'expiry_date': expiry_dt.strftime('%Y-%m-%d') if expiry_dt else '',
+            'expiry_date': expiry_dt.strftime('%d/%m/%Y') if expiry_dt else '',
             'condition': cond,
             'condition_ar': _CONDITION_AR.get(cond, cond) if cond else '',
         })
@@ -285,7 +301,7 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
         p_date = getattr(p, 'collection_date', None) or getattr(p, 'payment_date', None) or p.created_at
         payments_list.append({
             'serial_num': getattr(p, 'serial_num', p.pk),
-            'date_str': p_date.strftime('%Y-%m-%d') if p_date else '—',
+            'date_str': p_date.strftime('%d/%m/%Y') if p_date else '—',
             'vault_name': p.vault.name if getattr(p, 'vault', None) else '—',
             'method_ar': p.get_payment_method_display() if hasattr(p, 'get_payment_method_display') else '—',
             'amount': _d(p.amount),
@@ -295,7 +311,7 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
     for r in returns_qs:
         returns_list.append({
             'order_number': r.order_number,
-            'date_str': r.order_date.strftime('%Y-%m-%d') if r.order_date else '—',
+            'date_str': r.order_date.strftime('%d/%m/%Y') if r.order_date else '—',
             'status_ar': get_order_status_ar(r),
             'grand_total': _d(r.grand_total),
         })
@@ -305,8 +321,12 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
         'doc_title': doc_title,
         'order': order,
         'order_number': order.order_number,
-        'order_date_str': order.order_date.strftime('%Y-%m-%d') if order.order_date else '—',
-        'due_date_str': due_date.strftime('%Y-%m-%d') if due_date else '',
+        'fiscal_number': fiscal_number,
+        'fiscal_label': fiscal_label,
+        'fiscal_date_str': fiscal_date_str,
+        'display_number': fiscal_number or order.order_number,
+        'order_date_str': order.order_date.strftime('%d/%m/%Y') if order.order_date else '—',
+        'due_date_str': due_date.strftime('%d/%m/%Y') if due_date else '',
         'status_ar': get_order_status_ar(order),
         'payment_status_ar': payment_status_ar,
         'warehouse_name': warehouse.name if warehouse else '—',
@@ -320,7 +340,9 @@ def build_order_invoice_context(order, user=None) -> Dict[str, Any]:
         'party_phone': party_phone,
         'party_area': party_area,
         'party_address': effective_address,
+        'party_tax_id': party_tax_id,
         'party_tax_card': party_tax_card,
+        'party_commercial_registry': party_commercial_registry,
         'notes': (getattr(order, 'notes', '') or '').strip(),
         'lines': lines,
         'show_batch_expiry': show_batch_expiry,

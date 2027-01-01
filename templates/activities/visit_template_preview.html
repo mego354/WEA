@@ -87,18 +87,18 @@
 
                         {% if q.question_type == 'single_choice' %}
                         <div class="flex flex-wrap gap-2 pt-1">
-                            {% for opt in q.options %}
+                            {% for opt in q.normalized_options %}
                             <label class="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer text-xs font-bold text-slate-700">
-                                <input type="radio" name="preview_ans_{{ q.id }}" value="{{ opt.value|default:opt.text_ar }}" onchange="onPreviewAnswerChanged('{{ q.id }}', this.value)" class="text-teal-600 focus:ring-teal-500">
+                                <input type="radio" name="preview_ans_{{ q.id }}" value="{{ opt.value }}" onchange="onPreviewAnswerChanged('{{ q.id }}', this.value)" class="text-teal-600 focus:ring-teal-500">
                                 <span>{{ opt.text_ar }}</span>
                             </label>
                             {% endfor %}
                         </div>
                         {% elif q.question_type == 'multiple_choice' %}
                         <div class="flex flex-wrap gap-2 pt-1">
-                            {% for opt in q.options %}
+                            {% for opt in q.normalized_options %}
                             <label class="inline-flex items-center gap-2 px-3 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 cursor-pointer text-xs font-bold text-slate-700">
-                                <input type="checkbox" name="preview_ans_{{ q.id }}" value="{{ opt.value|default:opt.text_ar }}" class="text-teal-600 focus:ring-teal-500 rounded">
+                                <input type="checkbox" name="preview_ans_{{ q.id }}" value="{{ opt.value }}" class="text-teal-600 focus:ring-teal-500 rounded">
                                 <span>{{ opt.text_ar }}</span>
                             </label>
                             {% endfor %}

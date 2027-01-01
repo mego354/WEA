@@ -2116,14 +2116,16 @@ class UserRoleConsolidationTests(TestCase):
         )
 
     def test_canonical_roles_queryset(self):
-        """Only the 5 canonical roles must be returned by Role.get_supported_roles()."""
+        """Only the 7 canonical roles must be returned by Role.get_supported_roles()."""
         supported = list(Role.get_supported_roles().values_list('name', flat=True))
-        self.assertEqual(len(supported), 5)
+        self.assertEqual(len(supported), 7)
         self.assertIn('superadmin', supported)
         self.assertIn('manager', supported)
         self.assertIn('accountant', supported)
         self.assertIn('rep', supported)
         self.assertIn('medical_rep', supported)
+        self.assertIn('warehouse_keeper', supported)
+        self.assertIn('hr_specialist', supported)
         self.assertNotIn('ObsoleteDriver', supported)
 
     def test_role_classification_helpers(self):
@@ -3363,7 +3365,7 @@ class AuditSecurityHardeningRegressionTests(TestCase):
         self.client.force_login(super_admin)
         resp = self.client.get(reverse('user_detail', args=[self.rep.pk]))
         self.assertEqual(resp.status_code, 200)
-        self.assertContains(resp, '4321,50')
+        self.assertContains(resp, '4321.50')
         self.assertContains(resp, 'عملية تدقيق تجريبية لصفحة تفاصيل المستخدم')
 
         deleted_templates = [

@@ -40,6 +40,9 @@ python manage.py test --verbosity=1
 | `master_data.tests_stage_6a_commercial_workflows` | 5 commercial ERP reports (HTML/PDF/Excel + module gating), sales reconciliation, Sales FEFO lot lifecycle, customer credit limits, Contact UDF, HR absence guard, Excel importers, breadcrumbs, wallet vaults |
 | `accounting.tests_stage_6b_gl_ui` | Restored 6-tab Financial Statements (HTML/PDF/Excel), Account Ledger math, COA CRUD & system protection, Manual Journal Entries (draft/post/immutability/reversal), Fiscal Periods & Year-End Closing Wizard, GL Settings mappings, RBAC `403`, disabled-module `404` |
 | `master_data.tests_stage_7_release_and_demo` | Clean-room release packager (`option-a` & `option-b`), zero-leak scanner, Ed25519 offline license verifier, `seed_demo_company` idempotency, demo privacy sign-off, production safety guards |
+| `master_data.tests_phase2_batch0` | Visit template option normalization & safe rendering, branded RTL `500.html`, global template title-block XSS/leak scan, GL `ALL` DataScope enforcement, HR report payroll gating, storage status distinction, `CurrentRequestMiddleware` IP/UA capture |
+| `master_data.tests_phase2_batch1` | 7 canonical roles (`warehouse_keeper`, `hr_specialist`) least-privilege & non-destructive upgrade, live payroll totals & clean column labels, centralized Arabic dot-decimal / `dd/mm/yyyy` formatting, PO/Return piece counts, Remaining-first collections, FEFO return reconciliation, print CSS |
+| `master_data.tests_phase2_batch2` | Per-line Sales/Purchase VAT UI & `0..100` validation, independent fiscal `INV-YYYY-00001` & `CN-YYYY-00001` numbering + PDF legal data + PNG logo, `/settings/backups/` Web UI, explicit-role-only backup download & path-traversal protection, `BackupRunLog` & `system.backup_failed` notification |
 | `static/js/tests/*.mjs` | Node.js test runner covering camera capture, multi-select filter, and GPS attendance preview (15 tests) |
 
 ---

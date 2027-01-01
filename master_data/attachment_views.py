@@ -140,8 +140,26 @@ def r2_storage_settings_view(request):
             pass
 
     r2_enabled = getattr(settings, 'R2_ENABLED', False)
+    media_storage_mode = str(getattr(settings, 'MEDIA_STORAGE_MODE', 'local_dev') or 'local_dev').lower()
+    is_debug = bool(getattr(settings, 'DEBUG', False))
     bucket_name = getattr(settings, 'CLOUDFLARE_R2_BUCKET_NAME', '')
     custom_domain = getattr(settings, 'CLOUDFLARE_R2_CUSTOM_DOMAIN', '')
+
+    if r2_enabled:
+        if media_storage_mode == 's3':
+            storage_status_label = f"التخزين السحابي S3 مفعل ({bucket_name})" if bucket_name else "التخزين السحابي S3 مفعل"
+        else:
+            storage_status_label = f"Cloudflare R2 مفعل ({bucket_name})" if bucket_name else "Cloudflare R2 مفعل"
+        storage_status_tone = 'cloud'
+    elif media_storage_mode == 'local_protected':
+        storage_status_label = "التخزين المحلي المحمي • يعمل"
+        storage_status_tone = 'protected'
+    elif is_debug:
+        storage_status_label = "وضع التطوير المحلي (Local Dev)"
+        storage_status_tone = 'dev'
+    else:
+        storage_status_label = "التخزين المحلي • يعمل"
+        storage_status_tone = 'protected'
 
     return render(request, 'settings/r2_storage_settings.html', {
         'cfg': cfg,
@@ -154,6 +172,9 @@ def r2_storage_settings_view(request):
             'sim_egress_gb': sim_egress,
         },
         'r2_enabled': r2_enabled,
+        'media_storage_mode': media_storage_mode,
+        'storage_status_label': storage_status_label,
+        'storage_status_tone': storage_status_tone,
         'bucket_name': bucket_name if r2_enabled else '',
         'custom_domain': custom_domain if r2_enabled else '',
         'max_upload_mb': getattr(settings, 'MEDIA_MAX_UPLOAD_SIZE_MB', 10),

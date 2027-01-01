@@ -12,10 +12,10 @@ TIMESTAMP="$(date +%Y%m%d_%H%M%S)"
 echo "[1/3] Creating verified database backup (label=${LABEL})..."
 if command -v docker >/dev/null 2>&1 && docker compose ps --status running app >/dev/null 2>&1; then
     docker compose exec -T app python manage.py db_backup --label "${LABEL}"
-    docker compose exec -T app python manage.py db_backup_clean --apply
+    docker compose exec -T app python manage.py db_backup_clean --apply --confirm CLEAN
 else
     python manage.py db_backup --label "${LABEL}"
-    python manage.py db_backup_clean --apply
+    python manage.py db_backup_clean --apply --confirm CLEAN
 fi
 
 echo "[2/3] Backup verification complete."

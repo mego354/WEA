@@ -1608,6 +1608,7 @@ def _handle_hr_attendance_payroll_summary(user, rf, ctx):
 
     start_d, end_d = rf['start_date'], rf['end_date']
     zero = Decimal('0.00')
+    can_view_payroll = has_perm_or_admin(user, 'hr:payroll/view')
 
     emp_qs = get_scoped_queryset(
         Employee.objects.select_related('department', 'assigned_branch'),
@@ -1616,6 +1617,26 @@ def _handle_hr_attendance_payroll_summary(user, rf, ctx):
     )
     if rf.get('unauthorized_filter'):
         emp_qs = emp_qs.none()
+    else:
+        area_ids = rf.get('area_ids') or []
+        brick_ids = rf.get('brick_ids') or []
+        rep_ids = rf.get('rep_ids') or []
+        if area_ids:
+            emp_qs = emp_qs.filter(
+                Q(region_id__in=area_ids)
+                | Q(brick__parent_id__in=area_ids)
+                | Q(assigned_branch__area_id__in=area_ids)
+                | Q(branches__area_id__in=area_ids)
+            ).distinct()
+        if brick_ids:
+            emp_qs = emp_qs.filter(
+                Q(brick_id__in=brick_ids)
+                | Q(assigned_branch__brick_id__in=brick_ids)
+                | Q(branches__brick_id__in=brick_ids)
+            ).distinct()
+        if rep_ids:
+            emp_qs = emp_qs.filter(user_id__in=rep_ids).distinct()
+
     employees = list(emp_qs)
     emp_ids = [e.id for e in employees]
 
@@ -1645,18 +1666,20 @@ def _handle_hr_attendance_payroll_summary(user, rf, ctx):
             days = Decimal(str(max(0, (overlap_end - overlap_start).days + 1)))
             leave_days_by_emp[lr.employee_id] = leave_days_by_emp.get(lr.employee_id, zero) + days
 
-        for row in PayrollEntry.objects.filter(
-            employee_id__in=emp_ids,
-            payroll_run__period_start__lte=end_d,
-            payroll_run__period_end__gte=start_d,
-        ).exclude(payroll_run__status='cancelled').values('employee_id').annotate(
-            gross=Sum('gross_earnings'),
-            net=Sum('net_salary'),
-        ):
-            payroll_by_emp[row['employee_id']] = {
-                'gross': row['gross'] or zero,
-                'net': row['net'] or zero,
-            }
+        if can_view_payroll:
+            for row in PayrollEntry.objects.filter(
+                employee_id__in=emp_ids,
+                payroll_run__period_start__lte=end_d,
+                payroll_run__period_end__gte=start_d,
+                payroll_run__status__in=('approved', 'partially_paid', 'paid'),
+            ).values('employee_id').annotate(
+                gross=Sum('gross_earnings'),
+                net=Sum('net_salary'),
+            ):
+                payroll_by_emp[row['employee_id']] = {
+                    'gross': row['gross'] or zero,
+                    'net': row['net'] or zero,
+                }
 
     def _aggregate_hr_group(g_key, g_title, key_fn):
         buckets = {}
@@ -1681,10 +1704,11 @@ def _handle_hr_attendance_payroll_summary(user, rf, ctx):
                 b['late_count'] += int(a['late_cnt'] or 0)
                 b['absent_count'] += int(a['absent_cnt'] or 0)
             b['approved_leave_days'] += leave_days_by_emp.get(emp.id, zero)
-            p = payroll_by_emp.get(emp.id)
-            if p:
-                b['gross_payroll'] += p['gross']
-                b['net_payroll'] += p['net']
+            if can_view_payroll:
+                p = payroll_by_emp.get(emp.id)
+                if p:
+                    b['gross_payroll'] += p['gross']
+                    b['net_payroll'] += p['net']
 
         rows = []
         tot_emp = 0
@@ -1703,66 +1727,85 @@ def _handle_hr_attendance_payroll_summary(user, rf, ctx):
             tot_late += b['late_count']
             tot_abs += b['absent_count']
             tot_leave += b['approved_leave_days']
-            tot_gross += b['gross_payroll']
-            tot_net += b['net_payroll']
-            rows.append({
+            row_dict = {
                 'group_name': b['group_name'],
                 'employees_count': b['employees_count'],
                 'attendance_rate_pct': att_rate,
                 'late_count': b['late_count'],
                 'absent_count': b['absent_count'],
                 'approved_leave_days': float(b['approved_leave_days']),
-                'gross_payroll': float(b['gross_payroll']),
-                'net_payroll': float(b['net_payroll']),
-            })
-        rows.sort(key=lambda r: (-r['net_payroll'], r['group_name']))
-        return {
-            'key': g_key,
-            'title': g_title,
-            'count': len(rows),
-            'rows': rows,
-            'summary_row': {
+            }
+            if can_view_payroll:
+                tot_gross += b['gross_payroll']
+                tot_net += b['net_payroll']
+                row_dict['gross_payroll'] = float(b['gross_payroll'])
+                row_dict['net_payroll'] = float(b['net_payroll'])
+            rows.append(row_dict)
+
+        if can_view_payroll:
+            rows.sort(key=lambda r: (-r['net_payroll'], r['group_name']))
+        else:
+            rows.sort(key=lambda r: (-r['employees_count'], r['group_name']))
+
+        summary_row = None
+        if rows:
+            summary_row = {
                 'group_name': f"الإجمالي ({len(rows)})",
                 'employees_count': tot_emp,
                 'attendance_rate_pct': safe_div(tot_pres * 100.0, tot_rec, 1) if tot_rec > 0 else 0.0,
                 'late_count': tot_late,
                 'absent_count': tot_abs,
                 'approved_leave_days': float(tot_leave),
-                'gross_payroll': float(tot_gross),
-                'net_payroll': float(tot_net),
-            } if rows else None,
+            }
+            if can_view_payroll:
+                summary_row['gross_payroll'] = float(tot_gross)
+                summary_row['net_payroll'] = float(tot_net)
+
+        return {
+            'key': g_key,
+            'title': g_title,
+            'count': len(rows),
+            'rows': rows,
+            'summary_row': summary_row,
         }
 
+    dept_title = 'ملخص الحضور والرواتب حسب القسم' if can_view_payroll else 'ملخص الحضور والإجازات حسب القسم'
+    branch_title = 'ملخص الحضور والرواتب حسب الفرع' if can_view_payroll else 'ملخص الحضور والإجازات حسب الفرع'
     groups = [
         _aggregate_hr_group(
             'by_department',
-            'ملخص الحضور والرواتب حسب القسم',
+            dept_title,
             lambda e: (e.department_id or 0, e.department.name if e.department else 'بدون قسم'),
         ),
         _aggregate_hr_group(
             'by_branch',
-            'ملخص الحضور والرواتب حسب الفرع',
+            branch_title,
             lambda e: (e.assigned_branch_id or 0, e.assigned_branch.name if e.assigned_branch else 'بدون فرع'),
         ),
     ]
 
-    return {
-        'key': 'hr_attendance_payroll_summary',
-        'sheet_title': 'الحضور والرواتب HR',
-        'kind': 'grouped_table',
-        'title': 'ملخص الحضور والإجازات وتكلفة الرواتب (حسب القسم والفرع)',
-        'columns': [
-            {'header': 'القسم / الفرع', 'key': 'group_name', 'width': 26, 'align': 'right'},
-            {'header': 'الموظفون', 'key': 'employees_count', 'width': 12, 'align': 'center', 'format': '#,##0'},
-            {'header': 'نسبة الحضور %', 'key': 'attendance_rate_pct', 'width': 15, 'align': 'center', 'format': '0.0"%"', 'pdf_format': 'percent'},
-            {'header': 'تأخير', 'key': 'late_count', 'width': 11, 'align': 'center', 'format': '#,##0'},
-            {'header': 'غياب', 'key': 'absent_count', 'width': 11, 'align': 'center', 'format': '#,##0'},
-            {'header': 'أيام الإجازات', 'key': 'approved_leave_days', 'width': 14, 'align': 'center', 'format': '#,##0.0'},
+    columns = [
+        {'header': 'القسم / الفرع', 'key': 'group_name', 'width': 26, 'align': 'right'},
+        {'header': 'الموظفون', 'key': 'employees_count', 'width': 12, 'align': 'center', 'format': '#,##0'},
+        {'header': 'نسبة الحضور %', 'key': 'attendance_rate_pct', 'width': 15, 'align': 'center', 'format': '0.0"%"', 'pdf_format': 'percent'},
+        {'header': 'تأخير', 'key': 'late_count', 'width': 11, 'align': 'center', 'format': '#,##0'},
+        {'header': 'غياب', 'key': 'absent_count', 'width': 11, 'align': 'center', 'format': '#,##0'},
+        {'header': 'أيام الإجازات', 'key': 'approved_leave_days', 'width': 14, 'align': 'center', 'format': '#,##0.0'},
+    ]
+    if can_view_payroll:
+        columns.extend([
             {'header': f'إجمالي الرواتب ({_curr()})', 'key': 'gross_payroll', 'width': 18, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
             {'header': f'صافي الرواتب ({_curr()})', 'key': 'net_payroll', 'width': 18, 'align': 'left', 'format': '#,##0.00', 'pdf_format': 'money'},
-        ],
+        ])
+
+    return {
+        'key': 'hr_attendance_payroll_summary',
+        'sheet_title': 'الحضور والرواتب HR' if can_view_payroll else 'الحضور والإجازات HR',
+        'kind': 'grouped_table',
+        'title': 'ملخص الحضور والإجازات وتكلفة الرواتب (حسب القسم والفرع)' if can_view_payroll else 'ملخص الحضور والإجازات (حسب القسم والفرع)',
+        'columns': columns,
         'groups': groups,
-        'empty_message': 'لا توجد بيانات موظفين أو حضور أو رواتب خلال الفترة المحددة.',
+        'empty_message': 'لا توجد بيانات موظفين أو حضور أو رواتب خلال الفترة المحددة.' if can_view_payroll else 'لا توجد بيانات موظفين أو حضور خلال الفترة المحددة.',
     }
 
 
@@ -1920,7 +1963,7 @@ SECTION_REGISTRY = [
         'category_label': 'التقارير التجارية والموارد',
         'icon': 'trending_up',
         'required_modules': ('sales', 'inventory'),
-        'required_any_perms': ('sales:orders/list',),
+        'required_any_perms': ('sales:customers/accounting', 'accounting:reports/view'),
         'handler': _handle_sales_margin_breakdown,
     },
     {
@@ -1940,7 +1983,7 @@ SECTION_REGISTRY = [
         'category_label': 'التقارير التجارية والموارد',
         'icon': 'local_shipping',
         'required_modules': ('purchases', 'treasury'),
-        'required_any_perms': ('purchases:orders/list', 'treasury:payments/list'),
+        'required_any_perms': ('treasury:payments/list', 'treasury:vendors/accounting', 'accounting:reports/view'),
         'handler': _handle_purchases_vendor_summary,
     },
     {
@@ -1988,6 +2031,16 @@ def normalize_enabled_sections(raw_sections):
             seen.add(ks)
             cleaned.append(ks)
     return cleaned
+
+
+def user_can_access_section(user, section_key) -> bool:
+    """Return True iff `section_key` is module-enabled AND `user` holds any required permission."""
+    meta = SECTION_MAP.get(section_key)
+    if not meta:
+        return False
+    if not is_section_module_enabled(section_key):
+        return False
+    return _user_has_any_perm(user, meta.get('required_any_perms'))
 
 
 def execute_section(section_key, user, rf, ctx):

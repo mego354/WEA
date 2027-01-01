@@ -6,7 +6,7 @@ from .models import (
     AgreementType, DataSyncConfig, ERPAttachment, R2StorageConfig,
     PendingStorageDeletion, AccountTypeReportGroup,
     ContactSpecialty, ContactAccountType, ClassificationMigrationBackup,
-    DocumentSequence,
+    DocumentSequence, BackupRunLog,
 )
 from .admin_mixins import (
     ImmutableAdminMixin,
@@ -139,6 +139,19 @@ class DocumentSequenceAdmin(ProtectedMasterAdminMixin, admin.ModelAdmin):
     list_filter = ('doc_type',)
     search_fields = ('doc_type', 'scope_key', 'prefix', 'description')
     ordering = ('doc_type', 'scope_key')
+
+
+@admin.register(BackupRunLog)
+class BackupRunLogAdmin(ImmutableAdminMixin, admin.ModelAdmin):
+    list_display = ('started_at', 'trigger_type', 'status', 'engine', 'artifact_filename', 'size_bytes', 'verified', 'triggered_by')
+    list_filter = ('status', 'trigger_type', 'engine', 'verified')
+    search_fields = ('artifact_filename', 'label', 'sha256')
+    readonly_fields = (
+        'trigger_type', 'status', 'engine', 'label', 'artifact_filename',
+        'size_bytes', 'sha256', 'verified', 'error_message',
+        'triggered_by', 'started_at', 'finished_at',
+    )
+    ordering = ('-started_at', '-id')
 
 
 @admin.register(ApprovalRequestType)

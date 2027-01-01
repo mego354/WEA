@@ -19,7 +19,7 @@ from django.shortcuts import get_object_or_404, redirect, render
 from django.utils.text import slugify
 from django.views.decorators.http import require_POST
 
-from accounts.permissions import get_scoped_queryset, has_perm_or_admin, require_permission
+from accounts.permissions import get_scoped_queryset, has_perm_or_admin, render_forbidden_response, require_permission
 from accounts.services import AuditLogService
 from contacts.models import Contact
 from master_data.excel_utils import export_structured_report_excel
@@ -27,7 +27,13 @@ from master_data.pdf_builder import pdf_http_response, render_report_payload_to_
 from reports.engine import execute_report
 from reports.filter_registry import FILTER_REGISTRY, normalize_filter_config
 from reports.models import ReportDefinition
-from reports.section_registry import SECTION_MAP, SECTION_REGISTRY, normalize_enabled_sections
+from reports.section_registry import (
+    SECTION_MAP,
+    SECTION_REGISTRY,
+    is_section_module_enabled,
+    normalize_enabled_sections,
+    user_can_access_section,
+)
 from reports.visit_analytics import ACTIVE_ELIGIBLE_ACCOUNT_Q, UNCLASSIFIED_GROUP_CODE
 
 
@@ -38,23 +44,35 @@ MAX_EXPORT_RANGE_DAYS = 732
 # 1. REPORTS HUB & DYNAMIC REPORT RUNNER
 # ==============================================================================
 
+def _report_accessible_to_user(user, rdef) -> bool:
+    """
+    A report definition is accessible iff its module-enabled sections are non-empty
+    AND — for dedicated commercial/financial ERP reports (`category == 'commercial'`) —
+    the user holds permission for at least one module-enabled section.
+    Multi-section field/account reports continue rendering per-section restricted cards
+    via `execute_section()` without leaking any unauthorized rows.
+    """
+    secs = [sk for sk in (rdef.enabled_sections or []) if sk in SECTION_MAP]
+    if not secs:
+        return True
+    module_enabled = [sk for sk in secs if is_section_module_enabled(sk)]
+    if not module_enabled:
+        return False
+    if all(SECTION_MAP[sk].get('category') == 'commercial' for sk in module_enabled):
+        return any(user_can_access_section(user, sk) for sk in module_enabled)
+    return True
+
+
 @login_required
 @require_permission('reports:hub/view')
 def reports_hub(request):
     """
-    Display active global report shortcuts (built-in + admin-created custom reports).
+    Display active global report shortcuts (built-in + admin-created custom reports)
+    filtered strictly by module entitlements and user section permissions.
     """
-    from reports.section_registry import is_section_module_enabled
-
-    def _report_has_enabled_section(rdef):
-        secs = list(rdef.enabled_sections or [])
-        if not secs:
-            return True
-        return any(is_section_module_enabled(sk) for sk in secs)
-
     active_defs = [
         r for r in ReportDefinition.objects.filter(is_active=True).order_by('display_order', 'id')
-        if _report_has_enabled_section(r)
+        if _report_accessible_to_user(request.user, r)
     ]
     builtin_reports = [r for r in active_defs if r.is_builtin]
     custom_reports = [r for r in active_defs if not r.is_builtin]
@@ -153,6 +171,11 @@ def report_detail(request, slug):
     paginated screen tables, and structured sections. Disabled definitions cannot be executed.
     """
     report_def = get_object_or_404(ReportDefinition, slug=slug, is_active=True)
+    if not _report_accessible_to_user(request.user, report_def):
+        return render_forbidden_response(
+            request,
+            "عذراً، لا تملك الصلاحية اللازمة لعرض محتوى هذا التقرير.",
+        )
     result = execute_report(request, report_def)
     rf = result['rf']
     sections = result['payload']['sections']
@@ -213,6 +236,11 @@ def report_export(request, slug):
     enforces all section permissions & DataScope, checks date span, and writes audit logs.
     """
     report_def = get_object_or_404(ReportDefinition, slug=slug, is_active=True)
+    if not _report_accessible_to_user(request.user, report_def):
+        return render_forbidden_response(
+            request,
+            "عذراً، لا تملك الصلاحية اللازمة لتصدير محتوى هذا التقرير.",
+        )
     export_format = (request.GET.get('export_format') or request.GET.get('format') or report_def.default_export_format or 'pdf').strip().lower()
     if export_format not in ('pdf', 'excel'):
         export_format = 'pdf'

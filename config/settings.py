@@ -119,6 +119,7 @@ MIDDLEWARE = [
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'accounts.middleware.CurrentRequestMiddleware',
     'master_data.middleware.ModuleEntitlementMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
@@ -199,6 +200,10 @@ if DB_ENGINE == 'mysql':
                 'init_command': "SET sql_mode='STRICT_TRANS_TABLES'",
                 'connect_timeout': int(os.getenv('DB_CONNECT_TIMEOUT', '10')),
             },
+            'TEST': {
+                'CHARSET': 'utf8mb4',
+                'COLLATION': 'utf8mb4_unicode_ci',
+            },
         }
     }
     # MySQL 8.0+ / MariaDB 10.6+ InnoDB DYNAMIC row format supports 3072-byte index keys (768 utf8mb4 chars).
@@ -267,6 +272,8 @@ LANGUAGE_CODE = os.getenv('LANGUAGE_CODE', 'ar').strip() or 'ar'
 TIME_ZONE = os.getenv('TIME_ZONE', 'Africa/Cairo').strip() or 'Africa/Cairo'
 USE_I18N = True
 USE_TZ = True
+FORMAT_MODULE_PATH = ['config.formats']
+USE_THOUSAND_SEPARATOR = False
 
 # Static & Media
 STATIC_URL = '/static/'
@@ -376,6 +383,15 @@ SESSION_COOKIE_HTTPONLY = True
 CSRF_COOKIE_HTTPONLY = False  # Read by AJAX fetch() helpers when needed
 X_FRAME_OPTIONS = 'DENY'
 SECURE_CONTENT_TYPE_NOSNIFF = True
+# Only trust X-Forwarded-For client IP headers behind a configured reverse proxy (production default).
+TRUST_X_FORWARDED_FOR = _env_bool('TRUST_X_FORWARDED_FOR', default=IS_PRODUCTION)
+# Number of trusted reverse-proxy hops appending client IPs to X-Forwarded-For from the right
+# (e.g. 1 for Nginx `$proxy_add_x_forwarded_for`, 2 for CDN/Cloudflare + Nginx).
+try:
+    _raw_trusted_proxy_count = int(os.getenv('TRUSTED_PROXY_COUNT', '1').strip() or '1')
+except ValueError:
+    _raw_trusted_proxy_count = 1
+TRUSTED_PROXY_COUNT = max(1, _raw_trusted_proxy_count)
 
 if IS_PRODUCTION:
     SECURE_PROXY_SSL_HEADER = ('HTTP_X_FORWARDED_PROTO', 'https')

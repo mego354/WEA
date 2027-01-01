@@ -29,19 +29,31 @@
     <div class="max-w-4xl mx-auto bg-white p-6 sm:p-8 rounded-2xl shadow border border-slate-200 text-xs space-y-5">
         <!-- Header -->
         <div class="flex flex-col sm:flex-row sm:items-start justify-between gap-4 border-b border-slate-200 pb-4">
-            <div class="space-y-0.5">
-                <h1 class="text-xl font-black text-slate-900">{{ invoice.company.company_name }}</h1>
-                {% if invoice.company.address %}<p class="text-slate-500">{{ invoice.company.address }}</p>{% endif %}
-                {% if invoice.company.commercial_registry or invoice.company.tax_id %}
-                <p class="text-slate-500">
-                    {{ invoice.company.commercial_registry }}{% if invoice.company.commercial_registry and invoice.company.tax_id %} | {% endif %}{{ invoice.company.tax_id }}
-                </p>
+            <div class="flex items-start gap-3">
+                {% if invoice.company.logo %}
+                <img src="{{ invoice.company.logo.url }}" alt="{{ invoice.company.company_name }}" class="w-16 h-16 object-contain rounded-lg border border-slate-200 bg-white p-1 shrink-0">
                 {% endif %}
-                {% if invoice.company.phone %}<p class="text-slate-500">هاتف: <span dir="ltr" class="inline-block font-mono">{{ invoice.company.phone }}</span></p>{% endif %}
+                <div class="space-y-0.5">
+                    <h1 class="text-xl font-black text-slate-900">{{ invoice.company.company_name }}</h1>
+                    {% if invoice.company.address %}<p class="text-slate-500">{{ invoice.company.address }}</p>{% endif %}
+                    {% if invoice.company.commercial_registry or invoice.company.tax_id %}
+                    <p class="text-slate-500">
+                        {% if invoice.company.commercial_registry %}س.ت: <span dir="ltr" class="inline-block font-mono">{{ invoice.company.commercial_registry }}</span>{% endif %}{% if invoice.company.commercial_registry and invoice.company.tax_id %} | {% endif %}{% if invoice.company.tax_id %}ب.ض: <span dir="ltr" class="inline-block font-mono">{{ invoice.company.tax_id }}</span>{% endif %}
+                    </p>
+                    {% endif %}
+                    {% if invoice.company.phone or invoice.company.email %}
+                    <p class="text-slate-500">
+                        {% if invoice.company.phone %}هاتف: <span dir="ltr" class="inline-block font-mono">{{ invoice.company.phone }}</span>{% endif %}{% if invoice.company.phone and invoice.company.email %} | {% endif %}{% if invoice.company.email %}البريد: <span dir="ltr" class="inline-block font-mono">{{ invoice.company.email }}</span>{% endif %}
+                    </p>
+                    {% endif %}
+                </div>
             </div>
             <div class="sm:text-left space-y-0.5">
                 <h2 class="text-lg font-extrabold text-brand-700">{{ invoice.doc_title }}</h2>
-                <p class="font-bold text-slate-900 text-sm">الرقم: <span dir="ltr" class="inline-block font-mono">{{ invoice.order_number }}</span></p>
+                {% if invoice.fiscal_number %}
+                <p class="font-black text-slate-900 text-sm">{{ invoice.fiscal_label }}: <span dir="ltr" class="inline-block font-mono">{{ invoice.fiscal_number }}</span></p>
+                {% endif %}
+                <p class="font-bold text-slate-700 text-xs">رقم الأمر: <span dir="ltr" class="inline-block font-mono">{{ invoice.order_number }}</span></p>
                 <p class="text-slate-600">التاريخ: <span dir="ltr" class="inline-block font-mono">{{ invoice.order_date_str }}</span></p>
                 <p class="text-slate-600">الحالة: <span class="font-bold text-slate-900">{{ invoice.status_ar }}</span></p>
                 {% if invoice.payment_status_ar %}<p class="text-slate-600">حالة السداد: <span class="font-bold text-slate-900">{{ invoice.payment_status_ar }}</span></p>{% endif %}
@@ -58,7 +70,8 @@
                 <p>المنطقة: {{ invoice.party_area }}</p>
                 <p>العنوان: {{ invoice.party_address }}</p>
                 <p>الهاتف: <span dir="ltr" class="inline-block font-mono">{{ invoice.party_phone }}</span></p>
-                {% if invoice.party_tax_card %}<p>البطاقة الضريبية: <span dir="ltr" class="inline-block font-mono">{{ invoice.party_tax_card }}</span></p>{% endif %}
+                {% if invoice.party_tax_id or invoice.party_tax_card %}<p>التسجيل / البطاقة الضريبية: <span dir="ltr" class="inline-block font-mono">{{ invoice.party_tax_id|default:invoice.party_tax_card }}</span></p>{% endif %}
+                {% if invoice.party_commercial_registry %}<p>السجل التجاري: <span dir="ltr" class="inline-block font-mono">{{ invoice.party_commercial_registry }}</span></p>{% endif %}
             </div>
             <div class="space-y-1">
                 <h3 class="font-bold text-slate-900 mb-1">بيانات المستند</h3>
