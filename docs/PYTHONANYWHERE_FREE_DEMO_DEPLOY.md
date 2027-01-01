@@ -75,6 +75,7 @@ DJANGO_ENV=demo
 DEMO_MODE=1
 DEBUG=False
 DJANGO_SECRET_KEY=<paste-generated-secret-key>
+DEMO_PASSWORD=<paste-private-demo-password>
 
 ALLOWED_HOSTS=<username>.pythonanywhere.com
 CSRF_TRUSTED_ORIGINS=https://<username>.pythonanywhere.com
@@ -91,7 +92,16 @@ CSRF_COOKIE_SECURE=True
 ENABLE_PUSH_NOTIFICATIONS=False
 TIME_ZONE=Africa/Cairo
 LANGUAGE_CODE=ar
+
+# Optional: Forwarded client IP extraction (defaults to TRUST_X_FORWARDED_FOR=False in demo mode).
+# Enable ONLY after verifying the live PythonAnywhere reverse-proxy hop count (not verified offline):
+# TRUST_X_FORWARDED_FOR=True
+# TRUSTED_PROXY_COUNT=<verified-hop-count>
 ```
+
+> **Forwarded IP & Logging Notes:**
+> - `TRUST_X_FORWARDED_FOR` intentionally defaults to `False` in `DJANGO_ENV=demo` (fail-safe against `X-Forwarded-For` spoofing). Enable it **only** after verifying the actual proxy hop count on the live PythonAnywhere host and setting `TRUSTED_PROXY_COUNT` accordingly.
+> - File-based `RotatingFileHandler` logs are automatically disabled in both `production` and `demo` modes so multi-worker PythonAnywhere uWSGI logs safely to stderr/console without consuming the 512 MB disk quota.
 
 ---
 
@@ -100,12 +110,13 @@ LANGUAGE_CODE=ar
 ```bash
 cd ~/erp-demo
 source ~/venv/bin/activate
-chmod +x scripts/pa_reset_demo.sh
+chmod +x scripts/pa_reset_demo.sh scripts/pa_update_demo.sh
 
 # Collect ERP static assets + Landing Page CSS/JS/Cairo fonts/16 PNGs/4 MP4s
 python manage.py collectstatic --noinput
 
 # Build clean privacy-verified SQLite demo database & synthetic company logo/thumbnails
+# (Reads DEMO_PASSWORD from exported env or ~/erp-demo/.env; fails safely if unset)
 python manage.py reset_live_demo --mode general --clean-caches
 
 # Verify total disk footprint (should be ~110–120 MB / 512 MB)
@@ -152,9 +163,13 @@ PythonAnywhere Free Tier includes **1 Daily Scheduled Task**. Go to the **Tasks*
 ```
 
 What this task does automatically every day (with **zero downtime**):
-1. Builds a fresh SQLite DB in a temporary staging file, runs all migrations, seeds 90 days of 100% synthetic demo data (`0` privacy violations, `0` FCM devices), runs `PRAGMA integrity_check` + `VACUUM`.
-2. Atomically swaps (`os.replace`) the fresh DB and synthetic media into `demo_data/`.
-3. Touches your WSGI file to reload cleanly and prunes `~/.cache/pip`.
+1. Resolves `DEMO_PASSWORD` safely with strict priority (**exported environment variable** → **safely parsed `~/erp-demo/.env`** without shell execution → **fail-closed error** if missing; never silently reverts to any published default password).
+2. Validates the canonical resolved `SQLITE_DB_PATH` (rejecting relative traversal `..`, symlinks pointing to protected paths, non-SQLite targets, and paths outside approved demo directories).
+3. Builds a fresh SQLite DB in a temporary staging file, runs all migrations, seeds 90 days of 100% synthetic demo data (`0` privacy violations, `0` FCM devices), runs `PRAGMA integrity_check` + `VACUUM`.
+4. Atomically swaps (`os.replace`) the fresh DB and synthetic media into `demo_data/`.
+5. Touches your WSGI file to reload cleanly and prunes `~/.cache/pip`.
+
+**Rotating the demo password:** Update `DEMO_PASSWORD` in `~/erp-demo/.env` (or export `DEMO_PASSWORD` in the scheduled task command line, which takes precedence over `.env`), then run `/home/<username>/erp-demo/scripts/pa_reset_demo.sh` manually or wait for the next daily reset. The password is never printed to command output or normal logs.
 
 You can also run `/home/<username>/erp-demo/scripts/pa_reset_demo.sh` manually anytime in a Bash console to reset demo data in ~30 seconds!
 
@@ -184,14 +199,15 @@ It automatically keeps `.env` and `demo_data/` safe, skips `pip install` unless 
   - The public demo uses a **shared** SQLite database reset daily via `scripts/pa_reset_demo.sh` (**Tier 2 per-visitor database isolation is not implemented**; visitors sharing the same day may see each other's non-destructive operational tests until the daily reset).
   - When `DEMO_MODE=True`, `DemoSafetyMiddleware` enforces Tier 1 write guardrails independently of `is_superuser=True`:
     - Blocks `/admin/` mutations (Django Admin remains read-only with a persistent demo badge; `/admin/logout/` remains allowed).
-    - Blocks user deletion, password resets, status toggles, and edits to seeded `@demo.local` / superuser accounts.
+    - Blocks user deletion, password resets, status toggles, location-bypass toggles (canonical & root alias), user settings mutations, and edits to seeded `@demo.local` / superuser accounts.
     - Blocks role deletion and edits to the 7 canonical system roles.
-    - Blocks branding (`branding_settings`) and storage (`r2_storage_settings`) mutations.
+    - Blocks branding (`branding_settings` & `/home/settings/branding/`), storage (`r2_storage_settings`), and accounting settings (`accounting_settings`) mutations.
+    - Blocks destructive accounting/treasury operations: fiscal period closing, fiscal year closing, COA account deletion/toggle, and vault settlement/deletion.
     - Blocks database backup creation (`backup_create_now`) and download (`backup_download`) across all HTTP methods.
-    - Enforces a 2 MB demo upload cap (`DEMO_MAX_UPLOAD_SIZE_MB`) and blocks executable/script/archive/database uploads.
+    - Enforces a 2 MB demo upload cap (`DEMO_MAX_UPLOAD_SIZE_MB`) and blocks executable/script/archive/database/markup uploads (including `.php`, `.phtml`, `.svg`, `.svgz`, `.html`, `.xhtml`, `.js`, `.zip`, `.sqlite3`, etc.).
   - Ordinary interactive ERP workflows (sales orders, visits, collections, purchases, inventory transfers, contacts) remain fully testable.
 - **How to test all 6 roles locally (isolated disposable SQLite):**
   ```bash
-  DJANGO_ENV=demo DEMO_MODE=1 DB_ENGINE=sqlite SQLITE_DB_PATH=/tmp/test_demo.sqlite3 python manage.py reset_live_demo
+  DJANGO_ENV=demo DEMO_MODE=1 DB_ENGINE=sqlite SQLITE_DB_PATH=/tmp/test_demo.sqlite3 DEMO_PASSWORD='<choose-local-password>' python manage.py reset_live_demo
   DJANGO_ENV=demo DEMO_MODE=1 DB_ENGINE=sqlite SQLITE_DB_PATH=/tmp/test_demo.sqlite3 python manage.py runserver
   ```

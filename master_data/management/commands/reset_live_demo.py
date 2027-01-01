@@ -23,10 +23,120 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+from typing import Optional
 
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import connections
+
+
+_PROTECTED_PATH_MARKERS = ('projecting', 'wea_local', '$wea', 'prod')
+_ALLOWED_DEMO_DIR_NAMES = frozenset({'demo_data', 'demo_workspace'})
+_ALLOWED_SQLITE_SUFFIXES = frozenset({'.sqlite3', '.sqlite'})
+
+
+def _strip_unquoted_inline_comment(value: str) -> str:
+    """Strip inline `# ...` comments outside quotes without executing shell syntax."""
+    if not value:
+        return ''
+    if value[0] in ('"', "'"):
+        quote = value[0]
+        closing = value.find(quote, 1)
+        if closing != -1:
+            return value[1:closing]
+        return value[1:]
+    hash_idx = value.find('#')
+    if hash_idx != -1:
+        value = value[:hash_idx]
+    return value.strip()
+
+
+def read_dotenv_key_safely(env_path: Path, target_key: str) -> str:
+    """
+    Safely parse a single key from a `.env` file without executing shell commands.
+    Supports optional `export ` prefix, surrounding whitespace, single/double quotes,
+    comment lines, inline comments outside quotes, and empty values.
+    """
+    if not env_path or not env_path.is_file():
+        return ''
+    try:
+        content = env_path.read_text(encoding='utf-8')
+    except OSError:
+        return ''
+
+    found = ''
+    for raw_line in content.splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith('#'):
+            continue
+        if line.startswith('export '):
+            line = line[len('export '):].strip()
+        if '=' not in line:
+            continue
+        key, raw_val = line.split('=', 1)
+        if key.strip() != target_key:
+            continue
+        found = _strip_unquoted_inline_comment(raw_val.strip()).strip()
+    return found
+
+
+def resolve_demo_password(cli_value: Optional[str] = None, env_file: Optional[Path] = None) -> str:
+    """
+    Resolve the live-demo account password safely without any published default fallback:
+    1. Explicit `--demo-password` CLI argument (when non-empty).
+    2. Explicitly exported `DEMO_PASSWORD` environment variable (when non-empty).
+    3. `DEMO_PASSWORD` configured in the deployment `.env` file (parsed safely, never sourced).
+    4. Fail clearly via `CommandError` without printing any credential value.
+    """
+    cli_clean = (cli_value or '').strip()
+    if cli_clean:
+        return cli_clean
+
+    env_clean = (os.environ.get('DEMO_PASSWORD') or '').strip()
+    if env_clean:
+        return env_clean
+
+    dotenv_path = env_file if env_file is not None else (Path(settings.BASE_DIR) / '.env')
+    file_clean = read_dotenv_key_safely(dotenv_path, 'DEMO_PASSWORD')
+    if file_clean:
+        return file_clean
+
+    raise CommandError(
+        "BLOCKED: DEMO_PASSWORD is not configured. Export DEMO_PASSWORD, set DEMO_PASSWORD in .env, "
+        "or pass --demo-password explicitly. Refusing to fall back to any published default password."
+    )
+
+
+def _is_within_dir(target: Path, parent: Path) -> bool:
+    try:
+        target.relative_to(parent)
+        return True
+    except ValueError:
+        return False
+
+
+def _is_allowed_demo_sqlite_path(resolved_path: Path) -> bool:
+    """Confirm the resolved SQLite path lives inside an approved demo or disposable temp directory."""
+    base_dir = Path(settings.BASE_DIR).resolve()
+    # Explicitly forbid targeting the project's root default db.sqlite3
+    if resolved_path.parent == base_dir:
+        return False
+
+    allowed_roots = [
+        (base_dir / 'demo_data').resolve(),
+        (base_dir / 'demo_workspace').resolve(),
+        Path(tempfile.gettempdir()).resolve(),
+    ]
+    if os.name == 'posix':
+        allowed_roots.append(Path('/tmp').resolve())
+
+    for root in allowed_roots:
+        if _is_within_dir(resolved_path, root):
+            return True
+
+    # Also allow an external dedicated `demo_data` / `demo_workspace` directory when explicitly named
+    parent_parts_lower = {part.lower() for part in resolved_path.parent.parts}
+    return bool(parent_parts_lower & _ALLOWED_DEMO_DIR_NAMES)
 
 
 class Command(BaseCommand):
@@ -41,8 +151,8 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             '--demo-password',
-            default='Demo@2026!',
-            help='Password for the 12 synthetic @demo.local accounts.',
+            default='',
+            help='Password for the 12 synthetic @demo.local accounts (falls back to DEMO_PASSWORD env or .env).',
         )
         parser.add_argument(
             '--wsgi-file',
@@ -68,28 +178,56 @@ class Command(BaseCommand):
                 f"BLOCKED: reset_live_demo only supports SQLite demo databases (active engine: {engine!r})."
             )
 
-        raw_name = str(db_cfg.get('NAME', '') or '')
-        low = raw_name.lower()
+        raw_name = str(db_cfg.get('NAME', '') or '').strip()
+        raw_norm = raw_name.replace('\\', '/').lower()
         if (
             not raw_name
             or raw_name == ':memory:'
-            or 'mode=memory' in low
-            or 'memorydb' in low
-            or low.startswith('file:')
+            or 'mode=memory' in raw_norm
+            or 'memorydb' in raw_norm
+            or raw_norm.startswith('file:')
         ):
             raise CommandError("BLOCKED: SQLITE_DB_PATH must point to a real demo .sqlite3 file path, not :memory:.")
 
-        for forbidden in ('projecting', 'wea_local', '$wea', 'prod'):
-            if forbidden in low:
-                raise CommandError(f"BLOCKED: Refusing to reset protected database path {raw_name!r}.")
+        # Explicitly reject path traversal segments (`..`) in the configured path
+        raw_segments = [seg for seg in raw_name.replace('\\', '/').split('/') if seg]
+        if '..' in raw_segments:
+            raise CommandError(
+                f"BLOCKED: Refusing SQLITE_DB_PATH containing path traversal ('..'): {raw_name!r}."
+            )
 
-        return Path(raw_name).resolve()
+        # Resolve canonically (follows symlinks and normalizes relative paths) BEFORE final safety decision
+        try:
+            resolved_path = Path(raw_name).resolve()
+        except OSError as exc:
+            raise CommandError(f"BLOCKED: Unable to resolve SQLITE_DB_PATH {raw_name!r}: {exc}") from exc
+
+        resolved_norm = resolved_path.as_posix().lower()
+
+        for forbidden in _PROTECTED_PATH_MARKERS:
+            if forbidden in raw_norm or forbidden in resolved_norm:
+                raise CommandError(
+                    f"BLOCKED: Refusing to reset protected database path {raw_name!r} (resolved: {resolved_path})."
+                )
+
+        if resolved_path.suffix.lower() not in _ALLOWED_SQLITE_SUFFIXES:
+            raise CommandError(
+                f"BLOCKED: Demo SQLite database path must end with .sqlite3 or .sqlite (got {resolved_path.name!r})."
+            )
+
+        if not _is_allowed_demo_sqlite_path(resolved_path):
+            raise CommandError(
+                f"BLOCKED: Resolved SQLITE_DB_PATH ({resolved_path}) is outside approved demo database directories "
+                "(expected demo_data/, demo_workspace/, or an isolated temp directory)."
+            )
+
+        return resolved_path
 
     def handle(self, *args, **options):
         live_db_path = self._assert_sqlite_demo_only()
+        demo_pw = resolve_demo_password(cli_value=options.get('demo_password'))
         live_media_dir = Path(settings.MEDIA_ROOT).resolve()
         mode_key = options['mode']
-        demo_pw = options['demo_password']
         wsgi_file = (options['wsgi_file'] or '').strip()
 
         live_db_path.parent.mkdir(parents=True, exist_ok=True)
@@ -128,13 +266,14 @@ class Command(BaseCommand):
                 raise CommandError(f"Staged migrate failed:\n{mig.stdout}\n{mig.stderr}")
 
             self.stdout.write("[3/5] Seeding 100% synthetic 90-day demo dataset + privacy sign-off ...")
+            seed_env = env.copy()
+            seed_env['DEMO_PASSWORD'] = demo_pw
             seed = subprocess.run(
                 [
                     sys.executable, manage_py, 'seed_demo_company',
                     '--mode', mode_key,
-                    '--demo-password', demo_pw,
                 ],
-                env=env,
+                env=seed_env,
                 capture_output=True,
                 text=True,
             )

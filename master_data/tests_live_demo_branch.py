@@ -333,15 +333,35 @@ class DemoSafetyMiddlewareTests(TestCase):
         self.assertEqual(bk_get.status_code, 200)
         self.assertContains(bk_get, 'حماية النسخة التجريبية')
 
-        # 8. Oversized (>2MB) and dangerous-extension uploads blocked
-        bad_ext = SimpleUploadedFile('shell.php', b'<?php echo 1; ?>', content_type='application/x-php')
-        self.assertEqual(
-            self.client.post(
-                reverse('erp_attachment_upload', args=['contact', self.customer.pk]),
-                {'files': bad_ext},
-            ).status_code,
-            403,
+        # 8. Oversized (>2MB) and dangerous-extension uploads blocked (incl. .svgz, .xhtml, .phtml)
+        for bad_name, content, ctype in (
+            ('shell.php', b'<?php echo 1; ?>', 'application/x-php'),
+            ('SHELL.PHTML', b'<?php echo 1; ?>', 'application/x-php'),
+            ('vector.svgz', b'<svg></svg>', 'image/svg+xml'),
+            ('VECTOR.SVGZ', b'<svg></svg>', 'image/svg+xml'),
+            ('page.xhtml', b'<html></html>', 'application/xhtml+xml'),
+        ):
+            bad_ext = SimpleUploadedFile(bad_name, content, content_type=ctype)
+            self.assertEqual(
+                self.client.post(
+                    reverse('erp_attachment_upload', args=['contact', self.customer.pk]),
+                    {'files': bad_ext},
+                ).status_code,
+                403,
+                msg=f"Expected 403 for dangerous upload {bad_name}",
+            )
+        # Safe small PNG upload remains usable in DEMO_MODE=True
+        tiny_png = (
+            b'\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01'
+            b'\x08\x02\x00\x00\x00\x90wS\xde\x00\x00\x00\x0cIDATx\x9cc\xf8\xcf\xc0'
+            b'\x00\x00\x03\x01\x01\x00\x18\xdd\x8d\xb0\x00\x00\x00\x00IEND\xaeB`\x82'
         )
+        ok_png = SimpleUploadedFile('safe_receipt.png', tiny_png, content_type='image/png')
+        ok_resp = self.client.post(
+            reverse('erp_attachment_upload', args=['contact', self.customer.pk]),
+            {'files': ok_png},
+        )
+        self.assertIn(ok_resp.status_code, (200, 201, 302))
         with override_settings(DEMO_MAX_UPLOAD_SIZE_MB=1):
             big_pdf = SimpleUploadedFile('huge.pdf', b'%PDF-1.4' + (b'0' * (1024 * 1024 + 512)), content_type='application/pdf')
             self.assertEqual(
@@ -354,6 +374,143 @@ class DemoSafetyMiddlewareTests(TestCase):
 
         # Verify DEMO_SAFETY_BLOCKED audit entries recorded
         self.assertTrue(SecurityAuditLog.objects.filter(action_type='DEMO_SAFETY_BLOCKED').exists())
+
+    @override_settings(DEMO_MODE=True)
+    def test_demo_safety_middleware_blocks_accounting_fiscal_vault_and_user_settings_mutations(self):
+        """REL-P2-01: Privileged accounting, fiscal closing, vault, and user-settings mutations blocked even for superuser."""
+        from accounting.models import Account, AccountingSettings, FiscalPeriod, FiscalYear
+        from accounting.posting_service import FiscalPeriodService
+
+        AccountingSeedService.ensure_chart_of_accounts(force=True)
+        today = timezone.localdate()
+        fy = FiscalPeriodService.ensure_fiscal_year(today.year)
+        fp = FiscalPeriod.objects.filter(fiscal_year=fy, status='open').first()
+        self.assertIsNotNone(fp)
+
+        custom_acc = Account.objects.create(
+            code='9991',
+            name='حساب تجريبي قابل للحذف',
+            account_type='expense',
+            normal_balance='debit',
+            is_system=False,
+            is_active=True,
+        )
+        empty_vault = Vault.objects.create(
+            name='خزنة فارغة تجريبية',
+            vault_type='cash',
+            current_balance=Decimal('0.00'),
+            is_active=True,
+        )
+        acc_cfg = AccountingSettings.get_settings()
+        orig_auto_post = acc_cfg.auto_post_operational_entries
+
+        self.client.force_login(self.admin)
+
+        # 1. Fiscal period close blocked (POST & PATCH)
+        self.assertEqual(self.client.post(reverse('accounting_period_close', args=[fp.pk])).status_code, 403)
+        self.assertEqual(self.client.patch(reverse('accounting_period_close', args=[fp.pk])).status_code, 403)
+        fp.refresh_from_db()
+        self.assertEqual(fp.status, 'open')
+
+        # 2. Fiscal year close blocked
+        self.assertEqual(self.client.post(reverse('accounting_fiscal_year_close', args=[fy.pk])).status_code, 403)
+        fy.refresh_from_db()
+        self.assertFalse(fy.is_closed)
+
+        # 3. COA account deletion & toggle blocked
+        self.assertEqual(self.client.post(reverse('accounting_account_delete', args=[custom_acc.pk])).status_code, 403)
+        self.assertEqual(self.client.delete(reverse('accounting_account_delete', args=[custom_acc.pk])).status_code, 403)
+        self.assertTrue(Account.objects.filter(pk=custom_acc.pk).exists())
+        self.assertEqual(self.client.post(reverse('accounting_account_toggle', args=[custom_acc.pk])).status_code, 403)
+        custom_acc.refresh_from_db()
+        self.assertTrue(custom_acc.is_active)
+
+        # 4. Accounting settings mutation blocked (GET remains viewable)
+        self.assertEqual(self.client.get(reverse('accounting_settings')).status_code, 200)
+        self.assertEqual(self.client.post(reverse('accounting_settings'), {}).status_code, 403)
+        acc_cfg.refresh_from_db()
+        self.assertEqual(acc_cfg.auto_post_operational_entries, orig_auto_post)
+
+        # 5. User location-bypass toggle blocked on canonical AND root-alias URLs
+        self.assertEqual(
+            self.client.post(reverse('user_toggle_bypass_location', args=[self.demo_rep.pk])).status_code,
+            403,
+        )
+        self.assertEqual(
+            self.client.post(reverse('user_toggle_bypass_location_root_alias', args=[self.demo_rep.pk])).status_code,
+            403,
+        )
+
+        # 6. Users settings mutation blocked (GET remains viewable)
+        self.assertEqual(self.client.get(reverse('users_settings')).status_code, 200)
+        self.assertEqual(
+            self.client.post(reverse('users_settings'), {'action': 'save_settings'}).status_code,
+            403,
+        )
+
+        # 7. Vault settle & vault delete blocked, balances & rows unchanged
+        orig_balance = self.vault.current_balance
+        self.assertEqual(
+            self.client.post(reverse('vault_settle', args=[self.vault.pk]), {'reason': 'sabotage'}).status_code,
+            403,
+        )
+        self.vault.refresh_from_db()
+        self.assertEqual(self.vault.current_balance, orig_balance)
+
+        self.assertEqual(self.client.post(reverse('vault_delete', args=[empty_vault.pk])).status_code, 403)
+        self.assertTrue(Vault.objects.filter(pk=empty_vault.pk).exists())
+
+    @override_settings(DEMO_MODE=False)
+    def test_newly_guarded_accounting_and_vault_routes_work_normally_when_demo_mode_false(self):
+        from accounting.models import Account, FiscalPeriod
+        from accounting.posting_service import FiscalPeriodService
+
+        AccountingSeedService.ensure_chart_of_accounts(force=True)
+        fy = FiscalPeriodService.ensure_fiscal_year(timezone.localdate().year)
+        fp = FiscalPeriod.objects.filter(fiscal_year=fy, status='open').first()
+        custom_acc = Account.objects.create(
+            code='9992',
+            name='حساب عادي قابل للحذف',
+            account_type='expense',
+            normal_balance='debit',
+            is_system=False,
+            is_active=True,
+        )
+        empty_vault = Vault.objects.create(
+            name='خزنة فارغة قابلة للحذف',
+            vault_type='cash',
+            current_balance=Decimal('0.00'),
+            is_active=True,
+        )
+
+        self.client.force_login(self.admin)
+
+        res_fp = self.client.post(reverse('accounting_period_close', args=[fp.pk]))
+        self.assertEqual(res_fp.status_code, 302)
+        fp.refresh_from_db()
+        self.assertEqual(fp.status, 'closed')
+
+        res_acc = self.client.post(reverse('accounting_account_delete', args=[custom_acc.pk]))
+        self.assertEqual(res_acc.status_code, 302)
+        self.assertFalse(Account.objects.filter(pk=custom_acc.pk).exists())
+
+        res_v = self.client.post(reverse('vault_delete', args=[empty_vault.pk]))
+        self.assertEqual(res_v.status_code, 302)
+        self.assertFalse(Vault.objects.filter(pk=empty_vault.pk).exists())
+
+    def test_backup_settings_empty_row_colspan_matches_visible_columns(self):
+        """REL-P3-03 (C): Empty-state table row colspan matches visible columns in demo vs non-demo mode."""
+        self.client.force_login(self.admin)
+        with tempfile.TemporaryDirectory(prefix='erp_bk_empty_') as tmp_bk:
+            with override_settings(DB_BACKUP_DIR=Path(tmp_bk), DEMO_MODE=True):
+                resp_demo = self.client.get(reverse('backups_settings'))
+                self.assertEqual(resp_demo.status_code, 200)
+                self.assertIn('colspan="6"', resp_demo.content.decode('utf-8'))
+
+            with override_settings(DB_BACKUP_DIR=Path(tmp_bk), DEMO_MODE=False):
+                resp_prod = self.client.get(reverse('backups_settings'))
+                self.assertEqual(resp_prod.status_code, 200)
+                self.assertIn('colspan="7"', resp_prod.content.decode('utf-8'))
 
     @override_settings(DEMO_MODE=True)
     def test_demo_mode_preserves_interactive_sales_visits_and_collections(self):
@@ -450,6 +607,205 @@ class ResetLiveDemoCommandTests(TestCase):
                     call_command('reset_live_demo')
                 self.assertIn('protected', str(ctx.exception).lower())
 
+    def test_reset_live_demo_path_validation_blocks_relative_prod_cwd_traversal_symlink_and_unapproved_dirs(self):
+        """REL-P2-02: Canonical path resolution blocks relative CWD prod paths, `..` traversal, symlinks, and non-demo dirs."""
+        from master_data.management.commands.reset_live_demo import Command as ResetCmd
+
+        with tempfile.TemporaryDirectory(prefix='erp_path_guard_') as tmp_dir:
+            tmp_path = Path(tmp_dir)
+            prod_cwd = tmp_path / 'prod_customer'
+            prod_cwd.mkdir()
+
+            # 1. Relative path launched inside a protected `prod_customer/` CWD MUST fail before any file creation
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(str(prod_cwd))
+                with override_settings(
+                    DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': 'demo.sqlite3'}},
+                    DJANGO_ENV='demo',
+                    IS_PRODUCTION=False,
+                ):
+                    with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
+                        with self.assertRaises(CommandError) as ctx:
+                            call_command('reset_live_demo', demo_password='TestPassword#2027')
+                        self.assertIn('protected', str(ctx.exception).lower())
+                self.assertFalse((prod_cwd / 'demo.sqlite3').exists())
+            finally:
+                os.chdir(old_cwd)
+
+            # 2. Path traversal (`..`) MUST be rejected explicitly
+            with override_settings(
+                DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': '../demo_data/demo.sqlite3'}},
+                DJANGO_ENV='demo',
+                IS_PRODUCTION=False,
+            ):
+                with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
+                    with self.assertRaises(CommandError) as ctx:
+                        ResetCmd()._assert_sqlite_demo_only()
+                    self.assertIn('traversal', str(ctx.exception).lower())
+
+            # 3. Root project `BASE_DIR/db.sqlite3` outside approved demo dirs MUST be rejected
+            root_db = Path(settings.BASE_DIR) / 'db.sqlite3'
+            with override_settings(
+                DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(root_db)}},
+                DJANGO_ENV='demo',
+                IS_PRODUCTION=False,
+            ):
+                with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
+                    with self.assertRaises(CommandError) as ctx:
+                        ResetCmd()._assert_sqlite_demo_only()
+                    self.assertIn('outside approved', str(ctx.exception).lower())
+
+            # 4. Valid isolated demo path under temp dir MUST succeed validation
+            valid_demo = tmp_path / 'valid_demo.sqlite3'
+            with override_settings(
+                DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(valid_demo)}},
+                DJANGO_ENV='demo',
+                IS_PRODUCTION=False,
+            ):
+                with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
+                    self.assertEqual(ResetCmd()._assert_sqlite_demo_only(), valid_demo.resolve())
+
+            # 5. Symlink pointing into a protected directory MUST be rejected after canonical resolution
+            link_path = tmp_path / 'innocent_demo.sqlite3'
+            target_in_prod = prod_cwd / 'real.sqlite3'
+            target_in_prod.write_bytes(b'')
+            try:
+                os.symlink(str(target_in_prod), str(link_path))
+            except (OSError, NotImplementedError):
+                pass  # Windows without developer-mode symlink privileges skips safely
+            else:
+                with override_settings(
+                    DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(link_path)}},
+                    DJANGO_ENV='demo',
+                    IS_PRODUCTION=False,
+                ):
+                    with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
+                        with self.assertRaises(CommandError) as ctx:
+                            ResetCmd()._assert_sqlite_demo_only()
+                        self.assertIn('protected', str(ctx.exception).lower())
+
+    def test_demo_password_resolution_priority_safe_dotenv_and_fail_closed(self):
+        """REL-P2-03: Exported env > safe .env > fail closed (never falls back to published default)."""
+        from master_data.management.commands.reset_live_demo import read_dotenv_key_safely, resolve_demo_password
+
+        with tempfile.TemporaryDirectory(prefix='erp_demo_pw_') as tmp_dir:
+            env_file = Path(tmp_dir) / '.env'
+            env_file.write_text(
+                '# comment line\n'
+                'OTHER_KEY=foo\n'
+                'export DEMO_PASSWORD="DotEnvSecret#2027" # inline comment\n',
+                encoding='utf-8',
+            )
+
+            # 1. `.env` value respected when no exported DEMO_PASSWORD exists
+            clean_env = {k: v for k, v in os.environ.items() if k != 'DEMO_PASSWORD'}
+            with mock.patch.dict(os.environ, clean_env, clear=True):
+                self.assertEqual(resolve_demo_password(cli_value='', env_file=env_file), 'DotEnvSecret#2027')
+
+            # 2. Exported environment variable takes precedence over `.env`
+            with mock.patch.dict(os.environ, {**clean_env, 'DEMO_PASSWORD': 'ExportedSecret#2027'}, clear=True):
+                self.assertEqual(resolve_demo_password(cli_value='', env_file=env_file), 'ExportedSecret#2027')
+
+            # 3. Missing password fails safely (never falls back to Demo@2026!)
+            empty_env_file = Path(tmp_dir) / '.env.empty'
+            empty_env_file.write_text('DEMO_PASSWORD=\n', encoding='utf-8')
+            with mock.patch.dict(os.environ, clean_env, clear=True):
+                with self.assertRaises(CommandError) as ctx:
+                    resolve_demo_password(cli_value='', env_file=empty_env_file)
+                self.assertIn('DEMO_PASSWORD', str(ctx.exception))
+                self.assertNotIn('Demo@2026!', str(ctx.exception))
+
+            # 4. Safe parser never executes shell metacharacters
+            marker = Path(tmp_dir) / 'should_not_exist'
+            shell_env = Path(tmp_dir) / '.env.shell'
+            shell_env.write_text(f"DEMO_PASSWORD='$(touch {marker})'\n", encoding='utf-8')
+            parsed = read_dotenv_key_safely(shell_env, 'DEMO_PASSWORD')
+            self.assertEqual(parsed, f'$(touch {marker})')
+            self.assertFalse(marker.exists())
+
+            # 5. pa_reset_demo.sh never hardcodes Demo@2026! and never sources .env
+            pa_reset_txt = (Path(settings.BASE_DIR) / 'scripts' / 'pa_reset_demo.sh').read_text(encoding='utf-8')
+            self.assertNotIn('Demo@2026!', pa_reset_txt)
+            self.assertNotIn('source .env', pa_reset_txt)
+            self.assertNotIn('source "${APP_DIR}/.env"', pa_reset_txt)
+
+    def test_trial_balance_error_reporting_includes_real_closing_debit_credit_figures(self):
+        """REL-P3-03 (B): Unbalanced Trial Balance diagnostic uses real closing totals, never None."""
+        from master_data.management.commands.seed_demo_company import Command as SeedCmd
+
+        fake_tb = {
+            'is_balanced': False,
+            'totals': {
+                'open_dr': Decimal('0.00'),
+                'open_cr': Decimal('0.00'),
+                'mov_dr': Decimal('1500.00'),
+                'mov_cr': Decimal('1400.00'),
+                'close_dr': Decimal('1500.00'),
+                'close_cr': Decimal('1400.00'),
+            },
+        }
+        with mock.patch(
+            'accounting.reporting_service.FinancialReportingService.get_trial_balance',
+            return_value=fake_tb,
+        ), mock.patch(
+            'accounting.reporting_service.FinancialReportingService.get_subledger_reconciliation',
+            return_value=[],
+        ):
+            issues = SeedCmd()._run_quality_and_reconciliation_checks()
+        tb_issues = [i for i in issues if i.startswith('[TRIAL_BALANCE]')]
+        self.assertEqual(len(tb_issues), 1)
+        self.assertIn('1500.00', tb_issues[0])
+        self.assertIn('1400.00', tb_issues[0])
+        self.assertNotIn('None', tb_issues[0])
+
+    def test_logging_disables_rotating_file_handler_in_demo_and_production_and_keeps_xff_failsafe(self):
+        """REL-P3-01 & REL-P3-02: No RotatingFileHandler in demo/production; TRUST_X_FORWARDED_FOR defaults False in demo."""
+        import json as _json
+        import subprocess as _sp
+        import sys as _sys
+
+        probe = (
+            "import json, os, django; os.environ['DJANGO_SETTINGS_MODULE']='config.settings'; "
+            "from django.conf import settings; "
+            "print(json.dumps({'handlers': sorted(settings.LOGGING['handlers'].keys()), "
+            "'xff': settings.TRUST_X_FORWARDED_FOR}))"
+        )
+        base_env = os.environ.copy()
+        for k in ('TRUST_X_FORWARDED_FOR', 'DJANGO_ENV', 'DEMO_MODE', 'DB_ENGINE', 'SQLITE_DB_PATH', 'ALLOWED_HOSTS', 'DJANGO_SECRET_KEY'):
+            base_env.pop(k, None)
+
+        # 1. Demo mode: console-only (no RotatingFileHandler), TRUST_X_FORWARDED_FOR=False
+        env_demo = {**base_env, 'DJANGO_ENV': 'demo', 'DB_ENGINE': 'sqlite', 'SQLITE_DB_PATH': ':memory:'}
+        r_demo = _sp.run([_sys.executable, '-c', probe], cwd=str(settings.BASE_DIR), env=env_demo, capture_output=True, text=True, check=True)
+        d_demo = _json.loads(r_demo.stdout.strip().splitlines()[-1])
+        self.assertIn('console', d_demo['handlers'])
+        self.assertNotIn('file', d_demo['handlers'])
+        self.assertFalse(d_demo['xff'])
+
+        # 2. Local mode: RotatingFileHandler preserved alongside console
+        env_local = {**base_env, 'DJANGO_ENV': 'local', 'DB_ENGINE': 'sqlite', 'SQLITE_DB_PATH': ':memory:', 'ALLOW_LOCAL_MEDIA_DEV': '1'}
+        r_local = _sp.run([_sys.executable, '-c', probe], cwd=str(settings.BASE_DIR), env=env_local, capture_output=True, text=True, check=True)
+        d_local = _json.loads(r_local.stdout.strip().splitlines()[-1])
+        self.assertIn('console', d_local['handlers'])
+        self.assertIn('file', d_local['handlers'])
+
+        # 3. Production mode: console-only (no RotatingFileHandler)
+        env_prod = {
+            **base_env,
+            'DJANGO_ENV': 'production',
+            'DB_ENGINE': 'mysql',
+            'DB_NAME': 'erp_ci_check',
+            'DB_USER': 'erp_ci_check',
+            'ALLOWED_HOSTS': 'erp.example.com',
+            'DJANGO_SECRET_KEY': 'ephemeral-test-key-for-logging-handler-check',
+            'MEDIA_STORAGE_MODE': 'local_protected',
+        }
+        r_prod = _sp.run([_sys.executable, '-c', probe], cwd=str(settings.BASE_DIR), env=env_prod, capture_output=True, text=True, check=True)
+        d_prod = _json.loads(r_prod.stdout.strip().splitlines()[-1])
+        self.assertIn('console', d_prod['handlers'])
+        self.assertNotIn('file', d_prod['handlers'])
+
     def test_reset_live_demo_end_to_end_atomic_rebuild_on_isolated_temp_sqlite(self):
         with tempfile.TemporaryDirectory(prefix='erp_live_demo_reset_test_') as tmp_dir:
             tmp_path = Path(tmp_dir)
@@ -469,6 +825,7 @@ class ResetLiveDemoCommandTests(TestCase):
                 'NAME': str(target_db),
                 'OPTIONS': {'timeout': 20},
             }
+            rotated_pw = 'RotatedDemoSecret#2027!'
             out = io.StringIO()
             with override_settings(
                 DATABASES={'default': isolated_db},
@@ -477,8 +834,8 @@ class ResetLiveDemoCommandTests(TestCase):
                 IS_PRODUCTION=False,
                 DEMO_MODE=True,
             ):
-                with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
-                    # Run reset twice to verify repeatability: fresh -> seed -> verify -> reset -> seed -> verify
+                with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo', 'DEMO_PASSWORD': rotated_pw}):
+                    # Run reset twice to verify repeatability & rotated password persistence without output leakage
                     call_command(
                         'reset_live_demo',
                         '--mode', 'general',
@@ -494,15 +851,23 @@ class ResetLiveDemoCommandTests(TestCase):
 
             output = out.getvalue()
             self.assertIn('Live SQLite Demo reset COMPLETE', output)
+            # REL-P2-03: Password MUST NEVER be written to command output
+            self.assertNotIn(rotated_pw, output)
             self.assertTrue(target_db.is_file())
             self.assertGreater(target_db.stat().st_size, 100_000)
             self.assertFalse(stale_file.exists())
             self.assertGreater(wsgi_stub.stat().st_mtime, old_mtime)
 
-            # Inspect seeded SQLite database invariants directly
+            # Inspect seeded SQLite database invariants directly (including rotated password hash)
+            from django.contrib.auth.hashers import check_password
             con = sqlite3.connect(str(target_db))
             try:
                 self.assertEqual(con.execute('PRAGMA integrity_check;').fetchone()[0], 'ok')
+                admin_hash = con.execute(
+                    "SELECT password FROM accounts_user WHERE username = 'admin@demo.local';"
+                ).fetchone()[0]
+                self.assertTrue(check_password(rotated_pw, admin_hash))
+                self.assertFalse(check_password('Demo@2026!', admin_hash))
                 self.assertEqual(
                     con.execute("SELECT COUNT(*) FROM accounts_user WHERE email LIKE '%@demo.local';").fetchone()[0],
                     12,

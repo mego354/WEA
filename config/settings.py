@@ -435,8 +435,8 @@ _log_handlers = {
 }
 _root_handlers = ['console']
 # RotatingFileHandler is not multiprocess-safe under multi-worker WSGI (uWSGI/Gunicorn).
-# In production, log to stderr/console so PythonAnywhere/uWSGI captures and rotates safely.
-if _file_log_enabled and not IS_PRODUCTION:
+# In production and public demo (PythonAnywhere uWSGI), log to stderr/console only.
+if _file_log_enabled and not (IS_PRODUCTION or IS_DEMO):
     _log_handlers['file'] = {
         'class': 'logging.handlers.RotatingFileHandler',
         'filename': str(LOG_DIR / 'django.log'),

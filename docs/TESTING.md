@@ -43,6 +43,7 @@ python manage.py test --verbosity=1
 | `master_data.tests_phase2_batch0` | Visit template option normalization & safe rendering, branded RTL `500.html`, global template title-block XSS/leak scan, GL `ALL` DataScope enforcement, HR report payroll gating, storage status distinction, `CurrentRequestMiddleware` IP/UA capture |
 | `master_data.tests_phase2_batch1` | 7 canonical roles (`warehouse_keeper`, `hr_specialist`) least-privilege & non-destructive upgrade, live payroll totals & clean column labels, centralized Arabic dot-decimal / `dd/mm/yyyy` formatting, PO/Return piece counts, Remaining-first collections, FEFO return reconciliation, print CSS |
 | `master_data.tests_phase2_batch2` | Per-line Sales/Purchase VAT UI & `0..100` validation, independent fiscal `INV-YYYY-00001` & `CN-YYYY-00001` numbering + PDF legal data + PNG logo, `/settings/backups/` Web UI, explicit-role-only backup download & path-traversal protection, `BackupRunLog` & `system.backup_failed` notification |
+| `master_data.tests_live_demo_branch` | Live demo landing page & 6-role quick login, `DemoSafetyMiddleware` Tier 1 write guardrails (admin, users, roles, branding, storage, accounting/fiscal closing, vaults, backups, upload extensions/caps), canonical `reset_live_demo` path guards, `DEMO_PASSWORD` env/`.env` resolution, logging handler config, and atomic end-to-end demo reset |
 | `static/js/tests/*.mjs` | Node.js test runner covering camera capture, multi-select filter, and GPS attendance preview (15 tests) |
 
 ---

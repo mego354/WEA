@@ -50,16 +50,16 @@ python -m http.server 8080 --directory marketing/landing-page
 ```
 Deploy `marketing/landing-page/` directly to Cloudflare Pages, Netlify, or any Nginx static server (zero build step, zero Django dependency).
 
-### 4. Launch an Isolated Local Demo Environment (100% Synthetic Data)
+### 4. Launch an Isolated Local Demo Environment (Local Development Only — 100% Synthetic Data)
 Runs strictly on an isolated SQLite database and media folder under `demo_workspace/` (`0` real data, `0` FCM devices):
 ```powershell
-# Windows PowerShell (General Trading — default)
-powershell -ExecutionPolicy Bypass -File scripts/run_local_demo.ps1 -Mode general -Reset
+# Windows PowerShell (General Trading — local development only)
+powershell -ExecutionPolicy Bypass -File scripts/run_local_demo.ps1 -Mode general -DemoPassword "<your-local-demo-password>" -Reset
 
 # Pharma / Medical Supplies mode
-powershell -ExecutionPolicy Bypass -File scripts/run_local_demo.ps1 -Mode pharma -Reset
+powershell -ExecutionPolicy Bypass -File scripts/run_local_demo.ps1 -Mode pharma -DemoPassword "<your-local-demo-password>" -Reset
 ```
-Open **`http://127.0.0.1:8010/`** (default password for all accounts: **`Demo@2026!`**):
+Open **`http://127.0.0.1:8010/`** and sign in with the `DEMO_PASSWORD` you configured above (or use the 1-click demo role launcher when `DEMO_MODE=1`; public hosted demos never publish credentials):
 
 | Role | Demo Account | Scope |
 |---|---|---|

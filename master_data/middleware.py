@@ -65,9 +65,19 @@ _DEMO_BLOCKED_MUTATION_URL_NAMES = frozenset({
     'user_reset_password_root_alias',
     'user_toggle_status',
     'user_toggle_status_root_alias',
+    'user_toggle_bypass_location',
+    'user_toggle_bypass_location_root_alias',
+    'users_settings',
     'role_delete',
     'branding_settings',
     'r2_storage_settings',
+    'accounting_period_close',
+    'accounting_fiscal_year_close',
+    'accounting_account_delete',
+    'accounting_account_toggle',
+    'accounting_settings',
+    'vault_settle',
+    'vault_delete',
 })
 
 _DEMO_PROTECTED_USER_EDIT_URL_NAMES = frozenset({
@@ -91,7 +101,8 @@ _CANONICAL_ROLE_NAMES = frozenset({
 
 _DEMO_FORBIDDEN_UPLOAD_EXTENSIONS = frozenset({
     '.exe', '.dll', '.msi', '.sh', '.bash', '.bat', '.cmd', '.ps1', '.vbs',
-    '.php', '.py', '.rb', '.pl', '.js', '.mjs', '.cjs', '.html', '.htm', '.svg',
+    '.php', '.phtml', '.py', '.rb', '.pl', '.js', '.mjs', '.cjs',
+    '.html', '.htm', '.xhtml', '.svg', '.svgz',
     '.zip', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz',
     '.sqlite', '.sqlite3', '.sql', '.db', '.mdb',
 })

@@ -130,7 +130,7 @@
                     </tr>
                     {% empty %}
                     <tr>
-                        <td colspan="{% if can_download %}7{% else %}6{% endif %}" class="py-8 text-center text-slate-400">
+                        <td colspan="{% if can_download and not demo_mode %}7{% else %}6{% endif %}" class="py-8 text-center text-slate-400">
                             لا توجد ملفات نسخ احتياطي محفوظة في المجلد المحلي حالياً.
                         </td>
                     </tr>

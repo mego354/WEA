@@ -118,8 +118,8 @@ class Command(BaseCommand):
         )
         parser.add_argument(
             '--demo-password',
-            default='Demo@2026!',
-            help='Demo-only password applied to all 12 fictional demo accounts.',
+            default='',
+            help='Demo-only password applied to all 12 fictional demo accounts (falls back to DEMO_PASSWORD env).',
         )
         parser.add_argument(
             '--verify-only',
@@ -221,8 +221,11 @@ class Command(BaseCommand):
         today_d = timezone.localdate()
         tb = FinancialReportingService.get_trial_balance(today_d - timedelta(days=365), today_d + timedelta(days=30))
         if not tb.get('is_balanced'):
+            tb_totals = tb.get('totals') or {}
             issues.append(
-                f"[TRIAL_BALANCE] Unbalanced Trial Balance: DR={tb.get('total_debit')} CR={tb.get('total_credit')}."
+                f"[TRIAL_BALANCE] Unbalanced Trial Balance: "
+                f"Close DR={tb_totals.get('close_dr')} Close CR={tb_totals.get('close_cr')} "
+                f"(Mov DR={tb_totals.get('mov_dr')} Mov CR={tb_totals.get('mov_cr')})."
             )
         rec_rows = FinancialReportingService.get_subledger_reconciliation()
         for row in rec_rows:
@@ -255,7 +258,14 @@ class Command(BaseCommand):
 
         mode_key = options['mode']
         mode_cfg = DEMO_MODES[mode_key]
-        demo_password = (options['demo_password'] or 'Demo@2026!').strip()
+        demo_password = (options.get('demo_password') or os.environ.get('DEMO_PASSWORD') or '').strip()
+        if not demo_password:
+            if getattr(settings, 'DEMO_MODE', False):
+                raise CommandError(
+                    "BLOCKED: DEMO_PASSWORD is required when seeding in DEMO_MODE=True. "
+                    "Set DEMO_PASSWORD or pass --demo-password."
+                )
+            demo_password = 'LocalTestDemo!2026'
 
         from contacts.models import Contact
         from master_data.models import CompanyProfile

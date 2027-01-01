@@ -31,15 +31,15 @@ Welcome to the official documentation for the standalone, white-labeled **ERP & 
 
 ---
 
-## Isolated Synthetic Demo Launcher
+## Isolated Synthetic Demo Launcher (Local Development Only)
 
-Launch a 100% synthetic, privacy-verified demo database (`demo_workspace/demo.sqlite3`, `0` FCM devices) on `http://127.0.0.1:8010/`:
+Launch a 100% synthetic, privacy-verified local demo database (`demo_workspace/demo.sqlite3`, `0` FCM devices) on `http://127.0.0.1:8010/`:
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File scripts/run_local_demo.ps1 -Mode general -Reset
+powershell -ExecutionPolicy Bypass -File scripts/run_local_demo.ps1 -Mode general -DemoPassword "<your-local-demo-password>" -Reset
 ```
 
-Default password for all demo accounts: **`Demo@2026!`**
+Configure `DEMO_PASSWORD` via `-DemoPassword` (local dev) or in `.env` / environment for hosted demo resets (see [`PYTHONANYWHERE_FREE_DEMO_DEPLOY.md`](PYTHONANYWHERE_FREE_DEMO_DEPLOY.md)); never publish live demo credentials.
 
 | Role | Account | Role | Account |
 |---|---|---|---|
