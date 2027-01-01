@@ -435,14 +435,15 @@ class ResetLiveDemoCommandTests(TestCase):
             self.assertIn('production', str(ctx.exception).lower())
 
     def test_reset_live_demo_blocks_in_memory_sqlite(self):
-        with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
-            with self.assertRaises(CommandError) as ctx:
-                call_command('reset_live_demo')
-            self.assertIn(':memory:', str(ctx.exception))
+        mem_db = {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}
+        with override_settings(DATABASES={'default': mem_db}, DJANGO_ENV='demo', IS_PRODUCTION=False):
+            with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
+                with self.assertRaises(CommandError) as ctx:
+                    call_command('reset_live_demo')
+                self.assertIn(':memory:', str(ctx.exception))
 
     def test_reset_live_demo_blocks_protected_path_names(self):
-        protected_db = dict(settings.DATABASES['default'])
-        protected_db['NAME'] = '/tmp/wea_local_backup.sqlite3'
+        protected_db = {'ENGINE': 'django.db.backends.sqlite3', 'NAME': '/tmp/wea_local_backup.sqlite3'}
         with override_settings(DATABASES={'default': protected_db}, DJANGO_ENV='demo', IS_PRODUCTION=False):
             with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
                 with self.assertRaises(CommandError) as ctx:
