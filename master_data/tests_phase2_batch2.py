@@ -404,10 +404,19 @@ class Batch2BackupManagementAndSecurityTests(TestCase):
                 self.assertEqual(self.client.get(reverse('backup_download', args=[sample.name])).status_code, 403)
 
                 # Superadmin WITH settings:backups/download downloads cleanly & writes SecurityAuditLog
+                from django.core.signals import request_finished
+                from django.db import close_old_connections
+
                 self.client.force_login(self.admin)
                 res_dl = self.client.get(reverse('backup_download', args=[sample.name]))
                 self.assertEqual(res_dl.status_code, 200)
-                res_dl.close()
+                # Close FileResponse without triggering close_old_connections inside TestCase's
+                # class-level atomic transaction (which aborts MySQL/MariaDB connections).
+                request_finished.disconnect(close_old_connections)
+                try:
+                    res_dl.close()
+                finally:
+                    request_finished.connect(close_old_connections)
                 self.assertTrue(
                     SecurityAuditLog.objects.filter(action_type='DB_BACKUP_DOWNLOADED', record_name=sample.name).exists()
                 )
