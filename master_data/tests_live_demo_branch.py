@@ -30,7 +30,7 @@ from django.conf import settings
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.core.management import call_command
 from django.core.management.base import CommandError
-from django.test import TestCase, override_settings
+from django.test import SimpleTestCase, TestCase, override_settings
 from django.urls import reverse
 from django.utils import timezone
 
@@ -512,6 +512,35 @@ class DemoSafetyMiddlewareTests(TestCase):
                 self.assertEqual(resp_prod.status_code, 200)
                 self.assertIn('colspan="7"', resp_prod.content.decode('utf-8'))
 
+    def test_trial_balance_error_reporting_includes_real_closing_debit_credit_figures(self):
+        """REL-P3-03 (B): Unbalanced Trial Balance diagnostic uses real closing totals, never None."""
+        from master_data.management.commands.seed_demo_company import Command as SeedCmd
+
+        fake_tb = {
+            'is_balanced': False,
+            'totals': {
+                'open_dr': Decimal('0.00'),
+                'open_cr': Decimal('0.00'),
+                'mov_dr': Decimal('1500.00'),
+                'mov_cr': Decimal('1400.00'),
+                'close_dr': Decimal('1500.00'),
+                'close_cr': Decimal('1400.00'),
+            },
+        }
+        with mock.patch(
+            'accounting.reporting_service.FinancialReportingService.get_trial_balance',
+            return_value=fake_tb,
+        ), mock.patch(
+            'accounting.reporting_service.FinancialReportingService.get_subledger_reconciliation',
+            return_value=[],
+        ):
+            issues = SeedCmd()._run_quality_and_reconciliation_checks()
+        tb_issues = [i for i in issues if i.startswith('[TRIAL_BALANCE]')]
+        self.assertEqual(len(tb_issues), 1)
+        self.assertIn('1500.00', tb_issues[0])
+        self.assertIn('1400.00', tb_issues[0])
+        self.assertNotIn('None', tb_issues[0])
+
     @override_settings(DEMO_MODE=True)
     def test_demo_mode_preserves_interactive_sales_visits_and_collections(self):
         """Visitors MUST still be able to run ordinary interactive ERP workflows in DEMO_MODE=True."""
@@ -583,7 +612,7 @@ class DemoSafetyMiddlewareTests(TestCase):
         self.assertFalse(Role.objects.filter(pk=deletable_role.pk).exists())
 
 
-class ResetLiveDemoCommandTests(TestCase):
+class ResetLiveDemoCommandTests(SimpleTestCase):
     @override_settings(DJANGO_ENV='production', IS_PRODUCTION=True)
     def test_reset_live_demo_blocks_production_env(self):
         with mock.patch.dict(os.environ, {'DJANGO_ENV': 'production'}):
@@ -593,7 +622,7 @@ class ResetLiveDemoCommandTests(TestCase):
 
     def test_reset_live_demo_blocks_in_memory_sqlite(self):
         mem_db = {'ENGINE': 'django.db.backends.sqlite3', 'NAME': ':memory:'}
-        with override_settings(DATABASES={'default': mem_db}, DJANGO_ENV='demo', IS_PRODUCTION=False):
+        with mock.patch.dict(settings.DATABASES, {'default': mem_db}), override_settings(DJANGO_ENV='demo', IS_PRODUCTION=False):
             with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
                 with self.assertRaises(CommandError) as ctx:
                     call_command('reset_live_demo')
@@ -601,7 +630,7 @@ class ResetLiveDemoCommandTests(TestCase):
 
     def test_reset_live_demo_blocks_protected_path_names(self):
         protected_db = {'ENGINE': 'django.db.backends.sqlite3', 'NAME': '/tmp/wea_local_backup.sqlite3'}
-        with override_settings(DATABASES={'default': protected_db}, DJANGO_ENV='demo', IS_PRODUCTION=False):
+        with mock.patch.dict(settings.DATABASES, {'default': protected_db}), override_settings(DJANGO_ENV='demo', IS_PRODUCTION=False):
             with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
                 with self.assertRaises(CommandError) as ctx:
                     call_command('reset_live_demo')
@@ -620,11 +649,10 @@ class ResetLiveDemoCommandTests(TestCase):
             old_cwd = os.getcwd()
             try:
                 os.chdir(str(prod_cwd))
-                with override_settings(
-                    DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': 'demo.sqlite3'}},
-                    DJANGO_ENV='demo',
-                    IS_PRODUCTION=False,
-                ):
+                with mock.patch.dict(
+                    settings.DATABASES,
+                    {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': 'demo.sqlite3'}},
+                ), override_settings(DJANGO_ENV='demo', IS_PRODUCTION=False):
                     with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
                         with self.assertRaises(CommandError) as ctx:
                             call_command('reset_live_demo', demo_password='TestPassword#2027')
@@ -634,11 +662,10 @@ class ResetLiveDemoCommandTests(TestCase):
                 os.chdir(old_cwd)
 
             # 2. Path traversal (`..`) MUST be rejected explicitly
-            with override_settings(
-                DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': '../demo_data/demo.sqlite3'}},
-                DJANGO_ENV='demo',
-                IS_PRODUCTION=False,
-            ):
+            with mock.patch.dict(
+                settings.DATABASES,
+                {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': '../demo_data/demo.sqlite3'}},
+            ), override_settings(DJANGO_ENV='demo', IS_PRODUCTION=False):
                 with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
                     with self.assertRaises(CommandError) as ctx:
                         ResetCmd()._assert_sqlite_demo_only()
@@ -646,11 +673,10 @@ class ResetLiveDemoCommandTests(TestCase):
 
             # 3. Root project `BASE_DIR/db.sqlite3` outside approved demo dirs MUST be rejected
             root_db = Path(settings.BASE_DIR) / 'db.sqlite3'
-            with override_settings(
-                DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(root_db)}},
-                DJANGO_ENV='demo',
-                IS_PRODUCTION=False,
-            ):
+            with mock.patch.dict(
+                settings.DATABASES,
+                {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(root_db)}},
+            ), override_settings(DJANGO_ENV='demo', IS_PRODUCTION=False):
                 with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
                     with self.assertRaises(CommandError) as ctx:
                         ResetCmd()._assert_sqlite_demo_only()
@@ -658,11 +684,10 @@ class ResetLiveDemoCommandTests(TestCase):
 
             # 4. Valid isolated demo path under temp dir MUST succeed validation
             valid_demo = tmp_path / 'valid_demo.sqlite3'
-            with override_settings(
-                DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(valid_demo)}},
-                DJANGO_ENV='demo',
-                IS_PRODUCTION=False,
-            ):
+            with mock.patch.dict(
+                settings.DATABASES,
+                {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(valid_demo)}},
+            ), override_settings(DJANGO_ENV='demo', IS_PRODUCTION=False):
                 with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
                     self.assertEqual(ResetCmd()._assert_sqlite_demo_only(), valid_demo.resolve())
 
@@ -675,11 +700,10 @@ class ResetLiveDemoCommandTests(TestCase):
             except (OSError, NotImplementedError):
                 pass  # Windows without developer-mode symlink privileges skips safely
             else:
-                with override_settings(
-                    DATABASES={'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(link_path)}},
-                    DJANGO_ENV='demo',
-                    IS_PRODUCTION=False,
-                ):
+                with mock.patch.dict(
+                    settings.DATABASES,
+                    {'default': {'ENGINE': 'django.db.backends.sqlite3', 'NAME': str(link_path)}},
+                ), override_settings(DJANGO_ENV='demo', IS_PRODUCTION=False):
                     with mock.patch.dict(os.environ, {'DJANGO_ENV': 'demo'}):
                         with self.assertRaises(CommandError) as ctx:
                             ResetCmd()._assert_sqlite_demo_only()
@@ -729,35 +753,6 @@ class ResetLiveDemoCommandTests(TestCase):
             self.assertNotIn('Demo@2026!', pa_reset_txt)
             self.assertNotIn('source .env', pa_reset_txt)
             self.assertNotIn('source "${APP_DIR}/.env"', pa_reset_txt)
-
-    def test_trial_balance_error_reporting_includes_real_closing_debit_credit_figures(self):
-        """REL-P3-03 (B): Unbalanced Trial Balance diagnostic uses real closing totals, never None."""
-        from master_data.management.commands.seed_demo_company import Command as SeedCmd
-
-        fake_tb = {
-            'is_balanced': False,
-            'totals': {
-                'open_dr': Decimal('0.00'),
-                'open_cr': Decimal('0.00'),
-                'mov_dr': Decimal('1500.00'),
-                'mov_cr': Decimal('1400.00'),
-                'close_dr': Decimal('1500.00'),
-                'close_cr': Decimal('1400.00'),
-            },
-        }
-        with mock.patch(
-            'accounting.reporting_service.FinancialReportingService.get_trial_balance',
-            return_value=fake_tb,
-        ), mock.patch(
-            'accounting.reporting_service.FinancialReportingService.get_subledger_reconciliation',
-            return_value=[],
-        ):
-            issues = SeedCmd()._run_quality_and_reconciliation_checks()
-        tb_issues = [i for i in issues if i.startswith('[TRIAL_BALANCE]')]
-        self.assertEqual(len(tb_issues), 1)
-        self.assertIn('1500.00', tb_issues[0])
-        self.assertIn('1400.00', tb_issues[0])
-        self.assertNotIn('None', tb_issues[0])
 
     def test_logging_disables_rotating_file_handler_in_demo_and_production_and_keeps_xff_failsafe(self):
         """REL-P3-01 & REL-P3-02: No RotatingFileHandler in demo/production; TRUST_X_FORWARDED_FOR defaults False in demo."""
@@ -827,8 +822,7 @@ class ResetLiveDemoCommandTests(TestCase):
             }
             rotated_pw = 'RotatedDemoSecret#2027!'
             out = io.StringIO()
-            with override_settings(
-                DATABASES={'default': isolated_db},
+            with mock.patch.dict(settings.DATABASES, {'default': isolated_db}), override_settings(
                 MEDIA_ROOT=target_media,
                 DJANGO_ENV='demo',
                 IS_PRODUCTION=False,
