@@ -660,3 +660,85 @@ class TreasuryVaultTransactionManagementTests(TestCase):
         self.assertFalse(meta['can_edit'])
         self.assertFalse(meta['can_reverse'])
         self.assertIn('غير مقترن', meta['unavailable_reason'])
+
+    def test_balance_exceeding_permission_allows_reversing_transfer_manual_and_collection_on_negative_vault(self):
+        """
+        Reproduces user report: reversing a 1,000 EGP vault transfer (or manual deposit /
+        collection / edit) when destination vault is already negative (-5,850 EGP) succeeds
+        when the user holds explicit `treasury:payments/allow_vault_balance_exceeding`
+        and fails cleanly without it (no SuperAdmin auto-bypass).
+        """
+        out_tx, in_tx = TreasuryService.transfer_funds(
+            self.vault_a, self.vault_b, Decimal('1000.00'), self.superadmin, notes='تحويل للخزنة الرئيسية'
+        )
+        # Simulate destination vault already in deficit (-5,850.00 EGP)
+        Vault.objects.filter(pk=self.vault_b.pk).update(current_balance=Decimal('-5850.00'))
+
+        # 1. Remove explicit overdraft permission from superadmin -> HTTP reverse MUST fail cleanly
+        exceed_perm = Permission.objects.get(codename=TreasuryService.VAULT_BALANCE_EXCEEDING_PERM)
+        self.role_super.permissions.remove(exceed_perm)
+        actor_no_exceed = User.objects.get(pk=self.superadmin.pk)
+        self.client.force_login(actor_no_exceed)
+
+        r_blocked = self.client.post(
+            reverse('vault_transaction_reverse', kwargs={'pk': out_tx.pk}),
+            {'reason': 'محاولة عكس بدون صلاحية التجاوز'},
+        )
+        self.assertEqual(r_blocked.status_code, 302)
+        out_tx.refresh_from_db()
+        in_tx.refresh_from_db()
+        self.vault_b.refresh_from_db()
+        self.assertFalse(out_tx.is_reversed)
+        self.assertFalse(in_tx.is_reversed)
+        self.assertEqual(self.vault_b.current_balance, Decimal('-5850.00'))
+
+        # 2. Grant explicit overdraft permission -> HTTP reverse MUST succeed (-5850 -> -6850) + audit!
+        self.role_super.permissions.add(exceed_perm)
+        actor_with_exceed = User.objects.get(pk=self.superadmin.pk)
+        self.client.force_login(actor_with_exceed)
+
+        bal_a_before = Vault.objects.get(pk=self.vault_a.pk).current_balance
+        r_ok = self.client.post(
+            reverse('vault_transaction_reverse', kwargs={'pk': out_tx.pk}),
+            {'reason': 'عكس تحويل مع صلاحية تجاوز الرصيد'},
+        )
+        self.assertEqual(r_ok.status_code, 302)
+        out_tx.refresh_from_db()
+        in_tx.refresh_from_db()
+        self.vault_a.refresh_from_db()
+        self.vault_b.refresh_from_db()
+        self.assertTrue(out_tx.is_reversed)
+        self.assertTrue(in_tx.is_reversed)
+        self.assertEqual(self.vault_a.current_balance, bal_a_before + Decimal('1000.00'))
+        self.assertEqual(self.vault_b.current_balance, Decimal('-6850.00'))
+        audit = SecurityAuditLog.objects.filter(action_type='VAULT_TRANSFER_REVERSED', record_id=str(out_tx.id)).latest('id')
+        self.assertTrue(audit.new_values.get('vault_balance_exceeded'))
+        self.assertEqual(audit.new_values.get('overdraft_amount'), '6850.00')
+        self.assertEqual(audit.new_values.get('override_permission_used'), TreasuryService.VAULT_BALANCE_EXCEEDING_PERM)
+
+        # 3. Standalone manual deposit reversal & collection reversal on negative vault also succeed with perm
+        dep = TreasuryService.deposit_funds(self.vault_b, Decimal('500.00'), actor_with_exceed, 'إيداع على عجز')
+        # vault_b is now -6350.00; reversing 500 deposit brings it back to -6850.00
+        r_dep = self.client.post(
+            reverse('vault_transaction_reverse', kwargs={'pk': dep.pk}),
+            {'reason': 'عكس إيداع على خزنة سالبة'},
+        )
+        self.assertEqual(r_dep.status_code, 302)
+        dep.refresh_from_db()
+        self.vault_b.refresh_from_db()
+        self.assertTrue(dep.is_reversed)
+        self.assertEqual(self.vault_b.current_balance, Decimal('-6850.00'))
+
+        col = CollectionService.record_collection(self.customer, self.vault_b, Decimal('400.00'), actor_with_exceed)
+        col_vtx = VaultTransaction.objects.get(reference_type='customer_collection', reference_id=col.serial_num)
+        r_col = self.client.post(
+            reverse('vault_transaction_reverse', kwargs={'pk': col_vtx.pk}),
+            {'reason': 'عكس تحصيل على خزنة سالبة'},
+        )
+        self.assertEqual(r_col.status_code, 302)
+        col.refresh_from_db()
+        col_vtx.refresh_from_db()
+        self.vault_b.refresh_from_db()
+        self.assertTrue(col.is_reversed)
+        self.assertTrue(col_vtx.is_reversed)
+        self.assertEqual(self.vault_b.current_balance, Decimal('-6850.00'))

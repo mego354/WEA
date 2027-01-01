@@ -1,4 +1,5 @@
 {% extends 'layouts/base.html' %}
+{% load l10n %}
 {% block title %}قسيمة راتب — {{ entry.employee.full_name }}{% endblock %}
 {% block content %}
 <div class="max-w-4xl mx-auto space-y-4">
@@ -103,6 +104,62 @@
         {% endfor %}
       </tbody>
     </table>
+  </div>
+  {% endif %}
+
+  {% if can_pay_entry %}
+  <div class="bg-white rounded-xl border border-brand-200 p-4 space-y-3 print:hidden">
+    <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-2.5">
+      <div class="flex items-center gap-2">
+        <span class="material-symbols-outlined text-brand-600 text-lg">payments</span>
+        <h2 class="font-bold text-xs text-slate-900">صرف دفعة من الراتب ({{ entry.employee.full_name }})</h2>
+      </div>
+      <span class="text-[11px] font-bold text-amber-700 bg-amber-50 border border-amber-200 px-2.5 py-0.5 rounded-full">
+        المتبقي للصرف: <span class="font-mono" dir="ltr">{{ entry.remaining_to_pay|floatformat:2 }}</span> ج.م
+      </span>
+    </div>
+    <form method="post" action="{% url 'hr_payroll_disburse_entry' entry.pk %}" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5 text-xs items-end">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{% url 'hr_payroll_entry_payslip' entry.pk %}">
+      <div class="lg:col-span-2">
+        <label class="mat-like-label">الخزنة / البنك <span class="text-rose-500">*</span></label>
+        <select name="vault" required class="mat-like-control">
+          {% for v in pay_vaults %}
+          <option value="{{ v.id }}">{{ v.name }} ({{ v.current_balance|floatformat:2 }} ج.م{% if v.current_balance < 0 %} - عجز{% endif %})</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">المبلغ (ج.م) <span class="text-rose-500">*</span></label>
+        <input type="number" step="0.01" min="0.01" max="{{ entry.remaining_to_pay|unlocalize }}" name="amount" value="{{ entry.remaining_to_pay|unlocalize }}" required dir="ltr" class="mat-like-control">
+      </div>
+      <div>
+        <label class="mat-like-label">تاريخ الصرف</label>
+        <input type="date" name="payment_date" value="{{ today|date:'Y-m-d' }}" dir="ltr" class="mat-like-control">
+      </div>
+      <div>
+        <label class="mat-like-label">طريقة الصرف</label>
+        <select name="payment_method" class="mat-like-control">
+          {% for code, lbl in payout_method_choices %}
+          <option value="{{ code }}" {% if code == entry.payout_method %}selected{% endif %}>{{ lbl }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label class="mat-like-label">رقم المرجع</label>
+        <input type="text" name="reference_number" placeholder="اختياري..." class="mat-like-control">
+      </div>
+      <div class="sm:col-span-2 lg:col-span-5">
+        <label class="mat-like-label">ملاحظات الصرف</label>
+        <input type="text" name="notes" placeholder="ملاحظة اختيارية لسند الصرف..." class="mat-like-control">
+      </div>
+      <div class="flex justify-end">
+        <button type="submit" class="w-full px-4 py-2 rounded-xl bg-brand-600 hover:bg-brand-700 text-white font-bold text-xs inline-flex items-center justify-center gap-1.5">
+          <span class="material-symbols-outlined text-sm">check_circle</span>
+          <span>صرف الدفعة</span>
+        </button>
+      </div>
+    </form>
   </div>
   {% endif %}
 

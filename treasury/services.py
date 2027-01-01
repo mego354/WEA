@@ -513,6 +513,31 @@ class TreasuryService:
     )
 
     @staticmethod
+    def _can_exceed_vault_balance(user, allow_negative_vault_balance: bool) -> bool:
+        """
+        Defense-in-depth gate for controlled vault balance exceeding: requires BOTH
+        caller opt-in (`allow_negative_vault_balance=True`) AND explicit Role Settings
+        permission `treasury:payments/allow_vault_balance_exceeding` (no SuperAdmin bypass).
+        """
+        if not allow_negative_vault_balance or not user:
+            return False
+        from accounts.permissions import has_explicit_role_permission
+        return has_explicit_role_permission(user, TreasuryService.VAULT_BALANCE_EXCEEDING_PERM)
+
+    @staticmethod
+    def _vault_overdraft_audit_meta(prev_bal: Decimal, new_bal: Decimal, exceeded: bool) -> dict:
+        if not exceeded:
+            return {}
+        overdraft = abs(new_bal) if new_bal < Decimal('0.00') else Decimal('0.00')
+        return {
+            'previous_vault_balance': str(prev_bal.quantize(Decimal('0.01'))),
+            'new_vault_balance': str(new_bal.quantize(Decimal('0.01'))),
+            'vault_balance_exceeded': True,
+            'overdraft_amount': str(overdraft.quantize(Decimal('0.01'))),
+            'override_permission_used': TreasuryService.VAULT_BALANCE_EXCEEDING_PERM,
+        }
+
+    @staticmethod
     def _assert_not_pre_cutover_protected(tx: VaultTransaction):
         """
         Enforces Decision 2 pre-cutover protection: once an active Opening Balance
@@ -1709,7 +1734,7 @@ class TreasuryService:
 
     @staticmethod
     @transaction.atomic
-    def reverse_vault_transfer(tx_id, user, reason: str = '', request=None):
+    def reverse_vault_transfer(tx_id, user, reason: str = '', allow_negative_vault_balance: bool = False, request=None):
         """
         Atomically reverses a paired internal vault transfer given either leg
         (`vault_transfer_out` or `vault_transfer_in`):
@@ -1761,7 +1786,9 @@ class TreasuryService:
             raise ValidationError("يجب أن تكون كلتا الخزنتين مفعلتين لعكس التحويل بينهما.")
 
         amount = out_tx.amount
-        if dst_vault.current_balance < amount:
+        can_exceed_vault = TreasuryService._can_exceed_vault_balance(user, allow_negative_vault_balance)
+        dst_exceeded = dst_vault.current_balance < amount
+        if dst_exceeded and not can_exceed_vault:
             raise ValidationError(
                 f"رصيد الخزنة المستلمة ({dst_vault.name}: {dst_vault.current_balance:,.2f} ج.م) "
                 f"غير كافٍ لعكس التحويل بقيمة {amount:,.2f} ج.م."
@@ -1854,6 +1881,7 @@ class TreasuryService:
                 'destination_new_balance': str(dst_vault.current_balance),
                 'reversed_journals': [j.entry_number for j in rev_jes],
                 'reason': clean_reason,
+                **TreasuryService._vault_overdraft_audit_meta(dst_prev, dst_vault.current_balance, dst_exceeded),
             },
             reason=clean_reason,
             request=request,
@@ -1871,6 +1899,7 @@ class TreasuryService:
         amount=None,
         description: str = None,
         reason: str = '',
+        allow_negative_vault_balance: bool = False,
         request=None,
     ):
         """
@@ -1942,18 +1971,24 @@ class TreasuryService:
             if not can_user_access_object(user, v, 'transfer'):
                 raise ValidationError(f"لا تملك صلاحية ونطاق إدارة على الخزنة ({v.name}).")
 
-        # Validate net balance >= 0 on every affected vault before mutating
+        # Validate net balance >= 0 on every affected vault before mutating (unless explicit overdraft perm)
+        can_exceed_vault = TreasuryService._can_exceed_vault_balance(user, allow_negative_vault_balance)
         deltas = {vid: Decimal('0.00') for vid in all_v_ids}
         deltas[old_src_id] += old_amount
         deltas[old_dst_id] -= old_amount
         deltas[new_src_id] -= new_amount
         deltas[new_dst_id] += new_amount
+        overdraft_meta = {}
         for vid, d_val in deltas.items():
             v = locked_vaults[vid]
             if v.current_balance + d_val < Decimal('0.00'):
-                raise ValidationError(
-                    f"رصيد الخزنة ({v.name}: {v.current_balance:,.2f} ج.م) غير كافٍ لتنفيذ هذا التعديل "
-                    f"(الرصيد الناتج سيكون {(v.current_balance + d_val):,.2f} ج.م)."
+                if not can_exceed_vault:
+                    raise ValidationError(
+                        f"رصيد الخزنة ({v.name}: {v.current_balance:,.2f} ج.م) غير كافٍ لتنفيذ هذا التعديل "
+                        f"(الرصيد الناتج سيكون {(v.current_balance + d_val):,.2f} ج.م)."
+                    )
+                overdraft_meta = TreasuryService._vault_overdraft_audit_meta(
+                    v.current_balance, v.current_balance + d_val, True
                 )
 
         orig_date = timezone.localtime(out_tx.created_at).date() if out_tx.created_at else timezone.localdate()
@@ -2083,6 +2118,7 @@ class TreasuryService:
                 'reversed_journals': [j.entry_number for j in rev_jes],
                 'new_journal': new_je.entry_number if new_je else None,
                 'reason': clean_reason,
+                **overdraft_meta,
             },
             reason=clean_reason,
             request=request,
@@ -2102,6 +2138,7 @@ class TreasuryService:
         reference_number: str = None,
         notes: str = None,
         reason: str = '',
+        allow_negative_vault_balance: bool = False,
         request=None,
     ):
         """
@@ -2184,7 +2221,8 @@ class TreasuryService:
         if not (can_user_access_object(user, old_vault, 'edit_tx') and can_user_access_object(user, new_vault, 'edit_tx')):
             raise ValidationError("لا تملك صلاحية ونطاق إدارة لتعديل حركات هذه الخزنة.")
 
-        # Validate net balance >= 0 on every affected vault
+        # Validate net balance >= 0 on every affected vault (unless explicit overdraft perm)
+        can_exceed_vault = TreasuryService._can_exceed_vault_balance(user, allow_negative_vault_balance)
         deltas = {vid: Decimal('0.00') for vid in lock_v_ids}
         if tx.transaction_type == 'inflow':
             deltas[old_vault_id] -= old_amount
@@ -2193,12 +2231,17 @@ class TreasuryService:
             deltas[old_vault_id] += old_amount
             deltas[new_vault_id] -= new_amount
 
+        overdraft_meta = {}
         for vid, d_val in deltas.items():
             v = locked_vaults[vid]
             if v.current_balance + d_val < Decimal('0.00'):
-                raise ValidationError(
-                    f"رصيد الخزنة ({v.name}: {v.current_balance:,.2f} ج.م) غير كافٍ لتنفيذ هذا التعديل "
-                    f"(الرصيد الناتج سيكون {(v.current_balance + d_val):,.2f} ج.م)."
+                if not can_exceed_vault:
+                    raise ValidationError(
+                        f"رصيد الخزنة ({v.name}: {v.current_balance:,.2f} ج.م) غير كافٍ لتنفيذ هذا التعديل "
+                        f"(الرصيد الناتج سيكون {(v.current_balance + d_val):,.2f} ج.م)."
+                    )
+                overdraft_meta = TreasuryService._vault_overdraft_audit_meta(
+                    v.current_balance, v.current_balance + d_val, True
                 )
 
         orig_date = timezone.localtime(tx.created_at).date() if tx.created_at else timezone.localdate()
@@ -2289,6 +2332,7 @@ class TreasuryService:
                 'reversed_journals': [j.entry_number for j in rev_jes],
                 'new_journal': new_je.entry_number if new_je else None,
                 'reason': clean_reason,
+                **overdraft_meta,
             },
             reason=clean_reason,
             request=request,
@@ -2297,7 +2341,15 @@ class TreasuryService:
 
     @staticmethod
     @transaction.atomic
-    def reverse_vault_transaction(tx_id=None, user=None, reason: str = '', transaction=None, tx=None, **kwargs):
+    def reverse_vault_transaction(
+        tx_id=None,
+        user=None,
+        reason: str = '',
+        transaction=None,
+        tx=None,
+        allow_negative_vault_balance: bool = False,
+        **kwargs,
+    ):
         """
         Reverses a posted VaultTransaction by executing an exact balancing entry.
         Preserves complete financial audit trail without destructive deletes.
@@ -2406,9 +2458,12 @@ class TreasuryService:
             return reversal_tx
 
         # Determine opposing direction for cash inflow/outflow
+        prev_bal = vault_locked.current_balance
+        vault_exceeded = False
         if tx.transaction_type == 'inflow':
             # Reversing an inflow requires deducting the amount from vault
-            if vault_locked.current_balance < tx.amount:
+            vault_exceeded = vault_locked.current_balance < tx.amount
+            if vault_exceeded and not TreasuryService._can_exceed_vault_balance(user, allow_negative_vault_balance):
                 raise ValidationError(
                     f"رصيد الخزنة الحالي ({vault_locked.current_balance:,.2f} ج.م) غير كافٍ لعكس هذا الإيداع بقيمة {tx.amount:,.2f} ج.م."
                 )
@@ -2457,7 +2512,8 @@ class TreasuryService:
                 'vault': vault_locked.name,
                 'amount': str(tx.amount),
                 'new_balance': str(vault_locked.current_balance),
-                'reason': reason
+                'reason': reason,
+                **TreasuryService._vault_overdraft_audit_meta(prev_bal, vault_locked.current_balance, vault_exceeded),
             }
         )
 

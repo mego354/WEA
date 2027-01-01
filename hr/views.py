@@ -490,6 +490,39 @@ def employee_detail(request, pk):
                 history_branches_list.append(bh.new_branch)
                 active_br_ids.add(bh.new_branch_id)
 
+    payroll_entries_list = (
+        list(emp.payroll_entries.select_related('payroll_run')[:12])
+        if (can_view_payroll_entries and tab in ('financials', 'finance'))
+        else []
+    )
+    can_pay_payroll_perm = has_perm_or_admin(request.user, 'hr:payroll/pay')
+    if can_pay_payroll_perm and payroll_entries_list:
+        _pe_ids = [pe.pk for pe in payroll_entries_list]
+        _pr_ids = list({pe.payroll_run_id for pe in payroll_entries_list})
+        _manageable_pr_ids = set(
+            get_scoped_queryset(PayrollRun.objects.filter(pk__in=_pr_ids), request.user, 'payrollrun', 'manage')
+            .values_list('pk', flat=True)
+        )
+        _manageable_pe_ids = set(
+            get_scoped_queryset(PayrollEntry.objects.filter(pk__in=_pe_ids), request.user, 'payrollentry', 'manage')
+            .values_list('pk', flat=True)
+        )
+        for pe in payroll_entries_list:
+            pe.can_pay_row = bool(
+                pe.payroll_run.status in ('approved', 'partially_paid')
+                and pe.remaining_to_pay > Decimal('0.00')
+                and pe.payroll_run_id in _manageable_pr_ids
+                and pe.pk in _manageable_pe_ids
+            )
+    else:
+        for pe in payroll_entries_list:
+            pe.can_pay_row = False
+    has_payable_payroll_entry = any(pe.can_pay_row for pe in payroll_entries_list)
+    payroll_pay_vaults = (
+        advance_vaults if advance_vaults
+        else (ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage') if has_payable_payroll_entry else [])
+    )
+
     context = {
         'emp': emp,
         'tab': tab,
@@ -542,7 +575,10 @@ def employee_detail(request, pk):
         'history_branches': history_branches_list,
         'meeting_attendances': MeetingAttendance.objects.filter(employee=emp).select_related('meeting', 'meeting__branch').order_by('-meeting__meeting_date', '-meeting__start_time')[:20] if tab in ('attendance', 'meetings') else [],
         'salary_history': emp.salary_history.select_related('changed_by')[:20] if (can_view_salary and tab in ('financials', 'finance')) else [],
-        'payroll_entries': emp.payroll_entries.select_related('payroll_run')[:12] if (can_view_payroll_entries and tab in ('financials', 'finance')) else [],
+        'payroll_entries': payroll_entries_list,
+        'has_payable_payroll_entry': has_payable_payroll_entry,
+        'payroll_pay_vaults': payroll_pay_vaults,
+        'payout_method_choices': Employee.PAYOUT_METHODS,
         'advances': advances_list_ctx,
         'adjustments': adjustments_list_ctx,
         'incentive_awards': emp.incentive_awards.select_related('target_rule', 'payroll_entry__payroll_run')[:15] if (can_view_targets and tab == 'targets') else [],
@@ -3677,6 +3713,9 @@ def payroll_disburse_entry(request, entry_id):
         amount = parse_decimal_input(request.POST.get('amount') or str(entry.remaining_to_pay), required=True)
         p_raw = (request.POST.get('payment_date') or '').strip()
         p_date = date.fromisoformat(p_raw) if p_raw else None
+        raw_method = (request.POST.get('payment_method') or '').strip()
+        valid_methods = {code for code, _ in Employee.PAYOUT_METHODS}
+        pay_method = raw_method if raw_method in valid_methods else None
         from accounts.permissions import has_explicit_role_permission
         can_exceed_vault = has_explicit_role_permission(request.user, 'treasury:payments/allow_vault_balance_exceeding')
         PayrollService.disburse_entry(
@@ -3684,15 +3723,17 @@ def payroll_disburse_entry(request, entry_id):
             vault=vault,
             amount=amount,
             actor=request.user,
+            payment_method=pay_method,
             payment_date=p_date,
             reference_number=request.POST.get('reference_number', ''),
+            notes=(request.POST.get('notes') or '').strip(),
             allow_negative_vault_balance=can_exceed_vault,
             request=request,
         )
         messages.success(request, f"تم صرف راتب {entry.employee.full_name} بمبلغ {amount:,.2f} ج.م.")
     except (ValidationError, ValueError) as exc:
         messages.error(request, ' '.join(exc.messages) if hasattr(exc, 'messages') else str(exc))
-    return redirect('hr_payroll_detail', pk=entry.payroll_run_id)
+    return _safe_redirect(request, request.POST.get('next', ''), 'hr_payroll_detail', pk=entry.payroll_run_id)
 
 
 @require_permission(['hr:payroll/view', 'hr:self_service/view'])
@@ -3713,12 +3754,30 @@ def payroll_entry_payslip(request, entry_id):
             raise PermissionDenied("غير مصرح لك بعرض قسيمة راتب هذا الموظف.")
         if not can_user_access_object(request.user, entry, 'view'):
             raise PermissionDenied("قسيمة الراتب خارج نطاق صلاحياتك.")
+    can_manage_entry = bool(
+        can_user_access_object(request.user, entry.payroll_run, 'manage')
+        and can_user_access_object(request.user, entry, 'manage')
+    )
+    can_pay_entry = bool(
+        entry.payroll_run.status in ('approved', 'partially_paid')
+        and entry.remaining_to_pay > Decimal('0.00')
+        and has_perm_or_admin(request.user, 'hr:payroll/pay')
+        and can_manage_entry
+    )
+    pay_vaults = (
+        ScopeResolutionService.get_scoped_choices(request.user, 'vaults', 'treasury', 'manage')
+        if can_pay_entry else []
+    )
     return render(request, 'hr/payroll_payslip.html', {
         'entry': entry,
         'run': entry.payroll_run,
         'entry_adjustments': entry.adjustments.exclude(status__in=('rejected', 'cancelled')).order_by('effective_date', 'id'),
         'disbursements': entry.disbursements.select_related('vault', 'created_by').all(),
-        'can_reverse_disb': has_perm_or_admin(request.user, 'hr:payroll/reverse') and can_user_access_object(request.user, entry, 'manage'),
+        'can_reverse_disb': has_perm_or_admin(request.user, 'hr:payroll/reverse') and can_manage_entry,
+        'can_pay_entry': can_pay_entry,
+        'pay_vaults': pay_vaults,
+        'payout_method_choices': Employee.PAYOUT_METHODS,
+        'today': timezone.localdate(),
     })
 
 

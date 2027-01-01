@@ -1614,9 +1614,11 @@ def vault_transaction_edit(request, pk):
     reason = request.POST.get('reason', '').strip()
 
     from django.core.exceptions import PermissionDenied as _PermDenied
+    from accounts.permissions import has_explicit_role_permission
     from treasury.transaction_orchestrator import classify_reference_type
 
     cat = classify_reference_type(tx.reference_type)
+    can_exceed_vault = has_explicit_role_permission(request.user, TreasuryService.VAULT_BALANCE_EXCEEDING_PERM)
     try:
         if cat == 'transfer':
             if not (
@@ -1632,6 +1634,7 @@ def vault_transaction_edit(request, pk):
                 amount=request.POST.get('amount'),
                 description=request.POST.get('description', ''),
                 reason=reason,
+                allow_negative_vault_balance=can_exceed_vault,
                 request=request,
             )
             msg = f"تم تعديل التحويل النقدي بنجاح (الحركتان الجديدتان #{new_out.id} و #{new_in.id})."
@@ -1653,6 +1656,7 @@ def vault_transaction_edit(request, pk):
                 reference_number=request.POST.get('reference_number') or None,
                 notes=request.POST.get('notes') or None,
                 reason=reason,
+                allow_negative_vault_balance=can_exceed_vault,
                 request=request,
             )
             msg = f"تم تعديل الحركة النقدية #{tx.id} بنجاح بالحركة البديلة #{new_tx.id}."

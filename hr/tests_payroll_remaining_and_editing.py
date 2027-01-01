@@ -640,3 +640,78 @@ class HRPayrollRemainingAndPostedEditingTests(TestCase):
             PayrollService.update_posted_payroll_entry(
                 entry, actor=self.superadmin, reason='محاولة تعديل قبل القطع', basic_salary=Decimal('6000.00')
             )
+
+    # ------------------------------------------------------------------
+    # 8. Per-Employee Payslip & Employee Detail Disbursement Payments
+    # ------------------------------------------------------------------
+    def test_disbursement_from_individual_payslip_and_employee_detail_pages(self):
+        today = timezone.localdate()
+        run = PayrollService.generate_payroll_run(year=today.year, month=today.month, actor=self.superadmin)
+        PayrollService.approve_payroll_run(run, actor=self.superadmin)
+        e_cairo = run.entries.get(employee=self.emp_cairo)  # net 5700
+
+        # 1. Payslip page renders payment form for authorized payer
+        payslip_url = reverse('hr_payroll_entry_payslip', kwargs={'entry_id': e_cairo.pk})
+        resp_ps = self.client.get(payslip_url)
+        self.assertEqual(resp_ps.status_code, 200)
+        self.assertContains(resp_ps, 'صرف دفعة من الراتب')
+
+        # 2. Submit partial payment directly from payslip -> redirects back to payslip
+        resp_pay1 = self.client.post(
+            reverse('hr_payroll_disburse_entry', kwargs={'entry_id': e_cairo.pk}),
+            {
+                'vault': str(self.main_vault.pk),
+                'amount': '2000.00',
+                'payment_method': 'bank_transfer',
+                'reference_number': 'TRF-501',
+                'notes': 'دفعة أولى من القسيمة',
+                'next': payslip_url,
+            },
+        )
+        self.assertEqual(resp_pay1.status_code, 302)
+        self.assertEqual(resp_pay1.url, payslip_url)
+        e_cairo.refresh_from_db()
+        self.assertEqual(e_cairo.paid_amount, Decimal('2000.00'))
+        self.assertEqual(e_cairo.remaining_to_pay, Decimal('3700.00'))
+        disb1 = e_cairo.disbursements.get()
+        self.assertEqual(disb1.payment_method, 'bank_transfer')
+        self.assertEqual(disb1.reference_number, 'TRF-501')
+        self.assertEqual(disb1.notes, 'دفعة أولى من القسيمة')
+
+        # 3. Employee detail financials tab shows صرف button & clean single modal (no <title> pollution)
+        emp_fin_url = reverse('hr_employee_detail', kwargs={'pk': self.emp_cairo.pk}) + '?tab=financials'
+        resp_emp = self.client.get(emp_fin_url)
+        self.assertEqual(resp_emp.status_code, 200)
+        html_emp = resp_emp.content.decode('utf-8')
+        self.assertEqual(html_emp.count('id="empPayrollPayModal"'), 1)
+        self.assertIn('openEmpPayrollPayModal(', html_emp)
+
+        # 4. Pay remaining 3700 from employee detail -> redirects back to employee financials tab
+        resp_pay2 = self.client.post(
+            reverse('hr_payroll_disburse_entry', kwargs={'entry_id': e_cairo.pk}),
+            {
+                'vault': str(self.main_vault.pk),
+                'amount': '3700.00',
+                'payment_method': 'cash',
+                'next': emp_fin_url,
+            },
+        )
+        self.assertEqual(resp_pay2.status_code, 302)
+        self.assertEqual(resp_pay2.url, emp_fin_url)
+        e_cairo.refresh_from_db()
+        self.assertEqual(e_cairo.paid_amount, Decimal('5700.00'))
+        self.assertEqual(e_cairo.remaining_to_pay, Decimal('0.00'))
+        self.assertEqual(e_cairo.payment_status, 'paid')
+
+        # Once fully paid, payslip no longer shows disbursement form
+        resp_ps_done = self.client.get(payslip_url)
+        self.assertNotContains(resp_ps_done, 'صرف دفعة من الراتب')
+
+        # Unauthorized user (manager without hr:payroll/pay) gets 403 on direct POST
+        e_giza = run.entries.get(employee=self.emp_giza)
+        self.client.force_login(self.cairo_mgr)
+        resp_403 = self.client.post(
+            reverse('hr_payroll_disburse_entry', kwargs={'entry_id': e_giza.pk}),
+            {'vault': str(self.main_vault.pk), 'amount': '100.00'},
+        )
+        self.assertEqual(resp_403.status_code, 403)

@@ -767,6 +767,8 @@ class VaultTransactionOrchestrator:
                 return True
             return Vault.objects.filter(pk=vid, assigned_user_id=getattr(user, 'id', None)).exists()
 
+        can_exceed_vault = has_explicit_role_permission(user, TreasuryService.VAULT_BALANCE_EXCEEDING_PERM)
+
         # 1. Standalone manual & settlement transactions -> TreasuryService.reverse_vault_transaction
         if cat in ('manual', 'settlement', 'legacy'):
             if rt not in TreasuryService.STANDALONE_REVERSIBLE_REFERENCE_TYPES:
@@ -787,7 +789,10 @@ class VaultTransactionOrchestrator:
                 if not can_user_access_object(user, tx.vault, 'reverse'):
                     raise PermissionDenied("لا يمكنك عكس حركة خزنة خارج نطاق صلاحياتك.")
             rev = TreasuryService.reverse_vault_transaction(
-                tx_id=tx.id, user=user, reason=clean_reason or 'عكس حركة خزينة',
+                tx_id=tx.id,
+                user=user,
+                reason=clean_reason or 'عكس حركة خزينة',
+                allow_negative_vault_balance=can_exceed_vault,
             )
             return {
                 'message': f"تم عكس الحركة #{tx.id} بنجاح بحركة تسوية عكسية #{rev.id}.",
@@ -802,7 +807,11 @@ class VaultTransactionOrchestrator:
             ):
                 raise PermissionDenied("عكس التحويل بين الخزن يتطلب صلاحيتي التحويل بين الخزن وعكس الحركات.")
             rev_dst, rev_src = TreasuryService.reverse_vault_transfer(
-                tx_id=tx.id, user=user, reason=clean_reason or 'عكس تحويل بين خزن', request=request,
+                tx_id=tx.id,
+                user=user,
+                reason=clean_reason or 'عكس تحويل بين خزن',
+                allow_negative_vault_balance=can_exceed_vault,
+                request=request,
             )
             return {
                 'message': f"تم عكس التحويل النقدي بالكامل (حركتا العكس #{rev_dst.id} و #{rev_src.id}) واستعادة رصيد كلتا الخزنتين.",
@@ -838,7 +847,12 @@ class VaultTransactionOrchestrator:
             if not (can_user_access_object(user, col, 'manage') and _user_can_manage_vault(col.vault_id)):
                 raise PermissionDenied("سند التحصيل أو الخزنة خارج نطاق صلاحياتك.")
             CollectionService.reverse_collection(
-                col, user, reason=clean_reason or 'عكس سند تحصيل من سجل حركات الخزن', action_label='delete', request=request,
+                col,
+                user,
+                reason=clean_reason or 'عكس سند تحصيل من سجل حركات الخزن',
+                action_label='delete',
+                allow_negative_vault_balance=can_exceed_vault,
+                request=request,
             )
             return {
                 'message': f"تم عكس سند التحصيل #{col.serial_num} للعميل ({col.customer.name}) وتحديث رصيد الخزنة وحساب العميل بنجاح.",
@@ -1029,8 +1043,14 @@ class VaultTransactionOrchestrator:
                 raise ValidationError("سند التحصيل غير موجود.")
             if not can_user_access_object(user, col, 'manage'):
                 raise PermissionDenied("سند التحصيل خارج نطاق صلاحياتك.")
+            can_exceed = has_explicit_role_permission(user, TreasuryService.VAULT_BALANCE_EXCEEDING_PERM)
             CollectionService.reverse_collection(
-                col, user, reason=clean_reason or 'حذف وعكس سند التحصيل', action_label='delete', request=request,
+                col,
+                user,
+                reason=clean_reason or 'حذف وعكس سند التحصيل',
+                action_label='delete',
+                allow_negative_vault_balance=can_exceed,
+                request=request,
             )
             return {'message': f"تم حذف وعكس سند التحصيل #{col.serial_num} بنجاح."}
 

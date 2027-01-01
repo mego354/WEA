@@ -1476,12 +1476,15 @@ def collection_delete(request, pk):
         return render_forbidden_response(request, "لا يمكنك حذف هذا السند خارج نطاق منطقتك أو صلاحياتك.")
 
     reason = (request.POST.get('reason') or '').strip()
+    from accounts.permissions import has_explicit_role_permission
+    can_exceed_vault = has_explicit_role_permission(request.user, 'treasury:payments/allow_vault_balance_exceeding')
     try:
         CollectionService.reverse_collection(
             collection,
             request.user,
             reason=reason or 'حذف وعكس سند التحصيل',
             action_label='delete',
+            allow_negative_vault_balance=can_exceed_vault,
             request=request,
         )
         messages.success(request, f"تم حذف وعكس أثر سند التحصيل #{collection.serial_num} بنجاح مع الاحتفاظ بسجل التدقيق المالي.")

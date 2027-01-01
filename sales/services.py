@@ -2449,7 +2449,16 @@ class CollectionService:
 
     @classmethod
     @transaction.atomic
-    def reverse_collection(cls, collection: Collection, user, reason: str = '', *, action_label: str = 'delete', request=None):
+    def reverse_collection(
+        cls,
+        collection: Collection,
+        user,
+        reason: str = '',
+        *,
+        action_label: str = 'delete',
+        allow_negative_vault_balance: bool = False,
+        request=None,
+    ):
         """
         Safely reverses an immutable Collection without physical deletion:
         - Locks Collection, optional SalesOrder, Vault, and CustomerAccount
@@ -2472,8 +2481,11 @@ class CollectionService:
         if collection.sales_order_id:
             SalesOrder.objects.select_for_update().filter(pk=collection.sales_order_id).first()
 
+        from treasury.services import TreasuryService
         vault = Vault.objects.select_for_update().get(pk=collection.vault_id)
-        if vault.current_balance < collection.amount:
+        prev_vault_bal = vault.current_balance
+        vault_exceeded = vault.current_balance < collection.amount
+        if vault_exceeded and not TreasuryService._can_exceed_vault_balance(user, allow_negative_vault_balance):
             raise ValidationError(
                 f"رصيد الخزنة ({vault.name}: {vault.current_balance:,.2f} ج.م) غير كافٍ لعكس سند التحصيل "
                 f"بقيمة {collection.amount:,.2f} ج.م."
@@ -2576,6 +2588,7 @@ class CollectionService:
                 'reversal_vault_tx_id': rev_vault_tx.id,
                 'reversal_customer_tx_id': rev_cust_tx.id,
                 'customer_balance': str(new_balance),
+                **TreasuryService._vault_overdraft_audit_meta(prev_vault_bal, vault.current_balance, vault_exceeded),
             },
             request=request,
         )
